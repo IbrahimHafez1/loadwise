@@ -1,15 +1,16 @@
 // Runs `loadwise perf` and `loadwise rel` on the JS and native engines for each project and fails
 // when their results differ.
-// Usage: node scripts/engine-parity.js [projectDir ...] With no arguments it scans the repos in
+// Usage: node dist/scripts/engine-parity.js [projectDir ...] With no arguments it scans the repos in
 // bench/corpus/manifest.json under ../loadwise-corpus.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { Finding } from '../lib/shared/types.js';
+import { packageRoot } from '../lib/shared/package-root.js';
 
-const LOADWISE_DIR = path.join(import.meta.dirname, '..');
-const CLI_PATH = path.join(LOADWISE_DIR, 'bin', 'loadwise.js');
+const LOADWISE_DIR = packageRoot;
+const CLI_PATH = path.join(LOADWISE_DIR, 'dist/bin/loadwise.js');
 const MANIFEST_PATH = path.join(LOADWISE_DIR, 'bench', 'corpus', 'manifest.json');
 const DEFAULT_CORPUS_DIR = path.join(LOADWISE_DIR, '..', 'loadwise-corpus');
 const ENGINES = ['js', 'native'];

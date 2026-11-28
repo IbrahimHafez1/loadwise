@@ -5,6 +5,7 @@ import path from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -121,7 +122,7 @@ test('an active session can scan its project, read all pages and keep project fi
   const project = await fs.mkdtemp(path.join(base, 'loadwise-mcp-scan-'));
   context.after(() => fs.rm(project, { recursive: true, force: true }));
   await fs.writeFile(path.join(project, 'tsconfig.json'), '{}');
-  const source = await fs.readFile(path.join(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+  const source = await fs.readFile(packagePath('examples/slow.ts'), 'utf8');
   const files = Array.from({ length: 10 }, (_, index) => path.join(project, `example-${index}.ts`));
   await Promise.all(files.map((file) => fs.writeFile(file, source)));
   const input = new PassThrough();

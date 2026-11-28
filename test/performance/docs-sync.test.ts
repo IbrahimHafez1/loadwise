@@ -7,9 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { knownRules } from '../../lib/performance/rule-ids.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
-const binEntry = path.join(root, 'bin', 'loadwise.js');
+const root = packageRoot;
+const binEntry = path.join(root, 'dist/bin/loadwise.js');
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
 // Rule tokens are compared within this checker's part of the README; commands and flags against all
 // of it.

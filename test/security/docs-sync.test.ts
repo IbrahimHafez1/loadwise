@@ -10,11 +10,12 @@ import ts from 'typescript';
 import { securityRules, polyglotRules, ruleInfo } from '../../lib/security/rule-ids.js';
 import { knownRules } from '../../lib/performance/rule-ids.js';
 import { exampleFor } from '../../lib/editor/security-examples.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
+const root = packageRoot;
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
 const section = readme.slice(readme.indexOf('\n# Security checker\n'), readme.indexOf('\n# Accessibility checker\n'));
-const helpText = spawnSync(process.execPath, [path.join(root, 'bin', 'loadwise.js'), 'sec', '--help'], {
+const helpText = spawnSync(process.execPath, [path.join(root, 'dist/bin/loadwise.js'), 'sec', '--help'], {
   encoding: 'utf8',
 }).stdout;
 const maxExampleLines = 6;

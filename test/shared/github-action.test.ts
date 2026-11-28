@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
 interface SarifResult {
   locations: { physicalLocation: { artifactLocation: { uri: string } } }[];
@@ -15,10 +16,10 @@ interface SarifReport {
   runs: { results: SarifResult[] }[];
 }
 
-const repository = path.resolve(import.meta.dirname, '../..');
+const repository = packageRoot;
 const action = path.join(repository, 'action.yml');
-const runner = path.join(repository, 'bin/github-action.js');
-const stage = path.join(repository, 'scripts/stage-action.js');
+const runner = path.join(repository, 'dist/bin/github-action.js');
+const stage = path.join(repository, 'dist/scripts/stage-action.js');
 
 function runNode(script: string, args: readonly string[], options: Partial<SpawnSyncOptionsWithStringEncoding> = {}) {
   const result = spawnSync(process.execPath, [script, ...args], {
@@ -99,8 +100,10 @@ test('the action installs locked dependencies for its own source in a fresh runn
     fs.readFileSync(path.join(runtime, 'package-lock.json')),
     fs.readFileSync(path.join(repository, 'package-lock.json')),
   );
-  assert.ok(fs.existsSync(path.join(runtime, 'bin/github-action.js')));
-  assert.ok(fs.existsSync(path.join(runtime, 'lib/shared/check.js')));
+  assert.ok(fs.existsSync(path.join(runtime, 'dist/bin/github-action.js')));
+  assert.ok(fs.existsSync(path.join(runtime, 'dist/lib/shared/check.js')));
+  assert.ok(fs.existsSync(path.join(runtime, 'polyglot/performance/sgconfig.yml')));
+  assert.ok(!fs.existsSync(path.join(runtime, 'dist/test')));
   assert.ok(!fs.existsSync(path.join(runtime, 'node_modules')));
   const metadata = fs.readFileSync(action, 'utf8');
   assert.match(metadata, /npm --prefix "\$runtime" ci --omit=dev/);
@@ -201,11 +204,11 @@ test('the action stages and compiles an unbuilt git checkout without devDependen
     env: { ...process.env, RUNNER_TEMP: runnerTemp },
   }).stdout.trim();
   assert.equal(path.dirname(runtime), runnerTemp);
-  assert.ok(!fs.existsSync(path.join(runtime, 'bin/github-action.js')));
+  assert.ok(!fs.existsSync(path.join(runtime, 'dist/bin/github-action.js')));
   assert.ok(fs.existsSync(path.join(runtime, 'tsconfig.json')));
   fs.symlinkSync(path.join(repository, 'node_modules'), path.join(runtime, 'node_modules'), 'junction');
   const tsc = path.join(repository, 'node_modules/typescript/bin/tsc');
   runNode(tsc, ['-p', path.join(runtime, 'tsconfig.json'), '--noCheck']);
-  assert.ok(fs.existsSync(path.join(runtime, 'bin/github-action.js')));
-  assert.ok(fs.existsSync(path.join(runtime, 'lib/shared/check.js')));
+  assert.ok(fs.existsSync(path.join(runtime, 'dist/bin/github-action.js')));
+  assert.ok(fs.existsSync(path.join(runtime, 'dist/lib/shared/check.js')));
 });

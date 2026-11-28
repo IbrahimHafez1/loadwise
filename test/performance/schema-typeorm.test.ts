@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
 import { withProgram } from './helpers.js';
@@ -11,6 +10,7 @@ import type { ClassDeclaration } from 'typescript';
 import type { ProgramAdapter } from '../../lib/shared/types.js';
 import type { SchemaTable } from '../../lib/performance/types/schema-model.js';
 import type { FileMap } from '../types/project-files.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const projectDirectory = '../fixtures/schema/typeorm-app/';
 
@@ -87,7 +87,7 @@ function withEntities(callback: (table: TableLookup, find: OptionalTableLookup) 
     const checker = program.getTypeChecker();
     const file = sourceFileAt(
       program,
-      path.resolve(import.meta.dirname, 'virtual-project', projectDirectory, 'entities.ts'),
+      packagePath('test/performance/virtual-project', projectDirectory, 'entities.ts'),
     );
     const classes = new Map<string, ClassDeclaration>();
     for (const declaration of file.statements.filter(ts.isClassDeclaration)) {

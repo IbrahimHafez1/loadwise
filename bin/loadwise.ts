@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import packageManifest from '../package.json' with { type: 'json' };
+import { packageManifest } from '../lib/shared/package-root.js';
 const { version } = packageManifest;
 import { respawnWithLargerHeap, shouldRespawnWithLargerHeap } from '../lib/shared/heap-limit.js';
 

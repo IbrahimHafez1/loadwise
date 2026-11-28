@@ -24,6 +24,7 @@ import type { Finding, FixChange, LoadedFile, TextEdit } from '../../lib/shared/
 import type { FixableFinding } from '../types/findings.js';
 import type { TestContext } from 'node:test';
 import { exampleFor } from '../../lib/editor/performance-examples.js';
+import { packagePath, packageRoot } from '../../lib/shared/package-root.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const loadwisePrettier = path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json')));
@@ -144,11 +145,11 @@ function identifiersOf(code: string) {
 
 test('the why-comment names no identifier of the rule example that the fixed file lacks', () => {
   const scan = spawnSync(process.execPath, [bin, 'perf', 'examples/slow.ts', '--json'], {
-    cwd: path.resolve(import.meta.dirname, '../..'),
+    cwd: packageRoot,
     encoding: 'utf8',
   });
   const membership = JSON.parse(scan.stdout).findings.find((finding: Finding) => finding.ruleId === ruleId);
-  const original = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+  const original = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
   const fixedNames = identifiersOf(
     [original, ...membership.fix.changes.map((change: FixChange) => change.after)].join('\n'),
   );
@@ -409,7 +410,7 @@ test('the per-checker --fix records the text formatting left for each written ch
 });
 
 test('loadwise fix comments and formats each applied fix by default; --no-comments and --no-format leave both out', (context) => {
-  const example = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+  const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
   const directory = temporaryDirectory(context, 'loadwise-presentation-');
   const write = () => {
     fs.writeFileSync(path.join(directory, 'package.json'), '{}');
@@ -477,7 +478,7 @@ test('a call Prettier collapses onto one line keeps a single closing parenthesis
 });
 
 test('loadwise fix says why once for fixes of the same rule and keeps each fix note under its site', (context) => {
-  const example = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+  const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
   const directory = temporaryDirectory(context, 'loadwise-grouped-');
   fs.writeFileSync(path.join(directory, 'package.json'), '{}');
   fs.writeFileSync(path.join(directory, 'tsconfig.json'), '{"files":["slow.ts"]}');

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import { before, describe, test } from 'node:test';
 
 import { extractCodeFile } from '../../lib/performance/migrations/extract-code.js';
@@ -9,9 +8,9 @@ import { annotateUnit } from '../../lib/performance/migrations/operations.js';
 import { checkPostgresUnit, createPostgresRegistry } from '../../lib/performance/migrations/rules-postgres.js';
 import { reasonOf } from '../types/finding-reason.js';
 import type { MigrationFinding } from '../../lib/performance/types/migration-operations.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
-const fixture = (name: string) =>
-  fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'migrations', name), 'utf8');
+const fixture = (name: string) => fs.readFileSync(packagePath('test/performance/fixtures', 'migrations', name), 'utf8');
 
 function checkSql(sql: string, framework = 'sql', registry = createPostgresRegistry()) {
   const { operations, statementCount } = extractSqlText(sql, { dialect: 'postgres', file: 'm.sql' });

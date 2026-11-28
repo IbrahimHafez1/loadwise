@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const slow = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const slow = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const validation =
   "import { ValidationPipe } from '@nestjs/common';\ndeclare const app: any;\napp.useGlobalPipes(new ValidationPipe());\n";
 const nested = [

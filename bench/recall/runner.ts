@@ -1,11 +1,12 @@
 // Runs Loadwise against the recall benchmark in bench/recall/ (public pre-fix advisories +
 // deliberately vulnerable app) and verifies that every expected rule fires at its target line.
-// Usage: node bench/recall/runner.js [--case <id>] [--json]
+// Usage: node dist/bench/recall/runner.js [--case <id>] [--json]
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { Finding, Pillar } from '../../lib/shared/types.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 interface RecallOptions {
   caseId?: string;
@@ -29,9 +30,9 @@ interface CaseResult extends RecallCase {
   matched: boolean;
 }
 
-const RECALL_DIR = import.meta.dirname;
+const RECALL_DIR = packagePath('bench/recall');
 const MANIFEST_PATH = path.join(RECALL_DIR, 'manifest.json');
-const CLI_PATH = path.resolve(RECALL_DIR, '..', '..', 'bin', 'loadwise.js');
+const CLI_PATH = packagePath('dist/bin/loadwise.js');
 const PILLAR_KEYS: Record<Pillar, string> = {
   perf: 'performance',
   rel: 'reliability',

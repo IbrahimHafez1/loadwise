@@ -8,9 +8,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { impactByRule } from '../../lib/reliability/rule-ids.js';
 import { pillarOfRule } from '../../lib/shared/rule-registry.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
-const binEntry = path.join(root, 'bin', 'loadwise.js');
+const root = packageRoot;
+const binEntry = path.join(root, 'dist/bin/loadwise.js');
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
 // Rule tokens are compared within this checker's part of the README; flags against all of it.
 const section = readme.slice(

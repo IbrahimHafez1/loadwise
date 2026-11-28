@@ -12,10 +12,11 @@ import { isolateHistory } from './history-test-state.js';
 import { findProjectRoot } from '../../lib/shared/agent-init.js';
 import * as performance from '../../lib/performance/fix-cli.js';
 import * as maintainability from '../../lib/maintainability/fix-cli.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 isolateHistory();
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const example = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const untouched = '// existing unrelated change outside every edited hunk';
 
 function fixture(context: TestContext) {

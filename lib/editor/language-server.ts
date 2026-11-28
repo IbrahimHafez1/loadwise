@@ -3,7 +3,7 @@
 // lenses over the Language Server Protocol on stdin and stdout.
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import packageManifest from '../../package.json' with { type: 'json' };
+import { packageManifest } from '../shared/package-root.js';
 import {
   CodeActionKind,
   CodeLensRefreshRequest,

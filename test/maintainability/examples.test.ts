@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { examples, exampleFor } from '../../lib/maintainability/examples.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
-const libDirectory = path.join(import.meta.dirname, '..', '..', 'lib', 'maintainability');
+const libDirectory = packagePath('lib', 'maintainability');
 
 function reportedRuleIds() {
   const ruleIds = new Set<string>();

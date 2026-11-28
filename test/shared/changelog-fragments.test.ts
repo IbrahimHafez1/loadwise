@@ -5,8 +5,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { foldFragments, parseFragment, readFragments } from '../../scripts/changelog.js';
 import type { TestContext } from 'node:test';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const repoRoot = path.resolve(import.meta.dirname, '../..');
+const repoRoot = packageRoot;
 
 const sampleChangelog = [
   '# Changelog',

@@ -10,7 +10,9 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "incremental": true,
-    "tsBuildInfoFile": ".tsbuildinfo",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "rootDir": ".",
+    "outDir": "dist",
     "strict": true
   },
   "include": [
@@ -18,7 +20,6 @@
     "bin/**/*.ts",
     "lib/**/*.ts",
     "lib/**/*.cts",
-    "plugin/**/*.ts",
     "polyglot/**/*.ts",
     "scripts/**/*.ts",
     "bench/**/*.ts",

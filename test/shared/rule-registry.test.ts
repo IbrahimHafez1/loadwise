@@ -4,8 +4,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { pillarOfRule, pillarOrder, rulesByPillar } from '../../lib/shared/rule-registry.js';
 import { polyglotRules } from '../../lib/reliability/rule-ids.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.resolve(import.meta.dirname, '../..');
+const root = packageRoot;
 
 // Every id the pillar's impact table lists, which covers its known rules and its standalone ones.
 function idsOf(pillar: (typeof pillarOrder)[number]): string[] {

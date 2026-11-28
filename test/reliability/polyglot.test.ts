@@ -8,6 +8,7 @@ import { checkPolyglot } from '../../lib/performance/polyglot.js';
 import { polyglotRules } from '../../lib/reliability/rule-ids.js';
 import type { FileMap } from '../types/project-files.js';
 import { resolveBinaryPath } from '@ast-grep/cli/postinstall.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 let nativeAvailable = false;
 try {
@@ -35,7 +36,7 @@ async function reliabilityIds(directory: string): Promise<string[]> {
   return scan.findings.map((finding) => `${path.basename(finding.file)}:${finding.line}:${finding.ruleId}`);
 }
 
-const rulesDirectory = path.resolve(import.meta.dirname, '../../polyglot/reliability/rules');
+const rulesDirectory = packagePath('polyglot/reliability/rules');
 
 test('every reliability polyglot rule id is registered and every registered id has a rule', () => {
   const declared = fs

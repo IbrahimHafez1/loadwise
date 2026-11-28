@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.resolve(import.meta.dirname, '../..');
+const root = packageRoot;
 const defaultExport = 'default';
 
 // Every list keyed by rule id that each new rule has to edit. Sorting them keeps parallel pull requests that add a

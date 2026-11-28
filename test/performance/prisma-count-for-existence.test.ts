@@ -5,6 +5,7 @@ import { lint, withProgram } from './helpers.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
 import { findSourceFile } from '../types/source-files.js';
 import type { Finding, ProgramAdapter } from '../../lib/shared/types.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const ruleId = 'prisma-count-for-existence';
 const declarations = {
@@ -46,7 +47,7 @@ test('an existence-only count in a one-shot seed remains contextual', () => {
       program,
       findSourceFile(
         program,
-        (candidate) => path.resolve(candidate.fileName) === path.join(import.meta.dirname, 'virtual-project', file),
+        (candidate) => path.resolve(candidate.fileName) === packagePath('test/performance/virtual-project', file),
       ),
     ),
   );

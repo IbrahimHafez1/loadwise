@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const slowSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const quietSource = 'export const answer = 42;\n';
 const reviewCommand = 'loadwise agent instructions';
 const explicitAgent = { LOADWISE_AGENT: '1' };

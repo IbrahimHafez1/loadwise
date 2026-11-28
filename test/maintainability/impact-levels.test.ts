@@ -8,6 +8,7 @@ import { impactByRule, knownRules } from '../../lib/maintainability/rule-ids.js'
 import { impactLevels } from '../../lib/shared/impact-levels.js';
 import type { TestContext } from 'node:test';
 import { parseReport } from '../types/cli-report.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 // syntax-error reports a file the parser rejected; it is not a rule a config can switch off.
@@ -22,7 +23,7 @@ test('every maintainability rule id has a valid impact level and none is invente
 });
 
 test('the README lists the impact level of every maintainability rule', () => {
-  const readme = fs.readFileSync(path.resolve(import.meta.dirname, '../../README.md'), 'utf8');
+  const readme = fs.readFileSync(packagePath('README.md'), 'utf8');
   // syntax-error skips the file instead of becoming a finding, so the rule index has no row for it.
   const wrong = Object.entries(impactByRule).filter(
     ([rule, level]) =>

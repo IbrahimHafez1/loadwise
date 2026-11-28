@@ -6,6 +6,7 @@ import test from 'node:test';
 import * as model from '../../lib/performance/schema/model.js';
 import { loadSnapshot, validateSnapshot, findProjectRoot } from '../../lib/performance/schema/context.js';
 import type { TestContext } from 'node:test';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
 function ordersTable(dialect = 'postgres') {
   const table = model.createTable({ name: 'Order', dbName: 'orders', dialect, file: 'schema.prisma', line: 10 });
@@ -143,7 +144,7 @@ test('snapshots are validated on read and unknown versions are rejected', (conte
 });
 
 test('findProjectRoot walks up to the nearest package.json', () => {
-  const repository = path.resolve(import.meta.dirname, '../..');
+  const repository = packageRoot;
   assert.equal(findProjectRoot(path.join(repository, 'lib', 'performance', 'schema')), repository);
   assert.equal(findProjectRoot(path.join(repository, 'lib', 'performance', 'analyze.cjs')), repository);
 });

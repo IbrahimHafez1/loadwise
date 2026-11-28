@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
 import { withProgram } from './helpers.js';
@@ -11,6 +10,7 @@ import type { CheckerAdapter, ProgramAdapter } from '../../lib/shared/types.js';
 import type { SchemaTable } from '../../lib/performance/types/schema-model.js';
 import type { FileMap } from '../types/project-files.js';
 import { initializerOf, requireColumn, requireIndex, requireTable, sourceFileAt } from '../types/schema-lookups.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const projectDirectory = '../fixtures/schema/drizzle-app/';
 
@@ -78,7 +78,7 @@ function withSchema(main: string, callback: (scan: SchemaScan) => void): void {
     const checker = program.getTypeChecker();
     const schemaFile = sourceFileAt(
       program,
-      path.resolve(import.meta.dirname, 'virtual-project', projectDirectory, 'schema.ts'),
+      packagePath('test/performance/virtual-project', projectDirectory, 'schema.ts'),
     );
     const tables = new Map<string, SchemaTable>();
     ts.forEachChild(schemaFile, function visit(node: Node): void {

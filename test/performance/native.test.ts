@@ -8,9 +8,10 @@ import type { Node } from 'typescript';
 import type { Finding } from '../../lib/shared/types.js';
 import { forEachSourceCandidate } from '../../lib/performance/native-checker.js';
 import { executable, requireNative } from '../../lib/performance/native-runtime.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.resolve(import.meta.dirname, '../..');
-const bin = path.join(root, 'bin/loadwise.js');
+const root = packageRoot;
+const bin = path.join(root, 'dist/bin/loadwise.js');
 const [major, minor] = process.versions.node.split('.').map(Number);
 let skip = major < 22 || (major === 22 && minor < 13) ? 'native requires Node 22.13+' : false;
 try {

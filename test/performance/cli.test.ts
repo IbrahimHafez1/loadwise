@@ -8,6 +8,7 @@ import ts from 'typescript';
 import type { Finding } from '../../lib/shared/types.js';
 import type { FileMap } from '../types/project-files.js';
 import { parseReport } from '../types/cli-report.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
 type VisibleNames = (
   requests: { id?: number; customerId?: number }[],
@@ -16,7 +17,7 @@ type VisibleNames = (
 ) => unknown;
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const root = path.resolve(import.meta.dirname, '../..');
+const root = packageRoot;
 function run(args: string[], cwd = root) {
   return spawnSync(process.execPath, [bin, 'perf', ...args], { cwd, encoding: 'utf8' });
 }

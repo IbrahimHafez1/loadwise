@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import { checkPolyglot } from '../../lib/performance/polyglot.js';
 import type { FileMap } from '../types/project-files.js';
 import { resolveBinaryPath } from '@ast-grep/cli/postinstall.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 let nativeAvailable = false;
 try {
@@ -28,7 +29,7 @@ function fixture(context: TestContext, files: FileMap): string {
   return directory;
 }
 
-const perfRulesDir = path.resolve(import.meta.dirname, '../../polyglot/performance/rules');
+const perfRulesDir = packagePath('polyglot/performance/rules');
 const expectedNewRules: Record<string, readonly string[]> = {
   'python.yml': ['python-n-plus-one-orm-loop', 'python-unbounded-comprehension'],
   'go.yml': ['go-sql-query-in-loop', 'go-string-concat-in-loop'],
@@ -38,7 +39,7 @@ const expectedNewRules: Record<string, readonly string[]> = {
 };
 
 test('csharp-async-void lives in the reliability polyglot rules only', () => {
-  const reliabilityRules = path.resolve(import.meta.dirname, '../../polyglot/reliability/rules/csharp.yml');
+  const reliabilityRules = packagePath('polyglot/reliability/rules/csharp.yml');
   assert.ok(fs.readFileSync(reliabilityRules, 'utf8').includes('id: csharp-async-void'));
   assert.ok(!fs.readFileSync(path.join(perfRulesDir, 'csharp.yml'), 'utf8').includes('id: csharp-async-void'));
 });

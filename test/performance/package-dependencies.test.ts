@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import lock from '../../package-lock.json' with { type: 'json' };
+import fs from 'node:fs';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 // The members of a lockfile entry the dependency checks read.
 interface LockedPackage {
@@ -11,7 +12,10 @@ interface LockedPackage {
   [field: string]: unknown;
 }
 
-const lockedPackages: Record<string, LockedPackage> = lock.packages;
+const lock: { packages: Record<string, LockedPackage> } = JSON.parse(
+  fs.readFileSync(packagePath('package-lock.json'), 'utf8'),
+);
+const lockedPackages = lock.packages;
 
 test('the released dependency graph is independent of ESLint and the referenced performance plugins', () => {
   const excluded = new Set([

@@ -8,8 +8,9 @@ import { lint } from './helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { migrationIndexes } from '../../lib/performance/schema/project-indexes.js';
 import type { FileMap } from '../types/project-files.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
-const virtualRoot = path.resolve(import.meta.dirname, 'virtual-project');
+const virtualRoot = packagePath('test/performance/virtual-project');
 
 const prismaSchema = `datasource db {
   provider = "postgresql"

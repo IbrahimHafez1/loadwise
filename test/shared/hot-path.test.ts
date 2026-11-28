@@ -7,6 +7,7 @@ import { sortByImpactWithinFiles } from '../../lib/shared/impact-levels.js';
 import { hotPathLabel, hotPathOrder } from '../../lib/shared/hot-path.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
 import type { Finding, ProgramAdapter } from '../../lib/shared/types.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const isNative = process.env.PERF_CHECK_TEST_NATIVE === '1';
 const lookupRule = 'array-repeated-find';
@@ -17,7 +18,7 @@ const rankOf = (findings: Finding[]) =>
 // Loaded on use: the native run selects its own compiler before anything binds the TypeScript one.
 function lintAs(fileName: string, source: string) {
   return withProgram('export {};', { [fileName]: source }, (program: ProgramAdapter) => {
-    const target = path.normalize(path.join(import.meta.dirname, '..', 'performance', 'virtual-project', fileName));
+    const target = path.normalize(packagePath('test/performance/virtual-project', fileName));
     const sourceFile = program.getSourceFiles?.().find((candidate) => path.normalize(candidate.fileName) === target);
     assert.ok(sourceFile);
     return analyzeFile(program, sourceFile);

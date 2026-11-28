@@ -6,6 +6,7 @@ import { byLanguage, nonJsLanguages, rulesFor } from '../../polyglot/maintainabi
 import { createDuplicateIndex } from './polyglot-duplicates.js';
 import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/polyglot-compatibility.js';
 import { resolveAstGrepBinary } from '../performance/polyglot.js';
+import { packagePath } from '../shared/package-root.js';
 import type { AstGrepMatch } from '../performance/types/ast-grep-match.js';
 import type { LocatedFinding } from './types/module-graph.js';
 import type { DuplicateIndex, PolyglotAnalysis, SpannedMatch, UnparsableFile } from './types/polyglot-scan.js';
@@ -43,7 +44,7 @@ function hasRangeEnd(match: AstGrepMatch): match is SpannedMatch {
   return 'end' in match.range;
 }
 
-const config = path.resolve(import.meta.dirname, '../../polyglot/maintainability/sgconfig.yml');
+const config = packagePath('polyglot/maintainability/sgconfig.yml');
 // Leave room for Windows quoting, the executable path, and the environment-independent command
 // prefix.
 const maxCommandUnits = 28000;

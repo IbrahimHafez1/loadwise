@@ -6,8 +6,9 @@ import ts from 'typescript';
 import { exampleFor } from '../../lib/editor/performance-examples.js';
 import { exampleFor as reliabilityExampleFor } from '../../lib/editor/reliability-examples.js';
 import type { FixExample } from '../../lib/editor/types/fix-example.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.resolve(import.meta.dirname, '../..');
+const root = packageRoot;
 
 // Findings built from query plans and traces are not part of the source-rule list.
 const planAndTraceRules = [

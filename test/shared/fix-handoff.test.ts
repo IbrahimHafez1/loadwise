@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { formatHandoff } from '../../lib/shared/fix-handoff.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 
@@ -48,7 +49,7 @@ test('CLI handoff scans the selected checker and writes only its brief to stdout
   const inputs = {
     'tsconfig.json': '{"files":["connection.ts","slow.ts"]}',
     'connection.ts': 'export const config = { ssl: { rejectUnauthorized: false as const } };',
-    'slow.ts': fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8'),
+    'slow.ts': fs.readFileSync(packagePath('examples/slow.ts'), 'utf8'),
   };
   for (const [name, text] of Object.entries(inputs)) fs.writeFileSync(path.join(directory, name), text);
   const run = (...args: string[]) =>

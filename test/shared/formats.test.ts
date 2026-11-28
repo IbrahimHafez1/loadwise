@@ -17,12 +17,13 @@ import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
 import { securityRules, polyglotRules as securityPolyglotRules } from '../../lib/security/rule-ids.js';
 import { descriptionByRule as securityDescriptions } from '../../lib/security/rule-descriptions.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const { descriptionByRule } = performanceRules;
 const performanceDescriptions: Record<string, string> = descriptionByRule;
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const slowSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['*.ts'] });
 const root = path.resolve('/repo/app');
 

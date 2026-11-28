@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 import { shouldRespawnWithLargerHeap } from '../../lib/shared/heap-limit.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.resolve(import.meta.dirname, '../..');
-const bin = path.join(root, 'bin/loadwise.js');
+const root = packageRoot;
+const bin = path.join(root, 'dist/bin/loadwise.js');
 const watchTimeoutMs = 60000;
 
 // Windows has no catchable SIGTERM, and a machine whose default heap is already large never re-spawns.

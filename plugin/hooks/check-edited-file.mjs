@@ -3,8 +3,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import type { Finding } from '../../lib/shared/types.js';
-
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
 // The only files the accessibility checker reads besides the script files that can hold JSX.
 const MARKUP_EXTENSIONS = new Set(['.html', '.htm', '.vue', '.svelte']);
@@ -12,30 +10,7 @@ const ACCESSIBILITY_EXTENSIONS = new Set(['.tsx', '.jsx', ...MARKUP_EXTENSIONS])
 const DEFAULT_TIMEOUT_MS = 20000;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-type CheckerCommand = 'perf' | 'rel' | 'maint' | 'sec' | 'a11y';
-
-interface LocalBinary {
-  projectRoot: string;
-  binary: string;
-}
-
-interface Launcher {
-  command: string;
-  args: string[];
-}
-
-/** What a checker prints with --json; only the findings matter here. */
-interface HookReport {
-  findings?: unknown;
-}
-
-/** The PostToolUse payload Claude Code sends on stdin. */
-interface HookInput {
-  cwd?: string;
-  tool_input?: { file_path?: unknown };
-}
-
-function readStdin(): string {
+function readStdin() {
   try {
     return fs.readFileSync(0, 'utf8');
   } catch {
@@ -43,14 +18,17 @@ function readStdin(): string {
   }
 }
 
-function findLocalBinary(startDirectory: string, stopRoot: string): LocalBinary | null {
+function findLocalBinary(startDirectory, stopRoot) {
   let directory = path.resolve(startDirectory);
   const boundary = path.resolve(stopRoot);
   for (;;) {
     const rel = path.relative(boundary, directory);
     if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return null;
-    const entry = path.join(directory, 'node_modules', 'loadwise', 'bin', 'loadwise.js');
-    if (fs.existsSync(entry)) return { projectRoot: directory, binary: entry };
+    const installedPackage = path.join(directory, 'node_modules', 'loadwise');
+    for (const entryPath of ['dist/bin/loadwise.js', 'bin/loadwise.js']) {
+      const entry = path.join(installedPackage, entryPath);
+      if (fs.existsSync(entry)) return { projectRoot: directory, binary: entry };
+    }
     const candidate = path.join(directory, 'node_modules', '.bin', 'loadwise');
     if (fs.existsSync(candidate)) return { projectRoot: directory, binary: candidate };
     if (directory === boundary) return null;
@@ -60,7 +38,7 @@ function findLocalBinary(startDirectory: string, stopRoot: string): LocalBinary 
   }
 }
 
-function launcherFor(binary: string, args: string[]): Launcher {
+function launcherFor(binary, args) {
   if (binary.endsWith('.js') || binary.endsWith('.cjs')) return { command: process.execPath, args: [binary, ...args] };
   const firstLine = fs.readFileSync(binary, 'utf8').split('\n', 1)[0];
   if (firstLine.startsWith('#!') && firstLine.includes('node')) {
@@ -69,7 +47,7 @@ function launcherFor(binary: string, args: string[]): Launcher {
   return { command: binary, args };
 }
 
-function runLoadwise(binary: string, args: string[], cwd: string, deadline: number): HookReport | null {
+function runLoadwise(binary, args, cwd, deadline) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return null;
   const launcher = launcherFor(binary, args);
@@ -88,14 +66,14 @@ function runLoadwise(binary: string, args: string[], cwd: string, deadline: numb
   }
 }
 
-function findingsFor(report: HookReport | null, relativeFile: string, checkerCommand: CheckerCommand): Finding[] {
-  const findings: Finding[] = report && Array.isArray(report.findings) ? report.findings : [];
+function findingsFor(report, relativeFile, checkerCommand) {
+  const findings = report && Array.isArray(report.findings) ? report.findings : [];
   return findings
     .filter((finding) => path.normalize(finding.file ?? '') === relativeFile)
     .map((finding) => ({ ...finding, checkerCommand }));
 }
 
-function formatFeedback(projectRoot: string, relativeFile: string, findings: Finding[]): string {
+function formatFeedback(projectRoot, relativeFile, findings) {
   const sourceArgument = "'./" + relativeFile.split(path.sep).join('/').replaceAll("'", "'\\''") + "'";
   const lines = findings.map((finding) => {
     const target = finding.checkerCommand === 'maint' ? '.' : sourceArgument;
@@ -107,12 +85,7 @@ function formatFeedback(projectRoot: string, relativeFile: string, findings: Fin
   return `loadwise found ${findings.length} issue(s) in ${relativeFile}. Check each finding against the actual code, callers and tests. Apply or adapt a justified change within the user's request. Keep intentional behavior and explain why.\n${lines.join('\n')}`;
 }
 
-function sourceFindings(
-  local: LocalBinary,
-  relativeFile: string,
-  safeRelativeFile: string,
-  deadline: number,
-): Finding[] {
+function sourceFindings(local, relativeFile, safeRelativeFile, deadline) {
   const perfReport = runLoadwise(local.binary, ['perf', safeRelativeFile, '--json'], local.projectRoot, deadline);
   const relReport = runLoadwise(local.binary, ['rel', safeRelativeFile, '--json'], local.projectRoot, deadline);
   const secReport = runLoadwise(local.binary, ['sec', safeRelativeFile, '--json'], local.projectRoot, deadline);
@@ -131,14 +104,13 @@ function sourceFindings(
   ];
 }
 
-function main(): void {
-  const input: HookInput | null = JSON.parse(readStdin());
+function main() {
+  const input = JSON.parse(readStdin());
   const filePath = input?.tool_input?.file_path;
   if (typeof filePath !== 'string') return;
   const extension = path.extname(filePath).toLowerCase();
   const isSourceFile = SOURCE_EXTENSIONS.has(extension);
   if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension)) return;
-
   const workspaceRoot = path.resolve(input?.cwd ?? process.cwd());
   const absoluteFile = path.resolve(workspaceRoot, filePath);
   if (!fs.existsSync(absoluteFile)) return;
@@ -151,7 +123,6 @@ function main(): void {
     relativeFile.split(path.sep).includes('node_modules')
   )
     return;
-
   const safeRelativeFile = relativeFile.startsWith('-') ? `./${relativeFile}` : relativeFile;
   const parsedTimeout = Number(process.env.LOADWISE_HOOK_TIMEOUT_MS);
   const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : DEFAULT_TIMEOUT_MS;
@@ -167,7 +138,6 @@ function main(): void {
       : []),
   ];
   if (findings.length === 0) return;
-
   process.stdout.write(
     JSON.stringify({ decision: 'block', reason: formatFeedback(local.projectRoot, relativeFile, findings) }),
   );

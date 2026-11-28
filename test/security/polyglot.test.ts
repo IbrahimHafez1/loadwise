@@ -9,6 +9,7 @@ import { checkSecurityPolyglot } from '../../lib/security/polyglot.js';
 import { main as securityMain, usage as securityUsage } from '../../lib/security/cli.js';
 import type { FileMap } from '../types/project-files.js';
 import { resolveBinaryPath } from '@ast-grep/cli/postinstall.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 let nativeAvailable = false;
 try {
@@ -30,7 +31,7 @@ function fixture(context: TestContext, files: FileMap): string {
   return directory;
 }
 
-const securityRuleRoot = path.resolve(import.meta.dirname, '../../polyglot/security');
+const securityRuleRoot = packagePath('polyglot/security');
 const expectedRulesByLanguage: Record<string, readonly string[]> = {
   'python.yml': ['python-insecure-deserialization', 'python-unsafe-yaml-load', 'python-subprocess-shell-true'],
   'go.yml': ['go-exec-command-shell', 'go-sql-sprintf-injection'],

@@ -6,9 +6,10 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { keepChangedFindings, parseChangedLines, fileKey } from '../../lib/performance/changed-lines.js';
 import { parseReport } from '../types/cli-report.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const slowExample = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const slowExample = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const directory = path.resolve('project');
 
 function inDirectory(relative: string) {
@@ -163,7 +164,7 @@ test('--changed-since compares the working tree with a ref', (context) => {
 test('a staged Prisma schema is checked for foreign keys even when no TypeScript changed', (context) => {
   const { root, git, run } = gitRepository(context);
   const schema = path.join(root, 'schema.prisma');
-  fs.copyFileSync(path.join(import.meta.dirname, 'fixtures/schema/prisma-shop/prisma/schema.prisma'), schema);
+  fs.copyFileSync(packagePath('test/performance/fixtures/schema/prisma-shop/prisma/schema.prisma'), schema);
   git('add', 'schema.prisma');
   const staged = run('--staged', '--json');
   assert.equal(staged.status, 1, staged.stderr);

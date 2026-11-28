@@ -16,10 +16,11 @@ import { adaptProgram } from '../../lib/performance/native-checker.js';
 import nativeSyntax from '../../lib/performance/native-syntax.js';
 import { withProgram } from '../performance/helpers.js';
 import { functionSummaries } from '../../lib/shared/function-summaries.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const native = process.env.PERF_CHECK_TEST_NATIVE === '1';
 
-const root = path.resolve(import.meta.dirname, '../performance/virtual-project');
+const root = packagePath('test/performance/virtual-project');
 
 function withNativeProgram<Result>(
   source: string,

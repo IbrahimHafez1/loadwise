@@ -48,7 +48,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
+      - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
 
   # Windows is the slowest runner, so its tests are split across three jobs. It runs the newest Node only; Node-version
   # differences already show on Ubuntu.
@@ -68,7 +68,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
+      - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
 
   # macOS has case-insensitive paths, /private/var temp folders and its own native TypeScript binary, so it runs the
   # whole suite, split across two jobs, and the native engine's performance tests in a third. Two shards rather than
@@ -89,7 +89,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node scripts/run-tests.js --test-shard=${{ matrix.shard }}/2
+      - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/2
 
   macos-native-engine:
     name: performance tests on the native engine (macos-latest)
@@ -103,7 +103,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node --import ./test/manual-session.js --test --test-concurrency=2 test/performance/*.test.js
+      - run: node --import ./dist/test/manual-session.js --test --test-concurrency=2 dist/test/performance/*.test.js
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 
@@ -119,7 +119,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node --import ./test/manual-session.js --test --test-concurrency=2 test/performance/*.test.js
+      - run: node --import ./dist/test/manual-session.js --test --test-concurrency=2 dist/test/performance/*.test.js
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 

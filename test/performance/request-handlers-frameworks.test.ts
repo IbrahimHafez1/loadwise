@@ -15,10 +15,11 @@ import { selectNativeSyntax } from '../../lib/performance/compiler.js';
 import { adaptProgram } from '../../lib/performance/native-checker.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
 import nativeSyntax from '../../lib/performance/native-syntax.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const RULE_ID = 'unbounded-list-query';
 const useNative = process.env.PERF_CHECK_TEST_NATIVE === '1';
-const virtualRoot = path.join(import.meta.dirname, 'virtual-project');
+const virtualRoot = packagePath('test/performance/virtual-project');
 const prismaStub = {
   'node_modules/@prisma/client/index.d.ts': "export * from '.prisma/client';",
   'node_modules/.prisma/client/index.d.ts': `export interface UserDelegate {

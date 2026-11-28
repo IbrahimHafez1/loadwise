@@ -6,9 +6,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { RULE_DOCS_DIR, isChecker, isFixable, readPages, readRegistry, renderReadme } from '../../scripts/rule-docs.js';
 import { ruleDocUrl } from '../../lib/shared/rule-docs.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
-const binEntry = path.join(root, 'bin', 'loadwise.js');
+const root = packageRoot;
+const binEntry = path.join(root, 'dist/bin/loadwise.js');
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
 const packageJson: { files: string[] } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const helpText = spawnSync(process.execPath, [binEntry, '--help'], { encoding: 'utf8' }).stdout;
@@ -31,6 +32,8 @@ function runtimeRequires(entryFile: string, seen = new Set<string>()): Set<strin
   seen.add(entryFile);
   const source = fs.readFileSync(entryFile, 'utf8');
   const relativeLiterals = [...source.matchAll(/['"](\.{1,2}\/[\w./-]+)['"]/g)].map((match) => match[1]);
+  // Assets kept at the package root, such as the polyglot rule files, are named from it.
+  for (const [, asset] of source.matchAll(/packagePath\('([\w./-]+\.\w+)'\)/g)) seen.add(path.join(root, asset));
   for (const literal of relativeLiterals) {
     const target = [literal, `${literal}.js`, `${literal}/index.js`, `${literal}.cjs`, `${literal}/index.cjs`]
       .map((candidate) => path.resolve(path.dirname(entryFile), candidate))
@@ -43,14 +46,16 @@ function runtimeRequires(entryFile: string, seen = new Set<string>()): Set<strin
 
 test('package.json files covers every runtime require reachable from bin/', () => {
   const entries = fs
-    .readdirSync(path.join(root, 'bin'))
+    .readdirSync(path.join(root, 'dist', 'bin'))
     .filter((name) => name.endsWith('.js') || name.endsWith('.cjs'))
-    .map((name) => path.join(root, 'bin', name));
+    .map((name) => path.join(root, 'dist', 'bin', name));
   const reachable = entries.flatMap((entry) => [...runtimeRequires(entry)]);
   assert.ok(
     reachable.some((file) => file.includes(path.join('lib', 'maintainability'))),
     'bin reaches the maintainability checker',
   );
+  const missing = reachable.filter((file) => !fs.existsSync(file)).map((file) => path.relative(root, file));
+  assert.deepEqual(missing, [], `missing runtime files: ${missing.join(', ')}`);
   const patterns = packageJson.files.map((entry) => entry.replace(/\/$/, ''));
   const uncovered = reachable
     .map((file) => path.relative(root, file).split(path.sep).join('/'))
@@ -152,10 +157,14 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   assert.ok(packedPaths.length > 0, 'npm pack reported no files');
   assert.ok(packedPaths.includes('examples/slow.ts'), 'npm pack should include examples/slow.ts');
   assert.ok(packedPaths.includes('examples/indexed.ts'), 'npm pack should include examples/indexed.ts');
+  assert.ok(packedPaths.includes('plugin/hooks/check-edited-file.mjs'), 'npm pack should include the plugin hook');
+  assert.ok(packedPaths.includes('plugin/hooks/hooks.json'), 'npm pack should include the plugin hook manifest');
   const ctsSources = packedPaths.filter((filePath) => filePath.endsWith('.cts'));
   assert.deepEqual(ctsSources, [], `npm pack should not include .cts sources: ${ctsSources.join(', ')}`);
   const implTsSources = packedPaths.filter(
     (filePath) => filePath.endsWith('.ts') && !filePath.endsWith('.d.ts') && !filePath.startsWith('examples/'),
   );
   assert.deepEqual(implTsSources, [], `npm pack should not include .ts sources: ${implTsSources.join(', ')}`);
+  const devOutput = packedPaths.filter((filePath) => /^dist\/(?:test|scripts|bench)\//.test(filePath));
+  assert.deepEqual(devOutput, [], `npm pack should not include tests, scripts or benchmarks: ${devOutput.join(', ')}`);
 });

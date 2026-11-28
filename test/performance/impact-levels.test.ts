@@ -7,6 +7,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { knownRules, impactByRule } from '../../lib/performance/rule-ids.js';
 import { impactLevels } from '../../lib/shared/impact-levels.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 interface ImpactReportFinding {
   ruleId: string;
@@ -60,7 +61,7 @@ test('the impact table names no rule that does not exist', () => {
 });
 
 test('the README lists the impact level of every performance rule', () => {
-  const readme = fs.readFileSync(path.resolve(import.meta.dirname, '../../README.md'), 'utf8');
+  const readme = fs.readFileSync(packagePath('README.md'), 'utf8');
   // syntax-error skips the file instead of becoming a finding, so the rule index has no row for it.
   const wrong = Object.entries(impactByRule).filter(
     ([rule, level]) =>

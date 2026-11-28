@@ -6,9 +6,10 @@ import test, { type TestContext } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { pillarOfRule } from '../../lib/shared/rule-registry.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.resolve(import.meta.dirname, '../..');
-const bin = path.join(root, 'bin/loadwise.js');
+const root = packageRoot;
+const bin = path.join(root, 'dist/bin/loadwise.js');
 const fakeSubcommands = pathToFileURL(path.join(import.meta.dirname, 'fake-subcommands.js')).href;
 
 function run(args: string[], nodeOptions: string[] = [], checker = 'perf') {
