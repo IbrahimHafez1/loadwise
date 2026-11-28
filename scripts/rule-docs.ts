@@ -183,7 +183,8 @@ const groupSlug = (group: string): string =>
     .replaceAll(/[^a-z0-9]+/g, '-')
     .replaceAll(/^-|-$/g, '');
 
-const escapeCell = (text: string): string => text.replaceAll('|', '\\|');
+// Backslashes are escaped first: otherwise a description's `\|` becomes `\\|`, where the pipe ends the cell.
+const escapeCell = (text: string): string => text.replaceAll('\\', '\\\\').replaceAll('|', '\\|');
 
 function indexRow(page: RulePage): string {
   const rule = `<a id="${page.id}"></a>[\`${page.id}\`](${RULE_DOCS_DIR}/${page.id}.md)`;
@@ -378,6 +379,7 @@ export {
   renderReadme,
   renderSiteConfig,
   renderSitePages,
+  escapeCell,
   escapeMdx,
   siteGuideFiles,
 };
