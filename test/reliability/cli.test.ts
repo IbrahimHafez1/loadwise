@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
+import { tempProject } from '../shared/temp-project.js';
 
 interface SourceReport {
   findings: Finding[];
@@ -35,11 +35,11 @@ const tsconfig = JSON.stringify({
 });
 
 function project(context: TestContext): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-rel-cli-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(directory, 'tsconfig.json'), tsconfig);
-  fs.writeFileSync(path.join(directory, 'service.ts'), handlerSource);
-  return directory;
+  return tempProject(
+    context,
+    { 'tsconfig.json': tsconfig, 'service.ts': handlerSource },
+    { prefix: 'loadwise-rel-cli-' },
+  );
 }
 
 function loadwise(directory: string, ...args: string[]) {

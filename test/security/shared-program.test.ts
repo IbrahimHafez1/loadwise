@@ -1,8 +1,6 @@
 // perf and sec selected together build the TypeScript Program once and report what separate runs
 // report.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { analyzeSources, performanceAnalyzers } from '../../lib/performance/projects.js';
@@ -10,10 +8,9 @@ import * as security from '../../lib/security/cli.js';
 import type { TestContext } from 'node:test';
 import type { SourceAnalyzer } from '../../lib/performance/types/source-analyzer.js';
 import type { Finding, ProgramAdapter } from '../../lib/shared/types.js';
+import { tempProject } from '../shared/temp-project.js';
 
 function project(context: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-shared-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const files = {
     'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, types: [] }, include: ['*.ts'] }),
     'node_modules/@types/pg/index.d.ts': 'export class Pool { query(text: string): Promise<unknown> }',
@@ -23,10 +20,7 @@ function project(context: TestContext) {
       'export const allowed = (ids: string[], all: string[]) => ids.filter((id) => all.includes(id));',
     ].join('\n'),
   };
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), text);
-  }
+  const root = tempProject(context, files, { prefix: 'loadwise-shared-' });
   return path.join(root, 'tsconfig.json');
 }
 

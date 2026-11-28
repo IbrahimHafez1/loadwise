@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { tempProject } from '../shared/temp-project.js';
 
 interface SourceReport {
   scannedFiles: number;
@@ -38,10 +38,7 @@ const tsxSource = 'export const Logo = () => <img src="logo.png" />;\n';
 const htmlSource = '<html><body><img src="x"><button>Go</button></body></html>\n';
 
 function createProject(context: TestContext, files: Record<string, string>): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-a11y-cli-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), text);
-  return directory;
+  return tempProject(context, files, { prefix: 'loadwise-a11y-cli-' });
 }
 
 function frontendProject(context: TestContext): string {

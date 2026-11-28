@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Node } from 'typescript';
+import { tempProject } from '../shared/temp-project.js';
 import { ts } from '../../lib/performance/engine/compiler.js';
 import { checkBoundaryAccess } from '../../lib/reliability/boundary-access.js';
 import fixBuilders from '../../lib/reliability/site-fixes/boundary-access.js';
@@ -26,9 +26,7 @@ const prelude = [
 ].join('\n');
 
 function scratch(context: TestContext): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-boundary-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return tempProject(context, {}, { prefix: 'loadwise-boundary-' });
 }
 
 function analyze(
