@@ -9,8 +9,8 @@
 // untrusted when it traces to the URL, the referrer, cookies, a postMessage payload or a form
 // field; other dynamic values are contextual.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
+import { staticMemberName, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { moduleName } from '../bindings.js';
-import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
 import type {
   BinaryExpression,
@@ -22,7 +22,6 @@ import type {
   JsxAttribute,
   Node,
   ObjectBindingPattern,
-  ObjectLiteralElementLike,
   ObjectLiteralExpression,
   ParameterDeclaration,
   PropertyAccessExpression,
@@ -151,14 +150,34 @@ function declaredInitializer(identifier: Identifier, context: SecurityRuleContex
   return variable && ts.isVariableDeclaration(variable) ? variable.initializer : undefined;
 }
 
-// Parentheses, `as`, `!` and `await` removed. bindings.cjs offers the same, but its type-assertion
-// check is missing from the native syntax, which would skip every file this module reads.
+// Parentheses, assertions and `await` removed: a traced value is the awaited one.
 function unwrap(expression: Expression): Expression;
 function unwrap(expression: Expression | undefined): Expression | undefined;
 function unwrap(expression: Expression | undefined): Expression | undefined {
-  let value = expression && ts.skipOuterExpressions(expression);
-  while (value && ts.isAwaitExpression(value)) value = ts.skipOuterExpressions(value.expression);
+  let value = unwrapExpression(expression);
+  while (value && ts.isAwaitExpression(value)) value = unwrapExpression(value.expression);
   return value;
+}
+
+interface MemberRead {
+  receiver: Expression;
+  name: string;
+  // The node the checker resolves to the member's declaration.
+  nameNode: Node;
+}
+
+// `a.b` and `a['b']`; undefined for `a.#b` and a dynamic key.
+function memberRead(node: Node): MemberRead | undefined {
+  const name = staticMemberName(node);
+  if (name === undefined) return;
+  if (ts.isPropertyAccessExpression(node)) return { receiver: node.expression, name, nameNode: node.name };
+  if (ts.isElementAccessExpression(node)) return { receiver: node.expression, name, nameNode: node.argumentExpression };
+}
+
+// `escape(x)`, `_.escape(x)`, `_['escape'](x)` and `(_.escape)(x)`: the called name.
+function calledName(call: CallExpression) {
+  const callee = unwrap(call.expression);
+  return ts.isIdentifier(callee) ? callee.text : memberRead(callee)?.name;
 }
 
 function requiredModule(initializer: Expression | undefined): string | undefined {
@@ -218,6 +237,8 @@ function originModule(expression: Expression, context: SecurityRuleContext, dept
   if (ts.isCallExpression(node)) return originModule(node.expression, context, depth + 1);
   if (ts.isPropertyAccessExpression(node))
     return annotatedModule(node, context) ?? originModule(node.expression, context, depth + 1);
+  if (ts.isElementAccessExpression(node))
+    return staticMemberName(node) === undefined ? undefined : originModule(node.expression, context, depth + 1);
   if (!ts.isIdentifier(node)) return;
   const bound = moduleOfDeclaration(declarationsOf(node, context)[0]) ?? annotatedModule(node, context);
   if (bound) return bound;
@@ -228,7 +249,7 @@ function originModule(expression: Expression, context: SecurityRuleContext, dept
 function isSafeOutputCall(call: CallExpression, context: SecurityRuleContext) {
   const module = originModule(call.expression, context);
   if (!module) return false;
-  const method = calleeName(call);
+  const method = calledName(call);
   return (
     SAFE_OUTPUT_MODULES.has(module) ||
     (ESCAPING_MODULES.has(module) && method !== undefined && ESCAPE_METHODS.has(method))
@@ -237,19 +258,19 @@ function isSafeOutputCall(call: CallExpression, context: SecurityRuleContext) {
 
 // `value.replace(/</g, '&lt;')`: a replacement whose pattern targets markup characters.
 function isMarkupEscapingReplace(call: CallExpression) {
-  const name = calleeName(call);
+  const name = calledName(call);
   if (name !== 'replace' && name !== 'replaceAll') return false;
   const pattern = call.arguments[0];
   return Boolean(pattern) && /[<&]/.test(pattern.getText());
 }
 
-// `window.location.hash` -> { root: <window identifier>, path: 'window.location.hash' }.
+// `window['location'].hash` -> { root: <window identifier>, path: 'window.location.hash' }.
 function memberChain(node: Expression) {
   const names: string[] = [];
   let current = unwrap(node);
-  while (ts.isPropertyAccessExpression(current)) {
-    names.unshift(current.name.text);
-    current = unwrap(current.expression);
+  for (let member = memberRead(current); member; member = memberRead(current)) {
+    names.unshift(member.name);
+    current = unwrap(member.receiver);
   }
   return ts.isIdentifier(current) ? { root: current, path: [current.text, ...names].join('.') } : undefined;
 }
@@ -261,9 +282,9 @@ function urlControlledLabel(node: Expression, context: SecurityRuleContext) {
   return matches ? `\`${chain.path}\`` : undefined;
 }
 
-function isMessageEventData(node: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (node.name.text !== 'data') return false;
-  const typeName = context.checker.getTypeAtLocation(node.expression).getSymbol()?.name;
+function isMessageEventData(member: MemberRead, context: SecurityRuleContext) {
+  if (member.name !== 'data') return false;
+  const typeName = context.checker.getTypeAtLocation(member.receiver).getSymbol()?.name;
   return typeName === 'MessageEvent';
 }
 
@@ -272,15 +293,17 @@ function assessMember(
   context: SecurityRuleContext,
   depth: number,
 ): Assessment | undefined {
-  const label = ts.isPropertyAccessExpression(node) ? untrustedMemberLabel(node, context) : undefined;
+  const label = untrustedMemberLabel(node, context);
   return label ? untrustedValue(label) : assess(node.expression, context, depth + 1);
 }
 
-function untrustedMemberLabel(node: PropertyAccessExpression, context: SecurityRuleContext) {
+function untrustedMemberLabel(node: PropertyAccessExpression | ElementAccessExpression, context: SecurityRuleContext) {
   const urlLabel = urlControlledLabel(node, context);
   if (urlLabel) return urlLabel;
-  if (isMessageEventData(node, context)) return 'The `postMessage` payload';
-  if (node.name.text === 'value' && declaredInDomInterface(node.name, context, FORM_FIELD_INTERFACES))
+  const member = memberRead(node);
+  if (!member) return;
+  if (isMessageEventData(member, context)) return 'The `postMessage` payload';
+  if (member.name === 'value' && declaredInDomInterface(member.nameNode, context, FORM_FIELD_INTERFACES))
     return 'A form field value';
 }
 
@@ -306,11 +329,10 @@ function assessCall(call: CallExpression, context: SecurityRuleContext, depth: n
   if (isSafeOutputCall(call, context) || isMarkupEscapingReplace(call)) return;
   if (isRemoteCall(call, context)) return remoteValue('Fetched data');
   const callee = unwrap(call.expression);
-  const nameNode = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
-  if (!ts.isIdentifier(nameNode) || !declaredInDefaultLibrary(nameNode, context)) return unknownValue;
-  const inputs: Expression[] = ts.isPropertyAccessExpression(callee)
-    ? [callee.expression, ...call.arguments]
-    : [...call.arguments];
+  const method = memberRead(callee);
+  if (!method && !ts.isIdentifier(callee)) return unknownValue;
+  if (!declaredInDefaultLibrary(method ? method.nameNode : callee, context)) return unknownValue;
+  const inputs: Expression[] = method ? [method.receiver, ...call.arguments] : [...call.arguments];
   return strongest(inputs.map((input) => assess(input, context, depth + 1)));
 }
 
@@ -372,35 +394,35 @@ function assignedText(assignment: BinaryExpression) {
 
 function checkAssignment(node: BinaryExpression, context: SecurityRuleContext) {
   if (context.fileContext.isTestSource || !assignedText(node)) return;
-  const left = unwrap(node.left);
-  if (!ts.isPropertyAccessExpression(left) || !DOM_HTML_PROPS.has(left.name.text)) return;
-  if (!declaredInDomInterface(left.name, context, HTML_HOLDER_INTERFACES)) return;
+  const target = memberRead(unwrap(node.left));
+  if (!target || !DOM_HTML_PROPS.has(target.name)) return;
+  if (!declaredInDomInterface(target.nameNode, context, HTML_HOLDER_INTERFACES)) return;
   reportDynamicValue(node, context, {
     ruleId: 'dom-xss-sink',
-    sink: `\`${left.name.text}\``,
+    sink: `\`${target.name}\``,
     value: node.right,
     advice: 'Use `textContent` for plain text, or sanitize HTML with `DOMPurify.sanitize(...)` first.',
   });
 }
 
-function checkDomHtmlMethod(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  const method = DOM_HTML_METHODS.get(callee.name.text);
-  if (!method || !declaredInDomInterface(callee.name, context, method.interfaces)) return;
-  const html = call.arguments[method.htmlArgument];
+function checkDomHtmlMethod(call: CallExpression, method: MemberRead, context: SecurityRuleContext) {
+  const sink = DOM_HTML_METHODS.get(method.name);
+  if (!sink || !declaredInDomInterface(method.nameNode, context, sink.interfaces)) return;
+  const html = call.arguments[sink.htmlArgument];
   if (!html) return;
   reportDynamicValue(call, context, {
     ruleId: 'dom-xss-sink',
-    sink: `\`${callee.name.text}()\``,
+    sink: `\`${method.name}()\``,
     value: html,
     advice: 'Build DOM nodes safely or sanitize with `DOMPurify.sanitize(...)` first.',
   });
 }
 
-function checkAngularBypass(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
+function checkAngularBypass(call: CallExpression, method: MemberRead, context: SecurityRuleContext) {
   if (originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE || !call.arguments[0]) return;
   reportDynamicValue(call, context, {
     ruleId: 'angular-bypass-security-trust',
-    sink: `\`${callee.name.text}()\``,
+    sink: `\`${method.name}()\``,
     value: call.arguments[0],
     advice:
       "This disables Angular's built-in sanitization: sanitize the value with `DOMPurify.sanitize(...)` or avoid bypassing `DomSanitizer`.",
@@ -421,8 +443,8 @@ function isSensitiveKey(key: string) {
   return SENSITIVE_KEY_WORDS.test(normalized) && !NON_SECRET_KEY_WORDS.test(normalized);
 }
 
-function checkStorage(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (!declaredInDomInterface(callee.name, context, STORAGE_INTERFACES) || !call.arguments[0]) return;
+function checkStorage(call: CallExpression, method: MemberRead, context: SecurityRuleContext) {
+  if (!declaredInDomInterface(method.nameNode, context, STORAGE_INTERFACES) || !call.arguments[0]) return;
   const key = literalKeyText(call.arguments[0], context.checker);
   if (!key || !isSensitiveKey(key)) return;
   context.report(
@@ -432,11 +454,6 @@ function checkStorage(call: CallExpression, callee: PropertyAccessExpression, co
   );
 }
 
-function propertyKey(property: ObjectLiteralElementLike): string | undefined {
-  const name = property.name;
-  return name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? name.text : undefined;
-}
-
 function wildcardTargetOrigin(call: CallExpression) {
   const argument = call.arguments[1] && unwrap(call.arguments[1]);
   if (!argument) return false;
@@ -444,7 +461,7 @@ function wildcardTargetOrigin(call: CallExpression) {
   if (!ts.isObjectLiteralExpression(argument)) return false;
   const targetOrigin = argument.properties.find(
     (property): property is PropertyAssignment =>
-      ts.isPropertyAssignment(property) && propertyKey(property) === 'targetOrigin',
+      ts.isPropertyAssignment(property) && staticPropertyName(property.name) === 'targetOrigin',
   );
   const value = targetOrigin && unwrap(targetOrigin.initializer);
   return !!value && ts.isStringLiteralLike(value) && value.text === '*';
@@ -454,13 +471,13 @@ function carriesSensitiveKey(message: Expression | undefined) {
   const payload = message && unwrap(message);
   if (!payload || !ts.isObjectLiteralExpression(payload)) return false;
   return payload.properties.some((property) => {
-    const key = property.name && propertyKey(property);
+    const key = staticPropertyName(property.name);
     return key !== undefined && isSensitiveKey(key);
   });
 }
 
-function checkPostMessageSender(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (!declaredInDomInterface(callee.name, context, WINDOW_INTERFACES) || !wildcardTargetOrigin(call)) return;
+function checkPostMessageSender(call: CallExpression, method: MemberRead, context: SecurityRuleContext) {
+  if (!declaredInDomInterface(method.nameNode, context, WINDOW_INTERFACES) || !wildcardTargetOrigin(call)) return;
   context.report(
     call,
     'postmessage-missing-origin-check',
@@ -483,12 +500,22 @@ function messageHandler(expression: Expression, context: SecurityRuleContext): S
 // aliased).
 function membersUsed(use: Node): string[] | undefined {
   const parent = use.parent;
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === use) return [parent.name.text];
+  if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === use) {
+    const name = staticMemberName(parent);
+    return name === undefined ? undefined : [name];
+  }
   if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) return bindingMembers(parent.name);
 }
 
 function bindingMembers(pattern: ObjectBindingPattern) {
-  return pattern.elements.map((element) => (element.propertyName ?? element.name).getText());
+  return pattern.elements.flatMap((element) => {
+    const name = element.propertyName
+      ? staticPropertyName(element.propertyName)
+      : ts.isIdentifier(element.name)
+        ? element.name.text
+        : undefined;
+    return name === undefined ? [] : [name];
+  });
 }
 
 function eventUses(handler: SignatureDeclaration, parameter: ParameterDeclaration, context: SecurityRuleContext) {
@@ -524,14 +551,14 @@ function readsMessageWithoutSenderCheck(handler: SignatureDeclaration, context: 
 
 // `self` is the worker scope in worker files, which have no page to spoof; only a page's own window
 // is checked.
-function listensOnWindow(callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  const receiver = unwrap(callee.expression);
+function listensOnWindow(method: MemberRead, context: SecurityRuleContext) {
+  const receiver = unwrap(method.receiver);
   if (ts.isIdentifier(receiver) && receiver.text === 'self') return false;
-  return declaredInDomInterface(callee.name, context, WINDOW_INTERFACES);
+  return declaredInDomInterface(method.nameNode, context, WINDOW_INTERFACES);
 }
 
-function checkMessageListener(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (call.arguments.length < 2 || !listensOnWindow(callee, context)) return;
+function checkMessageListener(call: CallExpression, method: MemberRead, context: SecurityRuleContext) {
+  if (call.arguments.length < 2 || !listensOnWindow(method, context)) return;
   const eventName = unwrap(call.arguments[0]);
   if (!ts.isStringLiteralLike(eventName) || eventName.text !== 'message') return;
   const handler = messageHandler(call.arguments[1], context);
@@ -543,7 +570,7 @@ function checkMessageListener(call: CallExpression, callee: PropertyAccessExpres
   );
 }
 
-type CallHandler = (call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) => void;
+type CallHandler = (call: CallExpression, method: MemberRead, context: SecurityRuleContext) => void;
 
 const callHandlers = new Map<string, CallHandler>([
   ...[...DOM_HTML_METHODS.keys()].map((name): [string, CallHandler] => [name, checkDomHtmlMethod]),
@@ -555,9 +582,8 @@ const callHandlers = new Map<string, CallHandler>([
 
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
   if (context.fileContext.isTestSource) return;
-  const callee = unwrap(call.expression);
-  if (!ts.isPropertyAccessExpression(callee)) return;
-  callHandlers.get(callee.name.text)?.(call, callee, context);
+  const method = memberRead(unwrap(call.expression));
+  if (method) callHandlers.get(method.name)?.(call, method, context);
 }
 
 function importedModules(sourceFile: SourceFile) {
@@ -602,7 +628,7 @@ function htmlProperty(object: ObjectLiteralExpression) {
   return object.properties.find(
     (property): property is PropertyAssignment | ShorthandPropertyAssignment =>
       (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
-      propertyKey(property) === '__html',
+      staticPropertyName(property.name) === '__html',
   );
 }
 
@@ -631,7 +657,7 @@ function checkJsxAttribute(attribute: JsxAttribute, context: SecurityRuleContext
 function isVueRenderOptions(property: PropertyAssignment, context: SecurityRuleContext) {
   const owner = property.parent.parent;
   if (ts.isPropertyAssignment(owner)) {
-    return propertyKey(owner) === 'domProps' && importsPackage(property.getSourceFile(), ['vue']);
+    return staticPropertyName(owner.name) === 'domProps' && importsPackage(property.getSourceFile(), ['vue']);
   }
   const isCall = ts.isCallExpression(owner) && ts.isIdentifier(owner.expression);
   return isCall && moduleOfDeclaration(declarationsOf(owner.expression, context)[0]) === 'vue';
@@ -639,7 +665,7 @@ function isVueRenderOptions(property: PropertyAssignment, context: SecurityRuleC
 
 function checkProperty(property: Node, context: SecurityRuleContext) {
   if (context.fileContext.isTestSource || !ts.isPropertyAssignment(property)) return;
-  if (propertyKey(property) !== 'innerHTML' || !isVueRenderOptions(property, context)) return;
+  if (staticPropertyName(property.name) !== 'innerHTML' || !isVueRenderOptions(property, context)) return;
   reportDynamicValue(property, context, {
     ruleId: 'vue-v-html-unsanitized',
     sink: 'a Vue render function `innerHTML`',

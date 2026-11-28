@@ -1,5 +1,6 @@
 // Syntax helpers shared by the exposure rules: option objects, literal values and call shapes.
 import { ts } from '../../performance/engine/compiler.js';
+import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type {
   CallExpression,
   Expression,
@@ -15,7 +16,7 @@ import type { CheckerAdapter } from '../../shared/types.js';
 function unwrap(expression: Expression): Expression;
 function unwrap(expression: Expression | undefined): Expression | undefined;
 function unwrap(expression: Expression | undefined): Expression | undefined {
-  return expression && ts.skipOuterExpressions(expression);
+  return unwrapExpression(expression);
 }
 
 function nameText(name: Node): string | undefined {
