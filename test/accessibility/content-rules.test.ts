@@ -53,6 +53,12 @@ test('link-text-not-descriptive flags generic link text in JSX', () => {
       '<a href="/x" {...props}>here</a>',
       '<a href="/x"></a>',
       '<Link href="/x">here</Link>',
+      '<a id="top">here</a>',
+      '<a href="/x" hidden>here</a>',
+      '<a href="/x" aria-hidden="true">here</a>',
+      '<div hidden><a href="/x">here</a></div>',
+      '<div aria-hidden="true"><a href="/x">here</a></div>',
+      '<a href="/x">Learn more?</a>',
     ],
   );
 });
@@ -61,7 +67,7 @@ test('link-text-not-descriptive flags generic link text in html, Vue, Svelte and
   assertTemplate(
     'page.html',
     'a11y-link-text-not-descriptive',
-    ['<a href="/x">Click here</a>', '<A HREF="/x">Read more</A>'],
+    ['<a href="/x">Click here</a>', '<A HREF="/x">Read more</A>', '<a href="/x">Read more?</a>'],
     [
       '<a href="/x">Pricing</a>',
       '<a href="/x" aria-label="Pricing">here</a>',
@@ -75,6 +81,14 @@ test('link-text-not-descriptive flags generic link text in html, Vue, Svelte and
   assert.deepEqual(templateRuleIds('Card.vue', '<template><a href="/x">read more</a></template>'), [
     'a11y-link-text-not-descriptive',
   ]);
+  assert.deepEqual(templateRuleIds('Card.vue', '<template><a href="/x" v-text="label">here</a></template>'), []);
+  assert.deepEqual(templateRuleIds('Card.vue', '<template><a href="/x" v-html="label">here</a></template>'), []);
+  assert.deepEqual(templateRuleIds('card.component.html', '<a routerLink="/x" [innerHTML]="label">here</a>'), []);
+  assert.deepEqual(templateRuleIds('card.component.html', '<a routerLink="/x" [textContent]="label">here</a>'), []);
+  assert.deepEqual(templateRuleIds('Card.vue', '<template><a :to="route">here</a></template>'), [
+    'a11y-link-text-not-descriptive',
+  ]);
+  assert.deepEqual(templateRuleIds('Card.vue', '<template><a id="x">here</a></template>'), []);
   assert.deepEqual(templateRuleIds('Card.svelte', '<a href="/x">here</a>'), ['a11y-link-text-not-descriptive']);
   assert.deepEqual(templateRuleIds('Card.svelte', '<a href="/x">{label}</a>'), []);
   assert.deepEqual(templateRuleIds('card.component.html', '<a routerLink="/x">click here</a>'), [
@@ -85,7 +99,12 @@ test('link-text-not-descriptive flags generic link text in html, Vue, Svelte and
 test('media-autoplay flags autoplay without muted', () => {
   assertJsx(
     'a11y-media-autoplay',
-    ['<video autoPlay src="a.mp4" />', '<audio autoPlay />'],
+    [
+      '<video autoPlay src="a.mp4" />',
+      '<audio autoPlay />',
+      '<video autoPlay={true} />',
+      '<video autoPlay controls hidden />',
+    ],
     [
       '<video autoPlay muted />',
       '<video autoPlay controls />',
@@ -93,6 +112,8 @@ test('media-autoplay flags autoplay without muted', () => {
       '<video src="a.mp4" controls />',
       '<video autoPlay={false} />',
       '<video autoPlay={shouldPlay} />',
+      '<video autoPlay muted={false} />',
+      '<video autoPlay controls={false} />',
       '<Video autoPlay />',
       '<video autoPlay {...props} />',
     ],
@@ -100,7 +121,13 @@ test('media-autoplay flags autoplay without muted', () => {
   assertTemplate(
     'page.html',
     'a11y-media-autoplay',
-    ['<video autoplay src="a.mp4"></video>', '<audio autoplay></audio>'],
+    [
+      '<video autoplay src="a.mp4"></video>',
+      '<audio autoplay></audio>',
+      '<video autoplay="false"></video>',
+      '<video autoplay controls hidden></video>',
+      '<div hidden><video autoplay controls></video></div>',
+    ],
     ['<video autoplay muted></video>', '<video controls></video>'],
   );
   assert.deepEqual(templateRuleIds('Hero.vue', '<template><video autoplay loop></video></template>'), [
@@ -121,6 +148,11 @@ test('input-missing-autocomplete flags personal-data inputs without autocomplete
       '<input name="postalCode" aria-label="Code" />',
       '<input name="cc-number" aria-label="Card" />',
       '<input name="street-address" aria-label="Street" />',
+      '<input type="email" value="" aria-label="Email" />',
+      '<input type="email" defaultValue="" aria-label="Email" />',
+      '<input name="contact" id="email" aria-label="Email" />',
+      '<input name="address-line1" aria-label="Street" />',
+      '<input name="firstName" aria-label="First" />',
     ],
     [
       '<input type="email" autoComplete="email" aria-label="Email" />',
@@ -133,6 +165,9 @@ test('input-missing-autocomplete flags personal-data inputs without autocomplete
       '<input type="email" readOnly aria-label="Email" />',
       '<input type="email" disabled aria-label="Email" />',
       '<input type="email" value={from} aria-label="Email" />',
+      '<input type="email" value="a@b.c" aria-label="Email" />',
+      '<input name="name" aria-label="Product" />',
+      '<input name="address" aria-label="Address" />',
       '<input name="subject" aria-label="Subject" />',
       '<input name="emailFilter" aria-label="Filter" />',
       '<input type="email" {...props} />',
@@ -154,7 +189,13 @@ test('input-missing-autocomplete flags personal-data inputs without autocomplete
 test('heading-level-skipped flags a jump of more than one level within one root', () => {
   assertJsx(
     'a11y-heading-level-skipped',
-    ['<main><h2>A</h2><h4>B</h4></main>', '<main><h1>A</h1><section><h3>B</h3></section></main>'],
+    [
+      '<main><h2>A</h2><h4>B</h4></main>',
+      '<main><h1>A</h1><section><h3>B</h3></section></main>',
+      '<main><h2>A</h2><div role="heading" aria-level="4">B</div></main>',
+      '<main><h2>A</h2><h3 role="tab">B</h3><h4>C</h4></main>',
+      '<main><h2>A</h2><h4 hidden>X</h4><h4>C</h4></main>',
+    ],
     [
       '<main><h2>A</h2><h3>B</h3></main>',
       '<main><h2>A</h2><h2>B</h2></main>',
@@ -162,6 +203,14 @@ test('heading-level-skipped flags a jump of more than one level within one root'
       '<main><h4>Only</h4></main>',
       '<main><h2>A</h2><Card /><h4>B</h4></main>',
       '<main><h2>A</h2><Heading level={3} /></main>',
+      '<main><h2>A</h2><h4 hidden>B</h4></main>',
+      '<main><h2>A</h2><h4 aria-hidden="true">B</h4><h3>C</h3></main>',
+      '<main><h2>A</h2><div hidden><h5>B</h5></div></main>',
+      '<main><h2>A</h2><div role="heading" aria-level="3">B</div><h4>C</h4></main>',
+      '<main><h2>A</h2><div role="heading" aria-level={level}>B</div><h5>C</h5></main>',
+      '<main><h2>A</h2>{wide ? <h2>B</h2> : <h4>C</h4>}</main>',
+      '<main><h2>A</h2>{wide && <h4>B</h4>}</main>',
+      '<main><h2>A</h2>{wide && <h3>B</h3>}<h4>C</h4></main>',
     ],
   );
   assertTemplate(
@@ -170,6 +219,13 @@ test('heading-level-skipped flags a jump of more than one level within one root'
     ['<body><h1>A</h1><h3>B</h3></body>'],
     ['<body><h1>A</h1><h2>B</h2><h3>C</h3></body>', '<body><h1>{{ a }}</h1><h4>B</h4></body>'],
   );
+  const vueHeadings = (body: string) => templateRuleIds('Page.vue', `<template><div>${body}</div></template>`);
+  assert.deepEqual(vueHeadings('<h2>A</h2><h4 v-if="a">B</h4>'), []);
+  assert.deepEqual(vueHeadings('<h2 v-if="a">A</h2><h4 v-else>B</h4>'), []);
+  assert.deepEqual(vueHeadings('<h2>A</h2><h4 hidden>B</h4>'), []);
+  assert.deepEqual(templateRuleIds('a.component.html', '<h2>A</h2><h4 *ngIf="a">B</h4>'), []);
+  assert.deepEqual(templateRuleIds('Page.svelte', '{#if a}<h2>A</h2>{:else}<h4>B</h4>{/if}'), []);
+  assert.deepEqual(templateRuleIds('Page.svelte', '<main><h2>A</h2><h4>B</h4></main>'), ['a11y-heading-level-skipped']);
   assert.deepEqual(templateRuleIds('Page.vue', '<template><div><h2>A</h2><h5>B</h5></div></template>'), [
     'a11y-heading-level-skipped',
   ]);

@@ -91,6 +91,7 @@ interface OpenElement {
   isTransparent: boolean;
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
+  isConditional: boolean;
   staticText?: string;
   children: MarkupElement[];
   line: number;
@@ -103,12 +104,14 @@ interface OpenElementInit {
   offset: number;
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
+  isConditional: boolean;
   isTransparent: boolean;
 }
 
 interface ParsedAttributes {
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
+  isConditional: boolean;
   isSelfClosing: boolean;
   next: number;
 }
@@ -142,6 +145,7 @@ class TemplateParser {
         offset: 0,
         attributes: [],
         hasSpreadAttributes: false,
+        isConditional: false,
         isTransparent: false,
       }),
     ];
@@ -172,7 +176,7 @@ class TemplateParser {
   }
 
   private openElement(init: OpenElementInit): OpenElement {
-    const { tagName, matchKey, offset, attributes, hasSpreadAttributes, isTransparent } = init;
+    const { tagName, matchKey, offset, attributes, hasSpreadAttributes, isConditional, isTransparent } = init;
     const { line, column } = this.lineAndColumn(offset);
     return {
       tagName,
@@ -181,6 +185,7 @@ class TemplateParser {
       isTransparent,
       attributes,
       hasSpreadAttributes,
+      isConditional,
       children: [],
       line,
       column,
@@ -280,6 +285,7 @@ class TemplateParser {
       attributes: frame.attributes,
       hasSpreadAttributes: frame.hasSpreadAttributes,
       ...(frame.staticText === undefined ? {} : { staticText: frame.staticText }),
+      ...(frame.isConditional ? { isConditional: true } : {}),
       children: frame.children,
       line: frame.line,
       column: frame.column,
@@ -304,6 +310,7 @@ class TemplateParser {
       offset: at,
       attributes: parsed.attributes,
       hasSpreadAttributes: parsed.hasSpreadAttributes,
+      isConditional: parsed.isConditional,
       isTransparent: this.isTransparentTag(tagName),
     });
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
@@ -350,6 +357,7 @@ class TemplateParser {
     const parsed: ParsedAttributes = {
       attributes: [],
       hasSpreadAttributes: false,
+      isConditional: false,
       isSelfClosing: false,
       next: this.end,
     };
@@ -443,6 +451,7 @@ class TemplateParser {
     normalized: ReturnType<typeof normalizeAttribute>,
   ): void {
     if (normalized.kind === 'spread') parsed.hasSpreadAttributes = true;
+    else if (normalized.kind === 'conditional') parsed.isConditional = true;
     else if (normalized.kind === 'attribute') {
       const { line, column } = this.lineAndColumn(nameOffset);
       parsed.attributes.push({ name: normalized.name, value: normalized.value, line, column });

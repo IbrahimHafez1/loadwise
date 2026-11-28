@@ -1,7 +1,7 @@
 // Turns the attribute spellings of HTML, Vue, Svelte and Angular templates into the one name and value shape the
 // rules read (see markup.ts).
 import { validAttributeNames } from './aria-tables.js';
-import { serverTemplateMarker } from './markup.js';
+import { conditionalDirectiveNames, serverTemplateMarker } from './markup.js';
 import type { MarkupAttributeValue } from './markup.js';
 
 export type TemplateDialect = 'html' | 'vue' | 'svelte' | 'angular';
@@ -11,15 +11,20 @@ export type NormalizedAttribute =
   | { kind: 'attribute'; name: string; value: MarkupAttributeValue }
   /** The attribute may supply attributes the source does not show (`v-bind="obj"`, `{...props}`). */
   | { kind: 'spread' }
+  /** `v-if`, `*ngIf` and the like: the element may not render. */
+  | { kind: 'conditional' }
   /** Directives such as `v-if` or `*ngIf` that are not HTML attributes at all. */
   | { kind: 'ignored' };
 
 const spread: NormalizedAttribute = { kind: 'spread' };
 const ignored: NormalizedAttribute = { kind: 'ignored' };
+const conditional: NormalizedAttribute = { kind: 'conditional' };
 
 const eventIgnoredPrefixes = ['class:', 'style:', 'use:', 'transition:', 'in:', 'out:', 'animate:', 'let:'];
-// Properties that fill the element at runtime; they are not attributes the rules read.
+// Properties that fill the element at runtime. They stay in the model as dynamic attributes so a rule reading an
+// element's literal text can tell the runtime content replaces it.
 const angularContentProperties = new Set(['innerhtml', 'textcontent', 'innertext']);
+const vueContentDirectives = new Set(['v-html', 'v-text']);
 
 function hasInterpolation(dialect: TemplateDialect, value: string): boolean {
   if (dialect === 'html') return serverTemplateMarker.test(value);
@@ -62,6 +67,12 @@ function plainAttribute(
   return { kind: 'attribute', name, value: { kind: 'static', text: rawValue ?? '' } };
 }
 
+// The few directives the rules read: what fills the element at runtime, and whether it renders at all.
+function keptDirective(name: string): NormalizedAttribute | undefined {
+  if (vueContentDirectives.has(name)) return dynamicAttribute(name);
+  return conditionalDirectiveNames.has(name) ? conditional : undefined;
+}
+
 function vueAttribute(
   name: string,
   rawValue: string | undefined,
@@ -81,7 +92,7 @@ function vueAttribute(
   }
   if (name === 'v-model' || name.startsWith('v-model.')) return dynamicAttribute('value');
   if (name.startsWith('v-model:')) return dynamicAttribute(withoutModifiers(name.slice(8)));
-  if (name.startsWith('v-') || name.startsWith('#')) return ignored;
+  if (name.startsWith('v-') || name.startsWith('#')) return keptDirective(name) ?? ignored;
   return plain();
 }
 
@@ -105,13 +116,14 @@ function angularAttribute(
     const inner = name.slice(1, -1);
     if (inner.startsWith('attr.')) return dynamicAttribute(inner.slice(5));
     if (inner.startsWith('class.') || inner.startsWith('style.') || inner.startsWith('@')) return ignored;
-    if (angularContentProperties.has(inner)) return ignored;
+    if (angularContentProperties.has(inner)) return dynamicAttribute(inner);
     return dynamicAttribute(propertyToAttributeName(inner));
   }
   if (name.startsWith('(') && name.endsWith(')')) {
     const event = withoutModifiers(name.slice(1, -1));
     return event.startsWith('@') ? ignored : eventAttribute(event, rawValue, true);
   }
+  if (conditionalDirectiveNames.has(name)) return conditional;
   if (name.startsWith('*') || name.startsWith('#') || name.startsWith('@')) return ignored;
   return plain();
 }

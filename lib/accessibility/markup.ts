@@ -45,6 +45,11 @@ export interface MarkupElement {
    * elements and for a link that holds an element, an expression or an interpolation.
    */
   staticText?: string;
+  /**
+   * True when the element may not render: a template directive (`v-if`, `*ngIf`) or a JSX conditional or logical
+   * expression decides it. Rules that compare elements in order cannot compare two that may exclude each other.
+   */
+  isConditional?: boolean;
   /** The direct and nested children, in source order. */
   children: readonly MarkupElement[];
   /** 1-based position of the opening `<`. */
@@ -70,6 +75,17 @@ const intrinsicTagPattern = /^[a-z][a-z0-9]*$/;
 // silent on a file that might pull its labels from elsewhere is the cheaper mistake.
 const serverTemplateMarker = /\{\{|\{%|\{#|<%|<\?/;
 
+// Directives, in lower case, that decide whether an element renders.
+const conditionalDirectiveNames: ReadonlySet<string> = new Set([
+  'v-if',
+  'v-else',
+  'v-else-if',
+  'v-show',
+  '*ngif',
+  '*ngswitchcase',
+  '*ngswitchdefault',
+]);
+
 function attributeNamed(element: MarkupElement, name: string): MarkupAttribute | undefined {
   return element.attributes.find((attribute) => attribute.name === name);
 }
@@ -87,4 +103,11 @@ function* walkElements(roots: readonly MarkupElement[]): Generator<MarkupElement
   }
 }
 
-export { attributeNamed, intrinsicTagPattern, serverTemplateMarker, staticAttributeText, walkElements };
+export {
+  attributeNamed,
+  conditionalDirectiveNames,
+  intrinsicTagPattern,
+  serverTemplateMarker,
+  staticAttributeText,
+  walkElements,
+};

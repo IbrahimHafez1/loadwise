@@ -8,6 +8,7 @@ import type {
   JsxSelfClosingElement,
   Node,
   SourceFile,
+  SyntaxKind,
 } from 'typescript';
 import { intrinsicTagPattern } from './markup.js';
 import type { MarkupAttribute, MarkupAttributeValue, MarkupDocument, MarkupElement } from './markup.js';
@@ -45,6 +46,10 @@ function attributeValue(attribute: JsxAttribute): MarkupAttributeValue {
   if (!initializer) return { kind: 'static', text: '' };
   if (ts.isStringLiteral(initializer)) return { kind: 'static', text: initializer.text };
   if (!ts.isJsxExpression(initializer) || !initializer.expression) return { kind: 'dynamic' };
+  // `hidden={true}` is on exactly like a bare `hidden`; `{false}` stays dynamic so every rule treats it as unknown.
+  if (unwrapExpression(initializer.expression).kind === ts.SyntaxKind.TrueKeyword) {
+    return { kind: 'static', text: 'true' };
+  }
   const text = staticExpressionText(initializer.expression);
   return text === undefined ? { kind: 'dynamic' } : { kind: 'static', text };
 }
@@ -112,7 +117,7 @@ function linkText(sourceFile: SourceFile, children: readonly Node[]): string | u
   return text;
 }
 
-function translateElement(sourceFile: SourceFile, node: JsxElementNode): MarkupElement {
+function translateElement(sourceFile: SourceFile, node: JsxElementNode, isConditional: boolean): MarkupElement {
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
   const children = ts.isJsxElement(node) ? node.children : [];
   const tagName = opening.tagName.getText(sourceFile);
@@ -127,18 +132,48 @@ function translateElement(sourceFile: SourceFile, node: JsxElementNode): MarkupE
     attributes,
     hasSpreadAttributes,
     ...(staticText === undefined ? {} : { staticText }),
+    ...(isConditional ? { isConditional } : {}),
     children: nested,
     ...position(sourceFile, opening),
   };
 }
 
+const logicalOperators: ReadonlySet<SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+]);
+
+// The branches of `a ? <X /> : <Y />` and the right side of `a && <X />` may not render, and the two branches never
+// render together.
+function collectConditionalElements(
+  sourceFile: SourceFile,
+  node: Node,
+  into: MarkupElement[],
+  isConditional: boolean,
+): boolean {
+  if (ts.isConditionalExpression(node)) {
+    collectElements(sourceFile, node.condition, into, isConditional);
+    collectElements(sourceFile, node.whenTrue, into, true);
+    collectElements(sourceFile, node.whenFalse, into, true);
+    return true;
+  }
+  if (ts.isBinaryExpression(node) && logicalOperators.has(node.operatorToken.kind)) {
+    collectElements(sourceFile, node.left, into, isConditional);
+    collectElements(sourceFile, node.right, into, true);
+    return true;
+  }
+  return false;
+}
+
 // Fragments and expression wrappers are transparent: the elements inside them belong to the nearest enclosing element.
-function collectElements(sourceFile: SourceFile, node: Node, into: MarkupElement[]): void {
+function collectElements(sourceFile: SourceFile, node: Node, into: MarkupElement[], isConditional = false): void {
   if (isElementNode(node)) {
-    into.push(translateElement(sourceFile, node));
+    into.push(translateElement(sourceFile, node, isConditional));
     return;
   }
-  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into));
+  if (collectConditionalElements(sourceFile, node, into, isConditional)) return;
+  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, isConditional));
 }
 
 function jsxDocument(sourceFile: SourceFile, file: string): MarkupDocument {
