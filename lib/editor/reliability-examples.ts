@@ -66,6 +66,12 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: "'use client';\nconst url = process.env.NEXT_PUBLIC_API_URL;",
     note: 'Next.js only inlines NEXT_PUBLIC_ variables into the browser bundle.',
   },
+  'parse-failure-resets-file': {
+    before:
+      "let entries = [];\ntry {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch {}\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
+    code: "let entries = [];\ntry {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch (error) {\n  if (error.code !== 'ENOENT') throw error;\n}\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
+    note: 'A file that fails to parse would be overwritten with the default, losing everything it held.',
+  },
   'pool-without-connection-timeout': {
     before: 'const pool = new Pool({ connectionString });',
     code: 'const pool = new Pool({ connectionString, connectionTimeoutMillis: 5000 });',

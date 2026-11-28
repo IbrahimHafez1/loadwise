@@ -28,6 +28,7 @@ const sourceRules = [
   'mongoose-aggregate-uncast-id',
   'nan-comparison',
   'next-server-env-in-client',
+  'parse-failure-resets-file',
   'payment-missing-idempotency-key',
   'pg-transaction-on-pool',
   'pool-without-connection-timeout',
@@ -156,6 +157,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'mongoose-aggregate-uncast-id': 'high',
   'nan-comparison': 'high',
   'next-server-env-in-client': 'high',
+  'parse-failure-resets-file': 'high',
   'payment-missing-idempotency-key': 'high',
   'pg-transaction-on-pool': 'critical',
   'pool-without-connection-timeout': 'medium',
@@ -262,6 +264,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'nan-comparison': 'A value is compared to NaN with an equality operator, which is never true.',
   'next-server-env-in-client':
     "A 'use client' file reads a process.env variable without the NEXT_PUBLIC_ prefix, so it is unavailable in the browser by default.",
+  'parse-failure-resets-file':
+    'A file that fails to parse is replaced by a default value, and the same path is written afterwards, so its contents are lost.',
   'payment-missing-idempotency-key':
     'A Stripe call that moves money has no idempotency key, so a retry can charge or pay out twice.',
   'pg-transaction-on-pool':

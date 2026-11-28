@@ -657,6 +657,15 @@
       "file": "index.js",
       "line": 14,
       "source": "Loadwise commit 247d8265 (CodeRabbit on #47): the changelog fold split CHANGELOG.md on a bare newline, so the heading lookup missed on CRLF checkouts"
+    },
+    {
+      "id": "loadwise-dismissals-parse-reset",
+      "pillar": "rel",
+      "ruleId": "parse-failure-resets-file",
+      "project": "loadwise-dismissals-parse-reset",
+      "file": "index.js",
+      "line": 14,
+      "source": "Sourcery on Loadwise #36: lib/editor/dismissals.ts treated a .loadwise/dismissed.json that did not parse as empty, then wrote the empty state back over the user's recoverable data"
     }
   ]
 }
