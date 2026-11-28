@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-28
+
+### Changed
+
+- The npm description, keywords and README now cover the React, Next.js, Vue and Angular rules alongside the backend and database checks. The README is shorter: each checker has a summary, its commands and its rule index, with details on each rule's page under `docs/rules/`. No checker behaviour changed.
+
 ## [0.6.0] - 2026-11-28
 
 ### Added
