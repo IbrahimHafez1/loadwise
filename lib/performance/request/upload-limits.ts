@@ -1,6 +1,18 @@
 import { ts } from '../engine/compiler.js';
-import type { CallExpression, Expression, ObjectLiteralElementLike, ObjectLiteralExpression } from 'typescript';
-import type { PerformanceRuleContext } from '../../shared/types.js';
+import {
+  effectiveProperty,
+  resolveImportedBinding,
+  staticFalsy,
+  staticMemberName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
+import type { CallExpression, Expression, Identifier, SourceFile } from 'typescript';
+import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
+
+interface UploadHelper {
+  index: number;
+  packages: readonly string[];
+}
 
 // Position of the options argument for each upload helper.
 const NEST_INTERCEPTORS = new Map([
@@ -11,54 +23,75 @@ const NEST_INTERCEPTORS = new Map([
 ]);
 const NEST_PACKAGES = ['@nestjs/platform-express'];
 const MULTER_PACKAGES = ['multer', '@types/multer'];
+const UPLOAD_MODULES = ['multer', ...NEST_PACKAGES];
+const uploadFiles = new WeakMap<SourceFile, boolean>();
 
-function propertyName(property: ObjectLiteralElementLike): string | undefined {
-  if (ts.isSpreadAssignment(property)) return;
-  const name = property.name;
-  if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name))) return name.text;
+// Resolving a binding asks the checker, and most files never load an upload package, so only files
+// whose text quotes one (in an import or a require) are searched.
+function quotesUploadModule(file: SourceFile): boolean {
+  let quotes = uploadFiles.get(file);
+  if (quotes === undefined) {
+    quotes = UPLOAD_MODULES.some((name) => ["'", '"', '`'].some((quote) => file.text.includes(quote + name + quote)));
+    uploadFiles.set(file, quotes);
+  }
+  return quotes;
 }
 
-function findProperty(literal: ObjectLiteralExpression, name: string): ObjectLiteralElementLike | undefined {
-  return literal.properties.find((property) => propertyName(property) === name);
+// The export an identifier is bound to, so `import { FileInterceptor as Upload }` and
+// `const upload = require('multer')` count.
+function boundName(callee: Identifier, checker: CheckerAdapter): string | undefined {
+  if (!quotesUploadModule(callee.getSourceFile())) return;
+  const binding = resolveImportedBinding(callee, checker);
+  if (binding?.exported !== 'default' && binding?.exported !== '*') return binding?.exported;
+  return binding.module === 'multer' ? 'multer' : undefined;
 }
 
-function hasUnknownMember(literal: ObjectLiteralExpression): boolean {
-  return literal.properties.some((property) => ts.isSpreadAssignment(property) || propertyName(property) === undefined);
+function uploadHelper(name: string | undefined): UploadHelper | undefined {
+  if (name === 'multer') return { index: 0, packages: MULTER_PACKAGES };
+  const index = name === undefined ? undefined : NEST_INTERCEPTORS.get(name);
+  return index === undefined ? undefined : { index, packages: NEST_PACKAGES };
 }
 
-// 'limited' when fileSize is set or cannot be judged statically, otherwise 'missing'.
-function limitStatus(options: Expression | undefined): 'limited' | 'missing' {
+// A binding that names no helper, such as a project re-export, falls back to the local name for the
+// type check to confirm.
+function calleeHelper(callee: Expression, checker: CheckerAdapter): UploadHelper | undefined {
+  if (ts.isIdentifier(callee)) return uploadHelper(boundName(callee, checker)) ?? uploadHelper(callee.text);
+  if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
+    return uploadHelper(staticMemberName(callee));
+}
+
+// busboy applies fileSize only when it is a number, so `0` is a limit that truncates every file,
+// while the other statically falsy values (`0n` included) leave uploads unlimited.
+function isUnsetValue(value: Expression, checker: CheckerAdapter): boolean {
+  return staticFalsy(value, checker) && !ts.isNumericLiteral(unwrapExpression(value));
+}
+
+// 'limited' when fileSize is set or cannot be judged statically, otherwise 'missing'. The last write
+// of each key decides; busboy reads any falsy `limits` as none.
+function limitStatus(options: Expression | undefined, checker: CheckerAdapter): 'limited' | 'missing' {
   if (!options) return 'missing';
-  const literal = ts.skipOuterExpressions(options);
-  if (!ts.isObjectLiteralExpression(literal) || hasUnknownMember(literal)) return 'limited';
-  const limits = findProperty(literal, 'limits');
+  const literal = unwrapExpression(options);
+  if (!ts.isObjectLiteralExpression(literal)) return 'limited';
+  const limits = effectiveProperty(literal, 'limits');
   if (!limits) return 'missing';
-  if (!ts.isPropertyAssignment(limits)) return 'limited';
-  const limitsLiteral = ts.skipOuterExpressions(limits.initializer);
-  if (!ts.isObjectLiteralExpression(limitsLiteral) || hasUnknownMember(limitsLiteral)) return 'limited';
-  return findProperty(limitsLiteral, 'fileSize') ? 'limited' : 'missing';
-}
-
-function optionsIndex(callee: Expression): number | undefined {
-  if (ts.isIdentifier(callee) && NEST_INTERCEPTORS.has(callee.text)) return NEST_INTERCEPTORS.get(callee.text);
-  if (ts.isIdentifier(callee) && callee.text === 'multer') return 0;
-  if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'multer') return 0;
+  if (limits === 'unknown' || !ts.isPropertyAssignment(limits)) return 'limited';
+  if (staticFalsy(limits.initializer, checker)) return 'missing';
+  const limitsLiteral = unwrapExpression(limits.initializer);
+  if (!ts.isObjectLiteralExpression(limitsLiteral)) return 'limited';
+  const fileSize = effectiveProperty(limitsLiteral, 'fileSize');
+  if (!fileSize) return 'missing';
+  if (fileSize === 'unknown' || !ts.isPropertyAssignment(fileSize)) return 'limited';
+  return isUnsetValue(fileSize.initializer, checker) ? 'missing' : 'limited';
 }
 
 // MulterModule.register({ limits }) in another file also caps uploads; that is not visible from
 // here.
 function check(node: CallExpression, context: PerformanceRuleContext): void {
-  const callee = node.expression;
-  const index = optionsIndex(callee);
-  if (index === undefined) return;
-  if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return;
-  const packages =
-    (ts.isIdentifier(callee) && callee.text === 'multer') || ts.isPropertyAccessExpression(callee)
-      ? MULTER_PACKAGES
-      : NEST_PACKAGES;
-  if (!context.isPackageType(callee, packages)) return;
-  if (limitStatus(node.arguments[index]) !== 'missing') return;
-  const name = ts.isIdentifier(callee) ? callee.text : callee.name.text;
+  const callee = unwrapExpression(node.expression);
+  const helper = calleeHelper(callee, context.checker);
+  if (!helper || !context.isPackageType(callee, helper.packages)) return;
+  if (limitStatus(node.arguments[helper.index], context.checker) !== 'missing') return;
+  const name = ts.isIdentifier(callee) ? callee.text : staticMemberName(callee);
   context.report(
     callee,
     'upload-without-size-limit',
