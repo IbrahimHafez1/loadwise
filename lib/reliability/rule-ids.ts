@@ -11,6 +11,7 @@ const sourceRules = [
   'browser-not-closed',
   'check-then-update-race',
   'child-process-without-error-listener',
+  'crlf-unsafe-line-split',
   'discarded-error-result',
   'drizzle-unfiltered-write',
   'drizzle-write-preflight',
@@ -118,6 +119,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'browser-not-closed': 'high',
   'check-then-update-race': 'high',
   'child-process-without-error-listener': 'high',
+  'crlf-unsafe-line-split': 'medium',
   'csharp-async-void': 'high',
   'csharp-disposable-without-using': 'medium',
   'discarded-error-result': 'high',
@@ -210,6 +212,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
     "A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates.",
   'child-process-without-error-listener':
     "A spawned child process has no 'error' listener, so a failed spawn crashes the parent process.",
+  'crlf-unsafe-line-split':
+    'File text is split on a bare newline, so with CRLF line endings each line keeps a carriage return and an exact line comparison never matches.',
   'csharp-async-void': 'An async void method cannot be awaited and can crash the process on unhandled exceptions.',
   'csharp-disposable-without-using':
     'A C# stream, connection or other IDisposable is created without using, so an exception leaks it.',

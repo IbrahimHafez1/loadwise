@@ -648,6 +648,15 @@
       "file": "rule-docs.ts",
       "line": 2,
       "source": "Loadwise PR #59 CodeQL alert: incomplete string escaping in the README rule table (generic pattern, no single advisory)"
+    },
+    {
+      "id": "loadwise-changelog-crlf-split",
+      "pillar": "rel",
+      "ruleId": "crlf-unsafe-line-split",
+      "project": "loadwise-changelog-crlf-split",
+      "file": "index.js",
+      "line": 14,
+      "source": "Loadwise commit 247d8265 (CodeRabbit on #47): the changelog fold split CHANGELOG.md on a bare newline, so the heading lookup missed on CRLF checkouts"
     }
   ]
 }
