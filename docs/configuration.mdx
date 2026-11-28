@@ -1,0 +1,46 @@
+---
+title: "Configuration"
+description: "The loadwise.config.json file, rule levels, overrides and impact levels."
+---
+
+One optional file, `loadwise.config.json`, sets the defaults for every checker. `loadwise check` looks for it in the checked directory and each checker command (`loadwise perf`, `rel`, `maint`, `sec` or `a11y`) in the project folder; `--config <file>` on `check` (`--loadwise-config <file>` on the checker commands) names another one. Add `$schema` for editor completion and validation.
+
+```json
+{
+  "$schema": "./node_modules/loadwise/schema/loadwise.config.schema.json",
+  "checkers": ["perf", "rel", "maint"],
+  "ignore": ["generated/**", "scripts/**"],
+  "rules": {
+    "duplicate-implementation": "warn",
+    "array-repeated-find": "off",
+    "pg-query-in-loop": { "level": "error" }
+  },
+  "overrides": [{ "files": ["src/legacy/**"], "rules": { "high-branch-complexity": "off" } }],
+  "performance": {
+    "parallelReads": [{ "from": "@app/reads", "exports": ["fetchUser", "fetchPosts"] }]
+  },
+  "maintainability": {
+    "exclude": ["vendor"],
+    "placement": [{ "suffix": ".controller.ts", "under": ["src/controllers"] }]
+  }
+}
+```
+
+- `checkers` is the default selection for `loadwise check`; `--only` and `--skip` override it.
+- `ignore` lists globs, relative to the config file, that no checker scans or reports on; they leave the scan itself, so they cost no time and never count toward duplicates, cycles or architecture. `*` matches within a folder, `**` any depth, `?` one character and `{a,b}` alternatives; naming a folder covers everything below it.
+- `rules` sets each rule to `"off"` (its findings are dropped), `"warn"` (reported, but never changes the exit code) or `"error"` (reported findings always count, even under `--fail-on contract`). A hidden contextual finding is not reported, so it never counts. The object form `{ "level": "warn", "options": { ... } }` sets thresholds for rules that take them, such as `maxDepth` or `maxComplexity`; the [config schema](https://github.com/IbrahimHafez1/loadwise/blob/main/schema/loadwise.config.schema.json) lists each rule's options, and an unknown option exits with code 2.
+- `overrides` apply `rules` to the files matching `files`; a later override wins over an earlier one and over `rules`.
+- `performance` holds the query policy (see [Project-defined access policy](/checkers/performance#project-defined-access-policy)), and `maintainability` holds the maintainability policy (see [Project rules](/checkers/maintainability#project-rules)). `--policy file.json` and `--config file.json` name a policy file for one run and beat the config sections.
+- `--ignore <rule-id>` (repeatable, on `check` and every checker) adds a rule to `"off"` for one run and beats the config.
+- `--workspace <name|path>` (repeatable) limits every checker to some workspace packages.
+
+An unknown key or rule id, a wrong level or a malformed section exits with code 2 and lists each problem. Rule ids come from the registered checkers, so a rule id that no checker has yet is rejected. The config applies to source checks and the `polyglot` commands; `rel migrations`, `rel contracts`, `perf db`, `perf traces` and `perf plan` do not read it.
+
+## Impact levels
+
+Every finding carries an impact level, shown after the rule in text output, where the most severe finding comes first within each file. JSON findings carry it as `impactLevel` (`impact` is the before/after estimate). `--min-impact <low|medium|high|critical>` reports only findings at that level or above, and the filtered ones do not count toward the exit code; an unknown level exits 2. The rule lists on each checker page give each rule's default level, and dependency findings use the advisory severity.
+
+- `critical`: data loss or corruption, an outage or a lock risk in production.
+- `high`: a per-request scaling problem such as an N+1 or query in a loop, a deep offset, a missing foreign-key or filter index, an HTTP call without a timeout, or a dependency cycle with load-time effects.
+- `medium`: a measurable but local cost, or significant maintainability debt.
+- `low`: a micro-optimization or a readability issue.

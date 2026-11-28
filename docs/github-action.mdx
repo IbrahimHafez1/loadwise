@@ -1,0 +1,36 @@
+---
+title: "GitHub Action"
+description: "Run loadwise check in pull requests with annotations and SARIF upload."
+---
+
+The repository root is a composite action that runs `loadwise check`, prints annotations on the pull request and uploads SARIF to code scanning.
+
+```yaml
+name: loadwise
+on: pull_request
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  loadwise:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: IbrahimHafez1/loadwise@v0
+        with:
+          changed-only: true
+          fail-on: contract
+```
+
+| Input          | Default         | Meaning                                                                                               |
+| -------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
+| `checkers`     | all             | Passed to `--only`, for example `perf,rel,a11y`.                                                      |
+| `path`         | `.`             | Directory to check.                                                                                   |
+| `changed-only` | `false`         | `true` passes `--changed-since` with the pull request base commit.                                    |
+| `fail-on`      | checker default | Passed to `--fail-on` (`contract` or `all`).                                                          |
+| `upload-sarif` | `true`          | Uploads the SARIF report with `github/codeql-action/upload-sarif@v4`; needs `security-events: write`. |
+| `annotations`  | `true`          | Prints findings as workflow annotations.                                                              |
+
+The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.
