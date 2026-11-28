@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-28
+
 ### Added
 
 - **Language server** (`loadwise lsp --stdio`) for any editor with a Language Server Protocol client, such as Neovim, Helix, Zed, Sublime Text, Emacs and VS Code or VSCodium through a generic client; the README has setup snippets. It does everything the VS Code extension did: diagnostics linked to the rule documentation, hovers with the recommendation and the before and after code, **Apply fix**, **Dismiss** and `source.fixAll.loadwise` code actions, code lenses, rescans after saves and watched-file changes through the incremental `perf --watch` process, multi-root workspaces, and the `enabled`, `project`, `cli`, `severity` and `codeLens` settings.
@@ -23,6 +25,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `switch-not-exhaustive` reports a `switch` over a union of literals or an enum that misses members and has no `default`, when the function then returns nothing or a variable declared without a value is read afterwards.
 - `pool-without-connection-timeout` reports a `pg` `Pool` or `Client` created without `connectionTimeoutMillis`, whose default waits for a connection forever.
 - `uncaught-exception-continues` reports a `process.on('uncaughtException')` handler that neither exits, rethrows, sets `process.exitCode` nor starts a shutdown.
+- Maintainability rules: `focused-test-committed` (`.only`, `fit` and `fdescribe` in test files), `ts-suppression-without-reason` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` with no explanation), `double-type-assertion` (`as unknown as T` and `as any as T`) and `tsconfig-strict-disabled` (`"strict": false`, or `strictNullChecks` or `noImplicitAny` turned off without `strict`).
+- `regex-catastrophic-backtracking` now finds polynomial backtracking between a repeat at the edge of a group or loop and a neighbouring repeat over the same characters, such as the trailing `\s*` of `(?:\w+\(\)\s*)+` followed by `\s*$`, or `^\s*` followed by an optional `(?:\w*\s*=>)?`.
+- `regex-catastrophic-backtracking` no longer treats a fixed-length cut such as `text.slice(0, 254)` as safe for a pattern that backtracks exponentially; the cut still silences polynomial patterns, where a short input keeps the work small.
+- `regex-catastrophic-backtracking` now finds a loop whose body can match one character overlapping the next repeat, such as `^(?:a\s*)+\w+$`, and a failing end inside a group, such as `^a*(?:a+$)`. A repeat under `{0}` no longer counts, and `substring(start, 254)` with a non-literal start no longer counts as a length cap.
+
+### Changed
+
+- Pull requests now add a changelog fragment under `changes/` instead of editing `CHANGELOG.md`; `npm run changelog` folds the fragments into `[Unreleased]` at release time.
+- Rule documentation moved from the README tables to one page per rule under `docs/rules/`. `README.md` keeps a generated rule index (`npm run docs:rules`) whose rows link to the pages and keep the `README.md#rule-id` anchors.
+- The `mongoose-hydrate-for-to-object` fix, which appends `.lean()`, now requires review: `--yes` no longer applies it without asking, because a lean result skips schema defaults, getters and virtuals.
+- SARIF `helpUri` and the language server's rule links now open the rule's own page under `docs/rules/` instead of a README anchor. Links in older SARIF reports still land on the matching row of the README rule index.
+- Rule registries (rule ids, impact levels, descriptions, fix examples and the config schema enum) are sorted by rule id, and a test keeps them sorted, so pull requests that add a rule no longer conflict on the end of the same lists.
 
 ### Removed
 
@@ -39,13 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A ReDoS check no longer flags fixed alternatives such as `(?:ab|ac)+`, and a huge literal `slice` end no longer counts as a length cap.
 - The performance and security checks no longer skip a project's JavaScript when its `tsconfig.json` does not set `allowJs`. Loadwise now checks those files with the standalone defaults (ES2022, NodeNext) instead of only naming them in a note, so a JavaScript-heavy project no longer reports 0 findings. A `jsconfig.json` beside the `tsconfig.json`, or `"allowJs": true`, still checks them with the project's own settings.
 - Injection checks now follow fields written after an object literal (`options.shell = true`, `filter.$where = ...`, `record.name = ...`), `pipeline.push(...)` stages, chained `eval` and options aliases, deeply spread shell options, a local `$or` branch, a spread in a `where` condition and a compound assignment used as the sink argument. A later `shell: false` spread, an argument that a literal spread places after the evaluated one, a reordered constant array and a computed write beside a `#private` field no longer produce findings.
-
-### Added
-
-- Maintainability rules: `focused-test-committed` (`.only`, `fit` and `fdescribe` in test files), `ts-suppression-without-reason` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` with no explanation), `double-type-assertion` (`as unknown as T` and `as any as T`) and `tsconfig-strict-disabled` (`"strict": false`, or `strictNullChecks` or `noImplicitAny` turned off without `strict`).
-- `regex-catastrophic-backtracking` now finds polynomial backtracking between a repeat at the edge of a group or loop and a neighbouring repeat over the same characters, such as the trailing `\s*` of `(?:\w+\(\)\s*)+` followed by `\s*$`, or `^\s*` followed by an optional `(?:\w*\s*=>)?`.
-- `regex-catastrophic-backtracking` no longer treats a fixed-length cut such as `text.slice(0, 254)` as safe for a pattern that backtracks exponentially; the cut still silences polynomial patterns, where a short input keeps the work small.
-- `regex-catastrophic-backtracking` now finds a loop whose body can match one character overlapping the next repeat, such as `^(?:a\s*)+\w+$`, and a failing end inside a group, such as `^a*(?:a+$)`. A repeat under `{0}` no longer counts, and `substring(start, 254)` with a non-literal start no longer counts as a length cap.
+- The pre-commit hook no longer fails with "The command line is too long" on Windows when a commit stages hundreds of files; it now formats and lints them in batches.
 
 ## [0.5.1] - 2026-11-27
 
