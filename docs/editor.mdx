@@ -1,0 +1,80 @@
+---
+title: "Editor (language server)"
+description: "Show Loadwise findings as diagnostics in any editor with a Language Server Protocol client."
+---
+
+`loadwise lsp` is a language server for any editor with a Language Server Protocol client. It shows findings from all five checkers as diagnostics, with hovers, fixes, dismissals and code lenses. It needs Node.js 22+ and this package in the project (`npm install --save-dev loadwise`) or on the PATH. Every editor starts it with `npx loadwise lsp --stdio` (`npx.cmd` on Windows where the editor does not resolve `npx` itself). The snippets below attach it to JavaScript, TypeScript and Python; the checkers also read Go, Java, C#, Rust, HTML, Vue and Svelte.
+
+**Neovim 0.11+** (`init.lua`); with an older Neovim, register the same `cmd`, `filetypes` and root markers as a custom nvim-lspconfig server:
+
+```lua
+vim.lsp.config('loadwise', {
+  cmd = { 'npx', 'loadwise', 'lsp', '--stdio' },
+  filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'python' },
+  root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
+  init_options = { loadwise = { severity = 'default' } },
+})
+vim.lsp.enable('loadwise')
+```
+
+**Helix** (`languages.toml`), added beside each language's own server:
+
+```toml
+[language-server.loadwise]
+command = "npx"
+args = ["loadwise", "lsp", "--stdio"]
+
+[[language]]
+name = "typescript"
+language-servers = ["typescript-language-server", "loadwise"]
+```
+
+**Zed** (`settings.json`) starts only language servers that an extension registers; with one that registers `loadwise`, set `"lsp": { "loadwise": { "binary": { "path": "npx", "arguments": ["loadwise", "lsp", "--stdio"] } } }` and add `"loadwise"` to each language's `language_servers` after `"..."`.
+
+**Sublime Text** with the LSP package (**Preferences > Package Settings > LSP > Settings**):
+
+```json
+{
+  "clients": {
+    "loadwise": {
+      "enabled": true,
+      "command": ["npx", "loadwise", "lsp", "--stdio"],
+      "selector": "source.js | source.jsx | source.ts | source.tsx | source.python"
+    }
+  }
+}
+```
+
+**Emacs** with eglot, which runs one server per buffer, so Loadwise takes the place of another server for these modes:
+
+```elisp
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '((js-mode js-ts-mode typescript-ts-mode tsx-ts-mode python-mode python-ts-mode)
+                 . ("npx" "loadwise" "lsp" "--stdio"))))
+```
+
+**VS Code and VSCodium**: install a generic Language Server Protocol client extension from Open VSX and set its server command to `npx loadwise lsp --stdio`. To apply eligible fixes on save, add `"editor.codeActionsOnSave": { "source.fixAll.loadwise": "explicit" }` to your settings.
+
+**What you see.** Each finding is a diagnostic with its checker as the source (`loadwise perf`, `loadwise maint`, `loadwise sec`) and its rule as the code, linked to the rule's page, with related locations such as the other imports of a dependency cycle. Rule levels from `loadwise.config.json` decide the severity: by default declared contract violations are errors and other findings warnings. Live-database findings appear on the first line of `package.json`. Hovers show the recommendation, the finding and the before and after code. Code actions are **Apply fix: \<rule>**, **Dismiss this finding**, **Dismiss \<rule> in this file** and **Apply all Loadwise fixes in this file**, and code lenses put **Apply fix**, **Dismiss** and **Apply all** above fixable lines. Multi-file fixes apply all-or-nothing, never overwrite an existing file and refuse code that changed since the scan, including unsaved editor text. `source.fixAll.loadwise` applies every eligible fix in the file as one undoable edit and leaves fixes that need individual review for **Apply fix**. A dismissed finding stays hidden until its flagged line changes; dismissals are saved in `.loadwise/dismissed.json` at the workspace folder root, which you can commit to share them.
+
+**What gets scanned.** Each workspace folder is scanned on start and after every change to a source file, `schema.prisma`, a SQL migration, `package.json`, `tsconfig*.json`, `jsconfig*.json`, `loadwise.config.json` or `.loadwise/dismissed.json`, whether from the editor, git or another tool; a completed source scan in the project terminal refreshes it too. Performance, reliability and accessibility come from an incremental `loadwise perf --watch` process; maintainability and security rerun on each change, and the polyglot rules run when the folder has Python, Go, Java, C# or Rust files. The default project is a root `tsconfig.json` or `jsconfig.json`; in a monorepo, open packages as workspace folders or set `project`. Scan counts and errors go to the editor's language server log.
+
+| Command                     | Action                                                     |
+| --------------------------- | ---------------------------------------------------------- |
+| `loadwise.scan`             | Rescan every workspace folder now                          |
+| `loadwise.applyFix`         | Apply one fix (from a code action or code lens)            |
+| `loadwise.applyAllFixes`    | Apply every eligible fix in a file (its URI as argument)   |
+| `loadwise.dismiss`          | Dismiss a finding or a rule in a file                      |
+| `loadwise.showDismissed`    | List dismissed findings, with Restore and Restore all      |
+| `loadwise.restoreDismissed` | Restore the given dismissal, or every one without argument |
+
+Settings go in the client's `initializationOptions` or its `loadwise` configuration section (per workspace folder when the editor supports it):
+
+| Setting    | Default     | Effect                                                                        |
+| ---------- | ----------- | ----------------------------------------------------------------------------- |
+| `enabled`  | `true`      | Show diagnostics for the folder                                               |
+| `project`  | `""`        | TypeScript or JavaScript project config, relative to the folder               |
+| `cli`      | `""`        | Absolute path to another `bin/loadwise.js`, such as a development build       |
+| `severity` | `"default"` | `error`, `warning`, `information` or `hint` shows every finding at that level |
+| `codeLens` | `true`      | Show the Apply fix and Dismiss code lenses                                    |

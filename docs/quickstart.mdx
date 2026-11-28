@@ -1,0 +1,47 @@
+---
+title: "Quickstart"
+description: "Install Loadwise, run a first check and apply a fix to a bundled example."
+---
+
+Use Node.js 22 or later. Run directly with `npx` or install as a devDependency:
+
+```sh
+npx loadwise check
+
+# or install in your project:
+npm install --save-dev loadwise
+npx loadwise --version
+```
+
+By default `loadwise check` runs all five checkers; see the [corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md) for measured precision and recall across real-world open-source backends.
+
+**Autofix example:** `npx loadwise fix --yes` rewrites eligible issues in place and verifies TypeScript projects with a post-edit typecheck:
+
+```diff
+- const names = visible.map((order) => customers.find((c) => c.id === order.customerId)?.name ?? 'Unknown');
++ const customersById = new Map(customers.map((c) => [c.id, c] as const).reverse());
++ const names = visible.map((order) => customersById.get(order.customerId)?.name ?? 'Unknown');
+```
+
+**With an AI coding agent**, say **“Run Loadwise”** in your project chat. The agent can run the installed CLI directly. It should check the findings against the code, explain what it would fix or leave alone and why, and let you choose before making edits. [Active-agent workflow and optional MCP setup](/ai-agents#using-loadwise-with-an-active-coding-agent)
+
+**Working manually**, run `npx loadwise check` to see recommendations or `npx loadwise fix --yes` to apply eligible fixes. In any editor with a language server client, `loadwise lsp` shows findings as diagnostics with hovers and fixes. [Editor setup](/editor)
+
+## Try a finding and a fix
+
+From a project where you ran `npm install --save-dev loadwise`, copy the bundled example to a disposable file and scan it. The copy command refuses to overwrite an existing file.
+
+```sh
+node -e "require('node:fs').copyFileSync('node_modules/loadwise/examples/slow.ts', 'loadwise-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
+npx loadwise perf loadwise-demo.ts
+npx loadwise explain array-repeated-membership
+```
+
+The sample reports three findings and exits 1. The membership finding shows repeated array searches for allowed customer IDs. Read its diff and note, then replace `FINDING_ID` below with the ID printed after `#` on that finding.
+
+```sh
+npx loadwise perf loadwise-demo.ts --fix --only FINDING_ID
+npx loadwise perf loadwise-demo.ts
+```
+
+The second scan should report two findings. Remove the disposable copy when finished. In your own application, install its dependencies and generate any ORM client it uses, then run `npx loadwise check` from its root. Check the coverage notes for skipped inputs. Start with `--min-impact high` to triage a large report, then run without that filter to review the rest.

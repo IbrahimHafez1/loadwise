@@ -1,9 +1,15 @@
-// Keeps the rule index in README.md in step with the one-page-per-rule docs in docs/rules/.
-// Usage: npm run docs:rules rewrites each marker block in README.md; --check exits 1 when README.md is stale.
+// Keeps the rule index in README.md and the Mintlify docs site in step with the one-page-per-rule docs in
+// docs/rules/.
+// Usage: npm run docs:rules rewrites each marker block in README.md and the docs site guide pages, and the
+// Rules tab of docs/docs.json; --check exits 1 when any of them is stale.
 // A README marker block looks like
 //   <!-- loadwise:rules:start checker=reliability group=migration-safety -->
 //   <!-- loadwise:rules:end -->
-// and holds one table row per page whose frontmatter has that checker and a group with that slug.
+// and holds one table row per page whose frontmatter has that checker and a group with that slug. MDX rejects
+// HTML comments, so a guide page (docs/**/*.mdx) marks its block with MDX comments instead
+//   {/* loadwise:rules:start checker=reliability group=migration-safety */}
+//   {/* loadwise:rules:end */}
+// and holds one link per rule page. The Rules tab lists every page by checker, then by group in README order.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,6 +48,18 @@ const RULE_DOCS_DIR = 'docs/rules';
 const FRONTMATTER_PATTERN = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
 const MARKER_PATTERN =
   /<!-- loadwise:rules:start checker=([a-z]+) group=([a-z0-9-]+) -->[\s\S]*?<!-- loadwise:rules:end -->/g;
+const SITE_DIR = 'docs';
+const SITE_CONFIG = 'docs/docs.json';
+const SITE_RULES_TAB = 'Rules';
+const SITE_MARKER_PATTERN =
+  /\{\/\* loadwise:rules:start checker=([a-z]+) group=([a-z0-9-]+) \*\/\}[\s\S]*?\{\/\* loadwise:rules:end \*\/\}/g;
+// Characters that start markup, an expression or emphasis or a link in MDX prose.
+const MDX_SPECIAL_PATTERN = /[\\<>{}*_[\]]/g;
+
+interface NavigationGroup {
+  group: string;
+  pages: (string | NavigationGroup)[];
+}
 
 interface RuleRecord {
   id: string;
@@ -206,19 +224,128 @@ async function renderReadme(readmePath: string, readme: string, pages: readonly 
   return prettier.format(withIndex, { ...options, filepath: readmePath });
 }
 
+const sortById = (pages: readonly RulePage[]): RulePage[] =>
+  [...pages].sort((left, right) => (left.id < right.id ? -1 : 1));
+
+const groupPages = (checker: string, groupKey: string, pages: readonly RulePage[]): RulePage[] =>
+  sortById(pages.filter((page) => page.checker === checker && groupSlug(page.group) === groupKey));
+
+// Escapes MDX markup characters outside inline code, so a description renders as plain text.
+const escapeMdx = (text: string): string =>
+  text
+    .split(/(`[^`]*`)/)
+    .map((part, index) => (index % 2 === 1 ? part : part.replaceAll(MDX_SPECIAL_PATTERN, '\\$&')))
+    .join('');
+
+function siteBlock(checker: string, groupKey: string, pages: readonly RulePage[]): string {
+  const items = groupPages(checker, groupKey, pages).map(
+    (page) => `- [\`${page.id}\`](/rules/${page.id}) (${page.impact}): ${escapeMdx(page.description)}`,
+  );
+  if (items.length === 0)
+    throw new Error(`Guide page marker checker=${checker} group=${groupKey} matches no rule page`);
+  return [
+    `{/* loadwise:rules:start checker=${checker} group=${groupKey} */}`,
+    '',
+    ...items,
+    '',
+    '{/* loadwise:rules:end */}',
+  ].join('\n');
+}
+
+// The guide pages of the docs site, as posix paths relative to the site root. Rule pages are .md.
+function siteGuideFiles(rootDir: string): string[] {
+  return fs
+    .readdirSync(path.join(rootDir, SITE_DIR), { recursive: true, encoding: 'utf8' })
+    .map((name) => name.split(path.sep).join('/'))
+    .filter((name) => name.endsWith('.mdx'))
+    .sort();
+}
+
+// Rewrites the rule link blocks of every guide page; each rule page must be linked from one block.
+async function renderSitePages(rootDir: string, pages: readonly RulePage[]): Promise<Map<string, string>> {
+  const rendered = new Map<string, string>();
+  const covered = new Set<string>();
+  for (const name of siteGuideFiles(rootDir)) {
+    const filePath = path.join(rootDir, SITE_DIR, name);
+    const text = fs.readFileSync(filePath, 'utf8').replaceAll('\r\n', '\n');
+    const withLinks = text.replaceAll(SITE_MARKER_PATTERN, (_block, checker: string, groupKey: string) => {
+      covered.add(`${checker}/${groupKey}`);
+      return siteBlock(checker, groupKey, pages);
+    });
+    const options = (await prettier.resolveConfig(filePath)) ?? {};
+    rendered.set(name, await prettier.format(withLinks, { ...options, filepath: filePath }));
+  }
+  const uncovered = pages.filter((page) => !covered.has(`${page.checker}/${groupSlug(page.group)}`));
+  if (uncovered.length > 0) {
+    throw new Error(
+      `No guide page marker block covers the checker and group of: ${uncovered.map((page) => page.id).join(', ')}`,
+    );
+  }
+  return rendered;
+}
+
+const checkerLabel = (checker: Checker): string => checker.charAt(0).toUpperCase() + checker.slice(1);
+
+// One navigation group per checker; its rule groups follow the README marker order and pages sort by id.
+// A checker with a single rule group lists its pages directly.
+function ruleNavigation(readme: string, pages: readonly RulePage[]): NavigationGroup[] {
+  const groupKeys = [...new Set([...readme.matchAll(MARKER_PATTERN)].map((match) => `${match[1]}/${match[2]}`))];
+  return CHECKERS.map((checker) => {
+    const groups = groupKeys
+      .filter((key) => key.startsWith(`${checker}/`))
+      .map((key) => groupPages(checker, key.slice(checker.length + 1), pages))
+      .filter((members) => members.length > 0)
+      .map((members) => ({ group: members[0].group, pages: members.map((page) => `rules/${page.id}`) }));
+    return { group: checkerLabel(checker), pages: groups.length === 1 ? groups[0].pages : groups };
+  }).filter((checkerGroup) => checkerGroup.pages.length > 0);
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// Replaces the groups of the Rules navigation tab in docs.json and leaves every other setting as written.
+async function renderSiteConfig(
+  configPath: string,
+  configText: string,
+  readme: string,
+  pages: readonly RulePage[],
+): Promise<string> {
+  const config: unknown = JSON.parse(configText);
+  const navigation = isRecord(config) ? config.navigation : undefined;
+  const tabs: unknown = isRecord(navigation) ? navigation.tabs : undefined;
+  const rulesTab = Array.isArray(tabs)
+    ? tabs.find((tab: unknown) => isRecord(tab) && tab.tab === SITE_RULES_TAB)
+    : undefined;
+  if (!isRecord(rulesTab)) throw new Error(`${SITE_CONFIG} needs a navigation tab named "${SITE_RULES_TAB}"`);
+  rulesTab.groups = ruleNavigation(readme, pages);
+  const options = (await prettier.resolveConfig(configPath)) ?? {};
+  return prettier.format(JSON.stringify(config, null, 2), { ...options, filepath: configPath });
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const rootDir = path.join(import.meta.dirname, '..');
   const readmePath = path.join(rootDir, 'README.md');
-  const current = fs.readFileSync(readmePath, 'utf8').replaceAll('\r\n', '\n');
+  const configPath = path.join(rootDir, SITE_CONFIG);
+  const readme = fs.readFileSync(readmePath, 'utf8').replaceAll('\r\n', '\n');
   const pages = readPages(rootDir).map(({ page }) => page);
-  const updated = await renderReadme(readmePath, current, pages);
+  const outputs = new Map<string, string>([['README.md', await renderReadme(readmePath, readme, pages)]]);
+  const configText = fs.readFileSync(configPath, 'utf8');
+  outputs.set(SITE_CONFIG, await renderSiteConfig(configPath, configText, readme, pages));
+  for (const [name, text] of await renderSitePages(rootDir, pages)) outputs.set(`${SITE_DIR}/${name}`, text);
+  const stale = [...outputs].filter(
+    ([file, text]) => fs.readFileSync(path.join(rootDir, file), 'utf8').replaceAll('\r\n', '\n') !== text,
+  );
   if (argv.includes('--check')) {
-    if (updated === current) return 0;
-    console.error('README.md rule index is stale. Run: npm run docs:rules');
+    if (stale.length === 0) return 0;
+    console.error(`Rule index is stale in ${stale.map(([file]) => file).join(', ')}. Run: npm run docs:rules`);
     return 1;
   }
-  if (updated !== current) fs.writeFileSync(readmePath, updated);
-  console.log(updated === current ? 'README.md rule index is up to date.' : 'Updated the README.md rule index.');
+  for (const [file, text] of stale) fs.writeFileSync(path.join(rootDir, file), text);
+  console.log(
+    stale.length === 0
+      ? 'The rule index is up to date.'
+      : `Updated the rule index in ${stale.map(([file]) => file).join(', ')}.`,
+  );
   return 0;
 }
 
@@ -238,6 +365,9 @@ export {
   CHECKERS,
   FIXABLE_VALUES,
   RULE_DOCS_DIR,
+  SITE_CONFIG,
+  SITE_DIR,
+  SITE_RULES_TAB,
   groupSlug,
   isChecker,
   isFixable,
@@ -245,5 +375,9 @@ export {
   readPages,
   readRegistry,
   renderReadme,
+  renderSiteConfig,
+  renderSitePages,
+  escapeMdx,
+  siteGuideFiles,
 };
 export type { Checker, Fixable, RulePage, RuleRecord };
