@@ -15,6 +15,7 @@ import type { OutputFormat, ReportEntry } from './types/report-formats.js';
 import type { LoadwiseSettings } from './types/settings.js';
 import { discoverWorkspaces, projectConfig, uncheckedWorkspaces } from './workspaces.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
+import { terminalSafe } from './system/terminal-safe.js';
 
 /** The values `loadwise check` reads from its command line. */
 interface CheckValues {
@@ -176,7 +177,8 @@ function printSection(title: string, run: CheckRun, format: OutputFormat): void 
   if (!run) return;
   console.log(`== ${title} ==`);
   const noResultNote = `No result: the ${title.toLowerCase()} checker failed (exit code ${run.code}); see the notes below.\n`;
-  process.stdout.write(producedNoResult(run, format) ? noResultNote : run.stdout || 'Nothing to check.\n');
+  const output = format === 'text' ? terminalSafe(run.stdout) : run.stdout;
+  process.stdout.write(producedNoResult(run, format) ? noResultNote : output || 'Nothing to check.\n');
   process.stderr.write(run.stderr);
 }
 
