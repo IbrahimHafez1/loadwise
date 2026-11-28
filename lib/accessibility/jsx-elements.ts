@@ -8,6 +8,7 @@ import type {
   JsxSelfClosingElement,
   Node,
   SourceFile,
+  SyntaxKind,
 } from 'typescript';
 import { intrinsicTagPattern } from './markup.js';
 import type { MarkupAttribute, MarkupAttributeValue, MarkupDocument, MarkupElement } from './markup.js';
@@ -45,8 +46,24 @@ function attributeValue(attribute: JsxAttribute): MarkupAttributeValue {
   if (!initializer) return { kind: 'static', text: '' };
   if (ts.isStringLiteral(initializer)) return { kind: 'static', text: initializer.text };
   if (!ts.isJsxExpression(initializer) || !initializer.expression) return { kind: 'dynamic' };
+  // `hidden={true}` is on exactly like a bare `hidden`; `{false}` stays dynamic so every rule treats it as unknown.
+  if (unwrapExpression(initializer.expression).kind === ts.SyntaxKind.TrueKeyword) {
+    return { kind: 'static', text: 'true' };
+  }
   const text = staticExpressionText(initializer.expression);
   return text === undefined ? { kind: 'dynamic' } : { kind: 'static', text };
+}
+
+// A bare React prop is true, while an explicit empty string or numeric zero switches autoplay off.
+function isFalsyAutoplay(attribute: JsxAttribute): boolean {
+  const initializer = attribute.initializer;
+  if (!initializer) return false;
+  const expression = ts.isJsxExpression(initializer) ? initializer.expression : initializer;
+  if (!expression) return false;
+  const literal = unwrapExpression(expression);
+  const text = staticExpressionText(literal);
+  if (ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) return text === '';
+  return text !== undefined && Number(text) === 0;
 }
 
 const propagationOnlyCalls: ReadonlySet<string> = new Set(['stopPropagation', 'preventDefault']);
@@ -92,12 +109,28 @@ function translateAttributes(
     }
     const name = htmlAttributeName(attribute.name.getText(sourceFile));
     if (name === 'onclick' && isPropagationOnlyHandler(attribute)) continue;
+    if (name === 'autoplay' && isFalsyAutoplay(attribute)) continue;
     attributes.push({ name, value: attributeValue(attribute), ...position(sourceFile, attribute.name) });
   }
   return { attributes, hasSpreadAttributes };
 }
 
-function translateElement(sourceFile: SourceFile, node: JsxElementNode): MarkupElement {
+// Only a link's text is read; the text is whatever literal strings and plain JSX text sit directly inside it.
+function linkText(sourceFile: SourceFile, children: readonly Node[]): string | undefined {
+  let text = '';
+  for (const child of children) {
+    if (ts.isJsxText(child)) text += child.text;
+    else if (ts.isJsxExpression(child) && !child.expression) continue;
+    else if (ts.isJsxExpression(child) && child.expression) {
+      const literal = staticExpressionText(child.expression);
+      if (literal === undefined) return undefined;
+      text += literal;
+    } else return undefined;
+  }
+  return text;
+}
+
+function translateElement(sourceFile: SourceFile, node: JsxElementNode, isConditional: boolean): MarkupElement {
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
   const children = ts.isJsxElement(node) ? node.children : [];
   const tagName = opening.tagName.getText(sourceFile);
@@ -105,23 +138,59 @@ function translateElement(sourceFile: SourceFile, node: JsxElementNode): MarkupE
   const nested: MarkupElement[] = [];
   for (const attribute of opening.attributes.properties) collectElements(sourceFile, attribute, nested);
   for (const child of children) collectElements(sourceFile, child, nested);
+  const staticText = tagName === 'a' ? linkText(sourceFile, children) : undefined;
   return {
     tagName,
     isIntrinsic: intrinsicTagPattern.test(tagName),
     attributes,
     hasSpreadAttributes,
+    ...(staticText === undefined ? {} : { staticText }),
+    ...(isConditional ? { isConditional } : {}),
     children: nested,
     ...position(sourceFile, opening),
   };
 }
 
+const logicalOperators: ReadonlySet<SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+]);
+
+// The branches of `a ? <X /> : <Y />` and the right side of `a && <X />` may not render, and the two branches never
+// render together.
+function collectConditionalElements(
+  sourceFile: SourceFile,
+  node: Node,
+  into: MarkupElement[],
+  isConditional: boolean,
+): boolean {
+  if (ts.isConditionalExpression(node)) {
+    collectElements(sourceFile, node.condition, into, isConditional);
+    collectElements(sourceFile, node.whenTrue, into, true);
+    collectElements(sourceFile, node.whenFalse, into, true);
+    return true;
+  }
+  if (ts.isBinaryExpression(node) && logicalOperators.has(node.operatorToken.kind)) {
+    collectElements(sourceFile, node.left, into, isConditional);
+    collectElements(sourceFile, node.right, into, true);
+    return true;
+  }
+  return false;
+}
+
 // Fragments and expression wrappers are transparent: the elements inside them belong to the nearest enclosing element.
-function collectElements(sourceFile: SourceFile, node: Node, into: MarkupElement[]): void {
+function collectElements(sourceFile: SourceFile, node: Node, into: MarkupElement[], isConditional = false): void {
   if (isElementNode(node)) {
-    into.push(translateElement(sourceFile, node));
+    into.push(translateElement(sourceFile, node, isConditional));
     return;
   }
-  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into));
+  if (collectConditionalElements(sourceFile, node, into, isConditional)) return;
+  // A function produced inside a JSX expression may be called zero times, even when its enclosing element renders.
+  const isJsxCallback =
+    (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
+    ts.findAncestor(node, ts.isJsxExpression) !== undefined;
+  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, isConditional || isJsxCallback));
 }
 
 function jsxDocument(sourceFile: SourceFile, file: string): MarkupDocument {

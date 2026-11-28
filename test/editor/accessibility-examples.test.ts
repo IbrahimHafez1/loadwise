@@ -12,6 +12,10 @@ const accessibilityRules = [
   'a11y-iframe-missing-title',
   'a11y-positive-tabindex',
   'a11y-viewport-zoom-disabled',
+  'a11y-link-text-not-descriptive',
+  'a11y-media-autoplay',
+  'a11y-input-missing-autocomplete',
+  'a11y-heading-level-skipped',
 ];
 
 test('every accessibility rule has a before and after example in JSX and in HTML', () => {
