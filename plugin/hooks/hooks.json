@@ -7,11 +7,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": [
-              "--experimental-strip-types",
-              "--disable-warning=ExperimentalWarning",
-              "${CLAUDE_PLUGIN_ROOT}/hooks/check-edited-file.ts"
-            ],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/check-edited-file.mjs"],
             "timeout": 30
           }
         ]

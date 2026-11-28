@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const repositoryRoot = packageRoot;
-const hookScript = path.join(repositoryRoot, 'dist', 'plugin', 'hooks', 'check-edited-file.js');
+const hookScript = path.join(repositoryRoot, 'plugin', 'hooks', 'check-edited-file.mjs');
 
 interface PluginManifest {
   name: string;
@@ -96,12 +96,8 @@ test('hooks.json runs the hook script after Edit, Write and MultiEdit', () => {
   const [entry] = hooks.PostToolUse;
   assert.equal(entry.matcher, 'Edit|Write|MultiEdit');
   assert.equal(entry.hooks[0].command, 'node');
-  // A marketplace install is a git checkout with no build output, so the hook runs its TypeScript source.
-  assert.deepEqual(entry.hooks[0].args, [
-    '--experimental-strip-types',
-    '--disable-warning=ExperimentalWarning',
-    '${CLAUDE_PLUGIN_ROOT}/hooks/check-edited-file.ts',
-  ]);
+  // A marketplace install is a git checkout without build output.
+  assert.deepEqual(entry.hooks[0].args, ['${CLAUDE_PLUGIN_ROOT}/hooks/check-edited-file.mjs']);
   const pluginRoot = path.join(repositoryRoot, 'plugin');
   const sourceArgs = entry.hooks[0].args.map((arg) => arg.replace('${CLAUDE_PLUGIN_ROOT}', pluginRoot));
   const run = spawnSync(process.execPath, sourceArgs, { input: '{}', encoding: 'utf8' });
@@ -169,28 +165,30 @@ test('a clean file produces no output', () => {
   assert.equal(result.stdout, '');
 });
 
-test('the installed npm entry receives a filename with spaces as one argument', () => {
-  const root = makeProject();
-  const relativeFile = path.join('src', 'order details.ts');
-  fs.writeFileSync(path.join(root, relativeFile), 'export const total = 1;');
-  const entryDirectory = path.join(root, 'node_modules', 'loadwise', 'bin');
-  fs.mkdirSync(entryDirectory, { recursive: true });
-  fs.writeFileSync(
-    path.join(entryDirectory, 'loadwise.js'),
-    `
+for (const entryPath of ['dist/bin', 'bin']) {
+  test(`the installed npm entry at ${entryPath} receives a filename with spaces as one argument`, () => {
+    const root = makeProject();
+    const relativeFile = path.join('src', 'order details.ts');
+    fs.writeFileSync(path.join(root, relativeFile), 'export const total = 1;');
+    const entryDirectory = path.join(root, 'node_modules', 'loadwise', entryPath);
+    fs.mkdirSync(entryDirectory, { recursive: true });
+    fs.writeFileSync(
+      path.join(entryDirectory, 'loadwise.js'),
+      `
 const [, , command, file, format] = process.argv;
 const findings = command === 'perf' && file === ${JSON.stringify(relativeFile)} && format === '--json'
   ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'order123', message: 'slow find' }]
   : [];
 console.log(JSON.stringify({ findings }));
 `,
-  );
-  const result = runHook(root, relativeFile);
-  assert.equal(result.status, 0);
-  const feedback = JSON.parse(result.stdout).reason;
-  assert.match(feedback, /#order123/);
-  assert.match(feedback, /Manual finding\. On an authorized fix request/);
-});
+    );
+    const result = runHook(root, relativeFile);
+    assert.equal(result.status, 0);
+    const feedback = JSON.parse(result.stdout).reason;
+    assert.match(feedback, /#order123/);
+    assert.match(feedback, /Manual finding\. On an authorized fix request/);
+  });
+}
 
 test('a hung loadwise is cut off by the timeout and the hook still exits 0', () => {
   const result = runHook(makeProject('setInterval(() => {}, 1000);'), 'src/a.ts', {

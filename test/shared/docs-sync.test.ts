@@ -54,6 +54,8 @@ test('package.json files covers every runtime require reachable from bin/', () =
     reachable.some((file) => file.includes(path.join('lib', 'maintainability'))),
     'bin reaches the maintainability checker',
   );
+  const missing = reachable.filter((file) => !fs.existsSync(file)).map((file) => path.relative(root, file));
+  assert.deepEqual(missing, [], `missing runtime files: ${missing.join(', ')}`);
   const patterns = packageJson.files.map((entry) => entry.replace(/\/$/, ''));
   const uncovered = reachable
     .map((file) => path.relative(root, file).split(path.sep).join('/'))
@@ -155,6 +157,8 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   assert.ok(packedPaths.length > 0, 'npm pack reported no files');
   assert.ok(packedPaths.includes('examples/slow.ts'), 'npm pack should include examples/slow.ts');
   assert.ok(packedPaths.includes('examples/indexed.ts'), 'npm pack should include examples/indexed.ts');
+  assert.ok(packedPaths.includes('plugin/hooks/check-edited-file.mjs'), 'npm pack should include the plugin hook');
+  assert.ok(packedPaths.includes('plugin/hooks/hooks.json'), 'npm pack should include the plugin hook manifest');
   const ctsSources = packedPaths.filter((filePath) => filePath.endsWith('.cts'));
   assert.deepEqual(ctsSources, [], `npm pack should not include .cts sources: ${ctsSources.join(', ')}`);
   const implTsSources = packedPaths.filter(

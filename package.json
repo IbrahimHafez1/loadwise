@@ -64,7 +64,7 @@
     "lib/performance/vendor/",
     "plugin/.claude-plugin/",
     "plugin/commands/",
-    "plugin/hooks/check-edited-file.ts",
+    "plugin/hooks/check-edited-file.mjs",
     "plugin/hooks/hooks.json",
     "polyglot/maintainability/sgconfig.yml",
     "polyglot/performance/",

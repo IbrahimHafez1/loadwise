@@ -2,4 +2,4 @@
 section: Fixed
 ---
 
-The Claude Code plugin hook now runs from a plugin installed from the Git marketplace, which has no compiled JavaScript; it runs its TypeScript source with Node's type stripping (Node 22.6 or later).
+The Claude Code plugin ships a JavaScript hook that runs directly from a Git marketplace checkout or the npm package. The hook supports both the new and previous CLI locations when looking up the project's installed Loadwise.

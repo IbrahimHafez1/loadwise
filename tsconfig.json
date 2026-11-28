@@ -20,7 +20,6 @@
     "bin/**/*.ts",
     "lib/**/*.ts",
     "lib/**/*.cts",
-    "plugin/**/*.ts",
     "polyglot/**/*.ts",
     "scripts/**/*.ts",
     "bench/**/*.ts",
