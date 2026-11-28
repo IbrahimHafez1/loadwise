@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../temp-project.js';
 import ts from 'typescript';
 import { classifyExecutionContext } from '../../../lib/shared/analysis/execution-context.js';
 
@@ -15,8 +15,7 @@ function nextTask(): Promise<void> {
 }
 
 function tempProject(context: test.TestContext, manifest: object): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-profile-cache-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-profile-cache-');
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest));
   return root;
 }

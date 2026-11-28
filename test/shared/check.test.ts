@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from './temp-project.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
@@ -15,8 +16,7 @@ const quietSource = 'export function double(value: number) {\n  return value * 2
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['*.ts'] });
 
 function project(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-check-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-check-');
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
   return root;
 }

@@ -1,6 +1,10 @@
 import { ts } from '../engine/compiler.js';
 import path from 'node:path';
-import { classifyExecutionContext, workspaceScopedPath } from '../../shared/analysis/execution-context.js';
+import {
+  classifyExecutionContext,
+  testPathKind,
+  testPathKindInProject,
+} from '../../shared/analysis/execution-context.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
 import { privateProcessEntries } from '../request/node-fs.js';
 import { rootRelativePath } from '../request/node-fs-context.js';
@@ -42,7 +46,7 @@ function reviewedReason(source: SourceFile, line: number, ruleId: string): strin
 
 function testWriteContext(file: string, ruleId: string): string | undefined {
   if (!testWriteRules.has(ruleId)) return;
-  if (/(?:^|[/\\])(?:__tests__|tests?)[/\\]|\.(?:spec|test)\.[cm]?[jt]sx?$/i.test(file)) {
+  if (testPathKind(file)) {
     return 'Write in a test source. Verify fixture setup or cleanup semantics.';
   }
 }
@@ -151,10 +155,6 @@ const loopRules = new Set([
 ]);
 // A suffix identifies a test anywhere. A directory name identifies one only inside the project,
 // because the project itself may live under a test directory.
-const testSourcePattern =
-  /[.-]i?(?:spec|test|e2e(?:-ee|-spec)?)\.[cm]?[jt]sx?$|(?:^|[/\\])(?:vitest\.[^/\\]+\.setup|jest\.setup)\.[cm]?[jt]sx?$/i;
-const testDirectoryPattern =
-  /(?:^|[/\\])(?:__tests__|tests?|e2e|[\w-]*test-utils|sandbox|__stories__|[\w-]*evals?|evaluations?|playwright|quality[/\\](?:testing|environments))[/\\]/i;
 const clientSourcePattern = /\.[jt]sx$/i;
 // Only unambiguous demo-data names: a bare "data" directory often holds production code.
 const seedSourcePattern =
@@ -204,10 +204,7 @@ const testSourceCache = new Map<string, boolean>();
 function isTestSource(file: string): boolean {
   const cached = testSourceCache.get(file);
   if (cached !== undefined) return cached;
-  const result =
-    testSourcePattern.test(file) ||
-    testDirectoryPattern.test(relativeToProject(file)) ||
-    testDirectoryPattern.test(workspaceScopedPath(file));
+  const result = Boolean(testPathKindInProject(file));
   testSourceCache.set(file, result);
   return result;
 }

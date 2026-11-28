@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import { assignFindingIds } from '../../lib/performance/cli/finding-ids.js';
 import { fixOf } from '../types/finding-fix.js';
@@ -21,10 +21,7 @@ const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 
 function tempRoot(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-agent-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-agent-');
   // A package.json makes this folder the project root that ids are relative to.
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   return root;

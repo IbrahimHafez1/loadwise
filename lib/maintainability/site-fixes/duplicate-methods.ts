@@ -1,7 +1,8 @@
+import { testPathKind } from '../../shared/analysis/execution-context.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, lineEnd, indentationAt, newlineOf, nameUsed, hasMultilineLiteral, dedentLines } from './helpers.js';
-import { testFile, canonicalKey } from '../quality/duplicates.js';
+import { canonicalKey } from '../quality/duplicates.js';
 import { moduleKey, importedBinding } from './duplicate-bindings.js';
 import {
   bindingDeclared,
@@ -144,7 +145,7 @@ function sharedMethodCandidate(site: MethodSite, helper: string, checker: TypeCh
   if (
     !ts.isClassLike(fn.parent) ||
     !site.file.endsWith('.ts') ||
-    testFile.test(site.file) ||
+    testPathKind(site.file) ||
     !ts.isExternalModule(site.sourceFile) ||
     fn.questionToken ||
     fn.asteriskToken ||
@@ -189,7 +190,7 @@ function folderEntries(folder: string): string[] {
 }
 
 function isHelperCandidateFile(name: string, file: string, excludedFiles: ReadonlySet<string>): boolean {
-  return name.endsWith('.ts') && !name.endsWith('.d.ts') && !testFile.test(file) && !excludedFiles.has(file);
+  return name.endsWith('.ts') && !name.endsWith('.d.ts') && !testPathKind(file) && !excludedFiles.has(file);
 }
 
 function* exportedFunctionsIn(file: string): Generator<FunctionInFile> {

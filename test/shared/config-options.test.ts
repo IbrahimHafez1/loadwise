@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from './temp-project.js';
 import type { TestContext } from 'node:test';
 import { loadConfig, loadSettings } from '../../lib/shared/config.js';
 
 function writeConfig(context: TestContext, config: unknown): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-config-options-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-config-options-');
   fs.writeFileSync(path.join(directory, 'loadwise.config.json'), JSON.stringify(config));
   return directory;
 }

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../temp-project.js';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { applyChangesToText } from '../../../lib/editor/apply-fix.js';
@@ -78,10 +78,7 @@ function buildFix(entry: LoadedFile, edits: TextEdit[], findingOffset: number) {
 }
 
 function temporaryDirectory(context: TestContext, prefix: string) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, prefix));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, prefix);
   return directory;
 }
 

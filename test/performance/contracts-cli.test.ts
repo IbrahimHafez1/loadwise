@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, test, type TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { FileMap } from '../types/project-files.js';
 import { compareOpenApi } from '../../lib/performance/contracts/openapi.js';
@@ -50,8 +50,7 @@ function write(root: string, name: string, text: string) {
 // A repository whose first commit holds `before`; `after` is then written to the working tree,
 // uncommitted.
 function repository(context: TestContext, before: FileMap, after: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-contracts-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-contracts-');
   git(root, 'init', '-q');
   for (const [name, text] of Object.entries(before)) write(root, name, text);
   git(root, 'add', '.');

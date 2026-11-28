@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import ts from 'typescript';
 import { createResolver } from '../../../lib/maintainability/cli/inputs.js';
@@ -140,8 +141,7 @@ test('inline type-only specifiers preserve runtime side effects in verbatimModul
 });
 
 test('the CLI loads dataAccess from the config file and fails the default contract check', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-access-cli-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'maintainability-access-cli-');
   fs.mkdirSync(path.join(root, 'data'));
   fs.writeFileSync(
     path.join(root, 'app.ts'),

@@ -214,4 +214,4 @@ function checkChildProcesses(sourceFile: SourceFile, file: string, checker: Chec
   return findings;
 }
 
-export { checkChildProcesses };
+export { checkChildProcesses, moduleExport };

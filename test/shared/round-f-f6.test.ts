@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from './temp-project.js';
 import type { TestContext } from 'node:test';
 import { createWriteTracker, formatUpdates } from '../../lib/shared/fix/fix-presentation.js';
 import type { FixChange } from '../../lib/shared/types.js';
 
 // A folder with no Prettier above it, so fixes keep the file's own style instead.
 function projectWithoutPrettier(context: TestContext) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-style-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-style-');
   return directory;
 }
 

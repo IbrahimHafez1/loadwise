@@ -5,7 +5,7 @@
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { declarationsOf, declaredInDefaultLibrary } from '../exposure/frontend-security.js';
-import type { CallExpression, Expression, Node } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
 
 const ruleId = 'escape-replace-incomplete';
@@ -167,29 +167,34 @@ interface ChainWalk {
   seen: Set<Node>;
 }
 
+// A call into project code is opaque and counts as escaped; a library call passes on its input.
+function escapedByCall(call: CallExpression, walk: ChainWalk, next: (part: Expression) => boolean): boolean {
+  if (escapesBackslash(call, walk.context)) return true;
+  const callee = unwrapExpression(call.expression);
+  const nameNode = ts.isIdentifier(callee) ? callee : methodName(call)?.nameNode;
+  if (!nameNode || !declaredInDefaultLibrary(nameNode, walk.context)) return true;
+  if (ts.isIdentifier(callee) && BACKSLASH_FREE_RESULTS.has(callee.text)) return true;
+  const input = ts.isIdentifier(callee) ? call.arguments[0] : methodName(call)?.receiver;
+  return input !== undefined && next(input);
+}
+
+function escapedInInitializer(variable: Identifier, walk: ChainWalk, next: (part: Expression) => boolean): boolean {
+  walk.roots.add(variable.text);
+  const declaration = declarationsOf(variable, walk.context)[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+  if (walk.seen.has(declaration)) return false;
+  walk.seen.add(declaration);
+  return next(declaration.initializer);
+}
+
 // Whether the value may already have its backslashes escaped: by a call earlier in its chain or in
-// the initializer of a variable it reads. A call into project code is opaque and counts as escaped.
+// the initializer of a variable it reads.
 function escapedInChain(expression: Expression, walk: ChainWalk, depth: number): boolean {
   const value = unwrapExpression(expression);
   if (depth > MAX_DEPTH) return true;
   const next = (part: Expression) => escapedInChain(part, walk, depth + 1);
-  if (ts.isCallExpression(value)) {
-    if (escapesBackslash(value, walk.context)) return true;
-    const callee = unwrapExpression(value.expression);
-    const nameNode = ts.isIdentifier(callee) ? callee : methodName(value)?.nameNode;
-    if (!nameNode || !declaredInDefaultLibrary(nameNode, walk.context)) return true;
-    if (ts.isIdentifier(callee) && BACKSLASH_FREE_RESULTS.has(callee.text)) return true;
-    const input = ts.isIdentifier(callee) ? value.arguments[0] : methodName(value)?.receiver;
-    return input !== undefined && next(input);
-  }
-  if (ts.isIdentifier(value)) {
-    walk.roots.add(value.text);
-    const declaration = declarationsOf(value, walk.context)[0];
-    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
-    if (walk.seen.has(declaration)) return false;
-    walk.seen.add(declaration);
-    return next(declaration.initializer);
-  }
+  if (ts.isCallExpression(value)) return escapedByCall(value, walk, next);
+  if (ts.isIdentifier(value)) return escapedInInitializer(value, walk, next);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
     walk.roots.add(value.getText(walk.context.sourceFile));
     return false;

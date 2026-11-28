@@ -1,7 +1,7 @@
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { Finding } from '../../../lib/shared/types.js';
@@ -25,8 +25,7 @@ function write(directory: string, files: FileMap) {
 }
 
 test('an uninstalled sibling workspace package resolves to its source on both engines', { skip }, (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-native-workspace-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-native-workspace-');
   write(directory, {
     'package.json': '{"private":true,"workspaces":["packages/*"]}',
     // The root config covers every package and declares no alias for the sibling, as in a

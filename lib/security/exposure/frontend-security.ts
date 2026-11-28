@@ -685,4 +685,5 @@ export {
   originModule,
   untrustedMemberLabel,
   unwrap,
+  urlControlledLabel,
 };

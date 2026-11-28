@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { projects, projectFiles, indexFindings, nativeAvailable, runOnNativeEngine } from '../index-rules-fixtures.js';
 import type { OrmName } from '../../types/orm-name.js';
 import { findSourceFile } from '../../types/source-files.js';
@@ -46,7 +46,7 @@ test('Prisma: an unindexed relation scalar on PostgreSQL is reported on its sche
 test(
   'Prisma: MySQL indexes foreign keys itself, and composite references check only their first column',
   prismaOptions,
-  () => {
+  (context) => {
     const models = `
 model Account {
   tenantId String
@@ -67,19 +67,15 @@ model Payment {
   account   Account @relation(fields: [accountTenant, accountId], references: [tenantId, id])
 }`;
     const findingsFor = (provider: string) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-fk-'));
-      try {
-        fs.mkdirSync(path.join(root, 'prisma'));
-        fs.writeFileSync(path.join(root, 'package.json'), '{}');
-        const datasource = `datasource db {
+      const root = tempDirectory(context, 'loadwise-fk-');
+      fs.mkdirSync(path.join(root, 'prisma'));
+      fs.writeFileSync(path.join(root, 'package.json'), '{}');
+      const datasource = `datasource db {
   provider = "${provider}"
 }
 `;
-        fs.writeFileSync(path.join(root, 'prisma', 'schema.prisma'), datasource + models);
-        return checkSchemaFile(root).map(({ line, ruleId }) => [line, ruleId]);
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
+      fs.writeFileSync(path.join(root, 'prisma', 'schema.prisma'), datasource + models);
+      return checkSchemaFile(root).map(({ line, ruleId }) => [line, ruleId]);
     };
     assert.deepEqual(findingsFor('postgresql'), [[19, 'index-missing-foreign-key']]);
     assert.deepEqual(findingsFor('mysql'), []);

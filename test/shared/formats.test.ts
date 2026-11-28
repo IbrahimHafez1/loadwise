@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from './temp-project.js';
 import { escapeData, escapeProperty, formatGithub } from '../../lib/shared/formats/github.js';
 import { formatSarif } from '../../lib/shared/formats/sarif.js';
 import { resolveFormat, renderReports } from '../../lib/shared/formats/index.js';
@@ -67,8 +67,7 @@ const entries: ReportEntry[] = [
 ];
 
 function project(context: TestContext, files: FileMap) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-formats-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-formats-');
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), text);
   return directory;
 }

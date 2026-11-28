@@ -442,4 +442,4 @@ function checkCrlfLineSplit(sourceFile: SourceFile, file: string, checker: Check
   );
 }
 
-export { checkCrlfLineSplit };
+export { checkCrlfLineSplit, outermost };

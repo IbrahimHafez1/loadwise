@@ -1,3 +1,4 @@
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import { ts } from '../engine/compiler.js';
 import type { CallExpression, Expression, MemberName, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
@@ -5,7 +6,6 @@ import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../
 const BCRYPTJS_PACKAGES = ['bcryptjs/', '@types/bcryptjs/'];
 const ASYNC_HASH_METHODS = new Set(['hash', 'compare']);
 // Tests hash with bcryptjs for speed of setup, not on a request path.
-const TEST_FILE = /(?:\/(?:__tests__|e2e)\/|\.(?:test|spec|e2e|e2e-spec|itest|e2e-test)\.[cm]?[jt]sx?$)/;
 const COST_METHODS = new Set(['hash', 'genSalt']);
 const bcryptjsPackagePath = /[\\/]node_modules[\\/](?:@types[\\/])?bcryptjs[\\/]/;
 const bcryptjsPrograms = new WeakMap<ProgramAdapter, boolean>();
@@ -87,7 +87,7 @@ function isFirstBcryptjsCall(node: Node, checker: CheckerAdapter) {
 
 function check(node: CallExpression, context: PerformanceRuleContext) {
   if (!includesBcryptjs(context.program)) return;
-  if (TEST_FILE.test(node.getSourceFile().fileName.replaceAll('\\', '/'))) return;
+  if (testPathKindInProject(node.getSourceFile().fileName)) return;
   if (!isBcryptjsCall(node, context.checker) || !isFirstBcryptjsCall(node, context.checker)) return;
   const name = calledName(ts.skipOuterExpressions(node.expression));
   if (!name) return;

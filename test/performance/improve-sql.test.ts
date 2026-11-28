@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { before, describe, test } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 
 import { ensureLoaded, parseStatements, splitStatements } from '../../lib/performance/sql/pg-parser.js';
@@ -13,8 +13,7 @@ import * as maintainabilityChangedLines from '../../lib/maintainability/cli/chan
 import { compareOpenApi } from '../../lib/performance/contracts/openapi.js';
 
 function temporaryRepository(context: TestContext) {
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-improve-sql-')));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = fs.realpathSync(tempDirectory(context, 'loadwise-improve-sql-'));
   git(directory, 'init', '-q', '-b', 'main');
   return directory;
 }

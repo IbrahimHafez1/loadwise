@@ -2,14 +2,12 @@ import * as ts from 'typescript';
 import { withSyntax } from '../../performance/engine/compiler.js';
 import { walkNodes } from '../analysis/walk.js';
 import { generatedSource } from './duplicates.js';
-import { isVendoredMinified } from '../../shared/analysis/execution-context.js';
+import { isVendoredMinified, testPathKind } from '../../shared/analysis/execution-context.js';
 import { staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
 import type { ElementAccessExpression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
 
-const TEST_FILE =
-  /(?:^|\/)(?:tests?|__tests__|specs?|e2e|integration-tests?|cypress)\/|\.(?:test|spec|e2e|e2e-spec|cy)\.[cm]?[jt]sx?$/i;
 // Code generators (GraphQL codegen, Prisma, OpenAPI clients) write casts and directives the team cannot edit.
 const GENERATED_PATH = /(?:^|\/)(?:__generated__|generated[\w-]*|gen)\/|\.(?:generated|gen)\.[cm]?[jt]sx?$/i;
 const TYPESCRIPT_FILE = /\.[cm]?tsx?$/i;
@@ -111,7 +109,7 @@ function isExcludedSource(file: string, sourceFile: SourceFile): boolean {
 }
 
 function isTestFile(file: string): boolean {
-  return TEST_FILE.test(file.replaceAll('\\', '/'));
+  return Boolean(testPathKind(file));
 }
 
 function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {

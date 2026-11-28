@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import test from 'node:test';
+import { tempDirectory } from './temp-project.js';
 import assert from 'node:assert/strict';
 import { executable } from '../../lib/performance/engine/native-runtime.js';
 
@@ -18,8 +18,7 @@ try {
 }
 
 test('a missing package base is dropped by the native engine instead of falling back', { skip }, (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-native-missing-base-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-native-missing-base-');
   const config = {
     extends: '@internal/missing-cfg/esm.json',
     compilerOptions: { module: 'commonjs', target: 'es2022', strict: true },

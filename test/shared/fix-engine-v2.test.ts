@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from './temp-project.js';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
 import { applyImportEdits } from '../../lib/shared/fix/fix-imports.js';
 import type { Finding } from '../../lib/shared/types.js';
 
 function tempProject(context: test.TestContext, files: Record<string, string>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-fix-v2-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-fix-v2-');
   for (const [name, content] of Object.entries(files)) {
     const full = path.join(root, name);
     fs.mkdirSync(path.dirname(full), { recursive: true });

@@ -9,10 +9,12 @@ import {
   declarationsOf,
   declaredInDefaultLibrary,
   declaredInitializer,
+  memberChain,
   moduleOfDeclaration,
   originModule,
   untrustedMemberLabel,
   unwrap,
+  urlControlledLabel,
 } from './frontend-security.js';
 import type {
   BinaryExpression,
@@ -31,14 +33,6 @@ import type { SecurityRuleContext } from '../../shared/types.js';
 const LOCATION_BASES = ['location', 'window.location', 'self.location', 'document.location'];
 // The global members an attacker sets through a link, a referrer or another page, as
 // frontend-security.ts lists them for the dot form.
-const URL_CONTROLLED_PATHS = [
-  ...LOCATION_BASES.flatMap((base) => ['search', 'hash', 'href', 'pathname'].map((member) => `${base}.${member}`)),
-  'document.URL',
-  'document.documentURI',
-  'document.referrer',
-  'document.cookie',
-  'window.name',
-];
 const SCHEME_SAFE_PATHS = new Set([
   ...LOCATION_BASES.flatMap((base) =>
     ['href', 'pathname', 'origin', 'host', 'hostname'].map((member) => `${base}.${member}`),
@@ -116,26 +110,6 @@ function memberRead(node: Node) {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const name = staticMemberName(node);
   return name === undefined ? undefined : { receiver: node.expression, name };
-}
-
-// `window['location'].hash` -> { root: <window identifier>, path: 'window.location.hash' }.
-function memberChain(node: Expression) {
-  const names: string[] = [];
-  let current = unwrap(node);
-  while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
-    const member = memberRead(current);
-    if (!member) return;
-    names.unshift(member.name);
-    current = unwrap(member.receiver);
-  }
-  return ts.isIdentifier(current) ? { root: current, path: [current.text, ...names].join('.') } : undefined;
-}
-
-function urlControlledLabel(node: Expression, context: SecurityRuleContext) {
-  const chain = memberChain(node);
-  if (!chain || !declaredInDefaultLibrary(chain.root, context)) return;
-  const matches = URL_CONTROLLED_PATHS.some((source) => chain.path === source || chain.path.startsWith(`${source}.`));
-  return matches ? `\`${chain.path}\`` : undefined;
 }
 
 function untrustedLabel(node: PropertyAccessExpression | ElementAccessExpression, context: SecurityRuleContext) {

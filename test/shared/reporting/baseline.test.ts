@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../temp-project.js';
 import { applyBaselineOptions, extractBaselineFlags } from '../../../lib/shared/reporting/baseline.js';
 import type { Finding } from '../../../lib/shared/types.js';
 import type { BaselineRunOptions } from '../../../lib/shared/types/baseline.js';
@@ -23,8 +23,7 @@ const complexFunction = (name: string) =>
   ].join('\n');
 
 function project(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-baseline-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-baseline-');
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
   return root;
 }

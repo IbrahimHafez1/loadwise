@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../temp-project.js';
 import ts from 'typescript';
 import { classifyExecutionContext, isVendoredMinified } from '../../../lib/shared/analysis/execution-context.js';
 import { checkDockerfile } from '../../../lib/security/files/dockerfile.js';
@@ -16,8 +16,7 @@ function sourceOf(fileName: string, code: string) {
 }
 
 test('classifyExecutionContext identifies test-fixture, cli-tooling, browser, and node-server', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-exec-paths-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-exec-paths-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
 
   assert.equal(
@@ -52,8 +51,7 @@ test('classifyExecutionContext identifies test-fixture, cli-tooling, browser, an
 });
 
 test('classifyExecutionContext detects package.json bin entries', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-exec-ctx-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-exec-ctx-');
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ bin: { mycli: './dist/cli.js' } }));
   const cliFile = path.join(root, 'dist', 'cli.ts');
   assert.equal(classifyExecutionContext(sourceOf(cliFile, 'console.log(1);')).runtime, 'cli-tooling');
@@ -105,8 +103,7 @@ test('dockerfile and compose mark test/dev/local files as contextual', () => {
 });
 
 test('classifyExecutionContext distinguishes CLI-only packages from server packages with bin', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-exec-pkg-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-exec-pkg-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
 
   const cliPkg = path.join(root, 'packages', 'my-cli');

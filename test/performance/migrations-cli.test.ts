@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, test } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
 
@@ -15,8 +15,7 @@ const OLD_MIGRATION = 'prisma/migrations/20240101_init/migration.sql';
 const NEW_MIGRATION = 'prisma/migrations/20240102_index/migration.sql';
 
 function temporaryProject(context: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-migrations-cli-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-migrations-cli-');
   write(root, 'package.json', '{"dependencies":{"@prisma/client":"6"}}');
   write(root, 'prisma/schema.prisma', '');
   write(root, 'prisma/migrations/migration_lock.toml', 'provider = "postgresql"\n');
@@ -97,8 +96,7 @@ describe('loadwise rel migrations', () => {
   });
 
   test('helper modules next to code migrations are neither counted nor baselined', (context) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-migrations-cli-'));
-    context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const root = tempDirectory(context, 'loadwise-migrations-cli-');
     write(root, 'package.json', '{"dependencies":{"pg":"8","typeorm":"0.3"}}');
     write(
       root,

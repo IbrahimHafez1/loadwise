@@ -38,6 +38,18 @@ const cacheableExitCodes = new Set([0, 1]);
 
 const stats = { hits: 0, misses: 0, bypasses: 0 };
 let toolFingerprint: string | undefined;
+let launchFingerprints: Map<string, string | undefined> | undefined;
+
+function withSharedInputFingerprint<Result>(launch: () => Result): Result {
+  const previous = launchFingerprints;
+  launchFingerprints = new Map();
+  try {
+    return launch();
+  } finally {
+    // Only the synchronous launch shares a snapshot. Later checkers should observe newer edits.
+    launchFingerprints = previous;
+  }
+}
 
 function sha1(content: string | Buffer): string {
   return crypto.createHash('sha1').update(content).digest('hex');
@@ -147,7 +159,11 @@ function fileHash(absolute: string, existingStat?: fs.Stats): string {
 }
 
 function cacheKey(args: readonly string[], cwd: string): string | undefined {
-  const inputs = inputFingerprint(cwd);
+  const directory = path.resolve(cwd);
+  if (launchFingerprints && !launchFingerprints.has(directory)) {
+    launchFingerprints.set(directory, inputFingerprint(directory));
+  }
+  const inputs = launchFingerprints ? launchFingerprints.get(directory) : inputFingerprint(directory);
   if (!inputs) return undefined;
   const environment = Object.keys(process.env)
     .filter((name) => name.startsWith('LOADWISE_') && name !== 'LOADWISE_NO_CACHE')
@@ -161,7 +177,7 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
     const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
     return stat?.isFile() ? fileHash(absolute, stat) : '';
   });
-  const parts = [formatVersion, loadwiseFingerprint(), path.resolve(cwd), args, namedFiles, environment, inputs];
+  const parts = [formatVersion, loadwiseFingerprint(), directory, args, namedFiles, environment, inputs];
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
@@ -238,4 +254,4 @@ async function cachedRun(args: readonly string[], cwd: string, run: () => Promis
   return result;
 }
 
-export { cachedRun, stats };
+export { cachedRun, stats, withSharedInputFingerprint };

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from './temp-project.js';
 import type { TestContext } from 'node:test';
 import { configlessSources, discoverWorkspaces } from '../../lib/shared/workspaces.js';
 import type { Finding } from '../../lib/shared/types.js';
@@ -24,8 +24,7 @@ const quietSource = 'export function double(value: number) {\n  return value * 2
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['*.ts'] });
 
 function monorepo(context: TestContext, files: Readonly<Record<string, string | object>>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-workspaces-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-workspaces-');
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), typeof text === 'string' ? text : JSON.stringify(text));

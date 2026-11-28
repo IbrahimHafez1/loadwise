@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../temp-project.js';
 import type { Finding } from '../../../lib/shared/types.js';
 import { applyBulkFixes } from '../../../lib/shared/fix.js';
 import { introducedSyntaxError } from '../../../lib/shared/fix/fix-safety.js';
@@ -17,10 +17,7 @@ const brokenAfter = 'const total = compute(1, 2));\n);';
 const validAfter = 'const total = compute(2, 1);';
 
 function project(context: TestContext, files: FileMap) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-fix-safety-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-fix-safety-');
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), text);
   return { directory, read: (file: string) => fs.readFileSync(path.join(directory, file), 'utf8') };
 }

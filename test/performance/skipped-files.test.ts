@@ -1,8 +1,8 @@
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { analyzeSources, performanceAnalyzers } from '../../lib/performance/projects.js';
@@ -24,8 +24,7 @@ const findingFile =
   'export function check(keys: string[], raw: string) { const ids: string[] = JSON.parse(raw); return keys.map(key => ids.includes(key)); }';
 
 function createProject(context: TestContext) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-skipped-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-skipped-');
   fs.writeFileSync(path.join(directory, 'flag.ts'), findingFile);
   fs.writeFileSync(path.join(directory, 'clean.ts'), 'export const message = "ok";');
   fs.writeFileSync(path.join(directory, 'broken.ts'), 'export const broken = ;');

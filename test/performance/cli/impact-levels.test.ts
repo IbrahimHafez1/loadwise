@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { knownRules, impactByRule } from '../../../lib/performance/rule-ids.js';
 import { impactLevels } from '../../../lib/shared/reporting/impact-levels.js';
@@ -72,10 +72,7 @@ test('the README lists the impact level of every performance rule', () => {
 });
 
 function project(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-impact-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-impact-');
   fs.mkdirSync(path.join(directory, 'node_modules', 'pg'), { recursive: true });
   const files = {
     'node_modules/pg/index.d.ts': 'export class Pool { query(sql: string): Promise<unknown> }',

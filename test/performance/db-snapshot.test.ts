@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { buildPostgresModel } from '../../lib/performance/db/checks.js';
 import { measureRoundTrip, snapshotTables, buildSnapshot, writeSnapshot } from '../../lib/performance/db/snapshot.js';
 import { loadSnapshot } from '../../lib/performance/schema/context.js';
@@ -74,8 +73,7 @@ test('the round trip is the median of timed probes after warm-up, labelled measu
 });
 
 test('a snapshot written by db is read back by the schema context reader', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-db-snapshot-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(t, 'bpc-db-snapshot-');
   const filename = path.join(directory, 'snapshot.json');
   const snapshot = buildSnapshot({
     dialect: 'postgres',

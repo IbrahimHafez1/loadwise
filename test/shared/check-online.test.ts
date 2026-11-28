@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from './temp-project.js';
 import { promisify } from 'node:util';
 import type { TestContext } from 'node:test';
 
@@ -25,8 +25,7 @@ const advisoryId = 'LOADWISE-TEST-OSV';
 const ruleId = 'dependency-known-vulnerability';
 
 async function project(context: TestContext, { typed = true, remoteFailure = false } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-check-online-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-check-online-');
   const dependencies = { [packageName]: '1.0.0' };
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies }, null, 2));
   fs.writeFileSync(

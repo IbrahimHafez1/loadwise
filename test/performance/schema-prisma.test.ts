@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import {
   parsePrismaSchema,
   findPrismaSchemaFiles,
@@ -107,30 +107,23 @@ model Tag {
   assert.equal(coverage(post, 'title'), 'non-leading', 'partial indexes do not count');
 });
 
-test('finds package.json#prisma.schema and multi-file schema folders', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prisma-schema-'));
-  try {
-    fs.mkdirSync(path.join(root, 'prisma', 'schema', 'models'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'package.json'), '{}');
-    fs.writeFileSync(
-      path.join(root, 'prisma', 'schema', 'main.prisma'),
-      'datasource db {\n  provider = "postgresql"\n}\n',
-    );
-    fs.writeFileSync(path.join(root, 'prisma', 'schema', 'models', 'user.prisma'), 'model User {\n  id Int @id\n}\n');
-    assert.equal(findPrismaSchemaFiles(root).length, 2);
-    const schema = loadSchema(root);
-    assert.equal(schema.dialect, 'postgres', 'the datasource in another file applies');
-    assert.equal(
-      requireTable(schema.models, 'User').file,
-      path.join(root, 'prisma', 'schema', 'models', 'user.prisma'),
-    );
-    fs.mkdirSync(path.join(root, 'db'));
-    fs.writeFileSync(path.join(root, 'db', 'custom.prisma'), 'model Custom {\n  id Int @id\n}\n');
-    fs.writeFileSync(path.join(root, 'package.json'), '{"prisma":{"schema":"db/custom.prisma"}}');
-    assert.deepEqual(findPrismaSchemaFiles(root), [path.join(root, 'db', 'custom.prisma')]);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test('finds package.json#prisma.schema and multi-file schema folders', (context) => {
+  const root = tempDirectory(context, 'prisma-schema-');
+  fs.mkdirSync(path.join(root, 'prisma', 'schema', 'models'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(
+    path.join(root, 'prisma', 'schema', 'main.prisma'),
+    'datasource db {\n  provider = "postgresql"\n}\n',
+  );
+  fs.writeFileSync(path.join(root, 'prisma', 'schema', 'models', 'user.prisma'), 'model User {\n  id Int @id\n}\n');
+  assert.equal(findPrismaSchemaFiles(root).length, 2);
+  const schema = loadSchema(root);
+  assert.equal(schema.dialect, 'postgres', 'the datasource in another file applies');
+  assert.equal(requireTable(schema.models, 'User').file, path.join(root, 'prisma', 'schema', 'models', 'user.prisma'));
+  fs.mkdirSync(path.join(root, 'db'));
+  fs.writeFileSync(path.join(root, 'db', 'custom.prisma'), 'model Custom {\n  id Int @id\n}\n');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"prisma":{"schema":"db/custom.prisma"}}');
+  assert.deepEqual(findPrismaSchemaFiles(root), [path.join(root, 'db', 'custom.prisma')]);
   assert.equal(loadPrismaSchema(packagePath('test/performance/fixtures', 'sql')), undefined);
 });
 

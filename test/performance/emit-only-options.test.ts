@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Finding } from '../../lib/shared/types.js';
@@ -27,8 +27,7 @@ const source = [
 ].join('\n');
 
 function scan(context: TestContext, engine: string, compilerOptions: object, include: string[]) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-emit-options-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-emit-options-');
   const files = {
     'src/index.ts': source,
     'scripts/tool.ts': source,

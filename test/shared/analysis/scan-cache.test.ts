@@ -6,8 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { runChecker } from '../../../lib/shared/reporting/pillars.js';
-import { stats } from '../../../lib/shared/analysis/scan-cache.js';
+import { runChecker, runPillars, selectPillars } from '../../../lib/shared/reporting/pillars.js';
+import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -67,6 +67,32 @@ test('an identical rerun replays the stored report byte for byte', async (contex
   assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
   assert.ok([0, 1].includes(first.code), first.stderr);
   assert.deepEqual(second, first);
+});
+
+test('checkers started together hash repository files once and the next check hashes them afresh', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const source = path.join(root, 'math.ts');
+  const reads = context.mock.method(fs, 'readFileSync');
+  const scan = () =>
+    runPillars(
+      selectPillars({ only: 'perf,maint' }).map((pillar) => ({
+        ...pillar,
+        run: () => cachedRun([pillar.name, '--json'], root, async () => ({ code: 0, stdout: pillar.name, stderr: '' })),
+      })),
+      () => ({ directory: root, flags: ['--json'], workspaces: [], relative: (target) => target }),
+    );
+  const sourceReads = () =>
+    reads.mock.calls.filter(
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.basename(filename) === 'math.ts',
+    ).length;
+  const first = await scan();
+  assert.equal(sourceReads(), 1);
+  fs.appendFileSync(source, '\nexport const extra = 1;\n');
+  const before = counts();
+  assert.deepEqual(await scan(), first);
+  assert.equal(sourceReads(), 2);
+  assert.deepEqual(delta(before), { hits: 0, misses: 2, bypasses: 0 });
 });
 
 test('an install that rewrites node_modules misses even though git ignores it', async (context) => {

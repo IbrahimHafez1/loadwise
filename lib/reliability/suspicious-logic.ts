@@ -1,3 +1,4 @@
+import { testPathKind } from '../shared/analysis/execution-context.js';
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import {
@@ -387,15 +388,13 @@ function loopIndexPastLength(node: Node): Hit | undefined {
 }
 
 // Fixture sources hold deliberately odd code as sample input.
-const fixtureFolder = /(?:^|\/)(?:__fixtures__|fixtures?)\//i;
 
 function checkSuspiciousLogic(sourceFile: SourceFile, file: string, options: CompilerOptions): Finding[] {
   if (isIgnoredSource(sourceFile, file)) return [];
   const detectors = [assignmentInCondition, loopIndexPastLength];
   // The compiler already reports these in checked files, so only unchecked JavaScript is left to us.
   if (isUncheckedJavascript(sourceFile, file, options)) detectors.push(nanComparison, invalidTypeofComparison);
-  if (options.allowUnreachableCode !== false && !fixtureFolder.test(file.replaceAll('\\', '/')))
-    detectors.push(unreachableCode);
+  if (options.allowUnreachableCode !== false && testPathKind(file) !== 'fixture') detectors.push(unreachableCode);
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
     for (const detect of detectors) {

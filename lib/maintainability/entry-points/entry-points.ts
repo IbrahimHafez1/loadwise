@@ -1,3 +1,4 @@
+import { testPathKind } from '../../shared/analysis/execution-context.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -8,7 +9,6 @@ import { mochaConfigYaml, mochaScriptPaths, mochaYamlPaths } from './mocha-entry
 import { htmlScriptEntries, maxHtmlEntryBytes } from './html-entry-points.js';
 import { operatorReferences } from '../unused/operator-references.js';
 import { runtimeDirectories, isInside } from './runtime-directories.js';
-import { testSourcePattern } from '../analysis/snapshot-context.js';
 import { walkNodes } from '../analysis/walk.js';
 import { workflowNodeEntries } from './workflow-entry-points.js';
 import { maxConsumerBytes, placeholderMaxBytes } from '../analysis/source-facts.js';
@@ -569,7 +569,7 @@ function createEntryPoints(
   function isToolingFile(file: string): boolean {
     // Files beside package.json are scripts run by hand, a Dockerfile or CI.
     return (
-      testSourcePattern.test(file) ||
+      testPathKind(file) ||
       conventionalFolder.test(file) ||
       conventionalName.test(file) ||
       !packageRelative(file).includes('/')

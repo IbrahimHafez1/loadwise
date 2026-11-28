@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { packagePath } from '../../lib/shared/package-root.js';
@@ -11,8 +11,7 @@ const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 
 function projectWithBrokenFile(context: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-fix-skipped-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-fix-skipped-');
   fs.writeFileSync(path.join(root, 'slow.ts'), example);
   fs.writeFileSync(path.join(root, 'broken.ts'), 'export const broken = ;');
   fs.writeFileSync(

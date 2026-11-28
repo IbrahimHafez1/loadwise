@@ -12,10 +12,32 @@ export interface ExecutionContext {
   reasons: string[];
 }
 
-const TEST_FILE_PATTERN =
-  /(?:[.-]i?(?:spec|test|e2e(?:-ee|-spec)?)\.[cm]?[jt]sx?$|^(?:vitest\.[^/]+\.setup|jest\.setup)\.[cm]?[jt]sx?$|playwright[^/]*\.[cm]?[jt]sx?$)/i;
-const TEST_PATH_PATTERN =
-  /(?:^|\/)(?:e2e|tests?|__tests__|integration-tests?|[\w-]*test-utils|sandbox|fixtures?|__fixtures__|__mocks__|__stories__|stories|[\w-]*evals?|evaluations?|playwright|quality\/(?:testing|environments))\//i;
+export type TestPathKind = 'test-file' | 'test-directory' | 'fixture' | 'helper' | 'e2e';
+
+const TEST_FILE_PATTERN = /[.-](?:i?(?:spec|test)|int-spec|test-d)\.[cm]?[jt]sx?$/i;
+const TEST_DIRECTORY_PATTERN = /(?:^|\/)(?:tests?|specs?|__tests__|integration-tests?|test-d|type-tests|dtslint)\//i;
+const TEST_FIXTURE_PATTERN = /(?:^|\/)(?:fixtures?|__fixtures__|__mocks__|__stories__|stories)\//i;
+const TEST_HELPER_DIRECTORY_PATTERN =
+  /(?:^|\/)(?:[\w-]*test-utils|sandbox|[\w-]*evals?|evaluations?|quality\/(?:testing|environments))\//i;
+const TEST_HELPER_FILE_PATTERN =
+  /(?:^(?:vitest\.[^/]+\.setup|jest\.setup|playwright[^/]*)|(?:^|[._-])test[-_.]?(?:helpers?|utils?|setup|fixtures?))\.[cm]?[jt]sx?$/i;
+const E2E_FILE_PATTERN = /[.-](?:ie2e|e2e(?:-ee|-spec|-test)?|cy)\.[cm]?[jt]sx?$/i;
+const E2E_DIRECTORY_PATTERN = /(?:^|\/)(?:e2e|cypress|playwright)\//i;
+
+/** Classifies a path relative to its project, so ancestor directories do not influence the result. */
+export function testPathKind(file: string): TestPathKind | undefined {
+  const normalized = normalizeSlashes(file);
+  const baseName = path.posix.basename(normalized);
+  if (TEST_FIXTURE_PATTERN.test(normalized)) return 'fixture';
+  if (TEST_HELPER_DIRECTORY_PATTERN.test(normalized) || TEST_HELPER_FILE_PATTERN.test(baseName)) return 'helper';
+  if (E2E_FILE_PATTERN.test(baseName) || E2E_DIRECTORY_PATTERN.test(normalized)) return 'e2e';
+  if (TEST_FILE_PATTERN.test(baseName)) return 'test-file';
+  if (TEST_DIRECTORY_PATTERN.test(normalized)) return 'test-directory';
+}
+
+export function testPathKindInProject(file: string): TestPathKind | undefined {
+  return testPathKind(path.isAbsolute(file) ? workspaceScopedPath(file) : file);
+}
 
 const CLI_TOOLING_PATH_PATTERN =
   /(?:^|\/)(?:tools?|scripts?|codemods?|release-notes[^/]*|bundler|startup)\/|(?:^|\/)(?:src|cli)\/commands?\//i;
@@ -278,14 +300,7 @@ function classifyTestOrCli(
   scoped: string,
   profile: PackageProfile | undefined,
 ): ExecutionContext | undefined {
-  const normalized = normalizeSlashes(sourceFile.fileName);
-  const baseName = path.posix.basename(normalized);
-  if (
-    TEST_FILE_PATTERN.test(baseName) ||
-    TEST_PATH_PATTERN.test(relative) ||
-    TEST_PATH_PATTERN.test(scoped) ||
-    /(?:^|\/)quality\/(?:testing|environments)\//i.test(normalized)
-  ) {
+  if (testPathKind(scoped || relative)) {
     return { runtime: 'test-fixture', reasons: ['test-fixture path or filename'] };
   }
   const reasons: string[] = [];
