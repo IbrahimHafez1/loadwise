@@ -381,6 +381,7 @@ function applySourceFixes(
       json: resolveFormat(values) === 'json',
       checker: pillar.command,
       project: historyProject,
+      roots: [project ?? '.', ...files],
       ...fixPresentation(values),
     });
   }
@@ -394,6 +395,7 @@ function applySourceFixes(
     all: values.yes,
     checker: pillar.command,
     project: historyProject,
+    roots: [project ?? '.', ...files],
     ...fixPresentation(values),
   });
 }

@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { projectFileAccess } from '../../../lib/shared/fix/project-file-access.js';
+import * as performance from '../../../lib/performance/cli/fix-cli.js';
+import type { TestContext } from 'node:test';
+import type { FixableFinding } from '../../types/findings.js';
+
+function folder(context: TestContext, prefix: string): string {
+  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(base, prefix));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  return directory;
+}
+
+// Creating a symlink needs a privilege on Windows that a test run may not have.
+function trySymlink(target: string, link: string, type: 'file' | 'dir'): boolean {
+  try {
+    fs.symlinkSync(target, link, type === 'dir' && process.platform === 'win32' ? 'junction' : type);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test('paths outside the project root or holding NUL are refused', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const outside = folder(context, 'loadwise-file-access-outside-');
+  fs.writeFileSync(path.join(outside, 'secret.ts'), 'export {};\n');
+  const files = projectFileAccess([root]);
+  assert.throws(() => files.readFile(path.join(outside, 'secret.ts')), /outside project root/);
+  assert.throws(() => files.writeFile('../escape.ts', 'x'), /outside project root/);
+  assert.throws(() => files.writeFile('.', 'x'), /outside project root/);
+  assert.throws(() => files.readFile('a\0.ts'), /Invalid file path/);
+  assert.equal(fs.existsSync(path.join(root, '..', 'escape.ts')), false);
+});
+
+test('a link that leads out of the project is refused for reads, writes and new files', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const outside = folder(context, 'loadwise-file-access-outside-');
+  fs.writeFileSync(path.join(outside, 'target.ts'), 'const a = 1;\n');
+  const fileLink = trySymlink(path.join(outside, 'target.ts'), path.join(root, 'linked.ts'), 'file');
+  const folderLink = trySymlink(outside, path.join(root, 'linked-folder'), 'dir');
+  if (!fileLink && !folderLink) {
+    context.skip('symlinks need a privilege this run does not have');
+    return;
+  }
+  const files = projectFileAccess([root]);
+  if (fileLink) {
+    assert.throws(() => files.readFile('linked.ts'), /outside project root/);
+    assert.throws(() => files.writeFile('linked.ts', 'const a = 2;\n'), /outside project root/);
+  }
+  if (folderLink) assert.throws(() => files.writeFile('linked-folder/new/file.ts', 'x'), /outside project root/);
+  assert.equal(fs.readFileSync(path.join(outside, 'target.ts'), 'utf8'), 'const a = 1;\n');
+  assert.deepEqual(fs.readdirSync(outside), ['target.ts']);
+});
+
+test('a link inside the project is written where it points', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  fs.writeFileSync(path.join(root, 'real.ts'), 'const a = 1;\n');
+  if (!trySymlink(path.join(root, 'real.ts'), path.join(root, 'alias.ts'), 'file')) {
+    context.skip('symlinks need a privilege this run does not have');
+    return;
+  }
+  projectFileAccess([root]).writeFile('alias.ts', 'const a = 2;\n');
+  assert.equal(fs.lstatSync(path.join(root, 'alias.ts')).isSymbolicLink(), true);
+  assert.equal(fs.readFileSync(path.join(root, 'real.ts'), 'utf8'), 'const a = 2;\n');
+});
+
+test('a byte order mark stays out of the read text and is written back', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  fs.writeFileSync(path.join(root, 'marked.ts'), '\uFEFFconst a = 1;\n');
+  const files = projectFileAccess([root]);
+  assert.equal(files.readFile('marked.ts'), 'const a = 1;\n');
+  files.writeFile('marked.ts', 'const a = 2;\n');
+  assert.equal(fs.readFileSync(path.join(root, 'marked.ts'), 'utf8'), '\uFEFFconst a = 2;\n');
+  files.writeFile('plain.ts', 'const b = 1;\n');
+  assert.equal(fs.readFileSync(path.join(root, 'plain.ts'), 'utf8'), 'const b = 1;\n');
+});
+
+test('a new file is created with its folders, and a replaced file keeps its mode', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const files = projectFileAccess([root]);
+  files.writeFile(path.join('migrations', '0002_index', 'migration.sql'), 'CREATE INDEX a ON b (c);\n');
+  assert.equal(
+    fs.readFileSync(path.join(root, 'migrations', '0002_index', 'migration.sql'), 'utf8'),
+    'CREATE INDEX a ON b (c);\n',
+  );
+  const script = path.join(root, 'run.ts');
+  fs.writeFileSync(script, 'const a = 1;\n');
+  fs.chmodSync(script, 0o755);
+  const mode = fs.statSync(script).mode & 0o777;
+  files.writeFile('run.ts', 'const a = 2;\n');
+  assert.equal(fs.statSync(script).mode & 0o777, mode);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['migrations', 'run.ts']);
+});
+
+test('paths resolve against the given base and stay limited to the root', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'src', 'a.ts'), 'const a = 1;\n');
+  const files = projectFileAccess([root], path.join(root, 'src'));
+  assert.equal(files.readFile('a.ts'), 'const a = 1;\n');
+  files.writeFile('../b.ts', 'const b = 1;\n');
+  assert.equal(fs.readFileSync(path.join(root, 'b.ts'), 'utf8'), 'const b = 1;\n');
+  assert.throws(() => files.writeFile('../../c.ts', 'x'), /outside project root/);
+});
+
+test('a run that names files in two projects may write in both and nowhere else', (context) => {
+  const first = folder(context, 'loadwise-file-access-');
+  const second = folder(context, 'loadwise-file-access-');
+  const third = folder(context, 'loadwise-file-access-');
+  const files = projectFileAccess([first, second], first);
+  files.writeFile('a.ts', 'const a = 1;\n');
+  files.writeFile(path.join(second, 'b.ts'), 'const b = 1;\n');
+  assert.throws(() => files.writeFile(path.join(third, 'c.ts'), 'x'), /outside project root/);
+  assert.equal(fs.readFileSync(path.join(second, 'b.ts'), 'utf8'), 'const b = 1;\n');
+});
+
+test('performance --fix --only fails a fix outside the project and still applies the others', async (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const outside = folder(context, 'loadwise-file-access-outside-');
+  const before = 'const total = compute(1, 2);';
+  const after = 'const total = compute(2, 1);';
+  fs.writeFileSync(path.join(root, 'inside.ts'), before + '\n');
+  fs.writeFileSync(path.join(outside, 'outside.ts'), before + '\n');
+  const finding = (id: string, file: string): FixableFinding => ({
+    id,
+    ruleId: 'test-rule',
+    message: 'test message',
+    checker: 'test',
+    file,
+    line: 1,
+    fix: { changes: [{ file, line: 1, before, after }] },
+  });
+  const previous = process.cwd();
+  process.chdir(root);
+  const output: string[] = [];
+  context.mock.method(console, 'log', (line: string) => output.push(line));
+  try {
+    const findings = [
+      finding('out', path.relative(root, path.join(outside, 'outside.ts'))),
+      finding('in', 'inside.ts'),
+    ];
+    assert.equal(
+      await performance.applyChosenFixes(findings, ['out', 'in'], { json: true, format: false, roots: [root] }),
+      2,
+    );
+  } finally {
+    process.chdir(previous);
+  }
+  const report = JSON.parse(output.join('\n'));
+  assert.deepEqual(report.applied, ['in']);
+  assert.match(report.failed[0].reason, /outside project root/);
+  assert.equal(fs.readFileSync(path.join(outside, 'outside.ts'), 'utf8'), before + '\n');
+  assert.equal(fs.readFileSync(path.join(root, 'inside.ts'), 'utf8'), after + '\n');
+});
