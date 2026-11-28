@@ -1,6 +1,6 @@
-import { applyEdits } from '../../shared/fix-hunks.js';
+import { applyEdits } from '../../shared/fix/fix-hunks.js';
 import { ts, functionWithBody, flaggedFunction, lineEnd } from './helpers.js';
-import { analyzeFunctions } from '../functions.js';
+import { analyzeFunctions } from '../quality/functions.js';
 import { forOwnNodes } from './extract-block-ast.js';
 import type { Node, SourceFile, Statement } from 'typescript';
 import type { Finding, TextEdit } from '../../shared/types.js';

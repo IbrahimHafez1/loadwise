@@ -1,6 +1,6 @@
 // path-traversal: a file-system path built from request data.
-import { ts } from '../../performance/compiler.js';
-import { classifyExecutionContext } from '../../shared/execution-context.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { strip, hasProperty, isResponseReceiver, hopReason, isContainedPath, isProjectValidated } from './shared.js';
 import type { CallExpression, Expression } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
@@ -13,7 +13,7 @@ const uploadNameReason =
 const uploadNameLabel = /\.(?:originalname|originalFilename)\b/;
 
 // Project helpers that check a path, or pin an id so that no separator remains (see
-// lib/shared/function-summaries.cjs).
+// lib/shared/analysis/function-summaries.ts).
 const validatedKinds = ['path', 'id'];
 const fsModules = new Set(['fs', 'fs/promises', 'fs-extra', 'graceful-fs']);
 // fs functions whose first argument is a path; Sync and Promise forms share the name without the

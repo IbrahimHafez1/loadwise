@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executable } from '../../lib/performance/native-runtime.js';
+import { executable } from '../../lib/performance/engine/native-runtime.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const [major, minor] = process.versions.node.split('.').map(Number);

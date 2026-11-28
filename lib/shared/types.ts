@@ -142,7 +142,7 @@ export interface ResolvedSignature {
 
 /**
  * The checker surface shared by the TypeScript 6 `ts.TypeChecker` and the native adapter in
- * lib/performance/native-checker.cjs. Optional members exist on only one of them, so callers test
+ * lib/performance/engine/native-checker.ts. Optional members exist on only one of them, so callers test
  * for them.
  */
 export interface CheckerAdapter {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { requireReview, ts, calleeCall, replaceNode, textOf, freshName, indentationAt } from './helpers.js';
 import { findProjectRoot } from '../schema/context.js';
-import { distinctFields, optionProperty, propertyKey, propertyValue } from '../prisma-aggregates.js';
+import { distinctFields, optionProperty, propertyKey, propertyValue } from '../orm/prisma-aggregates.js';
 import type {
   ArrayLiteralExpression,
   CallExpression,

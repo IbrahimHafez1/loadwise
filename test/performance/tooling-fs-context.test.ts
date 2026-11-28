@@ -7,7 +7,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
 import { reasonOf } from '../types/finding-reason.js';
-import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const fsRule = 'node-sync-fs-in-async';

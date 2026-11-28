@@ -1,6 +1,6 @@
 // Finds the inline `template:` strings of Angular @Component decorators in a source file.
 import type { Expression, Node, SourceFile } from 'typescript';
-import { ts } from '../performance/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from '../reliability/walk.js';
 import type { MarkupDocument } from './markup.js';
 import { templateDocument } from './template-elements.js';

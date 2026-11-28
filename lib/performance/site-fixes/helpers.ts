@@ -1,7 +1,7 @@
 // Shared syntax helpers for site-fix builders. Builders return edits as { start, end, text } file
 // offsets.
-import { ts } from '../compiler.js';
-import { createReferenceChecks } from '../reference-checks.js';
+import { ts } from '../engine/compiler.js';
+import { createReferenceChecks } from '../engine/reference-checks.js';
 import type {
   BindingName,
   CallExpression,

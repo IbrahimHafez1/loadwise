@@ -25,7 +25,7 @@ const knownRules = new Set<string>([
   'unused-local-variable',
 ]);
 
-// Impact levels (see lib/shared/impact-levels.cjs) for every rule id a maintainability finding can
+// Impact levels (see lib/shared/reporting/impact-levels.ts) for every rule id a maintainability finding can
 // carry. README
 // criteria: high is a cycle that changes load-time behaviour, medium significant maintainability
 // debt, low readability.

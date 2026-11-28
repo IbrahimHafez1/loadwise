@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { writeFileAtomic } from '../../shared/atomic-write.js';
-import { isRecord } from '../../shared/is-record.js';
+import { writeFileAtomic } from '../../shared/system/atomic-write.js';
+import { isRecord } from '../../shared/system/is-record.js';
 import type {
   OsvRecord,
   OsvVulnerability,

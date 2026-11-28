@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { ts } from '../../performance/compiler.js';
-import { noteUnreadable } from '../../shared/coverage-notes.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { fileMentions, libraryFunction, resolveConstant, propertyKeyName, findProperty } from './shared.js';
 import { enclosingBranches } from '../exposure/literals.js';
 import type {

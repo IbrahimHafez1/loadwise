@@ -1,5 +1,5 @@
 // ssrf-request-url: an outgoing HTTP request whose host a caller chooses.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import {
   strip,

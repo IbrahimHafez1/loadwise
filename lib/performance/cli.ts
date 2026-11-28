@@ -1,20 +1,20 @@
-import { parseMinImpact } from '../shared/impact-levels.js';
+import { parseMinImpact } from '../shared/reporting/impact-levels.js';
 import { loadSettings } from '../shared/config.js';
-import { extractBaselineFlags } from '../shared/baseline.js';
+import { extractBaselineFlags } from '../shared/reporting/baseline.js';
 import type { PolyglotScan } from './polyglot.js';
-import { formatImpact } from './impact.js';
-import { notifyEditor } from '../shared/notify-editor.js';
-import { runAgentCommand } from '../shared/agent-init.js';
-import { parseCommand, readJsonFile, showHelp } from './cli-arguments.js';
-import { printResult, scanFilter } from './cli-output.js';
-import { projectDirectory, relativeToCwd, sourcePolicy, workspaceTarget } from './cli-policy.js';
-import { checkCode } from './cli-scan.js';
+import { formatImpact } from './cli/impact.js';
+import { notifyEditor } from '../shared/agent/notify-editor.js';
+import { runAgentCommand } from '../shared/agent/agent-init.js';
+import { parseCommand, readJsonFile, showHelp } from './cli/cli-arguments.js';
+import { printResult, scanFilter } from './cli/cli-output.js';
+import { projectDirectory, relativeToCwd, sourcePolicy, workspaceTarget } from './cli/cli-policy.js';
+import { checkCode } from './cli/cli-scan.js';
 
 async function checkPlan(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseCommand(args, { json: { type: 'boolean' } });
   if (values.help) return showHelp();
   if (positionals.length !== 1) throw new Error('Pass exactly one executed query plan to plan.');
-  const result = (await import('./plans.js')).inspectPlan(readJsonFile(positionals[0], 'Plan'));
+  const result = (await import('./evidence/plans.js')).inspectPlan(readJsonFile(positionals[0], 'Plan'));
   if (values.json) console.log(JSON.stringify(result, null, 2));
   else {
     for (const { path, ruleId, message, ...metrics } of result.findings) {
@@ -37,7 +37,7 @@ async function checkTraces(args: readonly string[]): Promise<number> {
     throw new Error('--threshold must be an integer of at least 2.');
   }
   const document = readJsonFile(positionals[0], 'Trace');
-  const result = (await import('./traces.js')).inspectTraces(document, { threshold });
+  const result = (await import('./evidence/traces.js')).inspectTraces(document, { threshold });
   const { findings, scannedSpans, eligibleDbSpans } = result;
   if (values.json) console.log(JSON.stringify(result, null, 2));
   else {

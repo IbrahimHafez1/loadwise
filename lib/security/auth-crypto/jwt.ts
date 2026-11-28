@@ -1,7 +1,7 @@
 // jsonwebtoken, @nestjs/jwt and jwt-decode misuse: unverified payloads, unpinned algorithms,
 // `none`, no expiry.
-import { calleeName } from '../../performance/call-syntax.js';
-import { ts } from '../../performance/compiler.js';
+import { calleeName } from '../../performance/analysis/call-syntax.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import {
   fileMentions,

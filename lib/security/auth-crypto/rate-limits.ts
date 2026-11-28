@@ -1,5 +1,5 @@
 // auth-route-without-rate-limit: a credential endpoint is registered with no rate limiter in sight.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { unwrap, methodName } from '../exposure/literals.js';
 import { isProjectSource } from '../taint/summaries.js';

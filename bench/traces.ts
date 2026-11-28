@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { inspectTraces } from '../lib/performance/traces.js';
+import { inspectTraces } from '../lib/performance/evidence/traces.js';
 
 const REQUESTS = 240;
 const SPANS_PER_REQUEST = 100;

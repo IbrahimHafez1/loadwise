@@ -13,7 +13,7 @@ import { exampleFor as accessibilityExample } from './accessibility-examples.js'
 import { getFindingComparison, inlineComparison } from './finding-comparison.js';
 import { rangeContains, samePosition, validateRange, wordRangeAt } from './editor-document.js';
 import { isRealPathInside } from './workspace-paths.js';
-import { ruleDocUrl } from '../shared/rule-docs.js';
+import { ruleDocUrl } from '../shared/reporting/rule-docs.js';
 import type { EditorDocument } from './editor-document.js';
 import type { Finding, FindingFix, FixChange } from '../shared/types.js';
 import type { Comparison, CodeComparison } from './types/comparison.js';

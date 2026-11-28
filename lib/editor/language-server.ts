@@ -38,7 +38,7 @@ import type { EditorDocument } from './editor-document.js';
 import type { FixWorkspace } from './fix-edits.js';
 import type { LoadwiseSettings, ScanSession } from './scan-session.js';
 import type { Dismissals } from './types/dismissal.js';
-import { isRecord } from '../shared/is-record.js';
+import { isRecord } from '../shared/system/is-record.js';
 
 /** One workspace folder: its scans, dismissals and the diagnostics last built from them. */
 export interface FolderState {

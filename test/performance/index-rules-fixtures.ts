@@ -4,7 +4,7 @@ import { lint } from './helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { OrmName } from '../types/orm-name.js';
 import type { FileMap } from '../types/project-files.js';
-import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 // Fixture projects live on disk (package.json, schema.prisma, migrations); their sources are

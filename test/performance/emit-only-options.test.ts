@@ -6,7 +6,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Finding } from '../../lib/shared/types.js';
-import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const root = packageRoot;

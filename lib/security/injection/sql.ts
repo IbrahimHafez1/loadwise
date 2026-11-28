@@ -5,8 +5,8 @@
 // makes the finding default. Assembled text with no traced part is
 // contextual: it is usually an internal identifier or a placeholder list, and only a reader can
 // tell.
-import { ts } from '../../performance/compiler.js';
-import { analyzeFragment } from '../../performance/pg-fragments.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf, isValidatedIdentifier } from '../pg-identifier-guards.js';
 import { isPrunedType } from '../taint/sanitizers.js';
 import { assignmentsTo } from '../taint/guards.js';

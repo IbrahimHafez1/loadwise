@@ -11,8 +11,8 @@ import { checkReactBugs } from './react-bugs.js';
 import { checkSwitchExhaustive } from './switch-exhaustive.js';
 import { checkPoolTimeout } from './pool-timeout.js';
 import { checkUncaughtException } from './uncaught-exception.js';
-import { isVendoredMinified } from '../shared/execution-context.js';
-import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/review-context.js';
+import { isVendoredMinified } from '../shared/analysis/execution-context.js';
+import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import type { SourceFile } from 'typescript';
 import type { Finding, ProgramAdapter } from '../shared/types.js';
 

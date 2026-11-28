@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import test, { type TestContext } from 'node:test';
 import ts from 'typescript';
 import { applyFix } from '../../lib/editor/apply-fix.js';
-import { buildFix, createFileCache } from '../../lib/maintainability/site-fix.js';
+import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
 import type { FixChange } from '../../lib/shared/types.js';
 
 const helper = `// Handle an optional JSON field from a form.

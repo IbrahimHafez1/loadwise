@@ -10,7 +10,7 @@ import type { FileMap } from '../types/project-files.js';
 import { fileOf } from '../types/finding-fix.js';
 import { withProgram } from './helpers.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
-import { checkRedundantSchemaIndexes } from '../../lib/performance/redundant-indexes.js';
+import { checkRedundantSchemaIndexes } from '../../lib/performance/index-rules/redundant-indexes.js';
 
 const onNativeEngine = process.env.PERF_CHECK_TEST_NATIVE === '1';
 // schema.prisma and migration checks involve no TypeScript engine.

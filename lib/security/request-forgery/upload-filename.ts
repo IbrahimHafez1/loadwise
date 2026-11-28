@@ -1,6 +1,6 @@
 // upload-client-filename: multer disk storage that saves each upload under the file name the client
 // sent.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { strip, nameText, calleeName, constantDeclaration } from './shared.js';
 import type {
   ArrowFunction,

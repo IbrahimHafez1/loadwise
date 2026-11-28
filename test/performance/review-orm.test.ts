@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import ts from 'typescript';
 import { withProgram } from './helpers.js';
-import { checkRedisCall } from '../../lib/performance/redis.js';
-import { isRepeated } from '../../lib/performance/repeated.js';
+import { checkRedisCall } from '../../lib/performance/datastores/redis.js';
+import { isRepeated } from '../../lib/performance/collections/repeated.js';
 import type { Node, SourceFile } from 'typescript';
 import type { PerformanceRuleContext, ProgramAdapter } from '../../lib/shared/types.js';
 
@@ -35,7 +35,7 @@ test('many get calls in one loop do not rescan the loop body for each call', () 
   });
 });
 
-import { checkPostgresCall } from '../../lib/performance/postgres.js';
+import { checkPostgresCall } from '../../lib/performance/datastores/postgres.js';
 
 const PG_QUERIES_IN_LOOP = 3000;
 // Rescanning the loop body for each query took over 30 s for this input on a developer machine; one scan per loop
@@ -80,7 +80,7 @@ export class Pool { query(input: string, values?: unknown[]): Promise<PgResult>;
   );
 });
 
-import * as findThenCreate from '../../lib/performance/find-then-create.js';
+import * as findThenCreate from '../../lib/performance/orm/find-then-create.js';
 
 const CREATES_IN_FUNCTION = 8000;
 // Rescanning the function text for each create took about 8 s for this input; one scan per function

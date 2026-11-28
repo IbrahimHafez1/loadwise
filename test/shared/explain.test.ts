@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 import { explainRule } from '../../lib/shared/explain.js';
-import { registeredRuleIds } from '../../lib/shared/pillars.js';
+import { registeredRuleIds } from '../../lib/shared/reporting/pillars.js';
 import { packageManifest } from '../../lib/shared/package-root.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');

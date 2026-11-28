@@ -1,5 +1,5 @@
 // Syntax helpers shared by the exposure rules: option objects, literal values and call shapes.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import type {
   CallExpression,
   Expression,

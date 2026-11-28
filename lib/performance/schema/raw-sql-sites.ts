@@ -1,5 +1,5 @@
-import { ts } from '../compiler.js';
-import { noteOnce } from '../../shared/coverage-notes.js';
+import { ts } from '../engine/compiler.js';
+import { noteOnce } from '../../shared/reporting/coverage-notes.js';
 import { allDefined, createTable } from './model.js';
 import { currentSnapshot } from './context.js';
 import { loadPrismaSchema } from './prisma-schema.js';

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const [major, minor] = process.versions.node.split('.').map(Number);
@@ -35,7 +35,7 @@ function fixture(context: TestContext) {
       'let nativeLoaded = false;',
       'registerHooks({',
       '  load(url, context, nextLoad) {',
-      '    if (/[\\\\/]lib[\\\\/]performance[\\\\/]native/.test(url)) nativeLoaded = true;',
+      '    if (/[\\\\/]lib[\\\\/]performance[\\\\/]engine[\\\\/]native/.test(url)) nativeLoaded = true;',
       '    return nextLoad(url, context);',
       '  },',
       '});',

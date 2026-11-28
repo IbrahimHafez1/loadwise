@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import ts from 'typescript';
-import { applyFix } from '../../lib/maintainability/apply-fix.js';
-import { buildFix, createFileCache } from '../../lib/maintainability/site-fix.js';
+import { applyFix } from '../../lib/maintainability/cli/apply-fix.js';
+import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
 
 const body = `{
   const domain = settings.domain;

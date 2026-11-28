@@ -1,4 +1,4 @@
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import type { Expression, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { SubjectTest } from '../types/condition-guards.js';

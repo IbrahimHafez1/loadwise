@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { createResolver } from './inputs.js';
-import { readSourceFiles, analyzeSource } from './analyze-source.js';
+import { createResolver } from './cli/inputs.js';
+import { readSourceFiles, analyzeSource } from './analysis/analyze-source.js';
 import type { SourceAnalysis } from './types/source-analysis.js';
 import type { BatchReply, BatchRequest, ScanWorkerData } from './types/scan-worker.js';
 

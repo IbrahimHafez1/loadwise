@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { packageManifest } from '../lib/shared/package-root.js';
 const { version } = packageManifest;
-import { respawnWithLargerHeap, shouldRespawnWithLargerHeap } from '../lib/shared/heap-limit.js';
+import { respawnWithLargerHeap, shouldRespawnWithLargerHeap } from '../lib/shared/system/heap-limit.js';
 
 const usage = `Usage:
   loadwise [check] [directory] [--only perf,rel,maint,sec,a11y | --skip perf,rel,maint,sec,a11y] [--json | --format text|json|sarif|github] [--include-contextual] [--staged | --changed-since git-ref] [--fail-on contract|all] [--min-impact low|medium|high|critical] [--config loadwise.config.json] [--ignore rule-id] [--workspace name|path ...] [--online] [--baseline [file] | --write-baseline [file]]
@@ -61,7 +61,7 @@ async function main(args: readonly string[]): Promise<number> {
     console.log(version);
     return 0;
   }
-  if (command === 'agent') return (await import('../lib/shared/agent-init.js')).runAgentCommand(rest);
+  if (command === 'agent') return (await import('../lib/shared/agent/agent-init.js')).runAgentCommand(rest);
   if (command === '--help' || command === '-h') {
     console.log(usage);
     return 0;
@@ -84,7 +84,7 @@ function runMain(commandArgs: readonly string[]): void {
   main(commandArgs)
     .then(async (code) => {
       process.exitCode = code;
-      (await import('../lib/shared/agent-session.js')).promptReview(commandArgs);
+      (await import('../lib/shared/agent/agent-session.js')).promptReview(commandArgs);
     })
     .catch((error: unknown) => {
       console.error(error instanceof Error ? error.message : String(error));

@@ -1,8 +1,8 @@
 // password-hash-in-response: a request handler sends a record read from the ORM without a field
 // selection, and the record's type still holds a password or hash field. The read may sit one hop
 // away, in a constructor-injected service method that returns it whole.
-import { ts } from '../../performance/compiler.js';
-import { enclosingRequestHandler } from '../../performance/request-handlers.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { enclosingRequestHandler } from '../../performance/request/request-handlers.js';
 import { bodyOf } from '../declarations.js';
 import { unwrap, objectLiteralOf, findProperty, methodName, nameText } from './literals.js';
 import type {

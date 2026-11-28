@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { innermostNodeAt } from '../../shared/fix-hunks.js';
+import { innermostNodeAt } from '../../shared/fix/fix-hunks.js';
 import {
   ts,
   flaggedFunction,
@@ -12,7 +12,7 @@ import {
   nameUsed,
   ownsLines,
 } from './helpers.js';
-import { testFile } from '../duplicates.js';
+import { testFile } from '../quality/duplicates.js';
 import { stripExtension, moduleKey } from './duplicate-bindings.js';
 import type { ImportDeclaration, Node, ParameterDeclaration, PropertyName, SourceFile, Statement } from 'typescript';
 import type { Finding, TextEdit } from '../../shared/types.js';

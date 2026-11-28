@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
-import { shouldRespawnWithLargerHeap } from '../../lib/shared/heap-limit.js';
+import { shouldRespawnWithLargerHeap } from '../../lib/shared/system/heap-limit.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const root = packageRoot;

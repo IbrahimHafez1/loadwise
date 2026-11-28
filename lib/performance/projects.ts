@@ -6,14 +6,14 @@ import { analyzeFile as analyzeReliabilityFile } from '../reliability/analyze.js
 import { repositoryRoot, standaloneFindings } from '../reliability/standalone-sources.js';
 import { analyzeFile as analyzeAccessibilityFile } from '../accessibility/analyze.js';
 import { sourcePillarOf } from '../shared/rule-registry.js';
-import { withoutEmitOptions } from './emit-options.js';
-import { enableSchemaTooling } from './schema-tooling.js';
+import { withoutEmitOptions } from './cli/emit-options.js';
+import { enableSchemaTooling } from './analysis/schema-tooling.js';
 import {
   collectUninstalledDependencies,
   collectUnresolvedPackages,
   formatMissingPackagesNote,
   formatUninstalledDependencyNote,
-} from './missing-packages.js';
+} from './analysis/missing-packages.js';
 import {
   compareFindings,
   isInScope,
@@ -22,8 +22,8 @@ import {
   scanEntries,
   relativeToWorkingDirectory,
   resolveConfig,
-} from './source-inputs.js';
-import { recordSkippedFile } from './scan-outcome.js';
+} from './analysis/source-inputs.js';
+import { recordSkippedFile } from './cli/scan-outcome.js';
 import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } from '../shared/workspaces.js';
 import type {
   CompilerHost,
@@ -39,7 +39,7 @@ import type { Finding, ProgramAdapter, ScanResult, SkippedFile } from '../shared
 import type { PerformancePolicy } from './types/performance-policy.js';
 import type { ProgramScanOptions } from './types/program-scan.js';
 import type { SourceAnalyzer } from './types/source-analyzer.js';
-import { unscannedJavaScript, type LeftOutScope } from './unscanned-javascript.js';
+import { unscannedJavaScript, type LeftOutScope } from './analysis/unscanned-javascript.js';
 
 // The file-system probes a scan caches; they replace the compiler host's own.
 interface HostProbes {

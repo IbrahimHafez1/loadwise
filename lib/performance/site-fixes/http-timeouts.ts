@@ -1,5 +1,5 @@
 import { ts, calleeCall, addProperty, addOptionsArgument } from './helpers.js';
-import { describeCall, skipParentheses } from '../http-timeouts.js';
+import { describeCall, skipParentheses } from '../request/http-timeouts.js';
 import type { CallExpression, ObjectLiteralExpression } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 import type { HttpCallDescription } from '../types/http-call.js';

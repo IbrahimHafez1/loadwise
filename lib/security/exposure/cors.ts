@@ -1,5 +1,5 @@
 // cors-credentials-any-origin: credentials are allowed for every origin.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import {
   unwrap,

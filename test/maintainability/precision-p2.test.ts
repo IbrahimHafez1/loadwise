@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
 import { checkSwallowedErrors } from '../../lib/reliability/swallowed-errors.js';
-import { createEntryPoints } from '../../lib/maintainability/entry-points.js';
+import { createEntryPoints } from '../../lib/maintainability/entry-points/entry-points.js';
 
 function check(source: string, file = 'src/example.ts') {
   return checkSwallowedErrors(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true), file);

@@ -31,7 +31,7 @@ import {
   descriptionByRule as reliabilityDescriptions,
 } from '../lib/reliability/rule-ids.js';
 import { descriptionByRule as securityDescriptions } from '../lib/security/rule-descriptions.js';
-import { undocumentedRules } from '../lib/shared/rule-docs.js';
+import { undocumentedRules } from '../lib/shared/reporting/rule-docs.js';
 import {
   impactByRule as securityImpact,
   polyglotRules as securityPolyglotRules,

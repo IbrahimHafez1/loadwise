@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkPlacement } from './layout.js';
-import { checkGraph } from './graph.js';
-import { validateDataAccess } from './data-access.js';
-import { defaultLimits } from './limits.js';
+import { checkPlacement } from './architecture/layout.js';
+import { checkGraph } from './architecture/graph.js';
+import { validateDataAccess } from './architecture/data-access.js';
+import { defaultLimits } from './quality/limits.js';
 import type { FolderBoundary, ModuleEdge } from './types/module-graph.js';
 import type { MaintainabilityPolicy, PlacementRule, SizeLimits } from './types/policy.js';
 import type { GraphScan } from './types/scan-report.js';

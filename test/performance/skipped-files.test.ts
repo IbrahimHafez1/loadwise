@@ -10,7 +10,7 @@ import type { SourceFile } from 'typescript';
 import type { SourceAnalyzer } from '../../lib/performance/types/source-analyzer.js';
 import type { Finding, ProgramAdapter, RulePolicy, ScanResult, SkippedFile } from '../../lib/shared/types.js';
 import { fileOf } from '../types/finding-fix.js';
-import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const [major, minor] = process.versions.node.split('.').map(Number);

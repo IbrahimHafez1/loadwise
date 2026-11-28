@@ -1,6 +1,6 @@
 import * as ts from 'typescript';
-import { withSyntax } from '../../performance/compiler.js';
-import { reviewedReason as sourceReview } from '../../performance/review-context.js';
+import { withSyntax } from '../../performance/engine/compiler.js';
+import { reviewedReason as sourceReview } from '../../performance/analysis/review-context.js';
 // `# loadwise-reviewed <rule-id> -- reason` on the line above a finding, or at the end of its line,
 // for the files whose comments start with # (env files, Dockerfiles, compose files).
 const directive = /#[\t ]+loadwise-reviewed[\t ]+([a-z][a-z0-9-]*)[\t ]+--[\t ]+(\S[^\r\n]*?)[\t ]*$/;

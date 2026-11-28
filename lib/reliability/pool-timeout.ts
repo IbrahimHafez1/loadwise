@@ -2,7 +2,7 @@
 // connection forever, so a saturated pool or an unreachable database hangs every request instead of failing. Libraries
 // whose defaults already time out (mysql2 and mysql `connectTimeout`, knex `acquireConnectionTimeout`, mongodb,
 // ioredis, mssql, Sequelize, postgres.js) are deliberately left out.
-import { ts } from '../performance/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import type { CheckerAdapter, Finding } from '../shared/types.js';

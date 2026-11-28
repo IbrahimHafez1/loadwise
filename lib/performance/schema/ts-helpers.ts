@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { ts } from '../compiler.js';
+import { ts } from '../engine/compiler.js';
 import type {
   CallExpression,
   ClassDeclaration,
@@ -12,7 +12,7 @@ import type {
   TypeNode,
 } from 'typescript';
 import type { CheckerAdapter, SymbolAdapter } from '../../shared/types.js';
-import { receiverFromModel } from '../package-types.js';
+import { receiverFromModel } from '../analysis/package-types.js';
 import type { DecoratorCall } from '../types/decorator-call.js';
 import type { FileLocation } from '../types/source-position.js';
 

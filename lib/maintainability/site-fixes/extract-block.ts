@@ -13,7 +13,7 @@
 // parameter is a copy taken at the call, so it is refused when a closure could see the variable
 // change. In TypeScript every parameter gets the type the checker gives the variable at that spot,
 // and the rewritten file must not type-check worse.
-import { applyEdits } from '../../shared/fix-hunks.js';
+import { applyEdits } from '../../shared/fix/fix-hunks.js';
 import { typeChecksAsBefore } from './isolated-program.js';
 import { extractionEdits, extractionPlan } from './extract-block-edits.js';
 import { decisionCount, fitsHunks, measuredEdits, ownStatements } from './extract-block-measure.js';

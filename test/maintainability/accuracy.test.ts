@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
-import { analyzeArchitecture } from '../../lib/maintainability/architecture.js';
-import { defaultLimits } from '../../lib/maintainability/limits.js';
+import { analyzeArchitecture } from '../../lib/maintainability/architecture/architecture.js';
+import { defaultLimits } from '../../lib/maintainability/quality/limits.js';
 import { scan } from '../../lib/maintainability/scan.js';
 import type { MaintainabilityPolicy } from '../../lib/maintainability/types/policy.js';
 
@@ -77,7 +77,7 @@ test('decorator arguments and static initializers run at class definition and ke
   assert.equal(cycleFindings({ 'A.ts': a, 'B.ts': importer(lazy) }).length, 0);
 });
 
-import { createDuplicateIndex } from '../../lib/maintainability/duplicates.js';
+import { createDuplicateIndex } from '../../lib/maintainability/quality/duplicates.js';
 import type { FileMap } from '../types/project-files.js';
 
 const sharedBody = `{

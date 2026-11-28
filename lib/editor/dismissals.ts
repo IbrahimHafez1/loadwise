@@ -5,9 +5,9 @@
 // can be shared through version control.
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeFileAtomic } from '../shared/atomic-write.js';
-import { errorMessage } from '../shared/error-code.js';
-import { isRecord } from '../shared/is-record.js';
+import { writeFileAtomic } from '../shared/system/atomic-write.js';
+import { errorMessage } from '../shared/system/error-code.js';
+import { isRecord } from '../shared/system/is-record.js';
 import { isRealPathInside } from './workspace-paths.js';
 import type { DismissalEntry, Dismissals } from './types/dismissal.js';
 

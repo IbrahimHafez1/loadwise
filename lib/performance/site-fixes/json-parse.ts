@@ -1,6 +1,6 @@
 import { requireReview, ts, ancestor, textOf, indentationAt } from './helpers.js';
 import { declaresName } from './scope-names.js';
-import { isRequestHandler, parameterName } from '../request-handlers.js';
+import { isRequestHandler, parameterName } from '../request/request-handlers.js';
 import type {
   CallExpression,
   Identifier,

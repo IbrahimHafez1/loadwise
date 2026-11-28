@@ -1,9 +1,9 @@
 // express-missing-helmet: Express or NestJS (express platform) server app without security header
 // middleware. A hardcoded JWT fallback secret (`process.env.X || 'literal'`) is covered by
 // hardcoded-secret in auth-crypto/secrets.cjs.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { declaredInPackage } from '../../performance/schema/ts-helpers.js';
-import { importsModule } from '../../performance/request-heavy-work.js';
+import { importsModule } from '../../performance/request/request-heavy-work.js';
 import type { CallExpression, Expression, Identifier, SourceFile } from 'typescript';
 import type { CheckerAdapter, ProgramAdapter, SecurityRuleContext } from '../../shared/types.js';
 

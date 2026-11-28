@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/polyglot-compatibility.js';
+import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/analysis/polyglot-compatibility.js';
 import { packagePath } from '../shared/package-root.js';
 import type { Finding } from '../shared/types.js';
 import type { AstGrepMatch } from './types/ast-grep-match.js';

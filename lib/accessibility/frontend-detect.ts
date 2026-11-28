@@ -2,8 +2,8 @@
 // checker set costs nothing there.
 import fs from 'node:fs';
 import path from 'node:path';
-import { listFiles } from '../maintainability/inputs.js';
-import { isRecord } from '../shared/is-record.js';
+import { listFiles } from '../maintainability/cli/inputs.js';
+import { isRecord } from '../shared/system/is-record.js';
 import { discoverWorkspaces, selectWorkspaces } from '../shared/workspaces.js';
 
 const frontendFilePattern = /\.(?:[jt]sx|html?|vue|svelte)$/i;

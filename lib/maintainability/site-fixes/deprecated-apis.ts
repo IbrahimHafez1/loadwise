@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { declaresName, isBufferConstruction } from '../deprecated-apis.js';
+import { declaresName, isBufferConstruction } from '../quality/deprecated-apis.js';
 import type { Expression, Node, SourceFile } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 

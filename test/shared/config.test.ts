@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { loadSettings } from '../../lib/shared/config.js';
-import { pillarNames, registeredRuleIds } from '../../lib/shared/pillars.js';
+import { pillarNames, registeredRuleIds } from '../../lib/shared/reporting/pillars.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { JsonFileMap } from '../types/project-files.js';

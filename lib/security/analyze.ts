@@ -1,13 +1,13 @@
 // Runs every registered security check over one source file: one full syntax walk, dispatched by
 // node kind.
-import { ts } from '../performance/compiler.js';
-import { createPackageTypeChecker } from '../performance/package-types.js';
-import { reviewedReason, reviewMarkers, repeatedReviewContext } from '../performance/review-context.js';
+import { ts } from '../performance/engine/compiler.js';
+import { createPackageTypeChecker } from '../performance/analysis/package-types.js';
+import { reviewedReason, reviewMarkers, repeatedReviewContext } from '../performance/analysis/review-context.js';
 import { movedRules } from './rule-ids.js';
 import { libraryCall } from './bindings.js';
 import { createFileContext } from './file-context.js';
 import { createTaint } from './taint/index.js';
-import { hotPathOf } from '../shared/hot-path-graph.js';
+import { hotPathOf } from '../shared/analysis/hot-path-graph.js';
 import * as pgDynamicQuery from './pg-dynamic-query.js';
 import * as queryPolicy from './scope/query-policy.js';
 import * as drizzlePolicy from './scope/drizzle-policy.js';

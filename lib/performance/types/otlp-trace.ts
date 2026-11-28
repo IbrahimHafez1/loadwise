@@ -1,5 +1,5 @@
-import type { SpanTiming } from '../span-timing.js';
-import type { DuplicateReads } from '../cache-reads.js';
+import type { SpanTiming } from '../evidence/span-timing.js';
+import type { DuplicateReads } from '../evidence/cache-reads.js';
 import type { DuplicateReadGroup, OtlpObservedSpan } from './otlp-attributes.js';
 
 /** A JSON object as read from an OTLP export, before any member is validated. */

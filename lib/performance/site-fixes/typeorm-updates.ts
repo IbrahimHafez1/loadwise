@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { requireReview, ts, calleeCall, indentationAt, nameTaken } from './helpers.js';
-import { loadThenSaveShape, mentions } from '../typeorm-updates.js';
+import { loadThenSaveShape, mentions } from '../orm/typeorm-updates.js';
 import type {
   CallExpression,
   ClassDeclaration,

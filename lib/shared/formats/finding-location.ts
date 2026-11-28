@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { contractRules } from './contract-rules.js';
-import { realTarget } from '../real-target.js';
+import { realTarget } from '../system/real-target.js';
 import type { Finding } from '../types.js';
 import type { FindingLevel, FormatPillar, RepositoryPath } from '../types/report-formats.js';
 

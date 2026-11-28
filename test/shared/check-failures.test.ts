@@ -12,7 +12,7 @@ import {
   isHeapExhaustion,
   recommendedHeapMegabytes,
   userSetHeapLimit,
-} from '../../lib/shared/heap-limit.js';
+} from '../../lib/shared/system/heap-limit.js';
 import { formatGithub } from '../../lib/shared/formats/github.js';
 import { formatSarif } from '../../lib/shared/formats/sarif.js';
 import type { TestContext } from 'node:test';

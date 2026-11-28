@@ -2,7 +2,7 @@
 // server writes, or asks the editor to write, also resolves symbolic links, so a link inside the
 // folder cannot send the write elsewhere.
 import path from 'node:path';
-import { realTarget } from '../shared/real-target.js';
+import { realTarget } from '../shared/system/real-target.js';
 
 function isInside(root: string, filename: string): boolean {
   const relative = path.relative(root, filename);

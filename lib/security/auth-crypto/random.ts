@@ -1,5 +1,5 @@
 // Math.random() output that ends up as a token, code or secret.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { propertyKeyName, lastSegment, nameWords, enclosingFunction, functionName, referencesOf } from './shared.js';
 import type { CallExpression, Node } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';

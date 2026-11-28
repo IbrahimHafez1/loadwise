@@ -1,7 +1,7 @@
 // `code-injection`: request data evaluated as JavaScript or loaded as a module.
 // `template-injection`: request data compiled as a server-side template, whose expressions run with
 // the server's privileges.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { reportTraced, isGlobalName, calledExport, initializerOf, positionalArguments } from './shared.js';
 import type { CallExpression, Expression, NewExpression, Node } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';

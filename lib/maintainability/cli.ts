@@ -3,14 +3,19 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { exampleFor } from './examples.js';
 import { impactByRule } from './rule-ids.js';
-import { annotateImpact, filterMinImpact, parseMinImpact, sortByImpactWithinFiles } from '../shared/impact-levels.js';
-import { fixLines } from './fix-text.js';
+import {
+  annotateImpact,
+  filterMinImpact,
+  parseMinImpact,
+  sortByImpactWithinFiles,
+} from '../shared/reporting/impact-levels.js';
+import { fixLines } from './cli/fix-text.js';
 import { loadSettings } from '../shared/config.js';
-import { extractBaselineFlags } from '../shared/baseline-flags.js';
+import { extractBaselineFlags } from '../shared/reporting/baseline-flags.js';
 import { resolveFormat, renderReports } from '../shared/formats/index.js';
 import { contractRules } from '../shared/formats/contract-rules.js';
-import { quoteArgument } from '../shared/shell-argument.js';
-import { exitCodeWithSkips } from '../performance/scan-outcome.js';
+import { quoteArgument } from '../shared/system/shell-argument.js';
+import { exitCodeWithSkips } from '../performance/cli/scan-outcome.js';
 import type { ImpactLevel, Finding } from '../shared/types.js';
 import type { BaselineFiltered, BaselineWritten } from '../shared/types/baseline.js';
 import type { BaselineFlagOptions } from '../shared/types/baseline.js';
@@ -20,11 +25,11 @@ import type { ChangedRanges } from './types/changed-lines.js';
 import type { SourceLocation } from './types/polyglot-scan.js';
 import type { MaintainabilityPolicy } from './types/policy.js';
 import type { GraphScan, MaintainabilityReport, SourceScan } from './types/scan-report.js';
-import { readChangedRanges, filterToChangedLines } from './changed-lines.js';
+import { readChangedRanges, filterToChangedLines } from './cli/changed-lines.js';
 import { enableCompileCache } from 'node:module';
-import { assignFindingIds } from './finding-ids.js';
-import { findingReason, groupByReason } from '../shared/reason-groups.js';
-import { notifyEditor } from '../shared/notify-editor.js';
+import { assignFindingIds } from './cli/finding-ids.js';
+import { findingReason, groupByReason } from '../shared/reporting/reason-groups.js';
+import { notifyEditor } from '../shared/agent/notify-editor.js';
 
 // The command-line values `loadwise maint` reads.
 interface ScanValues {
@@ -228,7 +233,7 @@ function parseScanOptions(args: string[]): HelpRequest | ParsedScanOptions {
 
 async function reportEmptyChanges(root: string, format: OutputFormat, onlyIds: string[]): Promise<number> {
   if (onlyIds.length) {
-    const { applyChosenFixes } = await import('./fix-cli.js');
+    const { applyChosenFixes } = await import('./cli/fix-cli.js');
     return applyChosenFixes([], onlyIds, root, {
       json: format === 'json',
     });
@@ -275,7 +280,7 @@ async function scanProject(
       left.ruleId.localeCompare(right.ruleId),
   );
   if (report.mode === 'source') {
-    const { applyReviewDirectives } = await import('./review-directive.js');
+    const { applyReviewDirectives } = await import('./cli/review-directive.js');
     applyReviewDirectives(report.findings, root);
   }
   assignFindingIds(report.findings, root);
@@ -313,7 +318,7 @@ async function processBaseline(
     format,
   }: { baselineOptions: BaselineFlagOptions; root: string; values: ScanValues; format: OutputFormat },
 ): Promise<BaselineWritten | BaselineFiltered | undefined> {
-  const { applyBaselineOptions, baselineForScan } = await import('../shared/baseline.js');
+  const { applyBaselineOptions, baselineForScan } = await import('../shared/reporting/baseline.js');
   const baseline = applyBaselineOptions({
     // A --graph scan covers the graph, not the folder, so only a folder scan limits the baseline to
     // it.
@@ -415,7 +420,7 @@ async function printTextReport(
   const warningNote = settings.warningNote(report.findings);
   if (warningNote) console.log(warningNote);
   if (baseline) {
-    const { baselineNoteLines } = await import('../shared/baseline.js');
+    const { baselineNoteLines } = await import('../shared/reporting/baseline.js');
     for (const line of baselineNoteLines(baseline)) console.log(line);
   }
   if (report.mode === 'source' && policy.boundaries.length && report.dependencyFiles < report.scannedFiles) {
@@ -435,17 +440,17 @@ async function printScanReport(report: MaintainabilityReport, options: PrintCont
   const { root, format, directory, values, baseline, changes } = options;
   if (format !== 'text') printStructuredReport(report, format, root);
   else if (changes) {
-    const { printChangedFindings } = await import('./changed-output.js');
+    const { printChangedFindings } = await import('./cli/changed-output.js');
     printChangedFindings(report.findings, fixAllCommand(directory, values));
     if (baseline) {
-      const { baselineNoteLines } = await import('../shared/baseline.js');
+      const { baselineNoteLines } = await import('../shared/reporting/baseline.js');
       for (const line of baselineNoteLines(baseline)) console.log(line);
     }
   } else await printTextReport(report, options);
 }
 
 async function main(args: string[]): Promise<number> {
-  if (args[0] === 'agent') return (await import('../shared/agent-init.js')).runAgentCommand(args.slice(1));
+  if (args[0] === 'agent') return (await import('../shared/agent/agent-init.js')).runAgentCommand(args.slice(1));
   const parsed = parseScanOptions(args);
   if (parsed.help) {
     console.log(help);
@@ -464,9 +469,9 @@ async function main(args: string[]): Promise<number> {
   // Named ids are explicit, so they reach contextual findings too.
   if (onlyIds.length) {
     const [{ attachSiteFixes }, { applyChosenFixes }, { fixPresentation }] = await Promise.all([
-      import('./site-fix.js'),
-      import('./fix-cli.js'),
-      import('../shared/fix-presentation.js'),
+      import('./cli/site-fix.js'),
+      import('./cli/fix-cli.js'),
+      import('../shared/fix/fix-presentation.js'),
     ]);
     attachSiteFixes(
       report.findings.filter((finding) => finding.id !== undefined && onlyIds.includes(finding.id)),
@@ -485,15 +490,15 @@ async function main(args: string[]): Promise<number> {
   const baseline = await processBaseline(report, { baselineOptions, root, values, format });
   if (baseline && 'written' in baseline) return exitCodeWithSkips(report, 0);
   if (report.mode === 'source') {
-    const { attachSiteFixes } = await import('./site-fix.js');
+    const { attachSiteFixes } = await import('./cli/site-fix.js');
     attachSiteFixes(report.findings, root, {
       identifierIndex,
     });
   }
   if (values.fix) {
     const [{ applyFixes }, { fixPresentation }] = await Promise.all([
-      import('./fix-cli.js'),
-      import('../shared/fix-presentation.js'),
+      import('./cli/fix-cli.js'),
+      import('../shared/fix/fix-presentation.js'),
     ]);
     const fixCode = await applyFixes(report.findings, root, {
       all: values.yes,

@@ -102,7 +102,7 @@ const polyglotRules = [
 // One --ignore list is shared by every command, so a CI script can pass the same flags to each of them.
 const knownRules = new Set([...sourceRules, ...migrationRules, ...contractRules]);
 
-// Impact levels (see lib/shared/impact-levels.ts) for every rule id a reliability finding can carry. README criteria:
+// Impact levels (see lib/shared/reporting/impact-levels.ts) for every rule id a reliability finding can carry. README criteria:
 // critical is data loss, an outage or a lock risk in production; high a crash, lost failure or race that a normal
 // request can hit; medium a failure that needs an unusual input or condition; low a hygiene issue.
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.

@@ -2,7 +2,7 @@
 // polynomially runs on request text. The pattern check is a small, conservative parser: anything it
 // does not fully understand (backreferences, Unicode property escapes, the `v` flag, inline
 // modifiers) is skipped rather than guessed.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { reportTraced, isGlobalName, methodName, initializerOf } from './shared.js';
 import type { CallExpression, Expression, Node } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';

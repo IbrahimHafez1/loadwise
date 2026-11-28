@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkGraph } from '../../lib/maintainability/graph.js';
+import { checkGraph } from '../../lib/maintainability/architecture/graph.js';
 import { loadPolicy } from '../../lib/maintainability/project.js';
 
 test('folder boundaries accept an exact file name as the source or the disallowed target', () => {

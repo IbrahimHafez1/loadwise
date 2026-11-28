@@ -1,7 +1,7 @@
-import { calleeName, skipParentheses } from '../call-syntax.js';
+import { calleeName, skipParentheses } from '../analysis/call-syntax.js';
 import { ts, textOf, replaceNode, insertLinesBefore, freshName, indentationAt } from './helpers.js';
 import { isPure, hoistAnchor, startsOwnLine } from './hoisting.js';
-import { literalAwaiting, directAwaits } from '../literal-awaits.js';
+import { literalAwaiting, directAwaits } from '../async/literal-awaits.js';
 import type {
   ArrayLiteralExpression,
   ArrowFunction,

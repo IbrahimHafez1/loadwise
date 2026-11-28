@@ -1,4 +1,4 @@
-import { ts } from '../compiler.js';
+import { ts } from '../engine/compiler.js';
 import type { Expression, Node, PropertyAssignment, ShorthandPropertyAssignment } from 'typescript';
 import type { CheckerAdapter, TypeAdapter } from '../../shared/types.js';
 import type { ConditionKind, QuerySite } from '../types/query-site.js';

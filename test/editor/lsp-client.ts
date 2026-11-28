@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { isRecord } from '../../lib/shared/is-record.js';
+import { isRecord } from '../../lib/shared/system/is-record.js';
 
 /** A request the server sends to the editor; the handler returns the result. */
 type ServerRequestHandler = (params: unknown) => unknown;

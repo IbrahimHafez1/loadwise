@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, lineEnd, indentationAt, newlineOf, nameUsed, hasMultilineLiteral, dedentLines } from './helpers.js';
-import { testFile, canonicalKey } from '../duplicates.js';
+import { testFile, canonicalKey } from '../quality/duplicates.js';
 import { moduleKey, importedBinding } from './duplicate-bindings.js';
 import {
   bindingDeclared,

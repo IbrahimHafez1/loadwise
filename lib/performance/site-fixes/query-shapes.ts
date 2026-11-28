@@ -13,7 +13,7 @@ import {
   indentationAt,
   lineStart,
 } from './helpers.js';
-import { formatComment } from '../../shared/fix-presentation.js';
+import { formatComment } from '../../shared/fix/fix-presentation.js';
 import type {
   Block,
   CallExpression,

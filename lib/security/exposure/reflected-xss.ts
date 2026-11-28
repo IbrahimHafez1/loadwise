@@ -1,6 +1,6 @@
 // reflected-xss-response: request data interpolated into an HTML string that is sent back
 // unescaped.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { unwrap, chainRootName, methodName } from './literals.js';
 import { reportTraced } from './report.js';
 import type { BinaryExpression, CallExpression, Expression } from 'typescript';

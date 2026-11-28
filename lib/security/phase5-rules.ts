@@ -1,12 +1,12 @@
 // Phase 5 security rules: Next.js Server Actions, SSRF redirect bypass, VM sandbox escape,
 // weak JWT secret literals, unbounded GraphQL batching, and cookie auth without CSRF.
-import { ts } from '../performance/compiler.js';
-import { typeFromPackage } from '../performance/package-types.js';
-import { reviewedReason, reviewMarkers } from '../performance/review-context.js';
+import { ts } from '../performance/engine/compiler.js';
+import { typeFromPackage } from '../performance/analysis/package-types.js';
+import { reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import { libraryCall } from './bindings.js';
 import { createFileContext } from './file-context.js';
 import { createTaint } from './taint/index.js';
-import { hotPathOf } from '../shared/hot-path-graph.js';
+import { hotPathOf } from '../shared/analysis/hot-path-graph.js';
 import type {
   ArrowFunction,
   CallExpression,

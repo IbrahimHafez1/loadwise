@@ -3,7 +3,7 @@
 // exactly these three functions.
 import { stripExpression as strip } from '../bindings.js';
 import path from 'node:path';
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { parameterSource, h3SourceCall } from './sources.js';
 import { archiveParameter, archiveLoopEntry } from './archive-sources.js';
 import { propagation } from './propagate.js';
@@ -58,7 +58,7 @@ const sinkKinds = new Set<string>([
   'mass-assignment',
   'template',
 ]);
-// Validation kinds (lib/shared/function-summaries.cjs) whose sanitizing helpers leave a clean value
+// Validation kinds (lib/shared/analysis/function-summaries.ts) whose sanitizing helpers leave a clean value
 // for a sink kind.
 const sanitizedKinds = new Map<string, string[]>([
   ['redirect', ['url']],

@@ -1,5 +1,5 @@
-import { ts } from '../compiler.js';
-import { prismaModelName, childDirectories } from '../prisma.js';
+import { ts } from '../engine/compiler.js';
+import { prismaModelName, childDirectories } from '../orm/prisma.js';
 import { loadPrismaSchema } from './prisma-schema.js';
 import fs from 'node:fs';
 import path from 'node:path';

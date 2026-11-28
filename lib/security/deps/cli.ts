@@ -4,11 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { scanDependencies, hasLockfile } from './scan.js';
-import { extractBaselineFlags } from '../../shared/baseline.js';
+import { extractBaselineFlags } from '../../shared/reporting/baseline.js';
 import { loadSettings } from '../../shared/config.js';
-import { parseMinImpact } from '../../shared/impact-levels.js';
+import { parseMinImpact } from '../../shared/reporting/impact-levels.js';
 import type { VulnerabilityLookupOptions } from '../types/osv-vulnerability.js';
-import { printResult } from '../../shared/source-report.js';
+import { printResult } from '../../shared/reporting/source-report.js';
 
 const usage = `Usage:
   loadwise sec deps --online [directory] [--format text|json] [--json] [--include-contextual] [--ignore rule-id] [--fail-on all|contract] [--min-impact low|medium|high|critical] [--baseline [file] | --write-baseline [file]]

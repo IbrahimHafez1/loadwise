@@ -9,8 +9,8 @@ import { spawnSync } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
 import { analyzer } from '../../lib/security/cli.js';
-import { analyzeNative } from '../../lib/performance/native.js';
-import { executable } from '../../lib/performance/native-runtime.js';
+import { analyzeNative } from '../../lib/performance/engine/native.js';
+import { executable } from '../../lib/performance/engine/native-runtime.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');

@@ -1,18 +1,18 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { scanForFixes } from './check.js';
-import { pillars } from './pillars.js';
-import { realTarget } from './real-target.js';
+import { pillars } from './reporting/pillars.js';
+import { realTarget } from './system/real-target.js';
 import type { Finding, FixChange } from './types.js';
 import type { FileUpdate, FixableFinding } from './types/fix-run.js';
-import { ruleWhy, withoutWhyComment } from './fix-presentation.js';
-import { labelledLines } from './fix-terminal.js';
-import { groupByReason } from './reason-groups.js';
-import { formatHandoff, fixInstructions } from './fix-handoff.js';
-import { attachRecipeFixes } from './fix-recipes.js';
-import { recordBulk } from './fix-history.js';
-import { writeReviewHandoff } from './review-delivery.js';
-import { hunkRange, writeFixes } from './fix-convergence.js';
+import { ruleWhy, withoutWhyComment } from './fix/fix-presentation.js';
+import { labelledLines } from './fix/fix-terminal.js';
+import { groupByReason } from './reporting/reason-groups.js';
+import { formatHandoff, fixInstructions } from './fix/fix-handoff.js';
+import { attachRecipeFixes } from './fix/fix-recipes.js';
+import { recordBulk } from './fix/fix-history.js';
+import { writeReviewHandoff } from './agent/review-delivery.js';
+import { hunkRange, writeFixes } from './fix/fix-convergence.js';
 
 interface BulkFixOptions {
   includeReview?: boolean;
@@ -179,7 +179,7 @@ function applyBulkFixes(
 
 async function attachRecipe(scanned: Finding[], recipe: string | undefined): Promise<Finding[]> {
   if (recipe === 'verified-private-types') {
-    const { attachVerifiedPrivateTypes } = await import('../maintainability/verified-private-types.js');
+    const { attachVerifiedPrivateTypes } = await import('../maintainability/unused/verified-private-types.js');
     return await attachVerifiedPrivateTypes(scanned, process.cwd());
   }
   if (recipe) return await attachRecipeFixes(scanned, recipe, process.cwd());

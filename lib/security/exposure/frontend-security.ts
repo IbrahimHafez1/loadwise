@@ -8,7 +8,7 @@
 // imports, never by variable names. The browser has no request object, so a value counts as
 // untrusted when it traces to the URL, the referrer, cookies, a postMessage payload or a form
 // field; other dynamic values are contextual.
-import { ts, isDefaultLibrary } from '../../performance/compiler.js';
+import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';

@@ -2,9 +2,9 @@
 // shell; `spawn`,
 // `execFile` and execa only with a `shell` option or an explicit `sh -c`. Argument injection into a
 // fixed executable is out of scope.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
-import { analyzeFragment } from '../../performance/pg-fragments.js';
+import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf } from '../pg-identifier-guards.js';
 import { reportTraced, calledExport, initializerOf, fieldWritesOf, positionalArguments } from './shared.js';
 import type { CallExpression, Expression, Node, ObjectLiteralExpression } from 'typescript';

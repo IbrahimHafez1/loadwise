@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
-import { analyzeFunctions } from '../../lib/maintainability/functions.js';
+import { analyzeFunctions } from '../../lib/maintainability/quality/functions.js';
 
 const values = Array.from({ length: 16 }, (_, index) => `s${index}: flag ? "short" : "long"`).join(',');
 const content = Array.from({ length: 16 }, () => '<p>{flag ? "short" : "long"}</p>').join('');

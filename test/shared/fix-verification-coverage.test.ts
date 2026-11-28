@@ -38,7 +38,7 @@ async function registeredRuleIds(siteFixFile: string) {
 
 const registered = [
   ...(await registeredRuleIds('performance/site-fix.js')),
-  ...(await registeredRuleIds('maintainability/site-fix.js')),
+  ...(await registeredRuleIds('maintainability/cli/site-fix.js')),
 ];
 const verified = new Set(
   [

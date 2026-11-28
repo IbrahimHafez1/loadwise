@@ -19,8 +19,8 @@ import {
 import { MIGRATION_RULES, annotateUnit } from './operations.js';
 import { checkMysqlUnit } from './rules-mysql.js';
 import { checkPostgresUnit, createPostgresRegistry } from './rules-postgres.js';
-import { assignFindingIds } from '../finding-ids.js';
-import { findingLabel } from '../finding-text.js';
+import { assignFindingIds } from '../cli/finding-ids.js';
+import { findingLabel } from '../cli/finding-text.js';
 import { findProjectRoot } from '../schema/context.js';
 import { impactByRule } from '../../reliability/rule-ids.js';
 import {
@@ -28,7 +28,7 @@ import {
   filterMinImpact,
   parseMinImpact,
   sortByImpactWithinFiles,
-} from '../../shared/impact-levels.js';
+} from '../../shared/reporting/impact-levels.js';
 import type { Finding } from '../../shared/types.js';
 import type { LoadedMigration, MigrationFile, MigrationPolicy } from '../types/migration-files.js';
 import type { MigrationDialect, MigrationFinding, MigrationUnit } from '../types/migration-operations.js';

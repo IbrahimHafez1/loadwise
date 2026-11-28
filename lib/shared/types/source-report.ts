@@ -1,7 +1,7 @@
 import type { ScanResult } from '../types.js';
 import type { BaselineRunOptions } from './baseline.js';
 import type { LoadwiseSettings } from './settings.js';
-import type * as ChangedLinesModule from '../../performance/changed-lines.js';
+import type * as ChangedLinesModule from '../../performance/cli/changed-lines.js';
 
 /** A source checker's scan result as the shared report prints it. */
 export interface SourceReportResult extends ScanResult {

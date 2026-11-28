@@ -1,5 +1,5 @@
 import { requireReview, ts } from './helpers.js';
-import { guardAfterAwait } from '../await-before-early-exit.js';
+import { guardAfterAwait } from '../async/await-before-early-exit.js';
 import type { BindingName, FunctionLikeDeclaration, Identifier, Node } from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
 

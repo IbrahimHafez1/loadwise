@@ -1,6 +1,6 @@
 // Rule id -> build({ finding, node, sourceFile, text, load }) => { edits, note } | undefined; see
 // lib/performance/site-fix.cjs.
-import { calleeName } from '../../performance/call-syntax.js';
+import { calleeName } from '../../performance/analysis/call-syntax.js';
 import {
   ts,
   addProperty,

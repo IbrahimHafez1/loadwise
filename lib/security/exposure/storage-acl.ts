@@ -1,6 +1,6 @@
 // storage-object-public-acl: an S3 or Google Cloud Storage upload makes the object readable by
 // everyone.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { unwrap, nameText, methodName } from './literals.js';
 import type { CallExpression, Expression, NewExpression, Node, PropertyAssignment } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';

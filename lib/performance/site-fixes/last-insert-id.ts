@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, calleeCall, freshName, nameTaken, replaceNode } from './helpers.js';
-import { insertedIdQuery, constDeclaration } from '../last-insert-id.js';
+import { insertedIdQuery, constDeclaration } from '../orm/last-insert-id.js';
 import type {
   Block,
   Expression,
@@ -12,7 +12,7 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type { FileTarget, FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
-import type { InsertedIdSite } from '../last-insert-id.js';
+import type { InsertedIdSite } from '../orm/last-insert-id.js';
 
 // The shared helper's import edit, and the helper file to create when the project has none yet.
 interface SharedHelper {

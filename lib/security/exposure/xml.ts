@@ -1,5 +1,5 @@
 // xml-external-entities: libxmljs asked to load external entities or the DTD.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { objectLiteralOf, findProperty, isTrue, unwrap } from './literals.js';
 import type { CallExpression } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';

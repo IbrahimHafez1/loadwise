@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { createWriteTracker, formatUpdates } from '../../lib/shared/fix-presentation.js';
+import { createWriteTracker, formatUpdates } from '../../lib/shared/fix/fix-presentation.js';
 import type { FixChange } from '../../lib/shared/types.js';
 
 // A folder with no Prettier above it, so fixes keep the file's own style instead.

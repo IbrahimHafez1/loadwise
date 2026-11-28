@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { isBuildOutputFolder } from '../../shared/build-output.js';
+import { isBuildOutputFolder } from '../../shared/system/build-output.js';
 import type { PathPredicate, ProjectFiles } from '../types/project-files.js';
 
 const skippedDirectories = new Set(['.git', '.next', '.nuxt', '.turbo', '.venv', 'node_modules']);

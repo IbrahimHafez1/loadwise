@@ -5,7 +5,7 @@ import { direntFolder } from './project-indexes.js';
 import type { Finding } from '../../shared/types.js';
 import type { PrismaSchema } from '../types/prisma-schema.js';
 import type { SchemaIndex, SchemaIndexKey, SchemaTable } from '../types/schema-model.js';
-import { declarationLink, foreignKeyFinding } from '../index-rules.js';
+import { declarationLink, foreignKeyFinding } from '../index-rules/index-rules.js';
 import { relativeFile } from './ts-helpers.js';
 
 interface PrismaAttribute {

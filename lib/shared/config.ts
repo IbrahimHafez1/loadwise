@@ -3,10 +3,10 @@
 // whole configuration by making that one call.
 import fs from 'node:fs';
 import path from 'node:path';
-import { pillarNames, registeredRuleIds } from './pillar-rules.js';
-import { createGlobMatcher } from './glob.js';
-import { errorCode } from './error-code.js';
-import { isRecord } from './is-record.js';
+import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
+import { createGlobMatcher } from './system/glob.js';
+import { errorCode } from './system/error-code.js';
+import { isRecord } from './system/is-record.js';
 import type { Finding } from './types.js';
 import type {
   ConfigOverride,
@@ -16,7 +16,7 @@ import type {
   RuleOptions,
   RuleSetting,
 } from './types/settings.js';
-import { rejectDuplicateKeys } from '../performance/query-policy.js';
+import { rejectDuplicateKeys } from '../performance/query-loops/query-policy.js';
 
 const configFileName = 'loadwise.config.json';
 const topLevelKeys = ['$schema', 'checkers', 'ignore', 'rules', 'overrides', 'performance', 'maintainability'];

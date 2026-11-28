@@ -9,9 +9,9 @@ const libDirectory = packagePath('lib', 'maintainability');
 
 function reportedRuleIds() {
   const ruleIds = new Set<string>();
-  for (const name of fs.readdirSync(libDirectory)) {
+  for (const name of fs.readdirSync(libDirectory, { recursive: true, encoding: 'utf8' })) {
     // Subfolders such as site-fixes hold fix builders, which report nothing.
-    if (!name.endsWith('.ts')) continue;
+    if (!name.endsWith('.ts') || name.startsWith('site-fixes') || name.startsWith('types')) continue;
     const source = fs.readFileSync(path.join(libDirectory, name), 'utf8');
     for (const match of source.matchAll(/ruleId: '([a-z-]+)'/g)) ruleIds.add(match[1]);
     for (const match of source.matchAll(/report\([^']*?'([a-z-]+)'/g)) ruleIds.add(match[1]);

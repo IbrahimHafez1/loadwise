@@ -1,5 +1,5 @@
 // Values that cannot carry injectable text (design section 2.4).
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { isBuiltinReference, isGuardedUse } from './guards.js';
 import type { CallExpression, Identifier, Node } from 'typescript';
 import type { CheckerAdapter, SinkKind, TypeAdapter } from '../../shared/types.js';

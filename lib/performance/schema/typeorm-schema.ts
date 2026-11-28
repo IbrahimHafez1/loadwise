@@ -1,4 +1,4 @@
-import { ts } from '../compiler.js';
+import { ts } from '../engine/compiler.js';
 import { allDefined, createTable, createColumn, createIndex, mergePrimaryKeys } from './model.js';
 import {
   declaredInPackage,

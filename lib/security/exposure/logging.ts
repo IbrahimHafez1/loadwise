@@ -1,6 +1,6 @@
 // secret-in-log: a credential-like value passed to a logger call.
-import { ts } from '../../performance/compiler.js';
-import { classifyExecutionContext } from '../../shared/execution-context.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { unwrap, nameText, chainRootName } from './literals.js';
 import type {
   CallExpression,

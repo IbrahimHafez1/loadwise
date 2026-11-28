@@ -1,6 +1,6 @@
 // Credentials written into source: known token shapes, signing keys and named secret values.
-import { ts } from '../../performance/compiler.js';
-import { classifyExecutionContext } from '../../shared/execution-context.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import {
   fileMentions,
   libraryInfo,

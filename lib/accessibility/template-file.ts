@@ -1,8 +1,8 @@
 // The accessibility findings of one markup file outside the TypeScript program: .html, .vue or .svelte.
 import fs from 'node:fs';
 import path from 'node:path';
-import { reviewMarkers } from '../performance/review-context.js';
-import { isVendoredMinified } from '../shared/execution-context.js';
+import { reviewMarkers } from '../performance/analysis/review-context.js';
+import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import type { MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
