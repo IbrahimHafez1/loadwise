@@ -55,7 +55,9 @@ npm run bench:corpus
 npm run bench:recall
 ```
 
-The benchmark commands verify their expected results. The pattern benchmark compares equal application outputs. The scan benchmarks measure the checker itself; the large one checks 3,200 generated source files and verifies expected diagnostics. Real request latency depends on the workload, instrumentation and database. `bench:scorecard` writes `bench/corpus/scorecard.md`, and `bench:corpus` fails when a default-level rule with at least 10 labels is under 80% precision, unless `bench/corpus/precision-floor-exceptions.json` lists it. `bench:recall` scans the known-vulnerable and known-slow snippets in `bench/recall/cases`, prints the recall, and exits 1 while any case in `bench/recall/manifest.json` is missed. [PERFORMANCE.md](PERFORMANCE.md) has the measurements and methodology.
+`bench:scorecard` and `bench:corpus` read each repository in `bench/corpus/manifest.json` from `../loadwise-corpus/<name>`, checked out at the pinned commit. A missing repository or one at another commit is skipped with a `skipped` line, so check that the run scanned what you expect.
+
+The benchmark commands verify their expected results. The pattern benchmark compares equal application outputs. The scan benchmarks measure the checker itself; the large one checks 3,200 generated source files and verifies expected diagnostics. Real request latency depends on the workload, instrumentation and database. `bench:scorecard` writes `bench/corpus/scorecard.md`, and `bench:corpus` fails when a default-level rule with at least 10 reported findings (true plus false positives) is under 80% precision, unless `bench/corpus/precision-floor-exceptions.json` lists it. `bench:recall` scans the known-vulnerable and known-slow snippets in `bench/recall/cases`, prints the recall, and exits 1 while any case in `bench/recall/manifest.json` is missed. [PERFORMANCE.md](PERFORMANCE.md) has the measurements and methodology.
 
 To repeat the optional six-package ORM declaration integration, run the commands below. The fixture typechecks the application, compares exact diagnostic locations and checks that clean controls stay quiet.
 
@@ -64,7 +66,7 @@ npm --prefix test/performance/integration/orms install --ignore-scripts --omit=o
 npm --prefix test/performance/integration/orms run verify -- --native
 ```
 
-Earlier integration checks used PostgreSQL 18.0, MongoDB 8.2.3 and Redis 7.2.16: each database engine reported a scan of 20,000 records for one match, a deep page that walked 15,010 entries to return ten and a disk sort, and the indexed and keyset equivalents passed; Redis reported a real `KEYS` call and eight duplicate redacted `GET` reads that one request-local read replaced.
+Earlier integration checks used PostgreSQL 18.0, MongoDB 8.2.3 and Redis 7.2.16: PostgreSQL and MongoDB each reported a scan of 20,000 records for one match, a deep page that walked 15,010 entries to return ten and a disk sort, and the indexed and keyset equivalents passed. Redis reported a real `KEYS` call, a batching finding for eight redacted `GET` reads and a request-local reuse finding for eight reads of a visible key.
 
 ## Before Opening a Pull Request
 
