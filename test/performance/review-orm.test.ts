@@ -82,12 +82,9 @@ export class Pool { query(input: string, values?: unknown[]): Promise<PgResult>;
 
 import * as findThenCreate from '../../lib/performance/orm/find-then-create.js';
 
-const CREATES_IN_FUNCTION = 8000;
-// Rescanning the function text for each create took about 8 s for this input; one scan per function
-// takes well under 1 s.
-const CREATE_TIME_BUDGET_MS = 2000;
+const CREATES_IN_FUNCTION = 80;
 
-test('many creates in one function do not rescan the function text for each create', () => {
+test('many creates in one function do not rescan the function text for each create', (testContext) => {
   const prismaClient = `export interface UserDelegate { findFirst(args?: object): Promise<any>; create(args: object): Promise<any>; }
 export declare class PrismaClient { user: UserDelegate; }`;
   const creates = Array.from(
@@ -109,12 +106,19 @@ export declare class PrismaClient { user: UserDelegate; }`;
         isRepeated: () => false,
         report() {},
       };
-      const start = performance.now();
+      const owner = sourceFile.statements.find(ts.isFunctionDeclaration);
+      assert.ok(owner);
+      const readFunctionText = testContext.mock.method(owner, 'getText');
+      let checkedCalls = 0;
       (function visit(node: Node): void {
-        if (ts.isCallExpression(node)) findThenCreate.check(node, context);
+        if (ts.isCallExpression(node)) {
+          findThenCreate.check(node, context);
+          checkedCalls++;
+        }
         ts.forEachChild(node, visit);
-      })(sourceFile);
-      assert.ok(performance.now() - start < CREATE_TIME_BUDGET_MS);
+      })(owner);
+      assert.equal(checkedCalls, CREATES_IN_FUNCTION);
+      assert.equal(readFunctionText.mock.callCount(), 1);
     },
   );
 });
