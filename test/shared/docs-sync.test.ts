@@ -4,7 +4,15 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { RULE_DOCS_DIR, isChecker, isFixable, readPages, readRegistry, renderReadme } from '../../scripts/rule-docs.js';
+import {
+  RULE_DOCS_DIR,
+  escapeCell,
+  isChecker,
+  isFixable,
+  readPages,
+  readRegistry,
+  renderReadme,
+} from '../../scripts/rule-docs.js';
 import { ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
@@ -167,4 +175,10 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   assert.deepEqual(implTsSources, [], `npm pack should not include .ts sources: ${implTsSources.join(', ')}`);
   const devOutput = packedPaths.filter((filePath) => /^dist\/(?:test|scripts|bench)\//.test(filePath));
   assert.deepEqual(devOutput, [], `npm pack should not include tests, scripts or benchmarks: ${devOutput.join(', ')}`);
+});
+
+test('escapeCell keeps a pipe and a backslash from ending a README table cell', () => {
+  assert.equal(escapeCell('a | b'), 'a \\| b');
+  assert.equal(escapeCell('a \\| b'), 'a \\\\\\| b');
+  assert.equal(escapeCell('C:\\temp'), 'C:\\\\temp');
 });
