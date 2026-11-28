@@ -109,11 +109,11 @@ Each applied fix in a JavaScript or TypeScript file gets a `// Loadwise <rule-id
 
 Some transformations always need individual review: making a locally used constant private can affect consumers outside the scan; sharing a private helper between sibling TypeScript modules changes the files included in the build; narrowing a whole-table Drizzle update to rows with differing values can affect locking, triggers and affected-row counts; an upload size limit (the 10 MiB example can reject valid uploads, so check existing gateway or Multer limits); and the Mongoose `.lean()` rewrite, because a lean result skips schema defaults, getters and virtuals. For private TypeScript applications that control their consumers, `npx loadwise fix --all --recipe verified-private-types` also makes locally used type declarations private, after checking the edits with the bundled TypeScript compiler; omit it when other repositories import your types.
 
-A local CommonJS recipe encodes your own policy for a manual finding, run alongside the built-in fixes with `npx loadwise fix --all maintainability --recipe ./loadwise-fixes.cjs`:
+A local CommonJS recipe encodes your own policy for a manual finding, run alongside the built-in fixes with `npx loadwise fix --all reliability --recipe ./loadwise-fixes.cjs`:
 
 ```js
 module.exports = {
-  'maint/swallowed-error'({ finding, source }) {
+  'rel/swallowed-error'({ finding, source }) {
     if (finding.file !== 'scripts/refresh-cache.ts') return null;
     const before = source.split(/\r?\n/)[finding.line - 1];
     if (before?.trim() !== '} catch {}') return null;
@@ -361,14 +361,24 @@ Settings go in the client's `initializationOptions` or its `loadwise` configurat
 
 `loadwise perf` finds repeated backend work and avoidable React, Vue and Angular rendering work in source code, OpenTelemetry traces and executed database plans. Findings for loops and repeated spans carry an **Impact:** line that says which side is measured and which is estimated (`~`); a millisecond figure is never printed without a measurement behind it.
 
-| Input                                   | Command after `npx loadwise perf`                                  | Needs a database |
-| --------------------------------------- | ------------------------------------------------------------------ | ---------------- |
-| JavaScript or TypeScript                | `-p tsconfig.json`, `--watch -p tsconfig.json` or `src/handler.ts` | No               |
-| Schema-aware index checks               | `--schema snapshot.json`                                           | No (snapshot)    |
-| Python, Go, Java, C#, Rust              | `polyglot src`                                                     | No               |
-| OTLP/JSON from any application language | `traces request.otlp.json --threshold 5`                           | No               |
-| Executed PostgreSQL or MongoDB plan     | `plan explain.json`                                                | No               |
-| Live database inspection                | `db`                                                               | Yes, read-only   |
+Sample text finding with its fix diff:
+
+```text
+examples/slow.ts:7:48 [array-repeated-find #9ab891a8b8f7] medium: Each item can rescan the lookup array with find(), so cost grows with items times rows. Build `const byKey = new Map()` once (first match wins) and call `byKey.get(key)`; keep the original key-equality semantics.
+  Fix (examples/slow.ts:7):
+    - const names = visible.map(order => customers.find(customer => customer.id === order.customerId)?.name ?? 'Unknown');
+    + const customersById = new Map(customers.map((customer) => [customer.id, customer] as const).reverse());
+    + const names = visible.map(order => customersById.get(order.customerId)?.name ?? 'Unknown');
+```
+
+| Input                                   | Command after `npx loadwise perf`                                  | Needs a database                  |
+| --------------------------------------- | ------------------------------------------------------------------ | --------------------------------- |
+| JavaScript or TypeScript                | `-p tsconfig.json`, `--watch -p tsconfig.json` or `src/handler.ts` | No                                |
+| Schema-aware index checks               | `--schema snapshot.json`                                           | No (snapshot)                     |
+| Python, Go, Java, C#, Rust              | `polyglot src`                                                     | No                                |
+| OTLP/JSON from any application language | `traces request.otlp.json --threshold 5`                           | No                                |
+| Executed PostgreSQL or MongoDB plan     | `plan explain.json`                                                | No                                |
+| Live database inspection                | `db`                                                               | Yes, read-only unless `--measure` |
 
 ## Source checks
 
@@ -720,7 +730,7 @@ npx loadwise rel migrations                    # new migrations fail; baselined 
 
 ## API contract safety
 
-`npx loadwise rel contracts [--changed-since REF] [--json]` compares the working tree with the merge base of `REF` (default `HEAD`) and flags changes that break API clients; `loadwise check --changed-since REF` includes the same findings in the performance report. Both respect workspace selection, ignored paths and rules, configured rule levels and minimum impact, and need a full-history checkout so the ref resolves. It compares OpenAPI and Swagger JSON (`openapi.json`, `swagger.json`; YAML is skipped with a note), GraphQL SDL (`*.graphql`, `*.gql`; query documents are skipped) and NestJS classes used as `@Body()` types or controller return types (also `@ApiResponse({ type })`) in `*.controller.ts`, read through relative imports. Only property names, `?`, `@IsOptional()` and the written type text are compared, and properties inherited from a base class in a relative import count as the class's own. A removed request property is flagged only when the project builds a `ValidationPipe` with `forbidNonWhitelisted: true`. Removals point at the line in the old version; a new version next to the old one (`/v2/users` beside `/v1/users`) is not flagged.
+`npx loadwise rel contracts [--changed-since REF] [--json]` compares the working tree with the merge base of `REF` (default `HEAD`) and flags changes that break API clients; `loadwise check --changed-since REF` includes the same findings in the reliability report. Both respect workspace selection, ignored paths and rules, configured rule levels and minimum impact, and need a full-history checkout so the ref resolves. It compares OpenAPI and Swagger JSON (`openapi.json`, `swagger.json`; YAML is skipped with a note), GraphQL SDL (`*.graphql`, `*.gql`; query documents are skipped) and NestJS classes used as `@Body()` types or controller return types (also `@ApiResponse({ type })`) in `*.controller.ts`, read through relative imports. Only property names, `?`, `@IsOptional()` and the written type text are compared, and properties inherited from a base class in a relative import count as the class's own. A removed request property is flagged only when the project builds a `ValidationPipe` with `forbidNonWhitelisted: true`. Removals point at the line in the old version; a new version next to the old one (`/v2/users` beside `/v1/users`) is not flagged.
 
 <!-- loadwise:rules:start checker=reliability group=api-contract-safety -->
 
@@ -816,7 +826,7 @@ npx loadwise sec deps --online        # known-vulnerable packages in the lockfil
 npx loadwise sec polyglot src/        # ast-grep rules for Python, Go, Java, C#, Rust
 ```
 
-It accepts the source-check flags of `loadwise perf`. `--engine auto` (the default) and `--engine js` both run TypeScript 6, because the native engine finds less; `--engine native` (alias `--native`) prints a note that cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
+It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6, because the native engine finds less; `--engine native` (alias `--native`) prints a note that cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
 
 ## Rules
 
