@@ -13,6 +13,7 @@ const modulesPerGroup = 4;
 const sourceFileCount = serviceCount * groupsPerService * modulesPerGroup;
 const samples = 3;
 const bin = path.resolve(import.meta.dirname, '../bin/loadwise.js');
+const peakRssMarker = 'loadwise-bench-peak-rss-kib=';
 
 function makeCorpus() {
   const artifacts = new Map<string, string>();
@@ -96,7 +97,12 @@ function makeCorpus() {
   );
   artifacts.set('tsconfig.json', JSON.stringify({ compilerOptions, include: ['service-*/*.ts', 'service-*/*.cjs'] }));
   artifacts.set('solution.json', JSON.stringify({ files: [], references }));
-  artifacts.set('peak.cjs', "process.on('exit', () => process.stderr.write(String(process.resourceUsage().maxRSS)));");
+  // The CLI can re-run itself with a larger heap and prints coverage notes on stderr, so each process writes its
+  // peak on its own marked line.
+  artifacts.set(
+    'peak.cjs',
+    `process.on('exit', () => process.stderr.write('\\n${peakRssMarker}' + process.resourceUsage().maxRSS + '\\n'));`,
+  );
   return { artifacts, expected: expected.sort() };
 }
 
@@ -125,7 +131,11 @@ function runCli(
     findings.map(({ file, line, column, ruleId }) => [file, line, column, ruleId].join('|')).sort(),
     expected,
   );
-  const peakMiB = Math.round(Number(result.stderr) / 1024);
+  // maxRSS is in KiB; the largest of the parent and any re-run child is the scan's peak.
+  const peaksKiB = [...result.stderr.matchAll(new RegExp(`^${peakRssMarker}(\\d+)$`, 'gm'))].map((match) =>
+    Number(match[1]),
+  );
+  const peakMiB = Math.round(Math.max(0, ...peaksKiB) / 1024);
   assert.ok(peakMiB > 0, result.stderr);
   return { ms, peakMiB };
 }
