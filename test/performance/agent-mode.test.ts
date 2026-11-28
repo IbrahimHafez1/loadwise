@@ -9,6 +9,7 @@ import { fixOf } from '../types/finding-fix.js';
 import { parseReport, type CliReport } from '../types/cli-report.js';
 import { createRequire } from 'node:module';
 import * as ts from 'typescript';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const requireFromHere = createRequire(import.meta.url);
 
@@ -17,7 +18,7 @@ interface WorkspaceScan extends CliReport {
 }
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const example = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 
 function tempRoot(context: TestContext) {
   const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
@@ -226,7 +227,7 @@ test('--fix --only treats a change made by an earlier id in the run as success',
 test('Prisma schema findings from a workspace scan can be fixed and rescanned in that workspace', (context) => {
   const root = tempRoot(context);
   fs.writeFileSync(path.join(root, 'package.json'), '{"workspaces":["packages/*"]}');
-  const schemaFixture = path.join(import.meta.dirname, 'fixtures/schema/prisma-shop/prisma/schema.prisma');
+  const schemaFixture = packagePath('test/performance/fixtures/schema/prisma-shop/prisma/schema.prisma');
   for (const name of ['alpha', 'beta']) {
     const directory = path.join(root, 'packages', name);
     fs.mkdirSync(path.join(directory, 'prisma'), { recursive: true });

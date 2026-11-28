@@ -4,8 +4,8 @@ import { lint } from './helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { OrmName } from '../types/orm-name.js';
 import type { FileMap } from '../types/project-files.js';
-import { join } from 'node:path';
 import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
 // Fixture projects live on disk (package.json, schema.prisma, migrations); their sources are
 // in-memory overlays.
@@ -78,7 +78,7 @@ function runOnNativeEngine(testFile: string) {
   const env: NodeJS.ProcessEnv = { ...process.env, PERF_CHECK_TEST_NATIVE: '1' };
   delete env.NODE_TEST_CONTEXT;
   return spawnSync(process.execPath, ['--test', '--test-reporter=tap', testFile], {
-    cwd: join(import.meta.dirname, '..', '..'),
+    cwd: packageRoot,
     encoding: 'utf8',
     env,
   });

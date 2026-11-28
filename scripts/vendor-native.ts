@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire, isBuiltin } from 'node:module';
 import ts from 'typescript';
+import { packagePath } from '../lib/shared/package-root.js';
 
 if (!process.argv[2]) {
-  throw new Error('Usage: node scripts/vendor-native.js <path-to-typescript-package>');
+  throw new Error('Usage: node dist/scripts/vendor-native.js <path-to-typescript-package>');
 }
 const source = path.resolve(process.argv[2]);
-const destination = path.resolve(import.meta.dirname, '../lib/performance/vendor/typescript');
+const destination = packagePath('lib/performance/vendor/typescript');
 const manifest = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
 if (manifest.name !== 'typescript' || manifest.version !== '7.1.0-beta') {
   throw new Error('Expected the published typescript@7.1.0-beta package.');

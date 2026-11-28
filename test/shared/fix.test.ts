@@ -9,9 +9,10 @@ import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FixableFinding } from '../types/findings.js';
 import type { FileMap } from '../types/project-files.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const example = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 
 function project(context: TestContext, files: FileMap) {
   const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();

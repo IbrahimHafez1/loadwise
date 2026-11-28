@@ -3,14 +3,6 @@ lib/performance/vendor/
 examples/*.ts
 test/performance/integration/orms/app.ts
 
-# Compiled outputs from *.ts / *.cts
-bin/*.js
-lib/**/*.js
-lib/security/examples/*.cjs
-plugin/**/*.js
-polyglot/**/*.js
-scripts/**/*.js
-bench/**/*.js
-test/**/*.js
-!bench/recall/cases/**/*.js
+# Compiled output of npm run build
+dist/
 .tsbuildinfo

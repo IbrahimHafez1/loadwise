@@ -6,6 +6,7 @@ import type { Finding, ProgramAdapter } from '../../lib/shared/types.js';
 import { findSourceFile } from '../types/source-files.js';
 import { reasonOf } from '../types/finding-reason.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const RULE = 'stream-pipe-unhandled-error';
 const onBundledEngine = { skip: process.env.PERF_CHECK_TEST_NATIVE === '1' };
@@ -26,8 +27,7 @@ test('marks a pipe in a test source contextual', onBundledEngine, () => {
       findSourceFile(
         program,
         (file) =>
-          path.resolve(file.fileName) ===
-          path.join(import.meta.dirname, 'virtual-project', 'src/__tests__/copy.test.ts'),
+          path.resolve(file.fileName) === packagePath('test/performance/virtual-project', 'src/__tests__/copy.test.ts'),
       ),
     ).filter((finding) => finding.ruleId === RULE),
   );

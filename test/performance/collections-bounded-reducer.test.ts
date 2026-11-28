@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import path from 'node:path';
 import { lint, withProgram } from './helpers.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
 import type { ProgramAdapter } from '../../lib/shared/types.js';
 import type { FileMap } from '../types/project-files.js';
 import { reasonOf } from '../types/finding-reason.js';
 import { sourceFileOf } from '../types/program-files.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 function copyingReducers(source: string) {
   return lint(source).filter(({ ruleId }) => ruleId === 'reduce-copy-accumulator');
@@ -129,7 +129,7 @@ test('reducers in a test source are contextual while server sources stay reporte
     'export const index = (names: string[]) => names.reduce((acc, name) => ({ ...acc, [name]: name }), {});';
   const contexts = (fileName: string) =>
     withProgram('export {};', { [fileName]: source }, (program: ProgramAdapter) =>
-      analyzeFile(program, sourceFileOf(program, path.join(import.meta.dirname, 'virtual-project', fileName)))
+      analyzeFile(program, sourceFileOf(program, packagePath('test/performance/virtual-project', fileName)))
         .filter(({ ruleId }) => ruleId === 'reduce-copy-accumulator')
         .map(({ contextualReason }) => Boolean(contextualReason)),
     );
@@ -155,7 +155,7 @@ test('a reduce in a JSX component module is contextual, while the same reduce in
     'export const index = (names: string[]) => names.reduce((acc, name) => ({ ...acc, [name]: name }), {});';
   const contexts = (fileName: string) =>
     withProgram('export {};', { [fileName]: source }, (program: ProgramAdapter) =>
-      analyzeFile(program, sourceFileOf(program, path.join(import.meta.dirname, 'virtual-project', fileName)))
+      analyzeFile(program, sourceFileOf(program, packagePath('test/performance/virtual-project', fileName)))
         .filter(({ ruleId }) => ruleId === 'reduce-copy-accumulator')
         .map(({ contextualReason }) => Boolean(contextualReason)),
     );

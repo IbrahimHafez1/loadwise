@@ -9,9 +9,10 @@ import type { Finding } from '../../lib/shared/types.js';
 import type { BaselineRunOptions } from '../../lib/shared/types/baseline.js';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const slowSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['*.ts'] });
 const complexFunction = (name: string) =>
   [

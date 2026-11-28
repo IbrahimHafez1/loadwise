@@ -13,6 +13,7 @@ import { loadSyntax, selectNativeSyntax } from '../../lib/performance/compiler.j
 import nativeSyntax from '../../lib/performance/native-syntax.js';
 import { requireNative } from '../../lib/performance/native-runtime.js';
 import { adaptProgram } from '../../lib/performance/native-checker.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const useNative = process.env.PERF_CHECK_TEST_NATIVE === '1';
 // The compiler is chosen once per process, before any rule module loads.
@@ -29,7 +30,7 @@ function nativeProgram<Result>(
   const { API, ModuleKind, ModuleResolutionKind } = requireNative('typescript/sync');
   const { ScriptTarget } = requireNative('typescript/ast');
   const { createFileSystemWithLib } = requireNative('typescript/fs');
-  const root = path.join(import.meta.dirname, 'virtual-project');
+  const root = packagePath('test/performance/virtual-project');
   const entries = Object.entries({ 'main.ts': source, ...files }).map(([name, contents]) => [
     path.join(root, name),
     contents,

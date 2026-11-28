@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const repositoryRoot = path.join(import.meta.dirname, '..', '..');
-const hookScript = path.join(repositoryRoot, 'plugin', 'hooks', 'check-edited-file.js');
+const repositoryRoot = packageRoot;
+const hookScript = path.join(repositoryRoot, 'dist', 'plugin', 'hooks', 'check-edited-file.js');
 
 interface PluginManifest {
   name: string;
@@ -95,7 +96,17 @@ test('hooks.json runs the hook script after Edit, Write and MultiEdit', () => {
   const [entry] = hooks.PostToolUse;
   assert.equal(entry.matcher, 'Edit|Write|MultiEdit');
   assert.equal(entry.hooks[0].command, 'node');
-  assert.deepEqual(entry.hooks[0].args, ['${CLAUDE_PLUGIN_ROOT}/hooks/check-edited-file.js']);
+  // A marketplace install is a git checkout with no build output, so the hook runs its TypeScript source.
+  assert.deepEqual(entry.hooks[0].args, [
+    '--experimental-strip-types',
+    '--disable-warning=ExperimentalWarning',
+    '${CLAUDE_PLUGIN_ROOT}/hooks/check-edited-file.ts',
+  ]);
+  const pluginRoot = path.join(repositoryRoot, 'plugin');
+  const sourceArgs = entry.hooks[0].args.map((arg) => arg.replace('${CLAUDE_PLUGIN_ROOT}', pluginRoot));
+  const run = spawnSync(process.execPath, sourceArgs, { input: '{}', encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, '');
 });
 
 test('the slash command reviews candidates before targeted fixes and checks already applied changes', () => {

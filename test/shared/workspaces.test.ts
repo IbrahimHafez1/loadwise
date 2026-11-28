@@ -9,6 +9,7 @@ import { configlessSources, discoverWorkspaces } from '../../lib/shared/workspac
 import type { Finding } from '../../lib/shared/types.js';
 import { listFiles } from '../../lib/maintainability/inputs.js';
 import { executable } from '../../lib/performance/native-runtime.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 let nativeSkip: string | false = false;
 try {
@@ -18,7 +19,7 @@ try {
 }
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const slowSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const quietSource = 'export function double(value: number) {\n  return value * 2;\n}\n';
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['*.ts'] });
 

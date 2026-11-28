@@ -12,6 +12,7 @@ import {
 } from '../../lib/performance/review-context.js';
 import { loadSyntax } from '../../lib/performance/compiler.js';
 import * as securityAnalyzeModule from '../../lib/security/analyze.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const { analyzeFile } = performanceAnalyzeModule;
 
@@ -184,7 +185,7 @@ function contextualReasons(fileName: string, source: string, files: FileMap, rul
   return contextHelpers.withProgram('export {};', { [fileName]: source, ...files }, (program: ProgramAdapter) =>
     analyzers
       .flatMap(({ analyzeFile }) =>
-        analyzeFile(program, sourceFileAt(program, path.join(import.meta.dirname, 'virtual-project', fileName))),
+        analyzeFile(program, sourceFileAt(program, packagePath('test/performance/virtual-project', fileName))),
       )
       .filter((finding) => ruleIds.includes(finding.ruleId))
       .map((finding) => [finding.ruleId, Boolean(finding.contextualReason)]),

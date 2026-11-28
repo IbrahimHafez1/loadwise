@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import { test } from 'node:test';
 import { withProgram } from './helpers.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
 import type { Finding, ProgramAdapter } from '../../lib/shared/types.js';
 import type { FileMap } from '../types/project-files.js';
 import { sourceFileOf } from '../types/program-files.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 function lintAs(fileName: string, source: string, files: FileMap = {}) {
   return withProgram('export {};', { [fileName]: source, ...files }, (program: ProgramAdapter) =>
-    analyzeFile(program, sourceFileOf(program, path.join(import.meta.dirname, 'virtual-project', fileName))),
+    analyzeFile(program, sourceFileOf(program, packagePath('test/performance/virtual-project', fileName))),
   );
 }
 

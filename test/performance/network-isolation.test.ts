@@ -4,9 +4,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.resolve(import.meta.dirname, '../..');
-const bin = path.join(root, 'bin/loadwise.js');
+const root = packageRoot;
+const bin = path.join(root, 'dist/bin/loadwise.js');
 const guard = pathToFileURL(path.join(import.meta.dirname, 'network-guard.js')).href;
 const sentinel = 'postgres://sentinel-user:sentinel-pass@sentinel-host.invalid:5432/sentinel';
 const environment = { ...process.env, DATABASE_URL: sentinel, LOADWISE_EDITOR_SCAN: '1' };

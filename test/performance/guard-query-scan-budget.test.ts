@@ -6,10 +6,11 @@ import ts from 'typescript';
 import { check } from '../../lib/performance/guard-queries.js';
 import { createRuleContext } from './helpers.js';
 import type { Node } from 'typescript';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 test('guard registration discovery stops at the file budget within a directory', (context) => {
   const fileLimit = 20_000;
-  const root = path.join(import.meta.dirname, 'virtual-guard-budget');
+  const root = packagePath('test/performance/virtual-guard-budget');
   const file = (name: string) => ({ name, isDirectory: () => false });
   const directory = (name: string) => ({ name, isDirectory: () => true });
   const visitedDirectories: string[] = [];

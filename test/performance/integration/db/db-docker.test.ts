@@ -12,10 +12,11 @@ import type { TestContext } from 'node:test';
 import { run } from '../../../../lib/performance/db/cli.js';
 import { loadSnapshot } from '../../../../lib/performance/schema/context.js';
 import type { Finding } from '../../../../lib/shared/types.js';
+import { packagePath, packageRoot } from '../../../../lib/shared/package-root.js';
 
 const enabled = process.env.LOADWISE_DOCKER_TESTS === '1';
-const fixtureProject = path.join(import.meta.dirname, 'fixture-project');
-const repositoryRoot = path.join(import.meta.dirname, '..', '..', '..', '..');
+const fixtureProject = packagePath('test/performance/integration/db/fixture-project');
+const repositoryRoot = packageRoot;
 const projectRequire = createRequire(path.join(fixtureProject, 'package.json'));
 const password = 'Docker_Sentinel_Pw_31';
 const readinessTimeoutMs = 120_000;
@@ -248,7 +249,7 @@ test('PostgreSQL 18', { skip: !enabled && 'set LOADWISE_DOCKER_TESTS=1', timeout
   });
 
   await t.test('the bin dispatches db to the same command', () => {
-    const child = spawnSync(process.execPath, [path.join(repositoryRoot, 'bin', 'loadwise.js'), 'db', '--json'], {
+    const child = spawnSync(process.execPath, [path.join(repositoryRoot, 'dist/bin/loadwise.js'), 'db', '--json'], {
       cwd: fixtureProject,
       env: { ...process.env, DATABASE_URL: url },
       encoding: 'utf8',

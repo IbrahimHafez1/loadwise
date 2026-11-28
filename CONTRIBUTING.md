@@ -15,26 +15,26 @@ npm ci --include=optional
 
 ## Development Loop
 
-Build the TypeScript sources (`npm run build` emits `.js` / `.cjs` files next to `.ts` / `.cts` sources) and run targeted tests while iterating:
+Build the TypeScript sources (`npm run build` emits `.js` / `.cjs` files into `dist/`, mirroring the source folders) and run targeted tests while iterating:
 
 ```sh
 npm run build
-node --import ./test/manual-session.js --test test/shared/fix-resilience.test.js
+node --import ./dist/test/manual-session.js --test dist/test/shared/fix-resilience.test.js
 ```
 
 For the language server and editor module tests:
 
 ```sh
-node --import ./test/manual-session.js --test test/editor/*.test.js
+node --import ./dist/test/manual-session.js --test dist/test/editor/*.test.js
 ```
 
 Open this repository folder as a trusted workspace in VS Code or Cursor and enable the recommended Prettier extension; `.vscode/settings.json` formats supported files on save. Run `npm run format` to format files, `npm run lint` for correctness checks, or `npm run check` to verify formatting, lint and tests together.
 
-To scan Loadwise itself, run `node bin/loadwise.js check --config scripts/self-scan/loadwise.config.json`; that config excludes vendored files, tests, examples and benchmark workloads so they keep their intended behavior. `node bin/loadwise.js perf -p examples` scans the bundled examples.
+To scan Loadwise itself, run `node dist/bin/loadwise.js check --config scripts/self-scan/loadwise.config.json`; that config excludes vendored files, tests, examples and benchmark workloads so they keep their intended behavior. `node dist/bin/loadwise.js perf -p examples` scans the bundled examples.
 
 ## Source conventions
 
-The CLI and checkers are TypeScript (`.ts`) compiled in place to ES modules (`.js`, not committed) by `npm run build`, while the security example tables under `lib/security/examples/` are `.cts` compiled to CommonJS (`.cjs`); `npm test` builds first and `npm run typecheck` checks without emitting. Import with the runtime extension (`.js` or `.cjs`). The compiler runs in `strict` mode.
+The CLI and checkers are TypeScript (`.ts`) compiled by `npm run build` to ES modules (`.js`) under `dist/`, which is not committed, while the security example tables under `lib/security/examples/` are `.cts` compiled to CommonJS (`.cjs`); `npm test` builds first and `npm run typecheck` checks without emitting. Import with the runtime extension (`.js` or `.cjs`). The compiler runs in `strict` mode.
 
 - Write ES `import`/`export`, with imports at the top of the file. Oxlint rejects `require()`. Where load order or startup cost forbids a top-level import (the compiler must be chosen before the rules load, and `maint --staged` must not load TypeScript), load lazily in an async function with `await import()`.
 - No `any` and no `as` assertions (`as const` is fine) in new code. Narrow with type guards, give a function a precise type, or use overloads. A deliberate exception needs a lint-disable comment that says why.

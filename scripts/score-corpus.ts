@@ -1,5 +1,5 @@
 // Scores loadwise against the hand-labelled corpus in bench/corpus and fails on regressions.
-// Usage: node scripts/score-corpus.js [--from <dir>] [--loadwise <dir>] [--corpus <dir>] [--repos
+// Usage: node dist/scripts/score-corpus.js [--from <dir>] [--loadwise <dir>] [--corpus <dir>] [--repos
 // a,b]
 //        [--concurrency n] [--min-precision <0..1>] [--write-scores] [--json] [--scorecard]
 // Scans run in parallel, up to 4 at once by default; lower --concurrency when memory is short.
@@ -15,8 +15,9 @@ import * as perf from '../lib/performance/rule-ids.js';
 import * as rel from '../lib/reliability/rule-ids.js';
 import * as maint from '../lib/maintainability/rule-ids.js';
 import * as sec from '../lib/security/rule-ids.js';
+import { packagePath, packageRoot } from '../lib/shared/package-root.js';
 
-const CORPUS_DIR = path.join(import.meta.dirname, '..', 'bench', 'corpus');
+const CORPUS_DIR = packagePath('bench', 'corpus');
 const MANIFEST_PATH = path.join(CORPUS_DIR, 'manifest.json');
 const LABELS_DIR = path.join(CORPUS_DIR, 'labels');
 const SCORES_PATH = path.join(CORPUS_DIR, 'scores.json');
@@ -328,7 +329,7 @@ function gitHead(repoDir: string): string | null {
 }
 
 function runLoadwiseAsync(loadwiseDir: string, repoDir: string, pillar: string): Promise<ScoredFinding[] | null> {
-  const cliPath = path.join(loadwiseDir, 'bin', 'loadwise.js');
+  const cliPath = path.join(loadwiseDir, 'dist', 'bin', 'loadwise.js');
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
@@ -376,7 +377,7 @@ async function collectUnits(
   options: ScoreOptions,
   repos: readonly CorpusRepo[],
 ): Promise<{ units: ScanUnit[]; skipped: string[] }> {
-  const loadwiseDir = path.resolve(options.loadwise ?? path.join(import.meta.dirname, '..'));
+  const loadwiseDir = path.resolve(options.loadwise ?? packageRoot);
   const corpusDir = path.resolve(options.corpus ?? path.join(loadwiseDir, '..', 'loadwise-corpus'));
   const concurrency = Math.max(1, Number(options.concurrency) || Math.min(4, os.cpus().length || 2));
   const units: ScanUnit[] = [];

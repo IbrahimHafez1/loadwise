@@ -5,6 +5,7 @@ import type { CompilerOptions, SourceFile } from 'typescript';
 import type { Finding, PerformanceRuleContext, ProgramAdapter } from '../../lib/shared/types.js';
 import type { PerformancePolicy } from '../../lib/performance/types/performance-policy.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const nativeFixture = process.env.PERF_CHECK_TEST_NATIVE === '1' ? await import('./native-fixture.js') : undefined;
 
@@ -16,7 +17,7 @@ function withProgram<Result>(
   callback: (program: ProgramAdapter, sourceFile: SourceFile) => Result,
   compilerOptions: CompilerOptions = {},
 ): Result {
-  const root = path.resolve(import.meta.dirname, 'virtual-project');
+  const root = packagePath('test/performance/virtual-project');
   const mainPath = path.join(root, 'main.ts');
   const options: CompilerOptions = {
     target: ts.ScriptTarget.ES2022,

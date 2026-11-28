@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { explainRule } from '../../lib/shared/explain.js';
 import { registeredRuleIds } from '../../lib/shared/pillars.js';
-import packageManifest from '../../package.json' with { type: 'json' };
+import { packageManifest } from '../../lib/shared/package-root.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });

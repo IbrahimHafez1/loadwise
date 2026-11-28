@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 interface SourceReport {
   scannedFiles: number;
@@ -183,10 +184,7 @@ test('SARIF output has an accessibility run', (context) => {
 });
 
 test('the config schema accepts a11y as a checker and the accessibility rule ids', () => {
-  const schemaText = fs.readFileSync(
-    path.resolve(import.meta.dirname, '../../schema/loadwise.config.schema.json'),
-    'utf8',
-  );
+  const schemaText = fs.readFileSync(packagePath('schema/loadwise.config.schema.json'), 'utf8');
   const schema: { properties: { checkers: { items: { enum: string[] } } } } = JSON.parse(schemaText);
   assert.ok(schema.properties.checkers.items.enum.includes('a11y'));
   assert.ok(schemaText.includes('"a11y-img-missing-alt"'));

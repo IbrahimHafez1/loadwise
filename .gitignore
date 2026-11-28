@@ -1,19 +1,10 @@
 node_modules/
 # Stub type packages the recall bench needs: type-resolved rules only fire on declarations under node_modules.
 !bench/recall/cases/*/node_modules/
-# Compiled ESM and CommonJS artifacts emitted from *.ts / *.cts by `npm run build`
-bin/*.js
-lib/**/*.js
-lib/security/examples/*.cjs
-!lib/performance/vendor/**
-plugin/**/*.js
-polyglot/**/*.js
-scripts/**/*.js
-bench/**/*.js
-test/**/*.js
+# Compiled ESM and CommonJS output of `npm run build`
+dist/
 # Built by the ORM fixture's `npm run verify`
 test/performance/integration/orms/verify.cjs
-!bench/recall/cases/**/*.js
 .tsbuildinfo
 *.tgz
 .claude/

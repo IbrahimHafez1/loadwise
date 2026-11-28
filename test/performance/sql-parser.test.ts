@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import { before, describe, test } from 'node:test';
 
 import { byteOffsetToPosition, createPositionIndex, positionInTemplate } from '../../lib/performance/sql/locations.js';
@@ -15,8 +14,9 @@ import type {
 } from '../../lib/performance/types/pg-statements.js';
 import type { AlterAction, MysqlStatement } from '../../lib/performance/types/mysql-statements.js';
 import { spawnSync } from 'node:child_process';
+import { packagePath } from '../../lib/shared/package-root.js';
 
-const fixture = (name: string) => fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'sql', name), 'utf8');
+const fixture = (name: string) => fs.readFileSync(packagePath('test/performance/fixtures', 'sql', name), 'utf8');
 const kinds = (statements: readonly { kind: string | null }[]) => statements.map((statement) => statement.kind);
 const only = (sql: string) => parseStatements(sql)[0];
 
@@ -88,7 +88,7 @@ describe('postgres parser', () => {
   test('throws a clear error when used before loading is awaited', () => {
     const script = "require('./lib/performance/sql/pg-parser.js').parseStatements('SELECT 1')";
     const result = spawnSync(process.execPath, ['-e', script], {
-      cwd: path.join(import.meta.dirname, '..', '..'),
+      cwd: packagePath('dist'),
       encoding: 'utf8',
     });
     assert.match(result.stderr, /await ensureLoaded/);

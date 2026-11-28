@@ -5,7 +5,7 @@ import { pendingReviews, readPendingReview } from './pending-review.js';
 import { errorMessage } from './error-code.js';
 import { isRecord } from './is-record.js';
 import { runChecker } from './pillars.js';
-import packageManifest from '../../package.json' with { type: 'json' };
+import { packageManifest } from './package-root.js';
 
 type ToolArguments = Record<string, unknown>;
 

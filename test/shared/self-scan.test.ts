@@ -3,13 +3,14 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
 interface PillarSection {
   findings?: Finding[];
 }
 
-const repoRoot = path.resolve(import.meta.dirname, '../..');
-const cli = path.join(repoRoot, 'bin/loadwise.js');
+const repoRoot = packageRoot;
+const cli = path.join(repoRoot, 'dist/bin/loadwise.js');
 const configFile = 'scripts/self-scan/loadwise.config.json';
 const baselineFile = 'scripts/self-scan/loadwise-baseline.json';
 const SCAN_TIMEOUT_MS = 180_000;

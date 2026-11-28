@@ -6,6 +6,7 @@ import { adaptProgram } from '../../lib/performance/native-checker.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
 import type { FileMap } from '../types/project-files.js';
 import type { PerformancePolicy } from '../../lib/performance/types/performance-policy.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 const { API, ModuleKind, ModuleResolutionKind } = requireNative('typescript/sync');
 const { ScriptTarget } = requireNative('typescript/ast');
 const { createFileSystemWithLib } = requireNative('typescript/fs');
@@ -13,7 +14,7 @@ const { createFileSystemWithLib } = requireNative('typescript/fs');
 import nativeSyntax from '../../lib/performance/native-syntax.js';
 
 function lint(source: string, files: FileMap, policy?: PerformancePolicy) {
-  const root = path.join(import.meta.dirname, 'virtual-project');
+  const root = packagePath('test/performance/virtual-project');
   const main = path.join(root, 'main.ts');
   const entries = Object.entries({ 'main.ts': source, ...files }).map(([name, contents]) => [
     path.join(root, name),

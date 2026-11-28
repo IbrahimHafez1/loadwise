@@ -7,9 +7,10 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Finding } from '../../lib/shared/types.js';
 import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
 
-const root = path.resolve(import.meta.dirname, '../..');
-const bin = path.join(root, 'bin/loadwise.js');
+const root = packageRoot;
+const bin = path.join(root, 'dist/bin/loadwise.js');
 const [major, minor] = process.versions.node.split('.').map(Number);
 let nativeSkip: string | false = major < 22 || (major === 22 && minor < 13) ? 'native requires Node 22.13+' : false;
 try {

@@ -31,6 +31,7 @@ import {
   polyglotRules as securityPolyglotRules,
   securityRules,
 } from '../lib/security/rule-ids.js';
+import { packageRoot } from '../lib/shared/package-root.js';
 
 const CHECKERS = ['performance', 'reliability', 'maintainability', 'security', 'accessibility'] as const;
 type Checker = (typeof CHECKERS)[number];
@@ -207,7 +208,7 @@ async function renderReadme(readmePath: string, readme: string, pages: readonly 
 }
 
 async function main(argv: readonly string[]): Promise<number> {
-  const rootDir = path.join(import.meta.dirname, '..');
+  const rootDir = packageRoot;
   const readmePath = path.join(rootDir, 'README.md');
   const current = fs.readFileSync(readmePath, 'utf8').replaceAll('\r\n', '\n');
   const pages = readPages(rootDir).map(({ page }) => page);

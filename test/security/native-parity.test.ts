@@ -11,6 +11,7 @@ import type { Finding } from '../../lib/shared/types.js';
 import { analyzer } from '../../lib/security/cli.js';
 import { analyzeNative } from '../../lib/performance/native.js';
 import { executable } from '../../lib/performance/native-runtime.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
@@ -123,7 +124,7 @@ test('analyzeNative with the security analyzer matches analyzeSources', { skip: 
   const nativeResult = analyzeNative({ files: [file], fallback: true, analyzers: [analyzer] });
   if (nativeResult.fallback) return context.skip(`native engine fell back: ${nativeResult.reason ?? 'unavailable'}`);
   const jsRun = spawnSync(process.execPath, ['--input-type=module', '-e', jsEngineScript, file], {
-    cwd: path.resolve(import.meta.dirname, '../..'),
+    cwd: packagePath('dist'),
     encoding: 'utf8',
   });
   const jsFindings: Finding[] = JSON.parse(jsRun.stdout);

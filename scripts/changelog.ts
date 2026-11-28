@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { packageRoot } from '../lib/shared/package-root.js';
 
 // Keep a Changelog order, used to place a heading that [Unreleased] does not have yet.
 const SECTIONS = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security'] as const;
@@ -93,7 +94,7 @@ function foldFragments(rootDir: string): string[] {
 
 function main(): number {
   try {
-    const folded = foldFragments(path.join(import.meta.dirname, '..'));
+    const folded = foldFragments(packageRoot);
     console.log(
       folded.length === 0
         ? 'No changelog fragments to fold.'

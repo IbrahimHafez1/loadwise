@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { writeFileAtomic } from './atomic-write.js';
+import { packageManifest, packagePath, packageRoot } from './package-root.js';
 import { defaultCacheDirectory } from '../security/deps/osv.js';
 import type { ChildRun } from './types/checker-run.js';
 
@@ -56,18 +57,18 @@ function listSources(directory: string, includeYaml = false, files: string[] = [
 
 function loadwiseFingerprint(): string {
   if (toolFingerprint) return toolFingerprint;
-  const root = path.resolve(import.meta.dirname, '../..');
-  const { version }: { version: string } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const sources = [
-    ...listSources(path.join(root, 'lib')),
-    ...listSources(path.join(root, 'bin')),
-    ...listSources(path.join(root, 'polyglot'), true),
+    ...listSources(packagePath('dist/lib')),
+    ...listSources(packagePath('dist/bin')),
+    ...listSources(packagePath('dist/polyglot')),
+    ...listSources(packagePath('polyglot'), true),
+    ...listSources(packagePath('lib/performance/vendor')),
   ].sort();
-  const hash = crypto.createHash('sha1').update(`${version}\n`);
+  const hash = crypto.createHash('sha1').update(`${packageManifest.version}\n`);
   for (let index = 0; index < sources.length; index++) {
     const file = sources[index];
     const { size, mtimeMs } = fs.statSync(file);
-    hash.update(`${index > 0 ? '\n' : ''}${path.relative(root, file)}\0${size}\0${mtimeMs}`);
+    hash.update(`${index > 0 ? '\n' : ''}${path.relative(packageRoot, file)}\0${size}\0${mtimeMs}`);
   }
   toolFingerprint = hash.digest('hex');
   return toolFingerprint;

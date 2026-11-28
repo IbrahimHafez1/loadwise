@@ -11,6 +11,7 @@ import { checkSchemaFile } from '../../lib/performance/schema/prisma-schema.js';
 import { drizzle } from './fixtures/schema/orm-stubs.js';
 import { withProgram } from './helpers.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const onNativeEngine = process.env.PERF_CHECK_TEST_NATIVE === '1';
 // schema.prisma checks involve no TypeScript engine; loading them first would bind the rules to the
@@ -18,7 +19,7 @@ const onNativeEngine = process.env.PERF_CHECK_TEST_NATIVE === '1';
 const prismaOptions = { skip: onNativeEngine };
 
 test('Prisma: an unindexed relation scalar on PostgreSQL is reported on its schema line', prismaOptions, () => {
-  const root = path.join(import.meta.dirname, 'fixtures/schema/prisma-shop');
+  const root = packagePath('test/performance/fixtures/schema/prisma-shop');
   const findings = checkSchemaFile(root);
   assert.deepEqual(
     findings.map(({ file, line, column, ruleId }) => ({ file, line, column, ruleId })),
@@ -116,7 +117,7 @@ export const carts = mysqlTable('carts', { id: int().primaryKey(), userId: int('
 // Decorated entities read their dialect from the fixture's package.json, so the entity file itself
 // is analyzed.
 function analyzeFixtureFile(orm: OrmName, name: string, contents: string) {
-  const target = path.join(import.meta.dirname, 'virtual-project', projects[orm], name);
+  const target = packagePath('test/performance/virtual-project', projects[orm], name);
   return withProgram('', projectFiles(orm, { [name]: contents }), (program: ProgramAdapter) =>
     analyzeFile(
       program,

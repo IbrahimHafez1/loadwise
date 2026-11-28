@@ -9,6 +9,7 @@ import { isRecord } from '../../lib/shared/is-record.js';
 import { notifyEditor } from '../../lib/shared/notify-editor.js';
 import { startLspClient, until } from './lsp-client.js';
 import type { LspClient } from './lsp-client.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 interface Workspace {
   /** The temporary folder holding the workspace and the fake checker. */
@@ -506,7 +507,7 @@ test(
   'with the bundled checkers, the incremental watcher reports a real finding',
   { timeout: 120_000 },
   async (context) => {
-    const example = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+    const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
     const workspace = createWorkspace(temporaryBase(), 'shop', {
       'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true }, include: ['slow.ts'] }),
       'slow.ts': example,

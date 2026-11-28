@@ -8,6 +8,7 @@ import { knownRules } from '../../lib/performance/rule-ids.js';
 import { knownRules as reliabilityRules } from '../../lib/reliability/rule-ids.js';
 import type { Finding, Pillar } from '../../lib/shared/types.js';
 import { evaluateCase } from '../../bench/recall/runner.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 interface ManifestCase {
   id: string;
@@ -23,7 +24,7 @@ interface RecallManifest {
   cases: ManifestCase[];
 }
 
-const recallDir = path.resolve(import.meta.dirname, '../../bench/recall');
+const recallDir = packagePath('bench/recall');
 const manifest: RecallManifest = JSON.parse(fs.readFileSync(path.join(recallDir, 'manifest.json'), 'utf8'));
 const knownRuleIdsByPillar: Partial<Record<Pillar, Set<string>>> = {
   sec: new Set(securityRules),

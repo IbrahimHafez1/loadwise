@@ -1,4 +1,4 @@
-import packageManifest from '../../../package.json' with { type: 'json' };
+import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
 import { findingLevel, repositoryPathFor } from './finding-location.js';

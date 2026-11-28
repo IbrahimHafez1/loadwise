@@ -9,9 +9,10 @@ import { pillarNames, registeredRuleIds } from '../../lib/shared/pillars.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { JsonFileMap } from '../types/project-files.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const slowSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../examples/slow.ts'), 'utf8');
+const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['**/*.ts'] });
 const perfRules = ['array-repeated-membership', 'array-repeated-find', 'reduce-copy-accumulator'];
 const placement = { placement: [{ suffix: '.ts', under: ['lib'] }] };
@@ -272,7 +273,7 @@ test('invalid configuration exits 2 and names every bad key', (context) => {
 });
 
 test('the shipped schema lists exactly the registered rule ids and config keys', () => {
-  const schemaFile = path.resolve(import.meta.dirname, '../../schema/loadwise.config.schema.json');
+  const schemaFile = packagePath('schema/loadwise.config.schema.json');
   const schema = JSON.parse(fs.readFileSync(schemaFile, 'utf8'));
   const ruleIds = [...registeredRuleIds()].sort();
   assert.deepEqual([...schema.properties.rules.propertyNames.enum].sort(), ruleIds);

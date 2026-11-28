@@ -9,6 +9,7 @@ import siteFixes from '../../lib/performance/site-fixes/frontend-fixes.js';
 import type { Node } from 'typescript';
 import type { Finding, FixResult, ProgramAdapter, SiteFixInput, TextEdit } from '../../lib/shared/types.js';
 import type { NodeFinding } from '../types/node-finding.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 const packages = {
   'node_modules/react/index.d.ts': `
@@ -548,7 +549,7 @@ test('angular-ngfor-missing-trackby ignores trackBy, literal arrays, @for blocks
 
 test('angular-ngfor-missing-trackby reads a templateUrl html file', () => {
   // The scanned source lives in the helpers' virtual project folder, so the template goes beside it.
-  const directory = path.resolve(import.meta.dirname, 'virtual-project');
+  const directory = packagePath('test/performance/virtual-project');
   const templateFile = path.join(directory, 'ngfor-fixture.component.html');
   fs.mkdirSync(directory, { recursive: true });
   fs.writeFileSync(templateFile, '<li *ngFor="let item of items">{{ item }}</li>');
@@ -596,7 +597,7 @@ test('angular-ngfor-missing-trackby ignores commented loops and reports property
 });
 
 test('angular-ngfor-missing-trackby names the html file and ignores a templateUrl with no untracked loop or an absolute path', () => {
-  const directory = path.resolve(import.meta.dirname, 'virtual-project');
+  const directory = packagePath('test/performance/virtual-project');
   const templateFile = path.join(directory, 'ngfor-clean.component.html');
   fs.mkdirSync(directory, { recursive: true });
   fs.writeFileSync(templateFile, '<li *ngFor="let item of items; trackBy: byId">{{ item }}</li>');

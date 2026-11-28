@@ -11,8 +11,9 @@ import {
 import { coverage, patternIndex } from '../../lib/performance/schema/model.js';
 import type { PrismaSchema } from '../../lib/performance/types/prisma-schema.js';
 import { requireColumn, requireIndex, requireTable } from '../types/schema-lookups.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 
-const shopRoot = path.join(import.meta.dirname, 'fixtures', 'schema', 'prisma-shop');
+const shopRoot = packagePath('test/performance/fixtures', 'schema', 'prisma-shop');
 // Generous enough for a slow CI machine; the parser takes a few milliseconds on a 2,400-line
 // schema.
 const parseBudgetMilliseconds = 500;
@@ -130,7 +131,7 @@ test('finds package.json#prisma.schema and multi-file schema folders', () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-  assert.equal(loadPrismaSchema(path.join(import.meta.dirname, 'fixtures', 'sql')), undefined);
+  assert.equal(loadPrismaSchema(packagePath('test/performance/fixtures', 'sql')), undefined);
 });
 
 test('parses a 2,400-line schema within the time budget', () => {

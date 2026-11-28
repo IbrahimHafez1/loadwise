@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/polyglot-compatibility.js';
+import { packagePath } from '../shared/package-root.js';
 import type { Finding } from '../shared/types.js';
 import type { AstGrepMatch } from './types/ast-grep-match.js';
 
@@ -24,8 +25,8 @@ interface PolyglotScan {
 const realpathNative = promisify(fs.realpath.native);
 
 const configByPillar = {
-  performance: path.resolve(import.meta.dirname, '../../polyglot/performance/sgconfig.yml'),
-  reliability: path.resolve(import.meta.dirname, '../../polyglot/reliability/sgconfig.yml'),
+  performance: packagePath('polyglot/performance/sgconfig.yml'),
+  reliability: packagePath('polyglot/reliability/sgconfig.yml'),
 };
 const extensions = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const excludedDirectories =

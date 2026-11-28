@@ -353,7 +353,7 @@ Settings go in the client's `initializationOptions` or its `loadwise` configurat
 | ---------- | ----------- | ----------------------------------------------------------------------------- |
 | `enabled`  | `true`      | Show diagnostics for the folder                                               |
 | `project`  | `""`        | TypeScript or JavaScript project config, relative to the folder               |
-| `cli`      | `""`        | Absolute path to another `bin/loadwise.js`, such as a development build       |
+| `cli`      | `""`        | Absolute path to another `dist/bin/loadwise.js`, such as a development build  |
 | `severity` | `"default"` | `error`, `warning`, `information` or `hint` shows every finding at that level |
 | `codeLens` | `true`      | Show the Apply fix and Dismiss code lenses                                    |
 
