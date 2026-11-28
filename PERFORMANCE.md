@@ -1,6 +1,31 @@
 # Checker performance
 
-These measurements use the actual CLI on Windows x64 with Node 26.13.1. Use the commands below to measure on your own code and hardware.
+These measurements use the actual CLI on Windows x64. Each section records the Loadwise version it measured and the Node version where known. Older sections were not re-run for later releases. Use the commands below to measure on your own code and hardware.
+
+## Version 0.6.0
+
+Re-measured locally on Windows x64 with Node 26.13.1 and TypeScript 6.0.3, with `LOADWISE_AGENT=0`. The OS file cache was warm and other work was running on the machine, so treat small differences as noise.
+
+| Benchmark                                            | Runs                         | Median result                                                                       |
+| ---------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------- |
+| `bench:scan`, 52 modules, 48 findings                | 9 fresh programs, 2 warmups  | Program creation 127.8 ms, rule analysis 261.4 ms, total 376.0 ms                   |
+| `bench:scan -- --large`, 3,200 files, default engine | 3 fresh processes per config | `tsconfig.json` 2.36 s, 233 MiB peak RSS; eight referenced projects 2.54 s, 242 MiB |
+| `bench:scan -- --large --native`, 3,200 files        | 3 fresh processes per config | `tsconfig.json` 2.34 s, 233 MiB peak RSS; eight referenced projects 2.56 s, 242 MiB |
+| `bench:traces`, 24,000 spans, 480 findings           | 12 rounds, 3 warmups         | Scan 24.5 ms, JSON parse and scan 73.0 ms                                           |
+| `bench:traces -- --cache-lookups`, 720 findings      | 12 rounds, 3 warmups         | Scan 15.9 ms, JSON parse and scan 41.8 ms                                           |
+| `bench:patterns`                                     | 12 pairs, 3 warmups          | See below                                                                           |
+| `bench:security`, 12,000 same-name call sites        | 7 samples, 2 warmups         | Index and first lookup 5.73 ms, other lookups 0.02 ms                               |
+
+Every large-fixture batch checked the 72 exact expected findings across all 3,200 files. The trace runs checked complete result equality each round. The pattern benchmark compared results by hash each pair. Both engines took about 2.3 s on this fixture, so the 0.1.0 native advantage (1.07 s against 2.23 s) did not reproduce in these runs. The trace and pattern benchmarks no longer compare against a saved earlier implementation, so there is no before and after column for them.
+
+| Pattern                                        |               Slower form |             Faster form |
+| ---------------------------------------------- | ------------------------: | ----------------------: |
+| 300 customers and orders, per-customer queries | 2.343 ms (301 statements) | 0.768 ms (2 statements) |
+| First matching order                           |                  0.970 ms |                0.005 ms |
+| 12,000 membership lookups in 8,000 IDs         |                 69.460 ms |                0.747 ms |
+| Collect 4,000 transformed IDs                  |                 20.147 ms |                0.019 ms |
+
+Not re-measured for 0.6.0: the VS Code, NestJS and TypeORM checkouts, the live PostgreSQL, MongoDB and Redis checks, the Python OpenTelemetry integration, the watch-mode timings and the ORM integration. They need external checkouts, services or tooling that this run did not have. The sections below still describe the versions they name.
 
 ## Version 0.3.0
 
@@ -41,7 +66,7 @@ All **14** original NestJS membership sites were reviewed against the linked ups
 
 The original native scan on VS Code used 97,564 requests across the JS/Go boundary. Checking async context before resolving symbols and batching up to 256 candidate identifiers reduced requests to 10,958 in an instrumented build with the ORM rules, before adding the Promise and sorting rules. In a separate six-process interleaved comparison on the same 22 original rules, the baseline median was 24.68 s and the optimized median was 9.92 s. All six JSON outputs matched. That series ran under concurrent local workload. Absolute results vary with system load and project shape. The native compiler still materializes the syntax trees in JS.
 
-The optional real-types integration checks TypeORM 0.3.28, Sequelize 6.37.7, Sequelize 7.0.0-alpha.47, Mongoose 8.19.1, Knex 3.1.0 and Kysely 0.28.8. Both compiler engines reported all 19 seeded findings at the same locations and left the control lines quiet. Separate fixtures used a generated Prisma 7.10.1 client, Drizzle 0.45.4 across PostgreSQL, MySQL and SQLite declarations, and `@types/pg` 8.23.1. A small SQLite check also ran an actual scoped Drizzle query against two tenants. These targeted checks measure behavior on known examples. They do not estimate precision for arbitrary applications.
+As of 0.2.0, the optional real-types integration checked TypeORM 0.3.28, Sequelize 6.37.7, Sequelize 7.0.0-alpha.47, Mongoose 8.19.1, Knex 3.1.0 and Kysely 0.28.8. The current pins are in `test/performance/integration/orms/package.json` and were not re-measured. Both compiler engines reported all 19 seeded findings at the same locations and left the control lines quiet. Separate fixtures used a generated Prisma 7.10.1 client, Drizzle 0.45.4 across PostgreSQL, MySQL and SQLite declarations, and `@types/pg` 8.23.1. A small SQLite check also ran an actual scoped Drizzle query against two tenants. These targeted checks measure behavior on known examples. They do not estimate precision for arbitrary applications.
 
 The row-scope fixtures use different fields and authorization helpers in the same project, including `Invoice.organizationId` and `Workspace.workspace_id`. They cover incorrect field names, wrong helper provenance, and a run with row-scope checking disabled. In the SQLite test, Drizzle generated SQL for the physical column `org_id` while the checker recognized the public property `organizationId`.
 
@@ -80,7 +105,7 @@ In the final 22-rule watch test, six alternating edits added and cleared a findi
 
 The polyglot source checker separately scanned 756 real Python 3.12 standard-library files (production modules, tests excluded). It returned zero findings on four runs. With parsing-error validation enabled, its first check took 386 ms and three further runs had a 383 ms median including native process startup.
 
-## Trace exports
+## Trace exports (0.2.1 and earlier)
 
 The trace benchmark used 24,000 spans (11.1 MiB of JSON), including 4,800 eligible DB spans and 480 expected groups. It checked the complete output on every run. The optimized reader indexes attributes in one pass and reuses bounded operation-signature fingerprints.
 
@@ -91,7 +116,7 @@ The trace benchmark used 24,000 spans (11.1 MiB of JSON), including 4,800 eligib
 
 These are local medians from an interleaved run against the saved pre-optimization implementation. The trace numbers exclude process startup and disk I/O. Run `npm run bench:traces` to reproduce the workload, or add `-- --cache-lookups` for the 720-finding fixture with identical key reads.
 
-## Application behavior
+## Application behavior (0.2.1 and earlier, SQLite part re-run in 0.6.0 above)
 
 The application-pattern benchmark uses Node's in-memory SQLite, prepared statements and an index. Fetching one page of 300 customers and their orders took 301 statements with per-customer lookups and two with batching. Both variants returned equal, ordered results including customers with zero orders. The collection comparisons include the cost of building the lookup Set.
 
@@ -99,7 +124,7 @@ A separate integration check used Python 3.12, the OpenTelemetry SDK and its sql
 
 Run `npm run bench:patterns` to compare application code. Its output measures the example workload. It makes no prediction about network round-trips, production caches or real database latency.
 
-## Live database checks
+## Live database checks (0.2.1 and earlier)
 
 | Engine          | Measured outcome on isolated test data                                                                                                                                                                                                                                                                                        |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
