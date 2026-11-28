@@ -183,7 +183,7 @@ test('missing-form-label accepts names, wrapping labels, label for ids and uncer
     '<input type="image" alt="Go" />',
     '<input type={kind} />',
     '<Input />',
-    '<input id="email" type="email" />',
+    '<input id="email" type="email" autoComplete="email" />',
   ]);
 });
 

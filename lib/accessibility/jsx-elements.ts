@@ -97,6 +97,21 @@ function translateAttributes(
   return { attributes, hasSpreadAttributes };
 }
 
+// Only a link's text is read; the text is whatever literal strings and plain JSX text sit directly inside it.
+function linkText(sourceFile: SourceFile, children: readonly Node[]): string | undefined {
+  let text = '';
+  for (const child of children) {
+    if (ts.isJsxText(child)) text += child.text;
+    else if (ts.isJsxExpression(child) && !child.expression) continue;
+    else if (ts.isJsxExpression(child) && child.expression) {
+      const literal = staticExpressionText(child.expression);
+      if (literal === undefined) return undefined;
+      text += literal;
+    } else return undefined;
+  }
+  return text;
+}
+
 function translateElement(sourceFile: SourceFile, node: JsxElementNode): MarkupElement {
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
   const children = ts.isJsxElement(node) ? node.children : [];
@@ -105,11 +120,13 @@ function translateElement(sourceFile: SourceFile, node: JsxElementNode): MarkupE
   const nested: MarkupElement[] = [];
   for (const attribute of opening.attributes.properties) collectElements(sourceFile, attribute, nested);
   for (const child of children) collectElements(sourceFile, child, nested);
+  const staticText = tagName === 'a' ? linkText(sourceFile, children) : undefined;
   return {
     tagName,
     isIntrinsic: intrinsicTagPattern.test(tagName),
     attributes,
     hasSpreadAttributes,
+    ...(staticText === undefined ? {} : { staticText }),
     children: nested,
     ...position(sourceFile, opening),
   };

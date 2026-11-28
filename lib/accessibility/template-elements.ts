@@ -91,6 +91,7 @@ interface OpenElement {
   isTransparent: boolean;
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
+  staticText?: string;
   children: MarkupElement[];
   line: number;
   column: number;
@@ -278,6 +279,7 @@ class TemplateParser {
       isIntrinsic: frame.isIntrinsic,
       attributes: frame.attributes,
       hasSpreadAttributes: frame.hasSpreadAttributes,
+      ...(frame.staticText === undefined ? {} : { staticText: frame.staticText }),
       children: frame.children,
       line: frame.line,
       column: frame.column,
@@ -305,6 +307,7 @@ class TemplateParser {
       isTransparent: this.isTransparentTag(tagName),
     });
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
+    if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
     const isTooDeep = this.stack.length > maxOpenElements;
     if (parsed.isSelfClosing || isTooDeep || (isIntrinsicLower && voidElements.has(tagName))) {
       this.stack.push(frame);
@@ -315,6 +318,14 @@ class TemplateParser {
     if (frame.isTransparent) frame.children = this.top().children;
     this.stack.push(frame);
     return parsed.next;
+  }
+
+  /** The literal text between `<a ...>` and its `</a>`, or undefined when anything else sits in between. */
+  private linkText(contentStart: number): string | undefined {
+    const closingLink = /([^<{}]*)<\/a(?=[\s>])/iy;
+    closingLink.lastIndex = contentStart;
+    const match = closingLink.exec(this.text);
+    return match && contentStart + match[1].length < this.end ? match[1] : undefined;
   }
 
   private applyImpliedClosures(tagName: string): void {

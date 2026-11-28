@@ -40,6 +40,11 @@ export interface MarkupElement {
    * does not show; rules that report a missing attribute stay silent then.
    */
   hasSpreadAttributes: boolean;
+  /**
+   * The text of an `<a>` whose whole content is literal text, so a rule can read what a link says. Undefined for other
+   * elements and for a link that holds an element, an expression or an interpolation.
+   */
+  staticText?: string;
   /** The direct and nested children, in source order. */
   children: readonly MarkupElement[];
   /** 1-based position of the opening `<`. */

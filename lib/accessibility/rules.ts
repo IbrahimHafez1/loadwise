@@ -49,6 +49,33 @@ const unlabelledInputTypes: ReadonlySet<string> = new Set(['hidden', 'submit', '
 const labelledControlTags: ReadonlySet<string> = new Set(['input', 'select', 'textarea']);
 const minimumZoomLimit = 2;
 const plainHtmlFile = /\.html?$/i;
+// "Learn more" and "more info" usually end a sentence whose words give the link its context, so they stay unreported.
+const genericLinkTexts: ReadonlySet<string> = new Set([
+  'click here',
+  'click',
+  'tap here',
+  'here',
+  'read more',
+  'more',
+  'link',
+  'this link',
+]);
+// Attributes that put other content into a link than the literal text the source shows.
+const contentSettingAttributes: readonly string[] = ['v-html', 'v-text', 'innerhtml', 'textcontent', 'innertext'];
+const personalDataNames: ReadonlySet<string> = new Set([
+  'email',
+  'emailaddress',
+  'phone',
+  'phonenumber',
+  'givenname',
+  'familyname',
+  'streetaddress',
+  'postalcode',
+]);
+const creditCardName = /^cc-/;
+const personalDataInputTypes: ReadonlySet<string> = new Set(['email', 'tel']);
+const textLikeInputTypes: ReadonlySet<string> = new Set(['', 'text', 'email', 'tel']);
+const headingTag = /^h([1-6])$/;
 
 function finding(
   document: MarkupDocument,
@@ -310,6 +337,85 @@ const viewportZoomDisabled: ElementRule = (element, { document }) => {
   ];
 };
 
+function normalizedLinkText(text: string): string {
+  return text
+    .replaceAll(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[\s.:!>→»…-]+$/g, '');
+}
+
+const linkTextNotDescriptive: ElementRule = (element, { document }) => {
+  if (element.tagName !== 'a' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
+  if (element.staticText === undefined || hasAccessibleNameAttribute(element)) return [];
+  if (contentSettingAttributes.some((name) => hasAttribute(element, name))) return [];
+  if (isHiddenFromAssistiveTechnology(element)) return [];
+  const text = normalizedLinkText(element.staticText);
+  if (!genericLinkTexts.has(text)) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-link-text-not-descriptive',
+      `The link text "${text}" says nothing about where the link goes, and screen reader users often browse a list of links out of context. Use text that names the destination, or add an aria-label.`,
+    ),
+  ];
+};
+
+// The attribute is on, unless it is written as an explicit false; a computed value stays unreported.
+function isSwitchedOn(element: MarkupElement, name: string): boolean {
+  const text = staticAttributeText(element, name);
+  return text !== undefined && text.trim().toLowerCase() !== 'false';
+}
+
+const mediaAutoplay: ElementRule = (element, { document }) => {
+  if (!element.isIntrinsic || (element.tagName !== 'video' && element.tagName !== 'audio')) return [];
+  if (element.hasSpreadAttributes || !isSwitchedOn(element, 'autoplay') || hasAttribute(element, 'muted')) return [];
+  // Visible controls let the user pause it, and a player opened on request starts on purpose.
+  if (hasAttribute(element, 'controls')) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-media-autoplay',
+      `This <${element.tagName}> starts playing on its own with sound, which talks over screen readers and cannot be stopped easily. Remove autoplay, or add muted or visible controls.`,
+    ),
+  ];
+};
+
+// `cc-number` keeps its hyphen; every other name is compared without separators so `given_name` and `givenName` match.
+function controlName(element: MarkupElement): string {
+  const name = (staticAttributeText(element, 'name') ?? staticAttributeText(element, 'id') ?? '').trim().toLowerCase();
+  return creditCardName.test(name) ? name : name.replaceAll(/[_\s-]/g, '');
+}
+
+function isPersonalDataInput(element: MarkupElement): boolean {
+  const type = attributeNamed(element, 'type');
+  if (type?.value.kind === 'dynamic') return false;
+  const typeText = type?.value.kind === 'static' ? type.value.text.trim().toLowerCase() : '';
+  if (personalDataInputTypes.has(typeText)) return true;
+  if (!textLikeInputTypes.has(typeText)) return false;
+  const name = controlName(element);
+  return personalDataNames.has(name) || creditCardName.test(name);
+}
+
+const inputMissingAutocomplete: ElementRule = (element, { document }) => {
+  if (element.tagName !== 'input' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
+  if (hasAttribute(element, 'autocomplete') || hasAttribute(element, 'hidden')) return [];
+  if (hasAttribute(element, 'disabled') || hasAttribute(element, 'readonly')) return [];
+  // A field that already holds a value edits existing data, such as a settings or admin form, not the visitor's own details.
+  if (hasAttribute(element, 'value') || hasAttribute(element, 'defaultvalue')) return [];
+  if (!isPersonalDataInput(element)) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-input-missing-autocomplete',
+      'This input asks for personal data but has no autocomplete, so browsers and assistive technology cannot fill it in for people who find typing hard. Add autocomplete with the matching token, such as autocomplete="email".',
+    ),
+  ];
+};
+
 const elementRules: readonly ElementRule[] = [
   imgMissingAlt,
   buttonMissingType,
@@ -320,6 +426,9 @@ const elementRules: readonly ElementRule[] = [
   iframeMissingTitle,
   positiveTabindex,
   viewportZoomDisabled,
+  linkTextNotDescriptive,
+  mediaAutoplay,
+  inputMissingAutocomplete,
 ];
 
 function isLabelLike(element: MarkupElement): boolean {
@@ -350,6 +459,33 @@ function includesOtherTemplates(document: MarkupDocument): boolean {
   return plainHtmlFile.test(document.file) && serverTemplateMarker.test(document.text);
 }
 
+// A component between two headings may hold the heading that fills the gap, so tracking starts over after one. Each root
+// is its own page or component; headings in different roots are not ordered against each other.
+function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): Finding[] {
+  const findings: Finding[] = [];
+  let previousLevel: number | undefined;
+  for (const element of walkElements([root])) {
+    if (!element.isIntrinsic) {
+      previousLevel = undefined;
+      continue;
+    }
+    const level = Number(headingTag.exec(element.tagName)?.[1]);
+    if (!level) continue;
+    if (previousLevel !== undefined && level > previousLevel + 1) {
+      findings.push(
+        finding(
+          document,
+          element,
+          'a11y-heading-level-skipped',
+          `<${element.tagName}> follows <h${previousLevel}> and skips a level, so the outline screen reader users navigate by has a gap. Use <h${previousLevel + 1}> and style it as needed.`,
+        ),
+      );
+    }
+    previousLevel = level;
+  }
+  return findings;
+}
+
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
   const context: RuleContext = {
@@ -360,6 +496,9 @@ function checkMarkup(document: MarkupDocument): Finding[] {
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
+  if (!context.includesOtherTemplates) {
+    for (const root of document.roots) findings.push(...skippedHeadingFindings(document, root));
+  }
   return findings;
 }
 
