@@ -145,7 +145,8 @@ function isMutableVariable(declaration: Node | undefined): boolean {
   return (
     declaration !== undefined &&
     ts.isVariableDeclaration(declaration) &&
-    !(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)
+    // The native compiler has no getCombinedNodeFlags; a const declaration's list carries the flag.
+    !(ts.isVariableDeclarationList(declaration.parent) && declaration.parent.flags & ts.NodeFlags.Const)
   );
 }
 

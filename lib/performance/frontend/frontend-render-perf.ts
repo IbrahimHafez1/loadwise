@@ -2,6 +2,7 @@
 // - react-component-defined-in-component
 // - angular-ngfor-missing-trackby
 import path from 'node:path';
+import * as bundled from 'typescript';
 import { ts } from '../engine/compiler.js';
 import { isUnshadowedGlobal, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { realTarget } from '../../shared/system/real-target.js';
@@ -259,7 +260,8 @@ function externalTemplate(property: PropertyAssignment, sourceFileName: string) 
   const url = stringValueOf(property.initializer);
   if (!url || !HTML_FILE.test(url) || path.isAbsolute(url) || path.win32.isAbsolute(url)) return;
   const file = containedTemplatePath(sourceFileName, url);
-  const text = file === undefined ? undefined : ts.sys.readFile(file);
+  // The native compiler module has no `sys`, so the file is read through the bundled one.
+  const text = file === undefined ? undefined : bundled.sys.readFile(file);
   return text === undefined ? undefined : { url, text };
 }
 
