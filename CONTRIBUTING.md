@@ -68,6 +68,10 @@ npm --prefix test/performance/integration/orms run verify -- --native
 
 Earlier integration checks used PostgreSQL 18.0, MongoDB 8.2.3 and Redis 7.2.16: PostgreSQL and MongoDB each reported a scan of 20,000 records for one match, a deep page that walked 15,010 entries to return ten and a disk sort, and the indexed and keyset equivalents passed. Redis reported a real `KEYS` call, a batching finding for eight redacted `GET` reads and a request-local reuse finding for eight reads of a visible key.
 
+## Docs site
+
+The [Mintlify](https://mintlify.com) docs site lives in `docs/`, configured by `docs/docs.json`. Its guide pages (`docs/*.mdx` and `docs/checkers/*.mdx`) are written from `README.md` and `CONTRIBUTING.md`, so a change to either needs the same change on the matching page. Each rule page `docs/rules/<rule-id>.md` is also a site page. `npm run docs:rules` writes the rule lists between the `{/* loadwise:rules:start ... */}` markers of the checker pages and the Rules tab of `docs/docs.json` (`test/shared/site-docs.test.ts` enforces this). MDX rejects HTML comments and a bare `<` or `{` in prose, so escape them with a backslash, as `\<` and `\{`.
+
 ## Before Opening a Pull Request
 
 For a new rule or a large change, open an issue first so we can agree on the approach. Small fixes can go straight to a pull request. Report a vulnerability in Loadwise privately as [SECURITY.md](SECURITY.md) describes, not in an issue.
@@ -81,7 +85,7 @@ npm run bench:recall
 
 `npm run check` runs Prettier format checks, `oxlint --deny-warnings`, `tsc -p tsconfig.json`, and the full Node test suite.
 
-- Keep rules, autofixes, and `--help` docs in sync. A new rule adds a page `docs/rules/<rule-id>.md` (copy a neighbouring page for the frontmatter and sections) and runs `npm run docs:rules` to refresh the rule index in `README.md`, instead of editing a README table (`test/shared/docs-sync.test.js` enforces this).
+- Keep rules, autofixes, and `--help` docs in sync. A new rule adds a page `docs/rules/<rule-id>.md` (copy a neighbouring page for the frontmatter and sections) and runs `npm run docs:rules` to refresh the rule index in `README.md` and the docs site, instead of editing a README table (`test/shared/docs-sync.test.js` enforces this).
 - Include focused positive and negative regression tests for any rule, parser, or autofix change.
 - Insert a new rule id in sorted position in every rule registry list (`test/shared/registry-order.test.ts` enforces this), so parallel rule pull requests do not conflict.
 - Keep commits small and focused: one logical change per commit (a rule, a fix, a refactor, a docs update), with its tests in the same commit, and a [Conventional Commits](https://www.conventionalcommits.org/) message such as `fix(rel): ...` or `feat(a11y): ...`. Don't mix unrelated changes, formatting sweeps or dependency updates into a feature commit. Each commit should build and pass its tests.

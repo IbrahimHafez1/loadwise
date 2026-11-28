@@ -91,6 +91,8 @@ interface OpenElement {
   isTransparent: boolean;
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
+  isConditional: boolean;
+  staticText?: string;
   children: MarkupElement[];
   line: number;
   column: number;
@@ -102,12 +104,14 @@ interface OpenElementInit {
   offset: number;
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
+  isConditional: boolean;
   isTransparent: boolean;
 }
 
 interface ParsedAttributes {
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
+  isConditional: boolean;
   isSelfClosing: boolean;
   next: number;
 }
@@ -141,6 +145,7 @@ class TemplateParser {
         offset: 0,
         attributes: [],
         hasSpreadAttributes: false,
+        isConditional: false,
         isTransparent: false,
       }),
     ];
@@ -171,7 +176,7 @@ class TemplateParser {
   }
 
   private openElement(init: OpenElementInit): OpenElement {
-    const { tagName, matchKey, offset, attributes, hasSpreadAttributes, isTransparent } = init;
+    const { tagName, matchKey, offset, attributes, hasSpreadAttributes, isConditional, isTransparent } = init;
     const { line, column } = this.lineAndColumn(offset);
     return {
       tagName,
@@ -180,6 +185,7 @@ class TemplateParser {
       isTransparent,
       attributes,
       hasSpreadAttributes,
+      isConditional,
       children: [],
       line,
       column,
@@ -278,6 +284,8 @@ class TemplateParser {
       isIntrinsic: frame.isIntrinsic,
       attributes: frame.attributes,
       hasSpreadAttributes: frame.hasSpreadAttributes,
+      ...(frame.staticText === undefined ? {} : { staticText: frame.staticText }),
+      ...(frame.isConditional ? { isConditional: true } : {}),
       children: frame.children,
       line: frame.line,
       column: frame.column,
@@ -302,9 +310,11 @@ class TemplateParser {
       offset: at,
       attributes: parsed.attributes,
       hasSpreadAttributes: parsed.hasSpreadAttributes,
+      isConditional: parsed.isConditional,
       isTransparent: this.isTransparentTag(tagName),
     });
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
+    if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
     const isTooDeep = this.stack.length > maxOpenElements;
     if (parsed.isSelfClosing || isTooDeep || (isIntrinsicLower && voidElements.has(tagName))) {
       this.stack.push(frame);
@@ -315,6 +325,14 @@ class TemplateParser {
     if (frame.isTransparent) frame.children = this.top().children;
     this.stack.push(frame);
     return parsed.next;
+  }
+
+  /** The literal text between `<a ...>` and its `</a>`, or undefined when anything else sits in between. */
+  private linkText(contentStart: number): string | undefined {
+    const closingLink = /([^<{}]*)<\/a(?=[\s>])/iy;
+    closingLink.lastIndex = contentStart;
+    const match = closingLink.exec(this.text);
+    return match && contentStart + match[1].length < this.end ? match[1] : undefined;
   }
 
   private applyImpliedClosures(tagName: string): void {
@@ -339,6 +357,7 @@ class TemplateParser {
     const parsed: ParsedAttributes = {
       attributes: [],
       hasSpreadAttributes: false,
+      isConditional: false,
       isSelfClosing: false,
       next: this.end,
     };
@@ -432,6 +451,7 @@ class TemplateParser {
     normalized: ReturnType<typeof normalizeAttribute>,
   ): void {
     if (normalized.kind === 'spread') parsed.hasSpreadAttributes = true;
+    else if (normalized.kind === 'conditional') parsed.isConditional = true;
     else if (normalized.kind === 'attribute') {
       const { line, column } = this.lineAndColumn(nameOffset);
       parsed.attributes.push({ name: normalized.name, value: normalized.value, line, column });
