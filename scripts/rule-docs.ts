@@ -38,6 +38,7 @@ import {
   securityRules,
 } from '../lib/security/rule-ids.js';
 import { packageRoot } from '../lib/shared/package-root.js';
+import { writeFileAtomic } from '../lib/shared/system/atomic-write.js';
 
 const CHECKERS = ['performance', 'reliability', 'maintainability', 'security', 'accessibility'] as const;
 type Checker = (typeof CHECKERS)[number];
@@ -342,7 +343,7 @@ async function main(argv: readonly string[]): Promise<number> {
     console.error(`Rule index is stale in ${stale.map(([file]) => file).join(', ')}. Run: npm run docs:rules`);
     return 1;
   }
-  for (const [file, text] of stale) fs.writeFileSync(path.join(rootDir, file), text);
+  for (const [file, text] of stale) writeFileAtomic(path.join(rootDir, file), text);
   console.log(
     stale.length === 0
       ? 'The rule index is up to date.'
