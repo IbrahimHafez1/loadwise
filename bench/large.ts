@@ -113,7 +113,7 @@ function runCli(
   native: boolean,
 ): { ms: number; peakMiB: number } {
   const started = performance.now();
-  const flags = native ? ['--native'] : [];
+  const flags = native ? ['--engine', 'native'] : ['--engine', 'js'];
   const result = spawnSync(
     process.execPath,
     ['--require', path.join(root, 'peak.cjs'), bin, 'perf', ...flags, '-p', config, '--json'],
@@ -173,7 +173,7 @@ function benchmarkLarge(args: readonly string[]): void {
       const results = Array.from({ length: samples }, () => runCli(root, config, expected, native));
       const median = [...results].sort((left, right) => left.ms - right.ms)[Math.floor(samples / 2)].ms;
       console.log(
-        `${config} (${native ? 'native' : 'default'}): ${samples} fresh process times ${results.map((result) => result.ms).join('/')} ms (median ${median} ms), Node process peak RSS ${results.map((result) => result.peakMiB).join('/')} MiB. OS cache is not flushed.`,
+        `${config} (${native ? 'native' : 'js'}): ${samples} fresh process times ${results.map((result) => result.ms).join('/')} ms (median ${median} ms), Node process peak RSS ${results.map((result) => result.peakMiB).join('/')} MiB. OS cache is not flushed.`,
       );
     }
   } finally {

@@ -6,17 +6,17 @@ These measurements use the actual CLI on Windows x64. Each section records the L
 
 Re-measured locally on Windows x64 with Node 26.13.1 and TypeScript 6.0.3, with `LOADWISE_AGENT=0`. The OS file cache was warm and other work was running on the machine, so treat small differences as noise.
 
-| Benchmark                                            | Runs                         | Median result                                                                       |
-| ---------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------- |
-| `bench:scan`, 52 modules, 48 findings                | 9 fresh programs, 2 warmups  | Program creation 127.8 ms, rule analysis 261.4 ms, total 376.0 ms                   |
-| `bench:scan -- --large`, 3,200 files, default engine | 3 fresh processes per config | `tsconfig.json` 2.36 s, 233 MiB peak RSS; eight referenced projects 2.54 s, 242 MiB |
-| `bench:scan -- --large --native`, 3,200 files        | 3 fresh processes per config | `tsconfig.json` 2.34 s, 233 MiB peak RSS; eight referenced projects 2.56 s, 242 MiB |
-| `bench:traces`, 24,000 spans, 480 findings           | 12 rounds, 3 warmups         | Scan 24.5 ms, JSON parse and scan 73.0 ms                                           |
-| `bench:traces -- --cache-lookups`, 720 findings      | 12 rounds, 3 warmups         | Scan 15.9 ms, JSON parse and scan 41.8 ms                                           |
-| `bench:patterns`                                     | 12 pairs, 3 warmups          | See below                                                                           |
-| `bench:security`, 12,000 same-name call sites        | 7 samples, 2 warmups         | Index and first lookup 5.73 ms, other lookups 0.02 ms                               |
+| Benchmark                                           | Runs                         | Median result                                                                       |
+| --------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------- |
+| `bench:scan`, 52 modules, 48 findings               | 9 fresh programs, 2 warmups  | Program creation 127.8 ms, rule analysis 261.4 ms, total 376.0 ms                   |
+| `bench:scan -- --large`, 3,200 files, `--engine js` | 3 fresh processes per config | `tsconfig.json` 3.96 s, 300 MiB peak RSS; eight referenced projects 5.72 s, 277 MiB |
+| `bench:scan -- --large --native`, 3,200 files       | 3 fresh processes per config | `tsconfig.json` 2.34 s, 233 MiB peak RSS; eight referenced projects 2.56 s, 242 MiB |
+| `bench:traces`, 24,000 spans, 480 findings          | 12 rounds, 3 warmups         | Scan 24.5 ms, JSON parse and scan 73.0 ms                                           |
+| `bench:traces -- --cache-lookups`, 720 findings     | 12 rounds, 3 warmups         | Scan 15.9 ms, JSON parse and scan 41.8 ms                                           |
+| `bench:patterns`                                    | 12 pairs, 3 warmups          | See below                                                                           |
+| `bench:security`, 12,000 same-name call sites       | 7 samples, 2 warmups         | Index and first lookup 5.73 ms, other lookups 0.02 ms                               |
 
-Every large-fixture batch checked the 72 exact expected findings across all 3,200 files. The trace runs checked complete result equality each round. The pattern benchmark compared results by hash each pair. Both engines took about 2.3 s on this fixture, so the 0.1.0 native advantage (1.07 s against 2.23 s) did not reproduce in these runs. The trace and pattern benchmarks no longer compare against a saved earlier implementation, so there is no before and after column for them.
+Every large-fixture batch checked the 72 exact expected findings across all 3,200 files. The trace runs checked complete result equality each round. The pattern benchmark compared results by hash each pair. The native engine was 1.7 times faster on the single project and 2.2 times faster on the eight referenced projects. On this machine the default `auto` engine picks the native one, so these rows force each engine. The trace and pattern benchmarks no longer compare against a saved earlier implementation, so there is no before and after column for them.
 
 | Pattern                                        |               Slower form |             Faster form |
 | ---------------------------------------------- | ------------------------: | ----------------------: |
