@@ -2,7 +2,7 @@
   "name": "loadwise",
   "version": "0.6.0",
   "type": "module",
-  "description": "Pre-ship checks for TypeScript and JavaScript: N+1 queries and missing indexes, unsafe migrations, unhandled errors, React render and effect bugs, security and accessibility, with reviewable fixes.",
+  "description": "Pre-ship checks for TypeScript and JavaScript: N+1 queries and missing indexes, unsafe migrations, unhandled errors, React, Vue and Angular render bugs, security and accessibility, with reviewable fixes.",
   "license": "Apache-2.0",
   "author": "Ibrahim Hafez",
   "repository": {
@@ -46,6 +46,8 @@
     "mysql",
     "react",
     "nextjs",
+    "vue",
+    "angular",
     "migrations",
     "sarif",
     "mcp",
