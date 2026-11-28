@@ -55,7 +55,7 @@ npm run bench:corpus
 npm run bench:recall
 ```
 
-`bench:scorecard` and `bench:corpus` read each repository in `bench/corpus/manifest.json` from `../loadwise-corpus/<name>`, checked out at the pinned commit. A missing repository or one at another commit is skipped with a `skipped` line, so check that the run scanned what you expect.
+`bench:scorecard` rebuilds the scorecard from the stored scores and labels without scanning anything. `bench:corpus` scans each repository in `bench/corpus/manifest.json` from `../loadwise-corpus/<name>`, checked out at the pinned commit. A missing repository or one at another commit is skipped with a `skipped` line, so check that the run scanned what you expect.
 
 The benchmark commands verify their expected results. The pattern benchmark compares equal application outputs. The scan benchmarks measure the checker itself; the large one checks 3,200 generated source files and verifies expected diagnostics. Real request latency depends on the workload, instrumentation and database. `bench:scorecard` writes `bench/corpus/scorecard.md`, and `bench:corpus` fails when a default-level rule with at least 10 reported findings (true plus false positives) is under 80% precision, unless `bench/corpus/precision-floor-exceptions.json` lists it. `bench:recall` scans the known-vulnerable and known-slow snippets in `bench/recall/cases`, prints the recall, and exits 1 while any case in `bench/recall/manifest.json` is missed. [PERFORMANCE.md](PERFORMANCE.md) has the measurements and methodology.
 
