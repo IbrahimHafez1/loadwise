@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { packageRoot } from '../../lib/shared/package-root.js';
 import {
   SITE_CONFIG,
   SITE_DIR,
@@ -14,7 +15,7 @@ import {
   siteGuideFiles,
 } from '../../scripts/rule-docs.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
+const root = packageRoot;
 const siteDir = path.join(root, SITE_DIR);
 const configPath = path.join(root, SITE_CONFIG);
 const configText = fs.readFileSync(configPath, 'utf8').replaceAll('\r\n', '\n');
