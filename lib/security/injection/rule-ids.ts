@@ -5,6 +5,7 @@ export default {
   'code-injection': { needs: 'syntax' },
   'command-injection': { needs: 'import' },
   'drizzle-sql-raw-dynamic': { needs: 'import' },
+  'escape-replace-incomplete': { needs: 'types' },
   'knex-raw-dynamic-text': { needs: 'import' },
   'mysql-dynamic-query-text': { needs: 'import' },
   'nosql-operator-injection': { needs: 'import' },

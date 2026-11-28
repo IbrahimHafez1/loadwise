@@ -360,6 +360,7 @@
                   "rules/drizzle-sql-raw-dynamic",
                   "rules/error-stack-in-response",
                   "rules/express-cookie-auth-missing-csrf",
+                  "rules/escape-replace-incomplete",
                   "rules/express-missing-helmet",
                   "rules/frontend-storage-secret-token",
                   "rules/graphql-batching-unbounded",
