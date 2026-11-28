@@ -1,0 +1,243 @@
+// Syntax and binding semantics that rules share: what a name is bound to rather than its text, the
+// static value behind syntax variants, and which code runs when a body runs. Works on both the
+// bundled and the native compiler.
+import { ts } from '../../performance/engine/compiler.js';
+import { importedFrom, moduleName } from '../../security/bindings.js';
+import type {
+  ClassLikeDeclaration,
+  Expression,
+  Identifier,
+  Node,
+  ObjectLiteralElementLike,
+  ObjectLiteralExpression,
+  PropertyName,
+  VariableDeclaration,
+} from 'typescript';
+import type { CheckerAdapter, ModuleBinding } from '../types.js';
+
+const maxAliasDepth = 8;
+
+// Parentheses, `as`, `satisfies`, `!` and `<T>x`. `await` stays: it changes the value.
+function unwrapExpression(expression: Expression): Expression;
+function unwrapExpression(expression: Expression | undefined): Expression | undefined;
+function unwrapExpression(expression: Node): Node;
+function unwrapExpression(expression: Node | undefined): Node | undefined;
+function unwrapExpression(expression: Node | undefined): Node | undefined {
+  return expression && ts.skipOuterExpressions(expression);
+}
+
+// The property key a numeric literal stands for: `1_000`, `1e3` and `0x3e8` are all '1000'.
+function numericKey(text: string): string {
+  return String(Number(text.replaceAll('_', '')));
+}
+
+function literalKey(node: Node): string | undefined {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isNumericLiteral(node)) return numericKey(node.text);
+}
+
+// `a`, `'a'`, `1_000`, `['a']` and `[`a`]`; undefined for private names and dynamic computed keys.
+function staticPropertyName(name: PropertyName | undefined): string | undefined {
+  if (!name) return;
+  if (ts.isIdentifier(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) return literalKey(unwrapExpression(name.expression));
+  return literalKey(name);
+}
+
+// `b` for `a.b`, `a['b']`, `a[`b`]`; '0' for `a[0]`. Undefined for `a.#b`, `a[key]` and other nodes.
+function staticMemberName(expression: Node): string | undefined {
+  if (ts.isPropertyAccessExpression(expression))
+    return ts.isIdentifier(expression.name) ? expression.name.text : undefined;
+  if (ts.isElementAccessExpression(expression)) return literalKey(unwrapExpression(expression.argumentExpression));
+}
+
+// The identifier names a property here, not a variable, so it never refers to a global.
+function isPropertyNamePosition(node: Identifier): boolean {
+  const parent = node.parent;
+  return (
+    (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+    (ts.isQualifiedName(parent) && parent.right === node) ||
+    (ts.isBindingElement(parent) && parent.propertyName === node)
+  );
+}
+
+function symbolOf(identifier: Identifier, checker: CheckerAdapter) {
+  const parent = identifier.parent;
+  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
+    ? checker.getShorthandAssignmentValueSymbol(parent)
+    : checker.getSymbolAtLocation(identifier);
+}
+
+// A local `const process`, a parameter `window` or `import Number from ...` shadows the global. Lib
+// globals and names the program never declares (`undefined`, `process` without @types/node) do not.
+function isUnshadowedGlobal(node: Node, name: string, checker: CheckerAdapter): node is Identifier {
+  if (!ts.isIdentifier(node) || node.text !== name || isPropertyNamePosition(node)) return false;
+  const declarations = symbolOf(node, checker)?.declarations ?? [];
+  return declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile);
+}
+
+// `await using` carries the const flag too.
+function isConstVariable(declaration: VariableDeclaration): boolean {
+  return (
+    ts.isVariableDeclarationList(declaration.parent) &&
+    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  );
+}
+
+function requiredModule(node: Node): ModuleBinding | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.expression.text !== 'require' ||
+    node.arguments.length !== 1
+  )
+    return;
+  const [specifier] = node.arguments;
+  return ts.isStringLiteralLike(specifier) ? { module: moduleName(specifier.text), exported: '*' } : undefined;
+}
+
+// A member of a namespace or whole-module binding is that module's named export.
+function memberBinding(owner: ModuleBinding | undefined, member: string | undefined): ModuleBinding | undefined {
+  return owner?.exported === '*' && member !== undefined ? { module: owner.module, exported: member } : undefined;
+}
+
+function valueBinding(
+  expression: Expression | undefined,
+  checker: CheckerAdapter,
+  seen: Set<Node>,
+): ModuleBinding | undefined {
+  const value = unwrapExpression(expression);
+  if (!value) return;
+  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen);
+  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
+    return memberBinding(valueBinding(value.expression, checker, seen), staticMemberName(value));
+  return requiredModule(value);
+}
+
+function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set<Node>): ModuleBinding | undefined {
+  const direct = importedFrom(identifier, checker);
+  if (direct) return direct;
+  const declaration = symbolOf(identifier, checker)?.declarations?.[0];
+  if (!declaration || seen.has(declaration) || seen.size >= maxAliasDepth) return;
+  seen.add(declaration);
+  if (ts.isVariableDeclaration(declaration))
+    return isConstVariable(declaration) ? valueBinding(declaration.initializer, checker, seen) : undefined;
+  if (!ts.isBindingElement(declaration) || !ts.isObjectBindingPattern(declaration.parent)) return;
+  const variable = declaration.parent.parent;
+  if (!ts.isVariableDeclaration(variable) || !isConstVariable(variable)) return;
+  const member = declaration.propertyName
+    ? staticPropertyName(declaration.propertyName)
+    : ts.isIdentifier(declaration.name)
+      ? declaration.name.text
+      : undefined;
+  return member === undefined ? undefined : memberBinding(valueBinding(variable.initializer, checker, seen), member);
+}
+
+// The module export an identifier stands for, through imports, requires and `const` aliases:
+// `const P = Pool` and `const { Pool } = pg` (with `pg` a namespace or required module) both give
+// { module: 'pg', exported: 'Pool' }.
+function resolveImportedBinding(identifier: Node, checker: CheckerAdapter): ModuleBinding | undefined {
+  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set()) : undefined;
+}
+
+function isFunctionWithBody(node: Node): boolean {
+  return (
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node) ||
+    ts.isConstructorDeclaration(node)
+  );
+}
+
+// `(function () {})()`, `(() => {})()` and `(async () => {})()`.
+function isImmediatelyInvoked(node: Node): boolean {
+  if (!ts.isFunctionExpression(node) && !ts.isArrowFunction(node)) return false;
+  let callee: Node = node;
+  while (ts.isParenthesizedExpression(callee.parent)) callee = callee.parent;
+  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
+}
+
+// The parts of a class that run where it is defined: decorators, name and heritage clauses.
+function classHeaderChildren(node: ClassLikeDeclaration, children: Node[]): Node[] {
+  const members = new Set<Node>(node.members);
+  return children.filter((child) => !members.has(child));
+}
+
+// Visits `body` and its descendants in source order, skipping what runs only when called: the
+// bodies of nested functions (except immediately invoked ones) and class members. A nested
+// function or class node is still visited. An explicit stack keeps deep operator chains off the
+// call stack.
+function forEachExecutedNode(body: Node, visit: (node: Node) => void): void {
+  const pending = [body];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    visit(node);
+    if (node !== body && isFunctionWithBody(node) && !isImmediatelyInvoked(node)) continue;
+    let children: Node[] = [];
+    ts.forEachChild(node, (child) => {
+      children.push(child);
+    });
+    if (node !== body && ts.isClassLike(node)) children = classHeaderChildren(node, children);
+    for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
+  }
+}
+
+function isZeroNumber(text: string): boolean {
+  return Number(text.replaceAll('_', '')) === 0;
+}
+
+// `undefined` (unless shadowed), `void x`, `0`, `0n`, `false`, `null` and an empty string or template.
+function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(expression);
+  if (ts.isIdentifier(value)) return isUnshadowedGlobal(value, 'undefined', checker);
+  if (ts.isVoidExpression(value)) return true;
+  if (ts.isNumericLiteral(value)) return isZeroNumber(value.text);
+  if (ts.isBigIntLiteral(value)) return isZeroNumber(value.text.replace(/n$/, ''));
+  if (ts.isStringLiteralLike(value)) return value.text === '';
+  return value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword;
+}
+
+// The property that decides `key` at runtime: the last one written, searching spreads of object
+// literals in place. 'unknown' when a spread of anything else or a dynamic computed key comes
+// after every matching property; undefined when nothing sets the key.
+function effectiveProperty(
+  object: ObjectLiteralExpression,
+  key: string,
+): ObjectLiteralElementLike | 'unknown' | undefined {
+  for (const property of object.properties.toReversed()) {
+    if (ts.isSpreadAssignment(property)) {
+      const spread = unwrapExpression(property.expression);
+      if (!ts.isObjectLiteralExpression(spread)) return 'unknown';
+      const found = effectiveProperty(spread, key);
+      if (found !== undefined) return found;
+      continue;
+    }
+    const name = staticPropertyName(property.name);
+    if (name === undefined && property.name && ts.isComputedPropertyName(property.name)) return 'unknown';
+    if (name === key) return property;
+  }
+}
+
+// Whether `key` ends up set to a value that is not statically falsy: `{ timeout: 0 }`,
+// `{ timeout: undefined }` and `{ timeout: 1, ...{ timeout: void 0 } }` are not set. Undefined when
+// a spread or computed key hides the answer.
+function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker: CheckerAdapter): boolean | undefined {
+  const property = effectiveProperty(object, key);
+  if (property === 'unknown') return;
+  if (property === undefined) return false;
+  return !ts.isPropertyAssignment(property) || !staticFalsy(property.initializer, checker);
+}
+
+export {
+  effectiveProperty,
+  forEachExecutedNode,
+  isEffectivelySet,
+  isUnshadowedGlobal,
+  resolveImportedBinding,
+  staticFalsy,
+  staticMemberName,
+  staticPropertyName,
+  unwrapExpression,
+};
