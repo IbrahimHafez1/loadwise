@@ -75,6 +75,14 @@ test('a templateUrl inside the project root is still read and reported', (contex
   assert.match(message, /in `\.\.\/shared\.html`/);
 });
 
+test('a package may read a shared template within its Git repository', (context) => {
+  const { app } = createWorkspace(context);
+  const repository = path.dirname(app);
+  fs.mkdirSync(path.join(repository, '.git'));
+  fs.writeFileSync(path.join(repository, 'shared.html'), UNTRACKED_LOOP);
+  assert.equal(trackByFindings(app, '../../shared.html').length, 1);
+});
+
 test('a templateUrl through a link inside the project that leads out of it is not read', (context) => {
   const { app, outside } = createWorkspace(context);
   const link = path.join(app, 'src', 'linked');
