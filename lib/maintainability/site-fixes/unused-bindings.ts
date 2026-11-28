@@ -135,6 +135,26 @@ function pureInitializer(initializer: ts.Expression | undefined): boolean {
   );
 }
 
+function literalInitializer(initializer: ts.Expression): boolean {
+  if (ts.isIdentifier(initializer)) return initializer.text === 'undefined';
+  return (
+    !ts.isRegularExpressionLiteral(initializer) &&
+    !ts.isArrowFunction(initializer) &&
+    !ts.isFunctionExpression(initializer) &&
+    pureInitializer(initializer)
+  );
+}
+
+// `const check: Expected = value;` can exist only to make the compiler test that `value` is assignable
+// to `Expected`; deleting it still compiles but drops the check.
+function mayAssertType(declaration: ts.VariableDeclaration): boolean {
+  return (
+    declaration.type !== undefined &&
+    declaration.initializer !== undefined &&
+    !literalInitializer(declaration.initializer)
+  );
+}
+
 function onlyStatementOf(declaration: ts.VariableDeclaration): VariableStatement | undefined {
   const statement = declaration.parent.parent;
   if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return;
@@ -149,6 +169,13 @@ function removeUnusedLocal({ node, sourceFile }: SiteFixInput): FixResult | unde
   if (!declaration || !statement || !pureInitializer(declaration.initializer)) return;
   const removal = statementRemoval(sourceFile, statement);
   if (!removal) return { edits: [], note: sharedLineNote };
+  if (mayAssertType(declaration)) {
+    return {
+      edits: [removal],
+      requiresReview: true,
+      note: 'The type annotation may be a compile-time check that the value is assignable to it, as in type tests. Removing the variable drops that check; keep it if it is one.',
+    };
+  }
   return {
     edits: [removal],
     note: 'Removes a variable that is never read; its initializer has no side effects.',

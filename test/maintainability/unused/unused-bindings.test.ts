@@ -276,6 +276,27 @@ test('deletes an unused local only when its initializer cannot have effects', ()
   assert.equal(results[4], undefined);
 });
 
+test('an annotated local with a non-literal initializer is removed only after review', () => {
+  const text = [
+    'export function run(branded: Branded) {',
+    '  const asserted: Record<string, string> = branded;',
+    '  const handler: Handler = () => 1;',
+    "  const label: string = 'x';",
+    '  const empty: string | undefined = undefined;',
+    '  const plain = branded;',
+    '  return 0;',
+    '}',
+  ].join('\n');
+  const results = fixed(text, 'unused-local-variable');
+  assert.deepEqual(
+    results.map((result) => result?.requiresReview),
+    [true, true, false, false, false],
+  );
+  assert.ok(!results[0]?.after.includes('asserted'));
+  assert.ok(!results[2]?.after.includes('label'));
+  assert.ok(!results[4]?.after.includes('plain'));
+});
+
 test('a file with eval keeps its imports', () => {
   assert.deepEqual(names("import { q } from './q.js';\nexport function f() { return eval('q'); }\n"), []);
 });
