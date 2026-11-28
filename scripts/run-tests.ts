@@ -3,6 +3,7 @@
 // the files because node --test ignores options that follow them.
 
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 
 const testFiles = [
   'dist/test/performance/*.test.js',
@@ -18,16 +19,22 @@ const testFiles = [
   'dist/test/editor/*.test.js',
 ];
 
-const run = spawnSync(
-  process.execPath,
-  [
-    '--import',
-    './dist/test/manual-session.js',
-    '--test',
-    '--test-concurrency=8',
-    ...process.argv.slice(2),
-    ...testFiles,
-  ],
-  { stdio: 'inherit' },
-);
-process.exitCode = run.status ?? 1;
+function main() {
+  const run = spawnSync(
+    process.execPath,
+    [
+      '--import',
+      './dist/test/manual-session.js',
+      '--test',
+      '--test-concurrency=8',
+      ...process.argv.slice(2),
+      ...testFiles,
+    ],
+    { stdio: 'inherit' },
+  );
+  return run.status ?? 1;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) process.exitCode = main();
+
+export { testFiles };
