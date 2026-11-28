@@ -57,7 +57,7 @@ export function sourcePolicy(explicit: string | undefined, settings: ScanSetting
 function noteUncheckedWorkspaces(withoutConfig: Parameters<typeof uncheckedWorkspaces>[0]): void {
   for (const { name } of uncheckedWorkspaces(withoutConfig)) {
     console.error(
-      `Note: workspace ${name} has no tsconfig.json or jsconfig.json, and a sub-folder's own tsconfig.json or jsconfig.json holds its sources; skipped it. Add a tsconfig.json to the package to check it.`,
+      `Note: workspace ${name} has no tsconfig.json or jsconfig.json, and a sub-folder's own tsconfig.json or jsconfig.json holds some sources; skipped those sources. Add a tsconfig.json to the package to check them.`,
     );
   }
 }

@@ -33,6 +33,12 @@ interface StagedFixes {
   hunksByFile: Map<string, UpdateHunk[]>;
 }
 
+interface AppliedFileEdits {
+  before: string[];
+  after: string[];
+  hunks: UpdateHunk[];
+}
+
 interface Split {
   kept: FixableFinding[];
   refused: RefusedFinding[];
@@ -128,8 +134,8 @@ function validateSource(file: string, text: string): void {
 
 function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpdate[]): void {
   for (const update of staged) {
-    const { file, before, temporary } = update;
-    if (currentText(file) !== before || realTarget(file) !== file)
+    const { file, before, temporary, mark } = update;
+    if (diskText(file) !== (before === undefined ? undefined : mark + before) || realTarget(file) !== file)
       throw new Error('File changed while applying fixes: ' + file);
     if (before === undefined) fs.copyFileSync(temporary, file, fs.constants.COPYFILE_EXCL);
     else renameWithRetry(temporary, file);
@@ -164,7 +170,7 @@ function writeUpdates(updates: readonly FileUpdate[]): void {
     const unrestored: string[] = [];
     for (const { file, before, after, temporary, mark } of written.reverse()) {
       try {
-        if (realTarget(file) !== file || currentText(file) !== after) unrestored.push(file);
+        if (realTarget(file) !== file || diskText(file) !== mark + after) unrestored.push(file);
         else if (before === undefined) fs.unlinkSync(file);
         else {
           fs.writeFileSync(temporary, mark + before, { flag: 'wx', mode: fs.statSync(file).mode });
@@ -374,6 +380,7 @@ function showFormattedChanges(
 // The whitespace an earlier pass added in front of every non-blank line of `before` at `row`, such as a
 // wrapping `try`, or undefined when the lines differ.
 function addedIndent(lines: readonly string[], row: number, before: readonly string[]): string | undefined {
+  if (row < 0 || row + before.length > lines.length) return undefined;
   const [first] = before;
   const line = lines[row];
   if (!line.endsWith(first)) return undefined;
@@ -385,48 +392,100 @@ function addedIndent(lines: readonly string[], row: number, before: readonly str
   return matches ? indent : undefined;
 }
 
-function relocateChange(change: FixChange, fileText: string): FixChange | undefined {
-  if (change.create || !change.before) return change;
-  const lines = fileText.split(/\r?\n/);
-  const before = change.before.split('\n');
-  const matches: { row: number; indent: string }[] = [];
-  for (let row = 0; row + before.length <= lines.length; row++) {
-    const indent = addedIndent(lines, row, before);
-    if (indent !== undefined) matches.push({ row, indent });
+function editsOf(update: FileUpdate, hunks: readonly UpdateHunk[]): AppliedFileEdits | undefined {
+  if (update.before === undefined) return undefined;
+  const before = update.before.split(/\r?\n/);
+  const after = update.after.split(/\r?\n/);
+  const ordered = hunks.toSorted((left, right) => left.row - right.row);
+  let next = 0;
+  let shift = 0;
+  // Formatting can extend beyond a captured hunk. Only use the row shifts if the intervening text still lines up.
+  function gapMatches(end: number): boolean {
+    for (let row = next; row < end; row++) {
+      if (before[row] !== after[row + shift]) return false;
+    }
+    return true;
   }
-  const exact = matches.filter(({ indent }) => !indent);
-  // Indenting a template literal would change its value.
-  const candidates = exact.length || change.before.includes('`') || change.after.includes('`') ? exact : matches;
-  if (candidates.length !== 1) return undefined;
-  const [{ row, indent }] = candidates;
+  for (const hunk of ordered) {
+    if (!gapMatches(hunk.row)) return undefined;
+    next = hunk.row + hunk.removed;
+    shift += hunk.added - hunk.removed;
+  }
+  if (before.length + shift !== after.length || !gapMatches(before.length)) return undefined;
+  return { before, after, hunks: ordered };
+}
+
+function relocateChange(change: FixChange, edits: AppliedFileEdits): FixChange | undefined {
+  const originalRow = change.line - 1;
+  const before = change.before.split('\n');
+  const end = originalRow + before.length;
+  if (addedIndent(edits.before, originalRow, before) !== '') return undefined;
+
+  let shift = 0;
+  for (const hunk of edits.hunks) {
+    if (hunk.row >= end) break;
+    const hunkEnd = hunk.row + hunk.removed;
+    if (hunkEnd <= originalRow) {
+      shift += hunk.added - hunk.removed;
+      continue;
+    }
+    if (originalRow < hunk.row || end > hunkEnd) return undefined;
+    return relocateInsideHunk(change, edits, before, hunk, shift);
+  }
+  return shift ? { ...change, line: change.line + shift } : change;
+}
+
+function relocateInsideHunk(
+  change: FixChange,
+  edits: AppliedFileEdits,
+  before: readonly string[],
+  hunk: UpdateHunk,
+  shift: number,
+): FixChange | undefined {
+  for (let row = hunk.row; row + before.length <= hunk.row + hunk.removed; row++) {
+    if (row !== change.line - 1 && addedIndent(edits.before, row, before) !== undefined) return undefined;
+  }
+  const first = hunk.row + shift;
+  let match: { row: number; indent: string } | undefined;
+  for (let row = first; row + before.length <= first + hunk.added; row++) {
+    const indent = addedIndent(edits.after, row, before);
+    if (indent === undefined) continue;
+    if (match) return undefined;
+    match = { row, indent };
+  }
+  if (!match) return undefined;
+  const { row, indent } = match;
   if (!indent) return row + 1 === change.line ? change : { ...change, line: row + 1 };
-  const shift = (text: string): string =>
+  // Indenting a template literal would change its value.
+  if (change.before.includes('`') || change.after.includes('`')) return undefined;
+  const withIndent = (text: string): string =>
     text
       .split('\n')
       .map((line) => (line ? indent + line : line))
       .join('\n');
-  return { ...change, line: row + 1, before: lines.slice(row, row + before.length).join('\n'), after: shift(change.after) };
+  return {
+    ...change,
+    line: row + 1,
+    before: edits.after.slice(row, row + before.length).join('\n'),
+    after: withIndent(change.after),
+  };
 }
 
 function relocateFindingChanges(
   finding: FixableFinding,
   directory: string,
-  virtualFiles: ReadonlyMap<string, string | undefined>,
+  priorEdits: ReadonlyMap<string, AppliedFileEdits | undefined>,
 ): FixableFinding | undefined {
   const relocatedChanges: FixChange[] = [];
   for (const change of finding.fix.changes) {
     const file = realTarget(path.resolve(directory, change.file));
-    const text = virtualFiles.get(file);
-    if (change.create) {
-      if (text !== undefined) return undefined;
+    if (!priorEdits.has(file)) {
       relocatedChanges.push(change);
       continue;
     }
-    if (text === undefined) {
-      relocatedChanges.push(change);
-      continue;
-    }
-    const moved = relocateChange(change, text);
+    const edits = priorEdits.get(file);
+    if (change.create || !edits) return undefined;
+    const moved = relocateChange(change, edits);
     if (!moved) return undefined;
     relocatedChanges.push(moved);
   }
@@ -437,11 +496,12 @@ function relocateDeferred(
   deferred: readonly RefusedFinding[],
   directory: string,
   virtualFiles: ReadonlyMap<string, string | undefined>,
+  priorEdits: ReadonlyMap<string, AppliedFileEdits | undefined>,
 ): { retryable: FixableFinding[]; unresolvable: RefusedFinding[] } {
   const retryable: FixableFinding[] = [];
   const unresolvable: RefusedFinding[] = [];
   for (const item of deferred) {
-    const relocated = hasFix(item.finding) ? relocateFindingChanges(item.finding, directory, virtualFiles) : undefined;
+    const relocated = hasFix(item.finding) ? relocateFindingChanges(item.finding, directory, priorEdits) : undefined;
     if (relocated && stagesAlone(relocated, directory, virtualFiles)) retryable.push(relocated);
     else unresolvable.push(item);
   }
@@ -479,7 +539,7 @@ function recordStagedUpdates(
   virtualFiles: Map<string, string | undefined>,
 ): void {
   for (const update of updates) {
-    if (!diskOriginals.has(update.file)) diskOriginals.set(update.file, currentText(update.file));
+    if (!diskOriginals.has(update.file)) diskOriginals.set(update.file, update.before);
     virtualFiles.set(update.file, update.after);
   }
 }
@@ -488,6 +548,7 @@ function runSinglePass({ pending, directory, format, verifyTypes, virtualFiles, 
   applied: FixableFinding[];
   refused: RefusedFinding[];
   deferred: RefusedFinding[];
+  priorEdits: Map<string, AppliedFileEdits | undefined>;
 } {
   const conflicts = splitCreateConflicts(pending, directory);
   const overlaps = splitOverlapConflicts(conflicts.kept, directory);
@@ -499,7 +560,12 @@ function runSinglePass({ pending, directory, format, verifyTypes, virtualFiles, 
     if (!refusals.size) {
       if (format) showFormattedChanges(remaining, directory, updates, hunksByFile);
       recordStagedUpdates(updates, diskOriginals, virtualFiles);
-      return { applied: remaining, refused, deferred: [...conflicts.refused, ...overlaps.refused] };
+      const deferred = [...conflicts.refused, ...overlaps.refused];
+      const priorEdits = new Map<string, AppliedFileEdits | undefined>();
+      if (deferred.length) {
+        for (const update of updates) priorEdits.set(update.file, editsOf(update, hunksByFile.get(update.file) ?? []));
+      }
+      return { applied: remaining, refused, deferred, priorEdits };
     }
     const split = splitRefused(remaining, directory, refusals);
     refused.push(...split.refused);
@@ -526,7 +592,12 @@ export function writeFixes(
       allRefused.push(...passResult.deferred);
       break;
     }
-    const { retryable, unresolvable } = relocateDeferred(passResult.deferred, directory, virtualFiles);
+    const { retryable, unresolvable } = relocateDeferred(
+      passResult.deferred,
+      directory,
+      virtualFiles,
+      passResult.priorEdits,
+    );
     allRefused.push(...unresolvable);
     if (!retryable.length) break;
     pending = retryable;

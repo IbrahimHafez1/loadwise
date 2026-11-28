@@ -109,6 +109,40 @@ test('bad code, missing files, invalid configs and unknown rules fail with exit 
   }
 });
 
+test('absent configured root files are noted while existing roots are checked', (context) => {
+  const directory = fixture(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022' }, files: ['app.ts', 'uninstalled.d.ts'] }),
+    'app.ts': 'export const app = 1;\n',
+  });
+  for (const engine of ['js', 'native']) {
+    const result = run(['--engine', engine, '--json'], directory);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(parseReport(result.stdout).scannedFiles, 1);
+    assert.equal(result.stderr.match(/uninstalled\.d\.ts/g)?.length, 1);
+    assert.match(result.stderr, /checked the project without it/);
+  }
+});
+
+test('Flow syntax skips share a note while ordinary syntax errors keep their own diagnostic', (context) => {
+  const directory = fixture(context, {
+    'jsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022' } }),
+    'first.js': '// @flow\nopaque type First = string;\n',
+    'second.js': '/* @flow */\nopaque type Second = string;\n',
+    'bad.js': 'const = ;\n',
+    'app.js': 'export const app = 1;\n',
+  });
+  for (const engine of ['js', 'native']) {
+    const result = run(['--engine', engine, '--json'], directory);
+    assert.equal(result.status, 2, result.stderr);
+    const report: { scannedFiles: number; skippedFiles: { file: string }[] } = JSON.parse(result.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(report.skippedFiles.map(({ file }) => file).sort(), ['bad.js', 'first.js', 'second.js']);
+    assert.equal(result.stderr.match(/2 Flow-typed files were skipped/g)?.length, 1);
+    assert.match(result.stderr, /bad\.js/);
+    assert.doesNotMatch(result.stderr, /first\.js|second\.js/);
+  }
+});
+
 test('contextual findings are counted by default and retrievable at their original locations', (context) => {
   const directory = fixture(context, {
     'service.js': [

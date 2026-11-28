@@ -8,7 +8,7 @@ import { withSyntax } from '../performance/engine/compiler.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
-import { discoverWorkspaces, isWithin } from '../shared/workspaces.js';
+import { isWithin } from '../shared/workspaces.js';
 import { checkSwallowedErrors } from './swallowed-errors.js';
 import type { Finding } from '../shared/types.js';
 
@@ -38,53 +38,24 @@ function holdingFolders(files: readonly string[]): string[] {
   return kept;
 }
 
-const partialSelections = new Map<string, boolean>();
-
-// Whether the workspace configs leave out a package of the monorepo around them, as a `--workspace`
-// selection does.
-function selectsSomePackages(configs: readonly string[]): boolean {
-  const key = configs.map(normalizedPath).sort().join('\0');
-  let partial = partialSelections.get(key);
-  if (partial !== undefined) return partial;
-  partial = false;
-  const selected = new Set(configs.map(normalizedPath));
-  const packageFolder = path.dirname(path.resolve(configs[0]));
-  const repository = repositoryRoot(packageFolder);
-  for (let folder = path.dirname(packageFolder); isWithin(repository, folder); folder = path.dirname(folder)) {
-    const { packages } = discoverWorkspaces(folder);
-    if (packages.length) {
-      partial = packages.some(({ config }) => !selected.has(normalizedPath(config)));
-      break;
-    }
-    if (folder === repository || path.dirname(folder) === folder) break;
-  }
-  partialSelections.set(key, partial);
-  return partial;
-}
-
 interface VisitedConfig {
   config: string;
   scope?: string;
   // A config file named on the command line.
   explicit?: boolean;
   fileNames: readonly string[];
-  project: string | readonly string[] | undefined;
 }
 
 // The folders to sweep for one visited config. A folder input sweeps that folder. A config named on
 // the command line lists exactly what it checks, so only the folders holding its sources are swept.
-// The packages of a whole monorepo sweep the repository, scripts between the packages included;
-// packages picked with `--workspace` sweep their own folders.
-function sweptFolders({ config, scope, explicit, fileNames, project }: VisitedConfig): string[] {
+// An unfiltered monorepo sweeps the repository, including scripts between the packages.
+function sweptFolders({ config, scope, explicit, fileNames }: VisitedConfig): string[] {
   if (explicit) {
     return holdingFolders(
       fileNames.filter((file) => implementationFile.test(file) && (!scope || isWithin(scope, file))),
     );
   }
-  if (scope) return [scope];
-  const folder = path.dirname(path.resolve(config));
-  const workspaceConfigs = typeof project === 'string' ? [] : (project ?? []);
-  return workspaceConfigs.length && selectsSomePackages(workspaceConfigs) ? [folder] : [repositoryRoot(folder)];
+  return [scope ?? repositoryRoot(path.dirname(path.resolve(config)))];
 }
 
 function checkStandaloneFile(absolute: string): Finding[] {
@@ -94,6 +65,7 @@ function checkStandaloneFile(absolute: string): Finding[] {
     bundled.ScriptTarget.Latest,
     true,
   );
+  if (sourceFile.parseDiagnostics?.length) return [];
   const relative = relativeToProject(absolute).replaceAll('\\', '/');
   const findings = withSyntax(bundled, () => checkSwallowedErrors(sourceFile, relative));
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));

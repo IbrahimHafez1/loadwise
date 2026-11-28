@@ -3,7 +3,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { analyzeFile } from './analyze.js';
 import { analyzeFile as analyzeReliabilityFile } from '../reliability/analyze.js';
-import { repositoryRoot, standaloneFindings } from '../reliability/standalone-sources.js';
+import { standaloneFindings, sweptFolders } from '../reliability/standalone-sources.js';
 import { analyzeFile as analyzeAccessibilityFile } from '../accessibility/analyze.js';
 import { sourcePillarOf } from '../shared/rule-registry.js';
 import { withoutEmitOptions } from './cli/emit-options.js';
@@ -65,6 +65,7 @@ interface SourceScanOptions {
   files: string[];
   /** Sources of workspace packages without a config, checked with the standalone defaults beside the configs. */
   standaloneFiles?: readonly string[];
+  standaloneScope?: readonly string[];
   policy?: PerformancePolicy;
   onlyFiles?: (filename: string) => boolean;
   analyzers?: SourceAnalyzer[];
@@ -420,6 +421,7 @@ function analyzeSources({
   project,
   files,
   standaloneFiles = [],
+  standaloneScope,
   policy,
   onlyFiles,
   analyzers,
@@ -433,7 +435,7 @@ function analyzeSources({
   // Folders scanned with a config that leaves JavaScript out.
   const scopesWithoutJs = new Map<string, LeftOutScope>();
   // Folders whose files no program may have analyzed, listed once the programs are done.
-  const standaloneRoots = new Set<string>();
+  const standaloneRoots = new Set(standaloneScope);
   const referenceFindings = new Map<string, Finding>();
   const unresolvedPackages = new Set<string>();
   const skippedFiles: SkippedFile[] = [];
@@ -542,10 +544,14 @@ function analyzeSources({
       leftOut.configs.push(filename);
       scopesWithoutJs.set(jsScope, leftOut);
     }
-    standaloneRoots.add(scope ?? repositoryRoot(path.dirname(filename)));
     // The companion jsconfig only adds what the tsconfig left out.
     const isNew = (filename: string) => !companion || !scanned.has(canonicalFileName(path.resolve(filename)));
     const rootFiles = existingRootFiles(filename, parsed.fileNames, probes.fileExists, notedRootFiles);
+    if (!standaloneScope && !onlyFiles && analyzers?.includes(reliabilityAnalyzer)) {
+      for (const folder of sweptFolders({ config: filename, scope, explicit, fileNames: rootFiles })) {
+        standaloneRoots.add(folder);
+      }
+    }
     scan(
       onlyFiles ? rootFiles.filter(onlyFiles) : rootFiles,
       parsed.options,

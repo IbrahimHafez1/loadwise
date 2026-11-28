@@ -361,16 +361,14 @@ function missingSourcesDetail(directory: string): string {
       : ', a workspace root without a main, exports or bin entry of its own, and no workspace package has sources to check';
   }
   return listFiles(directory).some((file) => implementationSource.test(file))
-    ? ", whose sources sit under sub-folders with their own tsconfig.json or jsconfig.json"
+    ? ', whose sources sit under sub-folders with their own tsconfig.json or jsconfig.json'
     : ', which has no JavaScript or TypeScript sources';
 }
 
-// Packages without a config whose sources cannot be checked with the standalone defaults.
+// Packages without a config whose sources cannot all be checked with the standalone defaults.
 function uncheckedWorkspaces(withoutConfig: readonly WorkspaceDirectory[]): WorkspaceDirectory[] {
-  return withoutConfig.filter(
-    ({ directory }) =>
-      configlessSources(directory) === undefined &&
-      listFiles(directory).some((file) => implementationSource.test(file)),
+  return withoutConfig.filter(({ directory }) =>
+    listFiles(directory).some((file) => implementationSource.test(file) && hasNestedSourceConfig(directory, file)),
   );
 }
 

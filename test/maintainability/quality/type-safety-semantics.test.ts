@@ -81,6 +81,20 @@ test('focused-test-committed does not match runner names inside longer identifie
   assert.deepEqual(focusedLines(source), []);
 });
 
+test('focused-test-committed recognizes effective only options on a titled test', () => {
+  const source = [
+    "test('a', { only: true }, () => {});",
+    "test('b', { ['only']: true }, () => {});",
+    "test('c', { ...options, only: true }, () => {});",
+    "test('d', { only: false }, () => {});",
+    "test('e', { only: true, ...options }, () => {});",
+    "test('f', { only: true, ...{ only: false } }, () => {});",
+    "cache('g', { only: true }, () => {});",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [1, 2, 3]);
+  assert.deepEqual(focusedLines(source, 'src/app.ts'), []);
+});
+
 test('double-type-assertion keeps reading the inner assertion through parentheses only', () => {
   const sourceFile = (source: string) => ts.createSourceFile('src/a.ts', source, ts.ScriptTarget.Latest, true);
   const lines = (source: string) =>

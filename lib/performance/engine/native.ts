@@ -26,7 +26,7 @@ import nativeSyntax from './native-syntax.js';
 import * as nativeChecker from './native-checker.js';
 import * as performanceAnalyze from '../analyze.js';
 import { sourcePillarOf } from '../../shared/rule-registry.js';
-import { repositoryRoot, standaloneFindings } from '../../reliability/standalone-sources.js';
+import { standaloneFindings, sweptFolders } from '../../reliability/standalone-sources.js';
 import * as schemaTooling from '../analysis/schema-tooling.js';
 
 // What a caller passes: one config or several, or explicit files; `onlyFiles` keeps just the
@@ -38,6 +38,7 @@ interface NativeAnalysisOptions {
   files?: string[];
   /** Sources of workspace packages without a config, checked with the standalone defaults beside the configs. */
   standaloneFiles?: readonly string[];
+  standaloneScope?: readonly string[];
   policy?: RulePolicy;
   fallback?: boolean;
   onlyFiles?: (filename: string) => boolean;
@@ -160,6 +161,7 @@ function analyzeNative({
   project,
   files = [],
   standaloneFiles = [],
+  standaloneScope,
   policy,
   fallback = false,
   onlyFiles,
@@ -182,7 +184,7 @@ function analyzeNative({
   // Folders scanned with a config that leaves JavaScript out.
   const scopesWithoutJs = new Map<string, LeftOutScope>();
   // Folders whose files no program may have analyzed, listed once the programs are done.
-  const standaloneRoots = new Set<string>();
+  const standaloneRoots = new Set(standaloneScope);
   const scanned = new Set<string>();
   const findings = new Map<string, Finding>();
   const skippedFiles: SkippedFile[] = [];
@@ -351,8 +353,12 @@ function analyzeNative({
       leftOut.configs.push(filename);
       scopesWithoutJs.set(jsScope, leftOut);
     }
-    standaloneRoots.add(scope ?? repositoryRoot(path.dirname(filename)));
     const existing = existingRootFiles(filename, parsed.fileNames, isExistingFile, notedRootFiles);
+    if (!standaloneScope && !onlyFiles && analyzers?.some(({ pillar }) => pillar === 'reliability')) {
+      for (const folder of sweptFolders({ config: filename, scope, explicit, fileNames: existing })) {
+        standaloneRoots.add(folder);
+      }
+    }
     const rootFiles = onlyFiles ? existing.filter(onlyFiles) : existing;
     if (!rootFiles.some((filename: string) => isSourceInput(filename) && isInScope(scope, filename))) return;
     // Option diagnostics do not depend on root files, so an empty program reports them cheaply.

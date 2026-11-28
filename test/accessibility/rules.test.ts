@@ -44,6 +44,9 @@ test('img-missing-alt flags img, area and image inputs without alt', () => {
   assertFlags('a11y-img-missing-alt', [
     '<img src="a.png" />',
     '<img src={logo} />',
+    '<img alt={undefined} />',
+    '<img alt={null} />',
+    '<img alt={false} />',
     '<area href="/x" />',
     '<input type="image" src="go.png" />',
   ]);
@@ -193,11 +196,18 @@ test('html-missing-lang flags a missing or empty lang', () => {
 });
 
 test('iframe-missing-title flags an iframe without a name', () => {
-  assertFlags('a11y-iframe-missing-title', ['<iframe src="/x" />']);
+  assertFlags('a11y-iframe-missing-title', [
+    '<iframe src="/x" />',
+    '<iframe title="" />',
+    '<iframe title={" "} />',
+    '<iframe title={undefined} />',
+    '<iframe title={null} />',
+  ]);
   assertSilent([
     '<iframe title="Map" />',
     '<iframe title={name} />',
     '<iframe aria-label="Map" />',
+    '<iframe title="" aria-label="Map" />',
     '<iframe aria-labelledby="map" />',
     '<iframe aria-hidden="true" />',
     '<iframe {...props} />',

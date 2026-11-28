@@ -110,6 +110,19 @@ test('unbounded-promise-all stays quiet for small array literals, p-limit, and c
   assert.equal(findingsFor(chunked, 'unbounded-promise-all').length, 0);
 });
 
+test('unbounded-promise-all follows destructured request inputs and respects a shadowed Promise', () => {
+  const fromRequest = `export async function load(req: { body: { ids: string[] } }, fetchOne: (id: string) => unknown) {
+    const { ids } = req.body;
+    return Promise['all'](ids.map(id => fetchOne(id)));
+  }`;
+  assert.equal(findingsFor(fromRequest, 'unbounded-promise-all').length, 1);
+
+  const custom = `export function load(Promise: { all: (values: unknown[]) => unknown }, values: unknown[]) {
+    return Promise.all(values);
+  }`;
+  assert.equal(findingsFor(custom, 'unbounded-promise-all').length, 0);
+});
+
 // --- 2. mongoose-missing-lean --------------------------------------------------------------------
 
 test('mongoose-missing-lean flags read queries returned or serialized without .lean()', () => {
@@ -294,6 +307,19 @@ test('node-event-listener-leak stays quiet for req/res listeners, cleanup, or { 
   assert.equal(findingsFor(withOnce, 'node-event-listener-leak').length, 0);
 });
 
+test('node-event-listener-leak distinguishes a fixed registration list from a mutable or repeated one', () => {
+  const header = `declare const emitter: { on(event: string, listener: () => void): void };
+    const signals = ['start', 'stop'];`;
+  const register = `signals.forEach(signal => emitter.on(signal, () => {}));`;
+  assert.equal(findingsFor(`${header}\n${register}`, 'node-event-listener-leak').length, 0);
+
+  const mutable = `${header}\nexport function addSignal(name: string) { signals.push(name); }\n${register}`;
+  assert.equal(findingsFor(mutable, 'node-event-listener-leak').length, 1);
+
+  const nested = `${header}\nfor (const task of getTasks()) { ${register} }`;
+  assert.equal(findingsFor(nested, 'node-event-listener-leak').length, 1);
+});
+
 // --- 6. json-stringify-in-loop -------------------------------------------------------------------
 
 test('json-stringify-in-loop flags JSON.stringify inside statement and array loops', () => {
@@ -304,8 +330,8 @@ test('json-stringify-in-loop flags JSON.stringify inside statement and array loo
   }`;
   assert.equal(findingsFor(forLoop, 'json-stringify-in-loop').length, 1);
 
-  const mapLoop = `export function serializeAll(items: unknown[]) {
-    return items.map((item) => JSON.stringify(item));
+  const mapLoop = `export function serializeAll(items: unknown[], shared: unknown) {
+    return items.map(() => JSON.stringify(shared));
   }`;
   assert.equal(findingsFor(mapLoop, 'json-stringify-in-loop').length, 1);
 });
@@ -320,4 +346,21 @@ test('json-stringify-in-loop stays quiet outside loops and in test files', () =>
     return items.map((item) => JSON.stringify(item));
   }`;
   assert.equal(findingsFor(inTestFile, 'json-stringify-in-loop', {}, 'sample.test.ts').length, 0);
+});
+
+test('json-stringify-in-loop stays quiet for per-item outputs and a shadowed JSON binding', () => {
+  const mapLoop = `export function serializeAll(items: unknown[]) {
+    return items.map(item => JSON['stringify'](item));
+  }`;
+  assert.equal(findingsFor(mapLoop, 'json-stringify-in-loop').length, 0);
+
+  const pushLoop = `export function serializeAll(items: unknown[], output: string[]) {
+    for (const item of items) output.push(JSON.stringify(item));
+  }`;
+  assert.equal(findingsFor(pushLoop, 'json-stringify-in-loop').length, 0);
+
+  const custom = `export function serializeAll(items: unknown[], JSON: { stringify(value: unknown): string }) {
+    return items.map(() => JSON.stringify(items));
+  }`;
+  assert.equal(findingsFor(custom, 'json-stringify-in-loop').length, 0);
 });

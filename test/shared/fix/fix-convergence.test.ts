@@ -137,6 +137,18 @@ for (const order of ['wrapper first', 'inner first']) {
   });
 }
 
+test('a deferred fix stays in its rewritten handler when another handler has the same line', (context) => {
+  const otherHandler = handler.slice(handler.indexOf('app.get')).replace("'/x'", "'/other'");
+  const root = tempProject(context, { 'route.ts': handler + otherHandler });
+  const file = path.join(root, 'route.ts');
+  const { wrapper, inner } = handlerFindings(file);
+  const result = applyBulkFixes([wrapper, inner], root, { verifyTypes: false });
+  assert.deepEqual(result.refused, []);
+  const updated = fs.readFileSync(file, 'utf8');
+  assert.match(updated, /^ {4}await read\(basename\(req\.params\.name\)\);$/m);
+  assert.ok(updated.endsWith(otherHandler));
+});
+
 test('an overlapping edit that no longer matches is not applied while other fixes still are', (context) => {
   const root = tempProject(context, {
     'route.ts': handler,
@@ -151,7 +163,9 @@ test('an overlapping edit that no longer matches is not applied while other fixe
     file: 'route.ts',
     line: 3,
     message: 'rewrite the read',
-    fix: { changes: [{ file, line: 3, before: '  await read(req.params.name);', after: '  void read(req.params.name);' }] },
+    fix: {
+      changes: [{ file, line: 3, before: '  await read(req.params.name);', after: '  void read(req.params.name);' }],
+    },
   };
   const tight: Finding = {
     id: 'tight',
@@ -206,7 +220,8 @@ test('fix --all applies a path-traversal fix inside an async Express handler it 
       '});',
       '',
     ].join('\n'),
-    'src/other.ts': "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\nexport const x = readFileSync;\n",
+    'src/other.ts':
+      "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\nexport const x = readFileSync;\n",
   });
   const fix = (): ReturnType<typeof spawnSync> =>
     spawnSync(process.execPath, [bin, 'fix', '--all', '--json', '--no-format'], {
