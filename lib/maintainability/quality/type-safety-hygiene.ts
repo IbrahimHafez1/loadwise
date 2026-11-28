@@ -1,9 +1,11 @@
-import ts from 'typescript';
+import * as ts from 'typescript';
+import { withSyntax } from '../../performance/engine/compiler.js';
 import { walkNodes } from '../analysis/walk.js';
 import { generatedSource } from './duplicates.js';
 import { isVendoredMinified } from '../../shared/analysis/execution-context.js';
+import { staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
-import type { Node, SourceFile } from 'typescript';
+import type { ElementAccessExpression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
 
 const TEST_FILE =
@@ -38,29 +40,25 @@ function runnerNamesOf(sourceFile: SourceFile): Set<string> {
   return names;
 }
 
+function isMemberAccess(node: Node): node is PropertyAccessExpression | ElementAccessExpression {
+  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+}
+
 function isFocusableRunner(node: Node, runnerNames: ReadonlySet<string>): boolean {
-  if (ts.isIdentifier(node)) return runnerNames.has(node.text);
-  if (ts.isCallExpression(node)) {
+  const runner = unwrapExpression(node);
+  if (ts.isIdentifier(runner)) return runnerNames.has(runner.text);
+  if (ts.isCallExpression(runner)) {
     // `it.each(cases).only(...)`
-    const callee = node.expression;
+    const callee = unwrapExpression(runner.expression);
     return (
-      ts.isPropertyAccessExpression(callee) &&
-      callee.name.text === 'each' &&
-      isFocusableRunner(callee.expression, runnerNames)
+      isMemberAccess(callee) && staticMemberName(callee) === 'each' && isFocusableRunner(callee.expression, runnerNames)
     );
   }
   return (
-    ts.isPropertyAccessExpression(node) &&
-    RUNNER_MODIFIERS.has(node.name.text) &&
-    isFocusableRunner(node.expression, runnerNames)
+    isMemberAccess(runner) &&
+    RUNNER_MODIFIERS.has(staticMemberName(runner) ?? '') &&
+    isFocusableRunner(runner.expression, runnerNames)
   );
-}
-
-function focusedMemberName(node: Node): string | undefined {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-    return node.argumentExpression.text;
-  }
 }
 
 function isInvokedMember(node: Node): boolean {
@@ -70,15 +68,15 @@ function isInvokedMember(node: Node): boolean {
 }
 
 function isFocusedMember(node: Node, runnerNames: ReadonlySet<string>): boolean {
-  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
-  if (focusedMemberName(node) !== 'only' || !isFocusableRunner(node.expression, runnerNames)) return false;
+  if (!isMemberAccess(node)) return false;
+  if (staticMemberName(node) !== 'only' || !isFocusableRunner(node.expression, runnerNames)) return false;
   // `it.only(...)` and `describe.only.each(table)(...)` run focused; a bare `it.only` or `it.only.each` reference does not.
   const { parent } = node;
   if (isInvokedMember(node)) return true;
   return (
-    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+    isMemberAccess(parent) &&
     parent.expression === node &&
-    focusedMemberName(parent) === 'each' &&
+    staticMemberName(parent) === 'each' &&
     isInvokedMember(parent)
   );
 }
@@ -219,11 +217,12 @@ function checkDoubleTypeAssertions(sourceFile: SourceFile, file: string): Findin
 
 function checkTypeSafetyHygiene(sourceFile: SourceFile, file: string): Finding[] {
   if (isExcludedSource(file, sourceFile)) return [];
-  return [
+  // The source was parsed with bundled TypeScript, so the shared helpers must read it with the same compiler.
+  return withSyntax(ts, () => [
     ...checkFocusedTests(sourceFile, file),
     ...checkSuppressionReasons(sourceFile, file),
     ...checkDoubleTypeAssertions(sourceFile, file),
-  ];
+  ]);
 }
 
 export { checkTypeSafetyHygiene };
