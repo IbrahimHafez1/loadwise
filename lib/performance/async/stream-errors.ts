@@ -14,6 +14,13 @@ import {
 import { traceInputs, requestInputOf, chainRoot } from '../request/request-inputs.js';
 import { createJsonParseContext } from '../collections/json-parse-context.js';
 import { isTestSource, isToolingSource } from '../analysis/review-context.js';
+import {
+  isUnshadowedGlobal,
+  staticMemberName,
+  staticPropertyName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
+import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import type {
   BindingElement,
   CallExpression,
@@ -296,6 +303,7 @@ function checkPipe(node: CallExpression, context: PerformanceRuleContext): void 
   const parent = node.parent;
   if (ts.isPropertyAccessExpression(parent) && parent.name.text === 'pipe' && ts.isCallExpression(parent.parent))
     return;
+  if (classifyExecutionContext(node.getSourceFile(), context.program).runtime === 'test-fixture') return;
   if (looksLikeOperatorPipe(node, context)) return;
   const { source, stages } = pipeStages(node);
   if (stages.some((stage) => !stage)) return;
@@ -497,8 +505,24 @@ function outsideInput(node: Expression, depth = 0): OutsideInputKind | undefined
   if (isMessagePayload(value)) return 'message';
   if (ts.isIdentifier(value) && depth < MAX_ALIAS_DEPTH) {
     const initializer = localInitializer(value);
-    return initializer && outsideInput(initializer, depth + 1);
+    return initializer ? outsideInput(initializer, depth + 1) : destructuredRequestField(value, depth);
   }
+}
+
+// `const { raw } = req.body` and `const { body } = req`: a field taken from request input is request
+// input. Other kinds stay out, because a field of a file's text or of an environment string is not
+// the outside text itself.
+function destructuredRequestField(identifier: Identifier, depth: number): OutsideInputKind | undefined {
+  const element = localDeclaration(identifier);
+  const pattern = element?.parent;
+  const variable = pattern?.parent;
+  if (!element || element.dotDotDotToken || !pattern || !ts.isObjectBindingPattern(pattern)) return;
+  if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer) return;
+  const source = unwrapExpression(variable.initializer);
+  const field = element.propertyName ? staticPropertyName(element.propertyName) : identifier.text;
+  if (ts.isIdentifier(source) && REQUEST_OBJECT.test(source.text) && declaringParameter(source))
+    return field !== undefined && REQUEST_MEMBERS.has(field) ? 'request' : undefined;
+  return outsideInput(source, depth + 1) === 'request' ? 'request' : undefined;
 }
 
 function usesExpress5(context: PerformanceRuleContext, sourceFile: SourceFile): boolean {
@@ -549,15 +573,18 @@ function parseContext(
     return 'This parse runs in operator tooling, where failing fast on a malformed file may be intended.';
 }
 
+function isGlobalJsonParse(node: CallExpression, context: PerformanceRuleContext): boolean {
+  const callee = unwrapExpression(node.expression);
+  return (
+    (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+    staticMemberName(callee) === 'parse' &&
+    isUnshadowedGlobal(unwrapExpression(callee.expression), 'JSON', context.checker)
+  );
+}
+
 function checkJsonParse(node: CallExpression, context: PerformanceRuleContext): void {
-  if (node.arguments.length === 0) return;
-  const callee = ts.skipOuterExpressions(node.expression);
-  const isParse =
-    ts.isPropertyAccessExpression(callee) &&
-    callee.name.text === 'parse' &&
-    ts.isIdentifier(callee.expression) &&
-    callee.expression.text === 'JSON';
-  if (!isParse || isInsideTry(node) || isTestSource(node.getSourceFile().fileName)) return;
+  if (node.arguments.length === 0 || !isGlobalJsonParse(node, context)) return;
+  if (isInsideTry(node) || isTestSource(node.getSourceFile().fileName)) return;
   if (isGuardedByEveryCaller(node)) return;
   const kind = outsideInput(node.arguments[0]);
   if (!kind) return;
