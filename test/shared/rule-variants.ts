@@ -549,8 +549,8 @@ function runRuleVariants(spec: RuleVariantSpec): VariantOutcome[] {
 
 /**
  * Registers one test per rule with a subtest per baseline and variant. A variant listed in
- * `spec.todo` is reported as a todo while it fails, and fails once it passes so the entry is
- * removed.
+ * `spec.todo` is reported as a todo while it fails. Once it passes it passes with a diagnostic
+ * asking for the entry to be removed, so a rule fix does not have to land together with the harness.
  */
 function testRuleVariants(spec: RuleVariantSpec): void {
   test(`${spec.rule} keeps its findings under meaning-preserving rewrites`, async (t) => {
@@ -566,8 +566,8 @@ function testRuleVariants(spec: RuleVariantSpec): void {
       } else if (outcome.status === 'fail' && gap !== undefined) {
         await t.test(outcome.label, { todo: gap }, () => assert.fail(outcome.detail));
       } else {
-        await t.test(outcome.label, () => {
-          assert.equal(gap, undefined, `${outcome.label} now passes: remove its todo entry (${gap})`);
+        await t.test(outcome.label, (subtest) => {
+          if (gap !== undefined) subtest.diagnostic(`now passes: remove its todo entry (${gap})`);
           assert.equal(outcome.status, 'pass', outcome.detail);
         });
       }
