@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ts } from '../engine/compiler.js';
 import { isUnshadowedGlobal, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { realTarget } from '../../shared/system/real-target.js';
+import { findRepositoryRoot } from '../../shared/formats/finding-location.js';
 import { findProjectRoot } from '../schema/context.js';
 import { REACT_MODULES, importedName, walkAll, walkSkippingFunctions } from './frontend-helpers.js';
 import type {
@@ -244,7 +245,7 @@ function isInside(root: string, file: string): boolean {
 // segments or a link leading out are read like a missing file.
 function containedTemplatePath(sourceFileName: string, url: string): string | undefined {
   const directory = path.dirname(path.resolve(sourceFileName));
-  const root = findProjectRoot(directory);
+  const root = findRepositoryRoot(directory, findProjectRoot(directory));
   const file = path.resolve(directory, url);
   try {
     return isInside(root, file) && isInside(realTarget(root), realTarget(file)) ? file : undefined;
