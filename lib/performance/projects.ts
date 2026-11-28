@@ -24,7 +24,9 @@ import {
   resolveConfig,
 } from './analysis/source-inputs.js';
 import { recordSkippedFile } from './cli/scan-outcome.js';
+import { noteFlowSkips, recordUnparsedFile } from './cli/flow-skips.js';
 import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } from '../shared/workspaces.js';
+import { existingRootFiles } from '../shared/config-root-files.js';
 import type {
   CompilerHost,
   CompilerOptions,
@@ -380,7 +382,12 @@ function analyzeProgram({
     if (syntaxErrors.length) {
       if (!skippedFiles) throw new Error(syntaxErrors.map(diagnosticText).join('\n'));
       const reason = diagnosticText(syntaxErrors[0]);
-      recordSkippedFile(skippedFiles, { file, reason }, `${reason} Skipped that file, which does not parse.`);
+      recordUnparsedFile(
+        skippedFiles,
+        { file, reason },
+        `${reason} Skipped that file, which does not parse.`,
+        source.fileName,
+      );
       continue;
     }
     collectUnresolvedPackages(program, source, unresolvedPackages);
@@ -422,6 +429,7 @@ function analyzeSources({
   const scanned = new Set<string>();
   const configs = new Set<string>();
   const notedBases = new Set<string>();
+  const notedRootFiles = new Set<string>();
   // Folders scanned with a config that leaves JavaScript out.
   const scopesWithoutJs = new Map<string, LeftOutScope>();
   // Folders whose files no program may have analyzed, listed once the programs are done.
@@ -537,8 +545,9 @@ function analyzeSources({
     standaloneRoots.add(scope ?? repositoryRoot(path.dirname(filename)));
     // The companion jsconfig only adds what the tsconfig left out.
     const isNew = (filename: string) => !companion || !scanned.has(canonicalFileName(path.resolve(filename)));
+    const rootFiles = existingRootFiles(filename, parsed.fileNames, probes.fileExists, notedRootFiles);
     scan(
-      onlyFiles ? parsed.fileNames.filter(onlyFiles) : parsed.fileNames,
+      onlyFiles ? rootFiles.filter(onlyFiles) : rootFiles,
       parsed.options,
       (filename: string) => isInScope(scope, filename) && isNew(filename),
     );
@@ -572,6 +581,7 @@ function analyzeSources({
     scan([...leftOut.files, ...configless], standaloneOptions);
     leftOut.note();
   }
+  noteFlowSkips(skippedFiles);
   if (!scanned.size && !onlyFiles && !skippedFiles.length)
     throw new Error('No JavaScript or TypeScript source files to check.');
   for (const packageName of unresolvedPackages) console.error(formatMissingPackagesNote(packageName));

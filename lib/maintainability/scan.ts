@@ -14,7 +14,7 @@ import { nonJsLanguages, analyzePolyglot } from './polyglot.js';
 import { readSourceFiles, analyzeSource } from './analysis/analyze-source.js';
 import { checkTsconfigStrictness } from './quality/tsconfig-strict.js';
 import { identifierIndexOf, isPrivateManifest } from './analysis/source-facts.js';
-import { recordSkippedFile } from '../performance/cli/scan-outcome.js';
+import { noteFlowSkips, recordUnparsedFile } from '../performance/cli/flow-skips.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
 import type { ModuleEdge } from './types/module-graph.js';
 import type { ModuleUsage } from './types/module-usage.js';
@@ -99,9 +99,14 @@ function analyzeFiles(
 
 // parseError reads "file:line:column message"; the skipped file is listed once so the run can no
 // longer look like a pass.
-function reportUnparsable(skippedFiles: SkippedFile[], file: string, parseError: string): void {
+function reportUnparsable(root: string, skippedFiles: SkippedFile[], file: string, parseError: string): void {
   const reason = parseError.slice(file.length + 1);
-  recordSkippedFile(skippedFiles, { file, reason }, `${parseError} Skipped that file, which does not parse.`);
+  recordUnparsedFile(
+    skippedFiles,
+    { file, reason },
+    `${parseError} Skipped that file, which does not parse.`,
+    path.join(root, file),
+  );
 }
 
 function isAnalyzableSource(file: string): boolean {
@@ -179,8 +184,12 @@ function createIdentifierIndex(root: string, wanted: boolean | undefined): Map<s
   return wanted && isPrivateManifest(path.join(root, 'package.json')) ? new Map<string, string>() : undefined;
 }
 
-function reportUnparsablePolyglot(skippedFiles: SkippedFile[], polyglot: Pick<PolyglotAnalysis, 'unparsable'>): void {
-  for (const { file, parseError } of polyglot.unparsable) reportUnparsable(skippedFiles, file, parseError);
+function reportUnparsablePolyglot(
+  root: string,
+  skippedFiles: SkippedFile[],
+  polyglot: Pick<PolyglotAnalysis, 'unparsable'>,
+): void {
+  for (const { file, parseError } of polyglot.unparsable) reportUnparsable(root, skippedFiles, file, parseError);
 }
 
 async function analyzeWithPolyglot(
@@ -246,7 +255,7 @@ async function scan(
     if (identifierIndex && analysis.facts.identifierIndex !== undefined)
       identifierIndex.set(file, analysis.facts.identifierIndex);
     if (analysis.parseError !== undefined) {
-      reportUnparsable(skippedFiles, file, analysis.parseError);
+      reportUnparsable(root, skippedFiles, file, analysis.parseError);
       constEnums.set(file, []);
       usages.push(analysis.usage);
       continue;
@@ -260,7 +269,8 @@ async function scan(
   }
   for (const finding of polyglot.findings) findings.push(finding);
   for (const finding of checkTsconfigStrictness(root, inventory)) findings.push(finding);
-  reportUnparsablePolyglot(skippedFiles, polyglot);
+  reportUnparsablePolyglot(root, skippedFiles, polyglot);
+  noteFlowSkips(skippedFiles);
   for (const finding of duplicates.findings()) findings.push(finding);
   for (const finding of checkGraph({ files: jsFiles, edges, boundaries: policy.boundaries, constEnums }))
     findings.push(finding);

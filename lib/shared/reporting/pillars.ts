@@ -4,7 +4,13 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { allowedHeapMegabytes, childHeapFlags, isHeapExhaustion } from '../system/heap-limit.js';
-import { configlessSources, coveringConfig, hasWorkspaceSources, projectConfig } from '../workspaces.js';
+import {
+  configlessSources,
+  coveringConfig,
+  hasWorkspaceSources,
+  missingSourcesDetail,
+  projectConfig,
+} from '../workspaces.js';
 import type { Finding } from '../types.js';
 import type { PillarName } from '../types/pillar-name.js';
 import type { ChildRun, PillarDefinition, PillarRunOptions } from '../types/checker-run.js';
@@ -185,7 +191,7 @@ function runSourceChecker(
     return runChecker([command, '-p', relative(directory), ...workspaceFlags, ...flags]);
   }
   console.error(
-    `Note: no tsconfig.json or jsconfig.json in ${directory}, and no workspace package has one; skipped the ${titleList([command])} checker.`,
+    `Note: no tsconfig.json or jsconfig.json in ${directory}${missingSourcesDetail(directory)}; skipped the ${titleList([command])} checker.`,
   );
   return Promise.resolve(undefined);
 }
@@ -283,7 +289,9 @@ const pillars: PillarDefinition[] = [
       }
       const fileSecurity = runFileSecurity({ directory, flags, relative, online, workspaces });
       if (fileSecurity) return fileSecurity;
-      console.error(`Note: no tsconfig.json or jsconfig.json in ${directory}; skipped the security checker.`);
+      console.error(
+        `Note: no tsconfig.json or jsconfig.json in ${directory}${missingSourcesDetail(directory)}; skipped the security checker.`,
+      );
       return Promise.resolve(undefined);
     },
   },
@@ -363,7 +371,7 @@ async function runWithoutSourceConfig(
   const fileSecurity = security && runFileSecurity(options(security));
   const needsConfig = shared.filter(({ name }) => name !== 'a11y').map(({ name }) => name);
   const skipped = fileSecurity ? 'the source checks' : `the ${titleList(needsConfig)} checkers`;
-  console.error(`Note: no tsconfig.json or jsconfig.json in ${directory}; skipped ${skipped}.`);
+  console.error(`Note: no tsconfig.json or jsconfig.json in ${directory}${missingSourcesDetail(directory)}; skipped ${skipped}.`);
   const runs = await Promise.all(
     shared.map((pillar) => {
       if (pillar.name === 'sec') return fileSecurity;

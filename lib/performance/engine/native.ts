@@ -14,6 +14,8 @@ import { selectNativeSyntax } from './compiler.js';
 import { requireNative, executable } from './native-runtime.js';
 import { withWorkspaceSources } from './native-workspaces.js';
 import { recordSkippedFile } from '../cli/scan-outcome.js';
+import { noteFlowSkips, recordUnparsedFile } from '../cli/flow-skips.js';
+import { existingRootFiles } from '../../shared/config-root-files.js';
 import type { CompilerOptions, SourceFile } from 'typescript';
 import type { Finding, RulePolicy, ScanResult, SkippedFile } from '../../shared/types.js';
 import type { NativeApi, NativeBinding, NativeDiagnostic, NativeProgram } from '../types/native-typescript.js';
@@ -77,6 +79,8 @@ function missingPackageBase(diagnostic: NativeDiagnostic): string | undefined {
   const missing = /'([^']+)'/.exec(diagnostic.text)?.[1];
   return missing !== undefined && !/^(?:\.|\/|[a-z]:)/i.test(missing) ? missing : undefined;
 }
+
+const isExistingFile = (filename: string) => fs.statSync(filename, { throwIfNoEntry: false })?.isFile() === true;
 
 // TypeScript 7 removed `baseUrl`, so its mapping moves into `paths`, as in the TypeScript 7
 // migration. The parser has already resolved `baseUrl` against the config that declared it, even
@@ -174,6 +178,7 @@ function analyzeNative({
   // Chosen once the native syntax is selected, because the default analyzer loads its rules lazily.
   let selectedAnalyzers: SourceAnalyzer[] = [];
   const visitedConfigs = new Set<string>();
+  const notedRootFiles = new Set<string>();
   // Folders scanned with a config that leaves JavaScript out.
   const scopesWithoutJs = new Map<string, LeftOutScope>();
   // Folders whose files no program may have analyzed, listed once the programs are done.
@@ -256,7 +261,12 @@ function analyzeNative({
         const syntaxErrors = syntaxErrorsByFile.get(key);
         if (syntaxErrors) {
           const reason = binding.formatDiagnostics([syntaxErrors[0]], api).trim();
-          recordSkippedFile(skippedFiles, { file, reason }, `${reason} Skipped that file, which does not parse.`);
+          recordUnparsedFile(
+            skippedFiles,
+            { file, reason },
+            `${reason} Skipped that file, which does not parse.`,
+            source.fileName,
+          );
           continue;
         }
         const fileFindings = analyzeWithEach(adapter, source, file);
@@ -342,7 +352,8 @@ function analyzeNative({
       scopesWithoutJs.set(jsScope, leftOut);
     }
     standaloneRoots.add(scope ?? repositoryRoot(path.dirname(filename)));
-    const rootFiles = onlyFiles ? parsed.fileNames.filter(onlyFiles) : parsed.fileNames;
+    const existing = existingRootFiles(filename, parsed.fileNames, isExistingFile, notedRootFiles);
+    const rootFiles = onlyFiles ? existing.filter(onlyFiles) : existing;
     if (!rootFiles.some((filename: string) => isSourceInput(filename) && isInScope(scope, filename))) return;
     // Option diagnostics do not depend on root files, so an empty program reports them cheaply.
     const optionsProgram = api.createProgram([], { ...options, noEmit: true });
@@ -399,6 +410,7 @@ function analyzeNative({
     );
     scan([...leftOut.files, ...configless], standaloneOptions, () => true);
     leftOut.note();
+    noteFlowSkips(skippedFiles);
     if (!scanned.size && !onlyFiles && !skippedFiles.length)
       throw new Error('No JavaScript or TypeScript source files to check.');
     if (!files.length && !onlyFiles && selectedAnalyzers.some((analyzer) => analyzer.pillar === 'reliability')) {

@@ -11,6 +11,7 @@ import {
   projectConfig,
   selectWorkspaces,
   uncheckedWorkspaces,
+  workspaceRootSources,
 } from '../../shared/workspaces.js';
 import { errorMessage } from './cli-arguments.js';
 import type { PolicySource, WorkspaceTarget } from './cli-types.js';
@@ -80,6 +81,11 @@ export function workspaceTarget(
     return sources ? [{ ...workspace, sources }] : [];
   });
   noteUncheckedWorkspaces(withoutConfig);
+  // A workspace root that publishes code of its own is checked beside its packages; --workspace
+  // selects packages only.
+  const root =
+    !values.workspace.length && (packages.length || configless.length) ? workspaceRootSources(directory) : undefined;
+  if (root) configless.unshift(root);
   if (!packages.length && !configless.length) {
     if (values.workspace.length)
       throw new Error('--workspace found no workspace package with JavaScript or TypeScript.');
