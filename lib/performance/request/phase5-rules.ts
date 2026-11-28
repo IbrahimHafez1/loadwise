@@ -10,11 +10,14 @@ import { enclosingRequestHandler } from './request-handlers.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { declaredInPackage, propertyName } from '../schema/ts-helpers.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
+import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type {
   ArrowFunction,
+  BindingName,
   CallExpression,
   Expression,
   FunctionExpression,
+  Identifier,
   JsxOpeningElement,
   JsxSelfClosingElement,
   MethodDeclaration,
@@ -23,7 +26,7 @@ import type {
   PropertyAccessExpression,
   SourceFile,
 } from 'typescript';
-import type { PerformanceRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const MONGOOSE_PACKAGES = ['mongoose'];
 const MONGOOSE_FIND_METHODS = new Set(['find', 'findOne', 'findById']);
@@ -48,6 +51,8 @@ const SERIALIZATION_METHODS = new Set(['json', 'send', 'jsonp']);
 const RESPONSE_RECEIVERS = /^(?:res|response|reply|ctx|c|NextResponse|Response)$/;
 
 const ARRAY_LOOP_METHODS = new Set(['forEach', 'map', 'reduce', 'flatMap', 'filter']);
+const MAPPING_METHODS = new Set(['map', 'flatMap']);
+const OUTPUT_METHODS = new Set(['push', 'write']);
 const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
 const EVENT_REMOVE_METHODS = new Set(['off', 'removeListener', 'removeEventListener']);
 const LIFECYCLE_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'onMounted', 'onBeforeMount']);
@@ -95,6 +100,18 @@ const DB_HTTP_METHODS = new Set([
   'delete',
 ]);
 const HTTP_RECEIVERS = new Set(['axios', 'got', 'ky', 'undici', 'http', 'https']);
+
+const MAX_SOURCE_DEPTH = 3;
+
+// `Promise.all(...)`, `Promise['all'](...)` or `(JSON).stringify(...)` on the unshadowed global.
+function isGlobalMethodCall(call: CallExpression, global: string, method: string, checker: CheckerAdapter): boolean {
+  const callee = unwrapExpression(call.expression);
+  return (
+    (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+    staticMemberName(callee) === method &&
+    isUnshadowedGlobal(unwrapExpression(callee.expression), global, checker)
+  );
+}
 
 function isStatementLoop(node: Node): boolean {
   return (
@@ -175,12 +192,31 @@ function usesConcurrencyLimiter(arg: Expression, sourceFile: SourceFile): boolea
   return containsMatchingNode(arg, (node) => ts.isCallExpression(node) && ts.isIdentifier(node.expression), false);
 }
 
-function isUnboundedCollection(arg: Expression): boolean {
+// The initializer of a local `const` that `identifier` names directly or destructures, as in
+// `const ids = req.body.ids` or `const { ids } = req.body`.
+function constSource(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (!declaration || declaration.getSourceFile() !== identifier.getSourceFile()) return;
+  const variable =
+    ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent) && !declaration.dotDotDotToken
+      ? declaration.parent.parent
+      : declaration;
+  if (!ts.isVariableDeclaration(variable) || !ts.isVariableDeclarationList(variable.parent)) return;
+  if ((variable.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
+  const initializer = unwrapExpression(variable.initializer);
+  return initializer && !ts.isFunctionLike(initializer) ? initializer : undefined;
+}
+
+function isUnboundedCollection(arg: Expression, checker: CheckerAdapter, depth = 0): boolean {
   return containsMatchingNode(
     arg,
-    (node) =>
-      (ts.isIdentifier(node) && /^(?:req|request)$/.test(node.text)) ||
-      (ts.isPropertyAccessExpression(node) && /^(?:findMany|find|readdir)$/.test(node.name.text)),
+    (node) => {
+      if (ts.isPropertyAccessExpression(node)) return /^(?:findMany|find|readdir)$/.test(node.name.text);
+      if (!ts.isIdentifier(node)) return false;
+      if (/^(?:req|request)$/.test(node.text)) return true;
+      const source = depth < MAX_SOURCE_DEPTH ? constSource(node, checker) : undefined;
+      return !!source && isUnboundedCollection(source, checker, depth + 1);
+    },
     false,
   );
 }
@@ -216,23 +252,14 @@ function checkUnboundedPromiseAll(
   context: PerformanceRuleContext,
   cliReason?: string,
 ): void {
-  const callee = ts.skipOuterExpressions(call.expression);
-  if (
-    !ts.isPropertyAccessExpression(callee) ||
-    !ts.isIdentifier(callee.expression) ||
-    callee.expression.text !== 'Promise' ||
-    callee.name.text !== 'all' ||
-    call.arguments.length === 0
-  ) {
-    return;
-  }
-  const arg = ts.skipOuterExpressions(call.arguments[0]);
+  if (!isGlobalMethodCall(call, 'Promise', 'all', context.checker) || call.arguments.length === 0) return;
+  const arg = unwrapExpression(call.arguments[0]);
   if (ts.isArrayLiteralExpression(arg)) return;
   const loop = enclosingLoop(call);
   if (loop && isChunkingLoop(loop)) return;
   if (usesConcurrencyLimiter(arg, sourceFile)) return;
   if (isDbQueryInMap(arg)) return;
-  if (ts.isCallExpression(arg) && !isUnboundedCollection(arg)) return;
+  if (ts.isCallExpression(arg) && !isUnboundedCollection(arg, context.checker)) return;
   const reason = cliReason;
   context.report(
     call,
@@ -548,12 +575,76 @@ function hasListenerCleanup(scope: Node): boolean {
   );
 }
 
+function isLiteralList(node: Node | undefined): boolean {
+  const value = unwrapExpression(node);
+  return (
+    !!value &&
+    ts.isArrayLiteralExpression(value) &&
+    value.elements.every((element) => ts.isStringLiteralLike(element) || ts.isNumericLiteral(element))
+  );
+}
+
+// A use that only reads the list to iterate it: `list.forEach(...)` or `for (const x of list)`.
+function isIterationUse(reference: Identifier): boolean {
+  const parent = reference.parent;
+  if (ts.isForOfStatement(parent)) return parent.expression === reference;
+  return (
+    ts.isPropertyAccessExpression(parent) &&
+    parent.expression === reference &&
+    ARRAY_LOOP_METHODS.has(parent.name.text) &&
+    ts.isCallExpression(parent.parent)
+  );
+}
+
+// `['SIGINT', 'SIGTERM']` written in place, or a `const` holding such a literal that the file only
+// iterates, so nothing can add items to it.
+function isConstantList(node: Node, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(node);
+  if (isLiteralList(value)) return true;
+  if (!ts.isIdentifier(value)) return false;
+  const symbol = checker.getSymbolAtLocation(value);
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  const list = declaration.parent;
+  if (!ts.isVariableDeclarationList(list) || (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+    return false;
+  if (!isLiteralList(declaration.initializer) || declaration.getSourceFile() !== value.getSourceFile()) return false;
+  const declaredName = declaration.name;
+  return !containsMatchingNode(
+    value.getSourceFile(),
+    (node) =>
+      ts.isIdentifier(node) &&
+      node.text === declaredName.text &&
+      node !== declaredName &&
+      checker.getSymbolAtLocation(node) === symbol &&
+      !isIterationUse(node),
+    false,
+  );
+}
+
+function iteratesConstantList(loop: Node, checker: CheckerAdapter): boolean {
+  if (ts.isForOfStatement(loop)) return isConstantList(loop.expression, checker);
+  return (
+    ts.isCallExpression(loop) &&
+    ts.isPropertyAccessExpression(loop.expression) &&
+    isConstantList(loop.expression.expression, checker)
+  );
+}
+
+// The nearest loop that can repeat a registration. A pass over a constant list registers a fixed
+// set of listeners once, so only a loop around it counts.
+function repeatingLoop(node: Node, checker: CheckerAdapter): Node | undefined {
+  let loop = enclosingLoop(node);
+  while (loop && iteratesConstantList(loop, checker)) loop = enclosingLoop(loop);
+  return loop;
+}
+
 function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRuleContext): void {
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || !EVENT_ADD_METHODS.has(callee.name.text)) return;
   if (callee.name.text === 'addEventListener' && hasOnceOrSignalOption(call)) return;
   const hook = enclosingHookCallback(call);
-  const loop = enclosingLoop(call);
+  const loop = repeatingLoop(call, context.checker);
   const handler = enclosingRequestHandler(call);
   if (!hook && !loop && !handler) return;
   if (
@@ -576,17 +667,63 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
 
 // --- Rule 6: json-stringify-in-loop --------------------------------------------------------------
 
-function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRuleContext, cliReason?: string): void {
-  const callee = ts.skipOuterExpressions(call.expression);
-  if (
-    !ts.isPropertyAccessExpression(callee) ||
-    !ts.isIdentifier(callee.expression) ||
-    callee.expression.text !== 'JSON' ||
-    callee.name.text !== 'stringify'
-  ) {
-    return;
+function bindingIdentifiers(name: BindingName, into: Identifier[]): Identifier[] {
+  if (ts.isIdentifier(name)) into.push(name);
+  else
+    for (const element of name.elements) if (!ts.isOmittedExpression(element)) bindingIdentifiers(element.name, into);
+  return into;
+}
+
+// The names that take a new value on each pass: the item and index parameters of an array callback
+// (not a reduce accumulator or the array itself) and the variables a `for` statement declares.
+function iterationBindings(loop: Node): Identifier[] {
+  if (ts.isCallExpression(loop)) {
+    const callback = loop.arguments[0];
+    if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return [];
+    const first = ts.isPropertyAccessExpression(loop.expression) && loop.expression.name.text === 'reduce' ? 1 : 0;
+    return callback.parameters.slice(first, first + 2).flatMap((parameter) => bindingIdentifiers(parameter.name, []));
   }
-  if (!enclosingLoop(call)) return;
+  const initializer =
+    ts.isForStatement(loop) || ts.isForOfStatement(loop) || ts.isForInStatement(loop) ? loop.initializer : undefined;
+  if (!initializer || !ts.isVariableDeclarationList(initializer)) return [];
+  return initializer.declarations.flatMap((declaration) => bindingIdentifiers(declaration.name, []));
+}
+
+function dependsOnIteration(value: Node, loop: Node, checker: CheckerAdapter): boolean {
+  const symbols = new Set(iterationBindings(loop).map((name) => checker.getSymbolAtLocation(name)));
+  symbols.delete(undefined);
+  return containsMatchingNode(
+    value,
+    (node) => ts.isIdentifier(node) && symbols.has(checker.getSymbolAtLocation(node)),
+    false,
+  );
+}
+
+// The value a pass produces: what a `map` or `flatMap` callback returns, or what it pushes or writes.
+// Serializing each item there cannot move out of the loop.
+function isPerItemOutput(call: CallExpression, loop: Node): boolean {
+  let value: Node = call;
+  for (let parent = value.parent; ; value = parent, parent = parent.parent) {
+    if (ts.isParenthesizedExpression(parent) || ts.isTemplateSpan(parent) || ts.isTemplateExpression(parent)) continue;
+    if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.PlusToken) continue;
+    break;
+  }
+  const parent = value.parent;
+  if (ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === value))
+    return ts.isPropertyAccessExpression(parent.expression) && OUTPUT_METHODS.has(parent.expression.name.text);
+  if (!ts.isCallExpression(loop) || !ts.isPropertyAccessExpression(loop.expression)) return false;
+  if (!MAPPING_METHODS.has(loop.expression.name.text)) return false;
+  const callback = loop.arguments[0];
+  if (ts.isArrowFunction(callback) && callback.body === value) return true;
+  return ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === callback;
+}
+
+function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRuleContext, cliReason?: string): void {
+  if (!isGlobalMethodCall(call, 'JSON', 'stringify', context.checker)) return;
+  const loop = enclosingLoop(call);
+  if (!loop) return;
+  const [value] = call.arguments;
+  if (value && dependsOnIteration(value, loop, context.checker) && isPerItemOutput(call, loop)) return;
   context.report(
     call,
     'json-stringify-in-loop',

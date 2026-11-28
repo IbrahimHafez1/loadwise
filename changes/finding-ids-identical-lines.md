@@ -1,0 +1,5 @@
+---
+section: Fixed
+---
+
+`--fix --only <id>` no longer edits a different copy of an identical line. When a file had the same finding on identical lines (for example `return await fetch(u);` in two functions), the copies were numbered `-2`, `-3` in order, so adding another copy above them shifted every number and a reviewed id named a different function. Those ids now also hash the names of the enclosing functions, methods, classes and variables, so an id keeps naming its copy, and an id whose copy no longer exists is reported as unknown instead of fixing another one. Copies those names cannot tell apart, such as two identical lines in one function, are still numbered in order. Ids of findings on unique lines are unchanged. Ids of findings on duplicated lines change once, including the first copy, which previously had no suffix, so ids in earlier reports, `loadwise agent history` and saved review decisions for those findings no longer match a new scan, and those findings come up for review again; rerun the scan before `--fix --only` or `loadwise agent verify`. Baselines are unaffected: they still record the id without the names or suffix.

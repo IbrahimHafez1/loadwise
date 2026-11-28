@@ -337,12 +337,17 @@ async function scanSource({
       project: inferredFiles ? [] : (workspace?.configs ?? values.project),
       files: positionals,
       standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
+      standaloneScope: selectedWorkspaceDirectories(workspace, values.workspace),
       policy,
       onlyFiles: scanFilter(values.settings, scope),
       analyzers: editor ? await editorAnalyzers() : analyzers,
     },
     editor ? 'js' : engine,
   );
+}
+
+function selectedWorkspaceDirectories(workspace: WorkspaceTarget | undefined, selectors: readonly string[]) {
+  if (selectors.length) return workspace?.packages.map(({ directory }) => path.resolve(directory));
 }
 
 // Ids named for `perf --fix --only` from a report made before reliability had its own checker.
@@ -435,6 +440,7 @@ async function checkWithPillars({
     project: inferredFiles ? [] : (workspace?.configs ?? values.project),
     files: positionals,
     standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
+    standaloneScope: selectedWorkspaceDirectories(workspace, values.workspace),
     policy,
     onlyFiles: scanFilter(values.settings, scope),
     analyzers: sharedAnalyzers(commands),

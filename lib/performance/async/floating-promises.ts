@@ -54,9 +54,17 @@ function hasRejectionHandler(call: CallExpression, handlerIndex: number, checker
     : !(type.flags & nullishFlags);
 }
 
+// Node core's primordial `PromisePrototypeThen(promise, onFulfilled, onRejected)` is `.then` called
+// as a function.
+function isPrimordialThen(call: CallExpression): boolean {
+  const callee = skipParentheses(call.expression);
+  return ts.isIdentifier(callee) && callee.text === 'PromisePrototypeThen' && call.arguments.length >= 3;
+}
+
 // A rejection callback anywhere in the chain can own the failure. Missing and nullish callbacks
 // pass it through.
 function rejectionHandled(call: CallExpression, checker: CheckerAdapter): boolean {
+  if (isPrimordialThen(call)) return hasRejectionHandler(call, 2, checker);
   for (let current: Node = call; ts.isCallExpression(current);) {
     const callee = skipParentheses(current.expression);
     if (!ts.isPropertyAccessExpression(callee) || !chainMethods.has(callee.name.text)) return false;
@@ -102,6 +110,17 @@ function asyncCallback(call: CallExpression): ArrowFunction | FunctionExpression
   const callback = call.arguments[0] && skipParentheses(call.arguments[0]);
   if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && isAsyncFunction(callback))
     return callback;
+}
+
+// An untyped receiver, such as a JavaScript parameter, is taken for an array: a `forEach` that waits
+// for the promises its callback returns is rare.
+function isArrayOrUntypedForEach(call: CallExpression, checker: CheckerAdapter): boolean {
+  if (isStandardArrayCall(call, checker)) return true;
+  const callee = skipParentheses(call.expression);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    Boolean(checker.getTypeAtLocation(callee.expression).flags & ts.TypeFlags.Any)
+  );
 }
 
 function isPrismaModelCall(call: CallExpression, checker: CheckerAdapter): boolean {
@@ -244,7 +263,7 @@ function resolvesWithoutRejection(call: CallExpression, checker: CheckerAdapter)
 function check(call: CallExpression, context: PerformanceRuleContext): void {
   if (isTestSource(call.getSourceFile().fileName)) return;
   const name = calleeName(call, skipParentheses);
-  if (name === 'forEach' && isStandardArrayCall(call, context.checker)) {
+  if (name === 'forEach' && isArrayOrUntypedForEach(call, context.checker)) {
     const callback = asyncCallback(call);
     if (!callback || !awaitsInside(callback) || !isStatement(call)) return;
     context.report(

@@ -11,6 +11,7 @@ import {
   projectConfig,
   selectWorkspaces,
   uncheckedWorkspaces,
+  workspaceRootSources,
 } from '../../shared/workspaces.js';
 import { errorMessage } from './cli-arguments.js';
 import type { PolicySource, WorkspaceTarget } from './cli-types.js';
@@ -56,7 +57,7 @@ export function sourcePolicy(explicit: string | undefined, settings: ScanSetting
 function noteUncheckedWorkspaces(withoutConfig: Parameters<typeof uncheckedWorkspaces>[0]): void {
   for (const { name } of uncheckedWorkspaces(withoutConfig)) {
     console.error(
-      `Note: workspace ${name} has no tsconfig.json or jsconfig.json, and a sub-folder's own tsconfig.json or jsconfig.json holds its sources; skipped it. Add a tsconfig.json to the package to check it.`,
+      `Note: workspace ${name} has no tsconfig.json or jsconfig.json, and a sub-folder's own tsconfig.json or jsconfig.json holds some sources; skipped those sources. Add a tsconfig.json to the package to check them.`,
     );
   }
 }
@@ -80,6 +81,11 @@ export function workspaceTarget(
     return sources ? [{ ...workspace, sources }] : [];
   });
   noteUncheckedWorkspaces(withoutConfig);
+  // A workspace root that publishes code of its own is checked beside its packages; --workspace
+  // selects packages only.
+  const root =
+    !values.workspace.length && (packages.length || configless.length) ? workspaceRootSources(directory) : undefined;
+  if (root) configless.unshift(root);
   if (!packages.length && !configless.length) {
     if (values.workspace.length)
       throw new Error('--workspace found no workspace package with JavaScript or TypeScript.');

@@ -67,6 +67,8 @@ export interface SourceCodeOptions {
   project?: string | string[];
   files: string[];
   standaloneFiles?: readonly string[];
+  /** Folders picked by explicit workspace selectors, including configless packages. */
+  standaloneScope?: readonly string[];
   policy?: PerformancePolicy;
   onlyFiles?: (filename: string) => boolean;
   analyzers?: SourceAnalyzer[];

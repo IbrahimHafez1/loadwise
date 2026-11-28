@@ -22,7 +22,7 @@ import type {
 import type { PillarName } from '../types/pillar-name.js';
 import { pillarOfRule, rulesByPillar } from '../rule-registry.js';
 import { extractBaselineFlags } from './baseline-flags.js';
-import { assignFindingIds } from '../../performance/cli/finding-ids.js';
+import { findingBaseIds } from '../../performance/cli/finding-ids.js';
 import { discoverWorkspaces, selectWorkspaces } from '../workspaces.js';
 
 type FindingKeys = (findings: Finding[]) => FindingKey[];
@@ -95,35 +95,38 @@ function readDocument(baselineFile: string): BaselineDocument | undefined {
 
 const withoutSuffix = (id: string | undefined): string => (id ?? '').replace(/-\d+$/, '');
 
-// The fingerprint is the finding id without its collision suffix: the id hashes rule, file and
-// flagged text, never the line number. Ids hash the file relative to the folder they were computed
-// against (idRoot); when that is not the baseline's folder the fingerprint is recomputed against
-// the baseline's folder, so a baseline matches whichever folder is scanned. `legacyKey` is the key
-// older versions wrote, when it differs. Counts per key make N existing copies allow N findings.
+// The fingerprint is the finding's base id: it hashes rule, file and flagged text, never the line
+// number, and leaves out the declaration names and collision suffix that tell identical lines
+// apart. It hashes the file relative to the baseline's folder, so a baseline matches whichever
+// folder is scanned. `legacyKey` is the key older versions wrote, relative to the folder the ids
+// were computed against (idRoot), when it differs. Counts per key make N existing copies allow N
+// findings.
 function createFindingKeys(
   baselineFile: string,
   absoluteFileOf: (finding: Finding) => string,
   idRoot: string | undefined,
 ): FindingKeys {
   const baseDirectory = path.dirname(baselineFile);
-  const rehash = idRoot !== undefined && path.resolve(idRoot) !== baseDirectory;
-  const fingerprintsOf = (findings: Finding[]): string[] => {
-    if (!rehash) return findings.map(({ id }) => withoutSuffix(id));
+  const legacyRoot = idRoot !== undefined && path.resolve(idRoot) !== baseDirectory ? path.resolve(idRoot) : undefined;
+  return (findings: Finding[]) => {
     const located = findings.map((finding: Finding) => ({
       ...finding,
       file: typeof finding.file === 'string' ? absoluteFileOf(finding) : finding.file,
     }));
-    return assignFindingIds(located, baseDirectory).map(({ id }) => withoutSuffix(id));
-  };
-  return (findings: Finding[]) => {
-    const fingerprints = fingerprintsOf(findings);
+    // Without a source position the id is the base id.
+    const baseIds = (root: string): string[] =>
+      findingBaseIds(located, root).map((base: string, index: number) =>
+        typeof findings[index].file === 'string' ? base : withoutSuffix(findings[index].id),
+      );
+    const fingerprints = baseIds(baseDirectory);
+    const legacyFingerprints = legacyRoot === undefined ? fingerprints : baseIds(legacyRoot);
     return findings.map((finding: Finding, index: number) => {
       const key = {
         ruleId: finding.ruleId,
         file: path.relative(baseDirectory, absoluteFileOf(finding)).split(path.sep).join('/'),
         fingerprint: fingerprints[index],
       };
-      const legacyFingerprint = withoutSuffix(finding.id);
+      const legacyFingerprint = legacyFingerprints[index];
       const legacyKey = legacyFingerprint === key.fingerprint ? undefined : { ...key, fingerprint: legacyFingerprint };
       return { key, legacyKey };
     });

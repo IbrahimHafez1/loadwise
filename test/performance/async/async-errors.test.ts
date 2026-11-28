@@ -217,3 +217,43 @@ test('the callback fix logs with console.error, or logger when the file has one'
   );
   assert.match(fixHelpers().requireOnlyChange(logged).after, /logger\.error\(error\);/);
 });
+
+test('the callback fix leaves statements after the last await outside the try', onBundledEngine, (context) => {
+  const source = `declare function exit(code: number): void;
+process.on('SIGINT', async () => {
+  await load();
+  exit(130);
+});
+`;
+  const [finding] = scan(context, source).filter((item) => item.ruleId === CALLBACK_RULE);
+  const { before, after } = fixHelpers().requireOnlyChange(finding);
+  assert.equal(before, 'await load();');
+  assert.equal(after, ['try {', '  await load();', '} catch (error) {', '  console.error(error);', '}'].join('\n'));
+  const fixed = source.replace(finding.fix?.changes[0].before ?? '', () => finding.fix?.changes[0].after ?? '');
+  assert.match(fixed, /\n {2}\}\n {2}exit\(130\);\n\}\);/);
+  assert.deepEqual(callbackFindings(fixed), []);
+});
+
+test(
+  'the callback fix is withheld when a later statement reads a binding the try would scope',
+  onBundledEngine,
+  (context) => {
+    const source = `declare function use(value: string): void;
+process.on('message', async () => {
+  const value = await load();
+  use(value);
+});
+setTimeout(async () => {
+  const value = await load();
+  use(value);
+  await load();
+}, 1000);
+`;
+    const [scoped, wholeBody] = scan(context, source).filter((item) => item.ruleId === CALLBACK_RULE);
+    assert.equal(scoped.fix, undefined);
+    assert.match(
+      fixHelpers().requireOnlyChange(wholeBody).after,
+      /^try \{\n {2}const value = await load\(\);\n {2}use\(value\);\n {2}await load\(\);\n\} catch/,
+    );
+  },
+);

@@ -170,6 +170,24 @@ test('a monorepo of packages without configs is checked', (context) => {
   ]);
 });
 
+test('a workspace root with its own entry checks root sources beside its workspaces', (context) => {
+  const root = monorepo(context, {
+    'package.json': { name: 'publisher', main: 'lib/index.js', workspaces: ['packages/*'] },
+    ...packageFiles('packages/typed', 'typed'),
+    'lib/index.js': syncReadSource,
+    'lib/nested/tsconfig.json': tsconfig,
+    'lib/nested/index.ts': slowSource,
+  });
+  for (const engine of nativeSkip ? ['js'] : ['js', 'native']) {
+    const run = loadwise(root, 'perf', '--engine', engine, '--json');
+    assert.equal(run.code, 1, run.stderr);
+    assert.deepEqual(findingFiles(JSON.parse(run.stdout).findings), ['lib/index.js node-sync-fs-in-async']);
+    const selected = loadwise(root, 'perf', '--workspace', 'typed', '--engine', engine, '--json');
+    assert.equal(selected.code, 0, selected.stderr);
+    assert.deepEqual(findingFiles(JSON.parse(selected.stdout).findings), []);
+  }
+});
+
 test("a package whose TypeScript sits under a sub-folder's own tsconfig is noted, skipped and blocks fixes", (context) => {
   const root = monorepo(context, {
     'package.json': { workspaces: ['packages/*'] },

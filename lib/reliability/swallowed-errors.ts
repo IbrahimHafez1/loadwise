@@ -17,7 +17,8 @@ import type {
 import type { Finding } from '../shared/types.js';
 
 // Static assets and bundled third-party code are copied as they are, not maintained here.
-const vendoredFolder = /(?:^|\/)(?:vendors?|third[-_]party|assets)\//i;
+const vendoredFolder = /(?:^|\/)(?:vendors?|third[-_]party|assets|compiled)\//i;
+const javaScriptFile = /\.[cm]?jsx?$/i;
 const loggerNames = new Set(['console', 'logger', 'log']);
 const cleanupMethods = new Set([
   'close',
@@ -198,6 +199,31 @@ function returnsOnSuccess(tryBlock: Block): boolean {
   return found;
 }
 
+function setsHttpFailure(statement: Statement | undefined): boolean {
+  if (!statement || !ts.isExpressionStatement(statement)) return false;
+  const assignment = statement.expression;
+  if (!ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+  const { left, right } = assignment;
+  if (!ts.isPropertyAccessExpression(left) || left.name.text !== 'statusCode' || !ts.isNumericLiteral(right))
+    return false;
+  return /^[45]\d\d$/.test(right.text);
+}
+
+// A success at the end of a function returns a value. In a candidate loop it exits the loop or
+// returns to the caller. An empty catch then leaves the implicit fallback or next attempt in place.
+function hasDistinctFallback(tryStatement: TryStatement): boolean {
+  if (tryStatement.finallyBlock) return false;
+  const { parent, tryBlock } = tryStatement;
+  const last = tryBlock.statements.at(-1);
+  if (!last) return false;
+  if (ts.isBlock(parent) && !continuesAfter(tryStatement)) {
+    const inLoop = ts.isIterationStatement(parent.parent, false);
+    if (inLoop && ts.isBreakStatement(last) && !last.label) return true;
+    if ((inLoop || ts.isFunctionLike(parent.parent)) && ts.isReturnStatement(last) && last.expression) return true;
+  }
+  return setsHttpFailure(nextStatement(tryStatement)) && returnsOnSuccess(tryBlock);
+}
+
 // `try { return parse(); } catch {} throw new Error()`, or a loop that tries each server and throws
 // once all have
 // failed: the failure still reaches the caller.
@@ -297,7 +323,7 @@ function swallowKind(sourceFile: SourceFile, clause: CatchClause): 'empty' | 'lo
   if (assignsOverDefault(tryStatement) || throwsAfter(tryStatement) || returnsEmptyAfter(tryStatement)) return;
   if (retriesInLoop(tryStatement) || passesToNext(tryStatement)) return;
   if (onlyAwaitsCache(tryStatement.tryBlock) || onlySerializesTelemetry(tryStatement.tryBlock)) return;
-  if (!statements.length) return 'empty';
+  if (!statements.length) return hasDistinctFallback(tryStatement) ? undefined : 'empty';
   if (statements.every(isLoggingCall) && continuesAfter(tryStatement) && !logExplainsFallback(statements))
     return 'logs';
 }
@@ -314,6 +340,17 @@ function parsesInput(tryBlock: Block): boolean {
   return found;
 }
 
+// A copied library build opens with the banner its bundler keeps: `/*! name v1 | MIT */` or a
+// comment carrying `@license`. TypeScript sources with license headers are the project's own.
+function hasBundleBanner(sourceFile: SourceFile, file: string): boolean {
+  if (!javaScriptFile.test(file)) return false;
+  const text = sourceFile.text;
+  const [first] = ts.getLeadingCommentRanges(text, text.startsWith('#!') ? text.indexOf('\n') + 1 : 0) ?? [];
+  if (!first) return false;
+  const comment = text.slice(first.pos, first.end);
+  return comment.startsWith('/*!') || /@license\b/.test(comment);
+}
+
 const advice =
   ' The failure is hidden from the caller, so the code carries on as if it had succeeded. Rethrow, return an error value, record a failure status, or add a comment saying why ignoring the error is safe.';
 
@@ -321,6 +358,7 @@ function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?
   if (
     testSourcePattern.test(file) ||
     vendoredFolder.test(file.replaceAll('\\', '/')) ||
+    hasBundleBanner(sourceFile, file) ||
     (isGenerated ?? Boolean(generatedSource(sourceFile, file)))
   )
     return [];

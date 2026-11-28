@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-`new Buffer()` (use `Buffer.alloc` or `Buffer.from`), `url.parse()` (use `new URL()`) or `fs.exists()` (use `fs.access` or `existsSync`). The `Buffer` fix applies to literal arguments; the `url.parse` fix is marked for review because relative input throws and the result has no `path`, `auth` or `query`.
+`new Buffer()` (use `Buffer.alloc` or `Buffer.from`), `url.parse()` (use `new URL()`) or `fs.exists()` (use `fs.access` or `existsSync`). The `Buffer` fix applies to literal arguments; the `url.parse` fix is marked for review and applies only to a single literal absolute URL whose result is read through `href`, `protocol`, `host`, `hostname` or `pathname`, because `new URL()` throws on relative input and has no `path`, `auth`, `query` or `slashes`. Other `url.parse` calls are left for a manual change.
 
 ## Configuration
 

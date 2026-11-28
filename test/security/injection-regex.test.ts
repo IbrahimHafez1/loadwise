@@ -2,10 +2,15 @@
 // `$regex`. Escaped input, literal patterns, non-string receivers and RE2 are silent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lintBothWays, lintWithoutTypes, stubs } from './helpers.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { lintBothWays, lintWithoutTypes, parseSecReport, stubs } from './helpers.js';
+import { tempProject } from '../shared/temp-project.js';
 import type { Finding } from '../../lib/shared/types.js';
 
 const ruleId = 'regex-from-input';
+const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 
 function route(...body: string[]) {
   return [
@@ -75,4 +80,31 @@ test('bracket-notation calls, string | RegExp patterns and computed $regex keys 
     "'title'.search(known);",
   );
   assert.deepEqual(regexLines(source), [8, 10, 11]);
+});
+
+test('the escaping fix turns a pattern search into a literal match, so it needs review', (context) => {
+  const source = route("const pattern = new RegExp(req.query.q, 'i');", 'res.send(pattern.source);');
+  const directory = tempProject(context, {
+    ...stubs.express,
+    'tsconfig.json': '{"files":["app.ts"]}',
+    'app.ts': source,
+  });
+  const run = (...args: string[]) => {
+    const result = spawnSync(process.execPath, [cli, 'sec', ...args], { cwd: directory, encoding: 'utf8' });
+    assert.ifError(result.error);
+    return result;
+  };
+  const finding = parseSecReport(run('--json').stdout).findings.find((entry) => entry.ruleId === ruleId);
+  assert.ok(finding?.fix && finding.id);
+  assert.equal(finding.fix.requiresReview, true);
+  assert.match(finding.fix.note ?? '', /literal match/);
+  const bulk = run('--fix', '--yes');
+  assert.equal(bulk.status, 0, bulk.stderr);
+  assert.equal(fs.readFileSync(path.join(directory, 'app.ts'), 'utf8'), source);
+  const single = run('--fix', '--only', finding.id);
+  assert.equal(single.status, 0, single.stderr);
+  assert.match(
+    fs.readFileSync(path.join(directory, 'app.ts'), 'utf8'),
+    /new RegExp\(String\(req\.query\.q\)\.replace\(/,
+  );
 });

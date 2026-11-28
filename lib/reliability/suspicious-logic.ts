@@ -8,18 +8,20 @@ import {
   isNegatedEquality,
   withoutParentheses,
 } from './source-helpers.js';
+import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type {
   BinaryExpression,
   CompilerOptions,
   ElementAccessExpression,
   Expression,
   ForStatement,
+  Identifier,
   Node,
   SourceFile,
   Statement,
-  StringLiteral,
+  StringLiteralLike,
 } from 'typescript';
-import type { Finding } from '../shared/types.js';
+import type { CheckerAdapter, Finding } from '../shared/types.js';
 
 // The compiler only reports comparison mistakes in JavaScript when checking is switched on for the file.
 const javascriptFile = /\.(?:[cm]?js|jsx)$/i;
@@ -46,9 +48,11 @@ function isUncheckedJavascript(sourceFile: SourceFile, file: string, options: Co
 
 function conditionOf(node: Node): Expression | undefined {
   if (ts.isIfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node)) return node.expression;
-  // A ternary is not checked: its condition needs the parentheses to be written at all, so `(x = y) ? a : b`
-  // is usually intentional.
   if (ts.isForStatement(node)) return node.condition;
+  // A ternary's condition needs one pair of parentheses to hold an assignment at all (`x = y ? a : b`
+  // assigns the whole ternary), so a second pair marks it as intended.
+  if (ts.isConditionalExpression(node) && ts.isParenthesizedExpression(node.condition))
+    return node.condition.expression;
 }
 
 function isLiteralValue(expression: Expression): boolean {
@@ -91,7 +95,7 @@ function assignmentInCondition(node: Node): Hit | undefined {
   const condition = conditionOf(node);
   if (!condition || !ts.isBinaryExpression(condition)) return;
   if (condition.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !isAssignableTarget(condition.left)) return;
-  const inLoop = !ts.isIfStatement(node);
+  const inLoop = !ts.isIfStatement(node) && !ts.isConditionalExpression(node);
   if (!looksLikeComparison(condition.left, condition.right, inLoop)) return;
   return {
     at: condition,
@@ -103,34 +107,39 @@ function assignmentInCondition(node: Node): Hit | undefined {
 
 // --- nan-comparison ---
 
-function isNanReference(expression: Expression): boolean {
-  const value = withoutParentheses(expression);
-  if (ts.isIdentifier(value)) return value.text === 'NaN';
-  return (
-    ts.isPropertyAccessExpression(value) &&
-    ts.isIdentifier(value.expression) &&
-    value.expression.text === 'Number' &&
-    value.name.text === 'NaN'
-  );
+// Without the checker, which the site fix does not have, the name alone decides.
+function isGlobal(identifier: Identifier, name: string, checker: CheckerAdapter | undefined): boolean {
+  return checker ? isUnshadowedGlobal(identifier, name, checker) : identifier.text === name;
+}
+
+function isNanReference(expression: Expression, checker: CheckerAdapter | undefined): boolean {
+  const value = unwrapExpression(expression);
+  if (ts.isIdentifier(value)) return isGlobal(value, 'NaN', checker);
+  if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return false;
+  const owner = unwrapExpression(value.expression);
+  return staticMemberName(value) === 'NaN' && ts.isIdentifier(owner) && isGlobal(owner, 'Number', checker);
 }
 
 // Which sides of an equality comparison are NaN, or undefined when it is no comparison with NaN.
-function nanSides(binary: BinaryExpression): { leftIsNan: boolean; rightIsNan: boolean } | undefined {
+function nanSides(
+  binary: BinaryExpression,
+  checker: CheckerAdapter | undefined,
+): { leftIsNan: boolean; rightIsNan: boolean } | undefined {
   if (!isEqualityOperator(binary.operatorToken.kind)) return;
-  const leftIsNan = isNanReference(binary.left);
-  const rightIsNan = isNanReference(binary.right);
+  const leftIsNan = isNanReference(binary.left, checker);
+  const rightIsNan = isNanReference(binary.right, checker);
   return leftIsNan || rightIsNan ? { leftIsNan, rightIsNan } : undefined;
 }
 
 // The operand compared against NaN, or undefined when neither side is NaN or both are.
-function nanComparedOperand(binary: BinaryExpression): Expression | undefined {
-  const sides = nanSides(binary);
+function nanComparedOperand(binary: BinaryExpression, checker?: CheckerAdapter): Expression | undefined {
+  const sides = nanSides(binary, checker);
   if (!sides || sides.leftIsNan === sides.rightIsNan) return;
   return sides.leftIsNan ? binary.right : binary.left;
 }
 
-function nanComparison(node: Node): Hit | undefined {
-  if (!ts.isBinaryExpression(node) || !nanSides(node)) return;
+function nanComparison(node: Node, checker: CheckerAdapter | undefined): Hit | undefined {
+  if (!ts.isBinaryExpression(node) || !nanSides(node, checker)) return;
   return {
     at: node,
     ruleId: 'nan-comparison',
@@ -160,18 +169,20 @@ function closestTypeofName(literal: string): string | undefined {
   return near.length === 1 ? near[0] : undefined;
 }
 
-function literalComparedToTypeof(typeofSide: Expression, literalSide: Expression): StringLiteral | undefined {
-  if (!ts.isTypeOfExpression(typeofSide) || !ts.isStringLiteral(literalSide)) return;
-  return typeofNames.includes(literalSide.text) ? undefined : literalSide;
+function literalComparedToTypeof(typeofSide: Expression, literalSide: Expression): StringLiteralLike | undefined {
+  const literal = unwrapExpression(literalSide);
+  if (!ts.isTypeOfExpression(unwrapExpression(typeofSide)) || !ts.isStringLiteralLike(literal)) return;
+  return typeofNames.includes(literal.text) ? undefined : literal;
 }
 
-function invalidTypeofLiteral(binary: BinaryExpression): StringLiteral | undefined {
-  if (!isEqualityOperator(binary.operatorToken.kind)) return;
-  return literalComparedToTypeof(binary.left, binary.right) ?? literalComparedToTypeof(binary.right, binary.left);
+// `typeof x === 'strng'` either way round, or `case 'strng':` in a `switch (typeof x)`.
+function invalidTypeofLiteral(node: Node): StringLiteralLike | undefined {
+  if (ts.isCaseClause(node)) return literalComparedToTypeof(node.parent.parent.expression, node.expression);
+  if (!ts.isBinaryExpression(node) || !isEqualityOperator(node.operatorToken.kind)) return;
+  return literalComparedToTypeof(node.left, node.right) ?? literalComparedToTypeof(node.right, node.left);
 }
 
 function invalidTypeofComparison(node: Node): Hit | undefined {
-  if (!ts.isBinaryExpression(node)) return;
   const literal = invalidTypeofLiteral(node);
   if (!literal) return;
   return {
@@ -288,6 +299,13 @@ function isNamed(expression: Expression, name: string): boolean {
   return ts.isIdentifier(expression) && expression.text === name;
 }
 
+// The receiver of `items.length` or `items['length']`.
+function lengthReceiver(expression: Expression): Expression | undefined {
+  const value = unwrapExpression(expression);
+  if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return;
+  return staticMemberName(value) === 'length' ? unwrapExpression(value.expression) : undefined;
+}
+
 function isWriteTarget(node: Node): boolean {
   const parent = node.parent;
   if (ts.isBinaryExpression(parent)) return isAssignmentOperator(parent.operatorToken.kind) && parent.left === node;
@@ -306,9 +324,9 @@ function changesIndex(node: Node, index: string): boolean {
 // `if (i < arr.length)` inside the body means the author already guards the last pass.
 function comparesIndexToLength(node: Node, index: string, receiver: string): boolean {
   if (!ts.isBinaryExpression(node)) return false;
-  const isLength = (side: Expression) =>
-    ts.isPropertyAccessExpression(side) && side.name.text === 'length' && side.expression.getText() === receiver;
-  return (isNamed(node.left, index) && isLength(node.right)) || (isNamed(node.right, index) && isLength(node.left));
+  const isLength = (side: Expression) => lengthReceiver(side)?.getText() === receiver;
+  const isIndex = (side: Expression) => isNamed(unwrapExpression(side), index);
+  return (isIndex(node.left) && isLength(node.right)) || (isIndex(node.right) && isLength(node.left));
 }
 
 function isElementRead(node: Node, receiver: string, index: string): node is ElementAccessExpression {
@@ -370,15 +388,23 @@ function readsPastLength(body: Node, receiver: string, index: string): boolean {
   return reads && !disqualified;
 }
 
+// The bound of `i <= bound` or `bound >= i`.
+function inclusiveUpperBound(condition: BinaryExpression, index: string): Expression | undefined {
+  const kind = condition.operatorToken.kind;
+  const left = unwrapExpression(condition.left);
+  const right = unwrapExpression(condition.right);
+  if (kind === ts.SyntaxKind.LessThanEqualsToken && isNamed(left, index)) return right;
+  if (kind === ts.SyntaxKind.GreaterThanEqualsToken && isNamed(right, index)) return left;
+}
+
 function loopIndexPastLength(node: Node): Hit | undefined {
   if (!ts.isForStatement(node)) return;
   const index = loopIndexName(node);
-  const condition = node.condition;
+  const condition = unwrapExpression(node.condition);
   if (!index || !condition || !ts.isBinaryExpression(condition)) return;
-  if (condition.operatorToken.kind !== ts.SyntaxKind.LessThanEqualsToken || !isNamed(condition.left, index)) return;
-  const bound = condition.right;
-  if (!ts.isPropertyAccessExpression(bound) || bound.name.text !== 'length') return;
-  const receiver = plainReceiverText(bound.expression);
+  const bound = inclusiveUpperBound(condition, index);
+  const lengthOf = bound && lengthReceiver(bound);
+  const receiver = lengthOf && plainReceiverText(lengthOf);
   if (!receiver || !stepsByOne(node.incrementor, index) || !readsPastLength(node.statement, receiver, index)) return;
   return {
     at: condition,
@@ -389,11 +415,17 @@ function loopIndexPastLength(node: Node): Hit | undefined {
 
 // Fixture sources hold deliberately odd code as sample input.
 
-function checkSuspiciousLogic(sourceFile: SourceFile, file: string, options: CompilerOptions): Finding[] {
+function checkSuspiciousLogic(
+  sourceFile: SourceFile,
+  file: string,
+  options: CompilerOptions,
+  checker?: CheckerAdapter,
+): Finding[] {
   if (isIgnoredSource(sourceFile, file)) return [];
-  const detectors = [assignmentInCondition, loopIndexPastLength];
+  const detectors: ((node: Node) => Hit | undefined)[] = [assignmentInCondition, loopIndexPastLength];
   // The compiler already reports these in checked files, so only unchecked JavaScript is left to us.
-  if (isUncheckedJavascript(sourceFile, file, options)) detectors.push(nanComparison, invalidTypeofComparison);
+  if (isUncheckedJavascript(sourceFile, file, options))
+    detectors.push((node) => nanComparison(node, checker), invalidTypeofComparison);
   if (options.allowUnreachableCode !== false && testPathKind(file) !== 'fixture') detectors.push(unreachableCode);
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {

@@ -1,8 +1,14 @@
 // Math.random() output that ends up as a token, code or secret.
 import { ts } from '../../performance/engine/compiler.js';
+import {
+  isUnshadowedGlobal,
+  staticMemberName,
+  staticPropertyName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
 import { propertyKeyName, lastSegment, nameWords, enclosingFunction, functionName, referencesOf } from './shared.js';
-import type { CallExpression, Node } from 'typescript';
-import type { SecurityRuleContext } from '../../shared/types.js';
+import type { CallExpression, Expression, Node, VariableDeclaration } from 'typescript';
+import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
 
 const secretSubstrings = /token|secret|password|passwd|nonce|session|apiKey|resetCode|verif|invite|coupon|csrf/i;
 // Short words that appear inside unrelated names (`mapping`, `footprint`, `asalt`), so they must be
@@ -37,17 +43,39 @@ const carryingOperators = () =>
     ts.SyntaxKind.QuestionQuestionToken,
   ]);
 const followDepthLimit = 2;
+const aliasDepthLimit = 4;
 const message =
   '`Math.random()` is predictable and must not produce tokens, codes or secrets. Use `crypto.randomBytes`, `crypto.randomInt` or `crypto.randomUUID`.';
 
-function isMathRandomCall(node: CallExpression) {
-  const callee = node.expression;
-  return (
-    ts.isPropertyAccessExpression(callee) &&
-    callee.name.text === 'random' &&
-    ts.isIdentifier(callee.expression) &&
-    callee.expression.text === 'Math'
-  );
+function isConstDeclaration(declaration: VariableDeclaration) {
+  return (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
+}
+
+// `Math.random`, `Math['random']`, `const { random } = Math` and `const pick = Math.random`, with
+// the global `Math`.
+function isMathRandom(callee: Expression, checker: CheckerAdapter, depth = 0): boolean {
+  const value = unwrapExpression(callee);
+  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
+    return (
+      staticMemberName(value) === 'random' && isUnshadowedGlobal(unwrapExpression(value.expression), 'Math', checker)
+    );
+  if (!ts.isIdentifier(value) || depth >= aliasDepthLimit) return false;
+  const declaration = checker.getSymbolAtLocation(value)?.declarations?.[0];
+  if (declaration && ts.isVariableDeclaration(declaration))
+    return (
+      isConstDeclaration(declaration) &&
+      !!declaration.initializer &&
+      isMathRandom(declaration.initializer, checker, depth + 1)
+    );
+  if (!declaration || !ts.isBindingElement(declaration) || !ts.isObjectBindingPattern(declaration.parent)) return false;
+  const variable = declaration.parent.parent;
+  if (!ts.isVariableDeclaration(variable) || !isConstDeclaration(variable) || !variable.initializer) return false;
+  const member = declaration.propertyName
+    ? staticPropertyName(declaration.propertyName)
+    : ts.isIdentifier(declaration.name)
+      ? declaration.name.text
+      : undefined;
+  return member === 'random' && isUnshadowedGlobal(unwrapExpression(variable.initializer), 'Math', checker);
 }
 
 function classifyName(name: string | undefined) {
@@ -116,7 +144,7 @@ function landingNames(start: Node, context: SecurityRuleContext, depth = 0): (st
 }
 
 function checkMathRandom(call: CallExpression, context: SecurityRuleContext) {
-  if (!isMathRandomCall(call)) return;
+  if (!isMathRandom(call.expression, context.checker)) return;
   const names = landingNames(call, context);
   if (names[0] && /(?:MessageId|CorrelationId)$/i.test(names[0])) {
     return context.report(

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { tempDirectory } from '../temp-project.js';
 import { applyBaselineOptions, extractBaselineFlags } from '../../../lib/shared/reporting/baseline.js';
+import { assignFindingIds } from '../../../lib/performance/cli/finding-ids.js';
 import type { Finding } from '../../../lib/shared/types.js';
 import type { BaselineRunOptions } from '../../../lib/shared/types/baseline.js';
 import type { TestContext } from 'node:test';
@@ -38,6 +40,7 @@ const maintJson = (root: string, ...args: string[]) => JSON.parse(maint(root, '-
 const complexityFindings = (report: { findings: Finding[] }) =>
   report.findings.filter(({ ruleId }: Finding) => ruleId === 'high-branch-complexity');
 const readBaseline = (root: string) => JSON.parse(fs.readFileSync(path.join(root, 'loadwise-baseline.json'), 'utf8'));
+const sha1 = (parts: string[]) => crypto.createHash('sha1').update(parts.join('\0')).digest('hex').slice(0, 12);
 
 test('extractBaselineFlags takes an optional .json file and leaves other arguments alone', () => {
   assert.deepEqual(extractBaselineFlags(['src', '--baseline', 'src', '--json']), {
@@ -52,8 +55,8 @@ test('extractBaselineFlags takes an optional .json file and leaves other argumen
 });
 
 test('counts per key allow N copies, report stale entries, and write deterministic sections', (context) => {
-  const root = project(context, {});
-  const finding = (id: string, file = 'a.ts'): Finding => ({ ruleId: 'rule', message: 'rule', file, id });
+  const root = project(context, { 'a.ts': 'a()\n', 'b.ts': 'b()\n' });
+  const finding = (id: string, file = 'a.ts'): Finding => ({ ruleId: 'rule', message: 'rule', file, line: 1, id });
   const apply = (options: BaselineRunOptions, findings: Finding[]) =>
     applyBaselineOptions({
       options,
@@ -71,8 +74,8 @@ test('counts per key allow N copies, report stale entries, and write determinist
   const text = fs.readFileSync(path.join(root, 'loadwise-baseline.json'), 'utf8');
   assert.equal(text, JSON.stringify(JSON.parse(text), null, 2) + '\n');
   assert.deepEqual(readBaseline(root).pillars.performance.findings, [
-    { ruleId: 'rule', file: 'a.ts', fingerprint: 'aaa', count: 2 },
-    { ruleId: 'rule', file: 'b.ts', fingerprint: 'bbb', count: 1 },
+    { ruleId: 'rule', file: 'a.ts', fingerprint: sha1(['rule', 'a.ts', 'a()']), count: 2 },
+    { ruleId: 'rule', file: 'b.ts', fingerprint: sha1(['rule', 'b.ts', 'b()']), count: 1 },
   ]);
   const grown = applyFiltered({ baseline: {} }, [
     finding('aaa'),
@@ -83,6 +86,35 @@ test('counts per key allow N copies, report stale entries, and write determinist
   assert.deepEqual([grown.hidden, grown.findings.map(({ id }: Finding) => id), grown.stale], [3, ['aaa-3'], 0]);
   const fixed = applyFiltered({ baseline: {} }, [finding('aaa')]);
   assert.deepEqual([fixed.hidden, fixed.findings.length, fixed.stale], [1, 0, 2]);
+});
+
+test('identical lines told apart by their functions still match the entry older versions wrote', (context) => {
+  const call = 'return await fetch(u);';
+  const source = ['function a(u) {', call, '}', 'function b(u) {', call, '}'].join('\n');
+  const root = project(context, { 'a.ts': source });
+  const fingerprint = sha1(['rule', 'a.ts', call]);
+  fs.writeFileSync(
+    path.join(root, 'loadwise-baseline.json'),
+    JSON.stringify({
+      version: 1,
+      pillars: { performance: { findings: [{ ruleId: 'rule', file: 'a.ts', fingerprint, count: 2 }] } },
+    }),
+  );
+  const findings = assignFindingIds(
+    [2, 5].map((line: number): Finding => ({ ruleId: 'rule', message: 'rule', file: path.join(root, 'a.ts'), line })),
+    root,
+  );
+  assert.ok(findings.every(({ id }: Finding) => id !== fingerprint));
+  const result = applyBaselineOptions({
+    options: { baseline: {} },
+    pillar: 'performance',
+    findings,
+    projectRoot: root,
+    absoluteFileOf: (finding: Finding) => path.resolve(finding.file ?? ''),
+    idRoot: root,
+  });
+  assert.ok(result && 'hidden' in result);
+  assert.deepEqual([result.hidden, result.findings.length, result.stale], [2, 0, 0]);
 });
 
 test('maint --write-baseline then --baseline hides every finding', (context) => {

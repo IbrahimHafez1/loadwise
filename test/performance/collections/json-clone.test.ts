@@ -28,6 +28,47 @@ test('reports a JSON round-trip clone inside an array callback', () => {
   assert.equal(findings.length, 1);
 });
 
+test('reports bracket members and a stringified const parsed once', () => {
+  const findings = check(
+    [
+      'export function run(items: object[]) {',
+      '  for (const item of items) {',
+      "    JSON['parse'](JSON['stringify'](item));",
+      '    (JSON).parse((JSON.stringify(item)));',
+      '    const text = JSON.stringify(item);',
+      '    JSON.parse(text);',
+      '  }',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    findings.map((finding: Finding) => finding.line),
+    [3, 4, 6],
+  );
+});
+
+test('ignores a reused or reassignable stringified value and a shadowed JSON', () => {
+  const findings = check(
+    [
+      'export function run(items: object[], sizes: number[]) {',
+      '  for (const item of items) {',
+      '    const text = JSON.stringify(item);',
+      '    sizes.push(text.length, JSON.parse(text));',
+      '    let other = JSON.stringify(item);',
+      '    JSON.parse(other);',
+      '    const spaced = JSON.stringify(item, null, 2);',
+      '    JSON.parse(spaced);',
+      '  }',
+      '}',
+      'export function local(items: object[]) {',
+      '  const JSON = { parse: (text: unknown) => text, stringify: (value: unknown) => value };',
+      '  return items.map((item) => JSON.parse(JSON.stringify(item)));',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(findings, []);
+});
+
 test('ignores a one-off clone, a reviver parse and a plain parse in a loop', () => {
   const findings = check(
     [

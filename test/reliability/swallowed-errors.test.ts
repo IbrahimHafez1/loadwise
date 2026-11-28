@@ -72,6 +72,25 @@ test('test files are not checked', () => {
   assert.deepEqual(check('try { work(); } catch {}', 'src/example.spec.ts'), []);
 });
 
+test('an empty catch is accepted when a failed attempt takes a distinct fallback path', () => {
+  const sources = [
+    'function run() { try { return parse(); } catch {} }',
+    'function run(items) { for (const item of items) { try { work(item); break; } catch {} } }',
+    'function run(items) { for (const item of items) { try { return parse(item); } catch {} } }',
+    'function run(response) { try { if (matches()) return send(response); } catch {} response.statusCode = 404; response.end(); return true; }',
+  ];
+  for (const source of sources) assert.deepEqual(check(source), [], source);
+});
+
+test('conditional exits and a bare function-tail return do not explain an empty catch', () => {
+  const sources = [
+    'function run() { try { if (matches()) return parse(); } catch {} }',
+    'function run() { try { save(); return; } catch {} }',
+    'function run(items) { for (const item of items) { try { work(item); break; } catch {} markSuccess(); } }',
+  ];
+  for (const source of sources) assert.equal(check(source).length, 1, source);
+});
+
 const emptyCatch = 'function run() {\n  try {\n    work();\n  } catch {}\n}\n';
 
 // Each entry is a file path inside the project; configs lists the tsconfig folders, each including `src`.

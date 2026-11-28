@@ -8,6 +8,7 @@ import { withSyntax } from '../performance/engine/compiler.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
+import { isWithin } from '../shared/workspaces.js';
 import { checkSwallowedErrors } from './swallowed-errors.js';
 import type { Finding } from '../shared/types.js';
 
@@ -27,6 +28,36 @@ function repositoryRoot(configFolder: string): string {
   }
 }
 
+// The shallowest folders that hold the given files.
+function holdingFolders(files: readonly string[]): string[] {
+  const folders = [...new Set(files.map((file) => path.dirname(path.resolve(file))))].sort(
+    (left, right) => left.length - right.length,
+  );
+  const kept: string[] = [];
+  for (const folder of folders) if (!kept.some((parent) => isWithin(parent, folder))) kept.push(folder);
+  return kept;
+}
+
+interface VisitedConfig {
+  config: string;
+  scope?: string;
+  // A config file named on the command line.
+  explicit?: boolean;
+  fileNames: readonly string[];
+}
+
+// The folders to sweep for one visited config. A folder input sweeps that folder. A config named on
+// the command line lists exactly what it checks, so only the folders holding its sources are swept.
+// An unfiltered monorepo sweeps the repository, including scripts between the packages.
+function sweptFolders({ config, scope, explicit, fileNames }: VisitedConfig): string[] {
+  if (explicit) {
+    return holdingFolders(
+      fileNames.filter((file) => implementationFile.test(file) && (!scope || isWithin(scope, file))),
+    );
+  }
+  return [scope ?? repositoryRoot(path.dirname(path.resolve(config)))];
+}
+
 function checkStandaloneFile(absolute: string): Finding[] {
   const sourceFile = bundled.createSourceFile(
     absolute,
@@ -34,6 +65,7 @@ function checkStandaloneFile(absolute: string): Finding[] {
     bundled.ScriptTarget.Latest,
     true,
   );
+  if (sourceFile.parseDiagnostics?.length) return [];
   const relative = relativeToProject(absolute).replaceAll('\\', '/');
   const findings = withSyntax(bundled, () => checkSwallowedErrors(sourceFile, relative));
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));
@@ -61,4 +93,4 @@ function standaloneFindings(roots: Iterable<string>, isScanned: (file: string) =
   return findings;
 }
 
-export { standaloneFindings, repositoryRoot };
+export { standaloneFindings, repositoryRoot, sweptFolders };

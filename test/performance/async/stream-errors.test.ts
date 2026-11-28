@@ -130,6 +130,19 @@ test('pipe fix uses require in CommonJS and skips sync functions', onBundledEngi
   assert.equal(syncFinding.fix, undefined);
 });
 
+test('stays silent on pipes in test files and still reports production pipes', onBundledEngine, (context) => {
+  const source = "const fs = require('node:fs');\nmodule.exports = (res) => { fs.createReadStream('a').pipe(res); };";
+  const { findings: scanned } = scanWithFixes(context, {
+    'src/copy.cjs': source,
+    'src/__tests__/x.test.js': source,
+  });
+  const files = scanned
+    .filter((finding) => finding.ruleId === 'stream-pipe-unhandled-error')
+    .map((finding) => requireText(finding.file));
+  assert.equal(files.length, 1);
+  assert.match(files[0], /copy\.cjs$/);
+});
+
 // ---- json-parse-unguarded ----
 
 test('reports JSON.parse of request, message, file and env input outside try', () => {
@@ -175,6 +188,29 @@ test('stays silent inside try/catch and on internal values', () => {
     'export function f(text: string) { return JSON.parse(text); }',
     'export function g(cached: string) { const value = JSON.stringify({ a: 1 }); return JSON.parse(value); }',
     'export function k(input: { value: string }) { return JSON.parse(input.value); }',
+  ];
+  for (const source of quiet) assert.deepEqual(parse(source), [], source);
+});
+
+test('reports bracket and parenthesized parse calls and fields destructured from request input', () => {
+  const sources = [
+    "export async function h(req: any, res: any) { res.json(JSON['parse'](req.body.payload)); }",
+    'export async function h(req: any, res: any) { res.json((JSON).parse(req.body.payload)); }',
+    'export async function h(req: any, res: any) { const { raw } = req.body; res.json(JSON.parse(raw)); }',
+    'export async function h(req: any, res: any) { const { raw: text = "{}" } = req.query; res.json(JSON.parse(text)); }',
+    'export async function h(req: any, res: any) { const { body } = req; res.json(JSON.parse(body)); }',
+  ];
+  for (const source of sources) assert.equal(parse(source).length, 1, source);
+});
+
+test('stays silent on a shadowed JSON and on fields destructured from internal values', () => {
+  const quiet = [
+    'const JSON = { parse: (text: string) => text };\nexport async function h(req: any, res: any) { res.json(JSON.parse(req.body.payload)); }',
+    'export async function h(req: any, res: any) { const JSON = { parse: (text: string) => text }; res.json(JSON["parse"](req.body.payload)); }',
+    'export async function h(req: any, res: any) { const { raw } = { raw: "{}" }; res.json(JSON.parse(raw)); }',
+    'export async function h(req: any, res: any) { const { ...rest } = req.body; res.json(JSON.parse(rest)); }',
+    'export async function h(req: any, res: any) { const { user } = req; res.json(JSON.parse(user)); }',
+    'declare const fs: any;\nexport function load(p: string) { const { length } = fs.readFileSync(p, "utf8"); return JSON.parse(length); }',
   ];
   for (const source of quiet) assert.deepEqual(parse(source), [], source);
 });
