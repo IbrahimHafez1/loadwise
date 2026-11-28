@@ -54,7 +54,7 @@ const SITE_RULES_TAB = 'Rules';
 const SITE_MARKER_PATTERN =
   /\{\/\* loadwise:rules:start checker=([a-z]+) group=([a-z0-9-]+) \*\/\}[\s\S]*?\{\/\* loadwise:rules:end \*\/\}/g;
 // Characters that start markup, an expression or emphasis in MDX prose.
-const MDX_SPECIAL_PATTERN = /[<>{}*]/g;
+const MDX_SPECIAL_PATTERN = /[\\<>{}*]/g;
 
 interface NavigationGroup {
   group: string;
