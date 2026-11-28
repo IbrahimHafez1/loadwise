@@ -1,10 +1,10 @@
 // `--fix`: shows each available site fix as a diff and applies the ones the user accepts.
-import fs from 'node:fs';
 import path from 'node:path';
 import { askChoice, labelledLines } from '../../shared/fix/fix-terminal.js';
 import { applyFix } from './apply-fix.js';
 import type { WrittenByFile } from './apply-fix.js';
 import { applyFixSafely } from '../../shared/fix/fix-safety.js';
+import { projectFileAccess } from '../../shared/fix/project-file-access.js';
 import { diffLines } from './fix-text.js';
 import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-presentation.js';
 import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
@@ -18,35 +18,6 @@ type CheckerHistory = NonNullable<ReturnType<typeof FixHistory.checkerHistory>>;
 
 // A finding that carries its fix.
 type FixableFinding = Finding & { fix: FindingFix };
-
-const byteOrderMark = '\uFEFF';
-
-// Fix changes name project-relative files. A byte order mark is kept out of the matched text and
-// written back.
-function projectFiles(root: string): FileAccessors {
-  const resolvedRoot = path.resolve(root);
-  const marked = new Set<string>();
-  function resolveSafe(file: string): string {
-    if (file.includes('\0')) throw new Error('Invalid file path outside project root: ' + file);
-    const absolute = path.resolve(resolvedRoot, file);
-    const relative = path.relative(resolvedRoot, absolute);
-    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
-      throw new Error('Refusing to access file outside project root: ' + file);
-    }
-    return absolute;
-  }
-  return {
-    readFile(file) {
-      const text = fs.readFileSync(resolveSafe(file), 'utf8');
-      if (!text.startsWith(byteOrderMark)) return text;
-      marked.add(file);
-      return text.slice(1);
-    },
-    writeFile(file, text) {
-      fs.writeFileSync(resolveSafe(file), (marked.has(file) ? byteOrderMark : '') + text);
-    },
-  };
-}
 
 function printFix(finding: Finding, fix: FindingFix, index: number, total: number): void {
   console.log(`\n[${index}/${total}] ${finding.file}:${finding.line}:${finding.column} [${finding.ruleId}]`);
@@ -136,7 +107,7 @@ function applyChosenFixes(
   const history = checkerHistory(root, root, 'maint');
   const findingsById = new Map<string, Finding>();
   for (const finding of findings) if (finding.id !== undefined) findingsById.set(finding.id, finding);
-  const files = projectFiles(root);
+  const files = projectFileAccess([root]);
   withoutComments(findings, comments);
   const tracker = createWriteTracker();
   const written: WrittenByFile = new Map();
@@ -241,7 +212,7 @@ async function applyFixes(
   const fixable = findings.filter(
     (finding): finding is FixableFinding => Boolean(finding.fix) && (!all || !finding.fix?.requiresReview),
   );
-  const files = projectFiles(root);
+  const files = projectFileAccess([root]);
   withoutComments(findings, comments);
   const tracker = createWriteTracker();
   const written: WrittenByFile = new Map();

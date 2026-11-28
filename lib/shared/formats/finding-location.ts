@@ -34,4 +34,4 @@ function repositoryPathFor(findingRoot: string, repositoryDirectory = findingRoo
       .join('/');
 }
 
-export { findingLevel, repositoryPathFor };
+export { findingLevel, findRepositoryRoot, repositoryPathFor };

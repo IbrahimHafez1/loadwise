@@ -313,6 +313,7 @@ function runFixMode(
       json: format === 'json',
       checker: 'sec',
       project: historyProject,
+      roots: [project ?? '.', ...positionals],
       ...fixPresentation(values),
     });
   }
@@ -325,6 +326,7 @@ function runFixMode(
     all: values.yes,
     checker: 'sec',
     project: historyProject,
+    roots: [project ?? '.', ...positionals],
     withheld,
     ...fixPresentation(values),
   });
