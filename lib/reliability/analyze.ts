@@ -26,7 +26,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
   const findings = [
     ...checkSwallowedErrors(sourceFile, file),
     ...checkInsertTerminators(sourceFile, file),
-    ...checkSuspiciousLogic(sourceFile, file, program.getCompilerOptions()),
+    ...checkSuspiciousLogic(sourceFile, file, program.getCompilerOptions(), checker),
     ...checkBoundaryAccess(sourceFile, file, checker),
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),

@@ -123,6 +123,45 @@ test('forEach with an async callback that awaits is reported', () => {
   assert.match(finding.message, /^`forEach` ignores the promises its async callback returns/);
 });
 
+test('forEach with an async callback that awaits is reported on an untyped receiver', () => {
+  const sources = [
+    'export async function run(xs: any) {\n  xs.forEach(async (x: string) => { await sendEmail(x); });\n}',
+    'export function run(xs: any) {\n  xs.forEach(async (x: string) => { await sendEmail(x); });\n}',
+  ];
+  for (const source of sources) assert.equal(reported(source).length, 1, source);
+});
+
+test('forEach on an untyped receiver stays quiet without an awaiting async callback or when awaited', () => {
+  const quiet = [
+    'export async function run(xs: any) {\n  xs.forEach((x: string) => { sendEmail(x).catch(() => 0); });\n}',
+    'export async function run(xs: any) {\n  xs.forEach(async (x: string) => syncValue());\n}',
+    'export async function run(xs: any) {\n  await xs.forEach(async (x: string) => { await sendEmail(x); });\n}',
+    'export async function run(xs: any) {\n  const done = xs.forEach(async (x: string) => { await sendEmail(x); });\n  return done;\n}',
+  ];
+  for (const source of quiet) assert.deepEqual(reported(source), [], source);
+});
+
+test('PromisePrototypeThen with a rejection handler is handled like a two-argument then', () => {
+  const primordial =
+    'declare function PromisePrototypeThen<T>(p: Promise<T>, ok?: (v: T) => unknown, err?: (e: unknown) => unknown): Promise<unknown>;\n';
+  const lines = (body: string) =>
+    reported(`${primordial}export async function run() {\n${body}\n}`).map((finding: Finding) => finding.line);
+  assert.deepEqual(lines("  PromisePrototypeThen(sendEmail('a'), () => 1, (error) => error);"), []);
+  assert.deepEqual(lines("  PromisePrototypeThen(sendEmail('a'), undefined, console.error);"), []);
+  assert.deepEqual(
+    lines(
+      "  PromisePrototypeThen(sendEmail('a'), () => 1);\n  PromisePrototypeThen(sendEmail('a'), () => 1, null);\n  PromisePrototypeThen(sendEmail('a'), () => 1, undefined);",
+    ),
+    [10, 11, 12],
+  );
+});
+
+test('a project function with another name taking a rejection callback is still reported', () => {
+  const source = `declare function thenLater<T>(p: Promise<T>, ok: () => void, err: () => void): Promise<void>;
+export async function run() {\n  thenLater(sendEmail('a'), () => 1, () => 2);\n}`;
+  assert.equal(reported(source).length, 1);
+});
+
 test('forEach with a synchronous callback, an async callback without await, or a for-of loop is quiet', () => {
   assert.deepEqual(reported('export async function run() {\n  items.forEach((item) => syncValue());\n}'), []);
   assert.deepEqual(reported('export async function run() {\n  items.forEach(async (item) => syncValue());\n}'), []);
