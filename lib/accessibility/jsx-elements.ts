@@ -54,6 +54,18 @@ function attributeValue(attribute: JsxAttribute): MarkupAttributeValue {
   return text === undefined ? { kind: 'dynamic' } : { kind: 'static', text };
 }
 
+// A bare React prop is true, while an explicit empty string or numeric zero switches autoplay off.
+function isFalsyAutoplay(attribute: JsxAttribute): boolean {
+  const initializer = attribute.initializer;
+  if (!initializer) return false;
+  const expression = ts.isJsxExpression(initializer) ? initializer.expression : initializer;
+  if (!expression) return false;
+  const literal = unwrapExpression(expression);
+  const text = staticExpressionText(literal);
+  if (ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) return text === '';
+  return text !== undefined && Number(text) === 0;
+}
+
 const propagationOnlyCalls: ReadonlySet<string> = new Set(['stopPropagation', 'preventDefault']);
 
 function isPropagationOnlyCall(statement: Node): boolean {
@@ -97,6 +109,7 @@ function translateAttributes(
     }
     const name = htmlAttributeName(attribute.name.getText(sourceFile));
     if (name === 'onclick' && isPropagationOnlyHandler(attribute)) continue;
+    if (name === 'autoplay' && isFalsyAutoplay(attribute)) continue;
     attributes.push({ name, value: attributeValue(attribute), ...position(sourceFile, attribute.name) });
   }
   return { attributes, hasSpreadAttributes };
@@ -173,7 +186,11 @@ function collectElements(sourceFile: SourceFile, node: Node, into: MarkupElement
     return;
   }
   if (collectConditionalElements(sourceFile, node, into, isConditional)) return;
-  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, isConditional));
+  // A function produced inside a JSX expression may be called zero times, even when its enclosing element renders.
+  const isJsxCallback =
+    (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
+    ts.findAncestor(node, ts.isJsxExpression) !== undefined;
+  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, isConditional || isJsxCallback));
 }
 
 function jsxDocument(sourceFile: SourceFile, file: string): MarkupDocument {

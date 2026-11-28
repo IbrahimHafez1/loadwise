@@ -385,8 +385,8 @@ const linkTextNotDescriptive: ElementRule = (element, { document, ancestors }) =
   ];
 };
 
-// A boolean attribute is on by being present, whatever its text: HTML and React both read `autoplay="false"` as on. JSX
-// `{false}` and any other computed value are kept dynamic, so they stay unreported.
+// HTML boolean attributes are on by being present. The JSX translator omits falsy literal autoplay props and keeps
+// computed values dynamic, so only statically enabled autoplay is reported.
 function isSwitchedOn(element: MarkupElement, name: string): boolean {
   return staticAttributeText(element, name) !== undefined;
 }
@@ -502,11 +502,11 @@ function includesOtherTemplates(document: MarkupDocument): boolean {
 
 type HeadingLevel = number | 'unknown' | undefined;
 
-// An element with `role="heading"` is a heading at its `aria-level`; a computed role or level could make a heading of any
-// level, a component could hold one, and a native heading with another role is not a heading at all.
+// An element with `role="heading"` is a heading at its `aria-level`. A computed role or level could make a heading of
+// any level, and a native heading with another role is not a heading at all.
 function headingLevel(element: MarkupElement): HeadingLevel {
   const role = attributeNamed(element, 'role');
-  if (!element.isIntrinsic || role?.value.kind === 'dynamic') return 'unknown';
+  if (role?.value.kind === 'dynamic') return 'unknown';
   if (!role) return Number(headingTag.exec(element.tagName)?.[1]) || undefined;
   if (role.value.text.trim().toLowerCase().split(/\s+/)[0] !== 'heading') return undefined;
   const level = attributeNamed(element, 'aria-level');
@@ -534,8 +534,7 @@ interface HeadingWalk {
 }
 
 // A heading that may not render, or that sits beside its exclusive alternative, cannot be compared with its neighbours,
-// so tracking starts over at it. A component between two headings may hold the heading that fills the gap, so tracking
-// starts over after one too.
+// so tracking starts over at it.
 function trackHeading(
   walk: HeadingWalk,
   element: MarkupElement,
@@ -554,6 +553,11 @@ function trackHeading(
 
 // A certainly hidden element and everything in it are outside the outline, so they are skipped altogether.
 function walkHeadings(walk: HeadingWalk, element: MarkupElement, isUncertain: boolean): void {
+  // Components decide whether to render their children. A spread can change an element's role or hide its subtree.
+  if (!element.isIntrinsic || element.hasSpreadAttributes) {
+    walk.previousLevel = undefined;
+    return;
+  }
   if (isCertainlyHidden(element)) return;
   const isUncertainHere = isUncertain || element.isConditional === true || isPossiblyHidden(element);
   const level = headingLevel(element);

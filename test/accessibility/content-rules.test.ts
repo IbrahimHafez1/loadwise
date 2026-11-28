@@ -186,6 +186,46 @@ test('input-missing-autocomplete flags personal-data inputs without autocomplete
   );
 });
 
+test('media-autoplay uses React truthiness for literal autoplay props', () => {
+  assertJsx(
+    'a11y-media-autoplay',
+    ['<video autoPlay="false" />', '<video autoPlay={"0"} />', '<video autoPlay={1} />'],
+    ['<video autoPlay="" />', '<video autoPlay={""} />', '<video autoPlay={0} />', '<video autoPlay={-0} />'],
+  );
+});
+
+test('heading-level-skipped does not compare headings rendered by a callback with outside headings', () => {
+  assertJsx(
+    'a11y-heading-level-skipped',
+    ['<main><h2>A</h2><h4>B</h4></main>', 'memo(() => <main><h2>A</h2><h4>B</h4></main>)'],
+    ['<main><h2>A</h2>{items.map((item) => <h1>{item}</h1>)}<h3>B</h3></main>'],
+  );
+});
+
+test('heading-level-skipped treats markup with spread attributes as uncertain', () => {
+  assertJsx(
+    'a11y-heading-level-skipped',
+    [],
+    [
+      '<main><h2>A</h2><h4 {...{hidden: true}}>B</h4></main>',
+      '<main><h2>A</h2><section {...{hidden: true}}><h4>B</h4></section></main>',
+      '<main><h2>A</h2><div hidden {...{hidden: false}}><h3>B</h3></div><h4>C</h4></main>',
+    ],
+  );
+});
+
+test('heading-level-skipped treats custom component children as uncertain', () => {
+  assertJsx(
+    'a11y-heading-level-skipped',
+    [],
+    [
+      '<main><h2>A</h2><Card><h1>Unused</h1></Card><h3>B</h3></main>',
+      '<main><h2>A</h2><Card><section><h1>Unused</h1></section></Card><h3>B</h3></main>',
+      '<main><h2>A</h2><Card hidden><h3>B</h3></Card><h4>C</h4></main>',
+    ],
+  );
+});
+
 test('heading-level-skipped flags a jump of more than one level within one root', () => {
   assertJsx(
     'a11y-heading-level-skipped',

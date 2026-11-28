@@ -46,8 +46,8 @@ export interface MarkupElement {
    */
   staticText?: string;
   /**
-   * True when the element may not render: a template directive (`v-if`, `*ngIf`) or a JSX conditional or logical
-   * expression decides it. Rules that compare elements in order cannot compare two that may exclude each other.
+   * True when the element may not render, such as inside a template directive, JSX branch, or runtime callback.
+   * Rules that compare elements in order cannot compare two that may exclude each other.
    */
   isConditional?: boolean;
   /** The direct and nested children, in source order. */
