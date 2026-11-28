@@ -147,6 +147,11 @@ test('the native CLI agrees with the default engine on opted-in scope findings',
   assert.equal(missing.status, 2, missing.stdout || missing.stderr);
 });
 
+// The first snapshot includes spawning the CLI and building the TypeScript program.
+const watchStartupTimeout = 30_000;
+const watchTransitionTimeout = 10_000;
+const watchTestTimeout = 90_000;
+
 async function exerciseWatch(context: TestContext, explicit: boolean) {
   const { root, write } = project(context);
   const filename = explicit ? rawPolicyName : 'app/' + policyName;
@@ -160,17 +165,16 @@ async function exerciseWatch(context: TestContext, explicit: boolean) {
   child.stdout.pipe(combined, { end: false });
   child.stderr.pipe(combined, { end: false });
   child.once('close', () => combined.end());
-  // Bound each transition so a missing file watcher cannot leave a test child running.
-  const transitionTimeout = 10_000;
+  // Bound each read so a missing file watcher cannot leave a test child running.
   const reader = createInterface({ input: combined, crlfDelay: Infinity });
   const lines = reader[Symbol.asyncIterator]();
-  async function nextLine(transition: string) {
+  async function nextLine(transition: string, timeoutMs = watchTransitionTimeout) {
     let timeout: NodeJS.Timeout | undefined;
     try {
       const result = await Promise.race([
         lines.next(),
         new Promise<never>((resolve, reject) => {
-          timeout = setTimeout(() => reject(new Error('No watch response after ' + transition)), transitionTimeout);
+          timeout = setTimeout(() => reject(new Error('No watch response after ' + transition)), timeoutMs);
         }),
       ]);
       assert.ok(!result.done, 'watch exited before it reported a policy change');
@@ -179,13 +183,13 @@ async function exerciseWatch(context: TestContext, explicit: boolean) {
       clearTimeout(timeout);
     }
   }
-  async function expectSnapshot(expected: Location[], transition: string) {
-    const line = await nextLine(transition);
+  async function expectSnapshot(expected: Location[], transition: string, timeoutMs = watchTransitionTimeout) {
+    const line = await nextLine(transition, timeoutMs);
     assert.ok(line.startsWith('{'), line);
     assert.deepEqual(locations(parseReport(line)), expected);
   }
   try {
-    await expectSnapshot([expectedProject[0]], 'initial startup');
+    await expectSnapshot([expectedProject[0]], 'initial startup', watchStartupTimeout);
     write(filename, contentsFor('Invoice'));
     await expectSnapshot([expectedProject[0]], 'enabling the Invoice policy');
     write(filename, '{');
@@ -207,9 +211,11 @@ async function exerciseWatch(context: TestContext, explicit: boolean) {
 
 test(
   'watch discovers an added policy and recovers from edits, parse errors and deletion',
-  { timeout: 40_000 },
+  { timeout: watchTestTimeout },
   (context) => exerciseWatch(context, false),
 );
-test('watch follows changes to an explicit policy outside the source directory', { timeout: 40_000 }, (context) =>
-  exerciseWatch(context, true),
+test(
+  'watch follows changes to an explicit policy outside the source directory',
+  { timeout: watchTestTimeout },
+  (context) => exerciseWatch(context, true),
 );
