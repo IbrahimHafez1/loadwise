@@ -4,16 +4,19 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
-import { fileMentions, libraryFunction, resolveConstant, propertyKeyName, findProperty } from './shared.js';
+import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
+import { fileMentions, libraryFunction, resolveConstant, propertyKeyName, findProperty, referencesOf } from './shared.js';
 import { enclosingBranches } from '../exposure/literals.js';
 import type {
   BinaryExpression,
   CallExpression,
   Expression,
+  Identifier,
   Node,
   PropertyAssignment,
   ShorthandPropertyAssignment,
   SourceFile,
+  VariableDeclaration,
 } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
 
@@ -29,6 +32,11 @@ const tlsMessage =
 const selfSignedOptIn =
   /ALLOW_SELF_SIGNED|ALLOW_INSECURE|ALLOW_UNAUTHORIZED|SKIP_TLS_VERIFY|INSECURE_SKIP_VERIFY|IGNORE_SSL|IGNORE_TLS|ACCEPT_INVALID_CERTS|accept_invalid_certs|ignoreSSLIssues|allowUnauthorized|rejectUnauthorized\s*===\s*false/i;
 const loopbackCondition = /\b(?:localhost|127\.0\.0\.1|::1|isLoopback)/i;
+// Options through which a caller asks for unverified connections.
+const userOptionName =
+  /^(?:ignore(?:HTTPS|SSL|TLS|Cert|Certificate)Errors|insecure|allowInsecure\w*|rejectUnauthorized|strictSSL|verify\w*|(?:skip|disable|no)(?:Tls|Ssl|Cert)\w*)$/i;
+const userOptionReason =
+  'Disabled only when a caller sets an explicit option; confirm the option is off by default and documented as insecure.';
 // libpq `sslmode` values that encrypt without verifying the certificate.
 const unverifiedSslModes = new Set(['require', 'prefer', 'allow', 'no-verify']);
 
@@ -72,10 +80,23 @@ function isExplicitOptIn(node: Node) {
   return false;
 }
 
+function namesUserOption(condition: Node): boolean {
+  if (ts.isIdentifier(condition) && userOptionName.test(condition.text)) return true;
+  return ts.forEachChild(condition, namesUserOption) ?? false;
+}
+
+// `if (params.ignoreHTTPSErrors) options.rejectUnauthorized = false`: the caller turns it off.
+function isGuardedByUserOption(node: Node) {
+  for (const { condition } of enclosingBranches(node)) if (namesUserOption(condition)) return true;
+  return false;
+}
+
 function reportTlsOverride(node: Node, context: SecurityRuleContext, message = tlsMessage) {
   if (isExplicitOptIn(node)) return;
   if (context.fileContext.underNonProductionGuard(node))
     return context.report(node, 'tls-verification-disabled', message, 'Disabled only outside production.');
+  if (isGuardedByUserOption(node))
+    return context.report(node, 'tls-verification-disabled', message, userOptionReason);
   context.report(node, 'tls-verification-disabled', message);
 }
 
@@ -149,10 +170,48 @@ function checkMysqlTls(call: CallExpression, context: SecurityRuleContext) {
   }
 }
 
+function isExported(declaration: VariableDeclaration) {
+  const statement = declaration.parent.parent;
+  return (
+    ts.isVariableStatement(statement) &&
+    (ts.getModifiers(statement) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  );
+}
+
+// `{ ...base, rejectUnauthorized: true }`: the spread object sets the key itself after `base`.
+function overridesSpread(reference: Identifier, key: string) {
+  const spread = reference.parent;
+  if (!ts.isSpreadAssignment(spread) || spread.expression !== reference) return false;
+  const effective = effectiveProperty(spread.parent, key);
+  return effective !== undefined && effective !== 'unknown' && effective.parent === spread.parent;
+}
+
+// `const base = { rejectUnauthorized: false }` whose every use is a spread that sets the option
+// again, so the value never reaches a connection.
+function isOverriddenAtEveryUse(property: PropertyAssignment, key: string, context: SecurityRuleContext) {
+  const object = property.parent;
+  if (effectiveProperty(object, key) !== property) return false;
+  let value: Node = object;
+  while (ts.isOuterExpression(value.parent)) value = value.parent;
+  const declaration = value.parent;
+  if (
+    !ts.isVariableDeclaration(declaration) ||
+    declaration.initializer !== value ||
+    !ts.isIdentifier(declaration.name) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const) ||
+    isExported(declaration)
+  )
+    return false;
+  const references = referencesOf(declaration.name, context.sourceFile, context.checker);
+  return references.length > 0 && references.every((reference) => overridesSpread(reference, key));
+}
+
 function checkTlsProperty(property: PropertyAssignment, context: SecurityRuleContext) {
-  if (!verificationOptions.has(propertyKeyName(property.name) ?? '')) return;
-  if (ts.skipOuterExpressions(property.initializer).kind === ts.SyntaxKind.FalseKeyword)
-    reportTlsOverride(property, context);
+  const key = propertyKeyName(property.name);
+  if (key === undefined || !verificationOptions.has(key)) return;
+  if (ts.skipOuterExpressions(property.initializer).kind !== ts.SyntaxKind.FalseKeyword) return;
+  if (isOverriddenAtEveryUse(property, key, context)) return;
+  reportTlsOverride(property, context);
 }
 
 function environmentVariableName(target: Node) {

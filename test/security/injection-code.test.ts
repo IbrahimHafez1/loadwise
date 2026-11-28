@@ -61,6 +61,40 @@ test('request data evaluated as code is reported', () => {
   );
 });
 
+test('indirect eval and eval through the global object are reported', () => {
+  const source = route(
+    '(0, eval)(req.body.code);',
+    'globalThis.eval(req.body.code);',
+    "globalThis['eval'](req.body.code);",
+    '(0, globalThis.eval)(req.body.code);',
+    'window.eval(req.body.code);',
+  );
+  assert.deepEqual(findings(source, 'code-injection'), [9, 10, 11, 12, 13]);
+});
+
+test('a local eval, an eval method and a shadowed global object are silent', () => {
+  const source = [
+    "import express from 'express';",
+    'const app = express();',
+    'const tools = { eval: (code: string) => code };',
+    'const globalThis = { eval: (code: string) => code };',
+    "app.post('/x', (req, res, window: { eval(code: string): void }) => {",
+    '  tools.eval(req.body.code);',
+    '  (0, tools.eval)(req.body.code);',
+    '  globalThis.eval(req.body.code);',
+    '  window.eval(req.body.code);',
+    '});',
+  ].join('\n');
+  assert.deepEqual(findings(source, 'code-injection'), []);
+  const localEval = [
+    "import express from 'express';",
+    'const app = express();',
+    'function eval(code: string) { return code; }',
+    "app.post('/x', (req, res) => { eval(req.body.code); (0, eval)(req.body.code); });",
+  ].join('\n');
+  assert.deepEqual(findings(localEval, 'code-injection'), []);
+});
+
 test('constant code, functions passed to timers, guarded plugin names and parsed data are silent', () => {
   const source = route(
     "eval('1 + 1');",

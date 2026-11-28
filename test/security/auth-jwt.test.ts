@@ -141,6 +141,27 @@ test('jwt-verify-without-algorithms is default for asymmetric keys and key callb
   assert.deepEqual(summary(untyped, 'jwt-verify-without-algorithms'), summary(typed, 'jwt-verify-without-algorithms'));
 });
 
+test('jwt-verify-without-algorithms reports a callback in the options position and algorithms set to nothing', () => {
+  const source = [
+    "import jwt from 'jsonwebtoken';",
+    'type Done = (error: unknown, decoded: unknown) => void;',
+    'function onVerified(error: unknown, decoded: unknown) {}',
+    'export function check(token: string, publicKey: string, cb: any, finish: Done) {',
+    '  jwt.verify(token, publicKey, cb);',
+    '  jwt.verify(token, publicKey, finish);',
+    '  jwt.verify(token, publicKey, onVerified);',
+    '  jwt.verify(token, publicKey, { algorithms: undefined });',
+    '  jwt.verify(token, publicKey, { algorithms: null, audience: "api" });',
+    '}',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source, jwtTypes);
+  assert.deepEqual(
+    summary(typed, 'jwt-verify-without-algorithms').map(([line]) => line),
+    [5, 6, 7, 8, 9],
+  );
+  assert.deepEqual(summary(untyped, 'jwt-verify-without-algorithms'), summary(typed, 'jwt-verify-without-algorithms'));
+});
+
 test('jwt-verify-without-algorithms is silent when algorithms are pinned, options are not literal, or the call is another verify', () => {
   const findings = lint(
     [

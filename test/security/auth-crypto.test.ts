@@ -97,6 +97,38 @@ test('random value flow survives type-only assertions and satisfies expressions'
   assert.deepEqual(summary(untyped, 'insecure-random-for-secret'), summary(typed, 'insecure-random-for-secret'));
 });
 
+test('insecure-random-for-secret follows bracket access and const aliases of Math.random', () => {
+  const source = [
+    'const { random } = Math;',
+    'const { random: rand } = Math;',
+    'const pick = Math.random;',
+    "export const resetToken = Math['random']().toString(36);",
+    'export const sessionId = random().toString(36);',
+    'export const apiKey = rand().toString(36);',
+    'export const csrfToken = pick().toString(36);',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source);
+  assert.deepEqual(lines(typed, 'insecure-random-for-secret'), [4, 5, 6, 7]);
+  assert.deepEqual(summary(untyped, 'insecure-random-for-secret'), summary(typed, 'insecure-random-for-secret'));
+});
+
+test('insecure-random-for-secret is silent for a local Math or a non-const alias', () => {
+  const findings = lint(
+    [
+      'const Math = { random: () => 4 };',
+      'let pick = globalThis.Math.random;',
+      'pick = () => 4;',
+      'export function make() {',
+      '  const token = Math.random().toString(36);',
+      '  const secret = pick().toString(36);',
+      '  return { token, secret };',
+      '}',
+      'export function rotate(random: () => number) { const resetToken = random(); return resetToken; }',
+    ].join('\n'),
+  );
+  assert.deepEqual(summary(findings, 'insecure-random-for-secret'), []);
+});
+
 test('insecure-random-for-secret is contextual for plain identifiers and silent for non-secret names', () => {
   const findings = lint(
     [
@@ -256,6 +288,63 @@ test('tls-verification-disabled reports literal overrides and demotes non-produc
     [6, false],
     [7, true],
     [8, true],
+  ]);
+});
+
+test('tls-verification-disabled skips a base object that every use overrides', () => {
+  const findings = lint(
+    [
+      "import https from 'node:https';",
+      'const base = { rejectUnauthorized: false, keepAlive: true };',
+      'export const agent = new https.Agent({ ...base, rejectUnauthorized: true });',
+      "export const request = (host: string) => https.request({ host, ...base, 'rejectUnauthorized': true });",
+      'const strict = { strictSSL: false } as const;',
+      'export const client = { ...strict, strictSSL: true };',
+    ].join('\n'),
+  );
+  assert.deepEqual(summary(findings, 'tls-verification-disabled'), []);
+});
+
+test('tls-verification-disabled still reports a base object that reaches a connection unchanged', () => {
+  const source = [
+    "import https from 'node:https';",
+    'declare const extra: object;',
+    'const spreadOnly = { rejectUnauthorized: false };',
+    'export const a = new https.Agent({ ...spreadOnly, keepAlive: true });',
+    'const overriddenFirst = { rejectUnauthorized: false };',
+    'export const b = new https.Agent({ rejectUnauthorized: true, ...overriddenFirst });',
+    'const partly = { rejectUnauthorized: false };',
+    'export const c = new https.Agent({ ...partly, rejectUnauthorized: true });',
+    'export const d = new https.Agent(partly);',
+    'const hidden = { rejectUnauthorized: false };',
+    'export const e = new https.Agent({ ...hidden, rejectUnauthorized: true, ...extra });',
+    'export const shared = { rejectUnauthorized: false };',
+    'export const f = new https.Agent({ ...shared, rejectUnauthorized: true });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [3, 5, 7, 10, 12]);
+});
+
+test('tls-verification-disabled is contextual when a caller option guards the override', () => {
+  const source = [
+    'export function options(params: { ignoreHTTPSErrors?: boolean }, defaults: { ignoreHTTPSErrors?: boolean }) {',
+    '  const options: Record<string, unknown> = {};',
+    '  if (params.ignoreHTTPSErrors || defaults.ignoreHTTPSErrors) options.rejectUnauthorized = false;',
+    '  return options;',
+    '}',
+    'export function agentOptions(insecure: boolean, strictSSL?: boolean) {',
+    '  const tls = insecure ? { rejectUnauthorized: false } : {};',
+    '  if (strictSSL === false) return { ...tls, strictSSL: false };',
+    '  return tls;',
+    '}',
+    'export function unguarded(cache: boolean) {',
+    '  return cache ? { rejectUnauthorized: false } : {};',
+    '}',
+  ].join('\n');
+  assert.deepEqual(summary(lint(source), 'tls-verification-disabled'), [
+    [3, true],
+    [7, true],
+    [8, true],
+    [12, false],
   ]);
 });
 
