@@ -3,10 +3,10 @@
 // `$env/static/public`). The prefix, not the code that reads it, decides the exposure, so the
 // variable is public wherever it is read; only its name is reported, never a value.
 import { ts } from '../../performance/engine/compiler.js';
-import { unwrap } from './literals.js';
+import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { projectDeclares } from './package-manifest.js';
 import type { ElementAccessExpression, Expression, ImportSpecifier, Node, PropertyAccessExpression } from 'typescript';
-import type { SecurityRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
 
 const ruleId = 'client-env-secret-exposed';
 // Next.js, Create React App and Expo inline these from `process.env`. Nuxt's `NUXT_PUBLIC_` only
@@ -44,15 +44,35 @@ function report(node: Node, name: string, prefix: string, context: SecurityRuleC
   );
 }
 
-function isProcessEnv(receiver: Expression) {
+function isDeclaredAmbient(declaration: Node) {
+  return (
+    declaration.getSourceFile().isDeclarationFile ||
+    ts.findAncestor(
+      declaration,
+      (node) =>
+        ts.canHaveModifiers(node) &&
+        (ts.getModifiers(node) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword),
+    ) !== undefined
+  );
+}
+
+// The build replaces only the free `process`: a local `const process` or parameter shadows it, but
+// `declare const process: ...` types the global without binding a new one.
+function isGlobalProcess(node: Expression, checker: CheckerAdapter) {
+  if (isUnshadowedGlobal(node, 'process', checker)) return true;
+  if (!ts.isIdentifier(node) || node.text !== 'process') return false;
+  const declarations = checker.getSymbolAtLocation(node)?.declarations ?? [];
+  return declarations.every(isDeclaredAmbient);
+}
+
+function isProcessEnv(receiver: Expression, checker: CheckerAdapter) {
   if (!ts.isPropertyAccessExpression(receiver) || receiver.name.text !== 'env') return false;
-  const root = unwrap(receiver.expression);
-  return ts.isIdentifier(root) && root.text === 'process';
+  return isGlobalProcess(unwrapExpression(receiver.expression), checker);
 }
 
 function isImportMetaEnv(receiver: Expression) {
   if (!ts.isPropertyAccessExpression(receiver) || receiver.name.text !== 'env') return false;
-  const meta = unwrap(receiver.expression);
+  const meta = unwrapExpression(receiver.expression);
   return ts.isMetaProperty(meta) && meta.keywordToken === ts.SyntaxKind.ImportKeyword && meta.name.text === 'meta';
 }
 
@@ -69,22 +89,16 @@ function importedFromSvelteKitPublic(specifier: ImportSpecifier) {
 }
 
 function prefixesFor(receiver: Expression, context: SecurityRuleContext) {
-  if (isProcessEnv(receiver)) return processEnvPrefixes;
+  if (isProcessEnv(receiver, context.checker)) return processEnvPrefixes;
   if (isImportMetaEnv(receiver)) return importMetaEnvPrefixes;
   return isSvelteKitPublicEnv(receiver, context) ? [svelteKitPublicPrefix] : undefined;
 }
 
-// `process.env[name]` with a variable key names nothing the build can inline.
-function envKeyName(node: PropertyAccessExpression | ElementAccessExpression) {
-  if (ts.isPropertyAccessExpression(node)) return ts.isIdentifier(node.name) ? node.name.text : undefined;
-  const key = unwrap(node.argumentExpression);
-  return ts.isStringLiteralLike(key) ? key.text : undefined;
-}
-
 function checkEnvRead(node: PropertyAccessExpression | ElementAccessExpression, context: SecurityRuleContext) {
-  const name = envKeyName(node);
+  // `process.env[name]` with a variable key names nothing the build can inline.
+  const name = staticMemberName(node);
   if (name === undefined) return;
-  const receiver = unwrap(node.expression);
+  const receiver = unwrapExpression(node.expression);
   const prefixes = prefixesFor(receiver, context);
   const prefix = prefixes && exposedPrefix(name, prefixes);
   if (!prefix) return;
