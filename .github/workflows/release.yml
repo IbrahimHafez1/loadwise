@@ -29,6 +29,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run bench:recall
+      # Installs the packed tarball into a fresh project before anything is staged; `npm run check` built dist/.
+      - run: node dist/scripts/pack-smoke.js
       # Staged publishing through Trusted Publishing needs npm 11.20 or later, which Node 26 bundles from 26.11 and Node
       # 24 does not. Switching Node for the publish alone keeps the tests on the version CI runs, and avoids installing
       # an npm release that is not pinned by hash. The range keeps an older Node 26 cached on the runner from being used.
