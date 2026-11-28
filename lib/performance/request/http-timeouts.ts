@@ -3,6 +3,7 @@ import { rootRelativePath } from './node-fs-context.js';
 import { classifyExecutionContext, hasUseClientDirective } from '../../shared/analysis/execution-context.js';
 import {
   effectiveProperty,
+  isEffectivelySet,
   isUnshadowedGlobal,
   resolveImportedBinding,
   staticFalsy,
@@ -76,12 +77,15 @@ type ClientUse = Identifier | PropertyAccessExpression;
 
 // Syntactic shape of a call this rule cares about: which argument holds the options and which keys
 // count as a limit.
-function describeCall(call: CallExpression): HttpCallDescription | undefined {
-  const callee = call.expression;
+function describeCall(
+  call: CallExpression,
+  isAxiosReceiver: (receiver: Identifier) => boolean = (receiver) => receiver.text === 'axios',
+): HttpCallDescription | undefined {
+  const callee = unwrapExpression(call.expression);
   if (ts.isIdentifier(callee) && callee.text === 'fetch') {
     return { library: 'fetch', receiver: callee, optionsIndex: 1, limitKeys: ['signal'], limitProperty: 'signal' };
   }
-  if (ts.isIdentifier(callee) && callee.text === 'axios') {
+  if (ts.isIdentifier(callee) && isAxiosReceiver(callee)) {
     const [first] = call.arguments;
     const optionsIndex = first && ts.isObjectLiteralExpression(unwrapExpression(first)) ? 0 : 1;
     return {
@@ -92,16 +96,16 @@ function describeCall(call: CallExpression): HttpCallDescription | undefined {
       limitProperty: 'timeout',
     };
   }
-  if (
-    ts.isPropertyAccessExpression(callee) &&
-    ts.isIdentifier(callee.expression) &&
-    callee.expression.text === 'axios' &&
-    Object.hasOwn(axiosMethods, callee.name.text)
-  ) {
+  if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
+    const method = staticMemberName(callee);
+    const receiver = unwrapExpression(callee.expression);
+    if (!method || !Object.hasOwn(axiosMethods, method) || !ts.isIdentifier(receiver) || !isAxiosReceiver(receiver)) {
+      return;
+    }
     return {
       library: 'axios',
-      receiver: callee.expression,
-      optionsIndex: axiosMethods[callee.name.text].optionsIndex,
+      receiver,
+      optionsIndex: axiosMethods[method].optionsIndex,
       limitKeys: ['timeout', 'signal'],
       limitProperty: 'timeout',
     };
@@ -384,7 +388,10 @@ function hasEnclosingAbortTimeout(call: CallExpression): boolean {
 }
 
 function check(node: CallExpression, context: PerformanceRuleContext): void {
-  const target = describeCall(node);
+  const target = describeCall(
+    node,
+    (receiver) => receiver.text === 'axios' || importsDefaultAxios(receiver, context.checker),
+  );
   if (!target) return;
   const sourceFile = node.getSourceFile();
   if (node.arguments.length === 0 || node.arguments.some(ts.isSpreadElement)) return;
@@ -404,7 +411,13 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
   if (options) {
     let literal: Expression | undefined = unwrapExpression(options);
     if (ts.isIdentifier(literal)) literal = unchangedOptionsLiteral(literal, target.limitKeys, context.checker);
-    if (!literal || !ts.isObjectLiteralExpression(literal) || !literalLacksLimit(literal, target.limitKeys)) return;
+    if (
+      !literal ||
+      !ts.isObjectLiteralExpression(literal) ||
+      !target.limitKeys.every((key) => isEffectivelySet(literal, key, context.checker) === false)
+    ) {
+      return;
+    }
     evidence.browserOptions = target.library === 'fetch' && hasBrowserOnlyOption(literal);
   }
   context.report(node, rule, message(target), contextualReason(node, evidence));
