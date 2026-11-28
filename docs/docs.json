@@ -440,10 +440,14 @@
             "pages": [
               "rules/a11y-button-missing-type",
               "rules/a11y-clickable-non-interactive",
+              "rules/a11y-heading-level-skipped",
               "rules/a11y-html-missing-lang",
               "rules/a11y-iframe-missing-title",
               "rules/a11y-img-missing-alt",
+              "rules/a11y-input-missing-autocomplete",
               "rules/a11y-invalid-aria",
+              "rules/a11y-link-text-not-descriptive",
+              "rules/a11y-media-autoplay",
               "rules/a11y-missing-form-label",
               "rules/a11y-positive-tabindex",
               "rules/a11y-viewport-zoom-disabled"
