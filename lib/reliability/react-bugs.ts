@@ -2,14 +2,16 @@
 // async effect callback, state mutated in place, list items without a key, and server-only environment variables read
 // in a client component. Hooks are recognised by their import from react, never by name alone.
 import { ts } from '../performance/engine/compiler.js';
-import {
-  REACT_EFFECTS,
-  REACT_MODULES,
-  importedName,
-  walkSkippingFunctions,
-} from '../performance/frontend/frontend-helpers.js';
+import { REACT_EFFECTS, REACT_MODULES, walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
 import { walkNodes } from './walk.js';
-import { isAccess, isAssignmentOperator, isIgnoredSource, withoutParentheses } from './source-helpers.js';
+import { isAccess, isAssignmentOperator, isIgnoredSource } from './source-helpers.js';
+import {
+  isUnshadowedGlobal,
+  resolveImportedBinding,
+  staticMemberName,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
+import type { AccessExpression } from './source-helpers.js';
 import type {
   ArrowFunction,
   Block,
@@ -66,7 +68,7 @@ function hasBlockBody(declaration: FunctionDeclaration): declaration is Function
 
 // An inline function, or a function declared elsewhere in the file and passed by name.
 function functionBodyOf(node: Expression | undefined, checker: CheckerAdapter): FunctionWithBody | undefined {
-  const target = node && withoutParentheses(node);
+  const target = node && unwrapExpression(node);
   if (!target) return;
   if (ts.isArrowFunction(target) || ts.isFunctionExpression(target)) return target;
   if (!ts.isIdentifier(target)) return;
@@ -80,16 +82,30 @@ function functionBodyOf(node: Expression | undefined, checker: CheckerAdapter): 
   if (declaration && ts.isFunctionDeclaration(declaration)) return;
   const initializer =
     declaration && ts.isVariableDeclaration(declaration) && declaration.initializer
-      ? withoutParentheses(declaration.initializer)
+      ? unwrapExpression(declaration.initializer)
       : undefined;
   return initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
     ? initializer
     : undefined;
 }
 
+// The React export `expression` names, through imports, requires and `const` aliases: `useEffect`, `React.useEffect`
+// and `const { useEffect } = require('react')`.
+function reactExport(expression: Expression, checker: CheckerAdapter): string | undefined {
+  const target = unwrapExpression(expression);
+  if (ts.isIdentifier(target)) {
+    const binding = resolveImportedBinding(target, checker);
+    return binding && REACT_MODULES.includes(binding.module) ? binding.exported : undefined;
+  }
+  if (!isAccess(target)) return;
+  const owner = resolveImportedBinding(unwrapExpression(target.expression), checker);
+  const isWholeModule = owner && (owner.exported === '*' || owner.exported === 'default');
+  return isWholeModule && REACT_MODULES.includes(owner.module) ? staticMemberName(target) : undefined;
+}
+
 function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | undefined {
   if (!ts.isCallExpression(node)) return;
-  const hook = importedName(node.expression, checker, REACT_MODULES);
+  const hook = reactExport(node.expression, checker);
   return hook && REACT_EFFECTS.has(hook) ? node : undefined;
 }
 
@@ -98,9 +114,9 @@ function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | 
 // `const [items, setItems] = useState(...)` -> the symbols of `items` and `setItems`.
 function stateSetterOf(declaration: Node, checker: CheckerAdapter): StateSetter | undefined {
   if (!ts.isVariableDeclaration(declaration) || !ts.isArrayBindingPattern(declaration.name)) return;
-  const initializer = declaration.initializer && withoutParentheses(declaration.initializer);
+  const initializer = declaration.initializer && unwrapExpression(declaration.initializer);
   if (!initializer || !ts.isCallExpression(initializer)) return;
-  if (importedName(initializer.expression, checker, REACT_MODULES) !== 'useState') return;
+  if (reactExport(initializer.expression, checker) !== 'useState') return;
   const [stateElement, setterElement] = declaration.name.elements;
   if (!setterElement || !ts.isBindingElement(setterElement) || !ts.isIdentifier(setterElement.name)) return;
   const setterSymbol = checker.getSymbolAtLocation(setterElement.name);
@@ -111,7 +127,7 @@ function stateSetterOf(declaration: Node, checker: CheckerAdapter): StateSetter 
 }
 
 function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): StateSetter | undefined {
-  const callee = withoutParentheses(call.expression);
+  const callee = unwrapExpression(call.expression);
   if (!ts.isIdentifier(callee)) return;
   const symbol = checker.getSymbolAtLocation(callee);
   // The symbol's declaration is the binding element; the useState call hangs off the declaration two levels up.
@@ -153,10 +169,10 @@ function checkAsyncEffects(
 
 // A bare `return` hands back undefined, which is `undefined` here so it counts as a result that never changes the value.
 function updaterResults(updater: FunctionWithBody): (Expression | undefined)[] {
-  if (!ts.isBlock(updater.body)) return [withoutParentheses(updater.body)];
+  if (!ts.isBlock(updater.body)) return [unwrapExpression(updater.body)];
   const results: (Expression | undefined)[] = [];
   walkSkippingFunctions(updater.body, (node: Node) => {
-    if (ts.isReturnStatement(node)) results.push(node.expression && withoutParentheses(node.expression));
+    if (ts.isReturnStatement(node)) results.push(node.expression && unwrapExpression(node.expression));
   });
   // Running off the end returns undefined too.
   if (!alwaysExits(updater.body)) results.push(undefined);
@@ -175,7 +191,7 @@ function alwaysExits(statement: Node): boolean {
 }
 
 function isZeroLiteral(expression: Expression): boolean {
-  const value = withoutParentheses(expression);
+  const value = unwrapExpression(expression);
   return ts.isNumericLiteral(value) && Number(value.text) === 0;
 }
 
@@ -199,12 +215,12 @@ function returnsOrThrows(statement: Node): boolean {
 // A setter given the value it already holds bails out of the re-render, so only arguments that are a new object,
 // array or computed number each time keep the loop going.
 function isFreshValue(argument: Expression, checker: CheckerAdapter): boolean {
-  const value = withoutParentheses(argument);
+  const value = unwrapExpression(argument);
   if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value) || ts.isNewExpression(value))
     return true;
   if (ts.isCallExpression(value)) {
     // `Date.now()` can repeat within one millisecond, so the clock is not a guaranteed change.
-    const callee = withoutParentheses(value.expression);
+    const callee = unwrapExpression(value.expression);
     if (!ts.isPropertyAccessExpression(callee)) return false;
     return freshArrayMethods.has(callee.name.text);
   }
@@ -215,7 +231,7 @@ function isFreshValue(argument: Expression, checker: CheckerAdapter): boolean {
 }
 
 function freshSetterCall(expression: Expression, checker: CheckerAdapter): CallExpression | undefined {
-  const call = withoutParentheses(expression);
+  const call = unwrapExpression(expression);
   if (!ts.isCallExpression(call) || !stateSetterCalledBy(call, checker)) return;
   return call.arguments[0] && isFreshValue(call.arguments[0], checker) ? call : undefined;
 }
@@ -236,14 +252,12 @@ function unconditionalSetterCall(body: Node, checker: CheckerAdapter): CallExpre
 // React treats an explicit `undefined` like an omitted dependency array.
 function hasNoDependencies(effect: CallExpression, checker: CheckerAdapter): boolean {
   if (effect.arguments.length === 1) return true;
-  const dependencies = effect.arguments[1] && withoutParentheses(effect.arguments[1]);
+  const dependencies = effect.arguments[1] && unwrapExpression(effect.arguments[1]);
+  // A local `const undefined = []` is an ordinary binding, not the global value.
   return (
     effect.arguments.length === 2 &&
     dependencies !== undefined &&
-    ts.isIdentifier(dependencies) &&
-    dependencies.text === 'undefined' &&
-    // A local `const undefined = []` is an ordinary binding, not the global value.
-    !checker.getSymbolAtLocation(dependencies)?.declarations?.length
+    isUnshadowedGlobal(dependencies, 'undefined', checker)
   );
 }
 
@@ -279,8 +293,8 @@ function stateSymbolOfRoot(
   checker: CheckerAdapter,
   aliases: Map<object, object>,
 ): object | undefined {
-  let current = withoutParentheses(expression);
-  while (isAccess(current)) current = withoutParentheses(current.expression);
+  let current = unwrapExpression(expression);
+  while (isAccess(current)) current = unwrapExpression(current.expression);
   const symbol = ts.isIdentifier(current) ? checker.getSymbolAtLocation(current) : undefined;
   return symbol && (aliases.get(symbol) ?? symbol);
 }
@@ -291,27 +305,27 @@ function isCollection(receiver: Expression, checker: CheckerAdapter): boolean {
   return name !== undefined && collectionTypeNames.has(name);
 }
 
-function isMutatingCall(callee: Expression, checker: CheckerAdapter): boolean {
-  if (!ts.isPropertyAccessExpression(callee)) return false;
-  if (mutatingArrayMethods.has(callee.name.text)) return true;
-  return mutatingCollectionMethods.has(callee.name.text) && isCollection(callee.expression, checker);
+function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is AccessExpression {
+  if (!isAccess(callee)) return false;
+  const method = staticMemberName(callee);
+  if (method === undefined) return false;
+  if (mutatingArrayMethods.has(method)) return true;
+  return mutatingCollectionMethods.has(method) && isCollection(callee.expression, checker);
 }
 
 function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Map<object, object>): object | undefined {
   if (ts.isCallExpression(node)) {
-    const callee = withoutParentheses(node.expression);
+    const callee = unwrapExpression(node.expression);
     // A call result in the chain (`items.map(...).sort()`) is a copy, and the root lookup finds no state behind it.
-    return isMutatingCall(callee, checker) && ts.isPropertyAccessExpression(callee)
-      ? stateSymbolOfRoot(callee.expression, checker, aliases)
-      : undefined;
+    return isMutatingCall(callee, checker) ? stateSymbolOfRoot(callee.expression, checker, aliases) : undefined;
   }
   if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-    const target = withoutParentheses(node.left);
+    const target = unwrapExpression(node.left);
     return isAccess(target) ? stateSymbolOfRoot(target, checker, aliases) : undefined;
   }
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
     const isStep = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
-    const target = withoutParentheses(node.operand);
+    const target = unwrapExpression(node.operand);
     return isStep && isAccess(target) ? stateSymbolOfRoot(target, checker, aliases) : undefined;
   }
 }
@@ -320,7 +334,7 @@ function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Map<objec
 function recordAlias(node: Node, checker: CheckerAdapter, aliases: Map<object, object>) {
   if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
   const source = stateSymbolOfRoot(node.initializer, checker, aliases);
-  const initializer = withoutParentheses(node.initializer);
+  const initializer = unwrapExpression(node.initializer);
   const aliasSymbol = checker.getSymbolAtLocation(node.name);
   if (source && aliasSymbol && ts.isIdentifier(initializer)) aliases.set(aliasSymbol, source);
 }
@@ -417,7 +431,7 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
         if (symbol) mutated.add(symbol);
         if (!ts.isCallExpression(inner)) return;
         const setter = stateSetterCalledBy(inner, checker);
-        const argument = inner.arguments[0] && withoutParentheses(inner.arguments[0]);
+        const argument = inner.arguments[0] && unwrapExpression(inner.arguments[0]);
         if (!setter?.stateSymbol || !argument || !ts.isIdentifier(argument)) return;
         if (checker.getSymbolAtLocation(argument) === setter.stateSymbol && mutated.has(setter.stateSymbol))
           setterCalls.push({ call: inner, setter });
@@ -458,7 +472,7 @@ function hasKeyOrSpread(element: Expression): boolean {
 }
 
 function renderedRoots(expression: Expression): Expression[] {
-  const value = withoutParentheses(expression);
+  const value = unwrapExpression(expression);
   if (ts.isConditionalExpression(value)) return [...renderedRoots(value.whenTrue), ...renderedRoots(value.whenFalse)];
   if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
     return renderedRoots(value.right);
@@ -479,7 +493,7 @@ function isJsxItem(expression: Expression): boolean {
 }
 
 function isReactChildrenHelper(receiver: Expression): boolean {
-  const target = withoutParentheses(receiver);
+  const target = unwrapExpression(receiver);
   const name = ts.isPropertyAccessExpression(target) ? target.name : target;
   return ts.isIdentifier(name) && name.text === 'Children';
 }
@@ -495,7 +509,7 @@ function mayBeArray(receiver: Expression, checker: CheckerAdapter): boolean {
 function checkListKeys(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]) {
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isCallExpression(node)) return;
-    const callee = withoutParentheses(node.expression);
+    const callee = unwrapExpression(node.expression);
     if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'map') return;
     if (isReactChildrenHelper(callee.expression) || !mayBeArray(callee.expression, checker)) return;
     const callback = functionBodyOf(node.arguments[0], checker);
@@ -543,17 +557,11 @@ function isClientComponent(sourceFile: SourceFile): boolean {
   return false;
 }
 
-// A parameter or variable named `process` is not Node's global; the global is declared only in declaration files.
-function isLocalBinding(identifier: Expression, checker: CheckerAdapter): boolean {
-  const declarations = checker.getSymbolAtLocation(identifier)?.declarations;
-  return Boolean(declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile));
-}
-
+// A parameter or variable named `process` is not Node's global.
 function isProcessEnv(expression: Expression, checker: CheckerAdapter): boolean {
-  const target = withoutParentheses(expression);
+  const target = unwrapExpression(expression);
   if (!ts.isPropertyAccessExpression(target) || target.name.text !== 'env') return false;
-  const owner = withoutParentheses(target.expression);
-  return ts.isIdentifier(owner) && owner.text === 'process' && !isLocalBinding(owner, checker);
+  return isUnshadowedGlobal(unwrapExpression(target.expression), 'process', checker);
 }
 
 interface EnvironmentRead {
@@ -566,7 +574,7 @@ function environmentReadsIn(node: Node, checker: CheckerAdapter): EnvironmentRea
   if (ts.isPropertyAccessExpression(node) && isProcessEnv(node.expression, checker))
     return [{ name: node.name.text, at: node }];
   if (ts.isElementAccessExpression(node) && isProcessEnv(node.expression, checker)) {
-    const key = withoutParentheses(node.argumentExpression);
+    const key = unwrapExpression(node.argumentExpression);
     return [{ name: ts.isStringLiteralLike(key) ? key.text : undefined, at: node }];
   }
   // `const { API_SECRET } = process.env` reads each listed name.
@@ -584,19 +592,19 @@ function environmentReadsIn(node: Node, checker: CheckerAdapter): EnvironmentRea
 }
 
 function isServerTypeofCheck(operand: Expression, checker: CheckerAdapter): boolean {
-  const target = withoutParentheses(operand);
-  const subject = ts.isTypeOfExpression(target) ? withoutParentheses(target.expression) : undefined;
+  const target = unwrapExpression(operand);
+  const subject = ts.isTypeOfExpression(target) ? unwrapExpression(target.expression) : undefined;
   // A parameter or variable named `window` is not the browser global, so a typeof check on it says nothing.
   return (
     subject !== undefined &&
     ts.isIdentifier(subject) &&
     serverGlobals.has(subject.text) &&
-    !isLocalBinding(subject, checker)
+    isUnshadowedGlobal(subject, subject.text, checker)
   );
 }
 
 function isUndefinedLiteral(operand: Expression): boolean {
-  const target = withoutParentheses(operand);
+  const target = unwrapExpression(operand);
   return ts.isStringLiteralLike(target) && target.text === 'undefined';
 }
 
@@ -607,7 +615,7 @@ function flipped(branch: ServerBranch | undefined): ServerBranch | undefined {
 
 // Which branch of `condition` only runs on the server (`typeof window === 'undefined'` is true there, `!==` is false).
 function serverBranchOf(condition: Expression, checker: CheckerAdapter): ServerBranch | undefined {
-  const target = withoutParentheses(condition);
+  const target = unwrapExpression(condition);
   if (ts.isPrefixUnaryExpression(target) && target.operator === ts.SyntaxKind.ExclamationToken)
     return flipped(serverBranchOf(target.operand, checker));
   if (ts.isBinaryExpression(target)) {
