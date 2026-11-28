@@ -15,14 +15,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Formatting and lint run once; they do not depend on the Node version.
+  lint:
+    name: format and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+
+  # The tests run on both supported Node versions, each split across three jobs to keep the wall-clock time short.
   check:
-    name: check (ubuntu-latest, node ${{ matrix.node }})
+    name: tests (ubuntu-latest, node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         node: [22, 24]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -30,10 +47,11 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm run check
+      - run: npm run build
+      - run: node scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
 
   # Windows is the slowest runner, so its tests are split across three jobs. It runs the newest Node only; Node-version
-  # differences already show on Ubuntu, which also runs the formatting and lint checks.
+  # differences already show on Ubuntu.
   windows:
     name: tests (windows-latest, node 24, shard ${{ matrix.shard }}/3)
     runs-on: windows-latest
@@ -53,9 +71,28 @@ jobs:
       - run: node scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
 
   # macOS has case-insensitive paths, /private/var temp folders and its own native TypeScript binary, so it runs the
-  # whole suite and the native engine's performance tests.
+  # whole suite, split across two jobs, and the native engine's performance tests in a third. Two shards rather than
+  # three keep a single run within the five macOS jobs a free account can run at once.
   macos:
-    name: tests (macos-latest, node 24)
+    name: tests (macos-latest, node 24, shard ${{ matrix.shard }}/2)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/run-tests.js --test-shard=${{ matrix.shard }}/2
+
+  macos-native-engine:
+    name: performance tests on the native engine (macos-latest)
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -66,7 +103,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node scripts/run-tests.js
       - run: node --import ./test/manual-session.js --test --test-concurrency=2 test/performance/*.test.js
         env:
           PERF_CHECK_TEST_NATIVE: '1'
@@ -91,7 +127,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [check, windows, macos, native-engine]
+    needs: [lint, check, windows, macos, macos-native-engine, native-engine]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
