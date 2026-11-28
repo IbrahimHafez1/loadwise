@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import ts from 'typescript';
-import { analyzeFunctions } from '../../lib/maintainability/functions.js';
+import { analyzeFunctions } from '../../lib/maintainability/quality/functions.js';
 
 test('a flat else-if chain with block bodies is not deep nesting', () => {
   const branches = Array.from({ length: 8 }, (_, index) => `else if (kind === ${index}) { handle(${index}); }`);

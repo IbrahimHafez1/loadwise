@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import ts from 'typescript';
-import { checkSizeLimits } from '../../lib/maintainability/size-limits.js';
-import { buildFix } from '../../lib/maintainability/site-fix.js';
-import { applyFix } from '../../lib/maintainability/apply-fix.js';
+import { checkSizeLimits } from '../../lib/maintainability/quality/size-limits.js';
+import { buildFix } from '../../lib/maintainability/cli/site-fix.js';
+import { applyFix } from '../../lib/maintainability/cli/apply-fix.js';
 
 const printWidth = 120;
 const signature = 'const draw = (a: number, b: number, c: number | undefined, d: number[], e: number, f?: number) =>';

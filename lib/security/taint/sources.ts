@@ -1,13 +1,13 @@
 // Where request data enters a handler (design section 2.2). Every source is recognised from
 // project-local syntax: decorators and type names through their import binding, handler shapes
 // through call and parameter names.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import {
   isHonoHandler,
   isFastifyHandler,
   isPagesApiHandler,
   isServerAction,
-} from '../../performance/request-handlers.js';
+} from '../../performance/request/request-handlers.js';
 import { importedFrom } from '../bindings.js';
 import type {
   CallExpression,

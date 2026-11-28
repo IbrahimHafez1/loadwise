@@ -1,7 +1,7 @@
 // plaintext-password-storage: a request-supplied password is written to the database without being
 // hashed. Only writes are judged; a bare password column proves nothing because the hash may be
 // applied in a service.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { propertyKeyName, lastSegment, nameWords, enclosingFunction, referencesOf } from './shared.js';
 import { unwrap, objectLiteralOf, findProperty, methodName } from '../exposure/literals.js';
 import type {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { applyFixes } from '../../lib/performance/fix-cli.js';
+import { applyFixes } from '../../lib/performance/cli/fix-cli.js';
 import { scanWithFixes, requireFix, withSecurity } from '../performance/site-fix-helpers.js';
 
 const source = [

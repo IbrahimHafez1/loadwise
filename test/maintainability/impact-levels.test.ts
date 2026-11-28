@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { impactByRule, knownRules } from '../../lib/maintainability/rule-ids.js';
-import { impactLevels } from '../../lib/shared/impact-levels.js';
+import { impactLevels } from '../../lib/shared/reporting/impact-levels.js';
 import type { TestContext } from 'node:test';
 import { parseReport } from '../types/cli-report.js';
 import { packagePath } from '../../lib/shared/package-root.js';

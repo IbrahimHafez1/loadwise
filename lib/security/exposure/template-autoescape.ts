@@ -1,7 +1,7 @@
 // template-autoescape-disabled: a template engine configured to stop HTML-escaping every value it
 // renders.
-import { ts } from '../../performance/compiler.js';
-import { classifyExecutionContext } from '../../shared/execution-context.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { objectLiteralOf, findProperty, isTrue, isFalse, unwrap } from './literals.js';
 import type { CallExpression, Node } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';

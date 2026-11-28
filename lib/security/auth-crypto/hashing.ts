@@ -1,5 +1,5 @@
 // Password storage: fast unsalted hashes and bcrypt work factors that are cheap to brute-force.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import {
   fileMentions,
   libraryInfo,

@@ -1,5 +1,5 @@
 // error-stack-in-response: the stack of an error, or a whole error object, goes back to the client.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { typeAnnotationOf } from '../declarations.js';
 import { unwrap, chainRootName, underNonProductionGuard } from './literals.js';

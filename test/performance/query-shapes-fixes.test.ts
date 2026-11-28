@@ -6,13 +6,13 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { scanWithFixes, onlyChange, assertReportedWithoutFix, requireOnlyChange } from './site-fix-helpers.js';
 import { attachSiteFixes } from '../../lib/performance/site-fix.js';
-import { checkRedundantSchemaIndexes } from '../../lib/performance/redundant-indexes.js';
+import { checkRedundantSchemaIndexes } from '../../lib/performance/index-rules/redundant-indexes.js';
 import { drizzle as drizzleStubs } from './fixtures/schema/orm-stubs.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { FileMap } from '../types/project-files.js';
 import type { FixSides } from '../types/site-fixes.js';
 import { fixOf } from '../types/finding-fix.js';
-import { withoutWhyComment } from '../../lib/shared/fix-presentation.js';
+import { withoutWhyComment } from '../../lib/shared/fix/fix-presentation.js';
 
 function fixesFor(context: TestContext, files: FileMap, source: string, ruleId: string) {
   const { findings } = scanWithFixes(context, { ...files, 'src/service.ts': source });

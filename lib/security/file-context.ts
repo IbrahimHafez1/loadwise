@@ -1,11 +1,11 @@
 import path from 'node:path';
-import { ts } from '../performance/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import {
   isTestSource as isPerformanceTestSource,
   isSeedSource,
   relativeToProject,
-} from '../performance/review-context.js';
-import { classifyExecutionContext, workspaceScopedPath } from '../shared/execution-context.js';
+} from '../performance/analysis/review-context.js';
+import { classifyExecutionContext, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Expression, Node, SourceFile } from 'typescript';
 
 // Fixtures, mocks, examples and stories hold sample values on purpose, so security findings there

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
-import { check } from '../../lib/performance/guard-queries.js';
+import { check } from '../../lib/performance/query-loops/guard-queries.js';
 import { createRuleContext } from './helpers.js';
 import type { Node } from 'typescript';
 import { packagePath } from '../../lib/shared/package-root.js';

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { initAgent } from '../../lib/shared/agent-init.js';
+import { initAgent } from '../../lib/shared/agent/agent-init.js';
 
 function tempRoot(context: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-review-shared-'));

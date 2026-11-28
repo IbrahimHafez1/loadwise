@@ -11,7 +11,7 @@ import type { TestContext } from 'node:test';
 import { fileOf } from '../types/finding-fix.js';
 import { parseReport } from '../types/cli-report.js';
 import type { CliReport } from '../types/cli-report.js';
-import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const policyName = 'loadwise.config.json';

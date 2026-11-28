@@ -5,7 +5,7 @@ import { findingLevel, repositoryPathFor } from './finding-location.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
 import { rulesByPillar } from '../rule-registry.js';
-import { repositoryUrl, ruleDocUrl } from '../rule-docs.js';
+import { repositoryUrl, ruleDocUrl } from '../reporting/rule-docs.js';
 
 const sarifSchema = 'https://json.schemastore.org/sarif-2.1.0.json';
 const fingerprintKey = 'loadwise/findingId/v1';

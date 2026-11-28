@@ -4,14 +4,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as bundled from 'typescript';
-import { lineStartsOf, nodeAtPosition, parseErrorCount, hunksFor, normalize, validFix } from '../shared/fix-hunks.js';
-import { withSyntax } from './compiler.js';
+import {
+  lineStartsOf,
+  nodeAtPosition,
+  parseErrorCount,
+  hunksFor,
+  normalize,
+  validFix,
+} from '../shared/fix/fix-hunks.js';
+import { withSyntax } from './engine/compiler.js';
 import {
   dropConflictingComments,
   rememberCommentRow,
   withWhyComment,
   withoutComment,
-} from '../shared/fix-presentation.js';
+} from '../shared/fix/fix-presentation.js';
 import type { Node } from 'typescript';
 import type {
   FileTarget,

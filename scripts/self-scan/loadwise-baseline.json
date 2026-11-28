@@ -32,20 +32,20 @@
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/maintainability/apply-fix.ts",
-          "fingerprint": "0e722eb34175",
+          "file": "../../lib/maintainability/cli/apply-fix.ts",
+          "fingerprint": "bd2f5c94b42d",
           "count": 2
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/maintainability/architecture.ts",
-          "fingerprint": "3d770ccb949e",
+          "file": "../../lib/maintainability/architecture/architecture.ts",
+          "fingerprint": "cc1f6f336171",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/maintainability/changed-lines.ts",
-          "fingerprint": "023b44f0a12c",
+          "file": "../../lib/maintainability/cli/changed-lines.ts",
+          "fingerprint": "6e195c13a615",
           "count": 1
         },
         {
@@ -74,62 +74,62 @@
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/editor-signal.ts",
-          "fingerprint": "c58e1590e29b",
+          "file": "../../lib/performance/cli/editor-signal.ts",
+          "fingerprint": "68e4176c2e05",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/finding-text.ts",
-          "fingerprint": "c74a3fe7d6ed",
+          "file": "../../lib/performance/cli/finding-text.ts",
+          "fingerprint": "6769c3a2a100",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/literal-awaits.ts",
-          "fingerprint": "4f279466dbba",
+          "file": "../../lib/performance/async/literal-awaits.ts",
+          "fingerprint": "4575b85fc135",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/orm-queries.ts",
-          "fingerprint": "56e01737307a",
+          "file": "../../lib/performance/orm/orm-queries.ts",
+          "fingerprint": "41651b456f63",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/parallel-reads.ts",
-          "fingerprint": "428f016e5926",
+          "file": "../../lib/performance/query-loops/parallel-reads.ts",
+          "fingerprint": "47c5fb591e20",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/password-hashing.ts",
-          "fingerprint": "b13857ef7b2b",
+          "file": "../../lib/performance/request/password-hashing.ts",
+          "fingerprint": "66b8f5e3b774",
           "count": 2
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/query-loops.ts",
-          "fingerprint": "f69ebe224f28",
+          "file": "../../lib/performance/query-loops/query-loops.ts",
+          "fingerprint": "882a6bc0f6de",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/redundant-indexes.ts",
-          "fingerprint": "474533df79d9",
+          "file": "../../lib/performance/index-rules/redundant-indexes.ts",
+          "fingerprint": "467da9cf0eae",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/request-inputs.ts",
-          "fingerprint": "2c0dab78a16e",
+          "file": "../../lib/performance/request/request-inputs.ts",
+          "fingerprint": "f898e955a7f8",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/review-context.ts",
-          "fingerprint": "8d1c8df4033e",
+          "file": "../../lib/performance/analysis/review-context.ts",
+          "fingerprint": "8ca7ac5e46e6",
           "count": 1
         },
         {
@@ -248,8 +248,8 @@
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/shared/coverage-notes.ts",
-          "fingerprint": "1430e9fe1343",
+          "file": "../../lib/shared/reporting/coverage-notes.ts",
+          "fingerprint": "c4e317dfb269",
           "count": 1
         },
         {
@@ -260,38 +260,38 @@
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/shared/heap-limit.ts",
-          "fingerprint": "021c1e70939f",
+          "file": "../../lib/shared/system/heap-limit.ts",
+          "fingerprint": "c097e265ff18",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/shared/heap-limit.ts",
-          "fingerprint": "069280db06fb",
+          "file": "../../lib/shared/system/heap-limit.ts",
+          "fingerprint": "bd80d67b57a1",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/shared/impact-levels.ts",
-          "fingerprint": "3a9e90df211b",
+          "file": "../../lib/shared/reporting/impact-levels.ts",
+          "fingerprint": "91f0a216b686",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/shared/pillars.ts",
-          "fingerprint": "7d3698f17717",
+          "file": "../../lib/shared/reporting/pillars.ts",
+          "fingerprint": "fcdb504b2b56",
           "count": 2
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/shared/polyglot-compatibility.ts",
-          "fingerprint": "0faeeea89db4",
+          "file": "../../lib/shared/analysis/polyglot-compatibility.ts",
+          "fingerprint": "baf4507107a8",
           "count": 1
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/shared/scan-cache.ts",
-          "fingerprint": "4d1ff2f03bb7",
+          "file": "../../lib/shared/analysis/scan-cache.ts",
+          "fingerprint": "9f407b7efb2c",
           "count": 1
         },
         {

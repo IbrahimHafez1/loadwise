@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { byLanguage, nonJsLanguages, rulesFor } from '../../polyglot/maintainability/rules.js';
 import { createDuplicateIndex } from './polyglot-duplicates.js';
-import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/polyglot-compatibility.js';
+import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/analysis/polyglot-compatibility.js';
 import { resolveAstGrepBinary } from '../performance/polyglot.js';
 import { packagePath } from '../shared/package-root.js';
 import type { AstGrepMatch } from '../performance/types/ast-grep-match.js';

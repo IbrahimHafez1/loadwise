@@ -2,7 +2,7 @@
 // ValidationPipe, and zod, joi, yup and valibot schemas. Everything is read from project syntax and
 // import bindings, never from package types, so a project without node_modules gets the same
 // sanitizers.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { isClosedAnchoredRegex } from '../pg-identifier-guards.js';
 import type {

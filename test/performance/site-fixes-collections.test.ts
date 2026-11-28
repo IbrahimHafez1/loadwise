@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
 import { analyzeSources } from '../../lib/performance/projects.js';
-import { validateParallelReads } from '../../lib/performance/parallel-reads.js';
+import { validateParallelReads } from '../../lib/performance/query-loops/parallel-reads.js';
 import { attachSiteFixes } from '../../lib/performance/site-fix.js';
 import { scanWithFixes, onlyChange, requireOnlyChange } from './site-fix-helpers.js';
 import { fileOf } from '../types/finding-fix.js';

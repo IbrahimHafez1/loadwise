@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { awaitedCall } from '../workbook-decodes.js';
+import { awaitedCall } from '../collections/workbook-decodes.js';
 import { ts, calleeCall, enclosingStatement, freshName, indentationAt, lineStart, replaceNode } from './helpers.js';
 import type { Block, CallExpression, ClassDeclaration, MethodDeclaration, Node, SourceFile } from 'typescript';
 import type { RelatedLocation } from '../types/related-location.js';

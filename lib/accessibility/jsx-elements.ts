@@ -1,5 +1,5 @@
 // Translates the JSX of a TypeScript or JavaScript source file into the element model.
-import { ts } from '../performance/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import type {
   Expression,
   JsxAttribute,

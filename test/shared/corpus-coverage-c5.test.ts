@@ -10,7 +10,7 @@ import test from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
-import { isTestSource } from '../../lib/performance/review-context.js';
+import { isTestSource } from '../../lib/performance/analysis/review-context.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');

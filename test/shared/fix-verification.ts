@@ -20,11 +20,11 @@ import {
   loadBuilders as loadPerformanceBuilders,
 } from '../../lib/performance/site-fix.js';
 
-import { attachSiteFixes as attachMaintainabilityFixes } from '../../lib/maintainability/site-fix.js';
+import { attachSiteFixes as attachMaintainabilityFixes } from '../../lib/maintainability/cli/site-fix.js';
 import { scan as scanMaintainability } from '../../lib/maintainability/scan.js';
-import { applyFix as applyMaintainabilityFix } from '../../lib/maintainability/apply-fix.js';
+import { applyFix as applyMaintainabilityFix } from '../../lib/maintainability/cli/apply-fix.js';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
-import { checkRedundantSchemaIndexes } from '../../lib/performance/redundant-indexes.js';
+import { checkRedundantSchemaIndexes } from '../../lib/performance/index-rules/redundant-indexes.js';
 import { checkSchemaFile as checkPrismaSchemaFile } from '../../lib/performance/schema/prisma-schema.js';
 import { projectDialect } from '../../lib/performance/schema/project-indexes.js';
 import { checkProjectMigrations } from '../../lib/performance/migrations/cli.js';
@@ -32,7 +32,7 @@ import type { Finding, FixChange } from '../../lib/shared/types.js';
 import type { PerformancePolicy } from '../../lib/performance/types/performance-policy.js';
 import type { SourceAnalyzer } from '../../lib/performance/types/source-analyzer.js';
 import type { MaintainabilityPolicy } from '../../lib/maintainability/types/policy.js';
-import { defaultLimits } from '../../lib/maintainability/limits.js';
+import { defaultLimits } from '../../lib/maintainability/quality/limits.js';
 import type { FileAccessors } from '../../lib/maintainability/types/fix-files.js';
 import type { FileMap } from '../types/project-files.js';
 import { hasFix } from '../types/findings.js';

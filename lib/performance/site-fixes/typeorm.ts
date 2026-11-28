@@ -1,4 +1,4 @@
-import { isWhereOnlyOptions } from '../typeorm-projection.js';
+import { isWhereOnlyOptions } from '../orm/typeorm-projection.js';
 import { requireReview, ts, ancestor, calleeCall, indentationAt, replaceNode } from './helpers.js';
 import type {
   AwaitExpression,

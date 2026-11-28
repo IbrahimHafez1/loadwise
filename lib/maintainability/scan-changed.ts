@@ -3,13 +3,13 @@
 // keeps every rule, so it runs instead. Cross-file rules that need every file are skipped:
 // duplicate-implementation, and dependency cycles that pass through unchanged files. Folder
 // boundaries and placement rules still run, since they only need the changed files' imports.
-import { listFiles, createResolver } from './inputs.js';
-import { archivedCopies, sourceContext } from './snapshot-context.js';
-import { checkGraph } from './architecture.js';
-import { checkPlacement } from './layout.js';
-import { checkTsconfigStrictness } from './tsconfig-strict.js';
+import { listFiles, createResolver } from './cli/inputs.js';
+import { archivedCopies, sourceContext } from './analysis/snapshot-context.js';
+import { checkGraph } from './architecture/architecture.js';
+import { checkPlacement } from './architecture/layout.js';
+import { checkTsconfigStrictness } from './quality/tsconfig-strict.js';
 import { analyzePolyglot } from './polyglot.js';
-import { readSources, analyzeSource } from './analyze-source.js';
+import { readSources, analyzeSource } from './analysis/analyze-source.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
 import type { ModuleEdge } from './types/module-graph.js';
 import type { MaintainabilityPolicy } from './types/policy.js';

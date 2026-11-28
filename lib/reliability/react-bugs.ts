@@ -1,8 +1,13 @@
 // React and Next.js bugs that break an app at runtime without a build error: an effect that re-renders forever, an
 // async effect callback, state mutated in place, list items without a key, and server-only environment variables read
 // in a client component. Hooks are recognised by their import from react, never by name alone.
-import { ts } from '../performance/compiler.js';
-import { REACT_EFFECTS, REACT_MODULES, importedName, walkSkippingFunctions } from '../performance/frontend-helpers.js';
+import { ts } from '../performance/engine/compiler.js';
+import {
+  REACT_EFFECTS,
+  REACT_MODULES,
+  importedName,
+  walkSkippingFunctions,
+} from '../performance/frontend/frontend-helpers.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isAssignmentOperator, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type {

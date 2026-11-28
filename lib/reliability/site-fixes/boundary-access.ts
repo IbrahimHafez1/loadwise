@@ -1,4 +1,4 @@
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { isAccess, isAssignmentOperator } from '../source-helpers.js';
 import type { AccessExpression } from '../source-helpers.js';
 import type { Node } from 'typescript';

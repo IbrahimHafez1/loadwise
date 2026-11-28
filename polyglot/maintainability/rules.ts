@@ -1,5 +1,5 @@
 import { duplicateRule } from '../../lib/maintainability/polyglot-duplicates.js';
-import { csharpCandidate } from '../../lib/shared/polyglot-compatibility.js';
+import { csharpCandidate } from '../../lib/shared/analysis/polyglot-compatibility.js';
 
 // An ast-grep rule object, restricted to the members these rules use.
 interface RuleMatcher {

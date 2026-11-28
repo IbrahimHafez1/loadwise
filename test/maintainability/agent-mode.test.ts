@@ -4,13 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { assignFindingIds } from '../../lib/maintainability/finding-ids.js';
-import { applyReviewDirectives } from '../../lib/maintainability/review-directive.js';
+import { assignFindingIds } from '../../lib/maintainability/cli/finding-ids.js';
+import { applyReviewDirectives } from '../../lib/maintainability/cli/review-directive.js';
 import type { TestContext } from 'node:test';
 import { parseReport } from '../types/cli-report.js';
 import type { Finding } from '../../lib/shared/types.js';
-import { applyFixes, applyChosenFixes } from '../../lib/maintainability/fix-cli.js';
-import { printChangedFindings } from '../../lib/maintainability/changed-output.js';
+import { applyFixes, applyChosenFixes } from '../../lib/maintainability/cli/fix-cli.js';
+import { printChangedFindings } from '../../lib/maintainability/cli/changed-output.js';
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 // Deep control flow with an else after a return, which has a fix.
 const source = [

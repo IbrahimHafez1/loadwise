@@ -9,7 +9,7 @@ import { withProgram } from './helpers.js';
 import type { Program, SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../../lib/shared/types.js';
 import { fileOf } from '../types/finding-fix.js';
-import * as nativeRuntime from '../../lib/performance/native-runtime.js';
+import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 
 // The JS engine hands the rules a real TypeScript program; `analyzeProgram` needs its root-file
 // listing.

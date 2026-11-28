@@ -1,6 +1,6 @@
 // graphql-introspection-enabled: introspection or a playground that is switched on with a literal
 // `true`.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { unwrap, nameText, isTrue, methodName, objectLiteralOf, isFullyLiteral } from './literals.js';
 import type {

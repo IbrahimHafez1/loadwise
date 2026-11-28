@@ -2,7 +2,7 @@
 // inlines into the browser bundle (`process.env.NEXT_PUBLIC_*`, `import.meta.env.VITE_*`,
 // `$env/static/public`). The prefix, not the code that reads it, decides the exposure, so the
 // variable is public wherever it is read; only its name is reported, never a value.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { unwrap } from './literals.js';
 import { projectDeclares } from './package-manifest.js';
 import type { ElementAccessExpression, Expression, ImportSpecifier, Node, PropertyAccessExpression } from 'typescript';

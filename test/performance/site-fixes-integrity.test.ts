@@ -12,7 +12,7 @@ import { fixOf, noteOf, fileOf } from '../types/finding-fix.js';
 import type { PerformancePolicy } from '../../lib/performance/types/performance-policy.js';
 import type { FileMap } from '../types/project-files.js';
 import type { ApplyResult } from '../../lib/editor/apply-fix.js';
-import { applyFixes } from '../../lib/performance/fix-cli.js';
+import { applyFixes } from '../../lib/performance/cli/fix-cli.js';
 import { applyFix } from '../../lib/editor/apply-fix.js';
 
 // Scans `source` as src.ts beside the package stubs, with an optional query policy, and returns the

@@ -6,7 +6,7 @@ import { before, describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import ts from 'typescript';
 
-import { applyEdits } from '../../lib/shared/fix-hunks.js';
+import { applyEdits } from '../../lib/shared/fix/fix-hunks.js';
 import { extractCodeFile } from '../../lib/performance/migrations/extract-code.js';
 import { extractSqlText, prepareDialect, sqlFileInTransaction } from '../../lib/performance/migrations/extract-sql.js';
 import { annotateUnit } from '../../lib/performance/migrations/operations.js';

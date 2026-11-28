@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import ts from 'typescript';
-import { patchMappingContext } from '../../lib/maintainability/advisory-context.js';
+import { patchMappingContext } from '../../lib/maintainability/analysis/advisory-context.js';
 
 const fields = Array.from({ length: 14 }, (_, index) => 'field' + index);
 const copies = fields.map((field) => `if (input.${field} !== undefined) entity.${field} = input.${field};`);

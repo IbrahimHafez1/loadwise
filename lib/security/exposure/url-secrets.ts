@@ -1,6 +1,6 @@
 // secret-in-url-query: a credential is read from, or sent in, a URL query string.
-import { ts } from '../../performance/compiler.js';
-import { enclosingRequestHandler } from '../../performance/request-handlers.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { enclosingRequestHandler } from '../../performance/request/request-handlers.js';
 import { unwrap, nameText, methodName, objectLiteralOf, findProperty } from './literals.js';
 import type { CallExpression, Expression, Node, PropertyAccessExpression } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';

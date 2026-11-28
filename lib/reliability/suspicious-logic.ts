@@ -1,4 +1,4 @@
-import { ts } from '../performance/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import {
   isAssignmentOperator,

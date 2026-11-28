@@ -1,7 +1,7 @@
 // A child process whose spawn fails (missing binary, no permission, out of memory) emits 'error' on the next tick.
 // With no listener the parent process crashes, so every spawned process needs one or must be handed to code that
 // has one.
-import { ts } from '../performance/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import { findingAt, importedReference, outermostWrapper, referencesTo } from './resource-leaks.js';

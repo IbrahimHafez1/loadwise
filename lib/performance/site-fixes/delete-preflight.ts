@@ -1,5 +1,5 @@
 import { ts, enclosingStatement, freshName, replaceNode } from './helpers.js';
-import { preflightDigest } from '../drizzle-write-preflight.js';
+import { preflightDigest } from '../orm/drizzle-write-preflight.js';
 import path from 'node:path';
 import type { Node, SourceFile } from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';

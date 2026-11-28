@@ -1,6 +1,6 @@
 // Helpers shared by the injection rules: trace wording and tiering, global and locally created
 // values.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { fieldWritesTo } from '../taint/guards.js';
 import type { FieldWrite } from '../taint/guards.js';
 import type {

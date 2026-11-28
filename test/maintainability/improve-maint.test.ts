@@ -4,12 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { buildFix, createFileCache } from '../../lib/maintainability/site-fix.js';
+import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
 import type { TestContext } from 'node:test';
 import type { Finding, FixChange } from '../../lib/shared/types.js';
 import type { FileMap } from '../types/project-files.js';
-import { checkSizeLimits } from '../../lib/maintainability/size-limits.js';
-import { collectModuleUsage } from '../../lib/maintainability/module-usage.js';
+import { checkSizeLimits } from '../../lib/maintainability/quality/size-limits.js';
+import { collectModuleUsage } from '../../lib/maintainability/unused/module-usage.js';
 import * as ts from 'typescript';
 const cli = path.join(import.meta.dirname, '../../bin/loadwise.js');
 

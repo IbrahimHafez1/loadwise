@@ -1,6 +1,6 @@
 import { requireReview, ts, enclosingStatement, enclosingIteration } from './helpers.js';
-import { calleeName } from '../call-syntax.js';
-import { catchRepeatsEscapedCall } from '../promise-return-escapes-catch.js';
+import { calleeName } from '../analysis/call-syntax.js';
+import { catchRepeatsEscapedCall } from '../async/promise-return-escapes-catch.js';
 import type { ArrowFunction, FunctionExpression, Node, SignatureDeclaration } from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
 

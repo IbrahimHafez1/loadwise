@@ -3,8 +3,8 @@
 // config's "ignore" paths, --staged and --changed-since), then read one by one.
 import fs from 'node:fs';
 import path from 'node:path';
-import { isVendoredMinified } from '../shared/execution-context.js';
-import { recordSkippedFile } from '../performance/scan-outcome.js';
+import { isVendoredMinified } from '../shared/analysis/execution-context.js';
+import { recordSkippedFile } from '../performance/cli/scan-outcome.js';
 import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
 import { checkTemplateFile } from './template-file.js';

@@ -7,12 +7,12 @@ import { test } from 'node:test';
 import type { Node, SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../../lib/shared/types.js';
 import { findPrismaSchemaFiles } from '../../lib/performance/schema/prisma-schema.js';
-import { formatMissingPackagesNote } from '../../lib/performance/missing-packages.js';
+import { formatMissingPackagesNote } from '../../lib/performance/analysis/missing-packages.js';
 import type { FileMap } from '../types/project-files.js';
-import { loadSyntax, selectNativeSyntax } from '../../lib/performance/compiler.js';
-import nativeSyntax from '../../lib/performance/native-syntax.js';
-import { requireNative } from '../../lib/performance/native-runtime.js';
-import { adaptProgram } from '../../lib/performance/native-checker.js';
+import { loadSyntax, selectNativeSyntax } from '../../lib/performance/engine/compiler.js';
+import nativeSyntax from '../../lib/performance/engine/native-syntax.js';
+import { requireNative } from '../../lib/performance/engine/native-runtime.js';
+import { adaptProgram } from '../../lib/performance/engine/native-checker.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
 const useNative = process.env.PERF_CHECK_TEST_NATIVE === '1';

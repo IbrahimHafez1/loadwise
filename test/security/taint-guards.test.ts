@@ -1,7 +1,7 @@
 // Guards that pin a request value before it reaches a sink.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ts } from '../../lib/performance/compiler.js';
+import { ts } from '../../lib/performance/engine/compiler.js';
 import { isGuardedUse } from '../../lib/security/taint/guards.js';
 import { withContext, sinkArgument, stubs } from './helpers.js';
 import type { SourceFile } from 'typescript';

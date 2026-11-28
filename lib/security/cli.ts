@@ -4,12 +4,12 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { securityRules, contractRules } from './rule-ids.js';
-import { baselineForScan, extractBaselineFlags } from '../shared/baseline.js';
+import { baselineForScan, extractBaselineFlags } from '../shared/reporting/baseline.js';
 import { loadSettings } from '../shared/config.js';
 import { resolveFormat } from '../shared/formats/index.js';
-import { parseMinImpact } from '../shared/impact-levels.js';
-import { fixPresentation } from '../shared/fix-presentation.js';
-import { exitCodeWithSkips } from '../performance/scan-outcome.js';
+import { parseMinImpact } from '../shared/reporting/impact-levels.js';
+import { fixPresentation } from '../shared/fix/fix-presentation.js';
+import { exitCodeWithSkips } from '../performance/cli/scan-outcome.js';
 import type { Finding, ScanResult } from '../shared/types.js';
 import type { LoadwiseSettings } from '../shared/types/settings.js';
 import type { ChangedLines, SourceReportPillar, SourceReportResult } from '../shared/types/source-report.js';
@@ -17,7 +17,7 @@ import type { SourceAnalyzer } from '../performance/types/source-analyzer.js';
 import type { PathPredicate } from './types/project-files.js';
 import type { VulnerabilityLookupOptions } from './types/osv-vulnerability.js';
 import { knownRules } from '../performance/rule-ids.js';
-import { collectProjectChangedLines, fileKey } from '../performance/changed-lines.js';
+import { collectProjectChangedLines, fileKey } from '../performance/cli/changed-lines.js';
 import { sourcePolicy, workspaceTarget, projectDirectory, scanFilter, relativeToCwd } from '../performance/cli.js';
 import { coveringConfig, projectConfig, configlessSources, isProjectDirectory } from '../shared/workspaces.js';
 import { enableCompileCache } from 'node:module';
@@ -26,9 +26,9 @@ import { scanDependencies } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
 import { scanProjectFiles } from './files/index.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
-import * as report from '../shared/source-report.js';
-import { sourceHistoryProject } from '../shared/fix-history.js';
-import { applyChosenFixes, applyFixes } from '../performance/fix-cli.js';
+import * as report from '../shared/reporting/source-report.js';
+import { sourceHistoryProject } from '../shared/fix/fix-history.js';
+import { applyChosenFixes, applyFixes } from '../performance/cli/fix-cli.js';
 import type * as Projects from '../performance/projects.js';
 import type * as Cli from '../performance/cli.js';
 
@@ -254,7 +254,7 @@ async function analyzeWithEngine(options: SourceScanOptions, engine: SourceEngin
     return analyzeSources({ ...options, preRead });
   }
   console.error(nativeCoverageNote);
-  const { analyzeNative } = await import('../performance/native.js');
+  const { analyzeNative } = await import('../performance/engine/native.js');
   const outcome = analyzeNative(options);
   // A fallback is only offered when the caller asks for one, which this scan does not.
   if (outcome.fallback) throw new Error(outcome.reason ?? 'The native engine is unavailable.');

@@ -11,7 +11,7 @@ import { applyFix } from '../../lib/editor/apply-fix.js';
 import type { TestContext } from 'node:test';
 import type { Finding, SiteFixBuilder, SiteFixInput } from '../../lib/shared/types.js';
 import type { FileAccess } from '../../lib/editor/apply-fix.js';
-import { findingDetailLines } from '../../lib/performance/finding-text.js';
+import { findingDetailLines } from '../../lib/performance/cli/finding-text.js';
 
 const registeredBuilders: Record<string, SiteFixBuilder> = testBuilders;
 const received: SiteFixInput[] = [];

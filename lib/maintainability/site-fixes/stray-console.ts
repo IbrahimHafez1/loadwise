@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { consoleMethodOf, loggerReplacement } from '../stray-console.js';
+import { consoleMethodOf, loggerReplacement } from '../quality/stray-console.js';
 import type { SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 
 function strayConsoleFix({ node, sourceFile }: SiteFixInput) {

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
-import { applyImportEdits } from '../../lib/shared/fix-imports.js';
+import { applyImportEdits } from '../../lib/shared/fix/fix-imports.js';
 import type { Finding } from '../../lib/shared/types.js';
 
 function tempProject(context: test.TestContext, files: Record<string, string>) {

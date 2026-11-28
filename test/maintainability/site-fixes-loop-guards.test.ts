@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import ts from 'typescript';
-import { analyzeFunctions } from '../../lib/maintainability/functions.js';
+import { analyzeFunctions } from '../../lib/maintainability/quality/functions.js';
 import type { SiteFixInput } from '../../lib/shared/types.js';
 import controlFlow from '../../lib/maintainability/site-fixes/control-flow.js';
 const build = controlFlow['deep-control-flow'];

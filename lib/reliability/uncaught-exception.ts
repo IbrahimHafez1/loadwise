@@ -1,6 +1,6 @@
 // `process.on('uncaughtException', handler)` where the handler only logs. Node keeps running after such a handler, but
 // the process is in an unknown state (half-written data, leaked handles), so the handler has to end the process.
-import { ts } from '../performance/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import type { CheckerAdapter, Finding } from '../shared/types.js';

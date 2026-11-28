@@ -1,9 +1,9 @@
 // One call hop in each direction (design section 2.5), over project-local code only: return
 // summaries of local helpers, and the call sites that pass arguments into a function's parameters.
-import { calleeName } from '../../performance/call-syntax.js';
-import { ts } from '../../performance/compiler.js';
+import { calleeName } from '../../performance/analysis/call-syntax.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { stripExpression } from '../bindings.js';
-import { functionSummaries } from '../../shared/function-summaries.js';
+import { functionSummaries } from '../../shared/analysis/function-summaries.js';
 import type {
   ArrowFunction,
   CallExpression,

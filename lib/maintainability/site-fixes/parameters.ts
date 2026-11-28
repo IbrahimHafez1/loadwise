@@ -1,11 +1,11 @@
-import { walkNodes } from '../walk.js';
-import { noteUnreadable } from '../../shared/coverage-notes.js';
+import { walkNodes } from '../analysis/walk.js';
+import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { ts, flaggedFunction, functionWithBody, indentationAt, newlineOf, nameUsed } from './helpers.js';
 import { originalProgram } from './isolated-program.js';
-import { listFiles } from '../inputs.js';
+import { listFiles } from '../cli/inputs.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canUseIndex, isPrivateManifest } from '../source-facts.js';
+import { canUseIndex, isPrivateManifest } from '../analysis/source-facts.js';
 import type {
   ArrowFunction,
   CallExpression,

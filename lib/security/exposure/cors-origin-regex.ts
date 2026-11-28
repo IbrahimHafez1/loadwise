@@ -1,5 +1,5 @@
 // cors-origin-regex-unanchored: a CORS origin regex that a look-alike host also passes.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { unwrap, findProperty, isTrue, methodName } from './literals.js';
 import type { CallExpression, Expression, Node, ObjectLiteralExpression } from 'typescript';
 import type { FixResult, SecurityRuleContext, SiteFixInput } from '../../shared/types.js';

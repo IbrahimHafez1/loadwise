@@ -1,6 +1,6 @@
 // Helpers the auth and crypto rules share: library function names, constant resolution and name
 // matching.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import type {
   CallExpression,
   Expression,

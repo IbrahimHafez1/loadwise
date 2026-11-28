@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { hasCommentBetween } from '../../performance/site-fixes/helpers.js';
-import { unusedImportBindings } from '../unused-bindings.js';
+import { unusedImportBindings } from '../unused/unused-bindings.js';
 import type { Node, SourceFile, VariableStatement } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
 

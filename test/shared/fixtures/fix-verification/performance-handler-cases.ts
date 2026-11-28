@@ -1,6 +1,6 @@
 // Performance fix samples for loop, callback and request-handler builders that had no verification
 // sample before.
-import { validateParallelReads } from '../../../../lib/performance/parallel-reads.js';
+import { validateParallelReads } from '../../../../lib/performance/query-loops/parallel-reads.js';
 import type { FixVerificationCase } from '../../../types/fix-verification.js';
 import type { FileMap } from '../../../types/project-files.js';
 import type { PerformancePolicy } from '../../../../lib/performance/types/performance-policy.js';

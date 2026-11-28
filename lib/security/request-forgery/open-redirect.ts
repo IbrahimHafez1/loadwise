@@ -1,5 +1,5 @@
 // open-redirect: a response redirect whose target site a link can choose.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import {
   strip,
@@ -31,7 +31,7 @@ const message = (label: string) =>
   `The redirect target comes from \`${label}\`, so a link to this endpoint can send users to any site. Accept only relative paths (\`/\` but not \`//\`) or hosts from an allowlist.`;
 const refererReason =
   "The target is the Referer header, which the user's own browser sets; confirm no page lets others choose it.";
-// Project helpers that check or sanitize a URL (see lib/shared/function-summaries.cjs).
+// Project helpers that check or sanitize a URL (see lib/shared/analysis/function-summaries.ts).
 const validatedKinds = ['url'];
 const refererLabel = /refer+er/i;
 const requestPathReason =

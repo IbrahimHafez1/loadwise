@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import ts from 'typescript';
-import { buildFix, createFileCache } from '../../lib/maintainability/site-fix.js';
+import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
 import type { LocatedFinding } from '../../lib/maintainability/types/module-graph.js';
 

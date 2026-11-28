@@ -1,5 +1,5 @@
 // Breaking changes between two versions of an OpenAPI 3 or Swagger 2 JSON document.
-import { ts } from '../compiler.js';
+import { ts } from '../engine/compiler.js';
 import type { Node } from 'typescript';
 import type { ContractFinding, ContractSide } from '../types/contract-findings.js';
 import type { SourcePosition } from '../types/source-position.js';

@@ -2,7 +2,7 @@
 // and `omit` for the large Prisma columns the code provably never reads.
 import path from 'node:path';
 import { ts, addProperty, requireReview } from './helpers.js';
-import { SMALL_JSON_REASON } from '../list-overfetch.js';
+import { SMALL_JSON_REASON } from '../collections/list-overfetch.js';
 import type { CallExpression, Node, ObjectLiteralExpression, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 

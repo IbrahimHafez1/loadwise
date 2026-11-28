@@ -8,9 +8,9 @@ import * as planEstimates from './plan-estimates.js';
 import * as hypopg from './hypopg.js';
 import * as measure from './measure.js';
 import * as snapshot from './snapshot.js';
-import { formatImpact } from '../impact.js';
-import { assignFindingIds } from '../finding-ids.js';
-import { findingLabel } from '../finding-text.js';
+import { formatImpact } from '../cli/impact.js';
+import { assignFindingIds } from '../cli/finding-ids.js';
+import { findingLabel } from '../cli/finding-text.js';
 import type { Finding } from '../../shared/types.js';
 import type {
   DbAdapter,
@@ -28,7 +28,7 @@ import type { RoundTrip } from '../types/db-snapshot.js';
 import * as parser from '../sql/pg-parser.js';
 import { parseMysqlStatements } from '../sql/mysql-tokens.js';
 import { minimumGenericPlanVersion } from './pg-catalog.js';
-import { inspectPlan } from '../plans.js';
+import { inspectPlan } from '../evidence/plans.js';
 import { createMongoGateway, inspectMongo } from './mongo.js';
 import { dmlStart, formatMs, roundTripInUnit } from './cli-format.js';
 import { inspectMysql } from './cli-mysql.js';

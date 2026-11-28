@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { buildFix, createFileCache } from '../../lib/maintainability/site-fix.js';
+import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
 
 function project(context: TestContext) {
   const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();

@@ -1,6 +1,6 @@
 // Helpers shared by the request-forgery rules: argument and option lookup, response receivers, hop
 // tiering, and the validation evidence that keeps a traced value quiet.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom, stripExpression as strip } from '../bindings.js';
 import { isLiteralList } from '../pg-identifier-guards.js';
 import { isGuardedByCondition, isReassigned } from '../taint/guards.js';
@@ -343,7 +343,7 @@ function precededByAssertion(
   return false;
 }
 
-// A project helper accepted the value (see lib/shared/function-summaries.cjs) before the sink, by
+// A project helper accepted the value (see lib/shared/analysis/function-summaries.ts) before the sink, by
 // condition or by throwing. Helpers that return a sanitized copy are handled by the taint engine,
 // which then traces nothing.
 function isProjectValidated(

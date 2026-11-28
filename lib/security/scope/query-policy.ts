@@ -1,12 +1,12 @@
 // `prisma-scope-unverified`: a Prisma delegate call on a model that the performance policy
 // protects must prove its scope with the configured field and trusted authorization function. Needs
 // resolved Prisma client types.
-import { ts } from '../../performance/compiler.js';
-import { prismaModelName, prismaModelNameFromReceiver } from '../../performance/prisma.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { prismaModelName, prismaModelNameFromReceiver } from '../../performance/orm/prisma.js';
 import type { CallExpression, Expression, Node } from 'typescript';
 import type { CheckerAdapter, ScopePolicy, SecurityRuleContext, TypeAdapter } from '../../shared/types.js';
 import type { SecurityCheckModule } from '../types/security-check.js';
-import { scopeEvidence } from '../../performance/scope-evidence.js';
+import { scopeEvidence } from '../../performance/analysis/scope-evidence.js';
 const { fields, plain, scopedData, scopeFixEvidence, trustedValue } = scopeEvidence();
 
 const READS = new Set([

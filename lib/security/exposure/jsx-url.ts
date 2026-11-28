@@ -1,7 +1,7 @@
 // jsx-javascript-url: an untrusted value at the start of a JSX link, form action or frame source
 // decides its scheme, so a `javascript:` URL runs script. Only React 18 and older and Preact render
 // these URLs as written; react-version.ts reads which one the project uses.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { rendersJavaScriptUrls } from './react-version.js';
 import {
   MAX_DEPTH,

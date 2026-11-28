@@ -7,8 +7,8 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { configlessSources, discoverWorkspaces } from '../../lib/shared/workspaces.js';
 import type { Finding } from '../../lib/shared/types.js';
-import { listFiles } from '../../lib/maintainability/inputs.js';
-import { executable } from '../../lib/performance/native-runtime.js';
+import { listFiles } from '../../lib/maintainability/cli/inputs.js';
+import { executable } from '../../lib/performance/engine/native-runtime.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
 let nativeSkip: string | false = false;

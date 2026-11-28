@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { requireNativeSourceFile } from '../types/native-program.js';
-import { requireNative } from '../../lib/performance/native-runtime.js';
-import { withSyntax } from '../../lib/performance/compiler.js';
-import { adaptProgram } from '../../lib/performance/native-checker.js';
+import { requireNative } from '../../lib/performance/engine/native-runtime.js';
+import { withSyntax } from '../../lib/performance/engine/compiler.js';
+import { adaptProgram } from '../../lib/performance/engine/native-checker.js';
 import { analyzeFile } from '../../lib/performance/analyze.js';
 import type { FileMap } from '../types/project-files.js';
 import type { PerformancePolicy } from '../../lib/performance/types/performance-policy.js';
@@ -11,7 +11,7 @@ const { API, ModuleKind, ModuleResolutionKind } = requireNative('typescript/sync
 const { ScriptTarget } = requireNative('typescript/ast');
 const { createFileSystemWithLib } = requireNative('typescript/fs');
 
-import nativeSyntax from '../../lib/performance/native-syntax.js';
+import nativeSyntax from '../../lib/performance/engine/native-syntax.js';
 
 function lint(source: string, files: FileMap, policy?: PerformancePolicy) {
   const root = packagePath('test/performance/virtual-project');

@@ -2,7 +2,7 @@
 // a literal allowlist, equality with a literal, `typeof value === 'number'`,
 // `Number.isInteger(value)`, or a `switch` case over literals. Every guard is recognised from
 // project syntax, so it applies the same with or without types.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { isValidation } from '../pg-identifier-guards.js';
 import { filenameValidation, containsSeparator, lacksSeparator } from './filename-guard.js';
 import type {

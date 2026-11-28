@@ -1,6 +1,6 @@
 // `regex-from-input`: request text compiled as a regular expression, by `RegExp`, by a string
 // method that converts its argument to a pattern, or as a MongoDB `$regex` operand.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { reportTraced, isGlobalName } from './shared.js';
 import type { CallExpression, Expression, NewExpression, PropertyAssignment, PropertyName } from 'typescript';
 import type { SecurityRuleContext, TypeAdapter } from '../../shared/types.js';

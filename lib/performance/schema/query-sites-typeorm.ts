@@ -1,4 +1,4 @@
-import { ts } from '../compiler.js';
+import { ts } from '../engine/compiler.js';
 import { typeormTableOf } from './typeorm-schema.js';
 import {
   declaredInPackage,

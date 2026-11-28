@@ -1,5 +1,5 @@
-import { ts } from '../performance/compiler.js';
-import { analyzeFragment } from '../performance/pg-fragments.js';
+import { ts } from '../performance/engine/compiler.js';
+import { analyzeFragment } from '../performance/datastores/pg-fragments.js';
 import type { CallExpression, Expression, Identifier, Node, Statement } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 

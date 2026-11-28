@@ -1,6 +1,6 @@
 // nest-validation-without-whitelist: a ValidationPipe that keeps properties the DTO does not
 // declare.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { objectLiteralOf, findProperty, isFullyLiteral, isTrue, unwrap } from './literals.js';
 import type { CallExpression, Expression, NewExpression } from 'typescript';

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { ts, lineStart, nextLineStart, indentationAt, newlineOf, nameUsed } from './helpers.js';
-import { testFile } from '../duplicates.js';
+import { testFile } from '../quality/duplicates.js';
 import { bindings, checkerFor } from './duplicate-bindings.js';
 import { callSensitive, exported, moduleImports, parameterName, simpleParameters } from './duplicate-edits.js';
 import type {

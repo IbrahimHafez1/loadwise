@@ -1,9 +1,9 @@
 // `pg-dynamic-query-text`: node-postgres query text assembled from a runtime value that is neither
 // a constant fragment nor an identifier validated against an allowlist or a closed regex. Needs
 // resolved pg types.
-import { ts } from '../performance/compiler.js';
-import { analyzeFragment } from '../performance/pg-fragments.js';
-import { queryMethod, textArgument, usesDriverQuery, queryTypes } from '../performance/pg-integrity.js';
+import { ts } from '../performance/engine/compiler.js';
+import { analyzeFragment } from '../performance/datastores/pg-fragments.js';
+import { queryMethod, textArgument, usesDriverQuery, queryTypes } from '../performance/datastores/pg-integrity.js';
 import { allRuntimePartsValidated } from './pg-identifier-guards.js';
 import type { CallExpression } from 'typescript';
 import type { RuleContext } from '../shared/types.js';

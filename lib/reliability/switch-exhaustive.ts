@@ -1,7 +1,7 @@
 // A `switch` over a union of string or number literals, or over an enum, that names only some members and has no
 // `default`. The rule fires only where the gap shows: the function falls off its end after returning a value in other
 // branches, or a variable declared without a value is read after the switch. Elsewhere a missing case may be meant.
-import { ts } from '../performance/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import type {

@@ -1,13 +1,13 @@
 // `drizzle-scope-unverified`: an executed Drizzle query over a table that the performance
 // policy protects must constrain the configured column to the trusted authorization function. Needs
 // resolved drizzle-orm types.
-import { ts } from '../../performance/compiler.js';
-import { executedQuery } from '../../performance/drizzle.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { executedQuery } from '../../performance/orm/drizzle.js';
 import type { CallExpression, Expression, NamedDeclaration, Node } from 'typescript';
 import type { DrizzleQuery } from '../../performance/types/drizzle-query.js';
 import type { CheckerAdapter, ScopePolicy, SecurityRuleContext } from '../../shared/types.js';
 import type { SecurityCheckModule } from '../types/security-check.js';
-import { scopeEvidence } from '../../performance/scope-evidence.js';
+import { scopeEvidence } from '../../performance/analysis/scope-evidence.js';
 const { fields, importedMember, plain, scalar, scopedData, scopeFixEvidence, trustedValue } = scopeEvidence();
 const conditionDeclaration = /\/node_modules\/drizzle-orm\/sql\/expressions\/conditions\.d\.[cm]?ts$/;
 const operators = new Set(['eq', 'ne', 'and', 'or']);

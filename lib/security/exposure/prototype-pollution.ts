@@ -1,5 +1,5 @@
 // prototype-pollution: request-controlled keys written into an object without filtering.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { unwrap } from './literals.js';
 import { reportTraced } from './report.js';
 import type { BinaryExpression, CallExpression, Expression, ForInStatement, ForOfStatement, Node } from 'typescript';

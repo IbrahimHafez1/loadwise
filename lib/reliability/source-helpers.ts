@@ -1,7 +1,7 @@
 // Small syntax helpers shared by the reliability rules that read source files.
-import { ts } from '../performance/compiler.js';
-import { testSourcePattern } from '../maintainability/snapshot-context.js';
-import { generatedSource } from '../maintainability/duplicates.js';
+import { ts } from '../performance/engine/compiler.js';
+import { testSourcePattern } from '../maintainability/analysis/snapshot-context.js';
+import { generatedSource } from '../maintainability/quality/duplicates.js';
 import type { ElementAccessExpression, Expression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 
 type AccessExpression = PropertyAccessExpression | ElementAccessExpression;

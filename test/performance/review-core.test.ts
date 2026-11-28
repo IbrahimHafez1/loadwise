@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Finding } from '../../lib/shared/types.js';
-import { executable, requireNative } from '../../lib/performance/native-runtime.js';
+import { executable, requireNative } from '../../lib/performance/engine/native-runtime.js';
 
 const [major, minor] = process.versions.node.split('.').map(Number);
 let skip = major < 22 || (major === 22 && minor < 13) ? 'native requires Node 22.13+' : false;

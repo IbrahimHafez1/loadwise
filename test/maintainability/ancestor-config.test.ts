@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { scan } from '../../lib/maintainability/scan.js';
-import { defaultLimits } from '../../lib/maintainability/limits.js';
+import { defaultLimits } from '../../lib/maintainability/quality/limits.js';
 import type { MaintainabilityPolicy } from '../../lib/maintainability/types/policy.js';
 import type { FileMap } from '../types/project-files.js';
 import type { Finding } from '../../lib/shared/types.js';

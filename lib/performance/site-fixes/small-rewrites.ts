@@ -1,5 +1,5 @@
 import { ts, textOf, replaceNode, calleeCall, requireReview } from './helpers.js';
-import { awaitedResult, outsideWrappers } from '../query-results.js';
+import { awaitedResult, outsideWrappers } from '../query-loops/query-results.js';
 import type { BinaryExpression, CallExpression, Expression, Node } from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
 

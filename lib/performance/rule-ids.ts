@@ -113,7 +113,7 @@ const databaseRules = [
 // them.
 const knownRules = new Set([...sourceRules, ...indexRules, ...databaseRules]);
 
-// Impact levels (see lib/shared/impact-levels.cjs) for every rule id a performance finding can
+// Impact levels (see lib/shared/reporting/impact-levels.ts) for every rule id a performance finding can
 // carry, including the trace, plan and polyglot rules that are not --ignore targets. README
 // criteria: critical is data loss, an outage or a lock risk in production; high a per-request
 // scaling problem; medium a measurable local cost; low a micro-optimization.

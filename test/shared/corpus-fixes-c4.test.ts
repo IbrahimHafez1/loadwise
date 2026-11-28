@@ -11,7 +11,7 @@ import { applyChangesToText } from '../../lib/editor/apply-fix.js';
 import { scanWithFixes } from '../performance/site-fix-helpers.js';
 import type { FindingFix, FixChange } from '../../lib/shared/types.js';
 import type { MaintainabilityPolicy } from '../../lib/maintainability/types/policy.js';
-import { defaultLimits } from '../../lib/maintainability/limits.js';
+import { defaultLimits } from '../../lib/maintainability/quality/limits.js';
 import { hasFix } from '../types/findings.js';
 import type { FixableFinding } from '../types/findings.js';
 import type { TestContext } from 'node:test';

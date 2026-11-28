@@ -4,10 +4,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as bundled from 'typescript';
-import { withSyntax } from '../performance/compiler.js';
-import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/review-context.js';
-import { listFiles } from '../maintainability/inputs.js';
-import { isVendoredMinified } from '../shared/execution-context.js';
+import { withSyntax } from '../performance/engine/compiler.js';
+import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
+import { listFiles } from '../maintainability/cli/inputs.js';
+import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { checkSwallowedErrors } from './swallowed-errors.js';
 import type { Finding } from '../shared/types.js';
 

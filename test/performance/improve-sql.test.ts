@@ -8,8 +8,8 @@ import type { TestContext } from 'node:test';
 
 import { ensureLoaded, parseStatements, splitStatements } from '../../lib/performance/sql/pg-parser.js';
 import { changedFilesSince } from '../../lib/performance/migrations/enforce.js';
-import * as performanceChangedLines from '../../lib/performance/changed-lines.js';
-import * as maintainabilityChangedLines from '../../lib/maintainability/changed-lines.js';
+import * as performanceChangedLines from '../../lib/performance/cli/changed-lines.js';
+import * as maintainabilityChangedLines from '../../lib/maintainability/cli/changed-lines.js';
 import { compareOpenApi } from '../../lib/performance/contracts/openapi.js';
 
 function temporaryRepository(context: TestContext) {

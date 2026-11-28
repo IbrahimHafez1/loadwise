@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
-import { checkSizeLimits } from '../../lib/maintainability/size-limits.js';
-import { buildFix, createFileCache } from '../../lib/maintainability/site-fix.js';
-import { applyFix } from '../../lib/maintainability/apply-fix.js';
+import { checkSizeLimits } from '../../lib/maintainability/quality/size-limits.js';
+import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
+import { applyFix } from '../../lib/maintainability/cli/apply-fix.js';
 import { recordWrite } from '../types/recorded-write.js';
 
 const signature = 'const draw = (a: number, b: number, c: number, d: number, e: number, scale = 1) =>';

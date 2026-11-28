@@ -1,8 +1,8 @@
 // Resources that must be given back on every path: file handles, TypeORM query runners, browsers and
 // intervals. Each rule only fires for a resource held in a local (or a field, for intervals), so a
 // resource that is returned, stored or passed on is never reported: its new owner decides when it ends.
-import { ts } from '../performance/compiler.js';
-import { calleeName } from '../performance/call-syntax.js';
+import { ts } from '../performance/engine/compiler.js';
+import { calleeName } from '../performance/analysis/call-syntax.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import type {

@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { startPerfWatch } from './perf-watch.js';
 import { hasFileWithSuffix, markupSuffixes, polyglotSuffixes, sourceSuffixes } from './workspace-files.js';
 import { isMarkupFile } from '../accessibility/markup-files.js';
-import { listenForEditorRefresh } from '../performance/editor-signal.js';
+import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';

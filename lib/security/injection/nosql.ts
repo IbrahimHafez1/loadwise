@@ -1,7 +1,7 @@
 // `nosql-operator-injection`: request data that can arrive as an object (`{ "$ne": null }`) used as
 // a MongoDB filter or filter value on a Mongoose model or a MongoDB collection, and request text
 // used as a `$where` expression.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { reportTraced, methodName, createdBy, calledExport, initializerOf, fieldWritesOf } from './shared.js';
 import { isProjectSource, returnedExpressions } from '../taint/summaries.js';
 import type {

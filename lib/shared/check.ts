@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadSettings } from './config.js';
-import { realTarget } from './real-target.js';
-import { selectPillars, runPillars } from './pillars.js';
-import { parseMinImpact } from './impact-levels.js';
-import { extractBaselineFlags, resolveBaselineFile } from './baseline.js';
+import { realTarget } from './system/real-target.js';
+import { selectPillars, runPillars } from './reporting/pillars.js';
+import { parseMinImpact } from './reporting/impact-levels.js';
+import { extractBaselineFlags, resolveBaselineFile } from './reporting/baseline.js';
 import { resolveFormat, renderReports } from './formats/index.js';
 import type { Finding } from './types.js';
 import type { BaselineFlagOptions } from './types/baseline.js';
@@ -14,7 +14,7 @@ import type { ChildRun, CheckerReport, PillarDefinition, PillarRunOptions } from
 import type { OutputFormat, ReportEntry } from './types/report-formats.js';
 import type { LoadwiseSettings } from './types/settings.js';
 import { discoverWorkspaces, projectConfig, uncheckedWorkspaces } from './workspaces.js';
-import { writeReviewHandoff } from './review-delivery.js';
+import { writeReviewHandoff } from './agent/review-delivery.js';
 
 /** The values `loadwise check` reads from its command line. */
 interface CheckValues {

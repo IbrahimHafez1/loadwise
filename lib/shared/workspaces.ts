@@ -1,13 +1,13 @@
 // Finds the packages of a monorepo and the TypeScript config each one analyses with. Supports npm/yarn
-// `workspaces` (array or { packages }), pnpm-workspace.yaml and lerna.json, with the globs of lib/shared/glob.cjs.
+// `workspaces` (array or { packages }), pnpm-workspace.yaml and lerna.json, with the globs of lib/shared/system/glob.ts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { globExpression } from './glob.js';
-import { errorCode } from './error-code.js';
-import { isRecord } from './is-record.js';
+import { globExpression } from './system/glob.js';
+import { errorCode } from './system/error-code.js';
+import { isRecord } from './system/is-record.js';
 import { isTempRoot } from './project-root.js';
 import * as ts from 'typescript';
-import { listFiles } from '../maintainability/inputs.js';
+import { listFiles } from '../maintainability/cli/inputs.js';
 
 export interface WorkspaceDirectory {
   name: string;

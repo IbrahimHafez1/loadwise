@@ -1,5 +1,5 @@
 import { ts, textOf, indentationAt, calleeCall, enclosingStatement } from './helpers.js';
-import { createPairMatcher } from '../page-counts.js';
+import { createPairMatcher } from '../orm/page-counts.js';
 import type { CallExpression, Node, Statement } from 'typescript';
 import type { PageCountPair } from '../types/page-count-pair.js';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';

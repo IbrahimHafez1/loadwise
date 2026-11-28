@@ -1,7 +1,7 @@
 // Calls that carry taint from an input to their result (design section 2.3). Any call not listed
 // here, and not a project-local function with a return summary, returns a clean value:
 // under-tainting is the precision lever.
-import { ts } from '../../performance/compiler.js';
+import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { couldBeString } from './sanitizers.js';
 import type { CallExpression, Expression, Identifier, Node } from 'typescript';

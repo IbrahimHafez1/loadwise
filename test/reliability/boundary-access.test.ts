@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Node } from 'typescript';
-import { ts } from '../../lib/performance/compiler.js';
+import { ts } from '../../lib/performance/engine/compiler.js';
 import { checkBoundaryAccess } from '../../lib/reliability/boundary-access.js';
 import fixBuilders from '../../lib/reliability/site-fixes/boundary-access.js';
 import type { Finding } from '../../lib/shared/types.js';
