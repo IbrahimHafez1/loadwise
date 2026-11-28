@@ -1,56 +1,71 @@
 import { ts } from '../engine/compiler.js';
-import type { CallExpression, Expression, ObjectLiteralElementLike, ObjectLiteralExpression } from 'typescript';
-import type { PerformanceRuleContext } from '../../shared/types.js';
+import {
+  effectiveProperty,
+  isUnshadowedGlobal,
+  staticMemberName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
+import type {
+  CallExpression,
+  ElementAccessExpression,
+  Expression,
+  ObjectLiteralElementLike,
+  ObjectLiteralExpression,
+  PropertyAccessExpression,
+} from 'typescript';
+import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const RULE_ID = 'llm-call-without-max-tokens';
 // The OpenAI resources whose create() has an optional output cap. Anthropic's messages.create is
 // absent on purpose: its types require max_tokens, so the call cannot omit it.
 const RESOURCE_TYPES = ['Completions', 'Responses'];
-const OUTPUT_CAP_KEYS = new Set(['max_tokens', 'max_completion_tokens', 'max_output_tokens']);
+const OUTPUT_CAP_KEYS = ['max_tokens', 'max_completion_tokens', 'max_output_tokens'];
+
+// `a.b`, `a['b']` or `(a).b` when the member read is one of `names`.
+function memberAccess(
+  expression: Expression,
+  names: readonly string[],
+): PropertyAccessExpression | ElementAccessExpression | undefined {
+  const access = unwrapExpression(expression);
+  if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return;
+  const name = staticMemberName(access);
+  return name !== undefined && names.includes(name) ? access : undefined;
+}
 
 function isOpenAiCreate(call: CallExpression, context: PerformanceRuleContext): boolean {
-  const callee = call.expression;
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'create') return false;
-  const resource = callee.expression;
-  if (!ts.isPropertyAccessExpression(resource) || !['completions', 'responses'].includes(resource.name.text))
-    return false;
+  const callee = memberAccess(call.expression, ['create']);
+  const resource = callee && memberAccess(callee.expression, ['completions', 'responses']);
+  if (!resource) return false;
   // The legacy `client.completions` resource takes only `max_tokens`, so the chat remedy would not apply.
-  if (resource.name.text === 'completions' && !isChatResource(resource.expression)) return false;
+  if (staticMemberName(resource) === 'completions' && !memberAccess(resource.expression, ['chat'])) return false;
   return context.isPackageType(resource, ['openai'], RESOURCE_TYPES);
 }
 
-function isChatResource(receiver: Expression): boolean {
-  return ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'chat';
-}
-
-// `max_tokens: undefined` is dropped on serialization, so it sets no limit.
-function isUnsetValue(property: ObjectLiteralElementLike): boolean {
+// `undefined` and `void 0` are dropped on serialization and `null` is the API's "no limit", so none
+// caps the output. Unlike staticFalsy, `0`, `false` and `''` count as set: they are sent and rejected.
+function isUnsetValue(property: ObjectLiteralElementLike, checker: CheckerAdapter): boolean {
   if (!ts.isPropertyAssignment(property)) return false;
-  const value = ts.skipOuterExpressions(property.initializer);
+  const value = unwrapExpression(property.initializer);
   return (
     value.kind === ts.SyntaxKind.NullKeyword ||
     ts.isVoidExpression(value) ||
-    (ts.isIdentifier(value) && value.text === 'undefined')
+    isUnshadowedGlobal(value, 'undefined', checker)
   );
 }
 
-// True when the key set is fully known and holds no output cap. A spread or computed key may carry
-// the cap from elsewhere, so those calls stay quiet.
-function lacksOutputCap(options: ObjectLiteralExpression): boolean {
-  for (const property of options.properties) {
-    if (ts.isSpreadAssignment(property)) return false;
-    const name = property.name;
-    if (!name) return false;
-    if (ts.isComputedPropertyName(name)) return false;
-    if (OUTPUT_CAP_KEYS.has(name.text) && !isUnsetValue(property)) return false;
-  }
-  return true;
+// True when every output cap is known to be absent or unset where the last write decides. A spread
+// of a non-literal or a dynamic computed key may carry the cap from elsewhere, so those calls stay quiet.
+function lacksOutputCap(options: ObjectLiteralExpression, checker: CheckerAdapter): boolean {
+  return OUTPUT_CAP_KEYS.every((key) => {
+    const property = effectiveProperty(options, key);
+    return property === undefined || (property !== 'unknown' && isUnsetValue(property, checker));
+  });
 }
 
 function check(call: CallExpression, context: PerformanceRuleContext): void {
   const [firstArgument] = call.arguments;
-  const options = firstArgument && ts.skipOuterExpressions(firstArgument);
-  if (!options || !ts.isObjectLiteralExpression(options) || !lacksOutputCap(options)) return;
+  const options = unwrapExpression(firstArgument);
+  if (!options || !ts.isObjectLiteralExpression(options) || !lacksOutputCap(options, context.checker)) return;
   if (!isOpenAiCreate(call, context)) return;
   context.report(
     call,
