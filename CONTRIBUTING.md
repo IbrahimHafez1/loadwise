@@ -28,6 +28,44 @@ For the language server and editor module tests:
 node --import ./test/manual-session.js --test test/editor/*.test.js
 ```
 
+Open this repository folder as a trusted workspace in VS Code or Cursor and enable the recommended Prettier extension; `.vscode/settings.json` formats supported files on save. Run `npm run format` to format files, `npm run lint` for correctness checks, or `npm run check` to verify formatting, lint and tests together.
+
+To scan Loadwise itself, run `node bin/loadwise.js check --config scripts/self-scan/loadwise.config.json`; that config excludes vendored files, tests, examples and benchmark workloads so they keep their intended behavior. `node bin/loadwise.js perf -p examples` scans the bundled examples.
+
+## Source conventions
+
+The CLI and checkers are TypeScript (`.ts`) compiled in place to ES modules (`.js`, not committed) by `npm run build`, while the security example tables under `lib/security/examples/` are `.cts` compiled to CommonJS (`.cjs`); `npm test` builds first and `npm run typecheck` checks without emitting. Import with the runtime extension (`.js` or `.cjs`). The compiler runs in `strict` mode.
+
+- Write ES `import`/`export`, with imports at the top of the file. Oxlint rejects `require()`. Where load order or startup cost forbids a top-level import (the compiler must be chosen before the rules load, and `maint --staged` must not load TypeScript), load lazily in an async function with `await import()`.
+- No `any` and no `as` assertions (`as const` is fine) in new code. Narrow with type guards, give a function a precise type, or use overloads. A deliberate exception needs a lint-disable comment that says why.
+- Types shared by two or more files live in the `types/` folder of their area (`lib/performance/types/`, `lib/security/types/`, `lib/maintainability/types/`, `lib/shared/types/`, `test/types/`), one topic per file. Cross-pillar types are in `lib/shared/types.ts`. A type used by one file stays in that file.
+- Comments wrap at 100 columns, and Prettier formats everything. The pre-commit hook in `hooks/` formats and lints staged files (`npm ci --include=optional` enables it).
+
+## Benchmarks
+
+The full development workflow, including the in-memory SQLite benchmark, needs Node.js 22.13+.
+
+```sh
+npm run bench:patterns
+npm run bench:scan
+npm run bench:scan -- --large
+npm run bench:traces
+npm run bench:scorecard
+npm run bench:corpus
+npm run bench:recall
+```
+
+The benchmark commands verify their expected results. The pattern benchmark compares equal application outputs. The scan benchmarks measure the checker itself; the large one checks 3,200 generated source files and verifies expected diagnostics. Real request latency depends on the workload, instrumentation and database. `bench:scorecard` writes `bench/corpus/scorecard.md`, and `bench:corpus` fails when a default-level rule with at least 10 labels is under 80% precision, unless `bench/corpus/precision-floor-exceptions.json` lists it. `bench:recall` scans the known-vulnerable and known-slow snippets in `bench/recall/cases`, prints the recall, and exits 1 while any case in `bench/recall/manifest.json` is missed. [PERFORMANCE.md](PERFORMANCE.md) has the measurements and methodology.
+
+To repeat the optional six-package ORM declaration integration, run the commands below. The fixture typechecks the application, compares exact diagnostic locations and checks that clean controls stay quiet.
+
+```sh
+npm --prefix test/performance/integration/orms install --ignore-scripts --omit=optional --no-audit --no-fund
+npm --prefix test/performance/integration/orms run verify -- --native
+```
+
+Earlier integration checks used PostgreSQL 18.0, MongoDB 8.2.3 and Redis 7.2.16: each database engine reported a scan of 20,000 records for one match, a deep page that walked 15,010 entries to return ten and a disk sort, and the indexed and keyset equivalents passed; Redis reported a real `KEYS` call and eight duplicate redacted `GET` reads that one request-local read replaced.
+
 ## Before Opening a Pull Request
 
 For a new rule or a large change, open an issue first so we can agree on the approach. Small fixes can go straight to a pull request. Report a vulnerability in Loadwise privately as [SECURITY.md](SECURITY.md) describes, not in an issue.
