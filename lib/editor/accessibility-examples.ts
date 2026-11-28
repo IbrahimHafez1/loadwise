@@ -37,6 +37,11 @@ const examples: Record<string, AccessibilityExample> = {
     },
     note: 'A button works with the keyboard and screen readers without extra attributes.',
   },
+  'a11y-heading-level-skipped': {
+    jsx: { before: '<h2>Plans</h2><h4>Pro</h4>', code: '<h2>Plans</h2><h3>Pro</h3>' },
+    html: { before: '<h2>Plans</h2><h4>Pro</h4>', code: '<h2>Plans</h2><h3>Pro</h3>' },
+    note: 'Use the next heading level and style it with CSS.',
+  },
   'a11y-html-missing-lang': {
     jsx: { before: '<html>', code: '<html lang="en">' },
     html: { before: '<html>', code: '<html lang="en">' },
@@ -55,10 +60,28 @@ const examples: Record<string, AccessibilityExample> = {
     html: { before: '<img src="logo.png">', code: '<img src="logo.png" alt="Company logo">' },
     note: 'Describe the image, or use alt="" if it is decorative.',
   },
+  'a11y-input-missing-autocomplete': {
+    jsx: { before: '<input type="email" />', code: '<input type="email" autoComplete="email" />' },
+    html: { before: '<input type="email">', code: '<input type="email" autocomplete="email">' },
+    note: 'Use the autocomplete token that matches the field, such as email, tel or postal-code.',
+  },
   'a11y-invalid-aria': {
     jsx: { before: '<div aria-lable="Close" />', code: '<div aria-label="Close" />' },
     html: { before: '<div aria-lable="Close"></div>', code: '<div aria-label="Close"></div>' },
     note: 'Assistive technology ignores names that are not WAI-ARIA attributes.',
+  },
+  'a11y-link-text-not-descriptive': {
+    jsx: { before: '<a href="/pricing">Click here</a>', code: '<a href="/pricing">See our pricing</a>' },
+    html: { before: '<a href="/pricing">Click here</a>', code: '<a href="/pricing">See our pricing</a>' },
+    note: 'Name the destination so the link makes sense out of context.',
+  },
+  'a11y-media-autoplay': {
+    jsx: { before: '<video src={clip} autoPlay />', code: '<video src={clip} autoPlay muted controls />' },
+    html: {
+      before: '<video src="clip.mp4" autoplay></video>',
+      code: '<video src="clip.mp4" autoplay muted controls></video>',
+    },
+    note: 'Mute the media and show controls, or drop autoplay.',
   },
   'a11y-missing-form-label': {
     jsx: {

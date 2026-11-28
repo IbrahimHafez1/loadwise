@@ -49,6 +49,49 @@ const unlabelledInputTypes: ReadonlySet<string> = new Set(['hidden', 'submit', '
 const labelledControlTags: ReadonlySet<string> = new Set(['input', 'select', 'textarea']);
 const minimumZoomLimit = 2;
 const plainHtmlFile = /\.html?$/i;
+// "Learn more" and "more info" usually end a sentence whose words give the link its context, so they stay unreported.
+const genericLinkTexts: ReadonlySet<string> = new Set([
+  'click here',
+  'click',
+  'tap here',
+  'here',
+  'read more',
+  'more',
+  'link',
+  'this link',
+]);
+// Attributes that put other content into a link than the literal text the source shows.
+const contentSettingAttributes: readonly string[] = ['v-html', 'v-text', 'innerhtml', 'textcontent', 'innertext'];
+const personalDataNames: ReadonlySet<string> = new Set([
+  'email',
+  'emailaddress',
+  'phone',
+  'phonenumber',
+  'tel',
+  'telephone',
+  'givenname',
+  'familyname',
+  'firstname',
+  'lastname',
+  'streetaddress',
+  'addressline1',
+  'addressline2',
+  'postalcode',
+  'zip',
+  'zipcode',
+]);
+const creditCardName = /^cc-/;
+const personalDataInputTypes: ReadonlySet<string> = new Set(['email', 'tel']);
+const textLikeInputTypes: ReadonlySet<string> = new Set(['', 'text', 'email', 'tel']);
+const headingTag = /^h([1-6])$/;
+const headingAriaLevel = /^[1-6]$/;
+// A link needs a destination to be a link; an `<a id>` or `<a name>` is an anchor target, not something users browse.
+const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'];
+// Text after the last word that does not change what the link says: "Read more?" and "click here!" are generic too.
+const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
+// A branch of a Svelte `{#if}` / `{#await}` or an Angular `@if` renders instead of its sibling branch, which the element
+// model does not show, so headings in such a file are not compared.
+const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
 
 function finding(
   document: MarkupDocument,
@@ -71,6 +114,16 @@ function isStaticValue(element: MarkupElement, name: string, expected: string): 
 function isHiddenFromAssistiveTechnology(element: MarkupElement): boolean {
   const hidden = attributeNamed(element, 'aria-hidden');
   return hidden !== undefined && (hidden.value.kind === 'dynamic' || hidden.value.text.trim().toLowerCase() === 'true');
+}
+
+// The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
+// so it does not count here; isPossiblyHidden is the cautious reading.
+function isCertainlyHidden(element: MarkupElement): boolean {
+  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
+}
+
+function isPossiblyHidden(element: MarkupElement): boolean {
+  return hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element);
 }
 
 function hasAccessibleNameAttribute(element: MarkupElement): boolean {
@@ -310,6 +363,100 @@ const viewportZoomDisabled: ElementRule = (element, { document }) => {
   ];
 };
 
+function normalizedLinkText(text: string): string {
+  return text.replaceAll(/\s+/g, ' ').trim().toLowerCase().replaceAll(linkTextTrailingPunctuation, '');
+}
+
+const linkTextNotDescriptive: ElementRule = (element, { document, ancestors }) => {
+  if (element.tagName !== 'a' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
+  if (element.staticText === undefined || hasAccessibleNameAttribute(element)) return [];
+  if (contentSettingAttributes.some((name) => hasAttribute(element, name))) return [];
+  if (!linkDestinationAttributes.some((name) => hasAttribute(element, name))) return [];
+  if (isPossiblyHidden(element) || ancestors.some(isPossiblyHidden)) return [];
+  const text = normalizedLinkText(element.staticText);
+  if (!genericLinkTexts.has(text)) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-link-text-not-descriptive',
+      `The link text "${text}" says nothing about where the link goes, and screen reader users often browse a list of links out of context. Use text that names the destination, or add an aria-label.`,
+    ),
+  ];
+};
+
+// HTML boolean attributes are on by being present. The JSX translator omits falsy literal autoplay props and keeps
+// computed values dynamic, so only statically enabled autoplay is reported.
+function isSwitchedOn(element: MarkupElement, name: string): boolean {
+  return staticAttributeText(element, name) !== undefined;
+}
+
+const mediaAutoplay: ElementRule = (element, { document, ancestors }) => {
+  if (!element.isIntrinsic || (element.tagName !== 'video' && element.tagName !== 'audio')) return [];
+  if (element.hasSpreadAttributes || !isSwitchedOn(element, 'autoplay') || hasAttribute(element, 'muted')) return [];
+  // Visible controls let the user pause it, and a player opened on request starts on purpose. Controls on a media
+  // element that is hidden are not there to use.
+  const hasUsableControls =
+    hasAttribute(element, 'controls') && !isCertainlyHidden(element) && !ancestors.some(isCertainlyHidden);
+  if (hasUsableControls) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-media-autoplay',
+      `This <${element.tagName}> starts playing on its own with sound, which talks over screen readers and cannot be stopped easily. Remove autoplay, or add muted or visible controls.`,
+    ),
+  ];
+};
+
+// `cc-number` keeps its hyphen; every other name is compared without separators so `given_name` and `givenName` match.
+function isPersonalDataName(rawName: string | undefined): boolean {
+  const name = (rawName ?? '').trim().toLowerCase();
+  if (creditCardName.test(name)) return true;
+  return personalDataNames.has(name.replaceAll(/[_\s-]/g, ''));
+}
+
+// A `name` that says nothing about the data must not hide an `id` that does, so either one may match.
+function hasPersonalDataName(element: MarkupElement): boolean {
+  return (
+    isPersonalDataName(staticAttributeText(element, 'name')) || isPersonalDataName(staticAttributeText(element, 'id'))
+  );
+}
+
+// A blank value is an empty field to fill in; a computed value may hold existing data.
+function hasExistingValue(element: MarkupElement): boolean {
+  return ['value', 'defaultvalue'].some((name) => {
+    const attribute = attributeNamed(element, name);
+    return attribute !== undefined && (attribute.value.kind === 'dynamic' || attribute.value.text.trim() !== '');
+  });
+}
+
+function isPersonalDataInput(element: MarkupElement): boolean {
+  const type = attributeNamed(element, 'type');
+  if (type?.value.kind === 'dynamic') return false;
+  const typeText = type?.value.kind === 'static' ? type.value.text.trim().toLowerCase() : '';
+  if (personalDataInputTypes.has(typeText)) return true;
+  if (!textLikeInputTypes.has(typeText)) return false;
+  return hasPersonalDataName(element);
+}
+
+const inputMissingAutocomplete: ElementRule = (element, { document }) => {
+  if (element.tagName !== 'input' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
+  if (hasAttribute(element, 'autocomplete') || hasAttribute(element, 'hidden')) return [];
+  if (hasAttribute(element, 'disabled') || hasAttribute(element, 'readonly')) return [];
+  // A field that already holds a value edits existing data, such as a settings or admin form, not the visitor's own details.
+  if (hasExistingValue(element)) return [];
+  if (!isPersonalDataInput(element)) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-input-missing-autocomplete',
+      'This input asks for personal data but has no autocomplete, so browsers and assistive technology cannot fill it in for people who find typing hard. Add autocomplete with the matching token, such as autocomplete="email".',
+    ),
+  ];
+};
+
 const elementRules: readonly ElementRule[] = [
   imgMissingAlt,
   buttonMissingType,
@@ -320,6 +467,9 @@ const elementRules: readonly ElementRule[] = [
   iframeMissingTitle,
   positiveTabindex,
   viewportZoomDisabled,
+  linkTextNotDescriptive,
+  mediaAutoplay,
+  inputMissingAutocomplete,
 ];
 
 function isLabelLike(element: MarkupElement): boolean {
@@ -350,6 +500,78 @@ function includesOtherTemplates(document: MarkupDocument): boolean {
   return plainHtmlFile.test(document.file) && serverTemplateMarker.test(document.text);
 }
 
+type HeadingLevel = number | 'unknown' | undefined;
+
+// An element with `role="heading"` is a heading at its `aria-level`. A computed role or level could make a heading of
+// any level, and a native heading with another role is not a heading at all.
+function headingLevel(element: MarkupElement): HeadingLevel {
+  const role = attributeNamed(element, 'role');
+  if (role?.value.kind === 'dynamic') return 'unknown';
+  if (!role) return Number(headingTag.exec(element.tagName)?.[1]) || undefined;
+  if (role.value.text.trim().toLowerCase().split(/\s+/)[0] !== 'heading') return undefined;
+  const level = attributeNamed(element, 'aria-level');
+  const levelText = level?.value.kind === 'static' ? level.value.text.trim() : undefined;
+  return levelText !== undefined && headingAriaLevel.test(levelText) ? Number(levelText) : 'unknown';
+}
+
+function describeHeading(element: MarkupElement): string {
+  return headingTag.test(element.tagName) ? `<${element.tagName}>` : `<${element.tagName} role="heading">`;
+}
+
+function skippedLevelFinding(document: MarkupDocument, element: MarkupElement, previousLevel: number): Finding {
+  return finding(
+    document,
+    element,
+    'a11y-heading-level-skipped',
+    `${describeHeading(element)} follows a level ${previousLevel} heading and skips a level, so the outline screen reader users navigate by has a gap. Use level ${previousLevel + 1} and style it as needed.`,
+  );
+}
+
+interface HeadingWalk {
+  document: MarkupDocument;
+  findings: Finding[];
+  previousLevel: number | undefined;
+}
+
+// A heading that may not render, or that sits beside its exclusive alternative, cannot be compared with its neighbours,
+// so tracking starts over at it.
+function trackHeading(
+  walk: HeadingWalk,
+  element: MarkupElement,
+  level: number | 'unknown',
+  isUncertain: boolean,
+): void {
+  if (level === 'unknown' || isUncertain) {
+    walk.previousLevel = undefined;
+    return;
+  }
+  if (walk.previousLevel !== undefined && level > walk.previousLevel + 1) {
+    walk.findings.push(skippedLevelFinding(walk.document, element, walk.previousLevel));
+  }
+  walk.previousLevel = level;
+}
+
+// A certainly hidden element and everything in it are outside the outline, so they are skipped altogether.
+function walkHeadings(walk: HeadingWalk, element: MarkupElement, isUncertain: boolean): void {
+  // Components decide whether to render their children. A spread can change an element's role or hide its subtree.
+  if (!element.isIntrinsic || element.hasSpreadAttributes) {
+    walk.previousLevel = undefined;
+    return;
+  }
+  if (isCertainlyHidden(element)) return;
+  const isUncertainHere = isUncertain || element.isConditional === true || isPossiblyHidden(element);
+  const level = headingLevel(element);
+  if (level !== undefined) trackHeading(walk, element, level, isUncertainHere);
+  for (const child of element.children) walkHeadings(walk, child, isUncertainHere);
+}
+
+// Each root is its own page or component; headings in different roots are not ordered against each other.
+function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): Finding[] {
+  const walk: HeadingWalk = { document, findings: [], previousLevel: undefined };
+  walkHeadings(walk, root, false);
+  return walk.findings;
+}
+
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
   const context: RuleContext = {
@@ -360,6 +582,9 @@ function checkMarkup(document: MarkupDocument): Finding[] {
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
+  if (!context.includesOtherTemplates && !exclusiveBranchMarker.test(document.text)) {
+    for (const root of document.roots) findings.push(...skippedHeadingFindings(document, root));
+  }
   return findings;
 }
 
