@@ -3,79 +3,100 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
+import {
+  isUnshadowedGlobal,
+  resolveImportedBinding,
+  staticMemberName,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
-import type { BinaryExpression, CallExpression, Expression, Node, SourceFile, TryStatement } from 'typescript';
+import type {
+  BinaryExpression,
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  SourceFile,
+  SyntaxKind,
+  TryStatement,
+} from 'typescript';
 
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
-const processModuleNames = new Set(['process', 'node:process']);
 // Calls that end the process or start its shutdown, however the project names them.
 const shutdownCallName = /exit|shutdown|terminate|abort|kill|crash|die|stop|close|destroy/i;
 const promiseReactionName = /^(?:then|catch|finally)$/;
 // Callbacks handed to these run after the surrounding try block has finished, so an enclosing catch cannot see them.
 const deferredCallName = /^(?:setTimeout|setInterval|setImmediate|nextTick|queueMicrotask|then|catch|finally|on|once)$/;
 
-function isProcessModuleImport(declaration: Node): boolean {
-  const importDeclaration = ts.findAncestor(declaration, ts.isImportDeclaration);
+// The `process` module bound by an import or require: `import proc from 'node:process'`, `import * as proc`, or
+// `const proc = require('process')`. Any import from the module named `process` is also taken as the module.
+function isProcessModule(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const binding = resolveImportedBinding(identifier, checker);
   return (
-    importDeclaration !== undefined &&
-    ts.isStringLiteralLike(importDeclaration.moduleSpecifier) &&
-    processModuleNames.has(importDeclaration.moduleSpecifier.text)
+    binding?.module === 'process' &&
+    (binding.exported === '*' || binding.exported === 'default' || identifier.text === 'process')
   );
 }
 
-// The Node `process`: the global from the Node typings, or an import of `node:process`. A local variable of that name
-// is some other object.
-function isNodeProcess(identifier: Node, checker: CheckerAdapter): boolean {
-  const declarations = checker.getSymbolAtLocation(identifier)?.declarations ?? [];
-  return declarations.every(
-    (declaration) => declaration.getSourceFile().isDeclarationFile || isProcessModuleImport(declaration),
-  );
+// The Node `process`: the global from the Node typings or the `process` module. A local variable of that name is some
+// other object.
+function isProcessReference(node: Node, checker: CheckerAdapter): boolean {
+  const expression = unwrapExpression(node);
+  if (!ts.isIdentifier(expression)) return false;
+  return isUnshadowedGlobal(expression, 'process', checker) || isProcessModule(expression, checker);
 }
 
 function isProcessListenerCall(call: CallExpression, checker: CheckerAdapter): boolean {
-  const callee = ts.skipOuterExpressions(call.expression);
-  if (!ts.isPropertyAccessExpression(callee) || !listenerMethods.has(callee.name.text)) return false;
-  const receiver = ts.skipOuterExpressions(callee.expression);
-  const [event] = call.arguments;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  const method = staticMemberName(callee);
+  const event = unwrapExpression(call.arguments.at(0));
   return (
-    ts.isIdentifier(receiver) &&
-    receiver.text === 'process' &&
-    isNodeProcess(receiver, checker) &&
+    method !== undefined &&
+    listenerMethods.has(method) &&
     event !== undefined &&
     ts.isStringLiteralLike(event) &&
-    event.text === 'uncaughtException'
+    event.text === 'uncaughtException' &&
+    isProcessReference(callee.expression, checker)
   );
-}
-
-function isProcessReference(node: Node, checker: CheckerAdapter): boolean {
-  const expression = ts.skipOuterExpressions(node);
-  return ts.isIdentifier(expression) && expression.text === 'process' && isNodeProcess(expression, checker);
 }
 
 function isExitCodeAssignment(node: Node, checker: CheckerAdapter): node is BinaryExpression {
   if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+  const target = unwrapExpression(node.left);
   return (
-    ts.isPropertyAccessExpression(node.left) &&
-    node.left.name.text === 'exitCode' &&
-    isProcessReference(node.left.expression, checker)
+    (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) &&
+    staticMemberName(target) === 'exitCode' &&
+    isProcessReference(target.expression, checker)
   );
 }
 
-// Assigning `undefined` or `null` clears the exit status instead of setting one.
-function clearsExitCode(assignment: BinaryExpression): boolean {
-  const value = ts.skipOuterExpressions(assignment.right);
-  return value.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(value) && value.text === 'undefined');
+// Assigning `undefined`, `void 0` or `null` clears the exit status instead of setting one.
+function clearsExitCode(assignment: BinaryExpression, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(assignment.right);
+  return (
+    value.kind === ts.SyntaxKind.NullKeyword ||
+    ts.isVoidExpression(value) ||
+    isUnshadowedGlobal(value, 'undefined', checker)
+  );
 }
 
 function calleeName(call: CallExpression): string | undefined {
-  const callee = ts.skipOuterExpressions(call.expression);
+  const callee = unwrapExpression(call.expression);
   if (ts.isIdentifier(callee)) return callee.text;
-  return ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
+  // `this.#shutdown()` names its method with a private identifier.
+  return ts.isPropertyAccessExpression(callee) ? callee.name.text : staticMemberName(callee);
+}
+
+function hasModifier(node: Node, kind: SyntaxKind): boolean {
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((modifier) => modifier.kind === kind);
 }
 
 // A function written inside the handler runs only when called or handed to a call (a scheduled shutdown such as
-// `setTimeout(() => process.exit(1))`); one that is merely declared or stored does not end the process.
-function isDormantFunction(node: Node): boolean {
+// `setTimeout(() => process.exit(1))`); one that is merely declared or stored does not end the process. An instance
+// field initializer runs only when its class is constructed.
+function isDormant(node: Node): boolean {
+  if (ts.isPropertyDeclaration(node)) return !hasModifier(node, ts.SyntaxKind.StaticKeyword);
   if (!ts.isFunctionLike(node)) return false;
   let parent = node.parent;
   // `(() => { ... })()` wraps the function in parentheses before the call.
@@ -106,12 +127,11 @@ function isPromiseReaction(node: Node): boolean {
 }
 
 // A Promise executor's throw becomes a rejection instead of leaving the handler.
-function isPromiseExecutor(node: Node): boolean {
+function isPromiseExecutor(node: Node, checker: CheckerAdapter): boolean {
   return (
     ts.isFunctionLike(node) &&
     ts.isNewExpression(node.parent) &&
-    ts.isIdentifier(node.parent.expression) &&
-    node.parent.expression.text === 'Promise'
+    isUnshadowedGlobal(unwrapExpression(node.parent.expression), 'Promise', checker)
   );
 }
 
@@ -131,10 +151,7 @@ function isMutableVariable(declaration: Node | undefined): boolean {
 
 // An async function turns a throw into a rejected promise instead of letting it escape.
 function isAsyncFunction(node: Node): boolean {
-  return (
-    ts.canHaveModifiers(node) &&
-    (ts.getModifiers(node) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-  );
+  return hasModifier(node, ts.SyntaxKind.AsyncKeyword);
 }
 
 function functionOf(declaration: Node | undefined): Node | undefined {
@@ -149,7 +166,7 @@ function functionOf(declaration: Node | undefined): Node | undefined {
 
 // The function a call invokes when it is written inside the handler, so a helper that rethrows is read at its call site.
 function localFunction(expression: Expression, handler: Node, checker: CheckerAdapter): Node | undefined {
-  const callee = ts.skipOuterExpressions(expression);
+  const callee = unwrapExpression(expression);
   if (!ts.isIdentifier(callee)) return;
   const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
   if (isMutableVariable(declaration)) return;
@@ -167,7 +184,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
     ts.forEachChild(node, (child) =>
       visit(
         child,
-        isPromiseExecutor(child) ||
+        isPromiseExecutor(child, checker) ||
           isPromiseReaction(child) ||
           isAsyncFunction(child) ||
           (swallowed && !isDeferredCallback(child)),
@@ -191,9 +208,9 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
     }
   };
   const visit = (node: Node, swallowed: boolean): void => {
-    if (ends || isDormantFunction(node)) return;
+    if (ends || isDormant(node)) return;
     if (ts.isThrowStatement(node) && !swallowed) ends = true;
-    else if (isExitCodeAssignment(node, checker)) exitCodeRetained = !clearsExitCode(node);
+    else if (isExitCodeAssignment(node, checker)) exitCodeRetained = !clearsExitCode(node, checker);
     else if (ts.isCallExpression(node) && shutdownCallName.test(calleeName(node) ?? '')) ends = true;
     else if (ts.isTryStatement(node)) {
       const cancelsThrow = finallyReturns(node);
@@ -212,7 +229,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
 // The handler's code when it is written in place or is a function, method or property of this file; undefined when it
 // comes from elsewhere and cannot be read.
 function handlerBody(handler: Expression, checker: CheckerAdapter): Node | undefined {
-  const expression = ts.skipOuterExpressions(handler);
+  const expression = unwrapExpression(handler);
   if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) return expression;
   if (!ts.isIdentifier(expression) && !ts.isPropertyAccessExpression(expression)) return;
   const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
