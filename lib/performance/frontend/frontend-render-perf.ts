@@ -3,6 +3,8 @@
 // - angular-ngfor-missing-trackby
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
+import { realTarget } from '../../shared/system/real-target.js';
+import { findProjectRoot } from '../schema/context.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { walkAll, walkSkippingFunctions } from './frontend-helpers.js';
 import type {
@@ -183,12 +185,31 @@ function metadataProperty(metadata: ObjectLiteralExpression, name: string): Prop
   );
 }
 
+function isInside(root: string, file: string): boolean {
+  const relative = path.relative(root, file);
+  return Boolean(relative) && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+// The template file when it stays inside the component's project, also after resolving links; `../`
+// segments or a link leading out are read like a missing file.
+function containedTemplatePath(sourceFileName: string, url: string): string | undefined {
+  const directory = path.dirname(path.resolve(sourceFileName));
+  const root = findProjectRoot(directory);
+  const file = path.resolve(directory, url);
+  try {
+    return isInside(root, file) && isInside(realTarget(root), realTarget(file)) ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // A `templateUrl` is relative to its component; an absolute or UNC path would make the scan read an
 // arbitrary location, including a network share.
 function externalTemplate(property: PropertyAssignment, sourceFileName: string) {
   const url = stringValueOf(property.initializer);
   if (!url || !HTML_FILE.test(url) || path.isAbsolute(url) || path.win32.isAbsolute(url)) return;
-  const text = ts.sys.readFile(path.resolve(path.dirname(sourceFileName), url));
+  const file = containedTemplatePath(sourceFileName, url);
+  const text = file === undefined ? undefined : ts.sys.readFile(file);
   return text === undefined ? undefined : { url, text };
 }
 
