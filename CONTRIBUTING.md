@@ -70,7 +70,7 @@ Earlier integration checks used PostgreSQL 18.0, MongoDB 8.2.3 and Redis 7.2.16:
 
 ## Docs site
 
-The [Mintlify](https://mintlify.com) docs site lives in `docs/`, configured by `docs/docs.json`. Its guide pages (`docs/*.mdx` and `docs/checkers/*.mdx`) are written from `README.md` and this file, so a change to either updates the matching page. Each rule page `docs/rules/<rule-id>.md` is also a site page. `npm run docs:rules` writes the rule lists between the `{/* loadwise:rules:start ... */}` markers of the checker pages and the Rules tab of `docs/docs.json` (`test/shared/site-docs.test.js` enforces this). MDX rejects HTML comments and a bare `<` or `{` in prose, so escape them as `<` and `{`.
+The [Mintlify](https://mintlify.com) docs site lives in `docs/`, configured by `docs/docs.json`. Its guide pages (`docs/*.mdx` and `docs/checkers/*.mdx`) are written from `README.md` and this file, so a change to either updates the matching page. Each rule page `docs/rules/<rule-id>.md` is also a site page. `npm run docs:rules` writes the rule lists between the `{/* loadwise:rules:start ... */}` markers of the checker pages and the Rules tab of `docs/docs.json` (`test/shared/site-docs.test.js` enforces this). MDX rejects HTML comments and a bare `<` or `{` in prose, so escape them with a backslash, as `\<` and `\{`.
 
 ## Before Opening a Pull Request
 

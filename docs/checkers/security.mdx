@@ -23,7 +23,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`angular-bypass-security-trust`](/rules/angular-bypass-security-trust) (high): DomSanitizer.bypassSecurityTrust\* is called on a dynamic value, which turns off Angular's built-in sanitization.
 - [`auth-route-without-rate-limit`](/rules/auth-route-without-rate-limit) (medium): A login, signup or password-reset route has no rate limiter.
 - [`bcrypt-low-cost`](/rules/bcrypt-low-cost) (medium): A bcrypt password hash uses a work factor below the recommended minimum.
-- [`client-env-secret-exposed`](/rules/client-env-secret-exposed) (critical): A secret-named env variable is read under a browser prefix (NEXT*PUBLIC*, VITE*, REACT_APP*...), so the build ships it to every visitor.
+- [`client-env-secret-exposed`](/rules/client-env-secret-exposed) (critical): A secret-named env variable is read under a browser prefix (NEXT_PUBLIC\_, VITE\_, REACT_APP\_...), so the build ships it to every visitor.
 - [`code-injection`](/rules/code-injection) (critical): Request-controlled input becomes source code evaluated by the application.
 - [`command-injection`](/rules/command-injection) (critical): Request-controlled input reaches a shell command string.
 - [`committed-secret`](/rules/committed-secret) (critical): A tracked file contains a value that appears to be a credential.

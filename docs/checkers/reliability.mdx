@@ -37,7 +37,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`loop-index-past-length`](/rules/loop-index-past-length) (high): A loop runs its index up to and including length, so the last pass reads past the end.
 - [`mongoose-aggregate-uncast-id`](/rules/mongoose-aggregate-uncast-id) (high): A Mongoose aggregate $match compares \_id to an uncast string instead of an ObjectId.
 - [`nan-comparison`](/rules/nan-comparison) (high): A value is compared to NaN with an equality operator, which is never true.
-- [`next-server-env-in-client`](/rules/next-server-env-in-client) (high): A 'use client' file reads a process.env variable without the NEXT*PUBLIC* prefix, so it is unavailable in the browser by default.
+- [`next-server-env-in-client`](/rules/next-server-env-in-client) (high): A 'use client' file reads a process.env variable without the NEXT_PUBLIC\_ prefix, so it is unavailable in the browser by default.
 - [`payment-missing-idempotency-key`](/rules/payment-missing-idempotency-key) (high): A Stripe call that moves money has no idempotency key, so a retry can charge or pay out twice.
 - [`pg-transaction-on-pool`](/rules/pg-transaction-on-pool) (critical): A transaction statement is sent to a pool, so its statements can run on different connections.
 - [`pool-without-connection-timeout`](/rules/pool-without-connection-timeout) (medium): A pg Pool or Client sets no connectionTimeoutMillis, so its default of 0 waits for a connection forever.

@@ -7,6 +7,7 @@ import {
   SITE_CONFIG,
   SITE_DIR,
   SITE_RULES_TAB,
+  escapeMdx,
   readPages,
   renderSiteConfig,
   renderSitePages,
@@ -76,10 +77,13 @@ test('every guide page is in the navigation', () => {
   );
 });
 
+// A markdown link destination starting with /, up to its anchor, query or closing parenthesis.
+const SITE_LINK_PATTERN = /\]\((\/[^)#?\s]*)[^)\s]*\)/g;
+
 test('every site-relative link in a guide page points at a page', () => {
   const broken = guideFiles.flatMap((name) =>
-    [...readSitePage(name).matchAll(/\]\(\/([a-z0-9/-]*)(?:#[a-z0-9-]*)?\)/g)]
-      .map((match) => match[1])
+    [...readSitePage(name).matchAll(SITE_LINK_PATTERN)]
+      .map((match) => match[1].slice(1))
       .filter((target) => !pageExists(target === '' ? 'index' : target))
       .map((target) => `${name}: /${target}`),
   );
@@ -97,12 +101,31 @@ test('the Rules tab and the guide page rule lists are generated from the rule pa
 
 const FRONTMATTER_PATTERN = /^---\n([\s\S]*?)\n---\n/;
 
+const FENCE_OPENING_PATTERN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+// Splits a page into the lines outside fenced code and whether a fence is left open. A fence closes only on
+// the same character, at least as long as the opening one, with nothing else on the line.
+function scanFences(text: string): { outside: string; unclosed: boolean } {
+  const outside: string[] = [];
+  let opening: string | undefined;
+  for (const line of text.split('\n')) {
+    if (opening === undefined) {
+      const match = FENCE_OPENING_PATTERN.exec(line);
+      const isFence = match !== null && !(match[1].startsWith('`') && match[2].includes('`'));
+      if (isFence) opening = match[1];
+      else outside.push(line);
+      continue;
+    }
+    const closing = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
+    if (closing !== undefined && closing[0] === opening[0] && closing.length >= opening.length) opening = undefined;
+  }
+  return { outside: outside.join('\n'), unclosed: opening !== undefined };
+}
+
 // Text outside fenced code, inline code and MDX comments, with escaped characters removed.
 const prose = (text: string): string =>
-  text
-    .replace(FRONTMATTER_PATTERN, '')
-    .replaceAll(/^```[\s\S]*?^```/gm, '')
-    .replaceAll(/`[^`\n]*`/g, '')
+  scanFences(text.replace(FRONTMATTER_PATTERN, ''))
+    .outside.replaceAll(/`[^`\n]*`/g, '')
     .replaceAll(/\{\/\*[\s\S]*?\*\/\}/g, '')
     .replaceAll(/\\[<{}]/g, '');
 
@@ -114,8 +137,7 @@ test('every site page has frontmatter with a title and a description and closes 
     const wrong = ['title', 'description']
       .filter((key) => !new RegExp(`^${key}: \\S`, 'm').test(frontmatter))
       .map((key) => `${name}: no ${key}`);
-    const fences = text.split('\n').filter((line) => line.startsWith('```')).length;
-    if (fences % 2 !== 0) wrong.push(`${name}: unclosed code fence`);
+    if (scanFences(text).unclosed) wrong.push(`${name}: unclosed code fence`);
     return wrong;
   });
   assert.deepEqual(problems, []);
@@ -132,4 +154,16 @@ test('guide pages have no HTML comments, anchors or bare < and { outside code', 
     return wrong;
   });
   assert.deepEqual(problems, []);
+});
+
+test('a longer fence holds a shorter fence with braces inside and an unfinished one is reported', () => {
+  const nested = ['````md', '```js', 'const value = {};', '```', '````', 'plain text'].join('\n');
+  assert.deepEqual(scanFences(nested), { outside: 'plain text', unclosed: false });
+  assert.equal(prose(nested).includes('{'), false);
+  assert.equal(scanFences(['````', '```', 'text'].join('\n')).unclosed, true);
+});
+
+test('escapeMdx escapes underscores and markup outside inline code only', () => {
+  assert.equal(escapeMdx('reads NEXT_PUBLIC_ and a\\<b'), 'reads NEXT\\_PUBLIC\\_ and a\\\\\\<b');
+  assert.equal(escapeMdx('keeps `A_B <c>` but escapes [x]'), 'keeps `A_B <c>` but escapes \\[x\\]');
 });

@@ -169,7 +169,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 - [`java-jdbc-query-in-loop`](/rules/java-jdbc-query-in-loop) (high): A JDBC query executes inside a Java loop instead of batching.
 - [`java-string-concat-in-loop`](/rules/java-string-concat-in-loop) (medium): String concatenation in a Java loop allocates repeatedly; use StringBuilder.
 - [`python-blocking-sleep-in-async`](/rules/python-blocking-sleep-in-async) (high): A blocking time.sleep call runs inside a Python async def function.
-- [`python-copy-growing-list`](/rules/python-copy-growing-list) (medium): A Python loop rebuilds a growing list with items = items + [value].
+- [`python-copy-growing-list`](/rules/python-copy-growing-list) (medium): A Python loop rebuilds a growing list with items = items + \[value\].
 - [`python-fixed-regex-in-loop`](/rules/python-fixed-regex-in-loop) (low): A Python loop compiles a fixed pattern with re.compile on every iteration.
 - [`python-n-plus-one-orm-loop`](/rules/python-n-plus-one-orm-loop) (high): An ORM query executes inside a Python loop instead of using eager loading or batching.
 - [`python-sync-requests-in-async`](/rules/python-sync-requests-in-async) (high): A blocking requests HTTP call runs inside a Python async def function.
