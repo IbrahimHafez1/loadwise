@@ -180,18 +180,26 @@ test('removing the only import line at the very end of the file stays inside the
 
 // `loadwise fix` stages every finding of a file together, so identical edits from findings of one
 // import must collapse into one change and different ones must not overlap.
-function fixEveryUnusedImport(context: TestContext, source: string): string {
+function fixEveryUnusedImport(context: TestContext, source: string, comments = false): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'unused-bindings-'));
   context.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
   fs.mkdirSync(path.join(root, 'src'));
   const file = path.join(root, 'src', 'm.ts');
   fs.writeFileSync(file, source);
-  const args = [cli, 'fix', '--all', 'maint', '--rule', 'unused-import', '--no-comments', '--no-verify-types'];
+  const args = [cli, 'fix', '--all', 'maint', '--rule', 'unused-import', '--no-verify-types'];
+  if (!comments) args.push('--no-comments');
   const run = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr + run.stdout);
   return fs.readFileSync(file, 'utf8');
 }
+
+test('removing a whole import leaves no rationale comment above the next statement', (context) => {
+  assert.equal(
+    fixEveryUnusedImport(context, "import type { Unused } from 'x';\nexport const v = 1;\n", true),
+    'export const v = 1;\n',
+  );
+});
 
 test('every unused name of one import is removed in one run, wherever it sits', (context) => {
   assert.equal(
@@ -274,6 +282,39 @@ test('deletes an unused local only when its initializer cannot have effects', ()
   assert.equal(results[2], undefined);
   assert.equal(results[3], undefined);
   assert.equal(results[4], undefined);
+});
+
+test('an annotated local with a non-literal initializer is removed only after review', () => {
+  const text = [
+    'export function run(branded: Branded) {',
+    '  const asserted: Record<string, string> = branded;',
+    '  const handler: Handler = () => 1;',
+    "  const label: string = 'x';",
+    '  const empty: string | undefined = undefined;',
+    '  const plain = branded;',
+    '  return 0;',
+    '}',
+  ].join('\n');
+  const results = fixed(text, 'unused-local-variable');
+  assert.deepEqual(
+    results.map((result) => result?.requiresReview),
+    [true, true, false, true, false],
+  );
+  assert.ok(!results[0]?.after.includes('asserted'));
+  assert.ok(!results[2]?.after.includes('label'));
+  assert.ok(!results[4]?.after.includes('plain'));
+});
+
+test('an annotated local initialized from a shadowing undefined parameter requires review', () => {
+  const text = [
+    'export function run(undefined: { value: string }) {',
+    '  const checked: { value: string } = undefined;',
+    '  return 0;',
+    '}',
+  ].join('\n');
+  const [result] = fixed(text, 'unused-local-variable');
+  assert.equal(result?.requiresReview, true);
+  assert.ok(!result.after.includes('checked'));
 });
 
 test('a file with eval keeps its imports', () => {

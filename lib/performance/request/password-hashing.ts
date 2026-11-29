@@ -256,4 +256,4 @@ function checkPasswordHashing(node: CallExpression, context: PerformanceRuleCont
   else checkHashReachedThroughCallee(node, name, context);
 }
 
-export { asyncReplacements, checkPasswordHashing, isAsyncFunction, isBcryptCall, isRequestHandler };
+export { asyncReplacements, checkPasswordHashing, isBcryptCall };

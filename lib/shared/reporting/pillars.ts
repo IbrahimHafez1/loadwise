@@ -120,28 +120,33 @@ function spawnChecker(args: readonly string[], cwd: string): Promise<ChildRun> {
 
 // With --changed-since, API contract breaks join the reliability report: the same deploy-safety
 // gate as migrations.
-async function withContractChecks(
-  perfRun: ChildRun | undefined,
-  { directory, contractFlags }: PillarRunOptions,
-): Promise<ChildRun | undefined> {
-  if (!contractFlags) return perfRun;
-  const contracts = await runChecker(['rel', 'contracts', ...contractFlags, '--report-root', process.cwd()], directory);
-  if (!perfRun) return contracts;
-  const code = [perfRun.code, contracts.code].includes(invalidInputCode)
+function runContractChecks({ directory, contractFlags }: PillarRunOptions): Promise<ChildRun | undefined> {
+  if (!contractFlags) return Promise.resolve(undefined);
+  return runChecker(['rel', 'contracts', ...contractFlags, '--report-root', process.cwd()], directory);
+}
+
+function mergeContractReport(
+  source: ChildRun | undefined,
+  contracts: ChildRun | undefined,
+  contractFlags: readonly string[] | undefined,
+): ChildRun | undefined {
+  if (!contracts) return source;
+  if (!source) return contracts;
+  const code = [source.code, contracts.code].includes(invalidInputCode)
     ? invalidInputCode
-    : Math.max(perfRun.code, contracts.code);
-  const stderr = perfRun.stderr + contracts.stderr;
-  if (contracts.code === invalidInputCode) return { ...perfRun, code, stderr };
-  if (!contractFlags.includes('--json')) return { code, stdout: perfRun.stdout + contracts.stdout, stderr };
-  let perfReport: FindingsReport;
+    : Math.max(source.code, contracts.code);
+  const stderr = source.stderr + contracts.stderr;
+  if (contracts.code === invalidInputCode) return { ...source, code, stderr };
+  if (!contractFlags?.includes('--json')) return { code, stdout: source.stdout + contracts.stdout, stderr };
+  let sourceReport: FindingsReport;
   let contractReport: FindingsReport;
   try {
-    const parsedPerf: unknown = perfRun.stdout.trim() ? JSON.parse(perfRun.stdout) : { findings: [] };
+    const parsedSource: unknown = source.stdout.trim() ? JSON.parse(source.stdout) : { findings: [] };
     const parsedContract: unknown = JSON.parse(contracts.stdout);
-    if (!isFindingsReport(parsedPerf) || !isFindingsReport(parsedContract)) {
+    if (!isFindingsReport(parsedSource) || !isFindingsReport(parsedContract)) {
       throw new Error('Malformed JSON report.');
     }
-    perfReport = parsedPerf;
+    sourceReport = parsedSource;
     contractReport = parsedContract;
   } catch {
     return {
@@ -152,7 +157,7 @@ async function withContractChecks(
   }
   return {
     code,
-    stdout: JSON.stringify({ ...perfReport, findings: [...perfReport.findings, ...contractReport.findings] }),
+    stdout: JSON.stringify({ ...sourceReport, findings: [...sourceReport.findings, ...contractReport.findings] }),
     stderr,
   };
 }
@@ -245,7 +250,8 @@ const pillars: PillarDefinition[] = [
     ruleIds: () => rulesByPillar.reliability.knownRules,
     findingRoot: () => process.cwd(),
     async run(options: PillarRunOptions) {
-      return withContractChecks(await runSourceChecker('rel', options), options);
+      const source = await runSourceChecker('rel', options);
+      return mergeContractReport(source, await runContractChecks(options), options.contractFlags);
     },
   },
   {
@@ -367,7 +373,7 @@ async function runWithoutSourceConfig(
   const runs = await Promise.all(
     shared.map((pillar) => {
       if (pillar.name === 'sec') return fileSecurity;
-      if (pillar.name === 'rel') return withContractChecks(undefined, options(pillar));
+      if (pillar.name === 'rel') return runContractChecks(options(pillar));
       if (pillar.name === 'a11y') return runAccessibilityChecker(options(pillar));
       return undefined;
     }),
@@ -404,15 +410,20 @@ async function runSharedSourceCheck(
     }
   }
   const security = shared.find(({ name }) => name === 'sec');
-  const run = await runChecker([
-    primary.name,
-    '-p',
-    relative(config && !workspaces.length ? config : directory),
-    ...workspaceFlags,
-    '--with',
-    others.map(({ name }) => name).join(','),
-    ...sharedFlags,
-    ...(security && options(security).online ? ['--online'] : []),
+  const reliability = shared.find(({ name }) => name === 'rel');
+  const contractOptions = reliability && options(reliability);
+  const [run, contracts] = await Promise.all([
+    runChecker([
+      primary.name,
+      '-p',
+      relative(config && !workspaces.length ? config : directory),
+      ...workspaceFlags,
+      '--with',
+      others.map(({ name }) => name).join(','),
+      ...sharedFlags,
+      ...(security && options(security).online ? ['--online'] : []),
+    ]),
+    contractOptions && runContractChecks(contractOptions),
   ]);
   const keys = shared.map(({ jsonKey }) => jsonKey);
   const failed: ChildRun = { code: run.code === 0 ? invalidInputCode : run.code, stdout: '', stderr: run.stderr };
@@ -427,14 +438,12 @@ async function runSharedSourceCheck(
     };
   }
   // The child's warnings belong to the run once, so they print with the first report.
-  const reports = await Promise.all(
-    shared.map(async (pillar, index): Promise<ChildRun | undefined> => {
-      const report = envelope[pillar.jsonKey];
-      if (!report) return undefined;
-      const own: ChildRun = { ...report, stderr: index ? '' : run.stderr };
-      return pillar.name === 'rel' ? withContractChecks(own, options(pillar)) : own;
-    }),
-  );
+  const reports = shared.map((pillar, index): ChildRun | undefined => {
+    const report = envelope[pillar.jsonKey];
+    if (!report) return undefined;
+    const own: ChildRun = { ...report, stderr: index ? '' : run.stderr };
+    return pillar.name === 'rel' ? mergeContractReport(own, contracts, contractOptions?.contractFlags) : own;
+  });
   return { reports: Object.fromEntries(keys.map((key, index) => [key, reports[index]])) };
 }
 

@@ -4,8 +4,16 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { RULE_DOCS_DIR, isChecker, isFixable, readPages, readRegistry, renderReadme } from '../../scripts/rule-docs.js';
-import { ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
+import {
+  RULE_DOCS_DIR,
+  escapeCell,
+  isChecker,
+  isFixable,
+  readPages,
+  readRegistry,
+  renderReadme,
+} from '../../scripts/rule-docs.js';
+import { repositoryUrl, ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const root = packageRoot;
@@ -78,7 +86,7 @@ test('every registered rule id has a page and every page has a registered rule i
   );
   const registered = new Set(ruleIds);
   assert.deepEqual(
-    pages.filter(({ file, page }) => file !== `${page.id}.md` || !registered.has(page.id)).map(({ file }) => file),
+    pages.filter(({ page }) => !registered.has(page.id)).map(({ file }) => file),
     [],
   );
 });
@@ -106,8 +114,8 @@ test('each rule page matches the registry', () => {
 // SARIF helpUri and the editor's codeDescription link here, so every linked rule needs its page.
 test('every rule documentation link points at an existing page', () => {
   const missing = ruleIds.filter((ruleId) => {
-    const url = ruleDocUrl(ruleId);
-    return !url || !fs.existsSync(path.join(root, RULE_DOCS_DIR, path.posix.basename(url)));
+    const page = pageById.get(ruleId);
+    return !page || ruleDocUrl(ruleId) !== `${repositoryUrl}/blob/main/docs/${page.route}.md`;
   });
   assert.deepEqual(missing, []);
 });
@@ -167,4 +175,11 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   assert.deepEqual(implTsSources, [], `npm pack should not include .ts sources: ${implTsSources.join(', ')}`);
   const devOutput = packedPaths.filter((filePath) => /^dist\/(?:test|scripts|bench)\//.test(filePath));
   assert.deepEqual(devOutput, [], `npm pack should not include tests, scripts or benchmarks: ${devOutput.join(', ')}`);
+});
+
+test('escapeCell escapes GitHub table delimiters while preserving inline Markdown', () => {
+  assert.equal(escapeCell('a | b'), 'a \\| b');
+  assert.equal(escapeCell('a \\| b'), 'a \\\\| b');
+  assert.equal(escapeCell('`a \\| b`'), '`a \\\\| b`');
+  assert.equal(escapeCell('`C:\\temp` and \\*literal\\*'), '`C:\\temp` and \\*literal\\*');
 });
