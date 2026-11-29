@@ -362,6 +362,7 @@
                   "rules/drizzle-scope-unverified",
                   "rules/drizzle-sql-raw-dynamic",
                   "rules/error-stack-in-response",
+                  "rules/escape-replace-incomplete",
                   "rules/express-cookie-auth-missing-csrf",
                   "rules/express-missing-helmet",
                   "rules/frontend-storage-secret-token",

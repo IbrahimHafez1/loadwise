@@ -40,6 +40,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`drizzle-scope-unverified`](/rules/drizzle-scope-unverified) (high): A Drizzle operation lacks the row scope required by the declared policy.
 - [`drizzle-sql-raw-dynamic`](/rules/drizzle-sql-raw-dynamic) (critical): A dynamic SQL fragment reaches Drizzle without parameter binding.
 - [`error-stack-in-response`](/rules/error-stack-in-response) (medium): An HTTP response includes an internal error stack.
+- [`escape-replace-incomplete`](/rules/escape-replace-incomplete) (medium): A hand-written string escape replaces only the first match, or escapes a delimiter without escaping backslashes first.
 - [`express-cookie-auth-missing-csrf`](/rules/express-cookie-auth-missing-csrf) (high): Cookie-based session or auth is paired with state-changing routes without CSRF protection or `sameSite: "strict"`.
 - [`express-missing-helmet`](/rules/express-missing-helmet) (low): The Express or NestJS server starts without helmet security headers middleware (contextual: a proxy may set them).
 - [`frontend-storage-secret-token`](/rules/frontend-storage-secret-token) (medium): A token, JWT, password or API key is stored in localStorage or sessionStorage, readable by any script on the page.
