@@ -92,6 +92,7 @@ function readBeforeWrite(read: CallExpression, write: CallExpression, checker: C
     statement.end <= write.getStart() &&
     within(write, block) &&
     runsUnconditionally(read, statement) &&
+    !mayExit(statement, checker) &&
     hasContinuation(statement, write, checker)
   );
 }

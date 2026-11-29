@@ -132,6 +132,14 @@ function writeInventory(items: string[]): void {
   if (replace) writeInventory(items);
   else return readInventory();
 }`,
+    `${inventory}export function updateInventory() {
+  const items = (readInventory(), process.exit(1));
+  writeInventory(items);
+}`,
+    `${inventory}export function updateInventory() {
+  readInventory(), process.exit(1);
+  writeInventory([]);
+}`,
   ]);
   assertReported([
     `${inventory}export function updateInventory(item: string) {
