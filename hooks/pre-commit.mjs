@@ -47,29 +47,33 @@ function regularFiles(diff) {
   return files;
 }
 
+function* fileBatches(files) {
+  let batch = [];
+  let length = 0;
+  for (const file of files) {
+    const argumentLength = file.length + 5;
+    if (batch.length && length + argumentLength > batchLimit) {
+      yield batch;
+      batch = [];
+      length = 0;
+    }
+    batch.push(file);
+    length += argumentLength;
+  }
+  if (batch.length) yield batch;
+}
+
 function runBatches(binary, args, files, cwd) {
-  const run = (batch) => {
-    if (!batch.length) return;
-    const result = spawnSync(process.execPath, [path.resolve('node_modules', binary), ...args, ...batch], {
+  for (const batch of fileBatches(files)) {
+    const paths = batch.map((file) => `./${file}`);
+    const result = spawnSync(process.execPath, [path.resolve('node_modules', binary), ...args, ...paths], {
       cwd,
       stdio: 'inherit',
       windowsHide: true,
     });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`${path.basename(binary)} failed`);
-  };
-  let batch = [];
-  let length = 0;
-  for (const file of files) {
-    if (length + file.length > batchLimit) {
-      run(batch);
-      batch = [];
-      length = 0;
-    }
-    batch.push(`./${file}`);
-    length += file.length + 5;
   }
-  run(batch);
 }
 
 function formatStaged() {
@@ -100,6 +104,13 @@ function formatStaged() {
     if (git(stagedDiff) !== originalDiff)
       throw new Error('The staged files changed while the hook was checking them. Retry the commit.');
 
+    // Git detects mode-only working changes according to core.filemode before the index is updated.
+    const unstaged = new Set();
+    for (const batch of fileBatches(changed)) {
+      const diff = git(['--literal-pathspecs', 'diff', '--name-only', '--no-renames', '-z', '--', ...batch]);
+      for (const file of diff.split('\0').filter(Boolean)) unstaged.add(file);
+    }
+
     // Stage only the formatter's output, even if the working file has additional edits.
     const env = {
       ...process.env,
@@ -115,8 +126,9 @@ function formatStaged() {
 
     // Keep fully staged working files in sync. A partial file remains byte-for-byte unchanged.
     for (const file of changed) {
+      if (unstaged.has(file)) continue;
       if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && before.get(file).equals(fs.readFileSync(file))) {
-        fs.copyFileSync(path.join(snapshot, file), file);
+        fs.writeFileSync(file, fs.readFileSync(path.join(snapshot, file)));
       }
     }
   } finally {

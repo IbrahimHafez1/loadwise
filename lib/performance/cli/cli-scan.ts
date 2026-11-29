@@ -206,9 +206,8 @@ export async function checkCode(
     parsedValues,
     namedFiles,
     workspace,
-    pillar.command === 'a11y' && isConfiglessDirectory(parsedValues.project),
+    pillar.command === 'a11y',
   );
-  if (parsedValues.fix && inferredFiles) requireCompleteConfiglessSources(directory);
   const values: ScanValues = {
     ...parsedValues,
     // CLI --ignore ids are filtered by selectFindings, so the settings only add the config's own
@@ -286,18 +285,19 @@ export async function checkCode(
 }
 
 function resolveScanInputs(
-  values: Pick<SourceCheckValues, 'project' | 'watch'>,
+  values: Pick<SourceCheckValues, 'project' | 'watch' | 'fix'>,
   positionals: readonly string[],
   workspace: WorkspaceTarget | undefined,
-  readsMarkupOnly: boolean,
+  readsMarkup: boolean,
 ): { directory: string; inferredFiles: string[] | undefined } {
   // A monorepo root keeps its policy and config at the root, beside no project config.
   const input = path.resolve(values.project ?? '.');
   const inferredFiles = !workspace && !positionals.length && !values.watch ? configlessSources(input) : undefined;
   // A folder of plain markup has no project config to take its folder from.
-  const isMarkupFolder = readsMarkupOnly && !workspace && !positionals.length;
+  const isMarkupFolder = readsMarkup && !workspace && !positionals.length && isConfiglessDirectory(values.project);
   const directory =
     workspace?.directory ?? (inferredFiles || isMarkupFolder ? input : projectDirectory(values.project, positionals));
+  if (values.fix && inferredFiles) requireCompleteConfiglessSources(directory);
   return { directory, inferredFiles };
 }
 
@@ -353,7 +353,9 @@ async function scanSource({
 }
 
 function selectedWorkspaceDirectories(workspace: WorkspaceTarget | undefined, selectors: readonly string[]) {
-  if (selectors.length) return workspace?.packages.map(({ directory }) => path.resolve(directory));
+  // Configless packages already supply their eligible files. Sweeping their folders would also
+  // read the nested projects that configless discovery deliberately skipped.
+  if (selectors.length) return workspace?.configs.map((config) => path.dirname(config));
 }
 
 // Ids named for `perf --fix --only` from a report made before reliability had its own checker.

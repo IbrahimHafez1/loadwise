@@ -4,6 +4,11 @@ import path from 'node:path';
 
 type GitEntrySource = (directory: string) => readonly string[] | undefined;
 
+interface RepositoryInventory {
+  entries: string[];
+  directoryCases: ReadonlyMap<string, string | null>;
+}
+
 const gitLocationOverrides = [
   'GIT_DIR',
   'GIT_WORK_TREE',
@@ -41,13 +46,30 @@ function repositoryCandidate(directory: string): string | undefined {
   }
 }
 
-function repositoryEntries(root: string): string[] | undefined {
+function directoryCases(entries: readonly string[]): Map<string, string | null> {
+  const cases = new Map<string, string | null>();
+  let previous = '';
+  for (const entry of entries) {
+    for (let separator = entry.lastIndexOf('/'); separator >= 0; separator = entry.lastIndexOf('/', separator - 1)) {
+      const prefix = entry.slice(0, separator + 1);
+      // The sorted entries sharing a directory prefix are contiguous.
+      if (previous.startsWith(prefix)) break;
+      const folded = prefix.toUpperCase();
+      cases.set(folded, cases.has(folded) ? null : prefix);
+    }
+    previous = entry;
+  }
+  return cases;
+}
+
+function repositoryEntries(root: string): RepositoryInventory | undefined {
   const top = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', windowsHide: true });
   if (top.status !== 0 || path.normalize(top.stdout.replace(/\r?\n$/, '')) !== root) return;
   const result = listWorkingTree(root);
   // A warning can mean one directory was unreadable. Keep the original per-directory behavior.
   if (result.status === 0 && !result.stderr && (!result.stdout || result.stdout.endsWith('\0'))) {
-    return result.stdout.split('\0').filter(Boolean).sort();
+    const entries = result.stdout.split('\0').filter(Boolean).sort();
+    return { entries, directoryCases: directoryCases(entries) };
   }
 }
 
@@ -67,17 +89,20 @@ function entriesUnder(entries: readonly string[], prefix: string): string[] {
 // The raw Git listing is shared only during one discovery. Package-specific excludes, symlink
 // checks and nested repository handling still happen after each package's entries are selected.
 function workspaceGitEntries(): GitEntrySource {
-  const repositories = new Map<string, string[] | undefined>();
+  const repositories = new Map<string, RepositoryInventory | undefined>();
   return (absolute) => {
     if (gitLocationOverrides.some((name) => process.env[name] !== undefined)) return;
     const directory = path.resolve(absolute);
     const root = repositoryCandidate(directory);
     if (!root) return;
     if (!repositories.has(root)) repositories.set(root, repositoryEntries(root));
-    const entries = repositories.get(root);
-    if (!entries || directory === root) return entries;
+    const inventory = repositories.get(root);
+    if (!inventory || directory === root) return inventory?.entries;
     const prefix = path.relative(root, directory).split(path.sep).join('/') + '/';
-    return entriesUnder(entries, prefix);
+    const foundCase = inventory.directoryCases.get(prefix.toUpperCase());
+    // Git may report tracked paths with their old casing after a case-only directory rename.
+    if (foundCase !== undefined && foundCase !== prefix) return;
+    return entriesUnder(inventory.entries, prefix);
   };
 }
 

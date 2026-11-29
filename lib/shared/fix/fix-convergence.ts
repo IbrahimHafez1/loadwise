@@ -9,7 +9,7 @@ import { introducedSyntaxError, refusalReason } from './fix-safety.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
 import { formatUpdates } from './fix-presentation.js';
 import { coalesceImportChanges, isPureImportChange } from './fix-imports.js';
-import { introducedTypeErrors } from './fix-typecheck.js';
+import { checkStagedTypes } from './fix-typecheck.js';
 import type { Declaration, Node } from 'typescript';
 import type { Finding, FixChange } from '../types.js';
 import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js';
@@ -196,13 +196,9 @@ function writeUpdates(updates: readonly FileUpdate[]): void {
 function stageFixes(
   findings: readonly FixableFinding[],
   directory: string,
-  {
-    verifyTypes = true,
-    virtualFiles,
-  }: { verifyTypes?: boolean; virtualFiles?: ReadonlyMap<string, string | undefined> } = {},
+  virtualFiles: ReadonlyMap<string, string>,
 ): StagedFixes {
-  const readText = (file: string): string | undefined =>
-    virtualFiles?.has(file) ? virtualFiles.get(file) : currentText(file);
+  const readText = (file: string): string | undefined => virtualFiles.get(file) ?? currentText(file);
   const changes = coalesceImportChanges(collectChanges(findings, directory), readText);
   const originals = new Map<string, string | undefined>();
   const updates: FileUpdate[] = [];
@@ -242,15 +238,7 @@ function stageFixes(
     : undefined;
   if (result?.error)
     throw new Error(result.error + '. No fixes applied. Run loadwise check to choose individual fixes.');
-  if (verifyTypes && updates.length) {
-    const updatedMap = new Map<string, string>(updates.map((update) => [update.file, update.after]));
-    for (const [file, reason] of introducedTypeErrors(directory, originals, updatedMap)) refusals.set(file, reason);
-  }
-  return {
-    updates: refusals.size ? updates.filter((update) => !refusals.has(update.file)) : updates,
-    refusals,
-    hunksByFile,
-  };
+  return { updates, refusals, hunksByFile };
 }
 
 function splitRefused(
@@ -527,7 +515,7 @@ function relocateFindingChanges(
 function relocateDeferred(
   deferred: readonly RefusedFinding[],
   directory: string,
-  virtualFiles: ReadonlyMap<string, string | undefined>,
+  virtualFiles: ReadonlyMap<string, string>,
   priorEdits: ReadonlyMap<string, AppliedFileEdits | undefined>,
 ): { retryable: FixableFinding[]; unresolvable: RefusedFinding[] } {
   const retryable: FixableFinding[] = [];
@@ -542,13 +530,9 @@ function relocateDeferred(
 
 // A deferred fix that no longer applies to the text earlier passes produced is left for the next run,
 // rather than stopping every other fix.
-function stagesAlone(
-  finding: FixableFinding,
-  directory: string,
-  virtualFiles: ReadonlyMap<string, string | undefined>,
-): boolean {
+function stagesAlone(finding: FixableFinding, directory: string, virtualFiles: ReadonlyMap<string, string>): boolean {
   try {
-    stageFixes([finding], directory, { verifyTypes: false, virtualFiles });
+    stageFixes([finding], directory, virtualFiles);
     return true;
   } catch (error) {
     if (errorCode(error)) throw error;
@@ -561,14 +545,14 @@ interface SinglePassInput {
   directory: string;
   format: boolean;
   verifyTypes: boolean;
-  virtualFiles: Map<string, string | undefined>;
+  virtualFiles: Map<string, string>;
   diskOriginals: Map<string, string | undefined>;
 }
 
 function recordStagedUpdates(
   updates: readonly FileUpdate[],
   diskOriginals: Map<string, string | undefined>,
-  virtualFiles: Map<string, string | undefined>,
+  virtualFiles: Map<string, string>,
 ): void {
   for (const update of updates) {
     if (!diskOriginals.has(update.file)) diskOriginals.set(update.file, update.before);
@@ -588,7 +572,9 @@ function runSinglePass({ pending, directory, format, verifyTypes, virtualFiles, 
   const refused: RefusedFinding[] = [];
 
   for (;;) {
-    const { updates, refusals, hunksByFile } = stageFixes(remaining, directory, { verifyTypes, virtualFiles });
+    const staged = stageFixes(remaining, directory, virtualFiles);
+    const { updates, refusals, hunksByFile } = staged;
+    if (verifyTypes && updates.length) checkStagedTypes(directory, staged, diskOriginals, virtualFiles);
     if (refusals.size) {
       const split = splitRefused(remaining, directory, refusals);
       refused.push(...split.refused);
@@ -611,7 +597,7 @@ export function writeFixes(
   directory: string,
   { format, verifyTypes = true, dryRun = false }: { format: boolean; verifyTypes?: boolean; dryRun?: boolean },
 ): WrittenFixes {
-  const virtualFiles = new Map<string, string | undefined>();
+  const virtualFiles = new Map<string, string>();
   const diskOriginals = new Map<string, string | undefined>();
   const allApplied: FixableFinding[] = [];
   const allRefused: RefusedFinding[] = [];

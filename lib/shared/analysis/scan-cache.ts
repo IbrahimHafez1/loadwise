@@ -9,7 +9,7 @@ import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
 
-const formatVersion = 1;
+const formatVersion = 2;
 const maxEntries = 20;
 const gitListBuffer = 1 << 28;
 const cacheableCommands = new Set(['check', 'perf', 'rel', 'maint', 'sec', 'a11y']);
@@ -113,6 +113,46 @@ const installMarkers = [
   'node_modules/.pnpm/lock.yaml',
 ];
 
+const projectConfigNames = ['tsconfig.json', 'jsconfig.json'];
+const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
+
+function addConfigDirectories(directories: Set<string>, directory: string): void {
+  for (let folder = directory; !directories.has(folder); folder = path.posix.dirname(folder)) {
+    directories.add(folder);
+  }
+}
+
+function projectConfigHash(absolute: string): string | undefined {
+  try {
+    const stat = fs.statSync(absolute, { throwIfNoEntry: false });
+    if (stat?.isFile()) return fileHash(absolute, stat);
+  } catch {
+    // An indexed path can have a missing or replaced parent in the working tree.
+  }
+}
+
+// Configless discovery checks source ancestors on disk, including markers Git ignores.
+function hashIgnoredProjectConfigs(
+  hash: crypto.Hash,
+  topLevel: string,
+  relativeCwd: string,
+  names: ReadonlySet<string>,
+): void {
+  const directories = new Set(['.']);
+  addConfigDirectories(directories, relativeCwd || '.');
+  for (const name of names) {
+    if (projectInputs.test(name)) addConfigDirectories(directories, path.posix.dirname(name));
+  }
+  for (const directory of directories) {
+    for (const configName of projectConfigNames) {
+      const name = path.posix.join(directory, configName);
+      if (names.has(name)) continue;
+      const configHash = projectConfigHash(path.join(topLevel, name));
+      if (configHash !== undefined) hash.update(`\0project-config\0${name}\0${configHash}`);
+    }
+  }
+}
+
 // Checkers may read ancestor configs and repository-level files, so the whole repository is the
 // input set. Undefined outside git, where no cache is used.
 function inputFingerprint(cwd: string): string | undefined {
@@ -120,9 +160,17 @@ function inputFingerprint(cwd: string): string | undefined {
   if (!topLevel) return undefined;
   const listing = git(topLevel, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (listing === undefined) return undefined;
-  const names = [...new Set(listing.split('\0').filter(Boolean))].sort();
+  const names = new Set(listing.split('\0').filter(Boolean).sort());
   const hash = crypto.createHash('sha256').update(topLevel);
+  // Match Git's canonical paths when cwd is a symlink or uses a Windows short name.
+  let relativeCwd: string;
+  try {
+    relativeCwd = path.relative(topLevel, fs.realpathSync.native(cwd));
+  } catch {
+    return undefined;
+  }
   for (const name of names) hash.update(`\0${name}\0${fileHash(path.join(topLevel, name))}`);
+  hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names);
   const unindexedConfigs = new Set<string>();
   for (const directory of new Set([topLevel, path.resolve(cwd)])) {
     for (const configName of ['loadwise-baseline.json', 'loadwise.config.json']) {

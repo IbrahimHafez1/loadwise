@@ -74,6 +74,9 @@ test('checkers started together hash repository files once and the next check ha
   isolateCache(context);
   const root = project(context);
   const source = path.join(root, 'math.ts');
+  const config = path.join(root, 'tsconfig.json');
+  fs.writeFileSync(path.join(root, '.gitignore'), 'tsconfig.json\n');
+  fs.writeFileSync(config, '{}');
   const reads = context.mock.method(fs, 'readFileSync');
   const scan = () =>
     runPillars(
@@ -83,16 +86,18 @@ test('checkers started together hash repository files once and the next check ha
       })),
       () => ({ directory: root, flags: ['--json'], workspaces: [], relative: (target) => target }),
     );
-  const sourceReads = () =>
+  const fileReads = (name: string) =>
     reads.mock.calls.filter(
-      ({ arguments: [filename] }) => typeof filename === 'string' && path.basename(filename) === 'math.ts',
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.basename(filename) === name,
     ).length;
   const first = await scan();
-  assert.equal(sourceReads(), 1);
+  assert.equal(fileReads('math.ts'), 1);
+  assert.equal(fileReads('tsconfig.json'), 1);
   fs.appendFileSync(source, '\nexport const extra = 1;\n');
   const before = counts();
   assert.deepEqual(await scan(), first);
-  assert.equal(sourceReads(), 2);
+  assert.equal(fileReads('math.ts'), 2);
+  assert.equal(fileReads('tsconfig.json'), 2);
   assert.deepEqual(delta(before), { hits: 0, misses: 2, bypasses: 0 });
 });
 
@@ -174,3 +179,59 @@ test('editing a gitignored loadwise.config.json misses the cache', async (contex
   await runChecker(['maint', '.', '--json'], root);
   assert.deepEqual(delta(before), { hits: 0, misses: 1, bypasses: 0 });
 });
+
+test('an explicitly named config outside the repository still invalidates the scan', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const external = project(context, { git: false });
+  const config = path.join(external, 'custom.json');
+  fs.writeFileSync(path.join(external, 'extra.ts'), 'export {};\n');
+  fs.writeFileSync(config, '{"files":["math.ts"]}');
+  const scan = () => runChecker(['perf', `--project=${config}`, '--json', '--engine', 'js'], root);
+
+  const before = counts();
+  const initial = await scan();
+  assert.equal(JSON.parse(initial.stdout).scannedFiles, 1);
+  assert.deepEqual(await scan(), initial);
+
+  fs.writeFileSync(config, '{"files":["math.ts","extra.ts"]}');
+  const updated = await scan();
+  assert.equal(JSON.parse(updated.stdout).scannedFiles, 2);
+  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
+});
+
+for (const configName of ['tsconfig.json', 'jsconfig.json']) {
+  test(`adding or removing a gitignored nested ${configName} invalidates configless coverage`, async (context) => {
+    isolateCache(context);
+    const root = project(context);
+    const nestedConfig = path.join(root, 'src', configName);
+    fs.writeFileSync(path.join(root, 'math.ts'), 'export {};\n');
+    fs.writeFileSync(path.join(root, '.gitignore'), `src/${configName}\n`);
+    fs.mkdirSync(path.join(root, 'src'));
+    fs.writeFileSync(
+      path.join(root, 'src', 'read.ts'),
+      "import fs from 'node:fs'; export async function load(file: string) { return fs.readFileSync(file); }\n",
+    );
+    fs.writeFileSync(nestedConfig, '{}');
+    const scan = () => runChecker(['perf', '-p', '.', '--json', '--engine', 'js'], root);
+
+    const before = counts();
+    const initial = await scan();
+    assert.equal(initial.code, 0, initial.stdout + initial.stderr);
+    assert.equal(JSON.parse(initial.stdout).scannedFiles, 1);
+    assert.deepEqual(await scan(), initial);
+
+    fs.unlinkSync(nestedConfig);
+    const unconfigured = await scan();
+    assert.equal(JSON.parse(unconfigured.stdout).scannedFiles, 2);
+    assert.equal(unconfigured.code, 1, unconfigured.stdout + unconfigured.stderr);
+    assert.ok(JSON.parse(unconfigured.stdout).findings.some(({ file }: { file: string }) => file === 'src/read.ts'));
+    assert.deepEqual(await scan(), unconfigured);
+
+    fs.writeFileSync(nestedConfig, '{}');
+    assert.deepEqual(await scan(), initial);
+    fs.writeFileSync(nestedConfig, '{"compilerOptions":{"strict":true}}');
+    assert.deepEqual(await scan(), initial);
+    assert.deepEqual(delta(before), { hits: 3, misses: 3, bypasses: 0 });
+  });
+}

@@ -9,6 +9,8 @@ import {
   configlessSources,
   discoverWorkspaces,
   projectConfig,
+  requireCompleteConfiglessSources,
+  requireCompleteWorkspaceSources,
   selectWorkspaces,
   uncheckedWorkspaces,
   workspaceFileInventory,
@@ -66,7 +68,7 @@ function noteUncheckedWorkspaces(workspaces: ReturnType<typeof uncheckedWorkspac
 // A directory without its own config, or an explicit --workspace, means a monorepo: one config per
 // package, and the sources of each package without one, checked with the standalone defaults.
 export function workspaceTarget(
-  values: Pick<SourceCheckValues, 'project' | 'workspace'>,
+  values: Pick<SourceCheckValues, 'project' | 'workspace' | 'fix'>,
   positionals: readonly string[],
 ): WorkspaceTarget | undefined {
   const directory = path.resolve(values.project ?? '.');
@@ -82,7 +84,9 @@ export function workspaceTarget(
     const sources = configlessSources(workspace.directory, inventory);
     return sources ? [{ ...workspace, sources }] : [];
   });
-  noteUncheckedWorkspaces(uncheckedWorkspaces(withoutConfig, inventory));
+  const unchecked = uncheckedWorkspaces(withoutConfig, inventory);
+  if (values.fix && !values.workspace.length) requireCompleteWorkspaceSources(unchecked);
+  noteUncheckedWorkspaces(unchecked);
   // A workspace root that publishes code of its own is checked beside its packages; --workspace
   // selects packages only.
   const root =
@@ -96,6 +100,12 @@ export function workspaceTarget(
     return undefined;
   }
   const chosen = selectWorkspaces([...packages, ...configless], directory, values.workspace);
+  if (values.fix) {
+    if (values.workspace.length) {
+      const selected = new Set(chosen.map(({ directory }) => directory));
+      requireCompleteWorkspaceSources(unchecked.filter(({ directory }) => selected.has(directory)));
+    } else requireCompleteConfiglessSources(directory);
+  }
   return {
     directory,
     configs: chosen.flatMap((workspace) => ('config' in workspace ? [workspace.config] : [])),

@@ -418,6 +418,16 @@ function uncheckedWorkspaces(
   );
 }
 
+function requireCompleteWorkspaceSources(unchecked: readonly WorkspaceDirectory[]): void {
+  if (unchecked.length) {
+    throw new Error(
+      'Workspace packages are missing a source config: ' +
+        unchecked.map(({ name }) => name).join(', ') +
+        '. No fixes applied.',
+    );
+  }
+}
+
 const missingFileCode = 6053;
 
 // A missing non-relative tsconfig base (`"extends": "@org/tsconfig/base.json"`) is a package that
@@ -437,6 +447,7 @@ export {
   selectWorkspaces,
   configlessSources,
   requireCompleteConfiglessSources,
+  requireCompleteWorkspaceSources,
   hasWorkspaceSources,
   missingSourcesDetail,
   uncheckedWorkspaces,

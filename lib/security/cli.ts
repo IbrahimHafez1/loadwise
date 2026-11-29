@@ -19,7 +19,13 @@ import type { VulnerabilityLookupOptions } from './types/osv-vulnerability.js';
 import { knownRules } from '../performance/rule-ids.js';
 import { collectProjectChangedLines, fileKey } from '../performance/cli/changed-lines.js';
 import { sourcePolicy, workspaceTarget, projectDirectory, scanFilter, relativeToCwd } from '../performance/cli.js';
-import { coveringConfig, projectConfig, configlessSources, isProjectDirectory } from '../shared/workspaces.js';
+import {
+  coveringConfig,
+  projectConfig,
+  configlessSources,
+  isProjectDirectory,
+  requireCompleteConfiglessSources,
+} from '../shared/workspaces.js';
 import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies } from './deps/scan.js';
@@ -225,6 +231,7 @@ async function scanProjectSources(
   values.settings = loadSettings({ directory, explicit: values['loadwise-config'] });
   enableCompileCache?.();
   const inferredFiles = filesOnly ? configlessSources(input) : undefined;
+  if (values.fix && inferredFiles) requireCompleteConfiglessSources(input);
   const result: SourceScan['result'] =
     filesOnly && !inferredFiles
       ? { scannedFiles: 0, findings: [] }

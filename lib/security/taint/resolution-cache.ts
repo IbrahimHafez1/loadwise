@@ -1,28 +1,43 @@
 import type { Expression, Node } from 'typescript';
 import type { TaintResult, TaintState } from '../../shared/types.js';
 
-interface PendingResolution {
-  kind: 'pending';
+interface ResolutionFrame {
+  kind: 'pending' | 'clean' | 'invalid';
   depth: number;
-  active: boolean;
-  blockers?: Set<PendingResolution>;
+  generation: number;
+  blockers?: Set<ResolutionFrame>;
 }
 
-type Resolution =
-  | PendingResolution
-  | { kind: 'blocked'; blockers: readonly PendingResolution[]; generation: number }
-  | { kind: 'resolved'; value: TaintResult | undefined };
+const noBlockers: ReadonlySet<ResolutionFrame> = new Set();
 
-function recordBlocker(frame: PendingResolution | undefined, blocker: PendingResolution): void {
+function recordBlocker(frame: ResolutionFrame | undefined, blocker: ResolutionFrame): void {
   // A dependency at this frame's own depth is a cycle internal to its resolution.
   if (frame && blocker.depth < frame.depth) (frame.blockers ??= new Set()).add(blocker);
+}
+
+function activeBlockers(frame: ResolutionFrame): ReadonlySet<ResolutionFrame> | undefined {
+  const recorded = frame.blockers;
+  if (!recorded) return noBlockers;
+  let active: Set<ResolutionFrame> | undefined;
+  for (const blocker of recorded) {
+    if (blocker.kind === 'pending') continue;
+    if (blocker.kind === 'invalid') return;
+    // A clean completion can still depend on an older frame that has yet to finish.
+    const inherited = activeBlockers(blocker);
+    if (!inherited) return;
+    active ??= new Set(recorded);
+    active.delete(blocker);
+    for (const dependency of inherited) active.add(dependency);
+  }
+  return (frame.blockers = active ?? recorded);
 }
 
 type ResolveExpression = (expression: Expression, state: TaintState) => TaintResult | undefined;
 
 function createResolutionCache(evaluate: ResolveExpression): ResolveExpression {
-  const results = new Map<Expression, Map<string, Resolution>>();
-  let current: PendingResolution | undefined;
+  const results = new Map<Expression, Map<string, { value: TaintResult | undefined }>>();
+  const traversal = new Map<Expression, Map<string, ResolutionFrame>>();
+  let current: ResolutionFrame | undefined;
   let generation = 0;
   const summaryFnIds = new WeakMap<Node, number>();
   let nextSummaryFnId = 1;
@@ -36,52 +51,52 @@ function createResolutionCache(evaluate: ResolveExpression): ResolveExpression {
     return String(id);
   }
 
+  function reuseMiss(cached: ResolutionFrame): boolean {
+    if (cached.kind === 'pending') {
+      recordBlocker(current, cached);
+      return true;
+    }
+    if (cached.kind !== 'clean' || cached.generation !== generation) return false;
+    const blockers = activeBlockers(cached);
+    if (!blockers) return false;
+    for (const blocker of blockers) recordBlocker(current, blocker);
+    return true;
+  }
+
   return (expression, state) => {
     const key = `${state.sinkKind}:${state.hops}:${summaryFnId(state.summary?.fn)}:${state.summary?.index ?? ''}`;
-    let byKey = results.get(expression);
-    if (!byKey) results.set(expression, (byKey = new Map()));
+    const result = results.get(expression)?.get(key);
+    if (result) return result.value;
+    let byKey = traversal.get(expression);
+    if (!byKey) traversal.set(expression, (byKey = new Map()));
     const cached = byKey.get(key);
-    if (cached?.kind === 'resolved') return cached.value;
-    if (cached?.kind === 'pending') {
-      recordBlocker(current, cached);
-      return;
-    }
-    if (
-      cached?.kind === 'blocked' &&
-      cached.generation === generation &&
-      cached.blockers.every((blocker) => blocker.active)
-    ) {
-      for (const blocker of cached.blockers) recordBlocker(current, blocker);
-      return;
-    }
+    if (cached && reuseMiss(cached)) return;
 
     const outer = current;
-    const frame: PendingResolution = { kind: 'pending', depth: (outer?.depth ?? -1) + 1, active: true };
+    const frame: ResolutionFrame = { kind: 'pending', depth: (outer?.depth ?? -1) + 1, generation };
     current = frame;
     byKey.set(key, frame);
-    const startedGeneration = generation;
     try {
       const value = evaluate(expression, state);
       const blockers = frame.blockers;
       if (value) generation++;
       if (value || !blockers) {
-        byKey.set(key, { kind: 'resolved', value });
-      } else if (startedGeneration === generation) {
-        // Another branch can reuse the miss while the exact dependencies are still blocked.
-        // A newly resolved value can change a path that previously stopped at a cycle.
-        byKey.set(key, { kind: 'blocked', blockers: [...blockers], generation });
-      } else {
-        byKey.delete(key);
+        let settled = results.get(expression);
+        if (!settled) results.set(expression, (settled = new Map()));
+        settled.set(key, { value });
       }
+      // A value discovered during this evaluation may change a path that stopped at a cycle.
+      frame.kind = frame.generation === generation ? 'clean' : 'invalid';
       if (blockers) for (const blocker of blockers) recordBlocker(outer, blocker);
       return value;
     } catch (error) {
+      frame.kind = 'invalid';
       byKey.delete(key);
       throw error;
     } finally {
-      frame.active = false;
-      frame.blockers = undefined;
       current = outer;
+      // A cycle miss is provisional, so its dependency frames live only for this lookup.
+      if (!outer) traversal.clear();
     }
   };
 }

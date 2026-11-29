@@ -17,6 +17,7 @@ import {
   discoverWorkspaces,
   projectConfig,
   requireCompleteConfiglessSources,
+  requireCompleteWorkspaceSources,
   uncheckedWorkspaces,
 } from './workspaces.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
@@ -265,14 +266,7 @@ async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
   const options = parseCheckArgs(checkers ? ['--json', '--only', checkers.join(',')] : ['--json']);
   if (options.selected.some(({ name }) => name !== 'maint') && !projectConfig(options.directory)) {
     // A package the scan skips could hold callers a fix breaks.
-    const unchecked = uncheckedWorkspaces(discoverWorkspaces(options.directory).withoutConfig);
-    if (unchecked.length) {
-      throw new Error(
-        'Workspace packages are missing a source config: ' +
-          unchecked.map(({ name }) => name).join(', ') +
-          '. No fixes applied.',
-      );
-    }
+    requireCompleteWorkspaceSources(uncheckedWorkspaces(discoverWorkspaces(options.directory).withoutConfig));
     requireCompleteConfiglessSources(options.directory);
   }
   const runs = await scanCheck(options);

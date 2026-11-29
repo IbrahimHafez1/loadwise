@@ -154,6 +154,33 @@ test('workspace discovery reuses the repository listing without crossing package
   }
 });
 
+test('workspace listing keeps tracked files after a case-only directory rename', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/App/package.json': { name: 'app' },
+    'packages/App/source.ts': quietSource,
+  });
+  const original = path.join(root, 'packages', 'App');
+  const renamed = path.join(root, 'packages', 'app');
+  if (!fs.existsSync(renamed)) {
+    context.skip('requires a case-insensitive filesystem');
+    return;
+  }
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['config', 'core.ignorecase', 'true'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['add', 'packages/App'], { cwd: root }).status, 0);
+  const temporary = path.join(root, 'packages', 'renaming-app');
+  fs.renameSync(original, temporary);
+  fs.renameSync(temporary, renamed);
+
+  assert.deepEqual(listFiles(renamed), ['package.json', 'source.ts']);
+  assert.deepEqual(workspaceFileInventory()(renamed), ['package.json', 'source.ts']);
+
+  fs.writeFileSync(path.join(renamed, 'new.ts'), quietSource);
+  assert.deepEqual(listFiles(renamed), ['new.ts', 'package.json', 'source.ts']);
+  assert.deepEqual(workspaceFileInventory()(renamed), ['new.ts', 'package.json', 'source.ts']);
+});
+
 test('workspace listing uses the linked worktree index', (context) => {
   const fixture = monorepo(context, {
     'base/package.json': { workspaces: ['packages/*'] },
@@ -330,6 +357,46 @@ test('a monorepo of packages without configs is checked', (context) => {
   assert.deepEqual(findingFiles(JSON.parse(run.stdout).performance.findings), [
     'packages/plain/index.js node-sync-fs-in-async',
   ]);
+});
+
+test('direct fixes guard incomplete configless workspaces within the selected scope', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/mixed/package.json': { name: 'mixed' },
+    'packages/mixed/index.ts': slowSource,
+    'packages/mixed/nested/tsconfig.json': tsconfig,
+    'packages/mixed/nested/caller.ts': "import { visibleNames } from '../index';\nvoid visibleNames;\n",
+    ...packageFiles('packages/safe', 'safe', slowSource),
+  });
+  const scan = loadwise(root, 'perf', '--workspace', 'mixed', '--json');
+  assert.equal(scan.code, 1, scan.stderr);
+  assert.ok(JSON.parse(scan.stdout).findings.some(({ file }: Finding) => file === 'packages/mixed/index.ts'));
+  for (const args of [['perf'], ['perf', '--workspace', 'mixed'], ['sec', '--workspace', 'mixed']]) {
+    const fix = loadwise(root, ...args, '--fix', '--yes');
+    assert.equal(fix.code, 2, `${args.join(' ')}\n${fix.stderr}\n${fix.stdout}`);
+    assert.match(fix.stderr, /Workspace packages are missing a source config: mixed\. No fixes applied\./);
+    assert.equal(fs.readFileSync(path.join(root, 'packages/mixed/index.ts'), 'utf8'), slowSource);
+  }
+  const safe = loadwise(root, 'perf', '--workspace', 'safe', '--fix', '--yes');
+  assert.equal(safe.code, 0, safe.stderr + safe.stdout);
+  assert.notEqual(fs.readFileSync(path.join(root, 'packages/safe/index.ts'), 'utf8'), slowSource);
+});
+
+test('workspace reliability sweeps do not revive sources under skipped project configs', (context) => {
+  const emptyCatch = 'export function run(work: () => void) { try { work(); } catch {} }\n';
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/plain/package.json': { name: 'plain' },
+    'packages/plain/index.ts': emptyCatch,
+    'packages/plain/nested/tsconfig.json': tsconfig,
+    'packages/plain/nested/helper.ts': emptyCatch,
+  });
+  for (const engine of nativeSkip ? ['js'] : ['js', 'native']) {
+    const run = loadwise(root, 'rel', '--workspace', 'plain', '--engine', engine, '--json');
+    assert.equal(run.code, 1, run.stderr);
+    assert.match(run.stderr, /workspace plain .* skipped those sources/);
+    assert.deepEqual(findingFiles(JSON.parse(run.stdout).findings), ['packages/plain/index.ts swallowed-error']);
+  }
 });
 
 test('a workspace root with its own entry checks root sources beside its workspaces', (context) => {

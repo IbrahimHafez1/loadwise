@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { tempDirectory } from './temp-project.js';
+import { tempDirectory, tempProject } from './temp-project.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
@@ -80,6 +80,7 @@ test('a configless mixed project scans loose files and requires a complete scope
   for (const args of [
     ['fix', '--all'],
     ['perf', '--fix', '--yes'],
+    ['sec', '--fix', '--yes'],
   ]) {
     const incompleteFix = loadwise(root, ...args);
     assert.equal(incompleteFix.code, 2, incompleteFix.stdout + incompleteFix.stderr);
@@ -89,6 +90,29 @@ test('a configless mixed project scans loose files and requires a complete scope
     );
   }
   assert.equal(fs.readFileSync(nestedFile, 'utf8'), slowSource);
+});
+
+test('unified checks keep the directory scope for standalone reliability findings', (context) => {
+  const root = tempProject(context, {
+    'tsconfig.json': JSON.stringify({ include: ['src'] }),
+    'src/index.ts': quietSource,
+    'tools/helper.ts': 'export function run(work: () => void) { try { work(); } catch {} }\n',
+  });
+  const direct = loadwise(root, 'rel', '--json');
+  assert.equal(direct.code, 1, direct.stderr);
+  const { findings } = JSON.parse(direct.stdout);
+  assert.deepEqual(
+    findings.map(({ file, ruleId }: Finding) => [file, ruleId]),
+    [['tools/helper.ts', 'swallowed-error']],
+  );
+  const explicit = loadwise(root, 'rel', '-p', 'tsconfig.json', '--json');
+  assert.equal(explicit.code, 0, explicit.stderr);
+  assert.deepEqual(JSON.parse(explicit.stdout).findings, []);
+  for (const checkers of ['rel', 'perf,rel']) {
+    const combined = loadwise(root, 'check', '--only', checkers, '--json');
+    assert.equal(combined.code, 1, `${checkers}\n${combined.stderr}\n${combined.stdout}`);
+    assert.deepEqual(JSON.parse(combined.stdout).reliability.findings, findings);
+  }
 });
 
 test('plain loadwise checks the current folder with every checker in titled sections', (context) => {
@@ -107,7 +131,7 @@ test('a performance finding exits 1 and prints the per-checker fix command inste
   const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
   const run = loadwise(root, 'check');
   assert.equal(run.code, 1, run.stderr);
-  assert.match(run.stdout, /Fix all: npx loadwise perf -p tsconfig\.json --engine js --fix --only [0-9a-f,]+\n/);
+  assert.match(run.stdout, /Fix all: npx loadwise perf -p \. --engine js --fix --only [0-9a-f,]+\n/);
   assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), slowSource);
 });
 
