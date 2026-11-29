@@ -7,6 +7,7 @@ import {
   fulfilledReceiverOf,
   isAwaitedAsyncInvocation,
   isCallbackArgument,
+  isCertainSynchronousCallback,
   isMemberReceiver,
   isNeverCalled,
   mayRunAfterSiblings,
@@ -173,8 +174,11 @@ function walkRunningCode(
     if (isNestedFunction && isNeverCalled(node, checker)) return;
     if (node === root) run(node);
     else if (isCallbackArgument(node) && !finishesBeforeCallerContinues(node, checker)) walkDeferred(node);
-    else if (isNestedFunction && mayRunAfterSiblings(node, checker)) walkLater(node);
-    else if (mayBeSkipped(node)) walkShortCircuited(node);
+    else if (isNestedFunction) {
+      if (mayRunAfterSiblings(node, checker)) walkLater(node);
+      else if (isCertainSynchronousCallback(node, checker)) run(node, true);
+      else walkSkippable(node, () => run(node, true));
+    } else if (mayBeSkipped(node)) walkShortCircuited(node);
     else if (ts.isCaseBlock(node)) walkCases(node);
     else run(node);
   }
@@ -400,26 +404,23 @@ function walkRunningCode(
   }
 
   // A `return` ends only the function it is in. A promise reaction's throw reaches a rejection handler.
-  function walkFunction(callback: Node) {
+  function walkFunction(callback: Node, propagatesThrow: boolean) {
     const outerEntries = entries;
     const enclosed = walkEnclosed(() => forEachInRunningOrder(callback, walk, checker));
     const finished = [currentPath(), takeExit(enclosed, { kind: 'return', target: undefined })];
     const rejected = enclosed.throw.get(undefined);
-    const step = rejected && promiseStepOf(callback, checker);
+    if (propagatesThrow && rejected) addExit(exits, { kind: 'throw', target: undefined }, rejected);
+    const step = !propagatesThrow && rejected && promiseStepOf(callback, checker);
     if (step && rejected) {
       const previous = rejectedByStep.get(step);
       rejectedByStep.set(step, new Set([...(previous ?? []), ...rejected.facts]));
     }
-    resume(step || finished.some(Boolean) ? finished : exitPaths(enclosed));
-    isReachable = true;
+    resume(propagatesThrow || step || finished.some(Boolean) ? finished : exitPaths(enclosed));
+    if (!propagatesThrow) isReachable = true;
     entries = outerEntries;
   }
 
-  function run(node: Node) {
-    const written = writtenBy(node);
-    // An `await` waits for what its own operand starts, not for what a sibling expression has left pending.
-    const outerPending = pending;
-    if (ts.isAwaitExpression(node)) pending = new Set();
+  function walkEvaluation(node: Node, propagatesThrow: boolean) {
     const exclusive = exclusiveBranches(node);
     if (exclusive) {
       walk(exclusive.condition);
@@ -427,8 +428,20 @@ function walkRunningCode(
     } else if (ts.isTryStatement(node)) walkTry(node);
     else if (isLoop(node)) walkLoop(node);
     else if (ts.isLabeledStatement(node)) walkLabeled(node);
-    else if (ts.isFunctionLike(node)) walkFunction(node);
+    else if (ts.isFunctionLike(node)) walkFunction(node, propagatesThrow);
     else forEachInRunningOrder(node, walk, checker);
+  }
+
+  function run(node: Node, propagatesThrow = false) {
+    const written = writtenBy(node);
+    // An `await` waits for what its own operand starts, not for what a sibling expression has left pending.
+    const outerPending = pending;
+    if (ts.isAwaitExpression(node)) pending = new Set();
+    walkEvaluation(node, propagatesThrow);
+    if (!isReachable) {
+      if (ts.isAwaitExpression(node)) pending = outerPending;
+      return;
+    }
     // Before an `await` settles: when it rejects, what it was waiting for may not have run.
     if (thrown && mayThrow(node)) for (const symbol of mutated) thrown.add(symbol);
     if (ts.isAwaitExpression(node)) settleAwait(node, outerPending);
@@ -503,11 +516,14 @@ function walkRunningCode(
     const mutatedBefore = new Set(mutated);
     const outerPending = pending;
     const outerThrown = thrown;
+    const outerWrites = writes;
     pending = new Set();
     thrown = undefined;
+    writes = undefined;
     tryPath(aliases, () => run(node));
     pending = outerPending;
     thrown = outerThrown;
+    writes = outerWrites;
     replaceMembers(mutated, mutatedBefore);
   }
 

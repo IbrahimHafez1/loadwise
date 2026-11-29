@@ -2234,6 +2234,49 @@ test('react-state-mutated-in-place checks only reachable short-circuit operands 
   assertRebindableReports([chain('false && fail()')], [chain('true && fail()')]);
 });
 
+test('react-state-mutated-in-place skips fulfillment callbacks on a known rejected promise', () => {
+  const chain = (start: string) => `await ${start}.then(() => { items['push'](1); }).catch(() => {}); setItems(items);`;
+  assertFlowReports([chain('Promise.resolve()'), chain('load(0)')], [chain('Promise.reject(0)')]);
+});
+
+test('react-state-mutated-in-place checks only fields that run when a class is declared', () => {
+  assertFlowReports(
+    [
+      "class Evaluated { static size = items['push'](1); } setItems(items);",
+      "class Evaluated { [String(items['push'](1))] = 0; } setItems(items);",
+    ],
+    ["class Unused { size = items['push'](1); } setItems(items);"],
+  );
+});
+
+test('react-state-mutated-in-place forwards synchronous callback throws only to exceptional paths', () => {
+  const each = (body: string, list = '[1]') => `${list}.forEach(() => { ${body} });`;
+  const push = "items['push'](1);";
+  assertFlowReports(
+    [
+      `try { ${each(`${push} throw 0;`)} } catch { setItems(items); }`,
+      `${each(`${push} return;`)} setItems(items);`,
+      `${push} ${each('throw 0;', '[]')} setItems(items);`,
+    ],
+    [
+      `${each(`${push} throw 0;`)} setItems(items);`,
+      `${push} ${each('throw 0;')} setItems(items);`,
+      `${each(`if (kind) { ${push} throw 0; }`)} setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place excludes deferred callback writes from finally completion', () => {
+  const push = "items['push'](1);";
+  assertFlowReports(
+    [
+      `try {} finally { ${push} } setItems(items);`,
+      `try {} finally { queueMicrotask(() => { ${push} setItems(items); }); }`,
+    ],
+    [`try {} finally { queueMicrotask(() => { ${push} }); } setItems(items);`],
+  );
+});
+
 test('react-state-mutated-in-place ignores what a caller rebinds after awaiting an async invocation', () => {
   const push = 'items.push(1);';
   const suspended = '(async () => { await 0; setItems(items); })()';

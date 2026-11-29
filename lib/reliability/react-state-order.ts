@@ -1,6 +1,6 @@
 // Which parts of a function run, in what order, and what may stop evaluation.
 import { ts } from '../performance/engine/compiler.js';
-import { neverEvaluatesRight, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { immediateInvocation, neverEvaluatesRight, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { memberSymbol, outermostWrapper } from './callback-completion.js';
 import { readsGetter } from './react-state-aliases.js';
 import { isLoop, isStableBinding, mayThrow } from './react-state-setter.js';
@@ -105,6 +105,12 @@ function forEachInRunningOrder(node: Node, walk: (child: Node) => void, checker:
   }
   if (ts.isCallExpression(node)) {
     forEachOperand(node, walk);
+    return;
+  }
+  if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static)) {
+    ts.forEachChild(node, (child) => {
+      if (child !== node.initializer || immediateInvocation(node.parent)) walk(child);
+    });
     return;
   }
   if (!ts.isForStatement(node)) {

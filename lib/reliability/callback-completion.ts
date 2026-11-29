@@ -50,6 +50,8 @@ const listMappingMethods = new Set(['flatMap', 'from', 'map']);
 // Promise methods that run a callback before the promise they return settles.
 const promiseStepMethods = new Set(['catch', 'finally', 'then']);
 const promiseOwner = /^Promise(?:Like)?$/;
+const promiseRejectMethods = new Set(['reject']);
+const arrayForEachMethods = new Set(['forEach']);
 // Which arguments a method calls, when it is not just the first. A function anywhere else, such as a `thisArg`, is
 // only passed along.
 const callbackPositions = new Map([
@@ -261,6 +263,9 @@ function searchCannotMatch(call: CallExpression, receiver: Expression, checker: 
 // A callback of a method called on a literal `[]` has no element to run for. Any other list may have one. A string
 // replacement runs only for a match.
 function isNeverCalled(callback: Node, checker: CheckerAdapter): boolean {
+  const fulfilled = fulfilledReceiverOf(callback, checker);
+  if (fulfilled && ts.isCallExpression(fulfilled) && isPromiseConstructorCall(fulfilled, promiseRejectMethods, checker))
+    return true;
   const call = callReceivingCallback(callback);
   if (!call || !isInvokedArgument(callback, call)) return false;
   const callee = unwrapExpression(call.expression);
@@ -269,6 +274,20 @@ function isNeverCalled(callback: Node, checker: CheckerAdapter): boolean {
   if (!ts.isArrayLiteralExpression(receiver)) return searchCannotMatch(call, receiver, checker);
   if (receiver.elements.length > 0) return false;
   return isBuiltInMethodCall(call, elementCallbackMethods, synchronousCallbackOwner, checker);
+}
+
+// A built-in forEach over a literal containing an element calls its first argument before returning normally.
+function isCertainSynchronousCallback(callback: Node, checker: CheckerAdapter): boolean {
+  const call = callReceivingCallback(callback);
+  if (!call || !isInvokedArgument(callback, call) || call.flags & ts.NodeFlags.OptionalChain) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!isAccess(callee) || callee.flags & ts.NodeFlags.OptionalChain) return false;
+  const receiver = unwrapExpression(callee.expression);
+  return (
+    ts.isArrayLiteralExpression(receiver) &&
+    receiver.elements.some((element) => !ts.isOmittedExpression(element) && !ts.isSpreadElement(element)) &&
+    isBuiltInMethodCall(call, arrayForEachMethods, synchronousCallbackOwner, checker)
+  );
 }
 
 // A promise reaction or an `async` function may not have run when the code written after it does.
@@ -526,6 +545,7 @@ export {
   isAwaitedAsyncInvocation,
   isBuiltInMember,
   isCallbackArgument,
+  isCertainSynchronousCallback,
   isMemberReceiver,
   isNeverCalled,
   isPromiseAggregation,
