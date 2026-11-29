@@ -378,7 +378,7 @@ test('--measure refuses replicas and production databases reported by the server
 });
 
 test('--measure times the query before and after and reports a measured Impact', async (t) => {
-  const queries = path.join(temporaryDirectory(t), 'queries.sql');
+  const queries = path.join(temporaryDirectory(t), 'queries[orders]+.sql');
   fs.writeFileSync(queries, '-- hot path\nSELECT * FROM orders WHERE customer_id = 7;\nDELETE FROM orders;\n');
   const responses = postgresResponses({ extensions: ['plpgsql'] });
   let indexBuilt = false;
@@ -415,7 +415,7 @@ test('--measure times the query before and after and reports a measured Impact',
   assert.match(
     result.stdout,
     new RegExp(
-      `^${queries.replaceAll(/[\\.]/g, '\\$&')}:2:1 \\[db-missing-index #[0-9a-f]{12}\\] This query plans`,
+      `^${queries.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')}:2:1 \\[db-missing-index #[0-9a-f]{12}\\] This query plans`,
       'm',
     ),
   );
