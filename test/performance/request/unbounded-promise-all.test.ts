@@ -277,6 +277,145 @@ test('unbounded-promise-all preserves declared finite readonly tuple bounds when
   );
 });
 
+test('unbounded-promise-all keeps readonly tuple bounds through aliases and destructuring', () => {
+  const source = `export function collect(
+    request: { body: { pair: readonly [number, number]; jobs: readonly [Promise<number>]; labels: number[] } },
+    lookup: (value: number) => Promise<string>,
+  ) {
+    const alias = request.body.pair;
+    const again = alias;
+    const { pair, jobs: renamed, labels } = request.body;
+    Promise.all(again.map(lookup));
+    Promise.all(pair.map(lookup));
+    Promise.all(Array.from(alias, lookup));
+    Promise.all([...pair].map(lookup));
+    Promise.all(renamed);
+    Promise.all(labels.map(lookup));
+    const asserted = request.body.labels as unknown as readonly [number, number];
+    Promise.all(asserted.map(lookup));
+    Promise.all([...pair, ...labels].map(lookup));
+    Promise.all(request.body.jobs);
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [13, 15, 16],
+  );
+});
+
+test('unbounded-promise-all does not apply a tuple length to values read out of the tuple', () => {
+  const source = `export function collect(
+    request: { body: { batches: readonly [number[], number[]]; texts: readonly [string, string] } },
+    load: (value: unknown) => Promise<unknown>,
+  ) {
+    Promise.all(request.body.batches[0].map(load));
+    const first = request.body.batches[0];
+    Promise.all(first.map(load));
+    const { 0: head } = request.body.batches;
+    Promise.all(head.map(load));
+    Promise.all(request.body.texts[0].split(',').map(load));
+    const { batches } = request.body;
+    Promise.all(batches[0].map(load));
+    Promise.all([...request.body.batches[0]].map(load));
+    Promise.all(Array.from(head, load));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 7, 9, 10, 12, 13, 14],
+  );
+});
+
+test('unbounded-promise-all does not treat a tuple receiver as bounded flatMap output', () => {
+  const source = `export function collect(
+    request: { body: { batches: readonly [number[], number[]]; pair: readonly [number, number]; groups: number[][] } },
+    load: (value: unknown) => Promise<unknown>,
+  ) {
+    Promise.all(request.body.batches.flatMap((batch) => batch));
+    Promise.all(request.body.batches.flatMap((batch) => batch.map(load)));
+    Promise.all(request.body.pair.map((index) => request.body.groups[index]).flatMap((group) => group));
+    const mapped = request.body.pair.map((index) => request.body.groups[index]);
+    Promise.all(mapped.flatMap((group) => group));
+    const flattened = request.body.batches.flatMap((batch) => batch);
+    Promise.all(flattened.map(load));
+    Promise.all(request.body.pair.flatMap(() => []));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 6, 7, 9, 11],
+  );
+});
+
+test('unbounded-promise-all keeps a tuple bound through flatMap only for small literal results', () => {
+  const source = `export function collect(
+    request: { body: { pair: readonly [number, number]; groups: number[][]; labels: number[] } },
+    load: (value: unknown) => Promise<unknown>,
+  ) {
+    Promise.all(request.body.pair.flatMap((index) => [load(index), load(index + 1)]));
+    Promise.all(request.body.pair.flatMap((index) => { return [index]; }).map(load));
+    Promise.all(request.body.pair.flatMap((index) => request.body.groups[index]));
+    Promise.all(request.body.pair.flatMap((index) => [...request.body.groups[index]]));
+    Promise.all(request.body.pair.flatMap((index) => [request.body.groups[index]]).flatMap((group) => group));
+    Promise.all(request.body.labels.flatMap((index) => [load(index)]));
+    Promise.all(request.body.pair.flatMap((index) => [1, 2, 3, 4, 5, 6, 7, 8, index]).map(load));
+    Promise.all(request.body.pair.flatMap((index) => [request.body.groups[index]])[0].map(load));
+    Promise.all(Array.from(request.body.pair).flatMap(() => []));
+    Promise.all(Array.from(request.body.pair).flatMap((index) => request.body.groups[index]));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [7, 8, 9, 10, 11, 12, 14],
+  );
+});
+
+test('unbounded-promise-all keeps a tuple bound when flatMap callbacks cannot return arrays', () => {
+  const source = `export function collect(
+    request: { body: { pair: readonly [number, number]; groups: readonly [number[], number[]]; labels: number[] } },
+    load: (value: number) => Promise<number>,
+    maybe: (value: number) => number | Promise<number> | undefined,
+    mixed: (value: number) => Promise<number> | number[],
+    opaque: (value: number) => unknown,
+    loose: (value: number) => any,
+    boxed: (value: number) => object,
+    thenable: (value: number) => PromiseLike<number>,
+  ) {
+    Promise.all(Array.from(request.body.pair).flatMap((value) => load(value)));
+    Promise.all(request.body.pair.flatMap(load));
+    Promise.all(request.body.pair.flatMap(async (value) => [value]));
+    Promise.all(request.body.pair.flatMap((value) => value + 1).map(load));
+    Promise.all(request.body.pair.flatMap(maybe));
+    Promise.all(request.body.pair.flatMap(mixed));
+    Promise.all(request.body.pair.flatMap(opaque));
+    Promise.all(request.body.pair.flatMap(loose));
+    Promise.all(request.body.pair.flatMap(boxed));
+    Promise.all(request.body.pair.flatMap(thenable));
+    Promise.all(request.body.groups.flatMap((group) => group));
+    Promise.all(request.body.labels.flatMap(load));
+    Promise.all(request.body.groups.flatMap(async (group) => group).flatMap((pending) => pending));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [16, 17, 18, 19, 20, 21, 22],
+  );
+});
+
+test('unbounded-promise-all trusts a tuple declaration selected by a type guard', () => {
+  const source = `type Mixed = { values: readonly [number, number] } | { values: number[] };
+  declare function isPair(mixed: Mixed): mixed is { values: readonly [number, number] };
+  export function collect(request: { body: { mixed: Mixed } }, lookup: (value: number) => Promise<string>) {
+    if (isPair(request.body.mixed)) Promise.all(request.body.mixed.values.map(lookup));
+    Promise.all(request.body.mixed.values.map(lookup));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5],
+  );
+});
+
 test('unbounded-promise-all follows object enumeration and effective array-like lengths only', () => {
   const source = `export function collect(
     request: { body: Record<string, number> },

@@ -18,6 +18,7 @@ import {
   constSource,
   containsMatchingNode,
   enclosingLoop,
+  identifiersByName,
   isGlobalMethodCall,
   valueSymbol,
 } from './phase5-ast.js';
@@ -35,6 +36,7 @@ import type {
   Node,
   ObjectLiteralExpression,
   SourceFile,
+  VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
@@ -245,18 +247,49 @@ function dependsOnIteration(
   return containsMatchingNode(value, (node) => ts.isIdentifier(node) && resolvesToIteration(node), false);
 }
 
-// The value a pass produces: what a `map` or `flatMap` callback returns, or what it pushes or writes.
-// Serializing each item there cannot move out of the loop.
-function isPerItemOutput(call: CallExpression, loop: Node): boolean {
-  let value: Node = call;
+// The whole string expression that `node` is concatenated or interpolated into.
+function enclosingText(node: Node): Node {
+  let value = node;
   for (let parent = value.parent; ; value = parent, parent = parent.parent) {
     if (ts.isParenthesizedExpression(parent) || ts.isTemplateSpan(parent) || ts.isTemplateExpression(parent)) continue;
     if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.PlusToken) continue;
-    break;
+    return value;
   }
+}
+
+function isOutputArgument(value: Node): boolean {
+  const parent = value.parent;
+  return (
+    ts.isCallExpression(parent) &&
+    parent.arguments.some((argument) => argument === value) &&
+    ts.isPropertyAccessExpression(parent.expression) &&
+    OUTPUT_METHODS.has(parent.expression.name.text)
+  );
+}
+
+// A `const` whose only use is being pushed or written. Any other use makes the string reusable.
+function isSavedForOutput(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
+  const { name, parent: list } = declaration;
+  if (!ts.isIdentifier(name) || (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
+  const statement = list.parent;
+  if (!ts.isVariableStatement(statement) || !ts.isBlock(statement.parent)) return false;
+  const symbol = checker.getSymbolAtLocation(name);
+  if (!symbol) return false;
+  // The name alone also matches shadowing bindings, so each candidate is resolved.
+  const references = (identifiersByName(statement.parent).get(name.text) ?? []).filter(
+    (candidate) => candidate !== name && valueSymbol(candidate, checker) === symbol,
+  );
+  return references.length === 1 && isOutputArgument(enclosingText(references[0]));
+}
+
+// The value a pass produces: what a `map` or `flatMap` callback returns, or what it pushes or writes.
+// Serializing each item there cannot move out of the loop.
+function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapter): boolean {
+  const value = enclosingText(call);
   const parent = value.parent;
   if (ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === value))
-    return ts.isPropertyAccessExpression(parent.expression) && OUTPUT_METHODS.has(parent.expression.name.text);
+    return isOutputArgument(value);
+  if (ts.isVariableDeclaration(parent) && parent.initializer === value) return isSavedForOutput(parent, checker);
   if (!ts.isCallExpression(loop) || !ts.isPropertyAccessExpression(loop.expression)) return false;
   if (!MAPPING_METHODS.has(loop.expression.name.text)) return false;
   const callback = loop.arguments[0];
@@ -264,20 +297,20 @@ function isPerItemOutput(call: CallExpression, loop: Node): boolean {
   return ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === callback;
 }
 
+// A `for` initializer and a `for...of` iterable are evaluated once, before the first pass.
+function runsOncePerLoop(node: Node, loop: Node): boolean {
+  const setup = ts.isForStatement(loop) ? loop.initializer : ts.isForOfStatement(loop) ? loop.expression : undefined;
+  return setup !== undefined && node.pos >= setup.pos && node.end <= setup.end;
+}
+
 function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRuleContext, cliReason?: string): void {
   if (!isGlobalMethodCall(call, 'JSON', 'stringify', context.checker)) return;
   let loop = enclosingLoop(call);
-  while (
-    loop &&
-    ts.isForStatement(loop) &&
-    loop.initializer &&
-    call.pos >= loop.initializer.pos &&
-    call.end <= loop.initializer.end
-  )
-    loop = enclosingLoop(loop);
+  while (loop && runsOncePerLoop(call, loop)) loop = enclosingLoop(loop);
   if (!loop) return;
   const [value] = call.arguments;
-  if (value && isPerItemOutput(call, loop) && dependsOnIteration(value, call, loop, context.checker)) return;
+  if (value && isPerItemOutput(call, loop, context.checker) && dependsOnIteration(value, call, loop, context.checker))
+    return;
   context.report(
     call,
     'json-stringify-in-loop',
