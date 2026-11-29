@@ -1,8 +1,10 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
+import { check } from '../../../lib/performance/request/http-timeouts.js';
 import { lint } from '../helpers.js';
 import { scanWithFixes, requireOnlyChange } from '../site-fix-helpers.js';
-import type { Finding } from '../../../lib/shared/types.js';
+import type { Finding, PerformanceRuleContext } from '../../../lib/shared/types.js';
 import type { FileMap } from '../../types/project-files.js';
 
 const rule = 'http-call-without-timeout';
@@ -467,4 +469,321 @@ current.timeout = 5000;
 axios.get('/x');`),
     1,
   );
+});
+
+test('a single non-URL argument to a direct Axios call is read as its config', () => {
+  const source = (body: string) => `import axios, { type AxiosRequestConfig } from 'axios';\n${body}`;
+  for (const body of [
+    'export async function run(config: AxiosRequestConfig) { await axios(config); }',
+    'export async function run(build: () => AxiosRequestConfig) { await axios(build()); }',
+    "export async function run() { const config = { url: '/x', timeout: 5 }; await axios(config); }",
+  ]) {
+    assert.equal(count(source(body)), 0, body);
+  }
+  for (const body of [
+    "export async function run() { const config = { url: '/x' }; await axios(config); }",
+    'export async function run(url: string) { await axios(url); }',
+    "export async function run(base: string) { await axios(base + '/x'); }",
+  ]) {
+    assert.equal(count(source(body)), 1, body);
+  }
+});
+
+function fixed(context: TestContext, source: string) {
+  const { findings } = scanWithFixes(context, { 'a.ts': source, ...typedAxios });
+  const found = findings.filter((entry) => entry.ruleId === rule);
+  assert.equal(found.length, 1, source);
+  return found[0].fix;
+}
+
+test('the fix never appends a second argument after a possible Axios config', (context) => {
+  const source =
+    "import axios from 'axios';\nexport async function run() { const config = { url: '/x' }; await axios(config); }";
+  assert.equal(fixed(context, source), undefined);
+});
+
+test('the fix leaves a literal constrained by satisfies alone', (context) => {
+  for (const options of [
+    "{ method: 'POST' } satisfies Init",
+    "({ method: 'POST' } satisfies Init) as Init",
+    '{ signal: undefined } satisfies Init',
+    '{ ...({ signal: undefined } satisfies Init) }',
+  ]) {
+    const source = `${init}export async function run(url: string) { await fetch(url, ${options}); }`;
+    assert.equal(fixed(context, source), undefined, options);
+  }
+});
+
+test('the fix is withheld when AbortSignal is not the global', (context) => {
+  for (const binding of [
+    'const AbortSignal = { any: 1 };',
+    "import { AbortSignal } from './signals';",
+    'class AbortSignal {}',
+  ]) {
+    const source = `${binding}\nexport async function run(url: string) { await fetch(url); }`;
+    assert.equal(fixed(context, source), undefined, binding);
+  }
+});
+
+test('a body supplied through a literal spread marks the fix for review', (context) => {
+  const source = "export async function run(url: string) { await fetch(url, { ...{ body: 'x', method: 'POST' } }); }";
+  assert.equal(fixed(context, source)?.requiresReview, true);
+});
+
+test('writes to a const options object are read from the syntax tree', () => {
+  const source = (mutation: string, options = '$options', initial = '{ timeout: 0 }') =>
+    [
+      "import axios from 'axios';",
+      'export async function run(url: string, key: string, items: string[]) {',
+      `  const ${options}: { timeout?: number; signal?: AbortSignal; method?: string } = ${initial};`,
+      `  ${mutation}`,
+      `  await axios.get(url, ${options});`,
+      '}',
+    ].join('\n');
+  assert.equal(count(source('')), 1);
+  for (const mutation of [
+    '$options.timeout = 1000;',
+    '$options.timeout += 1000;',
+    '$options.timeout!++;',
+    '[$options.timeout] = [1000];',
+    '({ limit: $options.timeout } = { limit: 1000 });',
+    "$options['timeout'] = 1000;",
+    '$options[key] = 1000;',
+    '($options as { timeout: number }).timeout = 1000;',
+    'const alias = $options; alias.timeout = 1000;',
+    'Object.assign($options, { timeout: 1000 });',
+    "Object['assign']($options, { timeout: 1000 });",
+    "Object['defineProperty']($options, `timeout`, { value: 1000 });",
+    "Reflect.defineProperty($options, 'timeout', { value: 1000 });",
+    "Reflect.set($options, 'timeout', 1000);",
+    "Reflect.deleteProperty($options, 'signal');",
+  ]) {
+    assert.equal(count(source(mutation)), 0, mutation);
+  }
+  for (const mutation of [
+    "$options.method = 'GET';",
+    "const copy = { ...$options }; copy.timeout = 1000; console.log($options['timeout']);",
+    "Object.defineProperty($options, 'method', { value: 'GET' });",
+    'function other($options: { timeout: number }) { $options.timeout = 1; }',
+  ]) {
+    assert.equal(count(source(mutation)), 1, mutation);
+  }
+});
+
+test('a later write in the same loop reaches the next request', () => {
+  const source = (mutation: string) =>
+    `export async function run(urls: string[]) {
+      const options: RequestInit = {};
+      for (const url of urls) {
+        await fetch(url, options);
+        ${mutation}
+      }
+    }`;
+  assert.equal(count(source('')), 1);
+  assert.equal(count(source("Object.defineProperty(options, 'signal', { value: AbortSignal.timeout(1) });")), 0);
+  assert.equal(count(source('Object.setPrototypeOf(options, { signal: AbortSignal.timeout(1) });')), 0);
+});
+
+test('a self-referencing const URL does not recurse forever', () => {
+  const source =
+    "export async function run(flag: boolean) { const url: string = flag ? '/x' : url; await fetch(url); }";
+  assert.equal(count(source), 1);
+});
+
+test('a lone Axios argument that may be a URL string is reported', () => {
+  const source = (body: string) => `import axios from 'axios';\n${body}`;
+  for (const body of [
+    'export async function run(u: string | undefined) { await axios(u); }',
+    'export async function run(f: boolean) { await axios(f ? "https://a.test/x" : "https://b.test/x"); }',
+    'export async function run(u: "https://a.test" | "https://b.test") { await axios(u); }',
+    'export async function run<T extends string>(u: T) { await axios(u); }',
+    'export async function run<T extends string | null>(u: T) { await axios(u); }',
+    'export async function run(u: string & { brand?: true }) { await axios(u); }',
+    'export async function run<T>(u: T) { await axios(u); }',
+    'export async function run(u: any) { await axios(u); }',
+    'export async function run(u: unknown) { await axios(u as any); }',
+    'export async function run(b: any) { await axios(b.url); }',
+  ]) {
+    assert.equal(count(source(body)), 1, body);
+  }
+  const generic = 'export async function run<T extends { url: string }>(c: T) { await axios(c); }';
+  assert.equal(count(source(generic)), 0);
+});
+
+test('an untyped lone Axios argument is reported without a fix', (context) => {
+  for (const body of ['(u) { await axios(u); }', '(o) { await axios(o.url); }']) {
+    const { findings } = scanWithFixes(context, {
+      'a.js': `import axios from 'axios';\nexport async function run${body}`,
+    });
+    const found = findings.filter((entry) => entry.ruleId === rule);
+    assert.equal(found.length, 1, body);
+    assert.equal(found[0].fix, undefined, body);
+  }
+});
+
+test('writes made by a called local helper count as writes to the options', () => {
+  const source = (helper: string, call: string) =>
+    `${helper}
+    export async function run(url: string) {
+      const options: RequestInit = {};
+      ${call}
+      await fetch(url, options);
+    }`;
+  const write = 'init.signal = AbortSignal.timeout(1000);';
+  for (const [helper, call] of [
+    [`function configure(init: RequestInit) { ${write} }`, 'configure(options);'],
+    [`const configure = (url: string, init: RequestInit) => { ${write} };`, 'configure(url, options);'],
+    [`const helpers = { configure(init: RequestInit) { ${write} } };`, 'helpers.configure(options);'],
+    [
+      `function inner(init: RequestInit) { ${write} } function outer(init: RequestInit) { inner(init); }`,
+      'outer(options);',
+    ],
+  ]) {
+    assert.equal(count(source(helper, call)), 0, helper);
+  }
+  for (const [helper, call] of [
+    [`function configure(init: RequestInit) { ${write} }`, ''],
+    ['function log(init: RequestInit) { console.log(init.method, init); log(init); }', 'log(options);'],
+  ]) {
+    assert.equal(count(source(helper, call)), 1, helper);
+  }
+});
+
+test('a long chain of root-relative URL consts stays browser-only', () => {
+  const chain = Array.from({ length: 12 }, (_, index) => `const u${index + 1} = flag ? u${index} : '/x';`).join(' ');
+  const source = `export async function run(flag: boolean) { const u0 = '/x'; ${chain} await fetch(u12); }`;
+  assert.equal(count(source), 0);
+});
+
+// Runs the rule over every call and counts symbol lookups, which grow with the work done.
+function symbolLookups(source: string) {
+  const options = { noLib: true, noResolve: true };
+  const sourceFile = ts.createSourceFile('/scaling.ts', source, ts.ScriptTarget.ES2022, true);
+  const host = ts.createCompilerHost(options, true);
+  host.getSourceFile = (name) => (name === sourceFile.fileName ? sourceFile : undefined);
+  const program = ts.createProgram([sourceFile.fileName], options, host);
+  const checker = program.getTypeChecker();
+  const result = { lookups: 0, findings: 0 };
+  const counted = new Proxy(checker, {
+    get(target, property, receiver) {
+      if (property !== 'getSymbolAtLocation') return Reflect.get(target, property, receiver);
+      return (node: ts.Node) => {
+        result.lookups++;
+        return target.getSymbolAtLocation(node);
+      };
+    },
+  });
+  // The rule reads only these three members.
+  const context: PerformanceRuleContext = Object.create(null);
+  Object.assign(context, { checker: counted, program, report: () => result.findings++ });
+  (function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node)) check(node, context);
+    ts.forEachChild(node, visit);
+  })(sourceFile);
+  return result;
+}
+
+test('a branching chain of URL consts is resolved once per const', () => {
+  const links = 16;
+  const consts = Array.from(
+    { length: links },
+    (_, index) => `const u${index}: string = f ? u${index + 1} : u${index + 1};`,
+  ).join(' ');
+  const source = `export async function run(f: boolean) { ${consts} const u${links}: string = '/x'; await fetch(u0); }`;
+  const { lookups, findings } = symbolLookups(source);
+  assert.equal(findings, 0);
+  assert.ok(lookups < links * 10, `${lookups} symbol lookups`);
+});
+
+test('requests that share forwarding helpers do not rescan the file for each helper', () => {
+  const size = 30;
+  const helpers = Array.from({ length: size }, (_, index) => {
+    const next = index + 1 < size ? `h${index + 1}(init);` : 'console.log(init);';
+    return `function h${index}(init: object) { ${next} }`;
+  }).join(' ');
+  const requests = Array.from(
+    { length: size },
+    (_, index) => `export async function run${index}(url: string) { const o = {}; h0(o); await fetch(url, o); }`,
+  ).join(' ');
+  const { lookups, findings } = symbolLookups(`${helpers} ${requests}`);
+  assert.equal(findings, size);
+  assert.ok(lookups < size * size * 5, `${lookups} symbol lookups`);
+});
+
+test('Object.defineProperties that sets a limit before the request counts as a write', () => {
+  const source = (descriptors: string) =>
+    `export async function run(url: string, extra: PropertyDescriptorMap) {
+      const options: RequestInit = {};
+      Object.defineProperties(options, ${descriptors});
+      await fetch(url, options);
+    }`;
+  assert.equal(count(source('{ signal: { value: AbortSignal.timeout(1000) } }')), 0);
+  assert.equal(count(source('extra')), 0);
+  assert.equal(count(source("{ method: { value: 'GET' } }")), 1);
+});
+
+test('writes made by an imported helper count as writes to the options', () => {
+  const files = {
+    'configure.ts': `
+      export function limit(init: RequestInit) { init.signal = AbortSignal.timeout(1000); }
+      export function describe(init: RequestInit) { return init.method; }
+      export function overloaded(init: RequestInit): void;
+      export function overloaded(init: RequestInit) { init.signal = AbortSignal.timeout(1000); }
+      export default limit;`,
+    'index-barrel.ts': "export { limit as barrelLimit } from './configure';",
+  };
+  const source = (imports: string, call: string) =>
+    `${imports}
+    export async function run(url: string) {
+      const options: RequestInit = {};
+      ${call}
+      await fetch(url, options);
+    }`;
+  for (const [imports, call] of [
+    ["import { limit } from './configure';", 'limit(options);'],
+    ["import configure from './configure';", 'configure(options);'],
+    ["import * as helpers from './configure';", 'helpers.limit(options);'],
+    ["import { barrelLimit } from './index-barrel';", 'barrelLimit(options);'],
+    ["import { overloaded } from './configure';", 'overloaded(options);'],
+  ]) {
+    assert.equal(count(source(imports, call), files), 0, imports);
+  }
+  for (const [imports, call] of [
+    ["import { describe } from './configure';", 'describe(options);'],
+    ["import { limit } from './missing';", 'limit(options);'],
+  ]) {
+    assert.equal(count(source(imports, call), files), 1, imports);
+  }
+});
+
+test('a member of the options that runs code using this counts as a write', () => {
+  const source = (member: string, use: string) =>
+    `export async function run(url: string) {
+      const options = { method: 'GET', ${member} };
+      ${use}
+      await fetch(url, options);
+    }`;
+  const write = 'Object.assign(this, { signal: AbortSignal.timeout(1000) });';
+  for (const [member, use] of [
+    [`configure() { ${write} }`, "options['configure']();"],
+    [`configure() { ${write} }`, 'options.configure();'],
+    [`configure: function () { ${write} }`, 'options.configure();'],
+    [`get ready() { ${write} return true; }`, 'console.log(options.ready);'],
+    [`set mode(value: string) { ${write} }`, "options.mode = 'x';"],
+  ]) {
+    assert.equal(count(source(member, use)), 0, `${member} ${use}`);
+  }
+  for (const [member, use] of [
+    [`configure() { ${write} }`, ''],
+    [`configure() { ${write} }`, 'console.log(options.method);'],
+    ["describe() { return 'request'; }", 'options.describe();'],
+  ]) {
+    assert.equal(count(source(member, use)), 1, `${member} ${use}`);
+  }
+});
+
+test('the fix is withheld when a namespace replaces AbortSignal', (context) => {
+  const source = `namespace AbortSignal { export const any = 1; }
+    export async function run(url: string) { await fetch(url); }`;
+  assert.equal(fixed(context, source), undefined);
 });

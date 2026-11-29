@@ -24,6 +24,7 @@ import type { OutsideInputKind } from './json-input-origin.js';
 import { createJsonParseContext } from '../collections/json-parse-context.js';
 import { isTestSource, isToolingSource } from '../analysis/review-context.js';
 import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import type {
   BindingElement,
   CallExpression,
@@ -288,6 +289,7 @@ function checkPipe(node: CallExpression, context: PerformanceRuleContext): void 
   const parent = node.parent;
   if (ts.isPropertyAccessExpression(parent) && parent.name.text === 'pipe' && ts.isCallExpression(parent.parent))
     return;
+  if (classifyExecutionContext(node.getSourceFile(), context.program).runtime === 'test-fixture') return;
   if (looksLikeOperatorPipe(node, context)) return;
   const { source, stages } = pipeStages(node);
   if (stages.some((stage) => !stage)) return;

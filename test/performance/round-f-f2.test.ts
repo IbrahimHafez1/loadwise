@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { before, describe, test } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 
 import { migrationIndexes } from '../../lib/performance/schema/project-indexes.js';
 import { extractCodeFile } from '../../lib/performance/migrations/extract-code.js';
@@ -13,8 +13,7 @@ import type { FileMap } from '../types/project-files.js';
 
 // A throwaway project whose migrations folder holds the given files.
 function projectWith(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'round-f-f2-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'round-f-f2-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   for (const [name, contents] of Object.entries(files)) {
     const file = path.join(root, 'migrations', name);

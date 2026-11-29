@@ -1,6 +1,7 @@
 // A list query with no row limit whose rows are returned from a request handler: the response grows
 // with the table.
 import { ts } from '../engine/compiler.js';
+import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { prismaModelName } from './prisma.js';
 import { querySite } from '../schema/query-sites.js';
 import { declaredInPackage, propertyName, objectProperty } from '../schema/ts-helpers.js';
@@ -112,12 +113,6 @@ const ID_LIST_OPERATORS = new Set(['in', '$in']);
 const ID_LIST_REASON =
   'The id list comes from request input and no size cap on it was found; a cap applied by the caller or a validation layer could not be ruled out.';
 const BUILDER_PINNED_ROW = /(?:^|\.)id\s*=\s*:/i;
-
-function unwrap(node: Expression): Expression;
-function unwrap(node: Expression | undefined): Expression | undefined;
-function unwrap(node: Expression | undefined): Expression | undefined {
-  return node && ts.skipOuterExpressions(node);
-}
 
 function isUniqueColumn(table: SchemaTable | undefined, name: string): boolean {
   if (!table) return name === 'id';

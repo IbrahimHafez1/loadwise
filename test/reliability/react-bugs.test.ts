@@ -8,7 +8,10 @@ const packages = {
   'node_modules/react/index.d.ts': `
     export declare function useEffect(effect: () => void | (() => void), deps?: unknown[]): void;
     export declare function useState<T>(initial: T): [T, (value: T | ((previous: T) => T)) => void];
+    declare const React: { useEffect: typeof useEffect };
+    export default React;
   `,
+  'hooks.ts': 'export default { useEffect(callback: () => void) { callback(); } };',
 };
 const options = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'], jsx: ts.JsxEmit.Preserve };
 
@@ -73,6 +76,58 @@ test('react-async-effect-callback reports an async effect and accepts an inner a
     ruleIds(`${reactImport}useEffect(() => { const load = async () => { await fetch('/a'); }; void load(); }, []);`),
     [],
   );
+});
+
+test('react-async-effect-callback recognizes aliased React hooks and wrapped callbacks', () => {
+  const callback = '(async () => {}) as () => void';
+  for (const binding of [
+    "const { useEffect: effect } = require('react');",
+    "import * as React from 'react'; const effect = React['useEffect'];",
+    "import React from 'react'; const effect = React['useEffect'];",
+    "import React from 'react'; const owner = React; const hook = owner['useEffect']; const effect = (hook as typeof hook);",
+  ]) {
+    assert.deepEqual(ruleIds(`${binding} effect(${callback}, []);`), ['react-async-effect-callback'], binding);
+  }
+  for (const binding of [
+    "const { useEffect: effect } = require('./hooks');",
+    "import * as React from 'react'; let effect = React['useEffect'];",
+    "import React from './hooks'; const effect = React['useEffect'];",
+    "import React from './hooks'; const owner = React; const hook = owner.useEffect; const effect = hook;",
+    "import React from 'react'; const hook = React.useEffect; let effect = hook;",
+    "import React from 'react'; const first = second; const second = first; const effect = first;",
+    "function require(module: string) { return { useEffect: (callback: () => void) => callback() }; } const { useEffect: effect } = require('react');",
+  ]) {
+    assert.deepEqual(ruleIds(`${binding} effect(${callback}, []);`), [], binding);
+  }
+});
+
+test('react-effect-sets-state-every-render recognizes a static React member and wrapped setter values', () => {
+  const view = (statement: string) => `import * as React from 'react';
+    export function View() {
+      const [items, setItems] = React.useState<number[]>([]);
+      ${statement}
+      return null;
+    }`;
+  assert.deepEqual(ruleIds(view("React['useEffect'](() => { setItems([1] as number[]); });")), [
+    'react-effect-sets-state-every-render',
+  ]);
+  assert.deepEqual(ruleIds(view("React['useEffect'](() => { setItems(items as number[]); });")), []);
+  assert.deepEqual(ruleIds(view("React['useEffect'](() => { setItems([1] as number[]); }, []);")), []);
+});
+
+test('react-effect-sets-state-every-render follows a default React member through a const alias', () => {
+  const source = (module: string) => `
+    import React from '${module}';
+    import { useState } from 'react';
+    const first = React['useEffect'];
+    const effect = first;
+    export function View() {
+      const [, setItems] = useState<number[]>([]);
+      effect(() => { setItems([1]); });
+      return null;
+    }`;
+  assert.deepEqual(ruleIds(source('react')), ['react-effect-sets-state-every-render']);
+  assert.deepEqual(ruleIds(source('./hooks')), []);
 });
 
 test('react-state-mutated-in-place reports a mutation passed to its own setter', () => {
@@ -378,4 +433,112 @@ test('react-state-mutated-in-place records a mutation after its call arguments r
   }`;
   assert.deepEqual(ruleIds(view('items.push((setItems(items), 1));')), []);
   assert.deepEqual(ruleIds(view('items.push(1); setItems(items);')), ['react-state-mutated-in-place']);
+});
+
+test('React effect checks do not use the stale initializer of a reassigned callback', () => {
+  const source = `
+    import React from 'react';
+    import { useEffect, useState } from 'react';
+    const effect = React.useEffect;
+    export function View() {
+      const [, setItems] = useState<number[]>([]);
+      let load: () => void = async () => {};
+      load = () => {};
+      let update = () => { setItems([1]); };
+      update = () => {};
+      useEffect(load, []);
+      effect(load as () => void, []);
+      effect(update);
+      let stable = async () => {};
+      { let stable = () => {}; stable = () => {}; }
+      effect(stable, []);
+      return null;
+    }`;
+  assert.deepEqual(ruleIds(source), ['react-async-effect-callback']);
+});
+
+test('React effect checks preserve the callback supplied before a straight-line reassignment', () => {
+  const source = (placement: 'before' | 'after' | 'nested') => {
+    const register = 'effect(load, []); effect(update);';
+    const replace = 'load = () => {}; update = () => {};';
+    const body =
+      placement === 'before'
+        ? replace + register
+        : placement === 'after'
+          ? register + replace
+          : 'function enter() { ' + register + ' } ' + replace + ' enter();';
+    return `
+      import React, { useState } from 'react';
+      const effect = React.useEffect;
+      export function View() {
+        const [, setItems] = useState<number[]>([]);
+        let load: () => void = async () => {};
+        let update = () => { setItems([1]); };
+        ${body}
+        return null;
+      }`;
+  };
+  assert.deepEqual(ruleIds(source('before')), []);
+  assert.deepEqual(ruleIds(source('after')), ['react-async-effect-callback', 'react-effect-sets-state-every-render']);
+  assert.deepEqual(ruleIds(source('nested')), []);
+});
+
+test('React effect callback writes follow function, redeclaration and shorthand bindings', () => {
+  const reports = (declaration: string, write: string, after: boolean) => {
+    const register = 'effect(callback, []);';
+    return ruleIds(`
+      import React from 'react';
+      const effect = React.useEffect;
+      export function View() {
+        ${declaration}
+        ${after ? register + write : write + register}
+        return null;
+      }`);
+  };
+  for (const [declaration, write] of [
+    ['async function callback(): Promise<void> {}', 'callback = () => Promise.resolve();'],
+    ['var callback: () => void = async () => {};', 'var callback: () => void = () => {};'],
+    ['let callback: () => void = async () => {};', '({ callback } = { callback: () => {} });'],
+  ]) {
+    assert.deepEqual(reports(declaration, write, false), [], write);
+    assert.deepEqual(reports(declaration, write, true), ['react-async-effect-callback'], write);
+  }
+});
+
+test('React effect checks recognize a hoisted callback before a later direct write', () => {
+  const reports = (writeBefore: boolean) => {
+    const write = 'callback = () => Promise.resolve();';
+    const register = 'effect(callback, []);';
+    return ruleIds(`
+      import React from 'react';
+      const effect = React.useEffect;
+      export function View() {
+        ${writeBefore ? write + register : register + write}
+        async function callback(): Promise<void> {}
+        return null;
+      }`);
+  };
+  assert.deepEqual(reports(true), []);
+  assert.deepEqual(reports(false), ['react-async-effect-callback']);
+});
+
+test('React effect checks skip a mutable callback declared in another script file', () => {
+  const reports = (declaration: string) =>
+    withProgram(
+      'export {};',
+      {
+        ...packages,
+        'globals.ts': declaration,
+        'writer.ts': 'load = () => Promise.resolve();',
+        'view.tsx': `${reactImport}useEffect(load, []);`,
+      },
+      (program) => {
+        const sourceFile = program.getSourceFiles?.().find((file) => file.fileName.endsWith('view.tsx'));
+        assert.ok(sourceFile);
+        return checkReactBugs(sourceFile, 'view.tsx', program.getTypeChecker()).map(({ ruleId }) => ruleId);
+      },
+      { ...options, moduleDetection: ts.ModuleDetectionKind.Legacy },
+    );
+  assert.deepEqual(reports('var load: () => Promise<void> = async () => {};'), []);
+  assert.deepEqual(reports('const load = async () => {};'), ['react-async-effect-callback']);
 });

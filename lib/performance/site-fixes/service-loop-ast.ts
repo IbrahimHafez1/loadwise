@@ -1,6 +1,7 @@
 // Syntax-tree helpers shared by the service-loop fix modules: reference and scope checks,
 // loop-bound names, parameter and property lookups.
 import { ts } from './helpers.js';
+import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { isMethodCall } from './method-calls.js';
 import type {
   BindingName,
@@ -15,9 +16,7 @@ import type {
 import type { MethodCall } from '../types/method-call.js';
 import type { PlainProperty } from '../types/plain-property.js';
 
-export function unwrap(node: Expression): Expression {
-  return ts.skipOuterExpressions(node);
-}
+export { unwrap };
 
 export function references(node: Node, names: ReadonlySet<string>): boolean {
   let found = false;

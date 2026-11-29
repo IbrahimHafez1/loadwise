@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import {
   parsePrismaSchema,
   findPrismaSchemaFiles,
@@ -108,7 +108,7 @@ model Tag {
 });
 
 test('finds package.json#prisma.schema and multi-file schema folders', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prisma-schema-'));
+  const root = createTempDirectory('prisma-schema-');
   try {
     fs.mkdirSync(path.join(root, 'prisma', 'schema', 'models'), { recursive: true });
     fs.writeFileSync(path.join(root, 'package.json'), '{}');
@@ -129,7 +129,7 @@ test('finds package.json#prisma.schema and multi-file schema folders', () => {
     fs.writeFileSync(path.join(root, 'package.json'), '{"prisma":{"schema":"db/custom.prisma"}}');
     assert.deepEqual(findPrismaSchemaFiles(root), [path.join(root, 'db', 'custom.prisma')]);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
   assert.equal(loadPrismaSchema(packagePath('test/performance/fixtures', 'sql')), undefined);
 });
