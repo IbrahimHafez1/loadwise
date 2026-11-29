@@ -219,8 +219,10 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
   const visit = (node: Node, swallowed: boolean): void => {
     if (ends || isDormantFunction(node)) return;
     if (ts.isThrowStatement(node) && !swallowed) ends = true;
-    else if (isExitCodeAssignment(node, checker)) exitCodeRetained = !clearsExitCode(node, checker);
-    else if (ts.isCallExpression(node) && shutdownCallName.test(calleeName(node) ?? '')) ends = true;
+    else if (isExitCodeAssignment(node, checker)) {
+      visit(node.right, swallowed);
+      if (!ends) exitCodeRetained = !clearsExitCode(node, checker);
+    } else if (ts.isCallExpression(node) && shutdownCallName.test(calleeName(node) ?? '')) ends = true;
     else if (ts.isTryStatement(node)) {
       const cancelsThrow = finallyReturns(node);
       visit(node.tryBlock, swallowed || cancelsThrow || node.catchClause !== undefined);

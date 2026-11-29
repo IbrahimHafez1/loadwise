@@ -155,6 +155,9 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
       "process['on']('uncaughtException', (error) => { Promise.resolve()['then'](() => { throw error; }); });",
       "import PromiseLib from 'bluebird';",
       "process['on']('uncaughtException', (error) => { new PromiseLib(() => { throw error; }); });",
+      "process['on']('uncaughtException', (error) => { process.exitCode = void (() => { throw error; })(); });",
+      "process['on']('uncaughtException', () => { process['exitCode'] = void process.exit(1); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void 0; });",
     ].join('\n'),
   );
   const scan = loadwise(directory, 'rel', '--engine', engine, '--json');
@@ -174,6 +177,7 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
       ['uncaught-exception-continues', 5],
       ['uncaught-exception-continues', 11],
       ['uncaught-exception-continues', 13],
+      ['uncaught-exception-continues', 16],
     ],
   );
 });

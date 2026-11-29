@@ -331,3 +331,15 @@ test('uncaught-exception-continues treats an imported Bluebird executor as a rej
   };
   assert.equal(scanHandler(source, files)[0]?.ruleId, 'uncaught-exception-continues');
 });
+
+test('uncaught-exception-continues reads eager effects before assigning the exit code', () => {
+  const source = [
+    "process.on('uncaughtException', (error) => { process.exitCode = void (() => { throw error; })(); });",
+    "process.on('uncaughtException', () => { process['exitCode'] = void process.exit(1); });",
+    "process.on('uncaughtException', () => { process.exitCode = void 0; });",
+  ].join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    [3],
+  );
+});
