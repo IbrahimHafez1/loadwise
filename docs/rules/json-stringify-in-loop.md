@@ -1,23 +1,3 @@
----
-id: json-stringify-in-loop
-title: json-stringify-in-loop
-description: "JSON.stringify runs inside a loop instead of serializing once or streaming."
-checker: performance
-group: "Source checks"
-impact: medium
-fixable: manual
----
+<!-- loadwise:rule-alias -->
 
-## What it flags
-
-`JSON.stringify()` runs on repeated loop paths, such as a loop body or a `.map` callback. The rule skips recognized per-item output that depends on the current item or index, such as a mapped return value or a value pushed to an array or written to a stream.
-
-## Configuration
-
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
-
-```json
-{
-  "rules": { "json-stringify-in-loop": "off" }
-}
-```
+[Read the `json-stringify-in-loop` rule](performance/json-stringify-in-loop.md).
