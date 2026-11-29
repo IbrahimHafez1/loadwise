@@ -23,7 +23,7 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, RuleContext } from '../../shared/types.js';
 
-type AxiosTimeoutState = 'limited' | 'nullish' | 'falsy' | 'unknown';
+type AxiosTimeoutState = 'limited' | 'limited-or-nullish' | 'nullish' | 'falsy' | 'unknown';
 type DefaultsIdentity = 'original' | 'replaced' | 'maybe';
 
 interface AxiosDefaultsState {
@@ -116,7 +116,11 @@ function axiosTimeoutValue(expression: Expression, checker: CheckerAdapter): Axi
   return 'unknown';
 }
 
-function objectAssignMutation(call: CallExpression, checker: CheckerAdapter): AxiosCallMutation {
+function objectAssignMutation(
+  call: CallExpression,
+  identity: DefaultsIdentity,
+  checker: CheckerAdapter,
+): AxiosCallMutation {
   const callee = unwrapExpression(call.expression);
   if (
     !(ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) ||
@@ -129,7 +133,11 @@ function objectAssignMutation(call: CallExpression, checker: CheckerAdapter): Ax
   if (!target || sources.length === 0) return 'none';
   const receiver = unwrapExpression(target);
   const replacesDefaults = ts.isIdentifier(receiver) && importsDefaultAxios(receiver, checker);
-  if (!replacesDefaults && !isAxiosDefaults(receiver, checker)) return 'none';
+  if (
+    !replacesDefaults &&
+    (!isAxiosDefaults(receiver, checker) || timeoutTargetIdentity(receiver, identity, checker) === 'replaced')
+  )
+    return 'none';
 
   const key = replacesDefaults ? 'defaults' : 'timeout';
   const mayWrite = sources.some((source) => {
@@ -248,7 +256,7 @@ function applyCallEffect(
   checker: CheckerAdapter,
   inspectLocalHelpers: boolean,
 ): void {
-  const assignment = objectAssignMutation(node, checker);
+  const assignment = objectAssignMutation(node, effect.identity, checker);
   const mutation = assignment === 'none' && inspectLocalHelpers ? localHelperMutation(node, checker) : assignment;
   const definitelySetsTimeout =
     mutation === 'limited' &&
@@ -287,6 +295,19 @@ function boundDefaultsIdentity(expression: Expression, checker: CheckerAdapter):
   return binding && defaultsBindings.get(binding);
 }
 
+function timeoutTargetIdentity(
+  receiver: Expression,
+  identity: DefaultsIdentity,
+  checker: CheckerAdapter,
+): DefaultsIdentity {
+  if (!ts.isIdentifier(receiver)) return identity;
+  return boundDefaultsIdentity(receiver, checker) ?? (identity === 'original' ? 'original' : 'maybe');
+}
+
+function positiveOrNullish(state: AxiosTimeoutState): boolean {
+  return state === 'limited' || state === 'nullish' || state === 'limited-or-nullish';
+}
+
 function timeoutAfterAssignment(
   previous: AxiosTimeoutState,
   operator: BinaryExpression['operatorToken']['kind'],
@@ -296,6 +317,10 @@ function timeoutAfterAssignment(
   if (target === 'maybe') {
     // The write could hit the live defaults or the copied public property.
     return operator === ts.SyntaxKind.EqualsToken && value === 'limited' ? previous : 'unknown';
+  }
+  if (previous === 'limited-or-nullish') {
+    if (operator === ts.SyntaxKind.QuestionQuestionEqualsToken || operator === ts.SyntaxKind.BarBarEqualsToken)
+      return value === 'limited' ? 'limited' : positiveOrNullish(value) ? previous : 'unknown';
   }
   switch (operator) {
     case ts.SyntaxKind.EqualsToken:
@@ -332,10 +357,7 @@ function applyAssignmentEffect(
     return;
   }
 
-  const receiver = unwrapExpression(target.expression);
-  const targetIdentity = ts.isIdentifier(receiver)
-    ? (boundDefaultsIdentity(receiver, checker) ?? (effect.identity === 'original' ? 'original' : 'maybe'))
-    : effect.identity;
+  const targetIdentity = timeoutTargetIdentity(unwrapExpression(target.expression), effect.identity, checker);
   if (targetIdentity === 'replaced') return;
   effect.timeout = timeoutAfterAssignment(
     effect.timeout,
@@ -343,6 +365,37 @@ function applyAssignmentEffect(
     targetIdentity,
     axiosTimeoutValue(node.right, checker),
   );
+}
+
+function simpleBranchTimeout(statement: Statement, checker: CheckerAdapter): AxiosTimeoutState {
+  const body = ts.isBlock(statement) && statement.statements.length === 1 ? statement.statements[0] : statement;
+  const assignment = ts.isExpressionStatement(body) ? unwrapExpression(body.expression) : undefined;
+  if (!assignment || !ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+    return 'unknown';
+  const target = unwrapExpression(assignment.left);
+  if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return 'unknown';
+  if (staticMemberName(target) !== 'timeout' || !isAxiosDefaultsMember(unwrapExpression(target.expression), checker))
+    return 'unknown';
+  const value = unwrapExpression(assignment.right);
+  if (
+    !ts.isNumericLiteral(value) &&
+    value.kind !== ts.SyntaxKind.NullKeyword &&
+    !isUnshadowedGlobal(value, 'undefined', checker)
+  )
+    return 'unknown';
+  return axiosTimeoutValue(value, checker);
+}
+
+function joinBranchTimeouts(
+  statement: Statement | Expression | VariableDeclaration,
+  effect: AxiosNodeEffect,
+  checker: CheckerAdapter,
+): void {
+  if (!ts.isIfStatement(statement) || !statement.elseStatement || effect.identity !== 'original') return;
+  const thenTimeout = simpleBranchTimeout(statement.thenStatement, checker);
+  const elseTimeout = simpleBranchTimeout(statement.elseStatement, checker);
+  if (!positiveOrNullish(thenTimeout) || !positiveOrNullish(elseTimeout)) return;
+  effect.timeout = thenTimeout === elseTimeout ? thenTimeout : 'limited-or-nullish';
 }
 
 function axiosTimeoutAfterNode(
@@ -373,13 +426,18 @@ function axiosTimeoutAfterNode(
         applyAssignmentEffect(node, node === direct, effect, checker);
       return;
     }
-    const target = unaryMutationTarget(node);
+    const target = unwrapExpression(unaryMutationTarget(node));
     if (!target || !isAxiosTimeoutMutationTarget(target, checker)) return;
-    if (isAxiosDefaultsMember(unwrapExpression(target), checker))
+    if (isAxiosDefaultsMember(target, checker))
       effect.identity = node === direct && ts.isDeleteExpression(node) ? 'replaced' : 'maybe';
-    else effect.timeout = 'unknown';
+    else if (
+      (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) &&
+      timeoutTargetIdentity(unwrapExpression(target.expression), effect.identity, checker) !== 'replaced'
+    )
+      effect.timeout = 'unknown';
     effect.mutates = true;
   });
+  joinBranchTimeouts(body, effect, checker);
   return effect;
 }
 
@@ -431,17 +489,18 @@ function recordDefaultsBinding(
     defaultsBindings.set(declaration, identity);
   } else if (
     ts.isObjectBindingPattern(declaration.name) &&
-    declaration.name.elements.length === 1 &&
     ts.isIdentifier(initializer) &&
     importsDefaultAxios(initializer, checker)
   ) {
     for (const binding of declaration.name.elements) {
       if (
-        ts.isIdentifier(binding.name) &&
-        !binding.initializer &&
-        !binding.dotDotDotToken &&
-        staticPropertyName(binding.propertyName ?? binding.name) === 'defaults'
+        binding.initializer ||
+        binding.dotDotDotToken ||
+        !ts.isIdentifier(binding.name) ||
+        (binding.propertyName && ts.isComputedPropertyName(binding.propertyName))
       )
+        return;
+      if (staticPropertyName(binding.propertyName ?? binding.name) === 'defaults')
         defaultsBindings.set(binding, identity);
     }
   }

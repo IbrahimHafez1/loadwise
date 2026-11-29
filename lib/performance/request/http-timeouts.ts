@@ -261,7 +261,15 @@ function unchangedOptionsLiteral(
     `Object\\s*\\.\\s*defineProperty\\s*\\(\\s*${name}\\s*,\\s*(['"])(?:${keys})\\1`,
   );
   const source = identifier.getSourceFile().text;
-  if (!mutation.test(source) && !propertyDefinition.test(source.slice(literal.end, identifier.pos))) return literal;
+  const sameExecutionBody =
+    ts.findAncestor(literal, ts.isFunctionLike) === ts.findAncestor(identifier, ts.isFunctionLike);
+  const candidateWrites = source.slice(literal.end, sameExecutionBody ? identifier.pos : undefined);
+  const prototypeChange =
+    limitKeys.length === 1 &&
+    limitKeys[0] === 'signal' &&
+    effectiveProperty(literal, 'signal') === undefined &&
+    new RegExp(`Object\\s*\\.\\s*setPrototypeOf\\s*\\(\\s*${name}\\s*,`).test(candidateWrites);
+  if (!mutation.test(source) && !propertyDefinition.test(candidateWrites) && !prototypeChange) return literal;
 }
 
 function hasBrowserOnlyOption(literal: ObjectLiteralExpression): boolean {

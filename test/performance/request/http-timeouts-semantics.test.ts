@@ -299,11 +299,18 @@ test('Axios retains default evidence only for the request and object that use it
     `axios.defaults = {}; axios.defaults.timeout = 5000; ${call};`,
     `axios.defaults = {}; const defaults = axios.defaults; defaults.timeout = 5000; ${call};`,
     `${configure} const reset = (axios.defaults.timeout = 0), request = ${call};`,
-    `${configure} const started = ${call}, reset = (axios.defaults.timeout = 0); ${call};`,
     `${configure} const request = axios.get((axios.defaults.timeout = 0, '/x')), result = 0;`,
   ]) {
     assert.equal(count(header + source), 1, source);
   }
+});
+
+test('only the second request is reported when a prior declarator resets the timeout', () => {
+  const source = `import axios from 'axios';
+axios.defaults.timeout = 5000;
+const started = axios.get('/x'), reset = (axios.defaults.timeout = 0);
+axios.get('/x');`;
+  assert.equal(only(source).line, 4);
 });
 
 test('Fetch options may acquire a signal through a property definition or spread getter', () => {
@@ -387,4 +394,46 @@ test('a no-op signal assignment and a primitive spread getter still allow a Fetc
   }`),
     1,
   );
+});
+
+test('only operations reaching live Axios defaults change the inferred limit', () => {
+  const header = "import axios from 'axios';\n";
+  const configure = 'axios.defaults.timeout = 5000;';
+  const request = "axios.get('/x');";
+  for (const source of [
+    `${configure} axios.defaults = {}; Object.assign(axios.defaults, { timeout: 0 }); ${request}`,
+    `${configure} axios.defaults = {}; delete axios.defaults.timeout; ${request}`,
+    `${configure} axios.defaults = {}; const current = axios.defaults; Object.assign(current, { timeout: 0 }); ${request}`,
+    `const { defaults: original, get } = axios; axios.defaults = {}; original.timeout = 5000; ${request}`,
+    `if (Date.now()) axios.defaults.timeout = 5000; else axios.defaults.timeout = undefined; axios.defaults.timeout ??= 3000; ${request}`,
+    `if (Date.now()) { axios.defaults.timeout = 5000; } else { axios.defaults.timeout = 1000; } ${request}`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+  for (const source of [
+    `${configure} Object.assign(axios.defaults, { timeout: 0 }); ${request}`,
+    `${configure} delete (axios.defaults.timeout); ${request}`,
+    `${configure} const original = axios.defaults; axios.defaults = {}; Object.assign(original, { timeout: 0 }); ${request}`,
+    `const { first = (axios.defaults = {}), defaults: current } = axios; current.timeout = 5000; ${request}`,
+    `if (Date.now()) axios.defaults.timeout = 0; else axios.defaults.timeout = undefined; axios.defaults.timeout ??= 3000; ${request}`,
+    `axios.defaults.timeout ??= 3000; ${request}`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+});
+
+test('Fetch sees possible options mutations outside the handler or in the prototype', () => {
+  const source = (mutation: string) => `const options = { signal: undefined };
+    function run(url: string) { return fetch(url, options); }
+    ${mutation}
+    void run('https://a.test');`;
+  assert.equal(count(source("Object.defineProperty(options, 'signal', { value: AbortSignal.timeout(1000) });")), 0);
+  assert.equal(count(source('')), 1);
+  const prototype = (mutation: string) => `export function run(url: string) {
+    const options = { __proto__: null, method: 'GET' };
+    ${mutation}
+    return fetch(url, options);
+  }`;
+  assert.equal(count(prototype('Object.setPrototypeOf(options, { signal: AbortSignal.timeout(1000) });')), 0);
+  assert.equal(count(prototype('')), 1);
 });
