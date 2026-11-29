@@ -370,4 +370,3 @@ export {
   stateSetterCalledBy,
   writtenSymbol,
 };
-export type { StateSetter };

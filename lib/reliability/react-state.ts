@@ -1,37 +1,44 @@
 // The rule for React state changed in place and passed back to its own setter.
-import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
-import {
-  effectiveProperty,
-  neverEvaluatesRight,
-  staticMemberName,
-  unwrapExpression,
-} from '../shared/analysis/ast-semantics.js';
+import { ts } from '../performance/engine/compiler.js';
+import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
   chainedReceiverOf,
   finishesBeforeCallerContinues,
   fulfilledReceiverOf,
   isAwaitedAsyncInvocation,
-  isBuiltInMember,
   isCallbackArgument,
   isMemberReceiver,
   isNeverCalled,
   mayRunAfterSiblings,
-  memberSymbol,
   outermostWrapper,
   promiseStepSettlement,
   synchronousPrefixEnd,
 } from './callback-completion.js';
-import { isSkippedByInitialValue } from './react-state-initial.js';
 import {
-  assignedIdentifiers,
+  forgetOverwritten,
+  forgetWritten,
+  mutatedSymbolOf,
+  recordAlias,
+  stateSymbolOfRoot,
+  tryPath,
+  walkAlternatives,
+} from './react-state-aliases.js';
+import type { Aliases, WritersByName } from './react-state-aliases.js';
+import {
+  destructures,
+  exclusiveBranches,
+  followsInSameList,
+  forEachInRunningOrder,
+  guardOf,
+  mayBeSkipped,
+} from './react-state-order.js';
+import type { ExclusiveBranches } from './react-state-order.js';
+import {
   isLoop,
-  isReboundBeforeReaction,
-  isStableBinding,
   mayBeReboundBeforeRunning,
   mayThrow,
   operandsMayThrow,
   stateSetterCalledBy,
-  writtenSymbol,
 } from './react-state-setter.js';
 import {
   addExit,
@@ -57,16 +64,12 @@ import {
 } from './switch-fallthrough.js';
 import type { CaseValue, CaseWrites, Fallthrough, Subject } from './switch-fallthrough.js';
 import { walkNodes } from './walk.js';
-import { findingAt, isAccess, isAssignmentOperator } from './source-helpers.js';
-import type { AccessExpression } from './source-helpers.js';
+import { findingAt } from './source-helpers.js';
 import type {
   Block,
   CallExpression,
   CaseBlock,
   CatchClause,
-  Expression,
-  GetAccessorDeclaration,
-  Identifier,
   IterationStatement,
   LabeledStatement,
   Node,
@@ -75,353 +78,11 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
-// What a binding refers to once assigned: another binding's value, or `undefined` when that is not known. A binding
-// with no entry refers to itself. While a path is tried, `changes` keeps what each binding it assigns referred to
-// before, so undoing the path costs what it assigned rather than every alias known.
-interface Aliases {
-  referents: Map<object, object | undefined>;
-  changes: Map<object, object | undefined> | undefined;
-}
-
-// Array methods that change the array they are called on.
-const mutatingArrayMethods = new Set([
-  'push',
-  'pop',
-  'shift',
-  'unshift',
-  'splice',
-  'sort',
-  'reverse',
-  'fill',
-  'copyWithin',
-]);
-// The default library interfaces that declare the array methods of arrays, tuples and typed arrays.
-const indexedListOwner = /^(?:(?:Readonly)?Array|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array)$/;
-// Map and Set methods that change the collection they are called on.
-const mutatingCollectionMethods = new Set(['set', 'add', 'delete', 'clear']);
-const collectionTypeNames = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
-// The default library interfaces that declare those methods.
-const collectionOwner = /^(?:Weak)?(?:Map|Set)$/;
-
 // --- react-state-mutated-in-place ---
-
-function referentOf(symbol: object, aliases: Aliases): object | undefined {
-  return aliases.referents.has(symbol) ? aliases.referents.get(symbol) : symbol;
-}
-
-function assignReferent(aliases: Aliases, symbol: object, referent: object | undefined) {
-  const previous = referentOf(symbol, aliases);
-  if (previous === referent) return;
-  if (aliases.changes && !aliases.changes.has(symbol)) aliases.changes.set(symbol, previous);
-  aliases.referents.set(symbol, referent);
-}
-
-// Runs a path, undoes what it assigned and returns what each of those bindings referred to at its end.
-function tryPath(aliases: Aliases, walkPath: () => void): Map<object, object | undefined> {
-  const outerChanges = aliases.changes;
-  const changes = new Map<object, object | undefined>();
-  aliases.changes = changes;
-  walkPath();
-  aliases.changes = outerChanges;
-  const outcome = new Map<object, object | undefined>();
-  for (const [symbol, previous] of changes) {
-    outcome.set(symbol, referentOf(symbol, aliases));
-    aliases.referents.set(symbol, previous);
-  }
-  return outcome;
-}
-
-// `get rows() { return this.stored; }` beside a plain `stored` property gives the stored value, not a new one.
-function returnsOwnData(getter: GetAccessorDeclaration): boolean {
-  const holder = getter.parent;
-  const statements = getter.body?.statements;
-  const statement = statements?.[0];
-  if (!ts.isObjectLiteralExpression(holder) || statements?.length !== 1 || !statement) return false;
-  if (!ts.isReturnStatement(statement) || !statement.expression) return false;
-  const returned = unwrapExpression(statement.expression);
-  if (!isAccess(returned) || unwrapExpression(returned.expression).kind !== ts.SyntaxKind.ThisKeyword) return false;
-  const field = staticMemberName(returned);
-  const property = field === undefined ? undefined : effectiveProperty(holder, field);
-  if (property === undefined || property === 'unknown') return false;
-  return ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property);
-}
-
-// A getter may build a new value on every read, so what is read through one is not known to be part of state unless the
-// getter only hands back a stored property.
-function readsGetter(access: AccessExpression, checker: CheckerAdapter): boolean {
-  if (staticMemberName(access) === undefined) return false;
-  const declarations = memberSymbol(access, checker)?.declarations ?? [];
-  return declarations.some(
-    (declaration: Node) => ts.isGetAccessorDeclaration(declaration) && !returnsOwnData(declaration),
-  );
-}
-
-// An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
-function stateSymbolOfRoot(expression: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
-  let current = unwrapExpression(expression);
-  while (isAccess(current)) {
-    if (readsGetter(current, checker)) return;
-    current = unwrapExpression(current.expression);
-  }
-  const symbol = ts.isIdentifier(current) ? checker.getSymbolAtLocation(current) : undefined;
-  return symbol && referentOf(symbol, aliases);
-}
-
-// A method with no declaration, as a local class's index signature leaves it, is only trusted on a type that the default
-// library declares. A declared method is checked by its own declarations.
-function isCollection(access: AccessExpression, checker: CheckerAdapter): boolean {
-  const type = checker.getNonNullableType(checker.getTypeAtLocation(access.expression));
-  const symbol = type.getSymbol();
-  if (!symbol || !collectionTypeNames.has(symbol.name)) return false;
-  if (memberSymbol(access, checker)?.declarations?.length) return true;
-  return Boolean(
-    symbol.declarations?.some((declaration: Node) => isDefaultLibrary(checker, declaration.getSourceFile())),
-  );
-}
-
-// Arrays, tuples and typed arrays have numeric indexes, but so may a custom object, whose methods the caller checks
-// separately. An unresolved or generic type is trusted, and so is `never`, which is what state initialized with only
-// `null` or `undefined` narrows to.
-function mayBeIndexedList(receiver: Expression, checker: CheckerAdapter): boolean {
-  const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
-  const members = type.isUnion() && type.types ? type.types : [type];
-  const trustedFlags = ts.TypeFlags.Any | ts.TypeFlags.TypeParameter | ts.TypeFlags.Never;
-  return members.every(
-    (member) =>
-      Boolean(member.flags & trustedFlags) ||
-      checker.isArrayType(member) ||
-      checker.getIndexInfosOfType(member).some((index) => index.keyType.flags & ts.TypeFlags.Number),
-  );
-}
-
-function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is AccessExpression {
-  if (!isAccess(callee)) return false;
-  const method = staticMemberName(callee);
-  if (method === undefined) return false;
-  if (mutatingArrayMethods.has(method))
-    return mayBeIndexedList(callee.expression, checker) && isBuiltInMember(callee, indexedListOwner, checker);
-  if (!mutatingCollectionMethods.has(method)) return false;
-  // The type rules out untyped receivers and local look-alikes, and the declaration a method of another owner.
-  return isCollection(callee, checker) && isBuiltInMember(callee, collectionOwner, checker);
-}
-
-// The state a mutation of `receiver` changes. A promise reaction reads an alias when it runs, which may be after
-// something else has given the alias another value.
-function mutatedStateOf(receiver: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
-  const referent = stateSymbolOfRoot(receiver, checker, aliases);
-  let root = unwrapExpression(receiver);
-  while (isAccess(root)) root = unwrapExpression(root.expression);
-  if (!referent || !ts.isIdentifier(root) || referent === checker.getSymbolAtLocation(root)) return referent;
-  return isReboundBeforeReaction(root, root, checker) ? undefined : referent;
-}
-
-function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases): object | undefined {
-  if (ts.isCallExpression(node)) {
-    const callee = unwrapExpression(node.expression);
-    // A call result in the chain (`items.map(...).sort()`) is a copy, and the root lookup finds no state behind it.
-    return isMutatingCall(callee, checker) ? mutatedStateOf(callee.expression, checker, aliases) : undefined;
-  }
-  if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-    const target = unwrapExpression(node.left);
-    // A logical assignment is skipped only when the value that state holds is known; a declared or asserted type does
-    // not show it.
-    if (!isAccess(target) || isSkippedByInitialValue(node.operatorToken.kind, target, checker)) return;
-    return mutatedStateOf(target.expression, checker, aliases);
-  }
-  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-    const isStep = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
-    const target = unwrapExpression(node.operand);
-    return isStep && isAccess(target) ? mutatedStateOf(target.expression, checker, aliases) : undefined;
-  }
-}
-
-// Every name written in `target`, including destructured ones, no longer has a known value.
-function forgetWritten(target: Node, checker: CheckerAdapter, aliases: Aliases) {
-  walkNodes(target, (node: Node) => {
-    if (!ts.isIdentifier(node) || !ts.isAssignmentTarget(node)) return;
-    const symbol = writtenSymbol(node, checker);
-    if (symbol) assignReferent(aliases, symbol, undefined);
-  });
-}
-
-// Whether evaluating `node` takes a value apart, as in `const { size } = value` or `[first] = list`.
-function destructures(node: Node): boolean {
-  if (ts.isFunctionLike(node)) return false;
-  if (ts.isVariableDeclaration(node) && !ts.isIdentifier(node.name)) return true;
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-    const target = node.left;
-    if (ts.isObjectLiteralExpression(target) || ts.isArrayLiteralExpression(target)) return true;
-  }
-  return Boolean(ts.forEachChild(node, (child) => destructures(child) || undefined));
-}
-
-// Writes other than `name = value`, such as `[alias] = [[]]`, `alias &&= copy` or `for (alias of lists)`.
-function forgetOverwritten(node: Node, checker: CheckerAdapter, aliases: Aliases) {
-  const parent = node.parent;
-  // A loop assigns its target before the body runs, so it is forgotten as soon as the target is reached.
-  if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === node)
-    forgetWritten(node, checker, aliases);
-  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
-    forgetWritten(node.operand, checker, aliases);
-  else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-    const isPlainName = node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left);
-    if (!isPlainName) forgetWritten(node.left, checker, aliases);
-  }
-}
-
-// For each symbol a name can refer to, the functions that assign it. Resolved once per name, so many aliases that share
-// a name do not resolve the same writes again.
-type WritersByName = Map<string, Map<object, Set<Node | undefined>>>;
-
-function writersOf(name: Identifier, checker: CheckerAdapter, writersByName: WritersByName) {
-  const cached = writersByName.get(name.text);
-  if (cached) return cached;
-  const writers = new Map<object, Set<Node | undefined>>();
-  for (const target of assignedIdentifiers(name.getSourceFile()).get(name.text) ?? []) {
-    const symbol = writtenSymbol(target, checker);
-    if (!symbol) continue;
-    const owner = ts.findAncestor(target, ts.isFunctionLike);
-    const owners = writers.get(symbol);
-    if (owners) owners.add(owner);
-    else writers.set(symbol, new Set([owner]));
-  }
-  writersByName.set(name.text, writers);
-  return writers;
-}
-
-// Another function may run at any point, so a binding it assigns has no value that source order can show.
-function isWrittenByAnotherFunction(name: Identifier, checker: CheckerAdapter, writersByName: WritersByName): boolean {
-  const symbol = checker.getSymbolAtLocation(name);
-  const declaration = symbol?.declarations?.[0];
-  if (!symbol || !declaration) return false;
-  const declaringFunction = ts.findAncestor(declaration, ts.isFunctionLike);
-  const owners = writersOf(name, checker, writersByName).get(symbol);
-  return owners !== undefined && (owners.size > 1 || !owners.has(declaringFunction));
-}
-
-// `const alias = items` makes `alias` another name for the same state value, until it is assigned something else.
-// Only a plain name shares the value. The state binding itself stops referring to the state value when it is assigned
-// a replacement.
-function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writersByName: WritersByName) {
-  let name: Node;
-  let value: Expression;
-  if (ts.isVariableDeclaration(node) && node.initializer) {
-    name = node.name;
-    value = node.initializer;
-  } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-    name = node.left;
-    value = node.right;
-  } else return;
-  if (!ts.isIdentifier(name)) return;
-  const aliasSymbol = checker.getSymbolAtLocation(name);
-  if (!aliasSymbol) return;
-  const named = unwrapExpression(value);
-  const referent = ts.isIdentifier(named) ? stateSymbolOfRoot(named, checker, aliases) : undefined;
-  // Giving a binding its own value back is not an alias, so writes elsewhere do not matter to it.
-  const isWithheld =
-    referent !== undefined && referent !== aliasSymbol && isWrittenByAnotherFunction(name, checker, writersByName);
-  assignReferent(aliases, aliasSymbol, isWithheld ? undefined : referent);
-}
-
-function isShortCircuit(operator: number): boolean {
-  return (
-    operator === ts.SyntaxKind.AmpersandAmpersandToken ||
-    operator === ts.SyntaxKind.BarBarToken ||
-    operator === ts.SyntaxKind.QuestionQuestionToken ||
-    operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
-    operator === ts.SyntaxKind.BarBarEqualsToken ||
-    operator === ts.SyntaxKind.QuestionQuestionEqualsToken
-  );
-}
-
-// Whether the code around `node` can carry on without having run all of it, such as the right side of `&&`. The arms
-// of `if` and `?:`, loop bodies, labels, `switch` and `try` follow the paths through them instead.
-function mayBeSkipped(node: Node): boolean {
-  // The only functions walked are callbacks and awaited invocations.
-  if (ts.isFunctionLike(node)) return true;
-  const parent = node.parent;
-  if (ts.isForStatement(parent)) return node === parent.incrementor;
-  if (ts.isBinaryExpression(parent)) return node === parent.right && isShortCircuit(parent.operatorToken.kind);
-  // Arguments of `log?.(...)` do not run when there is nothing to call.
-  if (!ts.isCallExpression(parent) || !(parent.flags & ts.NodeFlags.OptionalChain)) return false;
-  return node !== parent.expression;
-}
-
-// A function written in a call runs only once the callee and every argument have been evaluated.
-function forEachOperand(call: CallExpression, walk: (child: Node) => void) {
-  const operands = [call.expression, ...call.arguments];
-  const isFunction = (operand: Expression) => ts.isFunctionLike(unwrapExpression(operand));
-  for (const operand of operands) if (!isFunction(operand)) walk(operand);
-  for (const operand of operands) if (isFunction(operand)) walk(operand);
-}
-
-// A `for` increment runs after the body, although it is written before it.
-function forEachInRunningOrder(node: Node, walk: (child: Node) => void, checker: CheckerAdapter) {
-  if (ts.isBinaryExpression(node) && neverEvaluatesRight(node, checker)) {
-    walk(node.left);
-    return;
-  }
-  if (ts.isCallExpression(node)) {
-    forEachOperand(node, walk);
-    return;
-  }
-  if (!ts.isForStatement(node)) {
-    ts.forEachChild(node, walk);
-    return;
-  }
-  for (const part of [node.initializer, node.condition, node.statement, node.incrementor]) if (part) walk(part);
-}
 
 function replaceMembers<Member>(target: Set<Member>, next: Set<Member>) {
   target.clear();
   for (const member of next) target.add(member);
-}
-
-// Runs each path from the same starting aliases. An alias stays known afterwards only when every path agrees on it, so
-// what one arm or a possibly skipped part assigns never reaches code that can run without it.
-function walkAlternatives(aliases: Aliases, paths: (() => void)[]) {
-  const outcomes = paths.map((walkPath) => tryPath(aliases, walkPath));
-  for (const symbol of new Set(outcomes.flatMap((outcome) => [...outcome.keys()]))) {
-    const unchanged = referentOf(symbol, aliases);
-    const referents = new Set(outcomes.map((outcome) => (outcome.has(symbol) ? outcome.get(symbol) : unchanged)));
-    const [agreed] = referents;
-    assignReferent(aliases, symbol, referents.size === 1 ? agreed : undefined);
-  }
-}
-
-interface ExclusiveBranches {
-  condition: Expression;
-  first: Node;
-  second: Node | undefined;
-}
-
-function exclusiveBranches(node: Node): ExclusiveBranches | undefined {
-  if (ts.isIfStatement(node))
-    return { condition: node.expression, first: node.thenStatement, second: node.elseStatement };
-  if (ts.isConditionalExpression(node))
-    return { condition: node.condition, first: node.whenTrue, second: node.whenFalse };
-}
-
-// `ready` or `!ready`, where `ready` keeps one value for as long as `root` runs.
-interface Guard {
-  symbol: object;
-  isNegated: boolean;
-}
-
-function guardOf(condition: Expression, root: Node, checker: CheckerAdapter): Guard | undefined {
-  const expression = unwrapExpression(condition);
-  const isNegated = ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken;
-  const operand = isNegated ? unwrapExpression(expression.operand) : expression;
-  if (!ts.isIdentifier(operand) || !isStableBinding(operand, checker)) return;
-  const symbol = checker.getSymbolAtLocation(operand);
-  const declaration = symbol?.declarations?.[0];
-  if (!symbol || !declaration) return;
-  // A binding made inside a loop or callback of `root` is a new one on each run of it.
-  const isInRoot = root.pos <= declaration.pos && declaration.end <= root.end;
-  const repeats =
-    isInRoot &&
-    ts.findAncestor(declaration.parent, (node) => (node === root ? 'quit' : isLoop(node) || ts.isFunctionLike(node)));
-  return repeats ? undefined : { symbol, isNegated };
 }
 
 // What is held after an `if` only when its guard binding was truthy, and only when it was falsy.
@@ -429,13 +90,6 @@ interface GuardedFacts {
   statement: Node;
   symbol: object;
   onlyWhen: Map<boolean, Set<object>>;
-}
-
-// Whether `node` is written after `statement` in the same list, so that it runs only once `statement` has completed.
-function followsInSameList(node: Node, statement: Node): boolean {
-  const list = statement.parent;
-  const isList = ts.isBlock(list) || ts.isCaseClause(list) || ts.isDefaultClause(list);
-  return isList && statement.end <= node.pos && node.end <= list.end;
 }
 
 interface RunningState {
