@@ -106,7 +106,17 @@ function probesUntilFree(call: QueryCall, owner: RepeatOwner, checker: CheckerAd
   );
 }
 
+const failureOnlyCalls = new WeakMap<MethodDeclaration | FunctionDeclaration, boolean>();
+
 function onlyCalledOnFailure(method: MethodDeclaration | FunctionDeclaration) {
+  const known = failureOnlyCalls.get(method);
+  if (known !== undefined) return known;
+  const failureOnly = findFailureOnlyCallers(method);
+  failureOnlyCalls.set(method, failureOnly);
+  return failureOnly;
+}
+
+function findFailureOnlyCallers(method: MethodDeclaration | FunctionDeclaration) {
   const nameNode = method.name;
   if (!nameNode || !(ts.isIdentifier(nameNode) || ts.isPrivateIdentifier(nameNode)) || !nameNode.text) return false;
   const name = nameNode.text;

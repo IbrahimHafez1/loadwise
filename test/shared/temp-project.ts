@@ -24,15 +24,24 @@ export function temporaryRoot(): string {
   return base;
 }
 
+/** Allocate a folder for fixtures that manage their own teardown order. */
+export function createTempDirectory(prefix: string, base = temporaryRoot()): string {
+  return fs.mkdtempSync(path.join(base, prefix));
+}
+
+export function removeTempDirectory(directory: string): void {
+  // Windows can hold a handle briefly after a child process exits, so removal retries before failing.
+  fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
 /** A fresh folder holding `files`, removed when the test ends. */
 export function tempProject(
   context: CleanupContext,
   files: ProjectFiles = {},
   { isolate = true, prefix = 'loadwise-test-' }: TempProjectOptions = {},
 ): string {
-  const directory = fs.mkdtempSync(path.join(temporaryRoot(), prefix));
-  // Windows can hold a handle briefly after a child process exits, so removal retries before failing.
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const directory = createTempDirectory(prefix);
+  context.after(() => removeTempDirectory(directory));
   const contents = isolate && !('package.json' in files) ? { 'package.json': boundaryManifest, ...files } : files;
   for (const [name, text] of Object.entries(contents)) {
     const target = path.join(directory, name);
