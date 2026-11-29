@@ -715,7 +715,7 @@ test('react-state-mutated-in-place counts only the argument a method calls', () 
       `Array.from(${push}); setItems(items);`,
       `Array.from([item], ${noop}, ${push}); setItems(items);`,
       `'a'.replace(${push}, 'b'); setItems(items);`,
-      `(item as any).forEach(${noop}, ${push}); setItems(items);`,
+      `({ forEach(now: () => void, later: () => void) { now(); queueMicrotask(later); } } as any).forEach(${noop}, ${push}); setItems(items);`,
     ],
   );
   assert.deepEqual(asyncMutationReports('await load(0).then(undefined, () => { items.push(0); });'), mutationRule);
@@ -735,6 +735,16 @@ test('react-state-mutated-in-place skips a logical assignment that cannot write'
   );
   const initialized = stateReports('<{ list?: number[] }>({})', 'items.list ??= []; setItems(items);');
   assert.deepEqual(initialized, mutationRule);
+});
+
+test('react-state-mutated-in-place skips length ??= only when the state is known to start as a list', () => {
+  const write = 'items.length ??= 1; setItems(items);';
+  for (const state of ['<number[]>([])', '([1] as number[])', '(new Uint8Array(1))'])
+    assert.deepEqual(stateReports(state, write), [], state);
+  for (const state of ["(JSON.parse('{}') as number[])", '(window.stream as unknown as number[])'])
+    assert.deepEqual(stateReports(state, write), mutationRule, state);
+  const replaced = `if (item) setItems(JSON.parse('{}')); ${write}`;
+  assert.deepEqual(stateReports('<number[]>([])', replaced), mutationRule);
 });
 
 test('react-state-mutated-in-place keeps deferred callback mutations out of the caller', () => {

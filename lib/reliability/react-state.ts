@@ -174,14 +174,6 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
   return isCollection(callee.expression, checker) && isBuiltInMember(callee, collectionOwner, checker);
 }
 
-// A logical assignment is skipped only when the value that state holds is known; a declared or asserted type does not
-// show it. An array's `length` is always a number, so `??=` never assigns it either.
-function isSkippedWrite(operator: number, target: AccessExpression, checker: CheckerAdapter): boolean {
-  if (isSkippedByInitialValue(operator, target, checker)) return true;
-  if (operator !== ts.SyntaxKind.QuestionQuestionEqualsToken || staticMemberName(target) !== 'length') return false;
-  return checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(target.expression)));
-}
-
 function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases): object | undefined {
   if (ts.isCallExpression(node)) {
     const callee = unwrapExpression(node.expression);
@@ -190,7 +182,9 @@ function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases):
   }
   if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
     const target = unwrapExpression(node.left);
-    if (!isAccess(target) || isSkippedWrite(node.operatorToken.kind, target, checker)) return;
+    // A logical assignment is skipped only when the value that state holds is known; a declared or asserted type does
+    // not show it.
+    if (!isAccess(target) || isSkippedByInitialValue(node.operatorToken.kind, target, checker)) return;
     return stateSymbolOfRoot(target.expression, checker, aliases);
   }
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {

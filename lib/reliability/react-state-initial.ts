@@ -1,6 +1,6 @@
 // What `useState` state properties are known to hold at runtime. A declared type or assertion proves nothing, so this
 // reads the initial value and every use of the state and its setter, and gives up on anything else.
-import { ts } from '../performance/engine/compiler.js';
+import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
 import {
   effectiveProperty,
@@ -78,6 +78,21 @@ function initialValue(initial: Expression, member: string): Expression | undefin
   return ts.isPropertyAssignment(property) ? property.initializer : undefined;
 }
 
+const typedArrayName = /^(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array$/;
+
+// An array literal or a built-in typed array, whose `length` is always a number.
+function createsIndexedList(initial: Expression, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(initial);
+  if (ts.isArrayLiteralExpression(value)) return true;
+  if (!ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return false;
+  if (!typedArrayName.test(value.expression.text)) return false;
+  const declarations = checker.getSymbolAtLocation(value.expression)?.declarations ?? [];
+  return (
+    declarations.length > 0 &&
+    declarations.every((declaration: Node) => isDefaultLibrary(checker, declaration.getSourceFile()))
+  );
+}
+
 // What is called when `name` is the callee, allowing the parentheses that `stateSetterCalledBy` allows.
 function parenthesized(name: Node): Node {
   let outer = name;
@@ -132,16 +147,20 @@ function provesSkip(binding: Node, member: string, operator: number, checker: Ch
   if (!initializer || !ts.isCallExpression(initializer)) return false;
   if (importedName(initializer.expression, checker, REACT_MODULES) !== 'useState') return false;
   const [initial] = initializer.arguments;
-  const value = initial && initialValue(initial, member);
-  if (!value || !skipsAssignment(operator, value, checker)) return false;
+  if (!initial) return false;
+  // No use of a list can make its `length` nullish, so for `??=` only replacing the state matters.
+  const keepsListLength =
+    operator === ts.SyntaxKind.QuestionQuestionEqualsToken &&
+    member === 'length' &&
+    createsIndexedList(initial, checker);
+  const value = keepsListLength ? undefined : initialValue(initial, member);
+  if (!keepsListLength && (!value || !skipsAssignment(operator, value, checker))) return false;
   const state = checker.getSymbolAtLocation(binding.name);
   const setter = checker.getSymbolAtLocation(setterElement.name);
   if (!state || !setter) return false;
   // Any other setter call, or the setter handed elsewhere, could replace the state with a value that is not known.
-  return (
-    usesOf(setterElement.name, checker).every((use) => isSetBack(use, state, checker)) &&
-    usesOf(binding.name, checker).every((use) => keepsMember(use, member, value, setter, checker))
-  );
+  if (!usesOf(setterElement.name, checker).every((use) => isSetBack(use, state, checker))) return false;
+  return !value || usesOf(binding.name, checker).every((use) => keepsMember(use, member, value, setter, checker));
 }
 
 // Whether `state.member` certainly holds a value that the logical assignment `operator` does not replace.
