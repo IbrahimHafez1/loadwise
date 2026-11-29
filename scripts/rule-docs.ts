@@ -219,7 +219,7 @@ const groupSlug = (group: string): string =>
     .replaceAll(/[^a-z0-9]+/g, '-')
     .replaceAll(/^-|-$/g, '');
 
-// GitHub removes the table escape before rendering inline Markdown, so preserve existing backslashes.
+// loadwise-reviewed escape-replace-incomplete -- GFM consumes the added delimiter escape before inline parsing, so existing backslashes must stay unchanged to preserve inline Markdown.
 const escapeCell = (text: string): string => text.replaceAll('|', '\\|');
 
 function indexRow(page: RulePage): string {

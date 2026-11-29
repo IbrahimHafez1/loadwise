@@ -81,6 +81,7 @@
 /rules/error-logged-without-stack.md
 /rules/error-rethrown-without-cause.md
 /rules/error-stack-in-response.md
+/rules/escape-replace-incomplete.md
 /rules/express-cookie-auth-missing-csrf.md
 /rules/express-missing-compression.md
 /rules/express-missing-helmet.md

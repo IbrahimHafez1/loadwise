@@ -362,6 +362,7 @@
                   "rules/security/drizzle-scope-unverified",
                   "rules/security/drizzle-sql-raw-dynamic",
                   "rules/security/error-stack-in-response",
+                  "rules/security/escape-replace-incomplete",
                   "rules/security/express-cookie-auth-missing-csrf",
                   "rules/security/express-missing-helmet",
                   "rules/security/frontend-storage-secret-token",
@@ -800,6 +801,10 @@
     {
       "source": "/rules/error-stack-in-response",
       "destination": "/rules/security/error-stack-in-response"
+    },
+    {
+      "source": "/rules/escape-replace-incomplete",
+      "destination": "/rules/security/escape-replace-incomplete"
     },
     {
       "source": "/rules/express-cookie-auth-missing-csrf",

@@ -28,6 +28,8 @@ const descriptionByRule = {
   'drizzle-scope-unverified': 'A Drizzle operation lacks the row scope required by the declared policy.',
   'drizzle-sql-raw-dynamic': 'A dynamic SQL fragment reaches Drizzle without parameter binding.',
   'error-stack-in-response': 'An HTTP response includes an internal error stack.',
+  'escape-replace-incomplete':
+    'A hand-written string escape replaces only the first match, or escapes a delimiter without escaping backslashes first.',
   'express-cookie-auth-missing-csrf':
     'Cookie-based session or auth is paired with state-changing routes without CSRF protection or `sameSite: "strict"`.',
   'express-missing-helmet':

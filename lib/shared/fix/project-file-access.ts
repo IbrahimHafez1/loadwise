@@ -4,12 +4,15 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { renameWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
+import { renameWithRetry, unlinkWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
 import { realTarget } from '../system/real-target.js';
 import type { FileUpdate } from '../types/fix-run.js';
 
 const byteOrderMark = '\uFEFF';
+// What `link` reports when a filesystem or a system policy does not allow hard links. Windows reports a volume
+// without them, such as exFAT, as EISDIR.
+const unavailableLinkErrors = new Set(['EACCES', 'EISDIR', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM']);
 
 interface ProjectFileAccess {
   assertCanFix(file: string): void;
@@ -78,14 +81,30 @@ function currentText(filename: string): string | undefined {
   }
 }
 
+// A hard link makes the complete staged file appear at once and never replaces an existing one. The exclusive copy
+// used where links are unavailable does not replace one either. Returns whether the file was linked.
+function publishNewFile(temporary: string, file: string): boolean {
+  try {
+    fs.linkSync(temporary, file);
+    return true;
+  } catch (error) {
+    if (!unavailableLinkErrors.has(errorCode(error) ?? '')) throw error;
+  }
+  fs.copyFileSync(temporary, file, fs.constants.COPYFILE_EXCL);
+  return false;
+}
+
 function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpdate[]): void {
   for (const update of staged) {
     const { file, before, temporary } = update;
     if (currentText(file) !== before || realTarget(file) !== file)
       throw new Error('File changed while applying fixes: ' + file);
-    if (before === undefined) fs.copyFileSync(temporary, file, fs.constants.COPYFILE_EXCL);
+    let linked = false;
+    if (before === undefined) linked = publishNewFile(temporary, file);
     else renameWithRetry(temporary, file);
     written.push(update);
+    // Drop the staged name at once: later fixes refuse a file with two names. A failure here rolls the run back.
+    if (linked) unlinkWithRetry(temporary);
   }
 }
 
@@ -114,9 +133,13 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
   } catch (error) {
     const unrestored: string[] = [];
     for (const { file, before, after, temporary } of written.reverse()) {
+      const hasChanged = (): boolean => realTarget(file) !== file || currentText(file) !== after;
       try {
-        if (realTarget(file) !== file || currentText(file) !== after) unrestored.push(file);
-        else if (before === undefined) fs.unlinkSync(file);
+        if (hasChanged()) unrestored.push(file);
+        else if (before === undefined)
+          unlinkWithRetry(file, () => {
+            if (hasChanged()) throw new Error('File changed during rollback: ' + file);
+          });
         else {
           fs.writeFileSync(temporary, before, { flag: 'wx', mode: fs.statSync(file).mode });
           renameWithRetry(temporary, file);

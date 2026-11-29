@@ -73,6 +73,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'drizzle-scope-unverified': 'high',
   'drizzle-sql-raw-dynamic': 'critical',
   'error-stack-in-response': 'medium',
+  'escape-replace-incomplete': 'medium',
   'express-cookie-auth-missing-csrf': 'high',
   'express-missing-helmet': 'low',
   'frontend-storage-secret-token': 'medium',
