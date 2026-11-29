@@ -254,8 +254,8 @@ function memberChain(node: Expression) {
   return ts.isIdentifier(current) ? { root: current, path: [current.text, ...names].join('.') } : undefined;
 }
 
-function urlControlledLabel(node: Expression, context: SecurityRuleContext) {
-  const chain = memberChain(node);
+function urlControlledLabel(node: Expression, context: SecurityRuleContext, readChain = memberChain) {
+  const chain = readChain(node);
   if (!chain || !declaredInDefaultLibrary(chain.root, context)) return;
   const matches = URL_CONTROLLED_PATHS.some((source) => chain.path === source || chain.path.startsWith(`${source}.`));
   return matches ? `\`${chain.path}\`` : undefined;
@@ -659,4 +659,5 @@ export {
   originModule,
   untrustedMemberLabel,
   unwrap,
+  urlControlledLabel,
 };
