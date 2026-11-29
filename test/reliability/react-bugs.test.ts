@@ -2211,6 +2211,29 @@ test('react-state-mutated-in-place stops the guaranteed finally prefix after inv
   );
 });
 
+test('react-state-mutated-in-place retains assignment operand effects before a throwing setter', () => {
+  const reports = (write: string) =>
+    stateReports(
+      '({ a: 0, b: 0 })',
+      `const other = { get x() { return 0; }, set x(value: number) { throw 0; } };
+      async function write() {
+        await Promise.resolve().finally(() => { ${write} }).finally(() => { setItems(items); });
+      }`,
+    );
+  assert.deepEqual(reports('items.a = ((items.b = 1), (other.x = 1));'), mutationRule);
+  assert.deepEqual(reports('const value = ((items.b = 1), (other.x = 1));'), mutationRule);
+  assert.deepEqual(reports('other.x = (items.b = 1);'), mutationRule);
+  assert.deepEqual(reports('items.a = ((other.x = 1), (items.b = 1));'), []);
+  assert.deepEqual(reports('items.a = (other.x = 1);'), []);
+});
+
+test('react-state-mutated-in-place checks only reachable short-circuit operands before a finally mutation', () => {
+  const chain = (expression: string) =>
+    `const fail = (): never => { throw 0; };
+    await load(0).finally(() => { items.push((${expression}) as unknown as number); }).finally(() => { setItems(items); });`;
+  assertRebindableReports([chain('false && fail()')], [chain('true && fail()')]);
+});
+
 test('react-state-mutated-in-place ignores what a caller rebinds after awaiting an async invocation', () => {
   const push = 'items.push(1);';
   const suspended = '(async () => { await 0; setItems(items); })()';

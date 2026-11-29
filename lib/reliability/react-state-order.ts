@@ -38,10 +38,15 @@ function invokesPropertySetter(node: Node, checker: CheckerAdapter): boolean {
 }
 
 // Whether an operation reads a getter or evaluates an operand that can throw before the operation takes effect.
-function settlementMayThrowBeforeEffect(operation: Node, checker: CheckerAdapter): boolean {
+function settlementMayThrowBeforeEffect(
+  operation: Node,
+  checker: CheckerAdapter,
+  evaluate: (operand: Expression) => boolean,
+): boolean {
   if (isAccess(operation) && readsGetter(operation, checker)) return true;
   const reaches = (operand: Node): true | undefined => {
     if (ts.isFunctionLike(operand)) return;
+    if (ts.isBinaryExpression(operand) && neverEvaluatesRight(operand, checker)) return reaches(operand.left);
     return (
       mayThrow(operand) ||
       invokesPropertySetter(operand, checker) ||
@@ -49,6 +54,14 @@ function settlementMayThrowBeforeEffect(operation: Node, checker: CheckerAdapter
       ts.forEachChild(operand, reaches)
     );
   };
+  // These operands run in sequence, so an earlier effect survives even if the next operand throws.
+  if (ts.isBinaryExpression(operation)) {
+    if (neverEvaluatesRight(operation, checker)) return !evaluate(operation.left);
+    if (operation.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      return !evaluate(operation.left) || !evaluate(operation.right);
+    if (operation.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+      return Boolean(reaches(operation.left)) || !evaluate(operation.right);
+  }
   return Boolean(ts.forEachChild(operation, reaches));
 }
 

@@ -69,11 +69,13 @@ import type {
   CallExpression,
   CaseBlock,
   CatchClause,
+  Expression,
   IterationStatement,
   LabeledStatement,
   Node,
   SourceFile,
   TryStatement,
+  VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
@@ -509,22 +511,25 @@ function walkRunningCode(
     const changed = new Set(changedOnceSettled(step.receiver));
     // A throw also settles the promise, so nothing after a call that may throw is sure to have run.
     // What the callback assigns to its aliases is followed while it is read, then undone.
+    function evaluate(value: Expression, declaration?: VariableDeclaration): boolean {
+      const operation = unwrapExpression(value);
+      // A write resolves its receiver before its operands can rebind an alias.
+      const symbol = mutatedSymbolOf(operation, checker, aliases);
+      if (settlementMayThrowBeforeEffect(operation, checker, evaluate)) return false;
+      if (symbol) changed.add(symbol);
+      else if (mayThrow(operation)) return false;
+      if (invokesPropertySetter(operation, checker)) return false;
+      forgetWritten(operation, checker, aliases);
+      recordAlias(declaration ?? operation, checker, aliases, writersByName);
+      return true;
+    }
     tryPath(aliases, () => {
       for (const evaluation of step.evaluated) {
         // A pattern's reads, keys and defaults can write or throw, and are not followed.
         if (destructures(evaluation)) break;
+        const declaration = ts.isVariableDeclaration(evaluation) ? evaluation : undefined;
         const value = ts.isVariableDeclaration(evaluation) ? evaluation.initializer : evaluation;
-        if (!value) continue;
-        const operation = unwrapExpression(value);
-        if (settlementMayThrowBeforeEffect(operation, checker)) break;
-        const symbol = mutatedSymbolOf(operation, checker, aliases);
-        if (symbol) changed.add(symbol);
-        else if (mayThrow(operation)) break;
-        // A setter may throw after the write reaches it, so later operations are no longer guaranteed.
-        if (invokesPropertySetter(operation, checker)) break;
-        // A nested write leaves its name unknown; only a plain declaration or assignment makes an alias.
-        forgetWritten(operation, checker, aliases);
-        recordAlias(ts.isVariableDeclaration(evaluation) ? evaluation : operation, checker, aliases, writersByName);
+        if (value && !evaluate(value, declaration)) break;
       }
     });
     changedByStep.set(promise, changed);
