@@ -13,6 +13,7 @@ import { findingLabel } from '../cli/finding-text.js';
 import { findProjectRoot } from '../schema/context.js';
 import { loadSettings } from '../../shared/config.js';
 import { annotateImpact, filterMinImpact, parseMinImpact } from '../../shared/reporting/impact-levels.js';
+import { printTerminalLine, terminalSafe } from '../../shared/system/terminal-safe.js';
 import { impactByRule } from '../../reliability/rule-ids.js';
 import { discoverWorkspaces, selectWorkspaces } from '../../shared/workspaces.js';
 import type { Finding } from '../../shared/types.js';
@@ -99,7 +100,7 @@ function comparison(context: ContractContext, file: string, compare: ContractCom
     }));
   } catch (error) {
     if (!(error instanceof OperationDocumentError)) {
-      console.error(`Skipped ${file}: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(terminalSafe(`Skipped ${file}: ${error instanceof Error ? error.message : String(error)}`));
     }
     return [];
   }
@@ -109,7 +110,9 @@ function documentFindings(context: ContractContext, file: string) {
   const name = path.posix.basename(file);
   if (yamlOpenApiNames.has(name)) {
     console.error(
-      `Skipped ${file}: YAML OpenAPI documents are not compared (no YAML parser is available). Check a JSON export instead.`,
+      terminalSafe(
+        `Skipped ${file}: YAML OpenAPI documents are not compared (no YAML parser is available). Check a JSON export instead.`,
+      ),
     );
     return [];
   }
@@ -261,7 +264,7 @@ function contractScope(
 function printText(result: ContractsResult) {
   for (const finding of result.findings) {
     const { file, line, column, message } = finding;
-    console.log(`${file}:${line}:${column} ${findingLabel(finding)} ${message}`);
+    printTerminalLine(`${file}:${line}:${column} ${findingLabel(finding)} ${message}`);
   }
   console.log(`${result.scannedFiles} file(s) compared, ${result.findings.length} breaking change(s).`);
 }
@@ -292,7 +295,7 @@ async function run(argv: string[]): Promise<number> {
     }
     return settings.exitCount(result.findings) ? 1 : 0;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(terminalSafe(error instanceof Error ? error.message : String(error)));
     return 2;
   }
 }

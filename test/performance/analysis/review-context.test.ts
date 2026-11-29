@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { lint, withProgram } from '../helpers.js';
 import type { FileMap } from '../../types/project-files.js';
 import { findSourceFile } from '../../types/source-files.js';
@@ -142,18 +143,12 @@ test('only test write advisories receive an automatic test-path context', () => 
 });
 
 test('test-directory context is relative to the owning package, independently of invocation directory', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-review-'));
+  const directory = tempDirectory(context, 'loadwise-review-');
   const testParent = path.join(directory, 'tests');
   const checkout = path.join(testParent, 'checkout');
   fs.mkdirSync(checkout, { recursive: true });
   const manifest = path.join(checkout, 'package.json');
   fs.writeFileSync(manifest, '{}');
-  context.after(() => {
-    fs.unlinkSync(manifest);
-    for (const folder of [checkout, testParent, directory]) fs.rmdirSync(folder);
-  });
   const classify = createTestWriteClassifier();
   assert.equal(classify(path.join(checkout, 'src', 'service.ts'), 'drizzle-unfiltered-write'), undefined);
   assert.ok(classify(path.join(checkout, 'test', 'setup.ts'), 'drizzle-unfiltered-write'));
@@ -163,7 +158,6 @@ import * as contextHelpers from '../helpers.js';
 import type { ProgramAdapter } from '../../../lib/shared/types.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tmpdir } from 'node:os';
 const pgDeclaration = `export class Pool { query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }> }`;
 const prismaFiles = {
   'node_modules/@prisma/client/index.d.ts': "export * from '.prisma/client';",
@@ -245,14 +239,11 @@ test('seed and test helper files make blocking calls contextual even inside a lo
 });
 
 test('a project that itself lives under a test directory keeps its sources visible', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-review-'));
+  const directory = tempDirectory(context, 'loadwise-review-');
   const checkout = path.join(directory, 'tests', 'checkout');
   fs.mkdirSync(path.join(checkout, 'src'), { recursive: true });
   const manifest = path.join(checkout, 'package.json');
   fs.writeFileSync(manifest, '{}');
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const ts = loadSyntax();
   const reason = (file: string) => {
     const source = ts.createSourceFile(file, 'hashSync();', ts.ScriptTarget.Latest, true);
@@ -263,9 +254,8 @@ test('a project that itself lives under a test directory keeps its sources visib
 });
 
 test('seed, script and tooling sources are contextual for every request-path-only rule', (context) => {
-  const directory = fs.mkdtempSync(path.join(tmpdir(), 'loadwise-setup-'));
+  const directory = tempDirectory(context, 'loadwise-setup-');
   fs.writeFileSync(path.join(directory, 'package.json'), '{}');
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const ts = loadSyntax();
   const reason = (file: string, ruleId: string) => {
     const source = ts.createSourceFile(path.join(directory, file), 'run();', ts.ScriptTarget.Latest, true);
@@ -301,9 +291,8 @@ test('seed, script and tooling sources are contextual for every request-path-onl
 });
 
 test('a standalone entry point or a database run script is operator tooling wherever it lives', (context) => {
-  const directory = fs.mkdtempSync(path.join(tmpdir(), 'loadwise-entry-'));
+  const directory = tempDirectory(context, 'loadwise-entry-');
   fs.writeFileSync(path.join(directory, 'package.json'), '{}');
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const ts = loadSyntax();
   const reason = (file: string, text: string) => {
     const source = ts.createSourceFile(path.join(directory, file), text, ts.ScriptTarget.Latest, true);

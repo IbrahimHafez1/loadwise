@@ -11,7 +11,7 @@ related: [folder-boundary]
 
 ## What it flags
 
-An import crosses a boundary declared by the team, or a filename suffix occurs outside its allowed folders. Both policies are opt-in.
+A filename suffix occurs outside its allowed folders. The policy is opt-in. Imports that cross a declared boundary are reported by [`folder-boundary`](folder-boundary.md).
 
 ## Configuration
 

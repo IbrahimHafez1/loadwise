@@ -1,4 +1,5 @@
 import { ts } from '../engine/compiler.js';
+import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import type { Expression, Node, PropertyAssignment, ShorthandPropertyAssignment } from 'typescript';
 import type { CheckerAdapter, TypeAdapter } from '../../shared/types.js';
 import type { ConditionKind, QuerySite } from '../types/query-site.js';
@@ -35,11 +36,7 @@ export function newSite(orm: SchemaOrm, node: Node): QuerySite {
   return { orm, node, conditions: [], order: undefined, limited: false, uncertain: false };
 }
 
-export function unwrap(node: Expression): Expression;
-export function unwrap(node: Expression | undefined): Expression | undefined;
-export function unwrap(node: Expression | undefined): Expression | undefined {
-  return node && ts.skipOuterExpressions(node);
-}
+export { unwrap };
 
 export function isScalarType(type: TypeAdapter): boolean {
   if (type.isUnion()) return (type.types ?? []).every(isScalarType);

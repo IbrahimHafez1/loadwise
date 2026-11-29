@@ -21,6 +21,7 @@ import { checkMysqlUnit } from './rules-mysql.js';
 import { checkPostgresUnit, createPostgresRegistry } from './rules-postgres.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
+import { printTerminalLine, terminalSafe } from '../../shared/system/terminal-safe.js';
 import { findProjectRoot } from '../schema/context.js';
 import { impactByRule } from '../../reliability/rule-ids.js';
 import {
@@ -183,7 +184,7 @@ function checkMigrations(migrations: LoadedMigration[], policy: MigrationPolicy)
 function printText(result: MigrationsResult, values: MigrationOptions) {
   for (const finding of result.findings) {
     const { file, line, column, message, contextualReason } = finding;
-    console.log(
+    printTerminalLine(
       `${file}:${line}:${column} ${findingLabel(finding)} ${finding.impactLevel}: ${message}${contextualReason ? ' (' + contextualReason + ')' : ''}`,
     );
   }
@@ -204,7 +205,7 @@ async function runMigrations(argv: string[]): Promise<number> {
   if (values['write-baseline']) {
     const baselineFile = path.resolve(cwd, values.baseline ?? DEFAULT_BASELINE_NAME);
     const count = writeBaseline(baselineFile, migrations);
-    console.log(`Wrote ${count} migration file(s) to ${displayPath(baselineFile, cwd)}.`);
+    printTerminalLine(`Wrote ${count} migration file(s) to ${displayPath(baselineFile, cwd)}.`);
     return 0;
   }
   const policy = selectPolicy(values, cwd, migrations.length);
@@ -251,7 +252,7 @@ async function run(argv: string[]): Promise<number> {
   try {
     return await runMigrations(argv);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(terminalSafe(error instanceof Error ? error.message : String(error)));
     return 2;
   }
 }

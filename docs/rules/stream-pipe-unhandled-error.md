@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-`.pipe()` on a Node stream with no `error` listener and no `pipeline`/`finished` in the function, so a stream error crashes the process or leaks the file and socket. RxJS pipes are skipped; a stream known only by its name is contextual.
+`.pipe()` on a Node stream with no `error` listener and no `pipeline`/`finished` in the function, so a stream error can crash the process or leak resources. The rule skips RxJS pipes and files classified as test sources or fixtures. A stream known only by its name is contextual.
 
 ## How to review or fix
 

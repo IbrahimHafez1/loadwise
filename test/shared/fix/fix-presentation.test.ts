@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +24,7 @@ import type { FixableFinding } from '../../types/findings.js';
 import type { TestContext } from 'node:test';
 import { exampleFor } from '../../../lib/editor/performance-examples.js';
 import { packagePath, packageRoot } from '../../../lib/shared/package-root.js';
+import { tempDirectory } from '../temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 const loadwisePrettier = path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json')));
@@ -78,10 +78,7 @@ function buildFix(entry: LoadedFile, edits: TextEdit[], findingOffset: number) {
 }
 
 function temporaryDirectory(context: TestContext, prefix: string) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, prefix));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, prefix);
   return directory;
 }
 

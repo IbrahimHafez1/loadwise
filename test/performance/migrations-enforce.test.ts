@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, test } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 
 import {
@@ -18,8 +18,7 @@ import {
 import type { MigrationFinding } from '../../lib/performance/types/migration-operations.js';
 
 function temporaryDirectory(context: TestContext) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-enforce-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-enforce-');
   return directory;
 }
 

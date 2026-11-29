@@ -153,3 +153,30 @@ test('an aliased eval of a parameter is contextual, as a direct eval is', () => 
     [2],
   );
 });
+
+test('indirect eval and eval through the global object are reported', () => {
+  const source = route(
+    '(0, eval)(req.body.code);',
+    'globalThis.eval(req.body.code);',
+    "globalThis['eval'](req.body.code);",
+    '(0, globalThis.eval)(req.body.code);',
+    'window.eval(req.body.code);',
+  );
+  assert.deepEqual(findings(source, 'code-injection'), [9, 10, 11, 12, 13]);
+});
+
+test('an eval method and a shadowed global object are silent', () => {
+  const source = [
+    "import express from 'express';",
+    'const app = express();',
+    'const tools = { eval: (code: string) => code };',
+    'const globalThis = { eval: (code: string) => code };',
+    "app.post('/x', (req, res, window: { eval(code: string): void }) => {",
+    '  tools.eval(req.body.code);',
+    '  (0, tools.eval)(req.body.code);',
+    '  globalThis.eval(req.body.code);',
+    '  window.eval(req.body.code);',
+    '});',
+  ].join('\n');
+  assert.deepEqual(findings(source, 'code-injection'), []);
+});

@@ -13,6 +13,7 @@ import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-pres
 import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
 import { checkerHistory as checkerHistoryFixHistory } from '../../shared/fix/fix-history.js';
 import { attachSiteFixes, loadBuilders } from '../site-fix.js';
+import { printTerminalLine } from '../../shared/system/terminal-safe.js';
 
 type WriteTracker = ReturnType<typeof createWriteTracker>;
 type FixHistory = ReturnType<typeof checkerHistory>;
@@ -58,18 +59,18 @@ function fileAccessFor(roots: readonly string[]): FileAccess {
 function printFix(finding: FixableFinding, index: number, total: number): void {
   // Live-database findings name a table instead of a source position.
   const site = finding.file ? `${finding.file}:${finding.line}:${finding.column}` : finding.target;
-  console.log(`\n[${index}/${total}] ${site} ${findingLabel(finding)}`);
-  console.log('  ' + finding.message);
+  printTerminalLine(`\n[${index}/${total}] ${site} ${findingLabel(finding)}`);
+  printTerminalLine('  ' + finding.message);
   for (const change of finding.fix.changes) {
     if (change.create) {
-      console.log(`  ${change.file} (new file)`);
-      for (const line of change.after.split('\n')) console.log('    + ' + line);
+      printTerminalLine(`  ${change.file} (new file)`);
+      for (const line of change.after.split('\n')) printTerminalLine('    + ' + line);
       continue;
     }
-    console.log(`  ${change.file}:${change.line}`);
-    for (const line of diffLines(change.before, change.after)) console.log(line);
+    printTerminalLine(`  ${change.file}:${change.line}`);
+    for (const line of diffLines(change.before, change.after)) printTerminalLine(line);
   }
-  if (finding.fix.note) for (const line of labelledLines('Note', finding.fix.note)) console.log(line);
+  if (finding.fix.note) for (const line of labelledLines('Note', finding.fix.note)) printTerminalLine(line);
 }
 
 // Records each written change for the fix history, and for the write tracker once `commit` confirms
@@ -180,7 +181,7 @@ async function applyChosenFixes(
       if (!json) console.log('  Already applied by an earlier fix in this run.');
     } else if (reason) {
       failed.push({ id, reason });
-      if (!json) console.log(`  ${id}: not applied, ${reason}.`);
+      if (!json) printTerminalLine(`  ${id}: not applied, ${reason}.`);
     } else {
       applied.push(id);
       if (finding) history?.accept(finding);
@@ -258,7 +259,7 @@ async function applyFixes(
     const result = applyTracked(finding.fix, tracker, capture, files);
     if (result.error) {
       failed.push({ id: finding.id, reason: result.error });
-      console.log('  Skipped: ' + result.error + '.');
+      printTerminalLine('  Skipped: ' + result.error + '.');
     } else {
       applied.push(finding);
       capture.commit();
