@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { checkGraph } from '../../lib/maintainability/architecture/graph.js';
 import { loadPolicy } from '../../lib/maintainability/project.js';
 
@@ -25,8 +25,7 @@ test('folder boundaries accept an exact file name as the source or the disallowe
 });
 
 test('config folders accept a trailing slash', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'maintainability-');
   fs.writeFileSync(
     path.join(root, 'policy.json'),
     JSON.stringify({ exclude: ['generated/'], boundaries: [{ from: 'src/domain/', disallow: ['src/http/'] }] }),

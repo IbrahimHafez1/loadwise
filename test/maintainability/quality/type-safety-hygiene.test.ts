@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import ts from 'typescript';
 import { checkTypeSafetyHygiene } from '../../../lib/maintainability/quality/type-safety-hygiene.js';
 import { checkTsconfigStrictness } from '../../../lib/maintainability/quality/tsconfig-strict.js';
@@ -106,8 +106,7 @@ test('double-type-assertion leaves single and typed casts alone', () => {
 });
 
 function writeTsconfigs(context: TestContext, configs: Record<string, string>): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tsconfig-strict-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'tsconfig-strict-');
   for (const [file, text] of Object.entries(configs)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);
