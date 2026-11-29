@@ -6,6 +6,8 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { isolateHistory } from '../history-test-state.js';
+import { collidingFileIds, withFileId } from '../file-id-stats.js';
+import { initAgent as runInit } from '../../../lib/shared/agent/agent-init.js';
 
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 isolateHistory();
@@ -89,6 +91,8 @@ test('ask and auto instructions assess all findings and verify actual changes wi
     assert.match(text, /loadwise agent verify --outcomes/);
     assert.match(text, /Evaluate both generated and manual findings against the actual code, callers and tests/);
     assert.match(text, /A unified `check --config <file>` maps to `--loadwise-config <file>`/);
+    assert.match(text, /same scan use the same checker and project settings.*approved ids.*`--only <id>,<id>`/);
+    assert.match(text, /overlapping changes need a rescan.*original scoped check.*review the updated fix/);
     assert.match(
       text,
       /Performance, reliability, security and accessibility use the ids from that filtered scan without those change flags/,
@@ -120,4 +124,19 @@ test('perf agent init and maint agent init write the same single block', (contex
   }
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   assert.equal(text.match(/agent:start/g)?.length, 1);
+});
+
+test('agent init imports AGENTS.md when distinct file ids round to the same number', (context) => {
+  const root = tempRoot(context);
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), '# Claude notes\n');
+  const [agentsId, claudeId] = collidingFileIds;
+  const realStat = fs.statSync;
+  context.mock.method(fs, 'statSync', (filename: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const stats = realStat(filename, options);
+    const name = path.basename(String(filename));
+    if (!stats || (name !== 'AGENTS.md' && name !== 'CLAUDE.md')) return stats;
+    return withFileId(stats, name === 'AGENTS.md' ? agentsId : claudeId);
+  });
+  runInit(root);
+  assert.equal(fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8'), '# Claude notes\n\n@AGENTS.md\n');
 });
