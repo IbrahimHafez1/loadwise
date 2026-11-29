@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { buildFix, createFileCache, loadBuilders } from '../../lib/performance/site-fix.js';
 
@@ -22,8 +22,7 @@ export const orders = mysqlTable(
 `;
 
 function project(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'index-coverage-fix-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'index-coverage-fix-');
   fs.writeFileSync(path.join(root, 'package.json'), '{"name":"shop"}');
   fs.writeFileSync(path.join(root, 'query.ts'), 'export const run = 1;\n');
   for (const [name, contents] of Object.entries(files)) {
