@@ -219,18 +219,18 @@ test('fix --yes leaves both sides of a transaction boundary intact', (context) =
     ...fixHeader,
     'export async function notify(endpoint: string) {',
     '  await dataSource.transaction(async (manager) => {',
-    '    await fetch(endpoint);',
+    '    await fetch(endpoint, { signal: AbortSignal.timeout(1_000) });',
     "    await manager.query('select 1');",
     '  });',
     '  await dataSource.transaction(async (manager) => {',
     "    await manager.query('insert into notices default values');",
-    '    await fetch(endpoint);',
+    '    await fetch(endpoint, { signal: AbortSignal.timeout(1_000) });',
     '  });',
     '}',
   ].join('\n');
   const { root } = scanWithFixes(context, {
     'a.ts': source,
-    'globals.d.ts': files['globals.d.ts'],
+    'globals.d.ts': 'declare function fetch(url: string, options: { signal: AbortSignal }): Promise<{ ok: boolean }>;',
     'node_modules/typeorm/index.d.ts': files['node_modules/typeorm/index.d.ts'],
     'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', types: [] }, include: ['*.ts'] }),
   });

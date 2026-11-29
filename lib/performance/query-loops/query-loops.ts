@@ -33,5 +33,4 @@ function shouldReportLoopQuery(
   return !batchPredicate(filter, owner, checker, family) && !advancesPageCursor(call, owner, options, checker);
 }
 
-export type { LoopQueryOptions };
 export { isBatchCollection, isGrownLater, isMemoised, shouldReportLoopQuery };

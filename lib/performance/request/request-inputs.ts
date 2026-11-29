@@ -334,4 +334,4 @@ function memberAfterRoot(access: PropertyAccessExpression): string {
   return current.name.text;
 }
 
-export { traceInputs, boundOf, requestInputOf, chainRoot, leafName, declaredNames };
+export { traceInputs, boundOf, requestInputOf, chainRoot, leafName };
