@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import { signalDirectory } from '../../lib/shared/agent/notify-editor.js';
 
 test('successful source scans consume only active editor registrations, with identical CLI output', () => {
   const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'maint-editor-refresh-'));
+  const root = createTempDirectory('maint-editor-refresh-');
   const directory = signalDirectory(root);
   const registration = path.join(directory, 'watch-' + '1'.repeat(32));
   const source = path.join(root, 'sample.ts');
@@ -33,7 +31,6 @@ test('successful source scans consume only active editor registrations, with ide
   } finally {
     fs.rmSync(registration, { force: true });
     if (fs.existsSync(directory)) fs.rmdirSync(directory);
-    fs.unlinkSync(source);
-    fs.rmdirSync(root);
+    removeTempDirectory(root);
   }
 });

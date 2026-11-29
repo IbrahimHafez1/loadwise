@@ -2,14 +2,14 @@
 // steps, re-created indexes and baseline dumps.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { checkRedundantSchemaIndexes } from '../../../lib/performance/index-rules/redundant-indexes.js';
 import type { FileMap } from '../../types/project-files.js';
 
 function findingsOf(files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-redundant-migrations-'));
+  const root = createTempDirectory('loadwise-redundant-migrations-');
   try {
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies: { pg: '8.0.0' } }));
     for (const [name, contents] of Object.entries(files)) {
@@ -18,7 +18,7 @@ function findingsOf(files: FileMap) {
     }
     return checkRedundantSchemaIndexes(root).map(({ file, line }) => [path.basename(file ?? ''), line]);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 
