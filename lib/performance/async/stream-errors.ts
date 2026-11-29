@@ -12,18 +12,21 @@ import {
   parameterName,
 } from '../request/request-handlers.js';
 import { traceInputs, requestInputOf, chainRoot } from '../request/request-inputs.js';
+import {
+  createJsonInputOrigin,
+  hasRequestDecorator,
+  MAX_ALIAS_DEPTH,
+  PATH_BUILDERS,
+  READ_FILE,
+  STRING_CONVERSIONS,
+} from './json-input-origin.js';
+import type { OutsideInputKind } from './json-input-origin.js';
 import { createJsonParseContext } from '../collections/json-parse-context.js';
 import { isTestSource, isToolingSource } from '../analysis/review-context.js';
-import {
-  isUnshadowedGlobal,
-  staticMemberName,
-  staticPropertyName,
-  unwrapExpression,
-} from '../../shared/analysis/ast-semantics.js';
+import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type {
   BindingElement,
   CallExpression,
-  ElementAccessExpression,
   Expression,
   FunctionDeclaration,
   FunctionLikeDeclaration,
@@ -31,22 +34,15 @@ import type {
   Node,
   ParameterDeclaration,
   PrefixUnaryExpression,
-  PropertyAccessExpression,
   SignatureDeclaration,
   SourceFile,
   VariableDeclaration,
 } from 'typescript';
-import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
+import type { PerformanceRuleContext } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import type { MethodCall } from '../types/method-call.js';
 import type { RequestHandlerFunction } from '../types/request-handler.js';
 import type { InputSourceOf } from '../types/request-input.js';
-
-/**
- * What kind of outside data a value is: a file next to the code, a read file, a call, the
- * environment, a request or a message.
- */
-type OutsideInputKind = 'local-file' | 'file' | 'call' | 'env' | 'request' | 'message';
 
 const PIPE_RULE = 'stream-pipe-unhandled-error';
 const PARSE_RULE = 'json-parse-unguarded';
@@ -68,16 +64,6 @@ const COMPLETION_HELPERS = new Set(['pipeline', 'finished', 'eos', 'pump', 'endO
 const RXJS_MODULE = /^rxjs(?:\/|$)/;
 const OBSERVABLE_TYPES = /^(?:Observable|Subject|BehaviorSubject|ReplaySubject|AsyncSubject|ConnectableObservable)$/;
 const NODE_TYPES_PACKAGES = ['@types/node'];
-
-const REQUEST_MEMBERS = new Set(['body', 'query', 'params', 'headers', 'cookies', 'signedCookies']);
-const REQUEST_DECORATORS = new Set(['Body', 'Query', 'Param', 'Headers']);
-const REQUEST_OBJECT = /^req(?:uest)?$/;
-const MESSAGE_ROOT = /msg|message|event|record|job|payload|delivery|envelope/i;
-const MESSAGE_MEMBERS = new Set(['data', 'value', 'content', 'body']);
-const READ_FILE = /^readFile(?:Sync)?$/;
-const BROWSER_STORAGE = new Set(['localStorage', 'sessionStorage']);
-const STRING_CONVERSIONS = new Set(['toString', 'trim', 'String']);
-const MAX_ALIAS_DEPTH = 3;
 
 const NUMBER_PARSERS = new Set(['Number', 'parseInt', 'parseFloat', 'Number.parseInt', 'Number.parseFloat']);
 const NUMBER_CHECKS = new Set([
@@ -351,207 +337,6 @@ function isGuardedByEveryCaller(node: Node): boolean {
   return callerCount > 0 && allGuarded;
 }
 
-function hasRequestDecorator(parameter: ParameterDeclaration): boolean {
-  return !!parameter.modifiers?.some(
-    (modifier) =>
-      ts.isDecorator(modifier) &&
-      ts.isCallExpression(modifier.expression) &&
-      ts.isIdentifier(modifier.expression.expression) &&
-      REQUEST_DECORATORS.has(modifier.expression.expression.text),
-  );
-}
-
-function declaringParameter(identifier: Identifier): ParameterDeclaration | undefined {
-  for (let scope = enclosingFunction(identifier); scope; scope = enclosingFunction(scope)) {
-    const parameter = scope.parameters.find((item) => parameterName(item) === identifier.text);
-    if (parameter) return parameter;
-  }
-}
-
-function firstMember(access: PropertyAccessExpression | ElementAccessExpression): string | undefined {
-  let current: PropertyAccessExpression | ElementAccessExpression = access;
-  while (ts.isPropertyAccessExpression(current.expression) || ts.isElementAccessExpression(current.expression))
-    current = current.expression;
-  if (ts.isPropertyAccessExpression(current)) return current.name.text;
-}
-
-function isRequestRead(value: Expression, checker: CheckerAdapter): boolean {
-  const root = chainRoot(value);
-  if (!ts.isIdentifier(root)) return false;
-  const parameter = checker.getSymbolAtLocation(root)?.declarations?.find(ts.isParameter);
-  if (!parameter) return false;
-  if (hasRequestDecorator(parameter)) return true;
-  if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return false;
-  const member = firstMember(value);
-  return REQUEST_OBJECT.test(root.text) && member !== undefined && REQUEST_MEMBERS.has(member);
-}
-
-function isMessagePayload(value: Expression): boolean {
-  if (!ts.isPropertyAccessExpression(value) || !MESSAGE_MEMBERS.has(value.name.text)) return false;
-  const root = chainRoot(value);
-  return ts.isIdentifier(root) && MESSAGE_ROOT.test(root.text);
-}
-
-function isOutsideCall(call: CallExpression): boolean {
-  const callee = ts.skipOuterExpressions(call.expression);
-  const name = calleeName(call) ?? '';
-  if (READ_FILE.test(name)) return true;
-  if (!ts.isPropertyAccessExpression(callee)) return false;
-  const receiver = ts.skipOuterExpressions(callee.expression);
-  if (name === 'getItem') return ts.isIdentifier(receiver) && BROWSER_STORAGE.has(receiver.text);
-  // `await response.text()` on a fetch Response.
-  return name === 'text' && call.arguments.length === 0 && ts.isAwaitExpression(call.parent);
-}
-
-// A file the tool ships next to its own code, such as `path.join(path.resolve(import.meta.dirname, '..'),
-// 'package.json')`, is not outside input: it is as trustworthy as the code that reads it. Every
-// other path part must be a literal, so
-// `path.join(import.meta.dirname, 'uploads', name)` still counts as outside input.
-function isBundledPath(node: Node, depth = 0): boolean {
-  const value = ts.skipOuterExpressions(node);
-  if (ts.isIdentifier(value)) {
-    if (value.text === '__dirname' || value.text === 'import.meta.dirname') return true;
-    const initializer = depth < MAX_ALIAS_DEPTH ? localInitializer(value) : undefined;
-    return !!initializer && isBundledPath(initializer, depth + 1);
-  }
-  if (!ts.isCallExpression(value)) return false;
-  const parts = value.arguments;
-  return (
-    parts.some((part) => isBundledPath(part, depth)) &&
-    parts.every((part) => ts.isStringLiteralLike(part) || isBundledPath(part, depth))
-  );
-}
-
-const PATH_BUILDERS = new Set(['join', 'resolve', 'normalize']);
-const DIRECTORY_LISTINGS = new Set(['readdir', 'readdirSync']);
-
-// `await readdir("fixed/folder")` or `readdirSync(...)`, with the folder itself project-local.
-function isLocalDirectoryListing(node: Node, depth: number): boolean {
-  let value = ts.skipOuterExpressions(node);
-  while (ts.isAwaitExpression(value)) value = ts.skipOuterExpressions(value.expression);
-  if (ts.isIdentifier(value) && depth < MAX_ALIAS_DEPTH) {
-    const initializer = localInitializer(value);
-    return !!initializer && isLocalDirectoryListing(initializer, depth + 1);
-  }
-  return (
-    ts.isCallExpression(value) &&
-    DIRECTORY_LISTINGS.has(calleeName(value) ?? '') &&
-    !!value.arguments[0] &&
-    isProjectLocalPath(value.arguments[0], depth)
-  );
-}
-
-// A file name taken from the listing of a fixed folder: `files.map((name) => ...)` over
-// `readdir("fixed/")`.
-function isListedFileName(identifier: Identifier, depth: number): boolean {
-  const parameter = declaringParameter(identifier);
-  const callback = parameter?.parent;
-  const call = callback?.parent;
-  if (!callback || !call || !ts.isCallExpression(call) || call.arguments[0] !== callback) return false;
-  if (callback.parameters[0] !== parameter || !ts.isPropertyAccessExpression(call.expression)) return false;
-  return isLocalDirectoryListing(call.expression.expression, depth + 1);
-}
-
-// A path built only from literals, `import.meta.dirname`, `process.cwd()` and the file names of a fixed
-// folder: it is read from the project's own disk, and no request can steer it.
-function isProjectLocalPath(node: Node, depth = 0): boolean {
-  const value = ts.skipOuterExpressions(node);
-  if (
-    ts.isStringLiteralLike(value) ||
-    value.getText() === '__dirname' ||
-    value.getText() === 'import.meta.dirname' ||
-    value.getText() === 'process.cwd()'
-  )
-    return true;
-  if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken)
-    return isProjectLocalPath(value.left, depth) && isProjectLocalPath(value.right, depth);
-  if (ts.isTemplateExpression(value))
-    return value.templateSpans.every((span) => isProjectLocalPath(span.expression, depth));
-  if (ts.isCallExpression(value))
-    return (
-      PATH_BUILDERS.has(calleeName(value) ?? '') && value.arguments.every((part) => isProjectLocalPath(part, depth))
-    );
-  if (!ts.isIdentifier(value) || depth >= MAX_ALIAS_DEPTH) return false;
-  const initializer = localInitializer(value);
-  if (initializer) return isProjectLocalPath(initializer, depth + 1);
-  return isListedFileName(value, depth);
-}
-
-function isEnvRead(value: Node): boolean {
-  const text = value.getText();
-  return /^process\.env(?:\.|\[)/.test(text);
-}
-
-// Which kind of outside input `value` is, following string conversions and local aliases.
-function outsideInput(node: Expression, checker: CheckerAdapter, depth = 0): OutsideInputKind | undefined {
-  const value = ts.skipOuterExpressions(node);
-  if (ts.isAwaitExpression(value)) return outsideInput(value.expression, checker, depth);
-  if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
-    return outsideInput(value.left, checker, depth);
-  if (ts.isCallExpression(value)) {
-    const name = calleeName(value) ?? '';
-    if (STRING_CONVERSIONS.has(name)) {
-      const inner = ts.isPropertyAccessExpression(value.expression) ? value.expression.expression : value.arguments[0];
-      return inner && outsideInput(inner, checker, depth);
-    }
-    if (READ_FILE.test(name) && value.arguments[0] && isBundledPath(value.arguments[0])) return undefined;
-    if (READ_FILE.test(name) && value.arguments[0] && isProjectLocalPath(value.arguments[0])) return 'local-file';
-    return isOutsideCall(value) ? (READ_FILE.test(name) ? 'file' : 'call') : undefined;
-  }
-  if (isEnvRead(value)) return 'env';
-  if (isRequestRead(value, checker)) return 'request';
-  if (isMessagePayload(value)) return 'message';
-  if (ts.isIdentifier(value) && depth < MAX_ALIAS_DEPTH) {
-    const declaration = checker.getSymbolAtLocation(value)?.declarations?.[0];
-    if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)
-      return outsideInput(declaration.initializer, checker, depth + 1);
-    if (declaration && ts.isBindingElement(declaration)) return destructuredRequestField(declaration, checker, depth);
-  }
-}
-
-// `const { raw } = req.body` and `const { body } = req`: a field taken from request input is request
-// input. Other kinds stay out, because a field of a file's text or of an environment string is not
-// the outside text itself.
-function destructuredRequestField(
-  element: BindingElement,
-  checker: CheckerAdapter,
-  depth: number,
-): OutsideInputKind | undefined {
-  let root = element;
-  while (true) {
-    if (root.dotDotDotToken || !ts.isObjectBindingPattern(root.parent)) return;
-    const owner = root.parent.parent;
-    if (!ts.isBindingElement(owner)) break;
-    root = owner;
-  }
-  const variable = root.parent.parent;
-  if (!ts.isVariableDeclaration(variable) || !variable.initializer) return;
-  if (!(variable.parent.flags & ts.NodeFlags.Const)) return;
-  const source = unwrapExpression(variable.initializer);
-  const field = staticPropertyName(root.propertyName ?? (ts.isIdentifier(root.name) ? root.name : undefined));
-  const leafField = staticPropertyName(
-    element.propertyName ?? (ts.isIdentifier(element.name) ? element.name : undefined),
-  );
-  if (leafField === 'length') {
-    const sourceType = checker.getTypeAtLocation(element.parent);
-    const length = checker.getTypeAtLocation(element.name);
-    // Fixed-length tuples expose a numeric literal for length on both engines.
-    if (
-      sourceType.flags & ts.TypeFlags.StringLike ||
-      checker.isArrayType(sourceType) ||
-      (length.isNumberLiteral() && Number.isSafeInteger(length.value))
-    )
-      return;
-  }
-  if (ts.isIdentifier(source)) {
-    const parameter = checker.getSymbolAtLocation(source)?.declarations?.find(ts.isParameter);
-    if (parameter && hasRequestDecorator(parameter)) return 'request';
-    if (parameter && REQUEST_OBJECT.test(source.text))
-      return field !== undefined && REQUEST_MEMBERS.has(field) ? 'request' : undefined;
-  }
-  return outsideInput(source, checker, depth + 1) === 'request' ? 'request' : undefined;
-}
-
 function usesExpress5(context: PerformanceRuleContext, sourceFile: SourceFile): boolean {
   const major = expressMajor(context.program, sourceFile.fileName);
   return major !== undefined && major >= FIRST_EXPRESS_MAJOR_FORWARDING_REJECTIONS;
@@ -560,6 +345,8 @@ function usesExpress5(context: PerformanceRuleContext, sourceFile: SourceFile): 
 function isAsync(fn: FunctionLikeDeclaration): boolean {
   return !!fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
 }
+
+const outsideInput = createJsonInputOrigin({ localInitializer, enclosingFunction });
 
 const { localManifestReason, isCommandCallback, isResponseJsonWrapper } = createJsonParseContext({
   READ_FILE,
