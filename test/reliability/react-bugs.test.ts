@@ -1216,6 +1216,53 @@ test('react-state-mutated-in-place applies awaited callback changes after the wa
     assert.deepEqual(reports(statements), [], statements);
 });
 
+// For a function with no setter call besides those in `statements`.
+function updateReports(statements: string): string[] {
+  return ruleIds(`${reactImport}declare function load(id: number): Promise<number>;
+  export function View() {
+    const [items, setItems] = useState<number[]>([]);
+    async function update() { ${statements} }
+    return null;
+  }`);
+}
+
+test('react-state-mutated-in-place applies what a started async callback changes before it first waits', () => {
+  const inAll = (work: string) => `await Promise.all([${work}, (setItems(items), Promise.resolve())]);`;
+  const mapped = (body: string) => inAll(`...[1].map(async (id) => ${body})`);
+  const push = "items['push'](id);";
+  for (const statements of [
+    mapped(`{ ${push} await load(id); }`),
+    mapped("{ const next = items['push'](id); await load(next); }"),
+    mapped("items['push'](id)"),
+    inAll("(async () => { items['push'](0); await load(0); })()"),
+    `try { await Promise.all([Promise.reject(0), ...[1].map(async (id) => { ${push} })]); } catch { setItems(items); }`,
+    // The callback's own setter call is reported once, although its change is also applied to the caller.
+    `await Promise.all([1].map(async (id) => { ${push} setItems(items); await load(id); }));`,
+  ])
+    assert.deepEqual(updateReports(statements), mutationRule, statements);
+  for (const statements of [
+    mapped(`{ await load(id); ${push} }`),
+    mapped("{ items['push'](await load(id)); }"),
+    mapped(`{ if (id) await load(id); ${push} }`),
+    mapped(`{ for (const row of [id]) await load(row); ${push} }`),
+    inAll("load(0).then(async () => { items['push'](0); })"),
+  ])
+    assert.deepEqual(updateReports(statements), [], statements);
+});
+
+test('react-state-mutated-in-place follows a wrapped first promise step into the next one', () => {
+  const first = "load(0).then((() => { items['push'](1); }) as () => void)";
+  const setter = '() => { setItems(items); }';
+  for (const statements of [`await ${first}.then(${setter});`, `await (${first} as Promise<void>).then(${setter});`])
+    assert.deepEqual(updateReports(statements), mutationRule, statements);
+  for (const statements of [
+    `await ${first}.catch(${setter});`,
+    `await (${first} as Promise<void>).then(undefined, ${setter});`,
+    `await Promise.all([${first}, load(1).then(${setter})]);`,
+  ])
+    assert.deepEqual(updateReports(statements), [], statements);
+});
+
 test('react-state-mutated-in-place does not trust a state binding rebound before a deferred read', () => {
   const reports = (statements: string) =>
     ruleIds(`${reactImport}export function View() {

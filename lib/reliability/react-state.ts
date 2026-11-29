@@ -12,6 +12,7 @@ import {
   isMemberReceiver,
   mayRunAfterSiblings,
   memberNode,
+  synchronousPrefixEnd,
 } from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { isAlwaysInState } from './react-state-initial.js';
@@ -485,10 +486,14 @@ function walkRunningCode(
   // Changes known only because a `Promise.all` succeeded, so a `catch` must not rely on them.
   let successOnly = new Set<object>();
   const pendingByReceiver = new Map<Node, Set<object>>();
+  // Where the running `async` callback's synchronous prefix ends, and what had changed by then.
+  let prefixEnd: Node | undefined;
+  let changedInPrefix = new Set<object>();
 
   function walk(node: Node): void {
     if (ts.isCallExpression(node) && isMemberReceiver(node)) walkReceiver(node);
     else dispatch(node);
+    if (node === prefixEnd) changedInPrefix = new Set(mutated);
   }
 
   function dispatch(node: Node) {
@@ -565,18 +570,25 @@ function walkRunningCode(
     replaceMembers(mutated, mutatedBefore);
   }
 
-  // The callback sees what the promise it follows has done. What it changes itself stays pending for its siblings.
+  // The callback sees what the promise it follows has done. What it changes itself stays pending for its siblings,
+  // except what an `async` function does before it can first suspend.
   function walkLater(callback: Node) {
     const before = new Set(mutated);
     const receiver = fulfilledReceiverOf(callback, checker);
     for (const symbol of (receiver && pendingByReceiver.get(receiver)) ?? []) mutated.add(symbol);
     const outerPending = pending;
+    const outerPrefixEnd = prefixEnd;
+    const outerChangedInPrefix = changedInPrefix;
     pending = new Set();
+    prefixEnd = synchronousPrefixEnd(callback, checker);
+    changedInPrefix = new Set();
     walkSkippable(callback);
     for (const symbol of mutated) if (!before.has(symbol)) outerPending.add(symbol);
     for (const symbol of pending) outerPending.add(symbol);
     pending = outerPending;
-    replaceMembers(mutated, before);
+    replaceMembers(mutated, new Set([...before, ...changedInPrefix]));
+    prefixEnd = outerPrefixEnd;
+    changedInPrefix = outerChangedInPrefix;
   }
 
   // Keeps what one promise leaves pending apart from its siblings, for the step chained onto it.

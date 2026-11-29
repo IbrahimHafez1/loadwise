@@ -232,6 +232,30 @@ function mayRunAfterSiblings(callback: Node, checker: CheckerAdapter): boolean {
   return isAsync(callback) || Boolean(promiseStepOf(callback, checker));
 }
 
+function suspends(node: Node): boolean {
+  if (ts.isAwaitExpression(node)) return true;
+  return !ts.isFunctionLike(node) && Boolean(ts.forEachChild(node, (child) => suspends(child) || undefined));
+}
+
+// The end of what an `async` function surely runs before its caller continues: a concise body, or the leading
+// expression, variable and `return` statements before the first `await`. A branch, loop or block ends this prefix
+// instead of being interpreted. A promise reaction runs nothing before its caller continues.
+function synchronousPrefixEnd(callback: Node, checker: CheckerAdapter): Node | undefined {
+  if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return;
+  if (!isAsync(callback) || promiseStepOf(callback, checker)) return;
+  const { body } = callback;
+  if (!ts.isBlock(body)) return suspends(body) ? undefined : body;
+  let end: Node | undefined;
+  for (const statement of body.statements) {
+    const isPlain =
+      ts.isExpressionStatement(statement) || ts.isVariableStatement(statement) || ts.isReturnStatement(statement);
+    if (!isPlain || suspends(statement)) break;
+    end = statement;
+    if (ts.isReturnStatement(statement)) break;
+  }
+  return end;
+}
+
 // Whether `node` is what a member is read from, as in `load().then`.
 function isMemberReceiver(node: Node): boolean {
   const value = outermostWrapper(node);
@@ -376,4 +400,5 @@ export {
   isMemberReceiver,
   mayRunAfterSiblings,
   memberNode,
+  synchronousPrefixEnd,
 };
