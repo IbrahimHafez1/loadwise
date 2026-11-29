@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import ts from 'typescript';
 import * as helpers from '../helpers.js';
+import { checkPostgresCall } from '../../../lib/performance/datastores/postgres.js';
 import type { Finding } from '../../../lib/shared/types.js';
 
 // These fixtures use `SELECT *` freely; sql-select-star-in-query has its own tests, so the
@@ -132,6 +134,44 @@ async function record(client: PoolClient, lookup: { query(value: string): Promis
   assert.deepEqual(
     findings.map(({ ruleId, line }) => [ruleId, line]),
     [['pg-query-in-loop', 5]],
+  );
+});
+
+test('pg reevaluates ordered queries when the same loop is analyzed in another context', () => {
+  helpers.withProgram(
+    `import type { PoolClient } from 'pg';
+async function record(client: PoolClient, lookup: PoolClient, batches: { statements: string[]; id: number }[]) {
+  for (const batch of batches) {
+    for (const statement of batch.statements) await lookup['query'](statement);
+    await client.query('INSERT INTO journal(id) VALUES ($1)', [batch.id]);
+  }
+}`,
+    pgFiles,
+    (program, sourceFile) => {
+      const calls: ts.CallExpression[] = [];
+      function visit(node: ts.Node) {
+        if (ts.isCallExpression(node)) calls.push(node);
+        ts.forEachChild(node, visit);
+      }
+      visit(sourceFile);
+      assert.equal(calls.length, 2);
+
+      function ruleIds(lookupIsPg: boolean) {
+        const reported: string[] = [];
+        checkPostgresCall(
+          calls[1],
+          helpers.createRuleContext(program, {
+            isRepeated: () => true,
+            isPackageType: (receiver) => receiver.getText(sourceFile) === 'client' || lookupIsPg,
+            report: (_node, ruleId) => reported.push(ruleId),
+          }),
+        );
+        return reported;
+      }
+
+      assert.deepEqual(ruleIds(true), []);
+      assert.deepEqual(ruleIds(false), ['pg-query-in-loop']);
+    },
   );
 });
 

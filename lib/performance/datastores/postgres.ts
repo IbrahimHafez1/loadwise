@@ -90,14 +90,19 @@ function runsLoopItemAsSql(call: CallExpression, checker: CheckerAdapter) {
 }
 
 // A loop that applies raw SQL items in order (a migration runner) also writes its ledger row in
-// that order. Memoized per loop so many queries in one loop body do not each rescan it.
-const orderedStatementOwners = new WeakMap<RepeatOwner, boolean>();
+// that order. Each analysis context memoizes its own results because they depend on type information.
+const orderedStatementOwners = new WeakMap<PerformanceRuleContext, WeakMap<RepeatOwner, boolean>>();
 
 function appliesOrderedStatements(owner: RepeatOwner, context: PerformanceRuleContext) {
-  let result = orderedStatementOwners.get(owner);
+  let owners = orderedStatementOwners.get(context);
+  if (!owners) {
+    owners = new WeakMap();
+    orderedStatementOwners.set(context, owners);
+  }
+  let result = owners.get(owner);
   if (result === undefined) {
     result = scansOrderedStatements(owner, context);
-    orderedStatementOwners.set(owner, result);
+    owners.set(owner, result);
   }
   return result;
 }
