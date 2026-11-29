@@ -593,12 +593,12 @@ test('react-state-mutated-in-place keeps a reassigned alias inside its branch', 
     'let alias = [...items]; if (item > 0) { alias = items; } else { alias.push(item); setItems(items); }',
     'let alias = [...items]; if (item > 0) { alias = items; return; } alias.push(item); setItems(items);',
     'const [others] = useState<number[]>([]); let alias; if (item > 0) { alias = items; } else { alias = others; } alias.push(item); setItems(items);',
+    'let alias = [...items]; if (item > 0) { alias = items; } alias.push(item); setItems(items);',
+    'let alias = [...items]; for (const step of items) { if (step > 0) { alias = items; } alias.push(item); } setItems(items);',
   ];
   for (const statements of quiet) assert.deepEqual(mutationReports(statements), [], statements);
   const flagged = [
     'let alias = [...items]; if (item > 0) { alias = items; alias.push(item); setItems(items); }',
-    'let alias = [...items]; if (item > 0) { alias = items; } alias.push(item); setItems(items);',
-    'let alias = [...items]; for (const step of items) { if (step > 0) { alias = items; } alias.push(item); } setItems(items);',
     'let alias = [...items]; if (item > 0) { alias = items; } else { alias = items; } alias.push(item); setItems(items);',
     'const alias = items; if (item > 0) { item += 1; } alias.push(item); setItems(items);',
   ];
@@ -727,23 +727,24 @@ test('react-state-mutated-in-place captures the receiver before its computed key
 test('react-state-mutated-in-place runs a for increment after the body', () => {
   const loop = (body: string) => `for (let i = 0; i < 1; i++, alias = items) { ${body} }`;
   assertMutationReports(
+    [`let alias = items; ${loop("alias['push'](item);")} setItems(items);`],
     [
-      `let alias = items; ${loop("alias['push'](item);")} setItems(items);`,
+      `let alias = [...items]; ${loop("alias['push'](item);")} setItems(items);`,
+      // The loop may not run, so what its increment assigns is not known afterwards.
       `let alias = [...items]; ${loop('')} alias.push(item); setItems(items);`,
     ],
-    [`let alias = [...items]; ${loop("alias['push'](item);")} setItems(items);`],
   );
 });
 
-test('react-state-mutated-in-place trusts a one-branch alias only outside later conditions', () => {
+test('react-state-mutated-in-place does not trust an alias set on only one branch', () => {
   const maybe = 'let alias = [...items]; if (item > 0) alias = items;';
   assertMutationReports(
     [
-      `${maybe} alias.push(item); setItems(items);`,
-      `${maybe} if (item > 1) { item += 1; } alias.push(item); setItems(items);`,
       'let alias = [...items]; if (item > 0) alias = items; else alias = items; if (item <= 0) { alias.push(item); setItems(items); }',
     ],
     [
+      `${maybe} alias.push(item); setItems(items);`,
+      `${maybe} if (item > 1) { item += 1; } alias.push(item); setItems(items);`,
       `${maybe} if (!(item > 0)) { alias['push'](item); setItems(items); }`,
       `${maybe} if (item > 0) return; alias.push(item); setItems(items);`,
       `${maybe} const second = alias; if (item <= 0) { second.push(item); } setItems(items);`,
@@ -764,11 +765,11 @@ test('react-state-mutated-in-place ignores a replaced state binding', () => {
     "items['push'](item); items = [...items]; setItems(items);",
     'items = [...items]; items.push(item); setItems(items);',
     'items.push(item); if (item > 0) { items = []; } else { items = [item]; } setItems(items);',
+    'items.push(item); if (item > 0) { items = []; } setItems(items);',
   ])
     assert.deepEqual(view(statements), [], statements);
   for (const statements of [
     'items.push(item); setItems(items); items = [];',
-    'items.push(item); if (item > 0) { items = []; } setItems(items);',
     'const original = items; items.push(item); items = []; items = original; setItems(items);',
   ])
     assert.deepEqual(view(statements), mutationRule, statements);
@@ -815,6 +816,108 @@ test('React state checks skip a setter binding that is replaced', () => {
       assert.deepEqual(setterReports('let', `${replacement} ${use}`), [], `${replacement} ${use}`);
     assert.deepEqual(setterReports('var', `var setItems = () => {}; ${use}`), [], use);
   }
+});
+
+test('react-state-mutated-in-place keeps an assigned alias out of paths that may not run it', () => {
+  const copy = 'let alias = [...items]; const ready = item > 0;';
+  const use = 'alias.push(item); setItems(items);';
+  assertMutationReports(
+    [
+      `${copy} switch (item) { case 1: alias = items; ${use} }`,
+      `${copy} ready && ((alias = items), alias.push(item), setItems(items));`,
+      `${copy} while (item > 5) { alias = items; ${use} item--; }`,
+      `${copy} try { alias = items; alias.push(item); } finally { setItems(items); }`,
+      `const alias = items; item > 0 && item--; while (item > 5) item--; ${use}`,
+    ],
+    [
+      `${copy} switch (item) { case 1: alias = items; break; case 2: ${use} }`,
+      `${copy} ready && (alias = items); if (!ready) { ${use} }`,
+      `${copy} ready || (alias = items); if (ready) { ${use} }`,
+      `${copy} const known = ready ? item : undefined; known ?? (alias = items); ${use}`,
+      `${copy} while (item > 5) { alias = items; item--; } if (item <= 0) { ${use} }`,
+      `${copy} for (; item > 5; item--) alias = items; ${use}`,
+      `${copy} for (const step of items) alias = items; ${use}`,
+      `${copy} try { alias = items; } catch { ${use} }`,
+      `${copy} if (ready) { alias = items; { return; } } ${use}`,
+      `${copy} skip: { if (ready) break skip; alias = items; } ${use}`,
+      `${copy} (item as any).log?.(alias = items); ${use}`,
+      `${copy} [].forEach(() => { alias = items; }); ${use}`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place keeps what the caller knows when a callback or loop only exits', () => {
+  const twoReturns = '[item].map((value) => { if (value > 1) { return 1; } else { return 2; } });';
+  const twoJumps = 'for (const step of items) { if (step > 0) { break; } else { continue; } }';
+  assertMutationReports(
+    [
+      `const alias = items; ${twoReturns} alias.push(item); setItems(items);`,
+      `items.push(item); ${twoReturns} setItems(items);`,
+      `const alias = items; ${twoJumps} alias.push(item); setItems(items);`,
+    ],
+    [`const alias = [...items]; ${twoReturns} alias.push(item); setItems(items);`],
+  );
+});
+
+test('react-state-mutated-in-place runs only callbacks of known built-in methods before the setter', () => {
+  const push = '(value: any) => items.push(value)';
+  assertMutationReports(
+    [
+      `new Set([item]).forEach(${push}); setItems(items);`,
+      `Array.from([item], ${push}); setItems(items);`,
+      `[item]['forEach'](${push}); setItems(items);`,
+      `new Uint8Array(1).forEach(${push}); setItems(items);`,
+      `'a'.replace('a', () => String(items.push(item))); setItems(items);`,
+    ],
+    [
+      `const stream = { map(callback: (value: number) => void) { setTimeout(() => callback(1)); } }; stream.map(${push}); setItems(items);`,
+      `function startTransition(callback: () => void) { setTimeout(callback); } startTransition(() => { items['push'](item); }); setItems(items);`,
+      `[item].forEach(async (value) => { await null; items['push'](value); }); setItems(items);`,
+      `[item].map(function* (value) { items.push(value); }); setItems(items);`,
+      `(item as any).forEach(${push}); setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place runs callbacks of React functions imported from React', () => {
+  const reports = (statement: string) =>
+    ruleIds(`import * as React from 'react';
+    import { startTransition, useState, useTransition } from 'react';
+    import { flushSync, unstable_batchedUpdates as batched } from 'react-dom';
+    export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      const [, start] = useTransition();
+      function update(item: number) {
+        ${statement}(() => { items.push(item); }); setItems(items);
+      }
+      return null;
+    }`);
+  for (const callee of ['startTransition', 'React.startTransition', 'flushSync', 'batched', 'start'])
+    assert.deepEqual(reports(callee), mutationRule, callee);
+  assert.deepEqual(reports('queueMicrotask'), []);
+});
+
+test('react-state-mutated-in-place trusts state initialized with only null or undefined', () => {
+  for (const state of ['(null)', '(undefined)'])
+    assert.deepEqual(stateReports(state, 'items.push(item); setItems(items);'), mutationRule, state);
+});
+
+test('React state checks keep a setter call that runs before a later replacement in its block', () => {
+  const replace = 'setItems = () => {};';
+  const update = (body: string) => `function update(item: number) { ${body} }`;
+  const mutation = 'items.push(item); setItems(items);';
+  assert.deepEqual(setterReports('let', update(`${mutation} ${replace}`)), mutationRule);
+  assert.deepEqual(setterReports('let', update(`if (item > 0) { ${mutation} } ${replace}`)), mutationRule);
+  for (const body of [
+    `items.push(item); ${replace} setItems(items);`,
+    `items.push(item); const later = () => setItems(items); ${replace} later();`,
+    `${mutation} if (item > 0) ${replace}`,
+  ])
+    assert.deepEqual(setterReports('let', update(body)), [], body);
+  assert.deepEqual(setterReports('let', `useEffect(() => { setItems([]); ${replace} });`), [
+    'react-effect-sets-state-every-render',
+  ]);
+  assert.deepEqual(setterReports('let', `useEffect(() => { setItems([]); }); ${replace}`), []);
 });
 
 test('React effect checks skip a mutable callback declared in another script file', () => {

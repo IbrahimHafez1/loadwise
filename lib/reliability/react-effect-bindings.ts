@@ -41,6 +41,16 @@ function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | 
   return hook && REACT_EFFECTS.has(hook) ? node : undefined;
 }
 
+// The statement `target = value;` that writes `target`, when it runs as part of `owner` itself.
+function assignmentStatementOf(target: Node, owner: Node | undefined): Node | undefined {
+  const statement = ts.findAncestor(target, ts.isStatement);
+  const assignment = statement && ts.isExpressionStatement(statement) && unwrapExpression(statement.expression);
+  if (!statement || !assignment || !ts.isBinaryExpression(assignment)) return;
+  if (!isAssignmentOperator(assignment.operatorToken.kind)) return;
+  if (ts.findAncestor(target, ts.isFunctionLike) !== owner) return;
+  return target.pos >= assignment.left.pos && target.end <= assignment.left.end ? statement : undefined;
+}
+
 // A variable initializer is evidence for the callback only while its binding remains unchanged.
 function stableEffectCallback(effect: CallExpression, checker: CheckerAdapter): Expression | undefined {
   const callback = unwrapExpression(effect.arguments[0]);
@@ -87,18 +97,8 @@ function stableEffectCallback(effect: CallExpression, checker: CheckerAdapter): 
           ? checker.getShorthandAssignmentValueSymbol(parent)
           : checker.getSymbolAtLocation(node);
       if (target === symbol) {
-        const statement = ts.findAncestor(node, ts.isStatement);
-        const assignment = statement && ts.isExpressionStatement(statement) && unwrapExpression(statement.expression);
-        return !(
-          statement &&
-          assignment &&
-          ts.isBinaryExpression(assignment) &&
-          isAssignmentOperator(assignment.operatorToken.kind) &&
-          ts.findAncestor(node, ts.isFunctionLike) === owner &&
-          node.pos >= assignment.left.pos &&
-          node.end <= assignment.left.end &&
-          laterStatement(statement)
-        );
+        const statement = assignmentStatementOf(node, owner);
+        return !(statement && laterStatement(statement));
       }
     }
     return ts.forEachChild(node, hasWrite) ?? false;
@@ -107,4 +107,4 @@ function stableEffectCallback(effect: CallExpression, checker: CheckerAdapter): 
   return hasWrite(scope) ? undefined : callback;
 }
 
-export { reactEffectCall, stableEffectCallback };
+export { assignmentStatementOf, reactEffectCall, stableEffectCallback };

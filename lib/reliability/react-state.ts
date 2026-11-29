@@ -1,7 +1,8 @@
 // React state bindings from `useState`, and the rule for state changed in place and passed back to its own setter.
-import { ts } from '../performance/engine/compiler.js';
+import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
 import { staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
@@ -13,17 +14,9 @@ interface StateSetter {
   stateSymbol: object | undefined;
 }
 
-// What a binding refers to once it has been assigned; a binding with no fact refers to itself. A fact that holds on
-// only some paths is trusted no deeper than the join that produced it, because a later branch may exclude those paths.
-interface AliasFact {
-  source: object | undefined;
-  maxDepth: number;
-}
-
-interface Aliases {
-  facts: Map<object, AliasFact>;
-  branchDepth: number;
-}
+// What a binding refers to once assigned: another binding's value, or `undefined` when that is not known. A binding
+// with no entry refers to itself.
+type Aliases = Map<object, object | undefined>;
 
 // Array methods that change the array they are called on.
 const mutatingArrayMethods = new Set([
@@ -40,7 +33,8 @@ const mutatingArrayMethods = new Set([
 // Map and Set methods that change the collection they are called on.
 const mutatingCollectionMethods = new Set(['set', 'add', 'delete', 'clear']);
 const collectionTypeNames = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
-// Methods and functions that run a callback before they return; any other callback may run after the caller is done.
+// Built-in methods that run a callback before they return, and the default library interfaces that declare them that
+// way. Lazy iterator helpers and look-alike methods on other types are not among them.
 const synchronousCallbackMethods = new Set([
   'every',
   'filter',
@@ -50,6 +44,7 @@ const synchronousCallbackMethods = new Set([
   'findLastIndex',
   'flatMap',
   'forEach',
+  'from',
   'map',
   'reduce',
   'reduceRight',
@@ -59,7 +54,14 @@ const synchronousCallbackMethods = new Set([
   'sort',
   'toSorted',
 ]);
-const synchronousCallbackFunctions = new Set(['flushSync', 'startTransition', 'unstable_batchedUpdates']);
+const synchronousCallbackOwner =
+  /^(?:(?:Readonly)?(?:Array|Map|Set)|ArrayConstructor|String|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array)$/;
+// React functions that run a callback before they return, with the modules that export them.
+const synchronousCallbackExports = new Map([
+  ['startTransition', ['react', 'preact/compat']],
+  ['flushSync', ['react-dom', 'preact/compat']],
+  ['unstable_batchedUpdates', ['react-dom', 'react-native', 'preact/compat']],
+]);
 
 // --- state setters ---
 
@@ -96,18 +98,26 @@ function assignedIdentifiers(sourceFile: SourceFile): Map<string, Identifier[]> 
   return assigned;
 }
 
-// A `let` or `var` setter that is replaced anywhere may no longer be the `useState` setter when it is called.
+// A write cannot have replaced the setter yet when it is a later statement of a block that is running the call.
+function isWrittenAfter(call: CallExpression, target: Identifier): boolean {
+  const statement = assignmentStatementOf(target, ts.findAncestor(call, ts.isFunctionLike));
+  if (!statement || !ts.isBlock(statement.parent)) return false;
+  return Boolean(ts.findAncestor(call, (node) => node.parent === statement.parent && node.end <= statement.pos));
+}
+
+// A `let` or `var` setter that may be replaced before `call` runs is not trusted to be the `useState` setter.
 // A redeclared `var` has more than one declaration on its symbol.
-function keepsSetter(declaration: Node, setter: Identifier, symbol: object, checker: CheckerAdapter): boolean {
+function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier, checker: CheckerAdapter): boolean {
   if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const) return true;
-  if (checker.getSymbolAtLocation(setter)?.declarations?.length !== 1) return false;
+  const symbol = checker.getSymbolAtLocation(setter);
+  if (symbol?.declarations?.length !== 1) return false;
   const writes = assignedIdentifiers(declaration.getSourceFile()).get(setter.text) ?? [];
-  return !writes.some((target) => {
+  return writes.every((target) => {
     const written =
       ts.isShorthandPropertyAssignment(target.parent) && target.parent.name === target
         ? checker.getShorthandAssignmentValueSymbol(target.parent)
         : checker.getSymbolAtLocation(target);
-    return written === symbol;
+    return written !== symbol || isWrittenAfter(call, target);
   });
 }
 
@@ -119,19 +129,21 @@ function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): Sta
   const declaration = symbol?.declarations?.[0]?.parent?.parent;
   const setter = declaration && stateSetterOf(declaration, checker);
   if (!declaration || !setter || setter.setterSymbol !== symbol) return;
-  return keepsSetter(declaration, callee, symbol, checker) ? setter : undefined;
+  return keepsSetter(declaration, call, callee, checker) ? setter : undefined;
 }
 
 // --- react-state-mutated-in-place ---
+
+function referentOf(symbol: object, aliases: Aliases): object | undefined {
+  return aliases.has(symbol) ? aliases.get(symbol) : symbol;
+}
 
 // An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
 function stateSymbolOfRoot(expression: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
   let current = unwrapExpression(expression);
   while (isAccess(current)) current = unwrapExpression(current.expression);
   const symbol = ts.isIdentifier(current) ? checker.getSymbolAtLocation(current) : undefined;
-  const fact = symbol && aliases.facts.get(symbol);
-  if (!fact) return symbol;
-  return aliases.branchDepth <= fact.maxDepth ? fact.source : undefined;
+  return symbol && referentOf(symbol, aliases);
 }
 
 function isCollection(receiver: Expression, checker: CheckerAdapter): boolean {
@@ -140,13 +152,15 @@ function isCollection(receiver: Expression, checker: CheckerAdapter): boolean {
   return name !== undefined && collectionTypeNames.has(name);
 }
 
-// Arrays, tuples and typed arrays have numeric indexes. An unresolved or generic type is trusted.
+// Arrays, tuples and typed arrays have numeric indexes. An unresolved or generic type is trusted, and so is `never`,
+// which is what state initialized with only `null` or `undefined` narrows to.
 function mayBeIndexedList(receiver: Expression, checker: CheckerAdapter): boolean {
   const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
   const members = type.isUnion() && type.types ? type.types : [type];
+  const trustedFlags = ts.TypeFlags.Any | ts.TypeFlags.TypeParameter | ts.TypeFlags.Never;
   return members.every(
     (member) =>
-      Boolean(member.flags & (ts.TypeFlags.Any | ts.TypeFlags.TypeParameter)) ||
+      Boolean(member.flags & trustedFlags) ||
       checker.isArrayType(member) ||
       checker.getIndexInfosOfType(member).some((index) => index.keyType.flags & ts.TypeFlags.Number),
   );
@@ -184,12 +198,9 @@ function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases):
   }
 }
 
-function certainAlias(source: object | undefined): AliasFact {
-  return { source, maxDepth: Infinity };
-}
-
 // `const alias = items` makes `alias` another name for the same state value, until it is assigned something else.
-// The state binding itself stops referring to the state value when it is assigned a replacement.
+// Only a plain name shares the value. The state binding itself stops referring to the state value when it is assigned
+// a replacement.
 function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases) {
   let name: Node;
   let value: Expression;
@@ -202,16 +213,8 @@ function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases) {
   } else return;
   const aliasSymbol = ts.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
   if (!aliasSymbol) return;
-  aliases.facts.set(aliasSymbol, aliasFactOf(value, checker, aliases));
-}
-
-// Only a plain name shares the value, and a copy of a possible alias is no more certain than the original.
-function aliasFactOf(value: Expression, checker: CheckerAdapter, aliases: Aliases): AliasFact {
   const named = unwrapExpression(value);
-  if (!ts.isIdentifier(named)) return certainAlias(undefined);
-  const symbol = checker.getSymbolAtLocation(named);
-  const maxDepth = (symbol && aliases.facts.get(symbol)?.maxDepth) ?? Infinity;
-  return { source: stateSymbolOfRoot(named, checker, aliases), maxDepth };
+  aliases.set(aliasSymbol, ts.isIdentifier(named) ? stateSymbolOfRoot(named, checker, aliases) : undefined);
 }
 
 function isCallbackArgument(node: Node): boolean {
@@ -222,14 +225,81 @@ function isCallbackArgument(node: Node): boolean {
   );
 }
 
-function runsBeforeCallReturns(callback: Node): boolean {
-  if (!ts.isCallExpression(callback.parent)) return false;
+// An async callback can resume after the caller is done, and calling a generator runs none of its body.
+function isSuspendable(callback: Node): boolean {
+  if (ts.isFunctionExpression(callback) && callback.asteriskToken) return true;
+  if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return false;
+  return Boolean(callback.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword));
+}
+
+function isBuiltInIteration(callee: Expression, checker: CheckerAdapter): boolean {
+  if (!isAccess(callee) || !synchronousCallbackMethods.has(staticMemberName(callee) ?? '')) return false;
+  const member = ts.isPropertyAccessExpression(callee) ? callee.name : callee.argumentExpression;
+  const declarations = checker.getSymbolAtLocation(member)?.declarations ?? [];
+  return (
+    declarations.length > 0 &&
+    declarations.every(
+      (declaration: Node) =>
+        ts.isInterfaceDeclaration(declaration.parent) &&
+        synchronousCallbackOwner.test(declaration.parent.name.text) &&
+        isDefaultLibrary(checker, declaration.getSourceFile()),
+    )
+  );
+}
+
+// `const [pending, startTransition] = useTransition()` runs its callback at once, like the `react` export.
+function isTransitionStarter(callee: Expression, checker: CheckerAdapter): boolean {
+  if (!ts.isIdentifier(callee)) return false;
+  const element = checker.getSymbolAtLocation(callee)?.declarations?.[0];
+  if (!element || !ts.isBindingElement(element) || !ts.isArrayBindingPattern(element.parent)) return false;
+  const declaration = element.parent.parent;
+  if (element.parent.elements[1] !== element || !ts.isVariableDeclaration(declaration)) return false;
+  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
+  const initializer = declaration.initializer && unwrapExpression(declaration.initializer);
+  if (!initializer || !ts.isCallExpression(initializer)) return false;
+  return importedName(initializer.expression, checker, REACT_MODULES) === 'useTransition';
+}
+
+// Only a callback of a known built-in or React function is certain to run before its call returns. The name alone
+// proves nothing: a local `startTransition` or a stream's `map` may keep the callback for later.
+function runsBeforeCallReturns(callback: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isCallExpression(callback.parent) || isSuspendable(callback)) return false;
   const callee = unwrapExpression(callback.parent.expression);
-  if (ts.isIdentifier(callee)) return synchronousCallbackFunctions.has(callee.text);
-  const method = staticMemberName(callee);
-  if (method === undefined || !isAccess(callee)) return false;
-  if (method === 'from') return callee.expression.getText() === 'Array';
-  return synchronousCallbackMethods.has(method) || synchronousCallbackFunctions.has(method);
+  if (isBuiltInIteration(callee, checker) || isTransitionStarter(callee, checker)) return true;
+  return [...synchronousCallbackExports].some(([name, modules]) => importedName(callee, checker, modules) === name);
+}
+
+function isShortCircuit(operator: number): boolean {
+  return (
+    operator === ts.SyntaxKind.AmpersandAmpersandToken ||
+    operator === ts.SyntaxKind.BarBarToken ||
+    operator === ts.SyntaxKind.QuestionQuestionToken ||
+    operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
+    operator === ts.SyntaxKind.BarBarEqualsToken ||
+    operator === ts.SyntaxKind.QuestionQuestionEqualsToken
+  );
+}
+
+// Whether the code around `node` can carry on without having run all of it, such as a loop body, one `case` or the
+// right side of `&&`. The arms of `if` and `?:` are handled as a pair instead.
+function mayBeSkipped(node: Node): boolean {
+  if (ts.isCaseClause(node) || ts.isDefaultClause(node) || ts.isCatchClause(node) || isCallbackArgument(node))
+    return true;
+  const parent = node.parent;
+  if (ts.isForStatement(parent)) return node === parent.statement || node === parent.incrementor;
+  if (
+    ts.isForInStatement(parent) ||
+    ts.isForOfStatement(parent) ||
+    ts.isWhileStatement(parent) ||
+    ts.isDoStatement(parent) ||
+    ts.isLabeledStatement(parent)
+  )
+    return node === parent.statement;
+  if (ts.isTryStatement(parent)) return node === parent.tryBlock;
+  if (ts.isBinaryExpression(parent)) return node === parent.right && isShortCircuit(parent.operatorToken.kind);
+  // Arguments of `log?.(...)` do not run when there is nothing to call.
+  if (!ts.isCallExpression(parent) || !(parent.flags & ts.NodeFlags.OptionalChain)) return false;
+  return node !== parent.expression;
 }
 
 // A `for` increment runs after the body, although it is written before it.
@@ -239,73 +309,6 @@ function forEachInRunningOrder(node: Node, walk: (child: Node) => void) {
     return;
   }
   for (const part of [node.initializer, node.condition, node.statement, node.incrementor]) if (part) walk(part);
-}
-
-// Callbacks passed straight to a call (`items.forEach(...)`) run as part of the function; a nested helper that is
-// only declared does not, and is checked as a function of its own. A deferred callback sees the facts known where it
-// is passed, but what it does is not carried back to the caller.
-// Two branches of one `if` or `?:` never both run, so each is walked with the facts known before the branch.
-// A call's receiver and a write's target are fixed before the computed keys, arguments or value run, so
-// `writtenBy` sees the aliases as they were then.
-function walkRunningCode(
-  root: Node,
-  visit: (node: Node, written: object | undefined) => void,
-  writtenBy: (node: Node) => object | undefined,
-  branches: BranchTracker,
-) {
-  (function walk(node: Node): void {
-    if (node !== root && ts.isFunctionLike(node) && !isCallbackArgument(node)) return;
-    const written = writtenBy(node);
-    const exclusive = exclusiveBranches(node);
-    if (exclusive) {
-      walk(exclusive.condition);
-      branches.begin();
-      walk(exclusive.first);
-      branches.next(exclusive.first);
-      if (exclusive.second) walk(exclusive.second);
-      branches.end(exclusive.second);
-    } else if (node !== root && isCallbackArgument(node) && !runsBeforeCallReturns(node)) {
-      branches.isolate(() => forEachInRunningOrder(node, walk));
-    } else {
-      forEachInRunningOrder(node, walk);
-    }
-    // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
-    visit(node, written);
-  })(root);
-}
-
-function exclusiveBranches(node: Node): { condition: Node; first: Node; second: Node | undefined } | undefined {
-  if (ts.isIfStatement(node))
-    return { condition: node.expression, first: node.thenStatement, second: node.elseStatement };
-  if (ts.isConditionalExpression(node))
-    return { condition: node.condition, first: node.whenTrue, second: node.whenFalse };
-}
-
-// A branch that returns or throws never reaches the code after the `if`, so its facts must not flow there.
-function leavesFunction(branch: Node): boolean {
-  const statements = ts.isBlock(branch) ? branch.statements : [branch];
-  return statements.some((statement) => ts.isReturnStatement(statement) || ts.isThrowStatement(statement));
-}
-
-// `break` and `continue` skip the rest of the loop body too.
-function jumpsWithinLoop(branch: Node): boolean {
-  const statements = ts.isBlock(branch) ? branch.statements : [branch];
-  return statements.some((statement) => ts.isBreakStatement(statement) || ts.isContinueStatement(statement));
-}
-
-interface BranchTracker {
-  begin(): void;
-  next(first: Node): void;
-  end(second: Node | undefined): void;
-  isolate(walkDeferred: () => void): void;
-}
-
-interface BranchFrame {
-  before: Set<object>;
-  fromBranches: Set<object>;
-  factsBefore: Map<object, AliasFact>;
-  factsAfter: Map<object, AliasFact>[];
-  hasExit: boolean;
 }
 
 function replaceContents<Key, Value>(target: Map<Key, Value>, next: Map<Key, Value>) {
@@ -318,82 +321,101 @@ function replaceMembers<Member>(target: Set<Member>, next: Set<Member>) {
   for (const member of next) target.add(member);
 }
 
-// Branches that agree keep the fact. An alias held by only some of them is possible, not certain; one that branches
-// point at different sources is ambiguous and dropped.
-function mergedFact(symbol: object, facts: AliasFact[], joinDepth: number): AliasFact {
-  const sources = new Set(facts.map((fact) => fact.source));
-  if (sources.size === 1) {
-    const [source] = sources;
-    return { source, maxDepth: Math.min(...facts.map((fact) => fact.maxDepth)) };
+function forgetDisagreements(aliases: Aliases, other: Aliases) {
+  for (const symbol of new Set([...aliases.keys(), ...other.keys()]))
+    if (referentOf(symbol, aliases) !== referentOf(symbol, other)) aliases.set(symbol, undefined);
+}
+
+// Runs each path from the same starting aliases. An alias stays known afterwards only when every path agrees on it, so
+// what one arm or a possibly skipped part assigns never reaches code that can run without it.
+function walkAlternatives(aliases: Aliases, paths: (() => void)[]) {
+  const before = new Map(aliases);
+  const outcomes = paths.map((walkPath) => {
+    replaceContents(aliases, before);
+    walkPath();
+    return new Map(aliases);
+  });
+  for (const outcome of outcomes) forgetDisagreements(aliases, outcome);
+}
+
+// A branch that returns or throws never reaches the code after the `if`, so its mutations must not count there.
+function leavesFunction(branch: Node): boolean {
+  const statements = ts.isBlock(branch) ? branch.statements : [branch];
+  return statements.some((statement) => ts.isReturnStatement(statement) || ts.isThrowStatement(statement));
+}
+
+function exclusiveBranches(node: Node): { condition: Node; first: Node; second: Node | undefined } | undefined {
+  if (ts.isIfStatement(node))
+    return { condition: node.expression, first: node.thenStatement, second: node.elseStatement };
+  if (ts.isConditionalExpression(node))
+    return { condition: node.condition, first: node.whenTrue, second: node.whenFalse };
+}
+
+interface RunningState {
+  checker: CheckerAdapter;
+  aliases: Aliases;
+  mutated: Set<object>;
+}
+
+// Callbacks passed straight to a call (`items.forEach(...)`) run as part of the function; a nested helper that is
+// only declared does not, and is checked as a function of its own. A callback that may run later sees the aliases
+// known where it is passed, but what it does is not carried back to the caller.
+// A call's receiver and a write's target are fixed before the computed keys, arguments or value run, so
+// `writtenBy` sees the aliases as they were then.
+function walkRunningCode(
+  root: Node,
+  { checker, aliases, mutated }: RunningState,
+  visit: (node: Node, written: object | undefined) => void,
+  writtenBy: (node: Node) => object | undefined,
+) {
+  function walk(node: Node): void {
+    if (node !== root && ts.isFunctionLike(node) && !isCallbackArgument(node)) return;
+    if (node === root) run(node);
+    else if (isCallbackArgument(node) && !runsBeforeCallReturns(node, checker)) walkDeferred(node);
+    else if (mayBeSkipped(node)) walkSkippable(node);
+    else run(node);
   }
-  const otherSources = [...sources].filter((source) => source !== undefined && source !== symbol);
-  if (otherSources.length > 1) return certainAlias(undefined);
-  return { source: otherSources[0] ?? symbol, maxDepth: joinDepth };
-}
 
-function mergedFacts(branches: Map<object, AliasFact>[], joinDepth: number): Map<object, AliasFact> {
-  const symbols = new Set(branches.flatMap((branch) => [...branch.keys()]));
-  return new Map(
-    [...symbols].map((symbol) => {
-      const facts = branches.map((branch) => branch.get(symbol) ?? certainAlias(symbol));
-      return [symbol, mergedFact(symbol, facts, joinDepth)];
-    }),
-  );
-}
+  function run(node: Node) {
+    const written = writtenBy(node);
+    const exclusive = exclusiveBranches(node);
+    if (exclusive) {
+      walk(exclusive.condition);
+      walkBranches(exclusive.first, exclusive.second);
+    } else forEachInRunningOrder(node, walk);
+    // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
+    visit(node, written);
+  }
 
-// Code after an early exit runs on only some paths, so a merely possible alias can no longer be trusted there.
-function dropPossibleAliases(facts: Map<object, AliasFact>) {
-  for (const [symbol, fact] of facts) if (fact.maxDepth !== Infinity) facts.set(symbol, certainAlias(undefined));
-}
+  // Two arms of one `if` or `?:` never both run. After them, mutations from either continuing arm count.
+  function walkBranches(first: Node, second: Node | undefined) {
+    const before = new Set(mutated);
+    const afterArms = new Set<object>();
+    const arms = [first, second].map((arm) => () => {
+      replaceMembers(mutated, before);
+      if (arm) walk(arm);
+      if (!arm || !leavesFunction(arm)) for (const symbol of mutated) afterArms.add(symbol);
+    });
+    walkAlternatives(aliases, arms);
+    replaceMembers(mutated, afterArms);
+  }
 
-// Facts from before a branch stay visible inside it. After it, mutations and aliases from either continuing branch
-// count. A branch ending in `break` or `continue` keeps its mutations but not its aliases: where it resumes is not
-// tracked, and a missed alias costs less than a false report.
-function branchTrackerFor(mutated: Set<object>, aliases: Aliases): BranchTracker {
-  const open: BranchFrame[] = [];
-  const closeBranch = (frame: BranchFrame, branch: Node | undefined) => {
-    const leaves = Boolean(branch && leavesFunction(branch));
-    const jumps = Boolean(branch && jumpsWithinLoop(branch));
-    frame.hasExit ||= leaves || jumps;
-    if (leaves) return;
-    for (const symbol of mutated) frame.fromBranches.add(symbol);
-    if (!jumps) frame.factsAfter.push(new Map(aliases.facts));
-  };
-  return {
-    begin() {
-      open.push({
-        before: new Set(mutated),
-        fromBranches: new Set(),
-        factsBefore: new Map(aliases.facts),
-        factsAfter: [],
-        hasExit: false,
-      });
-      aliases.branchDepth = open.length;
-    },
-    next(first) {
-      const frame = open[open.length - 1];
-      if (!frame) return;
-      closeBranch(frame, first);
-      replaceMembers(mutated, frame.before);
-      replaceContents(aliases.facts, frame.factsBefore);
-    },
-    end(second) {
-      const frame = open.pop();
-      if (!frame) return;
-      closeBranch(frame, second);
-      aliases.branchDepth = open.length;
-      replaceMembers(mutated, frame.fromBranches);
-      replaceContents(aliases.facts, mergedFacts(frame.factsAfter, open.length));
-      if (frame.hasExit) dropPossibleAliases(aliases.facts);
-    },
-    isolate(walkDeferred) {
-      const mutatedBefore = new Set(mutated);
-      const factsBefore = new Map(aliases.facts);
-      walkDeferred();
-      replaceMembers(mutated, mutatedBefore);
-      replaceContents(aliases.facts, factsBefore);
-    },
-  };
+  // A part that may not run cannot undo an earlier mutation, even when each of its own branches returns.
+  function walkSkippable(node: Node) {
+    const before = new Set(mutated);
+    walkAlternatives(aliases, [() => run(node), () => {}]);
+    for (const symbol of before) mutated.add(symbol);
+  }
+
+  function walkDeferred(node: Node) {
+    const mutatedBefore = new Set(mutated);
+    const aliasesBefore = new Map(aliases);
+    run(node);
+    replaceMembers(mutated, mutatedBefore);
+    replaceContents(aliases, aliasesBefore);
+  }
+
+  walk(root);
 }
 
 function checkStateMutations(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]) {
@@ -402,11 +424,12 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isFunctionLike(node) || !('body' in node) || !node.body) return;
     const mutated = new Set<object>();
-    const aliases: Aliases = { facts: new Map(), branchDepth: 0 };
+    const aliases: Aliases = new Map();
     const setterCalls: { call: CallExpression; setter: StateSetter }[] = [];
     // Source order puts the mutation before the setter call it feeds; a mutation after the call is another update.
     walkRunningCode(
       node.body,
+      { checker, aliases, mutated },
       (inner: Node, written: object | undefined) => {
         recordAlias(inner, checker, aliases);
         if (written) mutated.add(written);
@@ -420,7 +443,6 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
         if (stillHoldsState && mutated.has(setter.stateSymbol)) setterCalls.push({ call: inner, setter });
       },
       (operation) => mutatedSymbolOf(operation, checker, aliases),
-      branchTrackerFor(mutated, aliases),
     );
     for (const { call } of setterCalls) {
       if (reported.has(call)) continue;
