@@ -37,7 +37,7 @@ import type { CheckerAdapter, SecurityRuleContext, SymbolAdapter, Trace } from '
 
 const ruleId = 'open-redirect';
 const message = (label: string) =>
-  `The redirect target comes from \`${label}\`, so a link to this endpoint can send users to any site. Accept only relative paths (\`/\` but not \`//\`, \`\\\` or a tab) or hosts from an allowlist.`;
+  `The redirect target comes from \`${label}\`, so a link to this endpoint can send users to any site. Require relative paths with exactly one leading \`/\` and no backslashes, tabs, carriage returns, or line feeds anywhere in the target, or allow only hosts from an allowlist.`;
 const refererReason =
   "The target is the Referer header, which the user's own browser sets; confirm no page lets others choose it.";
 // Project helpers that check or sanitize a URL (see lib/shared/analysis/function-summaries.ts).
@@ -376,7 +376,7 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
     isRelativeRedirect(node, target, context) ||
     isProjectValidated(node, target, validatedKinds, context) ||
     hasParsedOriginGuard(node, target, context.checker) ||
-    isAllowedHost(node, parsedUrlTarget(target), context, false)
+    isAllowedHost(node, parsedUrlTarget(target), context, false, usesInlineHostCollection)
   )
     return;
   const queryProof = queryOnlyRedirect(node, target, context);

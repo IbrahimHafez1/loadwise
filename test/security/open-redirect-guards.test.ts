@@ -216,4 +216,9 @@ test('parsed host membership requires an inline literal collection', () => {
   assertCount(`${guarded} if (hosts.includes(url.host)) res.redirect(next);`, 1);
   assertCount(`${setup} ${parse} if (['app.example.com'].includes(url.host)) res.redirect(next);`, 0);
   assertCount(`${setup} ${parse} if (new Set(['app.example.com']).has(url.host)) res.redirect(next);`, 0);
+  for (const target of ['url.href', 'url.toString()']) {
+    assertCount(`${guarded} if (hosts.includes(url.host)) res.redirect(${target});`, 1);
+    assertCount(`${setup} ${parse} if (['app.example.com'].includes(url.host)) res.redirect(${target});`, 0);
+    assertCount(`${setup} ${parse} if (new Set(['app.example.com']).has(url.host)) res.redirect(${target});`, 0);
+  }
 });
