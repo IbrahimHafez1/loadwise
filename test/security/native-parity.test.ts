@@ -2,7 +2,6 @@
 // JS engine.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
@@ -12,6 +11,7 @@ import { analyzer } from '../../lib/security/cli.js';
 import { analyzeNative } from '../../lib/performance/engine/native.js';
 import { executable } from '../../lib/performance/engine/native-runtime.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { tempProject } from '../shared/temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
@@ -68,12 +68,7 @@ const files: Record<string, string> = {
 };
 
 function makeProject(context: TestContext, projectFiles = files) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-sec-native-parity-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  for (const [name, contents] of Object.entries(projectFiles)) fs.writeFileSync(path.join(directory, name), contents);
-  return directory;
+  return tempProject(context, projectFiles, { isolate: false, prefix: 'loadwise-sec-native-parity-' });
 }
 
 const keyOf = (finding: Finding) => `${finding.ruleId}:${path.basename(finding.file ?? '')}:${finding.line}`;

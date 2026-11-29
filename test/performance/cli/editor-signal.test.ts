@@ -1,26 +1,23 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { once, EventEmitter } from 'node:events';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { listenForEditorRefresh, notifyEditor } from '../../../lib/performance/cli/editor-signal.js';
 import { signalDirectory } from '../../../lib/shared/agent/notify-editor.js';
 
 const cli = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 function workspace(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'terminal-refresh-'));
+  const root = createTempDirectory('terminal-refresh-');
   const source = path.join(root, 'sample.ts');
   fs.writeFileSync(source, 'export const ok = true;');
   context.after(() => {
     const directory = signalDirectory(root);
     if (fs.existsSync(directory)) fs.rmdirSync(directory);
-    fs.unlinkSync(source);
-    fs.rmdirSync(root);
+    removeTempDirectory(root);
   });
   return root;
 }

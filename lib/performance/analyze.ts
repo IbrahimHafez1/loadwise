@@ -1,4 +1,5 @@
 import { ts } from './engine/compiler.js';
+import { withPrismaPackageInventory } from './schema/prisma-owners.js';
 import { check as checkServiceLoops } from './query-loops/service-loops.js';
 import { checkAwsClient, check as checkHttpTimeouts } from './request/http-timeouts.js';
 import { check as checkLiteralAwaits } from './async/literal-awaits.js';
@@ -138,6 +139,15 @@ function analyzeFile(
   sourceFile: SourceFile,
   policy?: PerformancePolicy,
   forEachSourceCandidate = program.forEachSourceCandidate,
+): Finding[] {
+  return withPrismaPackageInventory(() => scanFile(program, sourceFile, policy, forEachSourceCandidate));
+}
+
+function scanFile(
+  program: ProgramAdapter,
+  sourceFile: SourceFile,
+  policy: PerformancePolicy | undefined,
+  forEachSourceCandidate: ProgramAdapter['forEachSourceCandidate'],
 ): Finding[] {
   if (isVendoredMinified(sourceFile.fileName)) return [];
   const checker = program.getTypeChecker();
