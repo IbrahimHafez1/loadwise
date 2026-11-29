@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { once, EventEmitter } from 'node:events';
 import { watchProject } from '../../../lib/performance/cli/watch.js';
 import type { Finding } from '../../../lib/shared/types.js';
@@ -16,9 +16,7 @@ test(
   'watch reports complete snapshots, follows dependency edits, and recovers from invalid inputs',
   { timeout: 90_000 },
   async (context) => {
-    const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-    fs.mkdirSync(base, { recursive: true });
-    const directory = fs.mkdtempSync(path.join(base, 'loadwise-watch-'));
+    const directory = createTempDirectory('loadwise-watch-');
     const config = path.join(directory, 'tsconfig.json');
     const route = path.join(directory, 'route.ts');
     const model = path.join(directory, 'model.ts');
@@ -48,8 +46,7 @@ export type Labels = string[];`;
     let watch: ReturnType<typeof watchProject> | undefined;
     context.after(() => {
       watch?.close();
-      for (const file of [config, route, model, runtime]) if (fs.existsSync(file)) fs.unlinkSync(file);
-      fs.rmdirSync(directory);
+      removeTempDirectory(directory);
     });
     const updates = new EventEmitter();
     const callbacks = {

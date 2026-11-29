@@ -1,9 +1,9 @@
 // Markup templates (.html, .vue, .svelte, inline Angular) read into the accessibility element model.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { inlineAngularTemplates } from '../../lib/accessibility/angular-inline.js';
 import { walkElements } from '../../lib/accessibility/markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from '../../lib/accessibility/markup.js';
@@ -287,8 +287,7 @@ test('checkTemplateFile reads markup files and skips others', () => {
 });
 
 test('an html file named by a sibling templateUrl is read as Angular', (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-a11y-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-a11y-');
   fs.writeFileSync(path.join(directory, 'card.ts'), "@Component({ templateUrl: './card.html' }) class Card {}");
   const htmlPath = path.join(directory, 'card.html');
   fs.writeFileSync(htmlPath, '<img [alt]="label" src="a.png">');
