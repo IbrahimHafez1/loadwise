@@ -774,6 +774,15 @@
       "file": "index.js",
       "line": 14,
       "source": "Loadwise commit 247d8265: a literal newline split prevented finding the changelog heading on CRLF checkouts"
+    },
+    {
+      "id": "loadwise-watcher-test-cleanup",
+      "pillar": "rel",
+      "ruleId": "test-cleanup-after-await",
+      "project": "loadwise-watcher-test-cleanup",
+      "file": "watcher.test.js",
+      "line": 8,
+      "source": "CodeRabbit on Loadwise #11 and #13: test/shared/heap-respawn.test.ts could leave its watcher process running when readiness rejected"
     }
   ]
 }
