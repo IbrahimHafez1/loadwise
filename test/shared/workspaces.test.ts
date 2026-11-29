@@ -205,6 +205,25 @@ test("a package whose TypeScript sits under a sub-folder's own tsconfig is noted
   assert.match(fix.stderr, /missing a source config: nested\. No fixes applied\./);
 });
 
+test('a skipped monorepo names the sources left under nested configs', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/nested/package.json': { name: 'nested' },
+    'packages/nested/src/tsconfig.json': tsconfig,
+    'packages/nested/src/index.ts': quietSource,
+  });
+  const nested = 'sit under sub-folders with their own tsconfig\\.json or jsconfig\\.json';
+  const packagesOnly = loadwise(root, 'check', '--only', 'perf');
+  assert.match(packagesOnly.stderr, new RegExp(`, and workspace package sources ${nested}`));
+  assert.doesNotMatch(packagesOnly.stderr, /no workspace package has sources/);
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ main: 'index.js', workspaces: ['packages/*'] }));
+  fs.mkdirSync(path.join(root, 'lib'));
+  fs.writeFileSync(path.join(root, 'lib/tsconfig.json'), tsconfig);
+  fs.writeFileSync(path.join(root, 'lib/index.ts'), quietSource);
+  const withRootSources = loadwise(root, 'check', '--only', 'perf');
+  assert.match(withRootSources.stderr, new RegExp(`a workspace root whose own sources ${nested}`));
+});
+
 test('check analyses every package once, groups findings per package and keeps cwd-relative paths', (context) => {
   const root = monorepo(context, {
     'package.json': { workspaces: ['packages/*'] },

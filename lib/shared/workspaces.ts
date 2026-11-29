@@ -319,6 +319,8 @@ function hasNestedSourceConfig(directory: string, file: string): boolean {
 }
 
 // Whether the package publishes code of its own, rather than only holding its workspace packages.
+// Only Node's own entry fields count: `module` and `browser` are bundler hints, and `browser` can
+// merely replace or disable dependencies.
 function hasOwnEntry(manifest: Record<string, unknown> | undefined): boolean {
   return ['main', 'exports', 'bin'].some((field) => manifest?.[field] !== undefined);
 }
@@ -388,14 +390,26 @@ function hasWorkspaceSources(root: string): boolean {
 function missingSourcesDetail(directory: string): string {
   const manifestFile = path.join(directory, 'package.json');
   if (!isFile(manifestFile)) return '';
-  if (workspacePatterns(directory).length) {
-    return hasOwnEntry(readJson(manifestFile))
-      ? ', a workspace root with no sources to check outside its workspace packages, and no workspace package has sources to check'
-      : ', a workspace root without a main, exports or bin entry of its own, and no workspace package has sources to check';
-  }
+  if (workspacePatterns(directory).length) return missingWorkspaceSourcesDetail(directory);
   return listFiles(directory).some((file) => implementationSource.test(file))
     ? ', whose sources sit under sub-folders with their own tsconfig.json or jsconfig.json'
     : ', which has no JavaScript or TypeScript sources';
+}
+
+// Sources left out for a nested config exist, so they are named rather than reported as absent.
+function missingWorkspaceSourcesDetail(root: string): string {
+  const hasSkippedSources = (directory: string) => Boolean(configlessCoverage(directory)?.skippedSources.length);
+  const nested = 'sit under sub-folders with their own tsconfig.json or jsconfig.json';
+  let rootDetail = 'a workspace root without a main, exports or bin entry of its own';
+  if (hasOwnEntry(readJson(path.join(root, 'package.json')))) {
+    rootDetail = hasSkippedSources(root)
+      ? `a workspace root whose own sources ${nested}`
+      : 'a workspace root with no sources to check outside its workspace packages';
+  }
+  const packageDetail = discoverWorkspaces(root).withoutConfig.some(({ directory }) => hasSkippedSources(directory))
+    ? `workspace package sources ${nested}`
+    : 'no workspace package has sources to check';
+  return `, ${rootDetail}, and ${packageDetail}`;
 }
 
 // Check which files a selected package leaves to nested workspaces, accounting for children

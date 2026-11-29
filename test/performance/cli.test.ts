@@ -129,6 +129,7 @@ test('Flow syntax skips share a note while ordinary syntax errors keep their own
     'first.js': '// @flow\nopaque type First = string;\n',
     'second.js': '/* @flow */\nopaque type Second = string;\n',
     'bad.js': 'const = ;\n',
+    'broken.js': '// @flow\nconst = ;\n',
     'app.js': 'export const app = 1;\n',
   });
   for (const engine of ['js', 'native']) {
@@ -136,9 +137,15 @@ test('Flow syntax skips share a note while ordinary syntax errors keep their own
     assert.equal(result.status, 2, result.stderr);
     const report: { scannedFiles: number; skippedFiles: { file: string }[] } = JSON.parse(result.stdout);
     assert.equal(report.scannedFiles, 1);
-    assert.deepEqual(report.skippedFiles.map(({ file }) => file).sort(), ['bad.js', 'first.js', 'second.js']);
+    assert.deepEqual(report.skippedFiles.map(({ file }) => file).sort(), [
+      'bad.js',
+      'broken.js',
+      'first.js',
+      'second.js',
+    ]);
     assert.equal(result.stderr.match(/2 Flow-typed files were skipped/g)?.length, 1);
     assert.match(result.stderr, /bad\.js/);
+    assert.match(result.stderr, /broken\.js\(2,\d+\).*expected.*Skipped that file/);
     assert.doesNotMatch(result.stderr, /first\.js|second\.js/);
   }
 });
