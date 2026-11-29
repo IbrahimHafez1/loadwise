@@ -224,6 +224,23 @@ function readCopiedOnlyOption(properties: ts.NodeArray<ts.ObjectLiteralElementLi
   return value;
 }
 
+function canReachOwnObject(getter: ts.ObjectLiteralElementLike): boolean {
+  if (!ts.isGetAccessorDeclaration(getter)) return false;
+  let reachesObject = false;
+  walkNodes(getter, (node) => {
+    reachesObject ||= node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword;
+  });
+  return reachesObject;
+}
+
+// The runner copies inline options in key order, and their getters can only change `only` through `this` or `super`.
+function readDirectOnlyOption(properties: ts.NodeArray<ts.ObjectLiteralElementLike>): boolean | undefined {
+  const value = readOnlyOption(properties);
+  const getterIndex = properties.findIndex(canReachOwnObject);
+  if (value && getterIndex >= 0 && readOnlyOption(properties.slice(getterIndex)) !== undefined) return false;
+  return value;
+}
+
 // Only a literal `only: false` that nothing later can overwrite counts.
 function setsOnlyFalse(options: ts.ObjectLiteralExpression): boolean {
   for (const property of options.properties.toReversed()) {
@@ -398,7 +415,7 @@ function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
   const first = unwrapTestExpression(node.arguments[0]);
   const second = unwrapTestExpression(node.arguments[1]);
   const options = first && ts.isObjectLiteralExpression(first) ? first : second;
-  if (!options || !ts.isObjectLiteralExpression(options) || !readCopiedOnlyOption(options.properties)) return false;
+  if (!options || !ts.isObjectLiteralExpression(options) || !readDirectOnlyOption(options.properties)) return false;
   const runnerKind = optionRunnerKind(node.expression, originalProgram(sourceFile).getTypeChecker());
   return runnerKind === 'vitest' ? options === second : runnerKind === 'node-test' || runnerKind === 'node-suite';
 }

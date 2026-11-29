@@ -373,6 +373,21 @@ test('focused-test-committed treats only as unknown when an options getter runs 
   assert.deepEqual(focusedLines(source), [3]);
 });
 
+test('focused-test-committed looks past direct options getters that cannot change only', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('plain', { get concurrency() { return false; }, only: true }, fn);",
+    'check({ get timeout() { return 100; }, only: true }, fn);',
+    "check('super', { get concurrency() { super.only = false; return false; }, only: true }, fn);",
+    "check('later', { get a() { return 0; }, get b() { this.only = false; return 0; }, only: true }, fn);",
+    "check('replaced', { get only() { return false; }, only: true }, fn);",
+    "check('accessor wins', { only: true, get only() { return false; } }, fn);",
+    "check('duplicate off', { get concurrency() { return false; }, only: true, only: false }, fn);",
+    "check('setter', { set concurrency(value) { this.only = false; }, only: true }, fn);",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [2, 3, 6, 9]);
+});
+
 test('focused-test-committed says a focus can skip other tests', () => {
   const sourceFile = ts.createSourceFile('src/a.test.ts', "it.only('a', fn);", ts.ScriptTarget.Latest, true);
   const [finding] = checkTypeSafetyHygiene(sourceFile, 'src/a.test.ts');
