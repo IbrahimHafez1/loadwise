@@ -3,17 +3,19 @@ import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
 import { immediateInvocation, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
+  callReceivingCallback,
   finishesBeforeCallerContinues,
   isAsync,
   isCallbackArgument,
   isPromiseAggregation,
   isPromiseConstructorCall,
   outermostWrapper,
+  promiseStepOf,
 } from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { isAccess, withoutParentheses } from './source-helpers.js';
-import type { CallExpression, Identifier, Node, SourceFile } from 'typescript';
+import type { CallExpression, Identifier, IterationStatement, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
 interface StateSetter {
@@ -54,7 +56,7 @@ function assignedIdentifiers(sourceFile: SourceFile): Map<string, Identifier[]> 
   return assigned;
 }
 
-function isLoop(node: Node): boolean {
+function isLoop(node: Node): node is IterationStatement {
   return (
     ts.isForStatement(node) ||
     ts.isForInStatement(node) ||
@@ -103,6 +105,67 @@ function keepsFunctionValue(target: Identifier): boolean {
   return operator === ts.SyntaxKind.BarBarEqualsToken || operator === ts.SyntaxKind.QuestionQuestionEqualsToken;
 }
 
+// Whether each run of `block` that goes on past the statement holding `call` has made the call.
+function isAlwaysCalledIn(call: CallExpression, block: Node): boolean {
+  const stopped = ts.findAncestor(call.parent, (node) => {
+    if (node === block) return true;
+    if (ts.isBinaryExpression(node)) return node.operatorToken.kind !== ts.SyntaxKind.CommaToken;
+    return !(
+      ts.isBlock(node) ||
+      ts.isExpressionStatement(node) ||
+      ts.isVariableStatement(node) ||
+      ts.isVariableDeclarationList(node) ||
+      ts.isVariableDeclaration(node) ||
+      ts.isAwaitExpression(node) ||
+      ts.isVoidExpression(node) ||
+      ts.isParenthesizedExpression(node)
+    );
+  });
+  return stopped === block;
+}
+
+// The direct calls of a function through the name it is declared with, or where it is written.
+function directCallsOf(callee: Node, checker: CheckerAdapter): Node[] {
+  const holder = ts.isFunctionDeclaration(callee) ? callee : callee.parent;
+  if (!ts.isFunctionDeclaration(holder) && !ts.isVariableDeclaration(holder)) return [];
+  const { name } = holder;
+  if (!name || !ts.isIdentifier(name)) return [];
+  const symbol = checker.getSymbolAtLocation(name);
+  const calls: Node[] = [];
+  walkNodes(name.getSourceFile(), (node: Node) => {
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== name.text) return;
+    if (checker.getSymbolAtLocation(node.expression) === symbol) calls.push(node);
+  });
+  return calls;
+}
+
+// Whether the file shows the function around `node` running again within one run of `owner`, each of which makes new
+// bindings of what it declares: a second call, a call in a loop, or a call from itself. A function the file only hands
+// on, such as an event handler, is not counted: its first run may still call the original setter.
+function isShownToRepeat(node: Node, owner: Node | undefined, checker: CheckerAdapter): boolean {
+  const enclosing = ts.findAncestor(node.parent, ts.isFunctionLike);
+  if (!enclosing || enclosing === owner) return false;
+  const [call, ...others] = directCallsOf(enclosing, checker);
+  if (!call) return false;
+  if (others.length > 0 || (enclosing.pos <= call.pos && call.end <= enclosing.end)) return true;
+  if (ts.findAncestor(call, (outer) => (ts.isFunctionLike(outer) ? 'quit' : isLoop(outer)))) return true;
+  return isShownToRepeat(call, owner, checker);
+}
+
+// A later write cannot have run before `call` in the same run. An earlier run may have skipped the call and still made
+// the write, unless every run that writes has made the call first.
+function isReplacedOnlyAfter(
+  call: CallExpression,
+  target: Identifier,
+  declaration: Node,
+  checker: CheckerAdapter,
+): boolean {
+  if (!isWrittenAfter(call, target)) return false;
+  const block = assignmentStatementOf(target, ts.findAncestor(call, ts.isFunctionLike))?.parent;
+  if (block && isAlwaysCalledIn(call, block)) return true;
+  return !isShownToRepeat(call, ts.findAncestor(declaration, ts.isFunctionLike), checker);
+}
+
 // A `let` or `var` setter that may be replaced before `call` runs is not trusted to be the `useState` setter.
 // A redeclared `var` has more than one declaration on its symbol.
 function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier, checker: CheckerAdapter): boolean {
@@ -111,7 +174,10 @@ function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier
   if (symbol?.declarations?.length !== 1) return false;
   const writes = assignedIdentifiers(declaration.getSourceFile()).get(setter.text) ?? [];
   return writes.every(
-    (target) => writtenSymbol(target, checker) !== symbol || keepsFunctionValue(target) || isWrittenAfter(call, target),
+    (target) =>
+      writtenSymbol(target, checker) !== symbol ||
+      keepsFunctionValue(target) ||
+      isReplacedOnlyAfter(call, target, declaration, checker),
   );
 }
 
@@ -204,6 +270,41 @@ function endOfAwait(callback: Node, checker: CheckerAdapter): number | undefined
   return waiting.end;
 }
 
+// The assignments a file makes to the binding `name` refers to.
+function writesOf(name: Identifier, checker: CheckerAdapter): Identifier[] {
+  const symbol = checker.getSymbolAtLocation(name);
+  const named = assignedIdentifiers(name.getSourceFile()).get(name.text) ?? [];
+  return named.filter((target) => writtenSymbol(target, checker) === symbol);
+}
+
+// Whether `target` is written in a callback chained after `step`, which cannot run before `step` has.
+function isWrittenFurtherAlong(target: Node, step: Node): boolean {
+  return Boolean(
+    ts.findAncestor(target, (node) => {
+      const chained = callReceivingCallback(node)?.expression;
+      return chained !== undefined && chained.pos <= step.pos && step.end <= chained.end;
+    }),
+  );
+}
+
+// A promise reaction never runs where it is registered. Even when the caller waits for it, whatever else that wait
+// evaluates runs first, such as `(items = [], other)` listed beside it. Writes in the reaction itself are left to the
+// walk, which reads them in order.
+function isReboundBeforeReaction(node: Node, name: Identifier, checker: CheckerAdapter): boolean {
+  const reaction = ts.findAncestor(node, (outer) => promiseStepOf(outer, checker) !== undefined);
+  const step = reaction && promiseStepOf(reaction, checker);
+  if (!reaction || !step) return false;
+  const wait = ts.findAncestor(step, (outer) => ts.isAwaitExpression(outer) || ts.isStatement(outer));
+  if (!wait) return false;
+  return writesOf(name, checker).some(
+    (target) =>
+      wait.pos <= target.pos &&
+      target.end <= wait.end &&
+      !(reaction.pos <= target.pos && target.end <= reaction.end) &&
+      !isWrittenFurtherAlong(target, step),
+  );
+}
+
 // A callback that runs later, or an `async` invocation that has suspended, reads whatever the state binding holds by
 // then. Unless every write is finished before the function starts, comes after the setter in the same run, or comes
 // after the caller has awaited the function, that may not be the value that was changed.
@@ -211,10 +312,9 @@ function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, chec
   const symbol = checker.getSymbolAtLocation(state);
   const declaration = symbol?.declarations?.[0];
   if (!declaration) return false;
-  const writes = (assignedIdentifiers(state.getSourceFile()).get(state.text) ?? []).filter(
-    (target) => writtenSymbol(target, checker) === symbol,
-  );
+  const writes = writesOf(state, checker);
   if (writes.length === 0) return false;
+  if (isReboundBeforeReaction(call, state, checker)) return true;
   const deferred = ts.findAncestor(call, (node) => {
     // Callbacks around the declaration, such as a component passed to `memo`, do not capture it.
     if (node.pos <= declaration.pos && declaration.end <= node.end) return 'quit';
@@ -247,10 +347,10 @@ function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): Sta
 export {
   assignedIdentifiers,
   isLoop,
+  isReboundBeforeReaction,
   isStableBinding,
   mayBeReboundBeforeRunning,
   mayThrow,
   stateSetterCalledBy,
   writtenSymbol,
 };
-export type { StateSetter };

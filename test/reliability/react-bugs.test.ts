@@ -1299,6 +1299,8 @@ test('react-state-mutated-in-place does not decide a case guard from an imported
       files,
     );
   assert.deepEqual(reports("import { mode, advance } from './mode.js';"), []);
+  const live = { 'mode.ts': 'export let mode: number = 1; export function advance(): void { mode = 2; }' };
+  assert.deepEqual(reports("import { mode, advance } from './mode.js';", live), []);
   assert.deepEqual(reports('declare const mode: number; declare function advance(): void;'), mutationRule);
   const modules = {
     'mode.ts': 'export const mode: number = 1; export function advance(): void {}',
@@ -2206,4 +2208,314 @@ test('react-state-mutated-in-place orders rebindings around a suspended invocati
       `${push} await Promise.race([${later}]); items = [];`,
     ],
   );
+});
+
+// `kind` and `other` are not known, and nothing has changed the state before `statements`.
+function assertFlowReports(flagged: string[], quiet: string[]) {
+  const reports = (statements: string) =>
+    updateReports(`const kind = await load(1); const other = await load(2); ${statements}`);
+  for (const statements of flagged) assert.deepEqual(reports(statements), mutationRule, statements);
+  for (const statements of quiet) assert.deepEqual(reports(statements), [], statements);
+}
+
+test('react-state-mutated-in-place skips a right operand that its literal left side never evaluates', () => {
+  const after = (expression: string) => `${expression}; setItems(items);`;
+  const push = "items['push'](1)";
+  assertFlowReports(
+    [
+      `true && ${push}`,
+      `false || ${push}`,
+      `0 || ${push}`,
+      `null ?? ${push}`,
+      `undefined ?? ${push}`,
+      `(void 0 as unknown) ?? ${push}`,
+      `kind && ${push}`,
+      `kind || ${push}`,
+      `kind ?? ${push}`,
+    ].map(after),
+    [
+      `false && ${push}`,
+      `(0 as number)! && ${push}`,
+      `null && ${push}`,
+      `true || ${push}`,
+      `('on' satisfies string) || ${push}`,
+      `({}) || ${push}`,
+      `false ?? ${push}`,
+      `0 ?? ${push}`,
+      `-1 ?? ${push}`,
+    ].map(after),
+  );
+});
+
+test('react-state-mutated-in-place enters a case body only by matching it or falling into it', () => {
+  assertFlowReports(
+    [
+      "switch (1 as number) { case 1: case 2: items['push'](1); setItems(items); }",
+      "switch (1 as number) { case 1: kind.toFixed(); case 2: items['push'](1); case 3: setItems(items); }",
+      "items['push'](1); switch (1 as number) { case 1: case 2: setItems(items); }",
+    ],
+    [
+      "switch (1 as number) { case 1: break; case 2: items['push'](1); setItems(items); }",
+      "switch (1 as number) { case 2: items['push'](1); setItems(items); break; case 1: break; }",
+      "switch (1 as number) { case 1: break; default: items['push'](1); setItems(items); }",
+    ],
+  );
+});
+
+test('react-state-mutated-in-place carries a catch change on only when the catch goes on', () => {
+  const failing = (handler: string, rest = '') => `try { await load(3); ${rest} } catch { ${handler} }`;
+  const push = "items['push'](1);";
+  assertFlowReports(
+    [
+      `${failing(push)} setItems(items);`,
+      `${failing(`${push} if (kind) return;`)} setItems(items);`,
+      `${failing('return;', push)} setItems(items);`,
+      `${push} ${failing('return;')} setItems(items);`,
+      failing(`${push} setItems(items); return;`),
+      `try { ${failing(`${push} return;`)} } finally { setItems(items); }`,
+      `try { ${failing(`${push} throw kind;`)} } catch { setItems(items); }`,
+    ],
+    [
+      `${failing(`${push} return;`)} setItems(items);`,
+      `${failing(`${push} throw kind;`)} setItems(items);`,
+      `${failing(`${push} if (kind) return; else throw kind;`)} setItems(items);`,
+      `try { ${failing(`${push} return;`)} } finally {} setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place carries a finally write on the throw consumed by catch', () => {
+  const failing = "try { throw kind; } finally { items['push'](1); }";
+  assertFlowReports(
+    [`try { ${failing} } catch {} setItems(items);`],
+    [`try { ${failing} } catch { return; } setItems(items);`],
+  );
+});
+
+test('react-state-mutated-in-place carries a throwing callback change through its rejection handler', () => {
+  const loop = "for (const row of [1]) { items['push'](row); throw 0; }";
+  const choice = "switch (kind) { case 1: items['push'](1); throw 0; }";
+  const rejects = (body: string) => `load(0).then(() => { ${body} })`;
+  assertFlowReports(
+    [
+      `await ${rejects(loop)}.catch(() => {}); setItems(items);`,
+      `await ${rejects(choice)}.catch(() => {}); setItems(items);`,
+      `await ${rejects(choice)}.then(undefined, () => { setItems(items); });`,
+      `await ${rejects(choice)}.catch(() => { throw kind; }).catch(() => {}); setItems(items);`,
+    ],
+    [
+      `await ${rejects(loop)}; setItems(items);`,
+      `await ${rejects(choice)}.then(() => {}); setItems(items);`,
+      `await ${rejects(choice)}.then(() => { setItems(items); });`,
+      `await ${rejects(choice)}.catch(() => { throw kind; }); setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place takes a loop jump to the next pass or past the loop', () => {
+  const loop = (rows: string, jump: string, tail = 'setItems(items);') =>
+    `for (const row of ${rows}) { switch (kind) { case 1: items['push'](row); ${jump} } ${tail} }`;
+  const nested = (jump: string) =>
+    `outer: for (const row of [1, 2]) { for (const column of [row]) { items['push'](column); ${jump} } setItems(items); }`;
+  assertFlowReports(
+    [
+      loop('[1]', 'break;'),
+      `${loop('[1]', 'continue;', '')} setItems(items);`,
+      `${loop('[1]', 'continue;')} setItems(items);`,
+      "for (const row of [1, 2]) { switch (row) { case 1: items['push'](1); continue; } setItems(items); }",
+      "let row = 0; while (row++ < kind) { if (row === 1) { items['push'](row); continue; } setItems(items); }",
+      "let row = 0; do { if (row) { setItems(items); } else { items['push'](row); continue; } } while (row++ < 2);",
+      "rows: for (const row of [1, 2]) { switch (row) { case 1: items['push'](1); continue rows; } setItems(items); }",
+      nested('continue outer;'),
+      `${nested('break outer;')} setItems(items);`,
+      "for (const row of [1]) { try { items['push'](row); continue; } finally { kind.toFixed(); } } setItems(items);",
+      "for (const row of [1]) { try { continue; } finally { items['push'](row); } } setItems(items);",
+    ],
+    [
+      loop('[1]', 'continue;'),
+      loop('[1]', 'continue;', 'kind.toFixed(); setItems(items);'),
+      "for (const row of [1, 2]) { if (row) { items['push'](row); break; } setItems(items); }",
+      "for (const row of [1, 2]) { if (row) { items['push'](row); return; } } setItems(items);",
+      nested('break outer;'),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place carries a continue past a switch only when a later pass can get past it', () => {
+  const loop = (body: string) => `for (const row of [1, 2]) { ${body} }`;
+  const push = "items['push'](1);";
+  const choose = (clauses: string) => `switch (kind) { ${clauses} }`;
+  const skipping = choose(`case 1: ${push} continue;`);
+  const after = (statements: string) => loop(`${statements} setItems(items);`);
+  assertFlowReports(
+    [
+      loop(`setItems(items); ${skipping}`),
+      loop(choose(`case 1: setItems(items); ${push} continue;`)),
+      `${after(skipping)} setItems(items);`,
+      after(choose(`case 1: ${push} if (other) continue; break;`)),
+      after(choose(`case 1: if (row) { ${push} continue; }`)),
+      after(`if (row) { ${skipping} }`),
+      after(`${skipping} if (other) { ${push} continue; }`),
+      after(`switch (kind) { case row: ${push} continue; }`),
+      after(`const choice = row; switch (choice) { case 1: ${push} continue; }`),
+    ],
+    [
+      after(skipping),
+      `rows: ${after(choose(`case 1: ${push} continue rows;`))}`,
+      after(choose(`case 1: ${push} continue; case 2: break;`)),
+      after(choose(`default: ${push} continue; case 2: break;`)),
+      after(choose(`case 1: case 2: if (kind === 1) { ${push} continue; } break;`)),
+      after(choose(`case 1: switch (row) { default: ${push} continue; }`)),
+      after(choose(`case 1: try { continue; } finally { ${push} }`)),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place carries a continue when an undecided switch guard can change on the next pass', () => {
+  const switched = (body: string) => `for (const row of [2, 1]) { switch (kind) { case 1: ${body} } setItems(items); }`;
+  const push = "items['push'](row);";
+  assertFlowReports(
+    [
+      switched(`if (kind === row) break; ${push} continue;`),
+      switched(`if (kind !== row) { ${push} continue; } break;`),
+    ],
+    [switched(`if (kind === 2) break; ${push} continue;`)],
+  );
+});
+
+test('react-state-mutated-in-place carries a continue only to compatible setter calls on another pass', () => {
+  const loop = (body: string) => `for (const row of [1, 2]) { ${body} }`;
+  const push = "items['push'](row);";
+  const setter = 'setItems(items);';
+  assertFlowReports(
+    [
+      loop(`switch (kind) { case 1: ${setter} ${push} continue; }`),
+      loop(`if (row === 2) { ${setter} } else { ${push} continue; }`),
+      `for (let row = 0; row < 2; ${setter.slice(0, -1)}, row++) { ${push} continue; }`,
+    ],
+    [
+      loop(`switch (kind) { case 1: ${setter} break; case 2: ${push} continue; }`),
+      loop(`if (kind) { ${setter} } else { ${push} continue; }`),
+      `for (let row = (${setter.slice(0, -1)}, 0); row < 2; row++) { ${push} continue; }`,
+      `for (const row of (${setter.slice(0, -1)}, [1, 2])) { ${push} continue; }`,
+      `for (const row in (${setter.slice(0, -1)}, [1, 2])) { items['push'](Number(row)); continue; }`,
+    ],
+  );
+  assertRebindableReports(
+    [
+      loop(`${setter} const original = items; ${push} items = original; continue;`),
+      loop(`${setter} ${push} if (load) items = [...items]; continue;`),
+    ],
+    [loop(`${setter} ${push} items = [...items]; continue;`)],
+  );
+});
+
+test('react-state-mutated-in-place ties a conditional case write to the values that reach it', () => {
+  const grouped = (body: string) => `switch (kind) { case 1: case 2: ${body} case 3: setItems(items); }`;
+  const push = "items['push'](1);";
+  const write = `if (kind === 1) ${push}`;
+  assertFlowReports(
+    [
+      grouped(`${write} if (kind === 2) break;`),
+      // A jump that stays inside the `switch` keeps its values.
+      grouped(`inner: { break inner; } ${push} if (kind === 2) break;`),
+      grouped(`for (;;) { break; } ${push} if (kind === 2) break;`),
+      grouped(`if (kind === 2) ${push} if (kind === 1) break;`),
+      grouped(`if (kind === 1) {} else { ${push} } if (kind === 1) break;`),
+      grouped(`if (other) { ${write} } if (kind === 2) break;`),
+      grouped(`kind === 1 ? ${push.slice(0, -1)} : 0; if (kind === 2) break;`),
+      `${push} ${grouped(`${write} if (kind === 1) break;`)}`,
+      `switch (kind) { case (${push.slice(0, -1)}, 1): case 2: if (kind === 1) break; case 3: setItems(items); }`,
+      `switch (kind) { case 0: ${push} case 1: case 2: ${write} if (kind === 1) break; case 3: setItems(items); }`,
+    ],
+    [
+      grouped(`${write} if (kind === 1) break;`),
+      grouped(`if (kind === 1) { ${push} } if (kind === 1) { break; }`),
+      grouped(`kind === 1 && ${push.slice(0, -1)}; if (kind === 1) break;`),
+      grouped(`if (other) { ${write} } if (kind === 1) break;`),
+      grouped(`for (const row of [1]) { ${write} } if (kind === 1) break;`),
+      grouped(`try { ${write} } finally {} if (kind === 1) break;`),
+      grouped(`if (kind === 1) { switch (other) { default: ${push} } } if (kind === 1) break;`),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place resolves symbols in proportion to the size of a switch', () => {
+  assertLinearLookups((caseCount) => {
+    const cases = Array.from(
+      { length: caseCount },
+      (_, index) => `case ${index}:\n if (item === ${index}) items.push(item);\n if (item === ${index}) break;`,
+    ).join('\n');
+    return `${reactImport}export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      function update(item: number) { switch (item) { ${cases} default: setItems(items); } }
+      return null;
+    }`;
+  });
+});
+
+test('react-state-mutated-in-place calls a literal string replacement only for a match', () => {
+  const replacing = (subject: string, search: string) =>
+    `${subject}.${search}, () => String(items['push'](1))); setItems(items);`;
+  assertRebindableReports(
+    [
+      replacing("'a'", "replace('a'"),
+      replacing("'abc'", "replaceAll('b'"),
+      replacing("'a'", "replace(''"),
+      replacing("'a'", "replaceAll(''"),
+      replacing("'a'", 'replace(/z/g'),
+      replacing("'a'", 'replace(String(load)'),
+      replacing('String(load)', "replace('z'"),
+    ],
+    [replacing("'a'", "replace('z'"), replacing("'a'", "replaceAll('z'"), replacing('`a`', "replace('z' as const")],
+  );
+});
+
+test('react-state-mutated-in-place reads a binding when a promise reaction runs, not where it is registered', () => {
+  const push = "items['push'](1);";
+  const setter = 'Promise.resolve().then(() => setItems(items))';
+  const replace = '(items = [], Promise.resolve())';
+  assertRebindableReports(
+    [
+      `${push} await Promise.all([${setter}, load(0)]); items = [];`,
+      `${push} await ${setter}; items = [];`,
+      `${push} await ${setter}.then(() => { items = []; });`,
+      `${push} await Promise.all([Promise.resolve().then(() => { setItems(items); items = []; }), load(0)]);`,
+      `${push} await Promise.all([Promise.resolve().then(() => (setItems(items), (items = []))), load(0)]);`,
+    ],
+    [
+      `${push} await Promise.all([${setter}, ${replace}]);`,
+      `${push} await Promise.all([load(0).finally(() => { setItems(items); }), ${replace}]);`,
+      `${push} const tasks = [${setter}, ${replace}]; await Promise.all(tasks);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place follows an alias in a reaction only while it cannot be rebound first', () => {
+  const push = "() => { alias['push'](1); }";
+  const setter = '() => { setItems(items); }';
+  const chain = `load(0).finally(${push}).finally(${setter})`;
+  const replace = '(alias = [], Promise.resolve())';
+  assertRebindableReports(
+    [`let alias = items; await Promise.all([${chain}, load(1)]);`, `let alias = items; await ${chain}; alias = [];`],
+    [
+      `let alias = items; await Promise.all([${chain}, ${replace}]);`,
+      `let alias = items; await Promise.all([load(0).then(${push}), ${replace}]); setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place trusts a later setter write only when no earlier run is shown', () => {
+  const mutation = 'items.push(item); setItems(items);';
+  const replace = 'setItems = () => {};';
+  const update = `function update(item: number) { if (item > 0) { ${mutation} } ${replace} }`;
+  const always = `function update(item: number) { ${mutation} ${replace} }`;
+  for (const statements of [`${update} update(1);`, `${always} update(0); update(1);`])
+    assert.deepEqual(setterReports('let', statements), mutationRule, statements);
+  for (const statements of [
+    `${update} update(0); update(1);`,
+    `${update} for (const item of [0, 1]) update(item);`,
+    `${update} function twice() { update(1); } twice(); twice();`,
+  ])
+    assert.deepEqual(setterReports('let', statements), [], statements);
 });
