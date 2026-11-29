@@ -118,16 +118,16 @@ function isElementKey(key: string): boolean {
   return Number.isSafeInteger(index) && index >= 0 && String(index) === key;
 }
 
+interface MemberProof {
+  member: string;
+  skips: (operator: number) => boolean;
+  hasElements: boolean;
+}
+
 // The only uses of the state that cannot change `member`, or let other code do so: `setState(state)`, a logical
 // assignment to `state.member` that its initial value skips, and a read of `state.member` or a typed array element.
-function keepsMember(
-  use: Identifier,
-  member: string,
-  skips: (operator: number) => boolean,
-  hasElements: boolean,
-  setter: object,
-  checker: CheckerAdapter,
-): boolean {
+function keepsMember(use: Identifier, proof: MemberProof, setter: object, checker: CheckerAdapter): boolean {
+  const { member, skips, hasElements } = proof;
   const value = outermostWrapper(use);
   const parent = value.parent;
   if (ts.isCallExpression(parent) && parent.arguments[0] === value) {
@@ -172,8 +172,8 @@ function provesSkip(binding: Node, member: string, operator: number, checker: Ch
   if (!usesOf(setterElement.name, checker).every((use) => isSetBack(use, state, checker))) return false;
   // No use of an array can make its own `length` nullish, so only replacing the state matters.
   if (list === 'own') return true;
-  const hasElements = list === 'inherited';
-  return usesOf(binding.name, checker).every((use) => keepsMember(use, member, skips, hasElements, setter, checker));
+  const proof: MemberProof = { member, skips, hasElements: list === 'inherited' };
+  return usesOf(binding.name, checker).every((use) => keepsMember(use, proof, setter, checker));
 }
 
 // Whether `state.member` certainly holds a value that the logical assignment `operator` does not replace.
