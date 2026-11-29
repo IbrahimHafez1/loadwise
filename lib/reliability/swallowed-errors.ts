@@ -17,7 +17,11 @@ import type {
 import type { Finding } from '../shared/types.js';
 
 // Static assets and bundled third-party code are copied as they are, not maintained here.
-const vendoredFolder = /(?:^|\/)(?:vendors?|third[-_]party|assets)\//i;
+const vendoredFolder = /(?:^|\/)(?:vendors?|vendored|third[-_]party|assets|compiled)\//i;
+const javaScriptFile = /\.[cm]?jsx?$/i;
+const bundleVersion = /^\/\*+!?\s*\*?\s*(?:@license\s+)?[\w@][\w@./-]*[ \t]+v?\d+\.\d+\.\d+\b/i;
+// The whole comment webpack's minifier writes when it extracts licenses; the same words in prose are authored.
+const bundleLicenseNotice = /^\/\*! For license information please see \S+\.LICENSE\.txt(?:\?\S*)? \*\/$/;
 const loggerNames = new Set(['console', 'logger', 'log']);
 const cleanupMethods = new Set([
   'close',
@@ -345,6 +349,20 @@ function parsesInput(tryBlock: Block): boolean {
   return found;
 }
 
+// Preserved version banners and bundler license references identify copied builds. A plain license
+// comment or mention is also common in authored JavaScript, so it is insufficient by itself.
+function hasBundleBanner(sourceFile: SourceFile, file: string): boolean {
+  if (!javaScriptFile.test(file)) return false;
+  const text = sourceFile.text;
+  const [first] = ts.getLeadingCommentRanges(text, text.startsWith('#!') ? text.indexOf('\n') + 1 : 0) ?? [];
+  if (!first) return false;
+  const comment = text.slice(first.pos, first.end);
+  return (
+    bundleLicenseNotice.test(comment) ||
+    (bundleVersion.test(comment) && (comment.startsWith('/*!') || /@license\b/.test(comment)))
+  );
+}
+
 const advice =
   ' The failure is hidden from the caller, so the code carries on as if it had succeeded. Rethrow, return an error value, record a failure status, or add a comment saying why ignoring the error is safe.';
 
@@ -353,6 +371,7 @@ function swallowedErrorApplies(sourceFile: SourceFile, file: string, isGenerated
     !testPathKind(file) &&
     !testPathKindInProject(sourceFile.fileName) &&
     !vendoredFolder.test(file.replaceAll('\\', '/')) &&
+    !hasBundleBanner(sourceFile, file) &&
     !(isGenerated ?? generatedSource(sourceFile, file))
   );
 }

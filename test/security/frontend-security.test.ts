@@ -222,6 +222,106 @@ test('angular-bypass-security-trust: literals, sanitized values and other classe
   assert.equal(findingsOf('angular-bypass-security-trust', other).length, 0);
 });
 
+test('angular-bypass-security-trust: bracket calls with a literal method name only', () => {
+  const files = { ...stubs.angular, ...stubs.dompurify };
+  const cases: [string, number][] = [
+    ["return this.sanitizer['bypassSecurityTrustHtml'](html);", 1],
+    ['return this.sanitizer[`bypassSecurityTrustResourceUrl`](html);', 1],
+    ["return (this.sanitizer!['bypassSecurityTrustHtml' as const])(html);", 1],
+    ["return this.sanitizer['bypassSecurityTrustHtml']('<b>x</b>');", 0],
+    ["return this.sanitizer['bypassSecurityTrustHtml'](DOMPurify.sanitize(html));", 0],
+    ["const method = 'bypassSecurityTrustHtml' as const; return this.sanitizer[method](html);", 0],
+  ];
+  for (const [body, count] of cases)
+    assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, count, body);
+});
+
+test('angular-bypass-security-trust: the first value of a literal tuple spread is assessed', () => {
+  const files = { ...stubs.angular, ...stubs.dompurify };
+  const cases: [string, number][] = [
+    ["return this.sanitizer['bypassSecurityTrustHtml'](...([DOMPurify.sanitize(html)] as const));", 0],
+    ["return this.sanitizer['bypassSecurityTrustHtml'](...([html] as const));", 1],
+  ];
+  for (const [body, count] of cases)
+    assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, count, body);
+});
+
+test('angular-bypass-security-trust: literal spreads resolve to the first supplied value', () => {
+  const files = { ...stubs.angular, ...stubs.dompurify };
+  const cases: [string, number][] = [
+    ["...[], '<b>x</b>'", 0],
+    ['...[], html', 1],
+    ["...(await ([] as const)), ...[...[]], '<b>x</b>'", 0],
+    ['...([] as const), ...[...[]], html', 1],
+    ["...[...[], '<b>x</b>']", 0],
+    ['...[...[]], ...[...[html]]', 1],
+    ['', 0],
+    ['...[], ...([] as const)', 0],
+    ['...[, html]', 0],
+    ['...[...[,]], html', 0],
+    ["...html, '<b>x</b>'", 1],
+    ["...[...html], '<b>x</b>'", 1],
+    ["...'a', html", 0],
+    ["...'', html", 1],
+    ["...(await ('a' as const)), html", 0],
+    ['...[...``], ...`a`, html', 0],
+    ['...[...``], html', 1],
+    ["...''", 0],
+  ];
+  for (const [passed, count] of cases) {
+    // The async arrow makes `await` parse as an await expression.
+    const body = `return async () => this.sanitizer['bypassSecurityTrustHtml'](${passed});`;
+    assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, count, body);
+  }
+});
+
+test('angular-bypass-security-trust: a spread that may pass nothing is contextual', () => {
+  const files = { ...stubs.angular, ...stubs.dompurify };
+  const bodyOfCall = (type: string, passed: string) =>
+    `declare const tags: ${type}; return this.sanitizer.bypassSecurityTrustHtml(${passed});`;
+  const contextual: [string, string][] = [
+    ["'a'[]", '...tags, html'],
+    ["'a'[]", '...[...tags, html]'],
+    ["'a'[]", '...[], ...tags, html'],
+    ['number[]', '...tags, html'],
+    ["['a'?]", '...tags, html'],
+  ];
+  for (const [type, passed] of contextual) {
+    const body = bodyOfCall(type, passed);
+    const found = findingsOf('angular-bypass-security-trust', angularClass(body), files);
+    assert.equal(found.length, 1, body);
+    assert.ok(found[0].contextualReason, body);
+  }
+  for (const type of ["['a']", "readonly ['a', 'b']"]) {
+    const body = bodyOfCall(type, '...tags, html');
+    assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, 0, body);
+  }
+});
+
+test('angular-bypass-security-trust: every value that may be passed first is assessed', () => {
+  const files = { ...stubs.angular, ...stubs.dompurify };
+  const bodyOfCall = (passed: string) =>
+    `declare const tags: 'a'[]; declare const more: number[]; return this.sanitizer.bypassSecurityTrustHtml(${passed});`;
+  const safe = [
+    '...tags',
+    "...tags, '<b>x</b>'",
+    "...tags, ...more, '<b>x</b>'",
+    "...[...tags, ...[...more]], '<b>x</b>'",
+    '...tags, ...[,], html',
+  ];
+  for (const passed of safe) {
+    const body = bodyOfCall(passed);
+    assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, 0, body);
+  }
+  const mixed = ['...tags, ...more, html', '...[...tags, ...[...more]], location.hash', "...tags, ...html, '<b>x</b>'"];
+  for (const passed of mixed) {
+    const body = bodyOfCall(passed);
+    const found = findingsOf('angular-bypass-security-trust', angularClass(body), files);
+    assert.equal(found.length, 1, body);
+    assert.ok(found[0].contextualReason, body);
+  }
+});
+
 test('vue-v-html-unsanitized: innerHTML in a render function from vue', () => {
   const rendered = "import { h } from 'vue';\nexport const view = () => h('div', { innerHTML: location.hash });";
   assert.equal(defaultFindingsOf('vue-v-html-unsanitized', rendered, stubs.vue).length, 1);

@@ -177,3 +177,41 @@ test('a standalone check counts as coverage when no program analyzed a file', (c
     fs.writeFileSync(path.join(directory, 'tools/run.js'), emptyCatch);
   }
 });
+
+test('swallowed-error excludes copied files and retains authored sources', (context) => {
+  const directory = repository(context, {
+    'tsconfig.json': '{"compilerOptions":{"allowJs":true},"include":["src"]}',
+    'src/compiled/adapter.js': emptyCatch,
+    'tools/vendored/adapter.js': emptyCatch,
+    'src/dompurify.js': '/*! @license DOMPurify 3.0.0 | Apache-2.0 */\n' + emptyCatch,
+    'src/pack.js': '/*! Widgets v2.3.0 */\n' + emptyCatch,
+    'tools/pack.cjs': '/*! For license information please see pack.LICENSE.txt */\n' + emptyCatch,
+    'src/apache.js': '/** @license Apache License 2.0 */\n' + emptyCatch,
+    'src/spdx.js': '/*! @license Apache-2.0 */\n' + emptyCatch,
+    'src/authored.js': '/** @license MIT */\n' + emptyCatch,
+    'src/release.ts': '/*! Widgets v2.3.0 */\n' + emptyCatch,
+    'tools/compiled-tools/adapter.js': emptyCatch,
+    'tools/main.js': '/*! For license information please see main.js.LICENSE.txt?v=1 */\n' + emptyCatch,
+    'src/notice-line.js': '// For license information please see the LICENSE file.\n' + emptyCatch,
+    'src/notice-block.js': '/* For license information please see LICENSE.txt */\n' + emptyCatch,
+    'src/notice-prose.js': '/*! For license information please see our website. */\n' + emptyCatch,
+    'src/notice-quoted.js': '// Bundles start with: For license information please see app.LICENSE.txt\n' + emptyCatch,
+  });
+  for (const engine of engines) {
+    assert.deepEqual(
+      scan(directory, engine),
+      [
+        'src/apache.js',
+        'src/authored.js',
+        'src/notice-block.js',
+        'src/notice-line.js',
+        'src/notice-prose.js',
+        'src/notice-quoted.js',
+        'src/release.ts',
+        'src/spdx.js',
+        'tools/compiled-tools/adapter.js',
+      ],
+      engine,
+    );
+  }
+});
