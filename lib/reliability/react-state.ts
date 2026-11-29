@@ -1,7 +1,14 @@
 // React state bindings from `useState`, and the rule for state changed in place and passed back to its own setter.
-import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
+import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
-import { immediateInvocation, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import {
+  finishesBeforeCallerContinues,
+  isAwaitedAsyncInvocation,
+  isBuiltInMember,
+  isCallbackArgument,
+  memberNode,
+} from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator, withoutParentheses } from './source-helpers.js';
@@ -39,43 +46,6 @@ const indexedListOwner = /^(?:(?:Readonly)?Array|(?:Big)?(?:Int|Uint|Float)\d+(?
 // Map and Set methods that change the collection they are called on.
 const mutatingCollectionMethods = new Set(['set', 'add', 'delete', 'clear']);
 const collectionTypeNames = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
-// Built-in methods that run a callback before they return, and the default library interfaces that declare them that
-// way. Lazy iterator helpers and look-alike methods declared on other types are not among them.
-const synchronousCallbackMethods = new Set([
-  'every',
-  'filter',
-  'find',
-  'findIndex',
-  'findLast',
-  'findLastIndex',
-  'flatMap',
-  'forEach',
-  'from',
-  'map',
-  'reduce',
-  'reduceRight',
-  'replace',
-  'replaceAll',
-  'some',
-  'sort',
-  'toSorted',
-]);
-const synchronousCallbackOwner =
-  /^(?:(?:Readonly)?(?:Array|Map|Set)|ArrayConstructor|String|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array)$/;
-// Methods whose callback results form the list they return.
-const listMappingMethods = new Set(['flatMap', 'from', 'map']);
-// Promise methods that run a callback before the promise they return settles.
-const promiseStepMethods = new Set(['catch', 'finally', 'then']);
-const promiseOwner = /^Promise(?:Like)?$/;
-// `race` and `any` can settle while other work is still pending.
-const promiseAggregationMethods = new Set(['all', 'allSettled']);
-const promiseAggregationOwner = /^PromiseConstructor$/;
-// React functions that run a callback before they return, with the modules that export them.
-const synchronousCallbackExports = new Map([
-  ['startTransition', ['react', 'preact/compat']],
-  ['flushSync', ['react-dom', 'preact/compat']],
-  ['unstable_batchedUpdates', ['react-dom', 'react-native', 'preact/compat']],
-]);
 
 // --- state setters ---
 
@@ -336,213 +306,6 @@ function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writ
   const isWithheld =
     referent !== undefined && referent !== aliasSymbol && isWrittenByAnotherFunction(name, checker, writersByName);
   assignReferent(aliases, aliasSymbol, isWithheld ? undefined : referent);
-}
-
-function isCallbackArgument(node: Node): boolean {
-  return (
-    (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
-    ts.isCallExpression(node.parent) &&
-    node.parent.arguments.some((argument) => argument === node)
-  );
-}
-
-function isGenerator(callback: Node): boolean {
-  return ts.isFunctionExpression(callback) && Boolean(callback.asteriskToken);
-}
-
-function isAsync(callback: Node): boolean {
-  if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return false;
-  return Boolean(callback.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword));
-}
-
-function memberNode(access: AccessExpression): Node {
-  return ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression;
-}
-
-// For each binding, the members a file assigns on it, such as `queue.forEach = ...`. Kept per checker and file so the
-// file is walked once.
-const assignedMembersByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, Map<object, Set<string>>>>();
-
-function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<object, Set<string>> {
-  let membersByFile = assignedMembersByChecker.get(checker);
-  if (!membersByFile) assignedMembersByChecker.set(checker, (membersByFile = new WeakMap()));
-  const cached = membersByFile.get(sourceFile);
-  if (cached) return cached;
-  const assigned = new Map<object, Set<string>>();
-  walkNodes(sourceFile, (node: Node) => {
-    if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
-    const target = unwrapExpression(node.left);
-    if (!isAccess(target)) return;
-    const receiver = unwrapExpression(target.expression);
-    const member = staticMemberName(target);
-    const symbol = ts.isIdentifier(receiver) ? checker.getSymbolAtLocation(receiver) : undefined;
-    if (!symbol || member === undefined) return;
-    const members = assigned.get(symbol);
-    if (members) members.add(member);
-    else assigned.set(symbol, new Set([member]));
-  });
-  membersByFile.set(sourceFile, assigned);
-  return assigned;
-}
-
-function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): boolean {
-  const receiver = unwrapExpression(access.expression);
-  const symbol = ts.isIdentifier(receiver) ? checker.getSymbolAtLocation(receiver) : undefined;
-  if (!symbol) return false;
-  const members = assignedMembers(access.getSourceFile(), checker).get(symbol);
-  return Boolean(members?.has(staticMemberName(access) ?? ''));
-}
-
-// A member that the default library declares on `owner`. Untyped code gives a member no declaration, so its name is
-// trusted unless the file assigns that member itself; a member declared anywhere else is not.
-function isBuiltInMember(access: AccessExpression, owner: RegExp, checker: CheckerAdapter): boolean {
-  const declarations = checker.getSymbolAtLocation(memberNode(access))?.declarations ?? [];
-  if (declarations.length === 0) return !isAssignedMember(access, checker);
-  return declarations.every(
-    (declaration: Node) =>
-      ts.isInterfaceDeclaration(declaration.parent) &&
-      owner.test(declaration.parent.name.text) &&
-      isDefaultLibrary(checker, declaration.getSourceFile()),
-  );
-}
-
-// A call of one of `methods` that is a built-in member of `owner`.
-function isBuiltInMethodCall(
-  call: CallExpression,
-  methods: Set<string>,
-  owner: RegExp,
-  checker: CheckerAdapter,
-): boolean {
-  const callee = unwrapExpression(call.expression);
-  if (!isAccess(callee) || !methods.has(staticMemberName(callee) ?? '')) return false;
-  return isBuiltInMember(callee, owner, checker);
-}
-
-function isPromiseAggregation(call: CallExpression, checker: CheckerAdapter): boolean {
-  const callee = unwrapExpression(call.expression);
-  if (!isAccess(callee)) return false;
-  const receiver = unwrapExpression(callee.expression);
-  if (!ts.isIdentifier(receiver) || receiver.text !== 'Promise') return false;
-  return isBuiltInMethodCall(call, promiseAggregationMethods, promiseAggregationOwner, checker);
-}
-
-// `node` together with the parentheses and type syntax around it.
-function outermostWrapper(node: Node): Node {
-  let current = node;
-  while (unwrapExpression(current.parent) === node) current = current.parent;
-  return current;
-}
-
-type NodeTest = (node: Node, checker: CheckerAdapter) => boolean;
-
-// Every callback in a promise chain or list asks about the same ancestors, so each node is classified once.
-function cachedPerNode(classify: NodeTest): NodeTest {
-  const answersByChecker = new WeakMap<CheckerAdapter, WeakMap<Node, boolean>>();
-  return (node, checker) => {
-    let answers = answersByChecker.get(checker);
-    if (!answers) answersByChecker.set(checker, (answers = new WeakMap()));
-    let answer = answers.get(node);
-    if (answer === undefined) answers.set(node, (answer = classify(node, checker)));
-    return answer;
-  };
-}
-
-// `const tasks = ...; await Promise.all(tasks);`. Only the very next statement is accepted, so no other statement runs
-// between creating the promises and waiting for them.
-function isAwaitedByNextStatement(declaration: Node, checker: CheckerAdapter): boolean {
-  if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
-  const list = declaration.parent;
-  if (!ts.isVariableDeclarationList(list) || (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
-    return false;
-  // A later declarator of the same statement would run before the wait.
-  if (list.declarations[list.declarations.length - 1] !== declaration) return false;
-  const statement = list.parent;
-  const block = statement.parent;
-  if (!ts.isVariableStatement(statement) || !ts.isBlock(block)) return false;
-  const next = block.statements[block.statements.indexOf(statement) + 1];
-  if (!next || !ts.isExpressionStatement(next)) return false;
-  const awaited = unwrapExpression(next.expression);
-  if (!ts.isAwaitExpression(awaited)) return false;
-  const aggregation = unwrapExpression(awaited.expression);
-  if (!ts.isCallExpression(aggregation) || !isPromiseAggregation(aggregation, checker)) return false;
-  const argument = aggregation.arguments[0] && unwrapExpression(aggregation.arguments[0]);
-  if (!argument || !ts.isIdentifier(argument)) return false;
-  return checker.getSymbolAtLocation(argument) === checker.getSymbolAtLocation(declaration.name);
-}
-
-// Whether the code reaches an `await` that cannot finish before this list of promises has.
-const isAwaitedList = cachedPerNode((list, checker) => {
-  const value = outermostWrapper(list);
-  const parent = value.parent;
-  if (ts.isVariableDeclaration(parent) && parent.initializer === value)
-    return isAwaitedByNextStatement(parent, checker);
-  if (ts.isSpreadElement(parent))
-    return ts.isArrayLiteralExpression(parent.parent) && isAwaitedList(parent.parent, checker);
-  if (!ts.isCallExpression(parent) || parent.arguments[0] !== value) return false;
-  return isPromiseAggregation(parent, checker) && isAwaitedPromise(parent, checker);
-});
-
-// Whether the code waits for this promise: directly, through `.then`, or as one of an awaited `Promise.all`. A promise
-// handed to any other function may be ignored by it.
-const isAwaitedPromise = cachedPerNode((promise, checker) => {
-  const value = outermostWrapper(promise);
-  const parent = value.parent;
-  if (ts.isAwaitExpression(parent)) return true;
-  if (ts.isArrayLiteralExpression(parent)) return isAwaitedList(parent, checker);
-  if (isAccess(parent) && parent.expression === value) {
-    const method = outermostWrapper(parent);
-    const step = method.parent;
-    if (!ts.isCallExpression(step) || step.expression !== method) return false;
-    return isBuiltInMethodCall(step, promiseStepMethods, promiseOwner, checker) && isAwaitedPromise(step, checker);
-  }
-  // `ids.map((id) => load(id).then(...))` puts the promise in the mapped list, and `.then(() => load())` waits for the
-  // promise its callback returns.
-  if (!ts.isArrowFunction(parent) || parent.body !== value || !isCallbackArgument(parent)) return false;
-  const call = parent.parent;
-  if (!ts.isCallExpression(call)) return false;
-  if (isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker)) return isAwaitedPromise(call, checker);
-  return isAwaitedMapping(call, checker);
-});
-
-function isAwaitedMapping(call: CallExpression, checker: CheckerAdapter): boolean {
-  return (
-    isBuiltInMethodCall(call, listMappingMethods, synchronousCallbackOwner, checker) && isAwaitedList(call, checker)
-  );
-}
-
-// `await (async () => {})()` finishes the function before the caller continues.
-function isAwaitedAsyncInvocation(node: Node, checker: CheckerAdapter): boolean {
-  if (!isAsync(node) || isGenerator(node)) return false;
-  const invocation = immediateInvocation(node);
-  return Boolean(invocation && ts.isCallExpression(invocation) && isAwaitedPromise(invocation, checker));
-}
-
-// `const [pending, startTransition] = useTransition()` runs its callback at once, like the `react` export.
-function isTransitionStarter(callee: Expression, checker: CheckerAdapter): boolean {
-  if (!ts.isIdentifier(callee)) return false;
-  const element = checker.getSymbolAtLocation(callee)?.declarations?.[0];
-  if (!element || !ts.isBindingElement(element) || !ts.isArrayBindingPattern(element.parent)) return false;
-  const declaration = element.parent.parent;
-  if (element.parent.elements[1] !== element || !ts.isVariableDeclaration(declaration)) return false;
-  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
-  const initializer = declaration.initializer && unwrapExpression(declaration.initializer);
-  if (!initializer || !ts.isCallExpression(initializer)) return false;
-  return importedName(initializer.expression, checker, REACT_MODULES) === 'useTransition';
-}
-
-// Whether the callback has finished when the caller continues. Only built-in and React functions are known to do that:
-// a local `startTransition` or a stream's own `map` may keep the callback for later.
-function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter): boolean {
-  const call = callback.parent;
-  // Calling a generator runs none of its body.
-  if (!ts.isCallExpression(call) || isGenerator(callback)) return false;
-  if (isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker)) return isAwaitedPromise(call, checker);
-  // An async callback returns at its first `await`; only waiting for the mapped promises finishes it.
-  if (isAsync(callback)) return isAwaitedMapping(call, checker);
-  if (isBuiltInMethodCall(call, synchronousCallbackMethods, synchronousCallbackOwner, checker)) return true;
-  const callee = unwrapExpression(call.expression);
-  if (isTransitionStarter(callee, checker)) return true;
-  return [...synchronousCallbackExports].some(([name, modules]) => importedName(callee, checker, modules) === name);
 }
 
 function isShortCircuit(operator: number): boolean {
