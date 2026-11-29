@@ -93,7 +93,7 @@ test('findAncestor treats false, true and quit as TypeScript does', { skip }, as
   const [statement] = sourceFile.statements;
   assert.ok(statement && ts.isExpressionStatement(statement));
   for (const verdict of [false, true, 'quit'] as const) {
-    const walk = (findAncestor: typeof ts.findAncestor) => {
+    const walk = (findAncestor: typeof ts.findAncestor): { match: ts.Node | undefined; visited: ts.Node[] } => {
       const visited: ts.Node[] = [];
       const match: ts.Node | undefined = findAncestor(statement.expression, (node): boolean | 'quit' => {
         visited.push(node);
