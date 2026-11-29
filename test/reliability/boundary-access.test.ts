@@ -275,6 +275,20 @@ test('no fix is offered when the JSON message supplies the key of a write', (con
   assert.equal(fixed(context, body, true).result, undefined);
 });
 
+test('the grouped fix declines an unparenthesized constructor chain', (context) => {
+  const body = 'export function a(req: Req) { return [req.body.user.email, new req.body.user.Ctor()]; }';
+  assert.equal(fixed(context, body, true).result, undefined);
+});
+
+test('the grouped fix preserves valid parenthesized constructors and constructor arguments', (context) => {
+  const body =
+    'export function a(req: Req) { return [req.body.user.email, new (req.body.user.Ctor)(req.body.user.email)]; }';
+  assert.equal(
+    fixed(context, body, true).output,
+    'export function a(req: Req) { return [req.body.user?.email, new (req.body.user?.Ctor)(req.body.user?.email)]; }',
+  );
+});
+
 test('the fix guards every read of the same value in the statement, and a rescan finds nothing to fix', (context) => {
   const body =
     'declare function use(a: unknown, b: unknown): void; export function a(req: Req) { use(req.body.params[0], req.body.params[1]); }';

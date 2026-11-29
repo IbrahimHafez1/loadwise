@@ -32,10 +32,15 @@ const listenerMethods = new Set([
 // unhandled.
 function isListenerCallback(owner: Node): boolean {
   if (!ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner)) return false;
-  const call = owner.parent;
-  if (!ts.isCallExpression(call) || !call.arguments.some((argument) => argument === owner)) return false;
+  let callback: Node = owner;
+  while (ts.isOuterExpression(callback.parent) && callback.parent.expression === callback) callback = callback.parent;
+  const call = callback.parent;
+  if (!ts.isCallExpression(call) || !call.arguments.some((argument) => argument === callback)) return false;
   const callee = ts.skipOuterExpressions(call.expression);
-  return ts.isPropertyAccessExpression(callee) && listenerMethods.has(callee.name.text);
+  if (ts.isPropertyAccessExpression(callee)) return listenerMethods.has(callee.name.text);
+  if (!ts.isElementAccessExpression(callee)) return false;
+  const key = ts.skipOuterExpressions(callee.argumentExpression);
+  return ts.isStringLiteralLike(key) && listenerMethods.has(key.text);
 }
 
 function returnAwait({ node }: SiteFixInput): FixResult | undefined {

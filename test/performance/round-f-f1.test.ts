@@ -99,6 +99,18 @@ export async function run(ids: string[]) {
   assert.match(applied(source, plain.fix), /\n {2}await save\('run'\);\n/);
 });
 
+test('no await fix inside wrapped listener callbacks or bracket listener methods', (context) => {
+  const source = `declare function save(): Promise<void>;
+declare const transport: { on(event: string, listener: () => Promise<void>): void };
+transport.on('wrapped', (async () => { save(); }));
+transport.on('asserted', (async () => { save(); }) as () => Promise<void>);
+transport['on']('bracket', async () => { save(); });
+`;
+  const findings = findingsFor(context, 'floating-promise', source);
+  assert.equal(findings.length, 3);
+  for (const finding of findings) assert.equal(finding.fix, undefined);
+});
+
 test('an async forEach in an async function becomes a for...of loop, for review', (context) => {
   const source = `declare function save(id: string): Promise<void>;
 export async function run(ids: string[]) {

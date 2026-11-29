@@ -112,7 +112,19 @@ function sameReceiverReads(access: AccessExpression, sourceFile: SourceFile): Ac
   return reads;
 }
 
+// A parenthesized chain is a valid constructor expression; an unparenthesized one is not.
+function isConstructorChain(access: AccessExpression): boolean {
+  let current: Node = access;
+  while (
+    ((isAccess(current.parent) || ts.isCallExpression(current.parent)) && current.parent.expression === current) ||
+    ts.isNonNullExpression(current.parent)
+  )
+    current = current.parent;
+  return ts.isNewExpression(current.parent) && current.parent.expression === current;
+}
+
 function optionalEdit(access: AccessExpression, text: string): TextEdit | undefined {
+  if (isConstructorChain(access)) return;
   const isProperty = ts.isPropertyAccessExpression(access);
   const operatorEnd = isProperty ? access.name.getStart() : access.argumentExpression.getStart();
   const gap = text.slice(access.expression.end, operatorEnd);
