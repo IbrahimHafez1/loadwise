@@ -18,6 +18,7 @@ import {
   constSource,
   containsMatchingNode,
   enclosingLoop,
+  identifiersByName,
   isGlobalMethodCall,
   valueSymbol,
 } from './phase5-ast.js';
@@ -274,16 +275,10 @@ function isSavedForOutput(declaration: VariableDeclaration, checker: CheckerAdap
   if (!ts.isVariableStatement(statement) || !ts.isBlock(statement.parent)) return false;
   const symbol = checker.getSymbolAtLocation(name);
   if (!symbol) return false;
-  const text = name.text;
-  const references: Identifier[] = [];
-  function visit(node: Node): void {
-    // A second reference already settles the answer.
-    if (references.length > 1) return;
-    if (ts.isIdentifier(node) && node !== name && node.text === text && valueSymbol(node, checker) === symbol)
-      references.push(node);
-    ts.forEachChild(node, visit);
-  }
-  visit(statement.parent);
+  // The name alone also matches shadowing bindings, so each candidate is resolved.
+  const references = (identifiersByName(statement.parent).get(name.text) ?? []).filter(
+    (candidate) => candidate !== name && valueSymbol(candidate, checker) === symbol,
+  );
   return references.length === 1 && isOutputArgument(enclosingText(references[0]));
 }
 

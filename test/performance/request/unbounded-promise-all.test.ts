@@ -347,6 +347,29 @@ test('unbounded-promise-all does not treat a tuple receiver as bounded flatMap o
   );
 });
 
+test('unbounded-promise-all keeps a tuple bound through flatMap only for small literal results', () => {
+  const source = `export function collect(
+    request: { body: { pair: readonly [number, number]; groups: number[][]; labels: number[] } },
+    load: (value: unknown) => Promise<unknown>,
+  ) {
+    Promise.all(request.body.pair.flatMap((index) => [load(index), load(index + 1)]));
+    Promise.all(request.body.pair.flatMap((index) => { return [index]; }).map(load));
+    Promise.all(request.body.pair.flatMap((index) => request.body.groups[index]));
+    Promise.all(request.body.pair.flatMap((index) => [...request.body.groups[index]]));
+    Promise.all(request.body.pair.flatMap((index) => [request.body.groups[index]]).flatMap((group) => group));
+    Promise.all(request.body.labels.flatMap((index) => [load(index)]));
+    Promise.all(request.body.pair.flatMap((index) => [1, 2, 3, 4, 5, 6, 7, 8, index]).map(load));
+    Promise.all(request.body.pair.flatMap((index) => [request.body.groups[index]])[0].map(load));
+    Promise.all(Array.from(request.body.pair).flatMap(() => []));
+    Promise.all(Array.from(request.body.pair).flatMap((index) => request.body.groups[index]));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [7, 8, 9, 10, 11, 12, 14],
+  );
+});
+
 test('unbounded-promise-all trusts a tuple declaration selected by a type guard', () => {
   const source = `type Mixed = { values: readonly [number, number] } | { values: number[] };
   declare function isPair(mixed: Mixed): mixed is { values: readonly [number, number] };

@@ -495,6 +495,33 @@ test('json-stringify-in-loop treats a const saved only for output as per-item ou
   );
 });
 
+test('json-stringify-in-loop counts the uses of each saved string apart from shadowing names', () => {
+  const source = `export function serialize(items: string[], log: (text: string) => void) {
+    const lines: string[] = [];
+    for (const item of items) {
+      const first = JSON.stringify(item);
+      const second = JSON.stringify(item);
+      const third = JSON.stringify(item);
+      lines.push(first);
+      lines.push(second);
+      log(second);
+      lines.push(third);
+      {
+        const first = item;
+        const third = JSON.stringify(item);
+        log(first);
+        log(third);
+      }
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 13],
+  );
+});
+
 test('json-stringify-in-loop ignores a for-of iterable but reports its body and repeated iterables', () => {
   const source = `export function serialize(groups: string[], settings: object, consume: (value: unknown) => void) {
     for (const part of JSON.stringify(settings).split(',')) consume(part);

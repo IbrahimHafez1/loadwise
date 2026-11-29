@@ -1,5 +1,5 @@
 import { ts } from '../engine/compiler.js';
-import { declaredTypeNode, syncCallback } from '../collections/collection-bindings.js';
+import { declaredTypeNode, smallLiteralLimit, syncCallback } from '../collections/collection-bindings.js';
 import { hasSmallReadonlyTuple } from '../collections/collection-bounds.js';
 import { standardInterface } from '../collections/repeated.js';
 import {
@@ -18,7 +18,7 @@ import {
   isStatementLoop,
   valueSymbol,
 } from './phase5-ast.js';
-import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type { ArrayLiteralExpression, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const COLLECTION_TRANSFORMS = new Set(['map', 'flatMap', 'filter', 'sort', 'toSorted', 'reverse', 'toReversed']);
@@ -180,10 +180,11 @@ function flatMapExpandsRequestCollection(
     : isUnboundedArray(callback.body);
 }
 
-function flatMapReturnsEmptyArray(call: CallExpression): boolean {
+// The array literal a synchronous callback always returns, when its body is nothing else.
+function flatMapLiteralResult(call: CallExpression): ArrayLiteralExpression | undefined {
   const argument = call.arguments[0];
   const callback = argument && syncCallback(argument);
-  if (!callback?.body) return false;
+  if (!callback?.body) return;
   let result: Expression | undefined = undefined;
   if (ts.isBlock(callback.body)) {
     const [statement] = callback.body.statements;
@@ -192,7 +193,13 @@ function flatMapReturnsEmptyArray(call: CallExpression): boolean {
     result = callback.body;
   }
   const value = unwrapExpression(result);
-  return value !== undefined && ts.isArrayLiteralExpression(value) && value.elements.length === 0;
+  return value !== undefined && ts.isArrayLiteralExpression(value) ? value : undefined;
+}
+
+// A short literal without spreads adds a fixed number of items per input, whatever they hold.
+function flatMapReturnsSmallLiteral(call: CallExpression): boolean {
+  const elements = flatMapLiteralResult(call)?.elements;
+  return elements !== undefined && elements.length <= smallLiteralLimit && !elements.some(ts.isSpreadElement);
 }
 
 function directlyUsesCollection(statement: Node, identifier: Identifier, checker: CheckerAdapter): boolean {
@@ -372,12 +379,16 @@ function isUnboundedCollectionCall(
   // Empty output does not undo work already started by an upstream eager transform.
   if (
     method === 'flatMap' &&
-    flatMapReturnsEmptyArray(value) &&
+    flatMapLiteralResult(value)?.elements.length === 0 &&
     isRequestReference(callee.expression, checker, depth, true)
   )
     return false;
+  // With fixed output per input, flatMap keeps its receiver's bound. Not on paths that already
+  // stopped trusting tuples, such as a later flatMap that expands what these literals hold.
+  if (method === 'flatMap' && trustTupleBound && flatMapReturnsSmallLiteral(value))
+    return isUnboundedCollection(callee.expression, checker, depth, trustTupleBound);
   // A transform's receiver determines its input size. Callback captures and other arguments do not.
-  // flatMap is the exception: a fixed number of callbacks can each return any number of items.
+  // Any other flatMap is the exception: a fixed number of callbacks can each return any number of items.
   if (
     (COLLECTION_TRANSFORMS.has(method) || (method === 'slice' && sliceCanPreserveUnboundedSize(value, checker))) &&
     isUnboundedCollection(callee.expression, checker, depth, trustTupleBound && method !== 'flatMap')
