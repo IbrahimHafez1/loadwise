@@ -10,6 +10,8 @@ import {
   isBuiltInMember,
   isCallbackArgument,
   isMemberReceiver,
+  isNeverCalled,
+  isRejectionHandler,
   mayRunAfterSiblings,
   memberNode,
   synchronousPrefixEnd,
@@ -485,6 +487,10 @@ function walkRunningCode(
   let pending = new Set<object>();
   // Changes known only because a `Promise.all` succeeded, so a `catch` must not rely on them.
   let successOnly = new Set<object>();
+  // What awaited callbacks surely write, even to state already changed: after the wait it is no longer success-only.
+  let joinedWrites = new Set<object>();
+  // Inside a callback that may run later, what it has surely written, which its caller still has to wait for.
+  let callbackWrites: Set<object> | undefined;
   const pendingByReceiver = new Map<Node, Set<object>>();
   // Where the running `async` callback's synchronous prefix ends, and what had changed by then.
   let prefixEnd: Node | undefined;
@@ -503,6 +509,7 @@ function walkRunningCode(
   function dispatch(node: Node) {
     const isNestedFunction = node !== root && ts.isFunctionLike(node);
     if (isNestedFunction && !isCallbackArgument(node) && !isAwaitedAsyncInvocation(node, checker)) return;
+    if (isNestedFunction && isNeverCalled(node, checker)) return;
     if (node === root) run(node);
     else if (isCallbackArgument(node) && !finishesBeforeCallerContinues(node, checker)) walkDeferred(node);
     else if (isNestedFunction && mayRunAfterSiblings(node, checker)) walkLater(node);
@@ -544,7 +551,9 @@ function walkRunningCode(
     // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
     visit(node, written);
     // A direct change holds whether or not a `Promise.all` succeeded.
-    if (written && runsBeforeCallerContinues) successOnly.delete(written);
+    if (!written) return;
+    if (runsBeforeCallerContinues) successOnly.delete(written);
+    else callbackWrites?.add(written);
   }
 
   // Two arms of one `if` or `?:` never both run. After them, mutations from either continuing arm count.
@@ -583,11 +592,17 @@ function walkRunningCode(
     const mutatedBefore = new Set(mutated);
     const outerPending = pending;
     const outerSuccessOnly = successOnly;
+    const outerJoinedWrites = joinedWrites;
+    const outerCallbackWrites = callbackWrites;
     pending = new Set();
     successOnly = new Set();
+    joinedWrites = new Set();
+    callbackWrites = undefined;
     tryPath(aliases, () => run(node));
     pending = outerPending;
     successOnly = outerSuccessOnly;
+    joinedWrites = outerJoinedWrites;
+    callbackWrites = outerCallbackWrites;
     replaceMembers(mutated, mutatedBefore);
   }
 
@@ -601,6 +616,11 @@ function walkRunningCode(
     const outerPrefixEnd = prefixEnd;
     const outerChangedInPrefix = changedInPrefix;
     const outerRunsBeforeCallerContinues = runsBeforeCallerContinues;
+    const outerJoinedWrites = joinedWrites;
+    const outerCallbackWrites = callbackWrites;
+    const writes = new Set<object>();
+    joinedWrites = new Set();
+    callbackWrites = writes;
     pending = new Set();
     prefixEnd = synchronousPrefixEnd(callback, checker);
     changedInPrefix = new Set();
@@ -609,6 +629,11 @@ function walkRunningCode(
     for (const symbol of mutated) if (!before.has(symbol)) outerPending.add(symbol);
     for (const symbol of pending) outerPending.add(symbol);
     pending = outerPending;
+    // A rejection handler may not run at all, so waiting for it makes nothing certain.
+    if (!isRejectionHandler(callback, checker))
+      for (const symbol of [...writes, ...joinedWrites]) outerJoinedWrites.add(symbol);
+    joinedWrites = outerJoinedWrites;
+    callbackWrites = outerCallbackWrites;
     replaceMembers(mutated, new Set([...before, ...changedInPrefix]));
     prefixEnd = outerPrefixEnd;
     changedInPrefix = outerChangedInPrefix;
@@ -626,13 +651,21 @@ function walkRunningCode(
   }
 
   function settlePending(node: AwaitExpression) {
-    if (pending.size === 0) return;
+    if (pending.size === 0 && joinedWrites.size === 0) return;
     const mayReject = awaitsPromiseAll(node.expression, checker);
     for (const symbol of pending) {
       if (mayReject && !mutated.has(symbol)) successOnly.add(symbol);
       mutated.add(symbol);
     }
     pending.clear();
+    if (!mayReject) for (const symbol of joinedWrites) settleWrite(symbol);
+    joinedWrites.clear();
+  }
+
+  // Inside a callback that may run later, its own caller has yet to wait.
+  function settleWrite(symbol: object) {
+    if (callbackWrites) callbackWrites.add(symbol);
+    else successOnly.delete(symbol);
   }
 
   function walkTry({ tryBlock, catchClause, finallyBlock }: TryStatement) {

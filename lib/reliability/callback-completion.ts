@@ -227,6 +227,27 @@ function fulfilledReceiverOf(callback: Node, checker: CheckerAdapter): Expressio
   return unwrapExpression(callee.expression);
 }
 
+// A `catch` callback, or the second one of `then`, runs only when the step before it fails.
+function isRejectionHandler(callback: Node, checker: CheckerAdapter): boolean {
+  return Boolean(promiseStepOf(callback, checker)) && !fulfilledReceiverOf(callback, checker);
+}
+
+// Array methods that run their callback only for elements of the array they are called on.
+const elementCallbackMethods = new Set(
+  [...synchronousCallbackMethods].filter((method) => !['from', 'replace', 'replaceAll'].includes(method)),
+);
+
+// A callback of a method called on a literal `[]` has no element to run for. Any other list may have one.
+function isNeverCalled(callback: Node, checker: CheckerAdapter): boolean {
+  const call = callReceivingCallback(callback);
+  if (!call || !isInvokedArgument(callback, call)) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!isAccess(callee)) return false;
+  const receiver = unwrapExpression(callee.expression);
+  if (!ts.isArrayLiteralExpression(receiver) || receiver.elements.length > 0) return false;
+  return isBuiltInMethodCall(call, elementCallbackMethods, synchronousCallbackOwner, checker);
+}
+
 // A promise reaction or an `async` function may not have run when the code written after it does.
 function mayRunAfterSiblings(callback: Node, checker: CheckerAdapter): boolean {
   return isAsync(callback) || Boolean(promiseStepOf(callback, checker));
@@ -398,6 +419,8 @@ export {
   isBuiltInMember,
   isCallbackArgument,
   isMemberReceiver,
+  isNeverCalled,
+  isRejectionHandler,
   mayRunAfterSiblings,
   memberNode,
   synchronousPrefixEnd,

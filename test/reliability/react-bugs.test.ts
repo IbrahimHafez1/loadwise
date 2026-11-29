@@ -915,6 +915,32 @@ test('react-state-mutated-in-place runs only callbacks of known built-in methods
   );
 });
 
+test('react-state-mutated-in-place never runs a callback of a method on a literal empty array', () => {
+  const push = '() => { items!.push(item); }';
+  assertMutationReports(
+    [
+      `[1].forEach(${push}); setItems(items);`,
+      `[...items].forEach(${push}); setItems(items);`,
+      `items.map(${push}); setItems(items);`,
+      `const rows: number[] = []; rows.forEach(${push}); setItems(items);`,
+      `let rows: number[] = []; rows = [1]; rows.forEach(${push}); setItems(items);`,
+      // Only the callback is skipped: a computed key and the other arguments still run.
+      `[][(items.push(item), 'forEach') as 'forEach'](() => {}); setItems(items);`,
+      `[].reduce(() => 0, items.push(item)); setItems(items);`,
+    ],
+    [
+      `[].forEach(${push}); setItems(items);`,
+      `[].forEach(() => items!.push(item)); setItems(items);`,
+      `([] as number[])['map'](${push}); setItems(items);`,
+      `(([])!).some((${push}) as () => void); setItems(items);`,
+      `[].reduce(${push}); setItems(items);`,
+      `[].sort(${push}); setItems(items);`,
+      `items.push(item); [].forEach(() => { setItems(items); });`,
+    ],
+  );
+  assert.deepEqual(asyncMutationReports('await Promise.all([].map(async () => { items.push(0); }));'), []);
+});
+
 test('react-state-mutated-in-place trusts an iteration method name that has no declaration', () => {
   const push = '(value: any) => items.push(value)';
   assertMutationReports(
@@ -1262,6 +1288,13 @@ test('react-state-mutated-in-place keeps success-only changes in step with what 
     inTry(`if (items.length) { ${all} } else { items.push(1); } await load(2);`),
     inTry(`${all} [1].forEach(() => { items.push(1); }); await load(2);`),
     inTry(`${all} await (async () => { items.push(1); await load(1); })(); await load(2);`),
+    inTry(`${all} await (async () => { await load(1); items.push(1); })(); await load(2);`),
+    inTry(`${all} await (async () => { await load(1); items.push(1); })(); await Promise.reject(2);`),
+    inTry(`${all} await load(1).then(() => items.push(1)); await Promise.reject(2);`),
+    inTry(`${all} await load(1).then(() => { items.push(1); }).then(() => {}); await load(2);`),
+    inTry(`${all} await load(1).then(() => load(2).then(() => { items.push(1); })); await load(2);`),
+    inTry(`${all} await (async () => { await load(1).then(() => { items.push(1); }); })(); await load(2);`),
+    inTry(`${all} await (async () => { await (async () => { await load(1); items.push(1); })(); })(); await load(2);`),
     afterTry(all),
     afterTry(`if (items.length) { ${all} }`),
     // The second promise can reject, but the change made after the first wait is already certain.
@@ -1275,8 +1308,21 @@ test('react-state-mutated-in-place keeps success-only changes in step with what 
     inTry(`await Promise.all([Promise.reject(0), load(0).then(() => { items.push(0); })]);`),
     inTry(`${all} if (items.length) { items.push(1); return; } await load(2);`),
     inTry(`${all} for (const row of [1]) { if (row) return; else return; } await load(2);`),
-    inTry(`${all} await (async () => { await load(1); items.push(1); })(); await load(2);`),
     inTry(`${all} load(1).then(() => { items.push(1); }); await load(2);`),
+    inTry(`${all} load(1).then(() => { items.push(1); }); await Promise.reject(2);`),
+    inTry(`${all} (async () => { await load(1); items.push(1); })(); await load(2);`),
+    inTry(`${all} await load(1).catch(() => { items.push(1); }); await load(2);`),
+    inTry(`${all} await load(1).then(undefined, () => { items.push(1); }); await load(2);`),
+    inTry(`${all} await (async () => { setTimeout(() => { items.push(1); }); await load(1); })(); await load(2);`),
+    inTry(`${all} await (async () => { load(1).then(() => { items.push(1); }); })(); await load(2);`),
+    inTry(`${all} await Promise.all([Promise.reject(0), load(1).then(() => { items.push(1); })]);`),
+    inTry(`${all} await Promise.all([Promise.reject(0), (async () => { await load(1); items.push(1); })()]);`),
+    inTry(
+      `${all} await Promise.all([Promise.reject(0), (async () => { await load(1).then(() => { items.push(1); }); })()]);`,
+    ),
+    inTry(
+      `${all} await (async () => { await Promise.all([Promise.reject(0), load(1).then(() => { items.push(1); })]); })();`,
+    ),
   ])
     assert.deepEqual(updateReports(statements), [], statements);
 });
