@@ -65,8 +65,8 @@ function controllersWith(useLines: readonly string[]) {
   };
 }
 
-function finding(files: FileMap): LocatedFinding {
-  const marker = 'detectLanguage(request: Request)';
+function finding(files: FileMap, helper = 'detectLanguage'): LocatedFinding {
+  const marker = helper + '(request: Request)';
   const sites = Object.entries(files).map(([file, text]) => {
     const lines = text.split('\n');
     const line = lines.findIndex((row) => row.includes(marker));
@@ -135,6 +135,38 @@ test('callers of an identical private method call the shared function and the me
   assert.match(admin, /return 'hello:' \+ detectLanguage\(request\);/);
   const all = [...Object.keys(support), ...Object.keys(controllers), 'src/detect-language.ts'];
   assert.deepEqual(typeErrors(root, all), []);
+});
+
+test('a new method helper keeps the shared header and numbers occupied camelCase module names', (context) => {
+  const header = '// SPDX-License-Identifier: MIT\r\n\r\n';
+  const controllers = Object.fromEntries(
+    Object.entries(controllersWith(directUse)).map(([file, source]) => [
+      file,
+      header + source.replaceAll('\n', '\r\n'),
+    ]),
+  );
+  const root = writeProject(context, {
+    ...support,
+    ...controllers,
+    'src/DETECTLANGUAGE.js': 'export {};',
+    'src/parseLocale.ts': 'export {};',
+  });
+  const fix = fixFor(root, controllers);
+  const created = fix.changes.find((change: FixChange) => change.create);
+  assert.equal(created?.file, 'src/detectLanguage2.ts');
+  assert.ok(created.after.startsWith(header));
+  applyTo(root, fix);
+  const orders = read(root, 'src/orders/orders.controller.ts');
+  assert.match(orders, /from '\.\.\/detectLanguage2';/);
+  assert.deepEqual(typeErrors(root, [...Object.keys(support), ...Object.keys(controllers), created.file]), []);
+});
+
+test('method extraction stays manual when only some source files have a license header', (context) => {
+  const controllers = controllersWith(directUse);
+  controllers['src/orders/orders.controller.ts'] =
+    '// SPDX-License-Identifier: MIT\n\n' + controllers['src/orders/orders.controller.ts'];
+  const root = writeProject(context, { ...support, ...controllers });
+  assert.equal(buildFix(finding(controllers), createFileCache(root)), undefined);
 });
 
 test('a method used as a value keeps a delegating wrapper', (context) => {
@@ -236,10 +268,33 @@ test('two duplicate groups of one helper name with different bodies both get a m
   attachSiteFixes(findings, root);
   const created = findings.map((item) => fixOf(item).changes.find((change: FixChange) => change.create)?.file);
   assert.deepEqual(created, ['src/detect-language-2.ts', 'src/detect-language.ts']);
-  assert.match(String(fixOf(findings[0]).note), /src\/detect-language\.ts already holds a different detectLanguage/);
+  assert.match(String(fixOf(findings[0]).note), /src\/detect-language\.ts already occupies the unnumbered module name/);
   for (const item of findings) applyTo(root, fixOf(item));
   assert.match(read(root, 'src/detect-language-2.ts'), /return 'ar';/);
   assert.match(read(root, 'src/cart/cart.controller.ts'), /from '\.\.\/detect-language-2';/);
   const all = [...Object.keys(support), ...Object.keys(larger), ...Object.keys(smaller)];
   assert.deepEqual(typeErrors(root, [...all, 'src/detect-language.ts', 'src/detect-language-2.ts']), []);
+});
+
+test('same-scan method helpers cannot claim filenames that differ only by case', (context) => {
+  const larger = Object.fromEntries(
+    Object.entries(controllersWith(directUse)).map(([file, source]) => [
+      file,
+      source.replaceAll('detectLanguage', 'parseURL'),
+    ]),
+  );
+  const smaller = Object.fromEntries(
+    ['cart', 'wishlist'].map((name) => [
+      `src/${name}/${name}.controller.ts`,
+      controller(name, 1, directUse).replaceAll('detectLanguage', 'parseUrl').replace("'en'", "'ar'"),
+    ]),
+  );
+  const root = writeProject(context, { ...support, ...larger, ...smaller, 'src/parseLocale.ts': 'export {};' });
+  const findings = [finding(smaller, 'parseUrl'), finding(larger, 'parseURL')];
+  attachSiteFixes(findings, root);
+  const created = findings.map((item) => fixOf(item).changes.find((change) => change.create)?.file);
+  assert.deepEqual(created, ['src/parseUrl2.ts', 'src/parseURL.ts']);
+  assert.match(String(fixOf(findings[0]).note), /src\/parseURL\.ts already occupies the unnumbered module name/);
+  for (const item of findings) applyTo(root, fixOf(item));
+  assert.match(read(root, 'src/cart/cart.controller.ts'), /from '\.\.\/parseUrl2';/);
 });
