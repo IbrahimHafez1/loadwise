@@ -123,3 +123,41 @@ test('perf --fix --only still applies a moved rule, with a note naming rel', (co
   assert.notEqual(fs.readFileSync(path.join(directory, 'service.ts'), 'utf8'), handlerSource);
   assert.deepEqual(ruleIds(JSON.parse(loadwise(directory, 'rel', '--json').stdout)), []);
 });
+
+test('rel scans process listeners and pool timeouts with the selected compiler', (context) => {
+  const directory = project(context);
+  const engine = process.env.PERF_CHECK_TEST_NATIVE === '1' ? 'native' : 'js';
+  const pgDirectory = path.join(directory, 'node_modules', 'pg');
+  fs.mkdirSync(pgDirectory, { recursive: true });
+  fs.writeFileSync(
+    path.join(pgDirectory, 'index.d.ts'),
+    'export declare class Pool { constructor(config: { connectionTimeoutMillis?: number }); }',
+  );
+  fs.writeFileSync(
+    path.join(directory, 'listener.ts'),
+    [
+      "import { Pool } from 'pg';",
+      'const pool = new Pool({ ...{ connectionTimeoutMillis: 0 } });',
+      'let onCrash = (error: unknown) => { console.error(error); };',
+      "process['on']('uncaughtException', onCrash);",
+      "process['on']('uncaughtException', (error) => { console.error(error); });",
+    ].join('\n'),
+  );
+  const scan = loadwise(directory, 'rel', '--engine', engine, '--json');
+  assert.equal(scan.code, 1, scan.stderr);
+  const report: SourceReport & { skippedFiles?: unknown[] } = JSON.parse(scan.stdout);
+  assert.deepEqual(report.skippedFiles ?? [], []);
+  const findings = report.findings.filter(
+    (finding) =>
+      finding.ruleId === 'pool-without-connection-timeout' || finding.ruleId === 'uncaught-exception-continues',
+  );
+  assert.deepEqual(
+    findings
+      .sort((first, second) => first.ruleId.localeCompare(second.ruleId))
+      .map(({ ruleId, line }) => [ruleId, line]),
+    [
+      ['pool-without-connection-timeout', 2],
+      ['uncaught-exception-continues', 5],
+    ],
+  );
+});
