@@ -11,7 +11,7 @@ related: [migration-set-not-null-scan, migration-constraint-not-valid]
 
 ## What it flags
 
-Full-table validation scans, constraints that should be added `NOT VALID` first, and constraints that build an index while blocking writes.
+Adding a PostgreSQL `UNIQUE` or `PRIMARY KEY` constraint to an existing table without attaching an existing index with `USING INDEX`. The index build blocks reads and writes.
 
 ## Configuration
 

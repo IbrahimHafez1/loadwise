@@ -11,7 +11,7 @@ related: [migration-index-not-concurrent]
 
 ## What it flags
 
-A PostgreSQL index built without `CONCURRENTLY`, or `CONCURRENTLY` inside a transaction that cannot run it.
+A PostgreSQL `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`, or `REINDEX ... CONCURRENTLY` inside a transaction.
 
 ## Configuration
 

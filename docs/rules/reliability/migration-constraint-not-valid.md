@@ -11,7 +11,7 @@ related: [migration-set-not-null-scan, migration-constraint-without-index]
 
 ## What it flags
 
-Full-table validation scans, constraints that should be added `NOT VALID` first, and constraints that build an index while blocking writes.
+Adding a PostgreSQL `CHECK` or foreign key constraint to an existing table without `NOT VALID`, or validating a constraint in the same transaction that added it `NOT VALID`.
 
 ## Configuration
 

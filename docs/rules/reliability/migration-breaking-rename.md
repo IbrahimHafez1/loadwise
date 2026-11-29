@@ -11,7 +11,7 @@ related: [migration-breaking-drop]
 
 ## What it flags
 
-Dropping or renaming a column or table that running application code may still use.
+Renaming a column or table that running application code may still use.
 
 ## Configuration
 

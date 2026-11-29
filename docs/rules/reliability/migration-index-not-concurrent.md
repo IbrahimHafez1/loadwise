@@ -11,7 +11,7 @@ related: [migration-concurrent-in-transaction]
 
 ## What it flags
 
-A PostgreSQL index built without `CONCURRENTLY`, or `CONCURRENTLY` inside a transaction that cannot run it.
+Building or dropping a PostgreSQL index without `CONCURRENTLY` when the operation can block access to an existing table.
 
 ## Configuration
 

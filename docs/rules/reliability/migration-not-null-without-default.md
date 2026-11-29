@@ -11,7 +11,7 @@ related: [migration-volatile-default]
 
 ## What it flags
 
-A NOT NULL column added without a default (fails once rows exist), or a volatile default that rewrites the table.
+Adding a `NOT NULL` column without a default. PostgreSQL can reject the change when the table has rows, and MySQL can reject inserts from older application versions in strict mode.
 
 ## Configuration
 

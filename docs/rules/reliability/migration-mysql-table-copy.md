@@ -11,7 +11,7 @@ related: [migration-mysql-lock-unspecified]
 
 ## What it flags
 
-MySQL changes that copy the table or leave the lock level unspecified.
+A MySQL change to an existing table that requests `ALGORITHM=COPY`, modifies a column definition, drops the primary key, or converts the character set. The copy can block writes.
 
 ## Configuration
 

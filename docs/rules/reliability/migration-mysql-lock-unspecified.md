@@ -11,7 +11,7 @@ related: [migration-mysql-table-copy]
 
 ## What it flags
 
-MySQL changes that copy the table or leave the lock level unspecified.
+A MySQL `ALTER TABLE` or `CREATE INDEX` on an existing table lacking both `ALGORITHM=INSTANT` and `LOCK=NONE`. An explicit lock such as `LOCK=SHARED` can still block writes. Detected table copies are reported under `migration-mysql-table-copy`.
 
 ## Configuration
 

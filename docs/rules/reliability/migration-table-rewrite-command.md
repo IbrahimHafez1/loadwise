@@ -11,7 +11,7 @@ related: [migration-column-type-rewrite]
 
 ## What it flags
 
-A column type change or command (`VACUUM FULL`, `CLUSTER`, `REINDEX`) that rewrites the table.
+A PostgreSQL `VACUUM FULL`, `CLUSTER`, or non-concurrent `REINDEX` that can hold locks for the duration of the operation.
 
 ## Configuration
 

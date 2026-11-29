@@ -11,7 +11,7 @@ related: [migration-not-null-without-default]
 
 ## What it flags
 
-A NOT NULL column added without a default (fails once rows exist), or a volatile default that rewrites the table.
+Adding a PostgreSQL column with a volatile default that can rewrite the table under an exclusive lock.
 
 ## Configuration
 
