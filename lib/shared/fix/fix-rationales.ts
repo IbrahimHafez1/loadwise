@@ -166,6 +166,8 @@ const fixRationaleByRule: Readonly<Record<string, string>> = {
 
   // Security
   'nosql-operator-injection': 'The value is wrapped in $eq, so it matches literally and cannot add query operators.',
+  'regex-from-input':
+    'The input is escaped, so it matches as literal text and its metacharacters no longer act as a pattern.',
   'tls-verification-disabled': 'Certificate and hostname verification are left on, so the connection is authenticated.',
   'bcrypt-low-cost': 'The work factor is raised to the recommended minimum, making each guess costlier to attack.',
   'insecure-random-for-secret': 'A cryptographic random source makes the secret unpredictable.',

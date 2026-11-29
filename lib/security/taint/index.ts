@@ -12,6 +12,7 @@ import { validatedField, schemaCall, schemaShape } from './validators.js';
 import { createSummaries, argumentValidations } from './summaries.js';
 import { assignmentsTo, fieldWritesTo, alwaysOverwrites } from './guards.js';
 import { createUrlControl, isUrlConstructor } from './url-parts.js';
+import { createResolutionCache } from './resolution-cache.js';
 import type {
   BinaryExpression,
   BindingElement,
@@ -150,7 +151,9 @@ function createTaint(program: ProgramAdapter): TaintApi {
   if (cached) return cached;
   const checker = program.getTypeChecker();
   const summaries = summariesOf(program);
-  const results = new Map<Expression, Map<string, TaintResult | undefined>>();
+  const resolveCached = createResolutionCache((expression, state) =>
+    isPrunedType(expression, checker) ? undefined : resolveExpression(expression, state),
+  );
 
   function source(taint: TaintResult['taint'], label: string, node: Node, hops: number): TaintResult {
     return { taint, label: oneLine(label, maxLabelLength), sourceNode: node, hops, steps: [step(node)] };
@@ -179,59 +182,9 @@ function createTaint(program: ProgramAdapter): TaintApi {
     }
   }
 
-  const pending: { byKey: Map<string, TaintResult | undefined>; key: string }[] = [];
-  let lowestPendingHit = Infinity;
-  const summaryFnIds = new WeakMap<Node, number>();
-  let nextSummaryFnId = 1;
-  function summaryFnId(fn: Node | undefined): string {
-    if (!fn) return '';
-    let id = summaryFnIds.get(fn);
-    if (id === undefined) {
-      id = nextSummaryFnId++;
-      summaryFnIds.set(fn, id);
-    }
-    return String(id);
-  }
-
   function resolve(node: Expression | undefined, state: TaintState): TaintResult | undefined {
     const expression = strip(node);
-    if (!expression) return;
-    const key = `${state.sinkKind}:${state.hops}:${summaryFnId(state.summary?.fn)}:${state.summary?.index ?? ''}`;
-    let byKey = results.get(expression);
-    if (!byKey) results.set(expression, (byKey = new Map<string, TaintResult | undefined>()));
-    if (byKey.has(key)) {
-      const cached = byKey.get(key);
-      if (!cached) lowestPendingHit = Math.min(lowestPendingHit, pendingIndex(byKey, key));
-      return cached;
-    }
-    // A cycle (`let a = b; b = a`) resolves to clean.
-    byKey.set(key, undefined);
-    const depth = pending.push({ byKey, key }) - 1;
-    const outerLowestHit = lowestPendingHit;
-    lowestPendingHit = Infinity;
-    let result: TaintResult | undefined;
-    try {
-      result = isPrunedType(expression, checker) ? undefined : resolveExpression(expression, state);
-    } catch (error) {
-      // The cycle marker set above would otherwise answer the next query as a clean value.
-      byKey.delete(key);
-      lowestPendingHit = outerLowestHit;
-      throw error;
-    } finally {
-      pending.pop();
-    }
-    // A miss that leaned on a node still being resolved above this one is not final: the outer
-    // query may still find a source there, so a later query must re-resolve instead of reusing it.
-    if (!result && lowestPendingHit < depth) byKey.delete(key);
-    else byKey.set(key, result);
-    lowestPendingHit = Math.min(outerLowestHit, lowestPendingHit);
-    return result;
-  }
-
-  // The depth of an in-progress resolution, or Infinity when the cached miss is a completed one.
-  function pendingIndex(byKey: Map<string, TaintResult | undefined>, key: string): number {
-    const index = pending.findIndex((entry) => entry.byKey === byKey && entry.key === key);
-    return index < 0 ? Infinity : index;
+    return expression && resolveCached(expression, state);
   }
 
   function resolveExpression(expression: Expression, state: TaintState): TaintResult | undefined {
