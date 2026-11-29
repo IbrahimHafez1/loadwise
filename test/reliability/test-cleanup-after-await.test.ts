@@ -124,6 +124,20 @@ test('treats any other in-test afterEach as protection', () => {
   for (const source of sources) assert.deepEqual(findings(source), [], source);
 });
 
+test('treats a local afterEach registrar as protection in a file that uses jest', () => {
+  const source = withAfterEach(
+    'jest.useFakeTimers(); const hooks = { afterEach(fn) { stack.defer(fn); } };',
+    'hooks.afterEach',
+  );
+  assert.deepEqual(findings(source), []);
+});
+
+test('does not treat a local object literal mock named app as a listener', () => {
+  const source =
+    "const app = { listen() { return { close() {} }; } }; it('x', async () => { const server = app.listen(); await ready(); server.close(); });";
+  assert.deepEqual(findings(source), []);
+});
+
 test('leaves protected, escaped, synchronous and unrelated cleanup alone', () => {
   const tests = [
     "test('x', async (context) => { const child = spawn('node'); context.after(() => child.kill()); await once(child.stdout, 'data'); child.kill(); });",

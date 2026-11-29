@@ -97,6 +97,14 @@ function testCallback(
   if (isTestCallback(callback)) return callback;
 }
 
+// A test double written as an object literal listens to nothing, whatever its name.
+function isObjectLiteralBinding(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const declaration = checker.getSymbolAtLocation(identifier)?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration)) return false;
+  const initializer = unwrapExpression(declaration.initializer);
+  return initializer !== undefined && ts.isObjectLiteralExpression(initializer);
+}
+
 function cleanupMethod(
   declaration: VariableDeclaration,
   checker: CheckerAdapter,
@@ -120,7 +128,8 @@ function cleanupMethod(
   if (isIntervalCall(initializer, checker)) return 'clearInterval';
   if (!isAccess(callee) || staticMemberName(callee) !== 'listen') return;
   const receiver = unwrapExpression(callee.expression);
-  if (ts.isIdentifier(receiver) && receiver.text === 'app') return 'close';
+  if (ts.isIdentifier(receiver) && receiver.text === 'app' && !isObjectLiteralBinding(receiver, checker))
+    return 'close';
   if (ts.isCallExpression(receiver)) {
     const factory = moduleExport(receiver.expression, checker, bindings);
     if (factory?.module === 'http' && factory.exported === 'createServer') return 'close';
@@ -228,7 +237,10 @@ function isIgnoredAfterEach(call: CallExpression, checker: CheckerAdapter, bindi
   if (name !== 'afterEach') return false;
   const owner = isAccess(callee) ? unwrapExpression(callee.expression) : callee;
   const module = moduleExport(owner, checker, bindings)?.module;
-  return (module !== undefined && noInTestAfterEachModules.has(module)) || usesJest(call.getSourceFile(), checker);
+  if (module !== undefined && noInTestAfterEachModules.has(module)) return true;
+  // A member named `afterEach` on anything but a runner is a local registrar, which `jest` says nothing about.
+  if (isAccess(callee) && !testNames.has(runnerName(owner, checker, bindings) ?? '')) return false;
+  return usesJest(call.getSourceFile(), checker);
 }
 
 function runsOutsideTeardown(registration: Registration, checker: CheckerAdapter, bindings: RequireBindings): boolean {
