@@ -13,9 +13,7 @@ const retryAttempts = 8;
 type WatchResult = Parameters<Parameters<typeof watchProject>[1]['onResult']>[0];
 
 test('each watch refresh discovers Prisma schema packages once and updates count fixes', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-prisma-watch-'));
+  const directory = createTempDirectory('loadwise-prisma-watch-');
   const write = (name: string, content: string) => {
     const filename = path.join(directory, name);
     fs.mkdirSync(path.dirname(filename), { recursive: true });
@@ -51,7 +49,7 @@ test('each watch refresh discovers Prisma schema packages once and updates count
   });
   context.after(() => {
     watch.close();
-    fs.rmSync(directory, { recursive: true, force: true });
+    removeTempDirectory(directory);
   });
   const idFields = (index: number) =>
     updates[index].findings
