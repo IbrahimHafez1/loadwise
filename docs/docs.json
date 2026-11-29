@@ -242,6 +242,7 @@
                   "rules/mongoose-aggregate-uncast-id",
                   "rules/nan-comparison",
                   "rules/next-server-env-in-client",
+                  "rules/parse-failure-resets-file",
                   "rules/payment-missing-idempotency-key",
                   "rules/pg-transaction-on-pool",
                   "rules/pool-without-connection-timeout",
