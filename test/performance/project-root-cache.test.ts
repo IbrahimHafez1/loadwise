@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { findProjectRoot, useSnapshot } from '../../lib/performance/schema/context.js';
 
 test('the project root is shared for the scan and looked up again for the next one', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'project-root-cache-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'project-root-cache-');
   const nested = path.join(root, 'src', 'deep');
   fs.mkdirSync(nested, { recursive: true });
   useSnapshot(undefined);

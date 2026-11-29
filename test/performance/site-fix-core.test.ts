@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 
 // Test builders are registered on a loaded builder module before the core reads the builder list.
 import testBuilders from '../../lib/performance/site-fixes/database.js';
@@ -30,10 +30,7 @@ registeredBuilders['test-create-file'] = (input) => {
 await loadBuilders();
 
 function tempDir(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-core-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-core-');
   return root;
 }
 
