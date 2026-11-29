@@ -2,6 +2,7 @@
 // `none`, no expiry.
 import { calleeName } from '../../performance/analysis/call-syntax.js';
 import { ts } from '../../performance/engine/compiler.js';
+import { isEffectivelySet, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
 import {
   fileMentions,
@@ -298,11 +299,22 @@ function keyLooksAsymmetric(keyNode: Expression, context: SecurityRuleContext) {
   return asymmetricKeyName.test(key.getText());
 }
 
+// `jwt.verify(token, key, cb)`: a function in the last position is the callback, not the options.
+function isCallbackArgument(call: CallExpression, index: number, checker: CheckerAdapter) {
+  const argument = call.arguments[index];
+  if (!argument || index !== call.arguments.length - 1) return false;
+  const value = unwrapExpression(argument);
+  if (isFunctionExpressionLike(value)) return true;
+  if (!ts.isIdentifier(value)) return false;
+  return checker.getTypeAtLocation(value).getCallSignatures().length > 0;
+}
+
 function checkJwtVerify(call: CallExpression, context: SecurityRuleContext) {
   if (call.arguments.length < 2 || !fileMentions(context.sourceFile, ['jsonwebtoken'])) return;
   if (libraryFunction(call, context, ['jsonwebtoken']) !== 'verify') return;
-  const options = optionsArgument(call, 2, context);
-  if (options.opaque || (options.literal && findProperty(options.literal, 'algorithms'))) return;
+  const options = isCallbackArgument(call, 2, context.checker) ? {} : optionsArgument(call, 2, context);
+  if (options.opaque || (options.literal && isEffectivelySet(options.literal, 'algorithms', context.checker) !== false))
+    return;
   if (keyLooksAsymmetric(call.arguments[1], context))
     return context.report(call, 'jwt-verify-without-algorithms', messages.verify);
   context.report(
