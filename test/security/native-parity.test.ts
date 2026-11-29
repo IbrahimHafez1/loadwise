@@ -277,6 +277,16 @@ test(
         'export const sessionToken = sample();',
         'export const bracketToken = Math["random"]();',
         'export function preview(Math: { random(): number }) { return { previewToken: Math.random() }; }',
+        'export function configure(value: string, key: string, customize: (options: object) => void) {',
+        '  const isolated = { audience: "api" };',
+        '  jwt.verify(value, key, isolated);',
+        '  const shared = { audience: "api" };',
+        '  customize(shared);',
+        '  jwt.verify(value, key, shared);',
+        '}',
+        'let pick = Math.random;',
+        'pick = () => 4;',
+        'export const configuredToken = pick();',
       ].join('\n'),
     });
     const authKeys = (report: ParityReport) =>
@@ -287,6 +297,7 @@ test(
     const expected = [
       'insecure-random-for-secret:app.ts:10',
       'insecure-random-for-secret:app.ts:9',
+      'jwt-verify-without-algorithms:app.ts:14',
       'jwt-verify-without-algorithms:app.ts:4',
       'jwt-verify-without-algorithms:app.ts:5',
     ];

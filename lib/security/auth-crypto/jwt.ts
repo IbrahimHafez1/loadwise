@@ -279,6 +279,34 @@ function optionsArgument(call: CallExpression, optionsIndex: number, context: Se
   return { literal: resolved };
 }
 
+const verifyOptionsInspectionLimit = 400;
+
+function isolatedVerifyOptions(expression: Expression, context: SecurityRuleContext): Expression | undefined {
+  if (!ts.isIdentifier(expression)) return expression;
+  const declaration = context.checker.getSymbolAtLocation(expression)?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return;
+  const list = declaration.parent;
+  if (!ts.isVariableDeclarationList(list) || !(list.flags & ts.NodeFlags.Const)) return;
+  const statement = list.parent;
+  if (!ts.isVariableStatement(statement)) return;
+  const scope = statement.parent;
+  if (!ts.isBlock(scope) && (scope !== context.sourceFile || !ts.isExternalModule(context.sourceFile))) return;
+  if (statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) return;
+  if (expression.pos < declaration.end || !isWithin(expression, scope)) return;
+
+  // A const protects its binding. Another reference can still mutate or expose its object.
+  // Check spelling as well as binding so a shorthand escape cannot hide behind its property symbol.
+  const binding = declaration.name;
+  const name = expression.text;
+  let budget = verifyOptionsInspectionLimit;
+  function uncertain(node: Node): true | undefined {
+    if (--budget < 0) return true;
+    if (ts.isIdentifier(node) && node !== binding && node !== expression && node.text === name) return true;
+    return ts.forEachChild(node, uncertain);
+  }
+  if (!uncertain(scope)) return unwrapExpression(declaration.initializer);
+}
+
 function keyLooksAsymmetric(keyNode: Expression, context: SecurityRuleContext) {
   const key = ts.skipOuterExpressions(keyNode);
   if (isFunctionExpressionLike(key)) return true;
@@ -312,9 +340,17 @@ function isCallbackArgument(call: CallExpression, index: number, checker: Checke
 function checkJwtVerify(call: CallExpression, context: SecurityRuleContext) {
   if (call.arguments.length < 2 || !fileMentions(context.sourceFile, ['jsonwebtoken'])) return;
   if (libraryFunction(call, context, ['jsonwebtoken']) !== 'verify') return;
-  const options = isCallbackArgument(call, 2, context.checker) ? {} : optionsArgument(call, 2, context);
-  if (options.opaque || (options.literal && isEffectivelySet(options.literal, 'algorithms', context.checker) !== false))
-    return;
+  const argument = call.arguments[2];
+  if (argument && !isCallbackArgument(call, 2, context.checker)) {
+    const options = isolatedVerifyOptions(unwrapExpression(argument), context);
+    if (
+      !options ||
+      !ts.isObjectLiteralExpression(options) ||
+      hasSpread(options) ||
+      isEffectivelySet(options, 'algorithms', context.checker) !== false
+    )
+      return;
+  }
   if (keyLooksAsymmetric(call.arguments[1], context))
     return context.report(call, 'jwt-verify-without-algorithms', messages.verify);
   context.report(

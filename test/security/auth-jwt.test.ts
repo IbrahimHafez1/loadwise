@@ -293,3 +293,23 @@ test('jwt-sign-without-expiry does not rely on an imported default when a local 
   ].join('\n');
   assert.deepEqual(summary(lint(source, nestJwtTypes), 'jwt-sign-without-expiry'), [[5, true]]);
 });
+
+test('jwt verify only reads options from an isolated const object', () => {
+  const source = [
+    "import jwt from 'jsonwebtoken';",
+    'export function check(value: string, key: string, consume: (options: object) => void) {',
+    '  const isolated = { audience: "api" };',
+    '  jwt.verify(value, key, isolated);',
+    '  const configured = { algorithms: undefined };',
+    '  Object.assign(configured, { algorithms: ["RS256"] });',
+    '  jwt.verify(value, key, configured);',
+    '  const shared = { audience: "api" };',
+    '  consume(shared);',
+    '  jwt.verify(value, key, shared);',
+    '}',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source, jwtTypes);
+  for (const findings of [typed, untyped]) {
+    assert.deepEqual(summary(findings, 'jwt-verify-without-algorithms'), [[4, true]]);
+  }
+});

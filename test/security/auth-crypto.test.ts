@@ -115,10 +115,10 @@ test('insecure-random-for-secret follows bracket access and const aliases of Mat
 test('insecure-random-for-secret is silent for a local Math or a non-const alias', () => {
   const findings = lint(
     [
-      'const Math = { random: () => 4 };',
-      'let pick = globalThis.Math.random;',
+      'let pick = Math.random;',
       'pick = () => 4;',
       'export function make() {',
+      '  const Math = { random: () => 4 };',
       '  const token = Math.random().toString(36);',
       '  const secret = pick().toString(36);',
       '  return { token, secret };',
