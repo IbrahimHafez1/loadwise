@@ -138,6 +138,21 @@ test('child-process-without-error-listener ignores replaced methods on the modul
   ]);
 });
 
+test('child-process-without-error-listener preserves warnings across wrappers and non-replacing writes', () => {
+  const requireModule = "const cp = require('child_process');\n";
+  assertFlagged([
+    requireModule + "void cp.spawn('ls');\ncp.spawn = () => {};",
+    requireModule + "cp.spawn('ls');\n(cp.spawn = () => {});",
+    requireModule + "cp.spawn ||= () => {};\ncp.spawn('ls');",
+    requireModule + "cp.spawn ??= () => {};\ncp.spawn('ls');",
+    requireModule + "if (false) { cp.spawn = () => {}; }\ncp.spawn('ls');",
+  ]);
+  assertQuiet([
+    requireModule + "(cp.spawn = () => {});\ncp.spawn('ls');",
+    requireModule + "cp.spawn &&= () => {};\ncp.spawn('ls');",
+  ]);
+});
+
 test('child-process-without-error-listener reads bracket member calls and wrapped event names', () => {
   assertFlagged(
     [

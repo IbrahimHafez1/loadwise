@@ -203,9 +203,35 @@ function isTopLevelCall(call: CallExpression): boolean {
   const expression = outermostWrapper(call);
   const parent = expression.parent;
   if (ts.isExpressionStatement(parent)) return ts.isSourceFile(parent.parent);
+  if (ts.isVoidExpression(parent)) {
+    const statement = outermostWrapper(parent).parent;
+    return ts.isExpressionStatement(statement) && ts.isSourceFile(statement.parent);
+  }
   if (!ts.isVariableDeclaration(parent) || parent.initializer !== expression) return false;
   const statement = parent.parent.parent;
   return ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent);
+}
+
+function memberWritePosition(node: Node): number | undefined {
+  const target = outermostWrapper(node);
+  if (!ts.isAssignmentTarget(target)) return;
+  const assignment = target.parent;
+  if (!ts.isBinaryExpression(assignment) || assignment.left !== target) return Number.NEGATIVE_INFINITY;
+  const operator = assignment.operatorToken.kind;
+  // The original built-in method is truthy and non-nullish.
+  if (operator === ts.SyntaxKind.BarBarEqualsToken || operator === ts.SyntaxKind.QuestionQuestionEqualsToken) return;
+  const statement = outermostWrapper(assignment).parent;
+  if (!ts.isExpressionStatement(statement)) return Number.NEGATIVE_INFINITY;
+  if (ts.isSourceFile(statement.parent)) return assignment.pos;
+  const branch = ts.isBlock(statement.parent) ? statement.parent : statement;
+  const conditional = branch.parent;
+  if (
+    ts.isIfStatement(conditional) &&
+    conditional.thenStatement === branch &&
+    unwrapExpression(conditional.expression).kind === ts.SyntaxKind.FalseKeyword
+  )
+    return;
+  return Number.NEGATIVE_INFINITY;
 }
 
 function checkChildProcesses(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
@@ -223,18 +249,10 @@ function checkChildProcesses(sourceFile: SourceFile, file: string, checker: Chec
     if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
     const member = staticMemberName(node);
     if (!member || (!alwaysEmitting.has(member) && !callbackAccepting.has(member))) return;
-    if (!ts.isAssignmentTarget(node)) return;
+    const position = memberWritePosition(node);
+    if (position === undefined) return;
     const owner = moduleExport(node.expression, checker, requireBindings);
     if (owner?.module !== 'child_process' || owner.exported !== '*') return;
-    const target = outermostWrapper(node);
-    const assignment = target.parent;
-    const position =
-      ts.isBinaryExpression(assignment) &&
-      assignment.left === target &&
-      ts.isExpressionStatement(assignment.parent) &&
-      ts.isSourceFile(assignment.parent.parent)
-        ? assignment.pos
-        : Number.NEGATIVE_INFINITY;
     firstMemberWrite.set(member, Math.min(firstMemberWrite.get(member) ?? position, position));
   });
   const findings: Finding[] = [];
