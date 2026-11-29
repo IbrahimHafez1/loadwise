@@ -336,3 +336,45 @@ test('focused-test-committed keeps a spread only that is copied before any acces
   ].join('\n');
   assert.deepEqual(focusedLines(source), [2, 3]);
 });
+
+test('focused-test-committed resolves an imported runner alias before accepting its .only', () => {
+  const source = [
+    "import check from 'node:test';",
+    "import { it as verify } from 'vitest';",
+    "(check).only('imported', fn);",
+    "verify.only('imported', fn);",
+    "function inspect(check) { (check).only('ordinary', fn); }",
+    "{ const verify = helper; verify.only('ordinary', fn); }",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [3, 4]);
+});
+
+test('focused-test-committed leaves a Vitest .only test that its options switch off', () => {
+  const source = [
+    "import { test, it as verify, describe } from 'vitest';",
+    "import { test as nodeTest } from 'node:test';",
+    "test.only('off', { only: false }, fn);",
+    "(verify.only)('off', { only: false, timeout: 1 }, fn);",
+    "test.only('unknown', { only: false, ...options }, fn);",
+    "test.only('on', { only: true }, fn);",
+    "describe.only('suite', { only: false }, fn);",
+    "nodeTest.only('node', { only: false }, fn);",
+    "it.only('unbound', { only: false }, fn);",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [5, 6, 7, 8, 9]);
+});
+
+test('focused-test-committed treats only as unknown when an options getter runs before it is copied', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('before', { get concurrency() { this.only = false; return false; }, only: true }, fn);",
+    "check('after', { only: true, get concurrency() { return false; } }, fn);",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [3]);
+});
+
+test('focused-test-committed says a focus can skip other tests', () => {
+  const sourceFile = ts.createSourceFile('src/a.test.ts', "it.only('a', fn);", ts.ScriptTarget.Latest, true);
+  const [finding] = checkTypeSafetyHygiene(sourceFile, 'src/a.test.ts');
+  assert.match(finding.message, /can make the runner skip other tests/);
+});

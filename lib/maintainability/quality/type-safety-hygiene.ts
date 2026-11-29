@@ -79,9 +79,18 @@ function isMemberAccess(node: Node): node is ts.PropertyAccessExpression | ts.El
   return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 }
 
+function refersToImport(identifier: ts.Identifier): boolean {
+  const checker = originalProgram(identifier.getSourceFile()).getTypeChecker();
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return declaration !== undefined && (ts.isImportClause(declaration) || ts.isImportSpecifier(declaration));
+}
+
 function isFocusableRunner(expression: Node, runnerNames: ReadonlySet<string>): boolean {
   const node = unwrapTestExpression(expression);
-  if (ts.isIdentifier(node)) return runnerNames.has(node.text);
+  if (ts.isIdentifier(node)) {
+    // An imported alias is an ordinary name wherever a parameter or local shadows the import.
+    return runnerNames.has(node.text) && (FOCUSABLE_RUNNERS.has(node.text) || refersToImport(node));
+  }
   if (ts.isCallExpression(node)) {
     // `it.each(cases).only(...)`
     const callee = unwrapTestExpression(node.expression);
@@ -156,7 +165,7 @@ function isFocusedMember(node: Node, runnerNames: ReadonlySet<string>): boolean 
     const each = outerTestExpression(parent);
     return isInvokedExpression(each) && !isDeadFactory(outerTestExpression(each.parent));
   }
-  return isInvokedExpression(expression);
+  return isInvokedExpression(expression) && !isVitestTestUnfocused(node);
 }
 
 function isJasmineFocusedCall(node: Node): boolean {
@@ -183,12 +192,7 @@ function readOnlyOption(properties: readonly ts.ObjectLiteralElementLike[]): boo
         continue;
       }
       if (!ts.isObjectLiteralExpression(spread)) return false;
-      const value = readOnlyOption(spread.properties);
-      // Spreading runs getters in key order, so one can change an `only` that is copied after it.
-      const accessorIndex = spread.properties.findIndex(ts.isAccessor);
-      if (value && accessorIndex >= 0 && readOnlyOption(spread.properties.slice(accessorIndex)) !== undefined) {
-        return false;
-      }
+      const value = readCopiedOnlyOption(spread.properties);
       if (value !== undefined) return value;
       continue;
     }
@@ -205,6 +209,38 @@ function readOnlyOption(properties: readonly ts.ObjectLiteralElementLike[]): boo
       );
     }
   }
+}
+
+// Spreading runs getters in key order, so one can change an `only` that is copied after it.
+function readCopiedOnlyOption(properties: ts.NodeArray<ts.ObjectLiteralElementLike>): boolean | undefined {
+  const value = readOnlyOption(properties);
+  const accessorIndex = properties.findIndex(ts.isAccessor);
+  if (value && accessorIndex >= 0 && readOnlyOption(properties.slice(accessorIndex)) !== undefined) return false;
+  return value;
+}
+
+// Only a literal `only: false` that nothing later can overwrite counts.
+function setsOnlyFalse(options: ts.ObjectLiteralExpression): boolean {
+  for (const property of options.properties.toReversed()) {
+    if (!property.name || !ts.isIdentifier(property.name)) return false;
+    if (property.name.text !== 'only') continue;
+    return ts.isPropertyAssignment(property) && property.initializer.kind === ts.SyntaxKind.FalseKeyword;
+  }
+  return false;
+}
+
+// Vitest merges a test's options over its chain flags, so `test.only(name, { only: false }, fn)` is not focused.
+// Suites and node:test keep the `.only` modifier whatever the options say.
+function isVitestTestUnfocused(member: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean {
+  const receiver = unwrapTestExpression(member.expression);
+  const { parent } = outerTestExpression(member);
+  if (!ts.isIdentifier(receiver) || !ts.isCallExpression(parent)) return false;
+  const options = unwrapTestExpression(parent.arguments[1]);
+  if (!options || !ts.isObjectLiteralExpression(options) || !setsOnlyFalse(options)) return false;
+  const checker = originalProgram(member.getSourceFile()).getTypeChecker();
+  const declaration = checker.getSymbolAtLocation(receiver)?.declarations?.[0];
+  const imported = declaration && optionRunnerImport(declaration, checker);
+  return imported?.moduleName === 'vitest' && (imported.exportName === 'test' || imported.exportName === 'it');
 }
 
 function requiresNodeTest(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
@@ -352,7 +388,7 @@ function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
   const first = unwrapTestExpression(node.arguments[0]);
   const second = unwrapTestExpression(node.arguments[1]);
   const options = first && ts.isObjectLiteralExpression(first) ? first : second;
-  if (!options || !ts.isObjectLiteralExpression(options) || !readOnlyOption(options.properties)) return false;
+  if (!options || !ts.isObjectLiteralExpression(options) || !readCopiedOnlyOption(options.properties)) return false;
   const runnerKind = optionRunnerKind(node.expression, originalProgram(sourceFile).getTypeChecker());
   return runnerKind === 'vitest' ? options === second : runnerKind === 'node-test' || runnerKind === 'node-suite';
 }
@@ -400,7 +436,7 @@ function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {
       findingAt(sourceFile, file, node.getStart(sourceFile), {
         ruleId: 'focused-test-committed',
         message:
-          'A focused test (`.only`, `only: true`, `fit` or `fdescribe`) makes the runner skip other tests, so CI can pass without running the whole suite. Remove the focus before committing.',
+          'A focused test (`.only`, `only: true`, `fit` or `fdescribe`) can make the runner skip other tests, so CI can pass without running the whole suite. Remove the focus before committing.',
       }),
     );
   });

@@ -222,3 +222,11 @@ test('HTTP timeout findings refresh when a reused source joins or leaves a quali
   fs.writeFileSync(path.join(root, 'pnpm-workspace.yaml'), exclude);
   assert.equal(timeoutCount(), 1);
 });
+
+test('a nested config inside a test directory keeps its test ownership', (context) => {
+  const root = tempProject(context, {
+    'package.json': '{"private":true}',
+    'tests/unit/tsconfig.json': '{}',
+  });
+  assert.equal(testPathKindInProject(path.join(root, 'tests/unit/case.ts')), 'test-directory');
+});
