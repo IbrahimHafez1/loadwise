@@ -333,10 +333,24 @@ function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker:
   if (ts.isPropertyAssignment(property)) return !staticFalsy(property.initializer, checker);
   if (ts.isShorthandPropertyAssignment(property)) return !staticFalsy(property.name, checker);
   if (ts.isGetAccessorDeclaration(property) && property.body) {
-    const [statement, ...remaining] = property.body.statements;
-    if (!statement) return false;
-    if (remaining.length === 0 && ts.isReturnStatement(statement))
-      return Boolean(statement.expression && !staticFalsy(statement.expression, checker));
+    for (const statement of property.body.statements) {
+      if (ts.isReturnStatement(statement))
+        return Boolean(statement.expression && !staticFalsy(statement.expression, checker));
+      let mayReturnEffective = false;
+      if (!ts.isFunctionDeclaration(statement)) {
+        forEachExecutedNode(statement, (node) => {
+          if (
+            ts.isReturnStatement(node) &&
+            ts.findAncestor(node, ts.isFunctionLike) === property &&
+            node.expression &&
+            !staticFalsy(node.expression, checker)
+          )
+            mayReturnEffective = true;
+        });
+      }
+      if (mayReturnEffective) return true;
+    }
+    return false;
   }
   return true;
 }

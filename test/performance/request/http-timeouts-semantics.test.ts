@@ -168,13 +168,13 @@ test('only a non-zero timeout assigned to the default axios instance silences it
   for (const setup of [
     'axios.defaults.timeout = 5000;',
     "axios.defaults['timeout'] = 5000;",
-    'export function configure() { axios.defaults.timeout ||= 5000; }',
     'axios.defaults.timeout = undefined; axios.defaults.timeout ??= 5000;',
     "axios.defaults.timeout = null; axios.defaults['timeout'] ??= 5000;",
   ]) {
     assert.equal(count(`${header}${setup}${call}`), 0, setup);
   }
   for (const setup of [
+    'export function configure() { axios.defaults.timeout ||= 5000; }',
     '// axios.defaults.timeout is configured elsewhere',
     'axios.defaults.timeout = 0;',
     'axios.defaults.timeout ??= 5000;',
@@ -185,5 +185,76 @@ test('only a non-zero timeout assigned to the default axios instance silences it
     'const other = { defaults: { timeout: 0 } };\nother.defaults.timeout = 5000;',
   ]) {
     assert.equal(count(`${header}${setup}${call}`), 1, setup);
+  }
+});
+
+test('axios default timeout writes must precede the request on its execution path', () => {
+  const header = "import axios from 'axios';\n";
+  const request = "axios.get('/x');";
+  const set = 'axios.defaults.timeout = 5000;';
+  for (const source of [
+    `${request}${set}`,
+    `run(); ${set} function run() { ${request} }`,
+    `${set} (axios.defaults.timeout = 0, axios.get('/x'));`,
+    `function configure() { ${set} }\n${request}`,
+    `if (Date.now()) { ${set} }\n${request}`,
+    `${set} axios.defaults.timeout = 0; ${request}`,
+    `${set} delete axios.defaults.timeout; ${request}`,
+    `${set} if (Date.now()) axios.defaults.timeout = 0; ${request}`,
+    `${set} export function run() { axios.defaults.timeout = 0; ${request} }`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+  for (const source of [
+    `${set}${request}`,
+    `export function run() { ${set}${request} }`,
+    `const defaults = axios.defaults; defaults.timeout = 5000; ${request}`,
+    `const { defaults } = axios; defaults.timeout = 5000; ${request}`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+});
+
+test('fetch recognizes ineffective getters and known prototype values', () => {
+  const source = (options: string) =>
+    `export function run(url: string, unknown: object) { return fetch(url, { ${options} }); }`;
+  for (const options of [
+    'get signal() { const absent = undefined; return undefined; }',
+    'get signal() { const absent = undefined; }',
+    '__proto__: {}',
+    '__proto__: { __proto__: { signal: AbortSignal.timeout(1000) }, signal: undefined }',
+  ]) {
+    assert.equal(count(source(options)), 1, options);
+  }
+  for (const options of [
+    'get signal() { if (Date.now()) return AbortSignal.timeout(1000); }',
+    '__proto__: unknown',
+    '__proto__: { __proto__: { signal: AbortSignal.timeout(1000) } }',
+  ]) {
+    assert.equal(count(source(options)), 0, options);
+  }
+});
+
+test('axios default evidence follows module handlers and standalone blocks', () => {
+  const header = "import axios from 'axios';\n";
+  const configured = 'axios.defaults.timeout = 5000;';
+  const request = "axios.get('/x')";
+  for (const source of [
+    `${configured} export const run = () => ${request};`,
+    `${configured} export const run = () => { return ${request}; };`,
+    `${configured} { ${request}; }`,
+    `export function run() { ${configured} { ${request}; } }`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+  for (const source of [
+    `export const run = () => ${request}; run(); ${configured}`,
+    `${configured} export const run = () => (axios.defaults.timeout = 0, ${request});`,
+    `${configured} export const run = () => { axios.defaults.timeout = 0; return ${request}; };`,
+    `const previous = axios.defaults; axios.defaults = {}; previous.timeout = 5000; ${request};`,
+    `const { defaults: previous } = axios; axios.defaults = {}; previous.timeout = 5000; ${request};`,
+    `const previous = axios.defaults; axios.defaults = {}; { previous.timeout = 5000; ${request}; }`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
   }
 });
