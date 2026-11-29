@@ -1,0 +1,6 @@
+---
+section: Fixed
+---
+
+- Source rules use the same classification for tests, fixtures, helpers, and end-to-end tests. This includes conventional spec directories, integration tests, Cypress files, and TypeScript declaration tests.
+- Per-file rules judge a file within its owning project, so a directory above the project named `test` cannot suppress a production finding.

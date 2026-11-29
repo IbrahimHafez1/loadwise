@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { lint, withProgram } from '../../performance/helpers.js';
@@ -6,8 +7,10 @@ import { assignFindingIds } from '../../../lib/performance/cli/finding-ids.js';
 import { sortByImpactWithinFiles } from '../../../lib/shared/reporting/impact-levels.js';
 import { hotPathLabel, hotPathOrder } from '../../../lib/shared/analysis/hot-path.js';
 import { analyzeFile } from '../../../lib/performance/analyze.js';
+import { analyzeSources } from '../../../lib/performance/projects.js';
 import type { Finding, ProgramAdapter } from '../../../lib/shared/types.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { tempProject } from '../temp-project.js';
 
 const isNative = process.env.PERF_CHECK_TEST_NATIVE === '1';
 const lookupRule = 'array-repeated-find';
@@ -38,6 +41,31 @@ test('a project function called from a request handler ranks as request, and an 
   ]);
   assert.equal(rankOf(lint(service, {}))[0]?.rank, 'unknown');
 });
+
+test(
+  'programs of one scan share caller-name matches and a new scan sees edited callers',
+  { skip: isNative },
+  (context) => {
+    const service = `export function link(rows: {id: string}[], items: {id: string}[]) { return ${findLoop}; }`;
+    const source = `${service}\nexport function list(req, res) { res.json(link([], [])); }`;
+    const config = JSON.stringify({
+      compilerOptions: { target: 'ES2022', module: 'NodeNext', types: [] },
+      files: ['main.ts'],
+    });
+    const root = tempProject(context, { 'main.ts': source, 'first.json': config, 'second.json': config });
+    const matches = context.mock.method(RegExp.prototype, Symbol.match);
+    const scans = () =>
+      analyzeSources({ project: ['first.json', 'second.json'].map((file) => path.join(root, file)), files: [] });
+    assert.deepEqual(rankOf(scans().findings), [{ rank: 'request', reason: 'called from a request handler' }]);
+    assert.equal(matches.mock.calls.filter(({ arguments: [text] }) => text === source).length, 1);
+
+    fs.writeFileSync(path.join(root, 'main.ts'), service);
+    assert.deepEqual(
+      rankOf(scans().findings).map((finding) => finding?.rank),
+      ['unknown'],
+    );
+  },
+);
 
 test('a decorated scheduled method ranks as background', () => {
   const source = `declare function Cron(expression: string): any;\nclass Report {\n  @Cron('0 * * * *')\n  run(rows: {id: string}[], items: {id: string}[]) {\n    return ${findLoop};\n  }\n}`;

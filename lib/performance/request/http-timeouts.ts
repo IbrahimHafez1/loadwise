@@ -1,6 +1,10 @@
 import { ts } from '../engine/compiler.js';
 import { rootRelativePath } from './node-fs-context.js';
-import { classifyExecutionContext, hasUseClientDirective } from '../../shared/analysis/execution-context.js';
+import {
+  classifyExecutionContext,
+  hasUseClientDirective,
+  testPathKindInProject,
+} from '../../shared/analysis/execution-context.js';
 import {
   effectiveProperty,
   isEffectivelySet,
@@ -39,8 +43,6 @@ const axiosMethods: Record<string, { optionsIndex: number }> = {
   patch: { optionsIndex: 2 },
 };
 const clientExtensions = /\.[jt]sx$/i;
-const testFile =
-  /(?:\/(?:__tests__|__fixtures__|__mocks__|e2e|playwright|cypress)\/|\.(?:test|spec|e2e|e2e-spec|itest|e2e-test)\.[cm]?[jt]sx?$)/;
 const clientOnlyDirectory = /\/client-only\//;
 // Narrower than a CLI path: a command-line client that calls a server can still hang on it.
 const toolingPath =
@@ -170,7 +172,7 @@ function isClientFile(sourceFile: SourceFile, checker: CheckerAdapter): boolean 
   const fileName = sourceFile.fileName.replaceAll('\\', '/');
   const isClient =
     clientExtensions.test(fileName) ||
-    testFile.test(fileName) ||
+    testPathKindInProject(fileName, rootRelativePath) !== undefined ||
     clientOnlyDirectory.test(fileName) ||
     hasUseClientDirective(sourceFile) ||
     importsClientModule(sourceFile) ||

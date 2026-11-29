@@ -308,6 +308,33 @@ test('a cycle does not cache a miss', () => {
   assert.deepEqual(labels, [true, true]);
 });
 
+test('cyclic writes can reuse clean lookups while their dependencies are active', () => {
+  const source = expressRoute(
+    [
+      'const record: Record<string, string> = {};',
+      ...Array.from({ length: 7 }, (_, index) => `record.field${index} = record.field${index} || defaultValue();`),
+      'sink(record.input);',
+    ].join('\n'),
+    'declare function defaultValue(): string;',
+  );
+  withProgram(source, stubs.express, (program: ProgramAdapter, sourceFile: SourceFile) => {
+    const checker = program.getTypeChecker();
+    let typeLookups = 0;
+    const observed: ProgramAdapter = {
+      ...program,
+      getTypeChecker: () => ({
+        ...checker,
+        getTypeAtLocation(node: Node) {
+          typeLookups++;
+          return checker.getTypeAtLocation(node);
+        },
+      }),
+    };
+    assert.equal(createTaint(observed).trace(sinkArgument(sourceFile), 'sql'), undefined);
+    assert.ok(typeLookups < 700, `revisited too many expressions: ${typeLookups} type lookups`);
+  });
+});
+
 test('a spread does not hide later fields', () => {
   const source = expressRoute(
     'const o = { ...{ label: req.query.x }, description: req.query.y }; sink(o.description);',

@@ -14,7 +14,12 @@ import type { SourceAnalyzer } from '../types/source-analyzer.js';
 import type { scanDependencies } from '../../security/deps/scan.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
 import type { ChangedScope } from '../types/source-scan-values.js';
-import { coveringConfig, configlessSources, projectConfig } from '../../shared/workspaces.js';
+import {
+  coveringConfig,
+  configlessSources,
+  projectConfig,
+  requireCompleteConfiglessSources,
+} from '../../shared/workspaces.js';
 import { enableCompileCache } from 'node:module';
 import { notifyEditor } from '../../shared/agent/notify-editor.js';
 import { sourceHistoryProject } from '../../shared/fix/fix-history.js';
@@ -203,6 +208,7 @@ export async function checkCode(
     workspace,
     pillar.command === 'a11y' && isConfiglessDirectory(parsedValues.project),
   );
+  if (parsedValues.fix && inferredFiles) requireCompleteConfiglessSources(directory);
   const values: ScanValues = {
     ...parsedValues,
     // CLI --ignore ids are filtered by selectFindings, so the settings only add the config's own

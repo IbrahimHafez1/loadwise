@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { createTempDirectory, removeTempDirectory } from './temp-project.js';
 import ts from 'typescript';
 import type { CallExpression, Expression, Node, Program, SourceFile, TypeChecker } from 'typescript';
 import { checkPoolTimeout } from '../../lib/reliability/pool-timeout.js';
@@ -351,7 +351,7 @@ const cookieHandler = (body: string) =>
 let urlProject: string | undefined;
 function urlProjectRoot(): string {
   if (urlProject) return urlProject;
-  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-variants-'));
+  const outer = createTempDirectory('loadwise-variants-');
   fs.writeFileSync(path.join(outer, 'package.json'), JSON.stringify({ dependencies: { react: 'latest' } }));
   const app = path.join(outer, 'app');
   fs.mkdirSync(app);
@@ -363,7 +363,7 @@ function urlProjectRoot(): string {
   return app;
 }
 after(() => {
-  if (urlProject) fs.rmSync(path.dirname(urlProject), { recursive: true, force: true });
+  if (urlProject) removeTempDirectory(path.dirname(urlProject));
 });
 
 const urlStubs = {
@@ -666,10 +666,6 @@ const table: RuleVariantSpec[] = [
       T4: 'bracket reads change what the build inlines: Expo inlines only `process.env.EXPO_PUBLIC_X` and Vite only the dot form of `import.meta.env`, so a bracket rewrite can turn a true positive into a correct negative (#46)',
       T7: "SvelteKit's `$env/*` modules are ESM-only virtual modules that `require` cannot load",
     },
-    todo: todos(
-      ['T6[process] positive 0', 'T6[process] positive 1'],
-      'a local `const process = { env: ... }` still reports: isProcessEnv compares the identifier text `process` instead of its binding, so expected 0 findings, got 1',
-    ),
   },
   {
     rule: 'jsx-javascript-url',
@@ -690,10 +686,6 @@ const table: RuleVariantSpec[] = [
     transforms: ['T1', 'T2', 'T4', 'T5', 'T6', 'T7'],
     shadows: ['location', 'window'],
     excluded: { T3: noObjectKeys },
-    todo: todos(
-      ['T4 positive 0', 'T4 positive 1', 'T4 positive 2', 'T4 positive 3'],
-      "bracket reads of the URL sources (`location['hash']`, `window['location']`, `params['get']`, `['slice']`) are not treated as untrusted (#46), so expected 1 finding, got 0",
-    ),
   },
   {
     rule: 'dom-xss-sink',
@@ -719,10 +711,6 @@ const table: RuleVariantSpec[] = [
     transforms: ['T1', 'T3', 'T4', 'T5', 'T6', 'T7'],
     shadows: ['location', 'window', 'document'],
     excluded: { T2: 'the existing fixtures import only a default binding (DOMPurify)' },
-    todo: todos(
-      ['T4 positive 0', 'T4 positive 1', 'T4 positive 2', 'T4 positive 3'],
-      "bracket sinks and sources (`el['innerHTML'] =`, `el['insertAdjacentHTML']`, `document['write']`, `location['hash']`) are not recognized, so expected 1 finding, got 0",
-    ),
   },
   {
     rule: 'react-dangerously-set-inner-html',
@@ -769,10 +757,6 @@ const table: RuleVariantSpec[] = [
     transforms: ['T1', 'T4', 'T5', 'T6'],
     shadows: ['localStorage', 'window'],
     excluded: { T2: noImports, T3: noObjectKeys, T7: noImports },
-    todo: todos(
-      ['T4 positive 0', 'T4 positive 1', 'T4 positive 2'],
-      "`localStorage['setItem'](...)` is not recognized as a storage write, so expected 1 finding, got 0",
-    ),
   },
   {
     rule: 'postmessage-missing-origin-check',
@@ -791,10 +775,6 @@ const table: RuleVariantSpec[] = [
     transforms: ['T1', 'T3', 'T4', 'T5', 'T6'],
     shadows: ['window'],
     excluded: { T2: noImports, T7: noImports },
-    todo: todos(
-      ['T4 positive 0', 'T4 positive 1', 'T4 positive 2'],
-      "`window['postMessage'](...)` and `window['addEventListener']('message', ...)` are not recognized, so expected 1 finding, got 0",
-    ),
   },
   {
     rule: 'cookie-missing-security-flags',

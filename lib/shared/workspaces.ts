@@ -8,6 +8,7 @@ import { isRecord } from './system/is-record.js';
 import { isTempRoot } from './project-root.js';
 import * as ts from 'typescript';
 import { listFiles } from '../maintainability/cli/inputs.js';
+import { workspaceGitEntries } from '../maintainability/cli/git-inventory.js';
 
 export interface WorkspaceDirectory {
   name: string;
@@ -296,6 +297,24 @@ function selectWorkspaces<Workspace extends WorkspaceDirectory>(
 
 const implementationSource = /(?<!\.d)\.[cm]?[jt]sx?$/i;
 
+type WorkspaceFileInventory = (directory: string, exclude?: readonly string[]) => readonly string[];
+
+// Discovering sources and checking coverage both list the configless packages. A new inventory
+// for each discovery still sees changes on the next scan.
+function workspaceFileInventory(shareRepositoryListings = true): WorkspaceFileInventory {
+  const filesByDirectory = new Map<string, readonly string[]>();
+  const gitEntries = shareRepositoryListings ? workspaceGitEntries() : undefined;
+  return (directory, exclude) => {
+    if (exclude?.length) return listFiles(directory, exclude, undefined, gitEntries);
+    const key = path.resolve(directory);
+    const known = filesByDirectory.get(key);
+    if (known) return known;
+    const files = listFiles(key, undefined, undefined, gitEntries);
+    filesByDirectory.set(key, files);
+    return files;
+  };
+}
+
 // Whether a source sits under a sub-folder's own tsconfig.json or jsconfig.json, found on disk so a
 // git-ignored config counts too.
 function hasNestedSourceConfig(directory: string, file: string): boolean {
@@ -315,30 +334,54 @@ function hasOwnEntry(manifest: Record<string, unknown> | undefined): boolean {
   return ['main', 'exports', 'bin'].some((field) => manifest?.[field] !== undefined);
 }
 
+function workspaceFolderExclusions(directory: string, patterns: readonly string[]): string[] {
+  return packageDirectories(directory, patterns).map((folder) =>
+    path.relative(directory, folder).split(path.sep).join('/'),
+  );
+}
+
 // The sources of a Node package without a config of its own, which are checked with the standalone
 // defaults (ES2022, NodeNext). A workspace root keeps to its packages' configs unless it publishes
 // code of its own, which is then checked outside the package folders. A source under a sub-folder's
 // own tsconfig.json or jsconfig.json needs that config's settings, such as paths and decorators, so
 // that folder is left out rather than checked with defaults that would misread it and let fixes
 // through.
-function configlessSources(directory: string): string[] | undefined {
+function configlessSources(directory: string, inventory: WorkspaceFileInventory = listFiles): string[] | undefined {
   const manifestFile = path.join(directory, 'package.json');
   if (!isFile(manifestFile) || projectConfig(directory)) return undefined;
   const patterns = workspacePatterns(directory);
   if (patterns.length && !hasOwnEntry(readJson(manifestFile))) return undefined;
-  const packageFolders = packageDirectories(directory, patterns).map((folder) =>
-    path.relative(directory, folder).split(path.sep).join('/'),
-  );
-  const files = listFiles(directory, packageFolders).filter(
+  const files = inventory(directory, workspaceFolderExclusions(directory, patterns)).filter(
     (file) => implementationSource.test(file) && !hasNestedSourceConfig(directory, file),
   );
   return files.length ? files.map((file) => path.join(directory, file)) : undefined;
 }
 
+// A skipped nested project may contain callers affected by edits to the loose files.
+function requireCompleteConfiglessSources(directory: string): void {
+  const manifestFile = path.join(directory, 'package.json');
+  if (!isFile(manifestFile) || projectConfig(directory)) return;
+  const patterns = workspacePatterns(directory);
+  if (patterns.length && !hasOwnEntry(readJson(manifestFile))) return;
+  const excluded = workspaceFolderExclusions(directory, patterns);
+  if (
+    listFiles(directory, excluded).some(
+      (file) => implementationSource.test(file) && hasNestedSourceConfig(directory, file),
+    )
+  ) {
+    throw new Error(
+      `No tsconfig.json or jsconfig.json in ${directory} covers the sources under nested project configs. Run loadwise fix from the project folder, or add a tsconfig.json or jsconfig.json there. No fixes applied.`,
+    );
+  }
+}
+
 // A workspace root that publishes code of its own, as a workspace checked beside its packages.
-function workspaceRootSources(root: string): (WorkspaceDirectory & { sources: string[] }) | undefined {
+function workspaceRootSources(
+  root: string,
+  inventory: WorkspaceFileInventory = listFiles,
+): (WorkspaceDirectory & { sources: string[] }) | undefined {
   if (!workspacePatterns(root).length) return undefined;
-  const sources = configlessSources(root);
+  const sources = configlessSources(root, inventory);
   if (!sources) return undefined;
   const name = readJson(path.join(root, 'package.json'))?.name;
   return { name: typeof name === 'string' ? name : '.', directory: root, sources };
@@ -366,9 +409,12 @@ function missingSourcesDetail(directory: string): string {
 }
 
 // Packages without a config whose sources cannot all be checked with the standalone defaults.
-function uncheckedWorkspaces(withoutConfig: readonly WorkspaceDirectory[]): WorkspaceDirectory[] {
+function uncheckedWorkspaces(
+  withoutConfig: readonly WorkspaceDirectory[],
+  inventory: WorkspaceFileInventory = listFiles,
+): WorkspaceDirectory[] {
   return withoutConfig.filter(({ directory }) =>
-    listFiles(directory).some((file) => implementationSource.test(file) && hasNestedSourceConfig(directory, file)),
+    inventory(directory).some((file) => implementationSource.test(file) && hasNestedSourceConfig(directory, file)),
   );
 }
 
@@ -390,11 +436,14 @@ export {
   projectConfig,
   selectWorkspaces,
   configlessSources,
+  requireCompleteConfiglessSources,
   hasWorkspaceSources,
   missingSourcesDetail,
   uncheckedWorkspaces,
   isProjectDirectory,
   workspacePackagesAround,
+  workspaceFileInventory,
+  workspacePatterns,
   workspaceRootSources,
   workspaceSourceEntry,
 };

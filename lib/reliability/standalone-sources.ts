@@ -93,4 +93,4 @@ function standaloneFindings(roots: Iterable<string>, isScanned: (file: string) =
   return findings;
 }
 
-export { standaloneFindings, repositoryRoot, sweptFolders };
+export { standaloneFindings, sweptFolders };

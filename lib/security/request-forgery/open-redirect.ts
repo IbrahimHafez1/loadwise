@@ -399,4 +399,4 @@ function checkNestRedirect(statement: ReturnStatement, context: SecurityRuleCont
   if (target) reportTarget(statement, target, context);
 }
 
-export { ruleId, checkRedirectCall, checkNestRedirect };
+export { checkRedirectCall, checkNestRedirect };

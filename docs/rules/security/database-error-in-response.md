@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-A 5xx response sends a raw database error, or its message, caught from a database call. Driver messages reveal table, column and constraint names; log the error and return a generic message. Express error middleware is contextual.
+A 5xx response sends a raw database error, or its message, caught from a database call. Driver messages reveal table, column and constraint names. Log the error and return a generic message. Generic Express error middleware is contextual when the package or workspace declares a recognized database driver or ORM.
 
 ## Configuration
 

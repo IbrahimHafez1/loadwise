@@ -94,6 +94,7 @@ test('a rule without a registered description is summarized by the first sentenc
   };
   const sarif = JSON.parse(formatSarif([{ pillar: 'performance', root, report }]));
   assert.equal(sarif.runs[0].tool.driver.rules[0].shortDescription.text, 'One.');
+  assert.equal(sarif.runs[0].tool.driver.rules[0].helpUri, 'https://github.com/IbrahimHafez1/loadwise');
 });
 
 test('SARIF registers every security rule and formats security findings at warning or note level', () => {
@@ -110,7 +111,7 @@ test('SARIF registers every security rule and formats security findings at warni
   for (const { id, shortDescription, helpUri } of run.tool.driver.rules) {
     assert.match(shortDescription.text, /^[^\n]{10,140}\.$/);
     assert.equal(shortDescription.text, descriptionBySecurityRule[id]);
-    assert.equal(helpUri, `https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/${id}.md`);
+    assert.equal(helpUri, `https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/security/${id}.md`);
   }
   assert.deepEqual(
     run.tool.driver.rules.map(({ id }: SarifRule) => id),
@@ -168,7 +169,7 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   );
   assert.equal(
     performance.tool.driver.rules[0].helpUri,
-    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/pg-query-in-loop.md',
+    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/performance/pg-query-in-loop.md',
   );
   assert.equal(performance.tool.driver.rules[0].shortDescription.text, descriptionByRule['pg-query-in-loop']);
   assert.deepEqual(

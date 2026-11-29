@@ -16,6 +16,8 @@ import { withWorkspaceSources } from './native-workspaces.js';
 import { recordSkippedFile } from '../cli/scan-outcome.js';
 import { noteFlowSkips, recordUnparsedFile } from '../cli/flow-skips.js';
 import { existingRootFiles } from '../../shared/config-root-files.js';
+import { withCallNameInventory } from '../../shared/analysis/hot-path-graph.js';
+import { withPrismaPackageInventory } from '../orm/prisma.js';
 import type { CompilerOptions, SourceFile } from 'typescript';
 import type { Finding, RulePolicy, ScanResult, SkippedFile } from '../../shared/types.js';
 import type { NativeApi, NativeBinding, NativeDiagnostic, NativeProgram } from '../types/native-typescript.js';
@@ -157,7 +159,11 @@ function withoutRemovedOptions(
 // imports still resolve through the config. `analyzers` defaults to the performance rules; each
 // one's
 // `analyzeFile` must load its rules lazily, after the native syntax is selected.
-function analyzeNative({
+function analyzeNative(options: NativeAnalysisOptions): NativeOutcome {
+  return withCallNameInventory(() => withPrismaPackageInventory(() => scanNativeSources(options)));
+}
+
+function scanNativeSources({
   project,
   files = [],
   standaloneFiles = [],

@@ -11,67 +11,68 @@ Some rules moved here from the performance and maintainability checkers and kept
 
 {/* loadwise:rules:start checker=reliability group=source-rules */}
 
-- [`assignment-in-condition`](/rules/assignment-in-condition) (high): A condition assigns with = where a comparison was probably meant.
-- [`async-callback-unhandled-rejection`](/rules/async-callback-unhandled-rejection) (high): An async callback given to an event emitter, timer or scheduler has no error handling, so a rejection is unhandled.
-- [`async-route-unhandled-rejection`](/rules/async-route-unhandled-rejection) (high): An Express 4 async route handler has no error handling, so a rejection never reaches the error middleware.
-- [`browser-not-closed`](/rules/browser-not-closed) (high): A Playwright or Puppeteer browser is not closed in a finally block, so an error leaves the process running.
-- [`check-then-update-race`](/rules/check-then-update-race) (high): A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates.
-- [`child-process-without-error-listener`](/rules/child-process-without-error-listener) (high): A spawned child process has no 'error' listener, so a failed spawn crashes the parent process.
-- [`crlf-unsafe-line-split`](/rules/crlf-unsafe-line-split) (medium): File text is split on a bare newline, so with CRLF line endings each line keeps a carriage return and an exact line comparison never matches.
-- [`csharp-async-void`](/rules/csharp-async-void) (high): An async void method cannot be awaited and can crash the process on unhandled exceptions.
-- [`csharp-disposable-without-using`](/rules/csharp-disposable-without-using) (medium): A C# stream, connection or other IDisposable is created without using, so an exception leaks it.
-- [`discarded-error-result`](/rules/discarded-error-result) (high): A call discards a typed Either or Result that can carry a failure as a value.
-- [`drizzle-unfiltered-write`](/rules/drizzle-unfiltered-write) (critical): A Drizzle update or delete executes without an effective where clause.
-- [`drizzle-write-preflight`](/rules/drizzle-write-preflight) (medium): A separate existence check before a Drizzle write can race with another request.
-- [`error-logged-without-stack`](/rules/error-logged-without-stack) (low): A catch block logs only error.message and carries on, so the stack trace is lost.
-- [`error-rethrown-without-cause`](/rules/error-rethrown-without-cause) (low): A catch block throws a new error without the caught one, so the original message and stack are lost.
-- [`file-handle-not-closed`](/rules/file-handle-not-closed) (high): A FileHandle from fs/promises open() is not closed on every path, leaking a file descriptor.
-- [`find-then-create-race`](/rules/find-then-create-race) (high): A lookup by key is followed by an insert with that key, with no unique constraint to stop duplicates.
-- [`floating-promise`](/rules/floating-promise) (high): A promise-returning call is neither awaited, returned nor handled, so its failure goes unseen.
-- [`go-defer-before-error-check`](/rules/go-defer-before-error-check) (high): A Go defer closes a resource before its error is checked, so a failed open dereferences nil.
-- [`go-error-discarded`](/rules/go-error-discarded) (high): A Go error result is assigned to the blank identifier and never checked.
-- [`http-call-without-timeout`](/rules/http-call-without-timeout) (high): A fetch or axios call has no timeout or abort signal.
-- [`interval-not-cleared`](/rules/interval-not-cleared) (medium): A setInterval handle is discarded or never cleared, so the timer outlives its owner.
-- [`invalid-typeof-comparison`](/rules/invalid-typeof-comparison) (high): A typeof result is compared to a string typeof never returns, so the check never matches.
-- [`java-resource-without-try`](/rules/java-resource-without-try) (high): A Java stream, reader or connection is opened outside try-with-resources, so an exception leaks it.
-- [`json-parse-unguarded`](/rules/json-parse-unguarded) (medium): JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.
-- [`loop-index-past-length`](/rules/loop-index-past-length) (high): A loop runs its index up to and including length, so the last pass reads past the end.
-- [`mongoose-aggregate-uncast-id`](/rules/mongoose-aggregate-uncast-id) (high): A Mongoose aggregate $match compares \_id to an uncast string instead of an ObjectId.
-- [`nan-comparison`](/rules/nan-comparison) (high): A value is compared to NaN with an equality operator, which is never true.
-- [`next-server-env-in-client`](/rules/next-server-env-in-client) (high): A 'use client' file reads a process.env variable without the NEXT_PUBLIC\_ prefix, so it is unavailable in the browser by default.
-- [`parse-failure-resets-file`](/rules/parse-failure-resets-file) (high): A file that fails to parse is replaced by a default value, and the same path is written afterwards, so its contents are lost.
-- [`payment-missing-idempotency-key`](/rules/payment-missing-idempotency-key) (high): A Stripe call that moves money has no idempotency key, so a retry can charge or pay out twice.
-- [`pg-transaction-on-pool`](/rules/pg-transaction-on-pool) (critical): A transaction statement is sent to a pool, so its statements can run on different connections.
-- [`pool-without-connection-timeout`](/rules/pool-without-connection-timeout) (medium): A pg Pool or Client sets no connectionTimeoutMillis, so its default of 0 waits for a connection forever.
-- [`prisma-dependent-writes`](/rules/prisma-dependent-writes) (high): Adjacent Prisma creates pass a value from the first record into the next write.
-- [`prisma-read-modify-write`](/rules/prisma-read-modify-write) (critical): A Prisma read feeds a numeric update of the same row, losing concurrent updates.
-- [`prisma-transaction-client-escape`](/rules/prisma-transaction-client-escape) (critical): A Prisma call inside an interactive transaction uses the outer client instead of the transaction client.
-- [`promise-return-escapes-catch`](/rules/promise-return-escapes-catch) (high): Returning a promise directly from a protected try block can bypass its catch on rejection.
-- [`python-bare-except`](/rules/python-bare-except) (medium): A bare except also catches SystemExit and KeyboardInterrupt, hiding shutdowns and bugs.
-- [`python-swallowed-exception`](/rules/python-swallowed-exception) (medium): A Python except block only passes, so the failure is dropped silently.
-- [`query-runner-not-released`](/rules/query-runner-not-released) (critical): A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.
-- [`react-async-effect-callback`](/rules/react-async-effect-callback) (medium): An async function is passed to useEffect, so its promise is treated as the cleanup function and its errors go unhandled.
-- [`react-effect-sets-state-every-render`](/rules/react-effect-sets-state-every-render) (high): An effect with no dependency array sets state to a new value on every run, so the component re-renders forever.
-- [`react-list-missing-key`](/rules/react-list-missing-key) (medium): An element or fragment returned from .map() has no key prop, so React cannot track items when the list changes.
-- [`react-state-mutated-in-place`](/rules/react-state-mutated-in-place) (high): A useState value is mutated in place and passed to its own setter, so React sees the same reference and skips the re-render.
-- [`redis-incr-then-expire`](/rules/redis-incr-then-expire) (medium): A Redis counter increment and its expire on the same key are two round trips and not atomic.
-- [`request-number-unvalidated`](/rules/request-number-unvalidated) (medium): A number parsed from request input reaches a query or calculation with no NaN or range check.
-- [`retry-without-backoff`](/rules/retry-without-backoff) (medium): A retry loop calls the network again with no delay between attempts.
-- [`return-in-finally`](/rules/return-in-finally) (high): Returning from finally can replace a pending return value or suppress a thrown error.
-- [`return-newline`](/rules/return-newline) (high): A line break after return ends the statement before the apparent return value.
-- [`rust-unwrap-in-production`](/rules/rust-unwrap-in-production) (medium): Rust code outside tests calls unwrap(), turning an Err or None into a panic.
-- [`sql-insert-truncated-at-semicolon`](/rules/sql-insert-truncated-at-semicolon) (high): A SQL dump parser ends INSERT values at a semicolon inside quoted text.
-- [`stream-pipe-unhandled-error`](/rules/stream-pipe-unhandled-error) (high): A stream is piped with .pipe() and no error handling, so a stream error can crash the process or leak the file.
-- [`swallowed-error`](/rules/swallowed-error) (medium): A catch block drops the error and the code after the try carries on as if it succeeded.
-- [`switch-not-exhaustive`](/rules/switch-not-exhaustive) (medium): A switch over a union or enum has no default and misses members, so the missing value leaves the result undefined.
-- [`throw-non-error`](/rules/throw-non-error) (medium): A string, number or object literal is thrown instead of an Error, so there is no stack trace.
-- [`typeorm-transaction-client-escape`](/rules/typeorm-transaction-client-escape) (critical): A write inside a TypeORM transaction goes through a repository not bound to it.
-- [`unbounded-promise-all`](/rules/unbounded-promise-all) (high): Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.
-- [`uncaught-exception-continues`](/rules/uncaught-exception-continues) (high): An uncaughtException handler neither exits nor rethrows, so the process keeps running in an undefined state.
-- [`unguarded-boundary-access`](/rules/unguarded-boundary-access) (medium): A nested property is read from outside input or a lookup that can be missing, so absent data throws a TypeError.
-- [`unreachable-code`](/rules/unreachable-code) (medium): Statements follow a return, throw, break or continue in the same block and never run.
-- [`upload-without-size-limit`](/rules/upload-without-size-limit) (high): A multer or Nest upload interceptor has no file size limit.
-- [`webhook-missing-idempotency-check`](/rules/webhook-missing-idempotency-check) (medium): A webhook route inserts rows without first checking whether the event was already processed.
+- [`assignment-in-condition`](/rules/reliability/assignment-in-condition) (high): A condition assigns with = where a comparison was probably meant.
+- [`async-callback-unhandled-rejection`](/rules/reliability/async-callback-unhandled-rejection) (high): An async callback given to an event emitter, timer or scheduler has no error handling, so a rejection is unhandled.
+- [`async-route-unhandled-rejection`](/rules/reliability/async-route-unhandled-rejection) (high): An Express 4 async route handler has no error handling, so a rejection never reaches the error middleware.
+- [`browser-not-closed`](/rules/reliability/browser-not-closed) (high): A Playwright or Puppeteer browser is not closed in a finally block, so an error leaves the process running.
+- [`check-then-update-race`](/rules/reliability/check-then-update-race) (high): A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates.
+- [`child-process-without-error-listener`](/rules/reliability/child-process-without-error-listener) (high): A spawned child process has no 'error' listener, so a failed spawn crashes the parent process.
+- [`crlf-unsafe-line-split`](/rules/reliability/crlf-unsafe-line-split) (medium): File text is split on a bare newline, so with CRLF line endings each line keeps a carriage return and an exact line comparison never matches.
+- [`csharp-async-void`](/rules/reliability/csharp-async-void) (high): An async void method cannot be awaited and can crash the process on unhandled exceptions.
+- [`csharp-disposable-without-using`](/rules/reliability/csharp-disposable-without-using) (medium): A C# stream, connection or other IDisposable is created without using, so an exception leaks it.
+- [`discarded-error-result`](/rules/reliability/discarded-error-result) (high): A call discards a typed Either or Result that can carry a failure as a value.
+- [`drizzle-unfiltered-write`](/rules/reliability/drizzle-unfiltered-write) (critical): A Drizzle update or delete executes without an effective where clause.
+- [`drizzle-write-preflight`](/rules/reliability/drizzle-write-preflight) (medium): A separate existence check before a Drizzle write can race with another request.
+- [`error-logged-without-stack`](/rules/reliability/error-logged-without-stack) (low): A catch block logs only error.message and carries on, so the stack trace is lost.
+- [`error-rethrown-without-cause`](/rules/reliability/error-rethrown-without-cause) (low): A catch block throws a new error without the caught one, so the original message and stack are lost.
+- [`file-handle-not-closed`](/rules/reliability/file-handle-not-closed) (high): A FileHandle from fs/promises open() is not closed on every path, leaking a file descriptor.
+- [`find-then-create-race`](/rules/reliability/find-then-create-race) (high): A lookup by key is followed by an insert with that key, with no unique constraint to stop duplicates.
+- [`floating-promise`](/rules/reliability/floating-promise) (high): A promise-returning call is neither awaited, returned nor handled, so its failure goes unseen.
+- [`go-defer-before-error-check`](/rules/reliability/go-defer-before-error-check) (high): A Go defer closes a resource before its error is checked, so a failed open dereferences nil.
+- [`go-error-discarded`](/rules/reliability/go-error-discarded) (high): A Go error result is assigned to the blank identifier and never checked.
+- [`http-call-without-timeout`](/rules/reliability/http-call-without-timeout) (high): A fetch or axios call has no timeout or abort signal.
+- [`interval-not-cleared`](/rules/reliability/interval-not-cleared) (medium): A setInterval handle is discarded or never cleared, so the timer outlives its owner.
+- [`invalid-typeof-comparison`](/rules/reliability/invalid-typeof-comparison) (high): A typeof result is compared to a string typeof never returns, so the check never matches.
+- [`java-resource-without-try`](/rules/reliability/java-resource-without-try) (high): A Java stream, reader or connection is opened outside try-with-resources, so an exception leaks it.
+- [`json-parse-unguarded`](/rules/reliability/json-parse-unguarded) (medium): JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.
+- [`loop-index-past-length`](/rules/reliability/loop-index-past-length) (high): A loop runs its index up to and including length, so the last pass reads past the end.
+- [`mongoose-aggregate-uncast-id`](/rules/reliability/mongoose-aggregate-uncast-id) (high): A Mongoose aggregate $match compares \_id to an uncast string instead of an ObjectId.
+- [`nan-comparison`](/rules/reliability/nan-comparison) (high): A value is compared to NaN with an equality operator, which is never true.
+- [`next-server-env-in-client`](/rules/reliability/next-server-env-in-client) (high): A 'use client' file reads a process.env variable without the NEXT_PUBLIC\_ prefix, so it is unavailable in the browser by default.
+- [`parse-failure-resets-file`](/rules/reliability/parse-failure-resets-file) (high): A file that fails to parse is replaced by a default value, and the same path is written afterwards, so its contents are lost.
+- [`payment-missing-idempotency-key`](/rules/reliability/payment-missing-idempotency-key) (high): A Stripe call that moves money has no idempotency key, so a retry can charge or pay out twice.
+- [`pg-transaction-on-pool`](/rules/reliability/pg-transaction-on-pool) (critical): A transaction statement is sent to a pool, so its statements can run on different connections.
+- [`pool-without-connection-timeout`](/rules/reliability/pool-without-connection-timeout) (medium): A pg Pool or Client sets no connectionTimeoutMillis, so its default of 0 waits for a connection forever.
+- [`prisma-dependent-writes`](/rules/reliability/prisma-dependent-writes) (high): Adjacent Prisma creates pass a value from the first record into the next write.
+- [`prisma-read-modify-write`](/rules/reliability/prisma-read-modify-write) (critical): A Prisma read feeds a numeric update of the same row, losing concurrent updates.
+- [`prisma-transaction-client-escape`](/rules/reliability/prisma-transaction-client-escape) (critical): A Prisma call inside an interactive transaction uses the outer client instead of the transaction client.
+- [`promise-return-escapes-catch`](/rules/reliability/promise-return-escapes-catch) (high): Returning a promise directly from a protected try block can bypass its catch on rejection.
+- [`python-bare-except`](/rules/reliability/python-bare-except) (medium): A bare except also catches SystemExit and KeyboardInterrupt, hiding shutdowns and bugs.
+- [`python-swallowed-exception`](/rules/reliability/python-swallowed-exception) (medium): A Python except block only passes, so the failure is dropped silently.
+- [`query-runner-not-released`](/rules/reliability/query-runner-not-released) (critical): A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.
+- [`react-async-effect-callback`](/rules/reliability/react-async-effect-callback) (medium): An async function is passed to useEffect, so its promise is treated as the cleanup function and its errors go unhandled.
+- [`react-effect-sets-state-every-render`](/rules/reliability/react-effect-sets-state-every-render) (high): An effect with no dependency array sets state to a new value on every run, so the component re-renders forever.
+- [`react-list-missing-key`](/rules/reliability/react-list-missing-key) (medium): An element or fragment returned from .map() has no key prop, so React cannot track items when the list changes.
+- [`react-state-mutated-in-place`](/rules/reliability/react-state-mutated-in-place) (high): A useState value is mutated in place and passed to its own setter, so React sees the same reference and skips the re-render.
+- [`redis-incr-then-expire`](/rules/reliability/redis-incr-then-expire) (medium): A Redis counter increment and its expire on the same key are two round trips and not atomic.
+- [`request-number-unvalidated`](/rules/reliability/request-number-unvalidated) (medium): A number parsed from request input reaches a query or calculation with no NaN or range check.
+- [`retry-without-backoff`](/rules/reliability/retry-without-backoff) (medium): A retry loop calls the network again with no delay between attempts.
+- [`return-in-finally`](/rules/reliability/return-in-finally) (high): Returning from finally can replace a pending return value or suppress a thrown error.
+- [`return-newline`](/rules/reliability/return-newline) (high): A line break after return ends the statement before the apparent return value.
+- [`rust-unwrap-in-production`](/rules/reliability/rust-unwrap-in-production) (medium): Rust code outside tests calls unwrap(), turning an Err or None into a panic.
+- [`sql-insert-truncated-at-semicolon`](/rules/reliability/sql-insert-truncated-at-semicolon) (high): A SQL dump parser ends INSERT values at a semicolon inside quoted text.
+- [`stream-pipe-unhandled-error`](/rules/reliability/stream-pipe-unhandled-error) (high): A stream is piped with .pipe() and no error handling, so a stream error can crash the process or leak the file.
+- [`swallowed-error`](/rules/reliability/swallowed-error) (medium): A catch block drops the error and the code after the try carries on as if it succeeded.
+- [`switch-not-exhaustive`](/rules/reliability/switch-not-exhaustive) (medium): A switch over a union or enum has no default and misses members, so the missing value leaves the result undefined.
+- [`test-cleanup-after-await`](/rules/reliability/test-cleanup-after-await) (medium): A test waits before cleaning up a local resource, so a rejection can leave it running.
+- [`throw-non-error`](/rules/reliability/throw-non-error) (medium): A string, number or object literal is thrown instead of an Error, so there is no stack trace.
+- [`typeorm-transaction-client-escape`](/rules/reliability/typeorm-transaction-client-escape) (critical): A write inside a TypeORM transaction goes through a repository not bound to it.
+- [`unbounded-promise-all`](/rules/reliability/unbounded-promise-all) (high): Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.
+- [`uncaught-exception-continues`](/rules/reliability/uncaught-exception-continues) (high): An uncaughtException handler neither exits nor rethrows, so the process keeps running in an undefined state.
+- [`unguarded-boundary-access`](/rules/reliability/unguarded-boundary-access) (medium): A nested property is read from outside input or a lookup that can be missing, so absent data throws a TypeError.
+- [`unreachable-code`](/rules/reliability/unreachable-code) (medium): Statements follow a return, throw, break or continue in the same block and never run.
+- [`upload-without-size-limit`](/rules/reliability/upload-without-size-limit) (high): A multer or Nest upload interceptor has no file size limit.
+- [`webhook-missing-idempotency-check`](/rules/reliability/webhook-missing-idempotency-check) (medium): A webhook route inserts rows without first checking whether the event was already processed.
 
 {/* loadwise:rules:end */}
 
@@ -81,21 +82,21 @@ Some rules moved here from the performance and maintainability checkers and kept
 
 {/* loadwise:rules:start checker=reliability group=migration-safety */}
 
-- [`migration-breaking-drop`](/rules/migration-breaking-drop) (critical): A migration drops a column or table that running code may still use.
-- [`migration-breaking-rename`](/rules/migration-breaking-rename) (high): A migration renames a column or table that running code may still use.
-- [`migration-column-type-rewrite`](/rules/migration-column-type-rewrite) (critical): A migration changes a column type in a way that rewrites the table.
-- [`migration-concurrent-in-transaction`](/rules/migration-concurrent-in-transaction) (high): A CONCURRENTLY index statement runs inside a transaction, where PostgreSQL rejects it.
-- [`migration-constraint-not-valid`](/rules/migration-constraint-not-valid) (high): A constraint is added and validated in one step instead of NOT VALID first.
-- [`migration-constraint-without-index`](/rules/migration-constraint-without-index) (high): A unique or primary key constraint builds its index while blocking writes.
-- [`migration-index-not-concurrent`](/rules/migration-index-not-concurrent) (critical): A PostgreSQL index is built without CONCURRENTLY, blocking writes to the table.
-- [`migration-missing-lock-timeout`](/rules/migration-missing-lock-timeout) (high): A migration statement takes a lock with no lock_timeout set.
-- [`migration-mysql-lock-unspecified`](/rules/migration-mysql-lock-unspecified) (high): A MySQL ALTER does not state its LOCK level.
-- [`migration-mysql-table-copy`](/rules/migration-mysql-table-copy) (critical): A MySQL ALTER copies the whole table.
-- [`migration-not-null-without-default`](/rules/migration-not-null-without-default) (high): A NOT NULL column is added without a default, which fails once rows exist.
-- [`migration-set-not-null-scan`](/rules/migration-set-not-null-scan) (high): SET NOT NULL scans the whole table while holding a lock.
-- [`migration-table-rewrite-command`](/rules/migration-table-rewrite-command) (critical): A migration runs VACUUM FULL, CLUSTER or REINDEX, which rewrites or locks the table.
-- [`migration-unparsed`](/rules/migration-unparsed) (low): A migration statement could not be parsed and needs a manual review.
-- [`migration-volatile-default`](/rules/migration-volatile-default) (high): A column is added with a volatile default, which rewrites the table.
+- [`migration-breaking-drop`](/rules/reliability/migration-breaking-drop) (critical): A migration drops a column or table that running code may still use.
+- [`migration-breaking-rename`](/rules/reliability/migration-breaking-rename) (high): A migration renames a column or table that running code may still use.
+- [`migration-column-type-rewrite`](/rules/reliability/migration-column-type-rewrite) (critical): A migration changes a column type in a way that rewrites the table.
+- [`migration-concurrent-in-transaction`](/rules/reliability/migration-concurrent-in-transaction) (high): A CONCURRENTLY index statement runs inside a transaction, where PostgreSQL rejects it.
+- [`migration-constraint-not-valid`](/rules/reliability/migration-constraint-not-valid) (high): A constraint is added and validated in one step instead of NOT VALID first.
+- [`migration-constraint-without-index`](/rules/reliability/migration-constraint-without-index) (high): A unique or primary key constraint builds its index while blocking writes.
+- [`migration-index-not-concurrent`](/rules/reliability/migration-index-not-concurrent) (critical): A PostgreSQL index is built without CONCURRENTLY, blocking writes to the table.
+- [`migration-missing-lock-timeout`](/rules/reliability/migration-missing-lock-timeout) (high): A migration statement takes a lock with no lock_timeout set.
+- [`migration-mysql-lock-unspecified`](/rules/reliability/migration-mysql-lock-unspecified) (high): A MySQL ALTER does not state its LOCK level.
+- [`migration-mysql-table-copy`](/rules/reliability/migration-mysql-table-copy) (critical): A MySQL ALTER copies the whole table.
+- [`migration-not-null-without-default`](/rules/reliability/migration-not-null-without-default) (high): A NOT NULL column is added without a default, which fails once rows exist.
+- [`migration-set-not-null-scan`](/rules/reliability/migration-set-not-null-scan) (high): SET NOT NULL scans the whole table while holding a lock.
+- [`migration-table-rewrite-command`](/rules/reliability/migration-table-rewrite-command) (critical): A migration runs VACUUM FULL, CLUSTER or REINDEX, which rewrites or locks the table.
+- [`migration-unparsed`](/rules/reliability/migration-unparsed) (low): A migration statement could not be parsed and needs a manual review.
+- [`migration-volatile-default`](/rules/reliability/migration-volatile-default) (high): A column is added with a volatile default, which rewrites the table.
 
 {/* loadwise:rules:end */}
 
@@ -114,10 +115,10 @@ npx loadwise rel migrations                    # new migrations fail; baselined 
 
 {/* loadwise:rules:start checker=reliability group=api-contract-safety */}
 
-- [`api-enum-value-removed`](/rules/api-enum-value-removed) (high): An enum value or string-literal option that clients could send was removed.
-- [`api-removed-field`](/rules/api-removed-field) (high): A response field, GraphQL type, field, argument or union member, or returned DTO property was removed.
-- [`api-removed-operation`](/rules/api-removed-operation) (critical): An OpenAPI operation or a GraphQL Query, Mutation or Subscription field was removed.
-- [`api-required-input`](/rules/api-required-input) (high): A request field, parameter or GraphQL argument is new and required, or became required.
-- [`api-type-changed`](/rules/api-type-changed) (high): A field or parameter changed type, or a GraphQL type changed nullability in a breaking direction.
+- [`api-enum-value-removed`](/rules/reliability/api-enum-value-removed) (high): An enum value or string-literal option that clients could send was removed.
+- [`api-removed-field`](/rules/reliability/api-removed-field) (high): A response field, GraphQL type, field, argument or union member, or returned DTO property was removed.
+- [`api-removed-operation`](/rules/reliability/api-removed-operation) (critical): An OpenAPI operation or a GraphQL Query, Mutation or Subscription field was removed.
+- [`api-required-input`](/rules/reliability/api-required-input) (high): A request field, parameter or GraphQL argument is new and required, or became required.
+- [`api-type-changed`](/rules/reliability/api-type-changed) (high): A field or parameter changed type, or a GraphQL type changed nullability in a breaking direction.
 
 {/* loadwise:rules:end */}

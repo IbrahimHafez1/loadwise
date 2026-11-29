@@ -20,8 +20,8 @@ const siteDir = path.join(root, SITE_DIR);
 const configPath = path.join(root, SITE_CONFIG);
 const configText = fs.readFileSync(configPath, 'utf8').replaceAll('\r\n', '\n');
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
-const rulePages = readPages(root).map(({ page }) => page);
-const ruleIds = new Set(rulePages.map((page) => page.id));
+const ruleFiles = readPages(root);
+const rulePages = ruleFiles.map(({ page }) => page);
 const guideFiles = siteGuideFiles(root);
 const readSitePage = (name: string): string =>
   fs.readFileSync(path.join(siteDir, name), 'utf8').replaceAll('\r\n', '\n');
@@ -56,7 +56,7 @@ test('every page in the docs site navigation exists', () => {
 
 test('the Rules tab lists every rule page exactly once and nothing else', () => {
   const listed = navigationPages(rulesTab);
-  const expected = [...ruleIds].map((ruleId) => `rules/${ruleId}`);
+  const expected = ruleFiles.map(({ file }) => `rules/${file.slice(0, -'.md'.length)}`);
   assert.deepEqual(
     expected.filter((page) => !listed.includes(page)),
     [],
@@ -68,6 +68,32 @@ test('the Rules tab lists every rule page exactly once and nothing else', () => 
     'Rules tab entries without a rule page',
   );
   assert.equal(new Set(listed).size, listed.length, 'a rule page is listed twice');
+});
+
+test('each legacy rule URL has one permanent redirect to its categorized page', () => {
+  const redirects: unknown[] = isRecord(config) && Array.isArray(config.redirects) ? config.redirects : [];
+  const bySource = Map.groupBy(redirects.filter(isRecord), (redirect) => redirect.source);
+  for (const { file, page } of ruleFiles) {
+    const source = `/rules/${page.id}`;
+    const matches = bySource.get(source) ?? [];
+    assert.equal(matches.length, 1, `${source}: expected one redirect`);
+    assert.equal(matches[0]?.destination, `/rules/${file.slice(0, -'.md'.length)}`);
+    assert.notEqual(matches[0]?.permanent, false);
+  }
+});
+
+test('generating rule redirects retains unrelated routes and removes stale rule redirects', async () => {
+  assert.ok(isRecord(config));
+  const unrelated = { source: '/old-guide', destination: '/quickstart' };
+  const staleRule = { source: '/rules/removed-rule', destination: '/rules/performance/removed-rule' };
+  const before = JSON.stringify({ ...config, redirects: [unrelated, staleRule] });
+  const rendered: unknown = JSON.parse(await renderSiteConfig(configPath, before, readme, rulePages));
+  const redirects: unknown[] = isRecord(rendered) && Array.isArray(rendered.redirects) ? rendered.redirects : [];
+  assert.deepEqual(redirects[0], unrelated);
+  assert.equal(
+    redirects.filter(isRecord).some(({ source }) => source === staleRule.source),
+    false,
+  );
 });
 
 test('every guide page is in the navigation', () => {
@@ -131,7 +157,7 @@ const prose = (text: string): string =>
     .replaceAll(/\\[<{}]/g, '');
 
 test('every site page has frontmatter with a title and a description and closes its code fences', () => {
-  const pageFiles = [...guideFiles, ...rulePages.map((page) => `rules/${page.id}.md`)];
+  const pageFiles = [...guideFiles, ...ruleFiles.map(({ file }) => `rules/${file}`)];
   const problems = pageFiles.flatMap((name) => {
     const text = readSitePage(name);
     const frontmatter = FRONTMATTER_PATTERN.exec(text)?.[1] ?? '';

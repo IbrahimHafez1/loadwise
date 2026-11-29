@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
+import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { findProjectRoot } from '../schema/context.js';
 import type { Expression, FunctionDeclaration, Identifier, Node, SourceFile, Statement } from 'typescript';
@@ -77,10 +78,6 @@ function configuredModes(root: string, state: SchemaToolingState): ReadonlySet<s
   }
   state.packageModes.set(root, modes);
   return modes;
-}
-
-function unwrap(node: Expression): Expression {
-  return node && ts.skipOuterExpressions(node);
 }
 
 function envMode(condition: Expression, checker: CheckerAdapter): { flag: string; negative: boolean } | undefined {

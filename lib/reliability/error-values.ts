@@ -1,6 +1,5 @@
 // Rules about what a catch block or a throw does with an error: a replacement error that drops the original, a thrown
 // value that is not an Error, and a log line that keeps the message but loses the stack.
-import { testPathKind } from '../shared/analysis/execution-context.js';
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
@@ -277,8 +276,7 @@ function checkLoggedWithoutStack(
 
 // Without a checker, names stand for their globals and catch-variable references are matched by name.
 function checkErrorValues(sourceFile: SourceFile, file: string, checker?: CheckerAdapter): Finding[] {
-  if (isIgnoredSource(sourceFile, file) || testPathKind(file) || looseFolder.test(file.replaceAll('\\', '/')))
-    return [];
+  if (isIgnoredSource(sourceFile, file) || looseFolder.test(file.replaceAll('\\', '/'))) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isCatchClause(node)) {

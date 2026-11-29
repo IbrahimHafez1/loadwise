@@ -5,6 +5,8 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import ts from 'typescript';
 import { tempProject } from '../shared/temp-project.js';
+import { withProgram } from '../performance/helpers.js';
+import { analyzeFile } from '../../lib/accessibility/analyze.js';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import buttonFixes from '../../lib/accessibility/site-fixes/buttons.js';
@@ -212,6 +214,19 @@ test('iframe-missing-title flags an iframe without a name', () => {
     '<iframe aria-hidden="true" />',
     '<iframe {...props} />',
   ]);
+});
+
+test('a locally declared undefined value stays dynamic in a text attribute', () => {
+  withProgram(
+    '',
+    { 'App.tsx': 'export function view(undefined: string) { return <img alt={undefined} />; }' },
+    (program) => {
+      const sourceFile = program.getSourceFiles?.().find((file) => path.basename(file.fileName) === 'App.tsx');
+      assert.ok(sourceFile);
+      assert.deepEqual(analyzeFile(program, sourceFile), []);
+    },
+    { jsx: ts.JsxEmit.Preserve },
+  );
 });
 
 test('positive-tabindex flags static values above zero', () => {

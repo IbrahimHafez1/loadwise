@@ -16,6 +16,8 @@ import {
   referenceKind,
   referencesTo,
 } from './resource-leaks.js';
+import { isAccess } from './source-helpers.js';
+import { walkNodes } from './walk.js';
 import type {
   AwaitExpression,
   Block,
@@ -32,9 +34,14 @@ import type { CheckerAdapter, Finding } from '../shared/types.js';
 
 type TestCallback = (ArrowFunction | FunctionExpression) & { body: Block };
 type Cleanup = 'kill' | 'close' | 'terminate' | 'clearInterval';
+interface CleanupExecution {
+  action: CallExpression;
+  waitRegions: Node[];
+  catchOnly?: boolean;
+}
 
 const testNames = new Set(['it', 'test', 'specify', 'fit']);
-const testModules = new Set(['test', 'node:test', 'vitest', '@jest/globals', 'mocha', '@playwright/test', 'bun:test']);
+const testModules = new Set(['test', 'vitest', '@jest/globals', 'mocha', '@playwright/test', 'bun:test']);
 const hookNames = new Set(['after', 'afterEach', 'onTestFinished']);
 const childProcessMembers = new Set(['spawn', 'fork', 'exec', 'execFile']);
 const noHandoffMethods: ReadonlySet<string> = new Set();
@@ -56,8 +63,7 @@ function isTestCallback(node: Expression | undefined): node is TestCallback {
 
 function testCallback(call: CallExpression, checker: CheckerAdapter): TestCallback | undefined {
   const callee = unwrapExpression(call.expression);
-  const runner =
-    ts.isPropertyAccessExpression(callee) && callee.name.text === 'only' ? unwrapExpression(callee.expression) : callee;
+  const runner = isAccess(callee) && staticMemberName(callee) === 'only' ? unwrapExpression(callee.expression) : callee;
   const name = runnerName(runner, checker);
   if (!name || !testNames.has(name)) return;
   const callback = unwrapExpression(call.arguments.at(-1));
@@ -81,7 +87,7 @@ function cleanupMethod(declaration: VariableDeclaration, checker: CheckerAdapter
   if (binding?.module === 'child_process' && childProcessMembers.has(binding.exported ?? '')) return 'kill';
   if ((binding?.module === 'fs' || binding?.module === 'chokidar') && binding.exported === 'watch') return 'close';
   if (isIntervalCall(initializer, checker)) return 'clearInterval';
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'listen') return;
+  if (!isAccess(callee) || staticMemberName(callee) !== 'listen') return;
   const receiver = unwrapExpression(callee.expression);
   if (ts.isIdentifier(receiver) && receiver.text === 'app') return 'close';
   if (ts.isCallExpression(receiver)) {
@@ -142,14 +148,22 @@ function releaseExecution(
   call: CallExpression,
   callback: TestCallback,
   checker: CheckerAdapter,
-): { action: CallExpression; protectedBy?: Node } | undefined {
-  let protectedBy: Node | undefined;
+): CleanupExecution | undefined {
+  const waitRegions: Node[] = [];
+  let catchOnly = false;
   for (
     let child: Node = call, parent = child.parent;
     parent && parent !== callback;
     child = parent, parent = parent.parent
   ) {
-    if (ts.isTryStatement(parent) && parent.finallyBlock === child) protectedBy = parent;
+    if (ts.isTryStatement(parent) && parent.catchClause === child) {
+      catchOnly = true;
+      waitRegions.push(parent.tryBlock);
+    }
+    if (ts.isTryStatement(parent) && parent.finallyBlock === child) {
+      waitRegions.push(parent.tryBlock);
+      if (parent.catchClause) waitRegions.push(parent.catchClause);
+    }
     if (!ts.isFunctionLike(parent)) continue;
     const argument = outermostWrapper(parent);
     const hook = argument.parent;
@@ -159,11 +173,11 @@ function releaseExecution(
       !insideNestedFunction(hook, callback.body) &&
       isCleanupHook(hook, callback, checker)
     ) {
-      return { action: hook };
+      return { action: hook, waitRegions: [] };
     }
     return;
   }
-  return { action: call, protectedBy };
+  return { action: call, waitRegions, catchOnly };
 }
 
 function cleanupAfterAwait(
@@ -173,10 +187,10 @@ function cleanupAfterAwait(
   awaits: readonly AwaitExpression[],
   checker: CheckerAdapter,
 ): CallExpression | undefined {
-  const firstAwait = awaits.find((awaited) => awaited.pos >= declaration.end);
-  if (!firstAwait) return;
+  const waitsAfterCreation = awaits.filter((awaited) => awaited.pos >= declaration.end);
+  if (waitsAfterCreation.length === 0) return;
   const methods = new Set([method]);
-  let late: CallExpression | undefined;
+  const releases: CleanupExecution[] = [];
   for (const reference of referencesTo(declaration, callback.body, checker)) {
     const call = releaseCall(reference, method, checker);
     if (!call) {
@@ -184,12 +198,17 @@ function cleanupAfterAwait(
       continue;
     }
     const release = releaseExecution(call, callback, checker);
-    if (!release) continue;
-    if (release.action.end <= firstAwait.end || (release.protectedBy && contains(release.protectedBy, firstAwait)))
-      return;
-    late ??= release.action;
+    if (release) releases.push(release);
   }
-  return late;
+  for (const awaited of waitsAfterCreation) {
+    const hasProtectedCleanup = releases.some(
+      ({ action, waitRegions, catchOnly }) =>
+        (!catchOnly && action.end <= awaited.end) || waitRegions.some((region) => contains(region, awaited)),
+    );
+    if (hasProtectedCleanup) continue;
+    const late = releases.find(({ action }) => action.getStart() >= awaited.end);
+    if (late) return late.action;
+  }
 }
 
 function checkTestCleanupAfterAwait(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
@@ -198,16 +217,12 @@ function checkTestCleanupAfterAwait(sourceFile: SourceFile, file: string, checke
   if (!/\bawait\b/.test(sourceFile.text)) return [];
   const findings: Finding[] = [];
   const callbacks = new Set<TestCallback>();
-  const scanContainers: Node[] = [sourceFile];
   // A describe callback holds tests but does not execute their bodies.
-  for (let container = scanContainers.pop(); container; container = scanContainers.pop()) {
-    ts.forEachChild(container, (child) => {
-      scanContainers.push(child);
-    });
-    if (!ts.isCallExpression(container)) continue;
+  walkNodes(sourceFile, (container) => {
+    if (!ts.isCallExpression(container)) return;
     const callback = testCallback(container, checker);
     if (callback) callbacks.add(callback);
-  }
+  });
   for (const callback of callbacks) {
     const awaits: AwaitExpression[] = [];
     const declarations: VariableDeclaration[] = [];

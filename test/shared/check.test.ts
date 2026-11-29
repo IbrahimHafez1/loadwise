@@ -57,7 +57,7 @@ test('standalone JavaScript packages share inferred sources and respect staged-o
   assert.deepEqual(JSON.parse(staged.stdout).security.findings, []);
 });
 
-test('a configless mixed project infers its JavaScript and TypeScript, unless a sub-folder config holds the TypeScript', (context) => {
+test('a configless mixed project scans loose files and requires a complete scope for fixes', (context) => {
   const root = project(context, { 'package.json': '{}', 'index.js': 'module.exports = {};', 'impl.ts': 'export {};' });
   const fix = loadwise(root, 'fix', '--all');
   assert.equal(fix.code, 0, fix.stdout + fix.stderr);
@@ -66,13 +66,29 @@ test('a configless mixed project infers its JavaScript and TypeScript, unless a 
   // That config's settings would be missed, so the scan is incomplete and cannot authorize fixes.
   fs.mkdirSync(path.join(root, 'src'));
   fs.writeFileSync(path.join(root, 'src', 'tsconfig.json'), tsconfig);
-  fs.renameSync(path.join(root, 'impl.ts'), path.join(root, 'src', 'impl.ts'));
-  const nested = loadwise(root, 'fix', '--all');
-  assert.equal(nested.code, 2, nested.stdout + nested.stderr);
-  assert.match(
-    nested.stderr,
-    /No tsconfig\.json or jsconfig\.json in .+ Run loadwise fix from the project folder, or add a tsconfig\.json or jsconfig\.json there\./,
-  );
+  const nestedFile = path.join(root, 'src', 'impl.ts');
+  fs.renameSync(path.join(root, 'impl.ts'), nestedFile);
+  fs.writeFileSync(nestedFile, slowSource);
+  const loose = loadwise(root, 'check', '--only', 'perf', '--json');
+  assert.equal(loose.code, 0, loose.stderr);
+  assert.equal(JSON.parse(loose.stdout).performance.scannedFiles, 1);
+  const configured = loadwise(root, 'check', 'src', '--only', 'perf', '--json');
+  assert.equal(configured.code, 1, configured.stderr);
+  const report: { scannedFiles: number; findings: Finding[] } = JSON.parse(configured.stdout).performance;
+  assert.equal(report.scannedFiles, 1);
+  assert.ok(report.findings.length > 0 && report.findings.every(({ file }) => file === 'src/impl.ts'));
+  for (const args of [
+    ['fix', '--all'],
+    ['perf', '--fix', '--yes'],
+  ]) {
+    const incompleteFix = loadwise(root, ...args);
+    assert.equal(incompleteFix.code, 2, incompleteFix.stdout + incompleteFix.stderr);
+    assert.match(
+      incompleteFix.stderr,
+      /No tsconfig\.json or jsconfig\.json in .+ Run loadwise fix from the project folder, or add a tsconfig\.json or jsconfig\.json there\./,
+    );
+  }
+  assert.equal(fs.readFileSync(nestedFile, 'utf8'), slowSource);
 });
 
 test('plain loadwise checks the current folder with every checker in titled sections', (context) => {
@@ -118,6 +134,26 @@ test('one checker with invalid configuration makes check exit 2 and its JSON rep
   const report = JSON.parse(run.stdout);
   assert.equal(report.maintainability, null);
   assert.equal(report.performance.findings.length, 3);
+});
+
+test('combined check reports each uninstalled TypeScript base once per scan', (context) => {
+  const bases = ['@example/missing-base', '@example/missing-other'];
+  const root = project(context, {
+    'tsconfig.json': JSON.stringify({ extends: bases, include: ['*.ts'] }),
+    'a.ts': "import { double } from './b';\nexport const result = double(2);\n",
+    'b.ts': quietSource,
+  });
+  for (const format of [[], ['--json']]) {
+    const result = loadwise(root, 'check', '--only', 'perf,maint', ...format);
+    assert.notEqual(result.code, 2, result.stderr);
+    for (const base of bases) {
+      assert.equal(
+        result.stderr.split('\n').filter((line) => line.includes(`File '${base}' not found`)).length,
+        1,
+        result.stderr,
+      );
+    }
+  }
 });
 
 test('without a tsconfig or jsconfig the performance, reliability and security checkers are skipped with a note', (context) => {

@@ -117,6 +117,26 @@ test('vm-sandbox-escape: allows static vm literals without context and isolated-
   assert.deepEqual(scan('import ivm from "isolated-vm";\nconst isolate = new ivm.Isolate();', 'vm-sandbox-escape'), []);
 });
 
+test('vm-sandbox-escape identifies module bindings and keeps untraced code contextual', () => {
+  const helper = [
+    'class vmRunner {',
+    '  runInContext(value: string) { return value; }',
+    '  format(value: string) { return this.runInContext(value); }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(scan(helper, 'vm-sandbox-escape'), []);
+  assert.deepEqual(
+    scan("import vm from 'node:vm'; const code = '1 + 1'; vm.runInNewContext(code, {});", 'vm-sandbox-escape'),
+    [],
+  );
+  const found = scan(
+    "import * as virtual from 'node:vm'; export function render(code: string) { return virtual.runInThisContext(code); }",
+    'vm-sandbox-escape',
+  );
+  assert.equal(found.length, 1);
+  assert.match(found[0].contextualReason ?? '', /could not trace/);
+});
+
 test('jwt-weak-secret-literal: reports short or weak literal secrets in jwt calls', () => {
   assert.equal(
     scan('import jwt from "jsonwebtoken";\njwt.sign({ sub: 1 }, "short-secret");', 'jwt-weak-secret-literal').length,

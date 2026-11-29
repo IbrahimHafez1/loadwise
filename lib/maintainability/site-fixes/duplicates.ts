@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lineEnd, newlineOf, ownsLines } from './helpers.js';
 import { stripExtension, bindings, checkerFor, isolatedHelper } from './duplicate-bindings.js';
+import { moduleNameExists, moduleStem, sharedLicense } from './duplicate-module-style.js';
 import {
   canonicalCandidate,
   exported,
   isArrowSite,
   isMethodSite,
-  kebabCase,
   leadingDoc,
   moduleImports,
   quoteOf,
@@ -46,7 +46,10 @@ function shareSiblingHelper(sites: readonly DuplicateSite[], checker: TypeChecke
   )
     return;
   const folder = path.dirname(first.file);
-  const stem = kebabCase(helper);
+  const neighbors = fs.readdirSync(path.dirname(first.sourceFile.fileName));
+  const stem = moduleStem(helper, neighbors);
+  const header = sharedLicense(sites.map((site) => site.sourceFile));
+  if (header === undefined || moduleNameExists(stem, neighbors)) return;
   const file = path.posix.join(folder.replaceAll('\\', '/'), stem + '.ts');
   const targets: FileTarget[] = [];
   for (const site of sites) {
@@ -76,13 +79,9 @@ function shareSiblingHelper(sites: readonly DuplicateSite[], checker: TypeChecke
     if (!edits) return;
     targets.push({ file: site.file, edits });
   }
-  // Refuse shadowing by other extensions or a directory of the same name, including on
-  // case-insensitive systems.
-  const neighbors = fs.readdirSync(path.dirname(first.sourceFile.fileName));
-  if (neighbors.some((name) => name.toLowerCase() === stem || name.toLowerCase().startsWith(stem + '.'))) return;
   return {
     targets,
-    createdModule: { file, text: helperDoc + 'export ' + implementation + newlineOf(first.sourceFile.text) },
+    createdModule: { file, text: header + helperDoc + 'export ' + implementation + newlineOf(first.sourceFile.text) },
     requiresReview: true,
     note: 'Moves identical module-private helpers into a new sibling module. Verify that this helper should evolve with both consumers and is included by your build.',
   };

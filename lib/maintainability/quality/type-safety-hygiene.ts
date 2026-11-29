@@ -3,7 +3,7 @@ import { withSyntax } from '../../performance/engine/compiler.js';
 import { walkNodes } from '../analysis/walk.js';
 import { generatedSource } from './duplicates.js';
 import { isVendoredMinified, testPathKind } from '../../shared/analysis/execution-context.js';
-import { staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { effectiveProperty, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
 import type { ElementAccessExpression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
@@ -87,6 +87,20 @@ function isJasmineFocusedCall(node: Node): boolean {
   return title !== undefined && ts.isStringLiteralLike(title);
 }
 
+function hasFocusedTestOptions(node: Node, runnerNames: ReadonlySet<string>): boolean {
+  if (!ts.isCallExpression(node) || !isFocusableRunner(node.expression, runnerNames)) return false;
+  const title = unwrapExpression(node.arguments[0]);
+  const options = unwrapExpression(node.arguments[1]);
+  if (!title || !ts.isStringLiteralLike(title) || !options || !ts.isObjectLiteralExpression(options)) return false;
+  const only = effectiveProperty(options, 'only');
+  return (
+    only !== 'unknown' &&
+    only !== undefined &&
+    ts.isPropertyAssignment(only) &&
+    unwrapExpression(only.initializer).kind === ts.SyntaxKind.TrueKeyword
+  );
+}
+
 function findingAt(
   sourceFile: SourceFile,
   file: string,
@@ -117,12 +131,18 @@ function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {
   const findings: Finding[] = [];
   const runnerNames = runnerNamesOf(sourceFile);
   walkNodes(sourceFile, (node) => {
-    if (!isFocusedMember(node, runnerNames) && !isJasmineFocusedCall(node)) return;
+    if (
+      !isFocusedMember(node, runnerNames) &&
+      !isJasmineFocusedCall(node) &&
+      !hasFocusedTestOptions(node, runnerNames)
+    ) {
+      return;
+    }
     findings.push(
       findingAt(sourceFile, file, node.getStart(sourceFile), {
         ruleId: 'focused-test-committed',
         message:
-          'A focused test (`.only`, `fit` or `fdescribe`) makes the runner skip every other test, so CI passes while most of the suite never runs. Remove the focus before committing.',
+          'A focused test (`.only`, `only: true`, `fit` or `fdescribe`) makes the runner skip other tests, so CI can pass without running the whole suite. Remove the focus before committing.',
       }),
     );
   });

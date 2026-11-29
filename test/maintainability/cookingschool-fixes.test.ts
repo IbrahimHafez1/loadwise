@@ -184,6 +184,27 @@ test('a private method that reads this, differs, or uses a module-private name k
   }
 });
 
+test('an extracted class helper follows the common folder style and copies the shared license', (context) => {
+  const header = '/* SPDX-License-Identifier: MIT */\n\n';
+  const licensedControllers: FileMap = Object.fromEntries(
+    Object.entries(controllers).map(([file, source]) => [file, header + source]),
+  );
+  const root = writeProject(context, {
+    ...support,
+    ...licensedControllers,
+    'src/resolveRegion.ts': 'export {};',
+    'src/resolveCountry.ts': 'export {};',
+  });
+  const fix = buildFix(
+    duplicateFinding(licensedControllers, 'detectLanguage(request: Request)'),
+    createFileCache(root),
+  );
+  assert.ok(fix);
+  const created = fix.changes.find((change: FixChange) => change.create);
+  assert.equal(created?.file, 'src/detectLanguage.ts');
+  assert.ok(created.after.startsWith(header));
+});
+
 async function unusedExportFindings(context: TestContext, adjust: string) {
   const root = writeProject(context, {
     'package.json': '{"private":true}',

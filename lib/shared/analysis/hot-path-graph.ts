@@ -57,6 +57,17 @@ const nodeRanks = new WeakMap<Node, HotPath>();
 const callSitesByFile = new WeakMap<SourceFile, Map<string, CallExpression[]>>();
 const callerIndexes = new WeakMap<ProgramAdapter, Map<string, SourceFile[]>>();
 const callersCache = new WeakMap<ProgramAdapter, WeakMap<SignatureDeclaration, CallExpression[]>>();
+let callNamesByFile: Map<string, { text: string; names: Set<string> }> | undefined;
+
+function withCallNameInventory<Result>(scan: () => Result): Result {
+  const previous = callNamesByFile;
+  callNamesByFile = new Map();
+  try {
+    return scan();
+  } finally {
+    callNamesByFile = previous;
+  }
+}
 
 function result(rank: string, reason: string): HotPath {
   return { rank, reason };
@@ -155,7 +166,11 @@ function callerIndex(program: ProgramAdapter): Map<string, SourceFile[]> {
   if (cached) return cached;
   const filesByName = new Map<string, SourceFile[]>();
   for (const source of projectSources(program)) {
-    for (const name of new Set(source.text.match(CALL_NAME))) {
+    const known = callNamesByFile?.get(source.fileName);
+    // Other programs can use the same text, but their AST and type checker stay independent.
+    const names = known?.text === source.text ? known.names : new Set(source.text.match(CALL_NAME));
+    if (known?.names !== names) callNamesByFile?.set(source.fileName, { text: source.text, names });
+    for (const name of names) {
       const files = filesByName.get(name);
       if (files) files.push(source);
       else filesByName.set(name, [source]);
@@ -293,4 +308,4 @@ function hotPathOf(node: Node, program: ProgramAdapter): HotPath {
   }
 }
 
-export { hotPathOf };
+export { hotPathOf, withCallNameInventory };

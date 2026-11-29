@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-Node `vm` or `vm2` executes dynamic code or an untrusted context, risking sandbox escape and host RCE.
+The rule identifies `vm2` constructors and calls to Node's `vm` module that use dynamic code or untrusted context. When the analyzer cannot trace who supplies the code or context, it reports the call as contextual so you can verify its inputs.
 
 ## Configuration
 

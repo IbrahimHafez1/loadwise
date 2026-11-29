@@ -18,7 +18,7 @@ const TEST_FILE_PATTERN = /[.-](?:i?(?:spec|test)|int-spec|test-d)\.[cm]?[jt]sx?
 const TEST_DIRECTORY_PATTERN = /(?:^|\/)(?:tests?|specs?|__tests__|integration-tests?|test-d|type-tests|dtslint)\//i;
 const TEST_FIXTURE_PATTERN = /(?:^|\/)(?:fixtures?|__fixtures__|__mocks__|__stories__|stories)\//i;
 const TEST_HELPER_DIRECTORY_PATTERN =
-  /(?:^|\/)(?:[\w-]*test-utils|sandbox|[\w-]*evals?|evaluations?|quality\/(?:testing|environments))\//i;
+  /(?:^|\/)(?:(?:[\w-]+-)?(?:test-utils|evals?)|sandbox|evaluations?|quality\/(?:testing|environments))\//i;
 const TEST_HELPER_FILE_PATTERN =
   /(?:^(?:vitest\.[^/]+\.setup|jest\.setup|playwright[^/]*)|(?:^|[._-])test[-_.]?(?:helpers?|utils?|setup|fixtures?))\.[cm]?[jt]sx?$/i;
 const E2E_FILE_PATTERN = /[.-](?:ie2e|e2e(?:-ee|-spec|-test)?|cy)\.[cm]?[jt]sx?$/i;
@@ -35,8 +35,14 @@ export function testPathKind(file: string): TestPathKind | undefined {
   if (TEST_DIRECTORY_PATTERN.test(normalized)) return 'test-directory';
 }
 
-export function testPathKindInProject(file: string): TestPathKind | undefined {
-  return testPathKind(path.isAbsolute(file) ? workspaceScopedPath(file) : file);
+export function testPathKindInProject(
+  file: string,
+  relativeToScan?: (file: string) => string,
+): TestPathKind | undefined {
+  if (!path.isAbsolute(file)) return testPathKind(file);
+  const scoped =
+    relativeToScan && !findPackageRoot(path.dirname(file)) ? relativeToScan(file) : workspaceScopedPath(file);
+  return testPathKind(scoped);
 }
 
 const CLI_TOOLING_PATH_PATTERN =
@@ -107,6 +113,7 @@ const packageProfileCache = new Map<string, CachedPackageProfile>();
 // against the manifest. Each root is stat'd once per synchronous task, which covers a whole scan.
 const verifiedProfileRoots = new Set<string>();
 const packageRootCache = new Map<string, string | undefined>();
+const workspaceProjectRoots = new Map<string, string>();
 const workspaceSubpackageCache = new Map<string, boolean>();
 const workspaceScopedPathCache = new Map<string, string>();
 const relativeProjectPathCache = new Map<string, string>();
@@ -138,6 +145,24 @@ function relativePathInProject(fileName: string): string {
   return rel;
 }
 
+// Nested tsconfigs can select fixture inputs without starting a new package.
+function workspaceProjectRoot(projectRoot: string): string {
+  const cached = workspaceProjectRoots.get(projectRoot);
+  if (cached !== undefined) return cached;
+  let root = projectRoot;
+  while (!safeExists(path.join(root, 'package.json')) && !safeExists(path.join(root, '.git'))) {
+    const parent = path.dirname(root);
+    const outer = parent === root ? undefined : findPackageRoot(parent);
+    if (!outer) {
+      root = projectRoot;
+      break;
+    }
+    root = outer;
+  }
+  workspaceProjectRoots.set(projectRoot, root);
+  return root;
+}
+
 // Inside a monorepo workspace subpackage (a package with a workspace package.json above it),
 // prepend the package directory name (and `quality/` if directly under `quality/`) so workspace
 // package roles like `medusa-test-utils`, `agent-evals`, `tests`, `sandbox`, `playwright`,
@@ -147,7 +172,8 @@ function workspaceScopedPath(fileName: string): string {
   const cached = workspaceScopedPathCache.get(fileName);
   if (cached !== undefined) return cached;
   const resolved = path.resolve(fileName);
-  const root = findPackageRoot(path.dirname(resolved));
+  const projectRoot = findPackageRoot(path.dirname(resolved));
+  const root = projectRoot && workspaceProjectRoot(projectRoot);
   let result: string;
   if (!root) {
     result = normalizeSlashes(path.basename(resolved));
@@ -300,7 +326,7 @@ function classifyTestOrCli(
   scoped: string,
   profile: PackageProfile | undefined,
 ): ExecutionContext | undefined {
-  if (testPathKind(scoped || relative)) {
+  if (testPathKind(scoped)) {
     return { runtime: 'test-fixture', reasons: ['test-fixture path or filename'] };
   }
   const reasons: string[] = [];

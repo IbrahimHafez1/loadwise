@@ -23,6 +23,12 @@ test('reports cleanup reached only after an await in the test', () => {
     "const { watch } = require('node:fs'); it('x', async () => { const watcher = watch('x'); await ready(); watcher.close(); });",
     "import chokidar from 'chokidar'; it('x', async () => { const watcher = chokidar.watch('x'); await ready(); await watcher.close(); });",
     "it('x', async () => { const timer = setInterval(() => {}, 10); await ready(); clearInterval(timer); });",
+    spawnImport +
+      "test('x', async (t) => { const child = spawn('node'); await ready(); t.after(() => child.kill()); });",
+    spawnImport +
+      "test('x', async () => { const child = spawn('node'); try {} finally { await ready(); child.kill(); } });",
+    spawnImport +
+      "import { test as nodeTest } from 'node:test'; nodeTest['only']('x', async () => { const child = spawn('node'); await ready(); child.kill(); });",
   ];
   for (const source of tests)
     assert.deepEqual(
@@ -37,6 +43,7 @@ test('leaves protected, escaped, synchronous and unrelated cleanup alone', () =>
     "test('x', async (context) => { const child = spawn('node'); context.after(() => child.kill()); await once(child.stdout, 'data'); child.kill(); });",
     "test('x', async () => { const child = spawn('node'); afterEach(() => child.kill()); await ready(); child.kill(); });",
     "test('x', async () => { const child = spawn('node'); try { await ready(); } finally { child.kill(); } });",
+    "test('x', async () => { const child = spawn('node'); try { await ready(); } catch { child.kill(); throw new Error('failed'); } child.kill(); });",
     "test('x', async () => { const child = spawn('node'); await helper(child); child.kill(); });",
     "test('x', async () => { const child = spawn('node'); await ready(); child.kill(); return child; });",
     "test('x', async () => { const child = spawn('node'); function late() { return async () => { await ready(); }; } child.kill(); });",

@@ -310,28 +310,60 @@ function changeRanges(finding: FixableFinding, directory: string): ChangeRange[]
     });
 }
 
-// A wrapping edit keeps the lines it wraps, so an edit inside it can still be relocated in the next pass;
-// the reverse never holds. Wider edits therefore claim their lines first.
+function rangesConflict(first: ChangeRange, second: ChangeRange): boolean {
+  return (
+    first.key !== second.key &&
+    first.first <= second.last &&
+    second.first <= first.last &&
+    !(isPureImportChange(first.change) && isPureImportChange(second.change))
+  );
+}
+
+function carriesEarlierEdit(outer: ChangeRange, inner: ChangeRange): boolean {
+  if (outer.first > inner.first || outer.last < inner.last) return false;
+  const before = outer.change.before.split('\n');
+  const after = outer.change.after.split('\n');
+  if (after.length <= before.length) return false;
+  const hunk = { key: outer.key, row: 0, removed: before.length, added: after.length };
+  const relativeInner = { ...inner.change, line: inner.first - outer.first + 1 };
+  return relocateChange(relativeInner, { before, after, hunks: [hunk] }) !== undefined;
+}
+
+function wrapperPriority(ranges: readonly ChangeRange[], earlier: ReadonlyMap<string, ChangeRange[]>): number {
+  if (!ranges.some((range) => range.change.after.split('\n').length > range.last - range.first + 1)) return 0;
+  let widest = 0;
+  for (const range of ranges) {
+    for (const previous of earlier.get(range.file) ?? []) {
+      if (!rangesConflict(range, previous)) continue;
+      if (!carriesEarlierEdit(range, previous)) return 0;
+      widest = Math.max(widest, range.last - range.first + 1);
+    }
+  }
+  return widest;
+}
+
+// Keep scan order for conflicts unless a wrapper can carry every earlier edit it overlaps. The
+// wrapper then runs first so its preserved hunks can be relocated for the next pass.
 function splitOverlapConflicts(findings: readonly FixableFinding[], directory: string): Split {
   const claimed = new Map<string, ClaimedRange[]>();
+  const earlier = new Map<string, ChangeRange[]>();
   const refusedFindings = new Set<FixableFinding>();
   const refused: RefusedFinding[] = [];
-  const span = (ranges: readonly ChangeRange[]): number =>
-    Math.max(0, ...ranges.map((range) => range.last - range.first));
   const claimOrder = findings
-    .map((finding) => ({ finding, ranges: changeRanges(finding, directory) }))
-    .sort((left, right) => span(right.ranges) - span(left.ranges));
+    .map((finding) => {
+      const ranges = changeRanges(finding, directory);
+      const priority = wrapperPriority(ranges, earlier);
+      for (const range of ranges) {
+        const seen = earlier.get(range.file) ?? [];
+        if (!earlier.has(range.file)) earlier.set(range.file, seen);
+        seen.push(range);
+      }
+      return { finding, ranges, priority };
+    })
+    .sort((left, right) => right.priority - left.priority);
   for (const { finding, ranges } of claimOrder) {
     const overlap = (range: ChangeRange): ClaimedRange | undefined =>
-      claimed
-        .get(range.file)
-        ?.find(
-          (owner) =>
-            owner.key !== range.key &&
-            !(isPureImportChange(owner.change) && isPureImportChange(range.change)) &&
-            owner.first <= range.last &&
-            range.first <= owner.last,
-        );
+      claimed.get(range.file)?.find((owner) => rangesConflict(owner, range));
     const conflict = ranges.map((range) => ({ range, owner: overlap(range) })).find((entry) => entry.owner);
     if (conflict?.owner) {
       refusedFindings.add(finding);
@@ -557,19 +589,20 @@ function runSinglePass({ pending, directory, format, verifyTypes, virtualFiles, 
 
   for (;;) {
     const { updates, refusals, hunksByFile } = stageFixes(remaining, directory, { verifyTypes, virtualFiles });
-    if (!refusals.size) {
-      if (format) showFormattedChanges(remaining, directory, updates, hunksByFile);
-      recordStagedUpdates(updates, diskOriginals, virtualFiles);
-      const deferred = [...conflicts.refused, ...overlaps.refused];
-      const priorEdits = new Map<string, AppliedFileEdits | undefined>();
-      if (deferred.length) {
-        for (const update of updates) priorEdits.set(update.file, editsOf(update, hunksByFile.get(update.file) ?? []));
-      }
-      return { applied: remaining, refused, deferred, priorEdits };
+    if (refusals.size) {
+      const split = splitRefused(remaining, directory, refusals);
+      refused.push(...split.refused);
+      remaining = split.kept;
+      continue;
     }
-    const split = splitRefused(remaining, directory, refusals);
-    refused.push(...split.refused);
-    remaining = split.kept;
+    if (format) showFormattedChanges(remaining, directory, updates, hunksByFile);
+    recordStagedUpdates(updates, diskOriginals, virtualFiles);
+    const deferred = [...conflicts.refused, ...overlaps.refused];
+    const priorEdits = new Map<string, AppliedFileEdits | undefined>();
+    if (deferred.length) {
+      for (const update of updates) priorEdits.set(update.file, editsOf(update, hunksByFile.get(update.file) ?? []));
+    }
+    return { applied: remaining, refused, deferred, priorEdits };
   }
 }
 

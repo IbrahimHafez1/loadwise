@@ -1,7 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { withProgram } from '../performance/helpers.js';
@@ -171,7 +171,7 @@ function withDiskProject<Result>(
   callback: (scan: ProjectScan, writeManifest: (next: object) => void) => Result,
   outerManifest: object = { dependencies: { react: 'latest' } },
 ) {
-  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-frontend-'));
+  const outer = createTempDirectory('loadwise-frontend-');
   const directory = path.join(outer, 'app');
   const writeFile = (name: string, content: string) => {
     const file = path.join(directory, name);
@@ -199,7 +199,7 @@ function withDiskProject<Result>(
     };
     return callback(scan, writeManifest);
   } finally {
-    fs.rmSync(outer, { recursive: true, force: true });
+    removeTempDirectory(outer);
   }
 }
 

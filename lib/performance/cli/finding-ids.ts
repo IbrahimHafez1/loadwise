@@ -86,8 +86,15 @@ function assignFindingIds(findings: Finding[], root: string): Finding[] {
 }
 
 // The ids without declaration names or collision suffixes, which baselines record.
-function findingBaseIds(findings: readonly Finding[], root: string): string[] {
-  const lineText = createLineReader();
+function findingBaseIds(
+  findings: readonly Finding[],
+  root: string,
+  normalizedLine?: (file: string, line: number | undefined) => string | undefined,
+): string[] {
+  const rawLine = createLineReader();
+  const lineText: LineReader = normalizedLine
+    ? (file, line) => normalizedLine(file, line) ?? rawLine(file, line)
+    : rawLine;
   return findings.map((finding: Finding) => baseFindingId(finding, root, lineText));
 }
 

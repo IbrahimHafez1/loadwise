@@ -86,6 +86,8 @@ test('conditional exits and a bare function-tail return do not explain an empty 
   const sources = [
     'function run() { try { if (matches()) return parse(); } catch {} }',
     'function run() { try { save(); return; } catch {} }',
+    'function run() { try { save(); return undefined; } catch {} }',
+    'function run() { try { return void save(); } catch {} }',
     'function run(items) { for (const item of items) { try { work(item); break; } catch {} markSuccess(); } }',
   ];
   for (const source of sources) assert.equal(check(source).length, 1, source);

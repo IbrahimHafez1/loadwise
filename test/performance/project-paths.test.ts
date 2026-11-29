@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { tempDirectory } from '../shared/temp-project.js';
+import { tempDirectory, createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import { analyzeProgram, analyzeSources } from '../../lib/performance/projects.js';
 import { withProgram } from './helpers.js';
@@ -46,9 +45,7 @@ test('one-shot probes see newly installed declarations on the next run', (contex
 });
 
 test('linked entry paths resolve their imports independently', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-paths-'));
+  const root = createTempDirectory('loadwise-paths-');
   const files = {
     'shared/check.ts':
       "import {pool} from '../database'; export function check(ids: number[]) { for (const id of ids) pool.query(String(id)); }",
@@ -60,12 +57,7 @@ test('linked entry paths resolve their imports independently', (context) => {
   const links: string[] = [];
   context.after(() => {
     for (const link of links) fs.unlinkSync(link);
-    for (const filename of Object.keys(files)) fs.rmSync(path.join(root, filename), { force: true });
-    for (const directory of directories.reverse()) {
-      const folder = path.join(root, directory);
-      if (fs.existsSync(folder)) fs.rmdirSync(folder);
-    }
-    fs.rmdirSync(root);
+    removeTempDirectory(root);
   });
   for (const directory of directories) fs.mkdirSync(path.join(root, directory));
   for (const [filename, code] of Object.entries(files)) fs.writeFileSync(path.join(root, filename), code);

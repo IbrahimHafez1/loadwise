@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { type TestContext } from 'node:test';
@@ -8,6 +7,7 @@ import ts from 'typescript';
 import { applyFix } from '../../lib/editor/apply-fix.js';
 import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
 import type { FixChange } from '../../lib/shared/types.js';
+import { tempDirectory } from '../shared/temp-project.js';
 
 const helper = `// Handle an optional JSON field from a form.
 function parseItems(value: unknown): unknown {
@@ -30,10 +30,7 @@ const template =
   '\n\ninitialize();\nexport const transform = (input: unknown) => parseItems(input);\n';
 
 function fixture(context: TestContext, source = template) {
-  const scratch = path.join(os.tmpdir(), 'AI-Work');
-  fs.mkdirSync(scratch, { recursive: true });
-  const root = fs.mkdtempSync(path.join(scratch, 'loadwise-sibling-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-sibling-');
   const sites = files.map((file) => {
     fs.writeFileSync(path.join(root, file), source);
     const line = source.split('\n').findIndex((row) => row.startsWith('function parseItems')) + 1;
@@ -91,5 +88,26 @@ test('sibling extraction refuses captures, type dependencies, escaping identity,
   }
   const { root, build } = fixture(context);
   fs.writeFileSync(path.join(root, 'parse-items.js'), 'module.exports = {};');
+  assert.equal(build(), undefined);
+});
+
+test('a new sibling follows the existing filename style and retains the shared license header', (context) => {
+  const header = '// SPDX-License-Identifier: MIT\n\n';
+  const { root, build } = fixture(context, header + template);
+  fs.writeFileSync(path.join(root, 'parseAccount.ts'), 'export {};');
+  fs.writeFileSync(path.join(root, 'parseProfile.ts'), 'export {};');
+  const fix = build();
+  assert.ok(fix);
+  const created = fix.changes.find((change: FixChange) => change.create);
+  assert.equal(created?.file, 'parseItems.ts');
+  assert.ok(created.after.startsWith(header));
+  assert.ok(fix.changes.some((change: FixChange) => change.after?.includes("from './parseItems'")));
+  fs.writeFileSync(path.join(root, 'PARSEITEMS.js'), 'export {};');
+  assert.equal(build(), undefined);
+});
+
+test('sibling extraction stays manual when the source licenses disagree', (context) => {
+  const { root, build } = fixture(context, '// SPDX-License-Identifier: MIT\n\n' + template);
+  fs.writeFileSync(path.join(root, 'update.ts'), '// SPDX-License-Identifier: ISC\n\n' + template);
   assert.equal(build(), undefined);
 });

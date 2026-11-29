@@ -11,6 +11,7 @@ import {
   projectConfig,
   selectWorkspaces,
   uncheckedWorkspaces,
+  workspaceFileInventory,
   workspaceRootSources,
 } from '../../shared/workspaces.js';
 import { errorMessage } from './cli-arguments.js';
@@ -54,8 +55,8 @@ export function sourcePolicy(explicit: string | undefined, settings: ScanSetting
   };
 }
 
-function noteUncheckedWorkspaces(withoutConfig: Parameters<typeof uncheckedWorkspaces>[0]): void {
-  for (const { name } of uncheckedWorkspaces(withoutConfig)) {
+function noteUncheckedWorkspaces(workspaces: ReturnType<typeof uncheckedWorkspaces>): void {
+  for (const { name } of workspaces) {
     console.error(
       `Note: workspace ${name} has no tsconfig.json or jsconfig.json, and a sub-folder's own tsconfig.json or jsconfig.json holds some sources; skipped those sources. Add a tsconfig.json to the package to check them.`,
     );
@@ -76,15 +77,18 @@ export function workspaceTarget(
   }
   if (!values.workspace.length && projectConfig(directory)) return undefined;
   const { packages, withoutConfig } = discoverWorkspaces(directory);
+  const inventory = workspaceFileInventory(withoutConfig.length > 1);
   const configless = withoutConfig.flatMap((workspace) => {
-    const sources = configlessSources(workspace.directory);
+    const sources = configlessSources(workspace.directory, inventory);
     return sources ? [{ ...workspace, sources }] : [];
   });
-  noteUncheckedWorkspaces(withoutConfig);
+  noteUncheckedWorkspaces(uncheckedWorkspaces(withoutConfig, inventory));
   // A workspace root that publishes code of its own is checked beside its packages; --workspace
   // selects packages only.
   const root =
-    !values.workspace.length && (packages.length || configless.length) ? workspaceRootSources(directory) : undefined;
+    !values.workspace.length && (packages.length || configless.length)
+      ? workspaceRootSources(directory, inventory)
+      : undefined;
   if (root) configless.unshift(root);
   if (!packages.length && !configless.length) {
     if (values.workspace.length)

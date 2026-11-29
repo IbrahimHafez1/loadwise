@@ -27,6 +27,8 @@ import { recordSkippedFile } from './cli/scan-outcome.js';
 import { noteFlowSkips, recordUnparsedFile } from './cli/flow-skips.js';
 import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } from '../shared/workspaces.js';
 import { existingRootFiles } from '../shared/config-root-files.js';
+import { withCallNameInventory } from '../shared/analysis/hot-path-graph.js';
+import { withPrismaPackageInventory } from './orm/prisma.js';
 import type {
   CompilerHost,
   CompilerOptions,
@@ -417,7 +419,11 @@ function standaloneReliabilityFindings(
 
 // `project` is one config or an array of them. `onlyFiles` limits the roots of each config to the changed files;
 // imports still resolve through the config.
-function analyzeSources({
+function analyzeSources(options: SourceScanOptions): ScanResult {
+  return withCallNameInventory(() => withPrismaPackageInventory(() => scanSources(options)));
+}
+
+function scanSources({
   project,
   files,
   standaloneFiles = [],

@@ -9,6 +9,8 @@ test('test path kinds distinguish test cases, support files and production paths
     'src/latest/a.ts': undefined,
     'src/contest/a.ts': undefined,
     'src/attest/a.ts': undefined,
+    'src/latest-utils/a.ts': undefined,
+    'src/retrieval/a.ts': undefined,
     'src/testing/a.ts': undefined,
     'spec/a.ts': 'test-directory',
     'specs/a.ts': 'test-directory',
@@ -30,6 +32,8 @@ test('test path kinds distinguish test cases, support files and production paths
     'e2e/a.ts': 'e2e',
     'a.stories.tsx': undefined,
     'test-utils/a.ts': 'helper',
+    'medusa-test-utils/a.ts': 'helper',
+    'agent-evals/a.ts': 'helper',
     'src/testSetup.ts': 'helper',
     'jest.setup.ts': 'helper',
     'fixtures/a.ts': 'fixture',
@@ -44,4 +48,13 @@ test('absolute paths classify inside their own project', (context) => {
   const root = tempProject(context, { 'tests/standalone/package.json': '{"private":true}' }, { isolate: false });
   assert.equal(testPathKindInProject(path.join(root, 'tests/standalone/src/server.ts')), undefined);
   assert.equal(testPathKindInProject(path.join(root, 'tests/standalone/test/server.ts')), 'test-directory');
+});
+
+test('a nested TypeScript-only config keeps the source path inside its owning package', (context) => {
+  const root = tempProject(context, {
+    'packages/service/package.json': '{"private":true}',
+    'packages/service/src/__tests__/resources/case/tsconfig.json': '{}',
+  });
+  const file = path.join(root, 'packages/service/src/__tests__/resources/case/fixture.ts');
+  assert.equal(testPathKindInProject(file), 'test-directory');
 });

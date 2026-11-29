@@ -99,10 +99,17 @@ test('packages picked with --workspace sweep only their own folders', (context) 
 test('compiled folders and files with a bundle banner are not swept', (context) => {
   const directory = repository(context, {
     'src/compiled/react-dom/index.js': emptyCatch,
-    'src/vendored/dompurify.js': '/*! @license DOMPurify 3.0.0 | Apache-2.0 */\n' + emptyCatch,
+    'src/copied/dompurify.js': '/*! @license DOMPurify 3.0.0 | Apache-2.0 */\n' + emptyCatch,
     'src/vendored/runtime.js': '/**\n * @license MIT\n */\n' + emptyCatch,
+    'src/own/licensed.js': '/** @license MIT */\n' + emptyCatch,
+    'src/own/spdx.js': '/*! @license Apache-2.0 */\n' + emptyCatch,
     'src/own/license-header.ts': '/**\n * @license MIT\n */\n' + emptyCatch,
     'src/own/script.js': '// Builds the site.\n' + emptyCatch,
   });
-  assert.deepEqual(reported(directory, [directory], []), ['src/own/license-header.ts', 'src/own/script.js']);
+  assert.deepEqual(reported(directory, [directory], []), [
+    'src/own/license-header.ts',
+    'src/own/licensed.js',
+    'src/own/script.js',
+    'src/own/spdx.js',
+  ]);
 });

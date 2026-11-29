@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`.only` on `describe`, `it`, `test` or `suite` (including `test.describe.only` and `.only.each`), and Jasmine `fit` and `fdescribe`, in a test file. The runner skips every other test, so CI stays green while most of the suite never runs. Fixtures, docs, examples and vendored code are skipped.
+`.only` on `describe`, `it`, `test` or `suite`, including `test.describe.only` and `.only.each`. The rule also catches `test('name', { only: true }, fn)` and Jasmine's `fit` and `fdescribe`. Focused tests can hide failures by leaving other tests out of a run. The rule checks test files and skips fixtures, docs, examples and vendored code.
 
 ## Configuration
 

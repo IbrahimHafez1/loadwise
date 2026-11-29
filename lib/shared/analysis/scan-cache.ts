@@ -40,7 +40,7 @@ const stats = { hits: 0, misses: 0, bypasses: 0 };
 let toolFingerprint: string | undefined;
 let launchFingerprints: Map<string, string | undefined> | undefined;
 
-function withSharedInputFingerprint<Result>(launch: () => Result): Result {
+export function withSharedInputFingerprint<Result>(launch: () => Result): Result {
   const previous = launchFingerprints;
   launchFingerprints = new Map();
   try {
@@ -254,4 +254,4 @@ async function cachedRun(args: readonly string[], cwd: string, run: () => Promis
   return result;
 }
 
-export { cachedRun, stats, withSharedInputFingerprint };
+export { cachedRun, stats };

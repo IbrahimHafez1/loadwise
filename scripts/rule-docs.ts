@@ -1,7 +1,7 @@
 // Keeps the rule index in README.md and the Mintlify docs site in step with the one-page-per-rule docs in
-// docs/rules/.
+// docs/rules/<checker>/.
 // Usage: npm run docs:rules rewrites each marker block in README.md and the docs site guide pages, and the
-// Rules tab of docs/docs.json; --check exits 1 when any of them is stale.
+// Rules tab and legacy rule redirects of docs/docs.json. --check exits 1 when any of them is stale.
 // A README marker block looks like
 //   <!-- loadwise:rules:start checker=reliability group=migration-safety -->
 //   <!-- loadwise:rules:end -->
@@ -31,7 +31,7 @@ import {
   descriptionByRule as reliabilityDescriptions,
 } from '../lib/reliability/rule-ids.js';
 import { descriptionByRule as securityDescriptions } from '../lib/security/rule-descriptions.js';
-import { undocumentedRules } from '../lib/shared/reporting/rule-docs.js';
+import { ruleDocPath, undocumentedRules } from '../lib/shared/reporting/rule-docs.js';
 import {
   impactByRule as securityImpact,
   polyglotRules as securityPolyglotRules,
@@ -55,6 +55,7 @@ const SITE_CONFIG = 'docs/docs.json';
 const SITE_RULES_TAB = 'Rules';
 const SITE_MARKER_PATTERN =
   /\{\/\* loadwise:rules:start checker=([a-z]+) group=([a-z0-9-]+) \*\/\}[\s\S]*?\{\/\* loadwise:rules:end \*\/\}/g;
+const LEGACY_RULE_URL = /^\/rules\/([a-z0-9-]+)$/;
 // Characters that start markup, an expression or emphasis or a link in MDX prose.
 const MDX_SPECIAL_PATTERN = /[\\<>{}*_[\]]/g;
 
@@ -74,7 +75,7 @@ interface RulePage {
   id: string;
   title: string;
   description: string;
-  checker: string;
+  checker: Checker;
   group: string;
   impact: string;
   fixable: string;
@@ -156,11 +157,13 @@ function parsePage(file: string, text: string): RulePage {
   }
   const related = fields.get('related') ?? [];
   if (typeof related === 'string') throw new Error(`${file}: "related" must be a list`);
+  const checker = frontmatterText(fields, 'checker', file);
+  if (!isChecker(checker)) throw new Error(`${file}: unknown checker "${checker}"`);
   return {
     id: frontmatterText(fields, 'id', file),
     title: frontmatterText(fields, 'title', file),
     description: frontmatterText(fields, 'description', file),
-    checker: frontmatterText(fields, 'checker', file),
+    checker,
     group: frontmatterText(fields, 'group', file),
     impact: frontmatterText(fields, 'impact', file),
     fixable: frontmatterText(fields, 'fixable', file),
@@ -172,10 +175,16 @@ function parsePage(file: string, text: string): RulePage {
 function readPages(rootDir: string): { file: string; page: RulePage }[] {
   const pagesDir = path.join(rootDir, RULE_DOCS_DIR);
   return fs
-    .readdirSync(pagesDir)
+    .readdirSync(pagesDir, { recursive: true, encoding: 'utf8' })
+    .map((file) => file.split(path.sep).join('/'))
     .filter((name) => name.endsWith('.md'))
     .sort()
-    .map((name) => ({ file: name, page: parsePage(name, fs.readFileSync(path.join(pagesDir, name), 'utf8')) }));
+    .map((file) => {
+      const page = parsePage(file, fs.readFileSync(path.join(pagesDir, file), 'utf8'));
+      const expected = `${page.checker}/${page.id}.md`;
+      if (file !== expected) throw new Error(`${RULE_DOCS_DIR}/${file}: move the rule page to ${expected}`);
+      return { file, page };
+    });
 }
 
 const groupSlug = (group: string): string =>
@@ -188,7 +197,7 @@ const groupSlug = (group: string): string =>
 const escapeCell = (text: string): string => text.replaceAll('\\', '\\\\').replaceAll('|', '\\|');
 
 function indexRow(page: RulePage): string {
-  const rule = `<a id="${page.id}"></a>[\`${page.id}\`](${RULE_DOCS_DIR}/${page.id}.md)`;
+  const rule = `<a id="${page.id}"></a>[\`${page.id}\`](${SITE_DIR}/${ruleDocPath(page.checker, page.id)}.md)`;
   return `| ${rule} | ${page.impact} | ${escapeCell(page.description)} |`;
 }
 
@@ -242,7 +251,8 @@ const escapeMdx = (text: string): string =>
 
 function siteBlock(checker: string, groupKey: string, pages: readonly RulePage[]): string {
   const items = groupPages(checker, groupKey, pages).map(
-    (page) => `- [\`${page.id}\`](/rules/${page.id}) (${page.impact}): ${escapeMdx(page.description)}`,
+    (page) =>
+      `- [\`${page.id}\`](/${ruleDocPath(page.checker, page.id)}) (${page.impact}): ${escapeMdx(page.description)}`,
   );
   if (items.length === 0)
     throw new Error(`Guide page marker checker=${checker} group=${groupKey} matches no rule page`);
@@ -298,7 +308,10 @@ function ruleNavigation(readme: string, pages: readonly RulePage[]): NavigationG
       .filter((key) => key.startsWith(`${checker}/`))
       .map((key) => groupPages(checker, key.slice(checker.length + 1), pages))
       .filter((members) => members.length > 0)
-      .map((members) => ({ group: members[0].group, pages: members.map((page) => `rules/${page.id}`) }));
+      .map((members) => ({
+        group: members[0].group,
+        pages: members.map((page) => ruleDocPath(page.checker, page.id)),
+      }));
     return { group: checkerLabel(checker), pages: groups.length === 1 ? groups[0].pages : groups };
   }).filter((checkerGroup) => checkerGroup.pages.length > 0);
 }
@@ -306,7 +319,27 @@ function ruleNavigation(readme: string, pages: readonly RulePage[]): NavigationG
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-// Replaces the groups of the Rules navigation tab in docs.json and leaves every other setting as written.
+function ruleRedirects(existing: unknown, pages: readonly RulePage[]): unknown[] {
+  const generated = sortById(pages).map(({ checker, id }) => ({
+    source: `/rules/${id}`,
+    destination: `/${ruleDocPath(checker, id)}`,
+  }));
+  const sources = new Set(generated.map(({ source }) => source));
+  const current: unknown[] = Array.isArray(existing) ? existing : [];
+  const otherRedirects = current.filter((redirect) => {
+    if (!isRecord(redirect) || typeof redirect.source !== 'string') return true;
+    const id = LEGACY_RULE_URL.exec(redirect.source)?.[1];
+    if (id !== undefined && CHECKERS.some((checker) => redirect.destination === `/${ruleDocPath(checker, id)}`)) {
+      return false;
+    }
+    if (sources.has(redirect.source))
+      throw new Error(`${SITE_CONFIG} has a conflicting redirect for ${redirect.source}`);
+    return true;
+  });
+  return [...otherRedirects, ...generated];
+}
+
+// Replaces the Rules tab and its generated legacy redirects in docs.json.
 async function renderSiteConfig(
   configPath: string,
   configText: string,
@@ -314,13 +347,15 @@ async function renderSiteConfig(
   pages: readonly RulePage[],
 ): Promise<string> {
   const config: unknown = JSON.parse(configText);
-  const navigation = isRecord(config) ? config.navigation : undefined;
+  if (!isRecord(config)) throw new Error(`${SITE_CONFIG} must be a JSON object`);
+  const navigation = config.navigation;
   const tabs: unknown = isRecord(navigation) ? navigation.tabs : undefined;
   const rulesTab = Array.isArray(tabs)
     ? tabs.find((tab: unknown) => isRecord(tab) && tab.tab === SITE_RULES_TAB)
     : undefined;
   if (!isRecord(rulesTab)) throw new Error(`${SITE_CONFIG} needs a navigation tab named "${SITE_RULES_TAB}"`);
   rulesTab.groups = ruleNavigation(readme, pages);
+  config.redirects = ruleRedirects(config.redirects, pages);
   const options = (await prettier.resolveConfig(configPath)) ?? {};
   return prettier.format(JSON.stringify(config, null, 2), { ...options, filepath: configPath });
 }

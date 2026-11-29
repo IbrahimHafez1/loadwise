@@ -73,10 +73,17 @@ test('counts per key allow N copies, report stale entries, and write determinist
   apply({ writeBaseline: {} }, [finding('aaa'), finding('aaa-2'), finding('bbb', 'b.ts')]);
   const text = fs.readFileSync(path.join(root, 'loadwise-baseline.json'), 'utf8');
   assert.equal(text, JSON.stringify(JSON.parse(text), null, 2) + '\n');
-  assert.deepEqual(readBaseline(root).pillars.performance.findings, [
-    { ruleId: 'rule', file: 'a.ts', fingerprint: sha1(['rule', 'a.ts', 'a()']), count: 2 },
-    { ruleId: 'rule', file: 'b.ts', fingerprint: sha1(['rule', 'b.ts', 'b()']), count: 1 },
-  ]);
+  const entries = readBaseline(root).pillars.performance.findings;
+  assert.deepEqual(
+    entries.map(({ fingerprint, ...entry }: Record<string, unknown>) => {
+      assert.match(String(fingerprint), /^[a-f0-9]{12}$/);
+      return entry;
+    }),
+    [
+      { ruleId: 'rule', file: 'a.ts', count: 2 },
+      { ruleId: 'rule', file: 'b.ts', count: 1 },
+    ],
+  );
   const grown = applyFiltered({ baseline: {} }, [
     finding('aaa'),
     finding('aaa-2'),
@@ -115,6 +122,80 @@ test('identical lines told apart by their functions still match the entry older 
   });
   assert.ok(result && 'hidden' in result);
   assert.deepEqual([result.hidden, result.findings.length, result.stale], [2, 0, 0]);
+});
+
+test('a refreshed baseline tolerates formatting but keeps literal changes visible', (context) => {
+  const original = [
+    "consume(  'keep  these spaces'  );",
+    'consumeRegex( /a  b/ );',
+    "consumeText( 'a  b' );",
+    'consumeTemplate( `a  b` );',
+  ].join('\n');
+  const root = project(context, { 'a.ts': original });
+  const file = path.join(root, 'a.ts');
+  const apply = (options: BaselineRunOptions) => {
+    const findings = assignFindingIds(
+      [1, 2, 3, 4].map((line): Finding => ({ ruleId: 'rule', message: 'rule', file, line })),
+      root,
+    );
+    assert.equal(findings[0].id, sha1(['rule', 'a.ts', fs.readFileSync(file, 'utf8').split('\n')[0]]));
+    return applyBaselineOptions({
+      options,
+      pillar: 'performance',
+      findings,
+      projectRoot: root,
+      absoluteFileOf: (finding) => finding.file ?? root,
+      idRoot: root,
+    });
+  };
+  apply({ writeBaseline: {} });
+  fs.writeFileSync(
+    file,
+    ["consume('keep  these spaces')", 'consumeRegex(/a b/)', "consumeText('a b')", 'consumeTemplate(`a b`)'].join('\n'),
+  );
+  const result = apply({ baseline: {} });
+  assert.ok(result && 'hidden' in result);
+  assert.deepEqual([result.hidden, result.stale, result.findings.map(({ line }) => line)], [1, 3, [2, 3, 4]]);
+});
+
+test('removing a semicolon that joins two statements does not preserve the fingerprint', (context) => {
+  const root = project(context, { 'a.ts': "consume('x');\n[1].forEach(report)\n" });
+  const file = path.join(root, 'a.ts');
+  const apply = (options: BaselineRunOptions) =>
+    applyBaselineOptions({
+      options,
+      pillar: 'performance',
+      findings: assignFindingIds([{ ruleId: 'rule', message: 'rule', file, line: 1 }], root),
+      projectRoot: root,
+      absoluteFileOf: () => file,
+      idRoot: root,
+    });
+  apply({ writeBaseline: {} });
+  fs.writeFileSync(file, "consume('x')\n[1].forEach(report)\n");
+  const result = apply({ baseline: {} });
+  assert.ok(result && 'hidden' in result);
+  assert.deepEqual([result.hidden, result.stale, result.findings.length], [0, 1, 1]);
+});
+
+test('file-level baselines distinguish reported ids without source lines', (context) => {
+  const root = project(context, { 'a.ts': 'export {};\n' });
+  const file = path.join(root, 'a.ts');
+  const apply = (options: BaselineRunOptions, id: string) =>
+    applyBaselineOptions({
+      options,
+      pillar: 'performance',
+      findings: [{ ruleId: 'rule', message: 'rule', file, id }],
+      projectRoot: root,
+      absoluteFileOf: () => file,
+      idRoot: root,
+    });
+  apply({ writeBaseline: {} }, 'first-id');
+  const original = apply({ baseline: {} }, 'first-id');
+  assert.ok(original && 'hidden' in original);
+  assert.equal(original.hidden, 1);
+  const changed = apply({ baseline: {} }, 'new-id');
+  assert.ok(changed && 'hidden' in changed);
+  assert.deepEqual([changed.hidden, changed.stale, changed.findings[0].id], [0, 1, 'new-id']);
 });
 
 test('maint --write-baseline then --baseline hides every finding', (context) => {

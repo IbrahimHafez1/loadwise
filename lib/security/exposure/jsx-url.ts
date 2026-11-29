@@ -31,8 +31,7 @@ import type {
 import type { SecurityRuleContext } from '../../shared/types.js';
 
 const LOCATION_BASES = ['location', 'window.location', 'self.location', 'document.location'];
-// The global members an attacker sets through a link, a referrer or another page, as
-// frontend-security.ts lists them for the dot form.
+// These browser-provided values cannot start with a script scheme when used as-is.
 const SCHEME_SAFE_PATHS = new Set([
   ...LOCATION_BASES.flatMap((base) =>
     ['href', 'pathname', 'origin', 'host', 'hostname'].map((member) => `${base}.${member}`),

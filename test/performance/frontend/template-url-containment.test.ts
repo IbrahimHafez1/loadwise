@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import ts from 'typescript';
@@ -8,13 +7,13 @@ import { createRuleContext } from '../helpers.js';
 import { checkFrontendFile } from '../../../lib/performance/frontend/frontend-perf.js';
 import type { Node } from 'typescript';
 import type { TestContext } from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 
 const UNTRACKED_LOOP = '<li *ngFor="let item of items">{{ item }}</li>';
 
 // `<temp>/outside.html` and `<temp>/outside/` sit beside the project `<temp>/app/`, whose package.json marks its root.
 function createWorkspace(context: TestContext) {
-  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-template-url-'));
-  context.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const workspace = tempDirectory(context, 'loadwise-template-url-');
   const outside = path.join(workspace, 'outside');
   const app = path.join(workspace, 'app');
   fs.mkdirSync(outside);

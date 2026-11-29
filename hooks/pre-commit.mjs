@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const stagedDiff = ['diff', '--cached', '--raw', '--no-renames', '--diff-filter=AMT', '-z'];
+const stagedDiff = ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--diff-filter=AMT', '-z'];
 const projectSettings = [
   '.editorconfig',
   '.gitattributes',

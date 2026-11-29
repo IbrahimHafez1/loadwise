@@ -81,6 +81,26 @@ async function load(ids: number[], fake: { query(id: number): { rows: number[] }
   assert.deepEqual(findings, []);
 });
 
+test('pg recognizes bracket calls, array callbacks and queries reached through a helper', () => {
+  const findings = lint(
+    `import { Pool } from 'pg';
+const pool = new Pool();
+const queryOne = (id: number) => pool.query('SELECT id FROM accounts WHERE id = $1', [id]);
+async function load(ids: number[]) {
+  ids.forEach(async (id) => { await pool['query']('SELECT id FROM accounts WHERE id = $1', [id]); });
+  for (const id of ids) await queryOne(id);
+}`,
+    pgFiles,
+  ).filter(({ ruleId }) => ruleId === 'pg-query-in-loop' || ruleId === 'service-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [
+      ['pg-query-in-loop', 5],
+      ['service-query-in-loop', 6],
+    ],
+  );
+});
+
 test('pg suggests counting in SQL for a simple literal SELECT used only for its length', () => {
   const findings = lint(
     `import { Pool } from 'pg';

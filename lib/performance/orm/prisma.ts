@@ -83,6 +83,18 @@ const CLIENT_RECEIVER_NAME = /prisma|^(?:tx|trx|db|transaction)$/i;
 const delegatesByDirectory = new Map<string, Map<string, string>>();
 const delegatesByOwner = new Map<string, Map<string, string>>();
 const packagesByRepository = new Map<string, string[]>();
+let scanPackagesByRepository: Map<string, string[]> | undefined;
+
+// Share the current repository layout across all programs of one scan.
+function withPrismaPackageInventory<Result>(scan: () => Result): Result {
+  const previous = scanPackagesByRepository;
+  scanPackagesByRepository = new Map();
+  try {
+    return scan();
+  } finally {
+    scanPackagesByRepository = previous;
+  }
+}
 
 // A property assignment whose name is a plain identifier or string, as written in a Prisma options
 // object.
@@ -158,7 +170,10 @@ function childDirectories(directory: string) {
 // The packages whose schema may define the client a file uses: the file's own package and its
 // ancestors, and in a repository every package up to two levels down (`packages/prisma`,
 // `apps/api`), where a client wrapper lives.
-function schemaOwnerDirectories(sourceDirectory: string): Set<string> {
+function schemaOwnerDirectories(
+  sourceDirectory: string,
+  packageInventory: Map<string, string[]> | undefined,
+): Set<string> {
   const owners = new Set<string>();
   let repositoryRoot: string | undefined;
   for (let current = sourceDirectory; ; current = path.dirname(current)) {
@@ -169,19 +184,28 @@ function schemaOwnerDirectories(sourceDirectory: string): Set<string> {
     }
     if (path.dirname(current) === current) break;
   }
-  for (const workspacePackage of repositoryRoot ? repositoryPackages(repositoryRoot) : []) owners.add(workspacePackage);
+  for (const workspacePackage of repositoryRoot ? repositoryPackages(repositoryRoot, packageInventory) : []) {
+    owners.add(workspacePackage);
+  }
   return owners;
 }
 
-function repositoryPackages(repositoryRoot: string): string[] {
-  let packages = packagesByRepository.get(repositoryRoot);
+function repositoryPackages(repositoryRoot: string, packageInventory: Map<string, string[]> | undefined): string[] {
+  // Compiler paths can use forward slashes even when the filesystem paths do not.
+  const key = path.resolve(repositoryRoot);
+  let packages = packageInventory?.get(key);
   if (!packages) {
     const packageLevel = childDirectories(repositoryRoot);
     const candidates = [...packageLevel, ...packageLevel.flatMap(childDirectories)];
     packages = candidates.filter(hasManifest);
-    packagesByRepository.set(repositoryRoot, packages);
+    packageInventory?.set(key, packages);
   }
   return packages;
+}
+
+// Callers outside a one-shot scan can see new packages during a watch or editor refresh.
+function querySchemaOwners(sourceDirectory: string): Set<string> {
+  return schemaOwnerDirectories(sourceDirectory, scanPackagesByRepository);
 }
 
 function ownerDelegates(owner: string): Map<string, string> {
@@ -204,7 +228,7 @@ function schemaDelegates(sourceFile: SourceFile): Map<string, string> {
   let delegates = delegatesByDirectory.get(sourceDirectory);
   if (!delegates) {
     delegates = new Map<string, string>();
-    for (const owner of schemaOwnerDirectories(sourceDirectory)) {
+    for (const owner of schemaOwnerDirectories(sourceDirectory, scanPackagesByRepository ?? packagesByRepository)) {
       for (const [delegate, modelName] of ownerDelegates(owner)) delegates.set(delegate, modelName);
     }
     delegatesByDirectory.set(sourceDirectory, delegates);
@@ -258,7 +282,7 @@ function singlePrimaryKeyField(table: SchemaTable): string | undefined {
 function modelIdField(sourceFile: SourceFile, modelName: string): string | undefined {
   const sourceDirectory = path.dirname(path.resolve(sourceFile.fileName));
   const idFields = new Set<string | undefined>();
-  for (const owner of schemaOwnerDirectories(sourceDirectory)) {
+  for (const owner of schemaOwnerDirectories(sourceDirectory, scanPackagesByRepository ?? packagesByRepository)) {
     const table = loadPrismaSchema(owner)?.models.get(modelName);
     if (table) idFields.add(singlePrimaryKeyField(table));
   }
@@ -497,9 +521,10 @@ function checkPrismaRawTemplate(node: TaggedTemplateExpression, context: Perform
 export {
   checkPrismaCall,
   checkPrismaRawTemplate,
-  childDirectories,
   consumesPrismaQuery,
   isGeneratedPrismaFile,
   prismaModelName,
   prismaModelNameFromReceiver,
+  querySchemaOwners,
+  withPrismaPackageInventory,
 };

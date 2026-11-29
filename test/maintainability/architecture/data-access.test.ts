@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { tempDirectory } from '../../shared/temp-project.js';
+import { tempDirectory, createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import ts from 'typescript';
 import { createResolver } from '../../../lib/maintainability/cli/inputs.js';
@@ -24,7 +23,7 @@ function findings(
   extraFiles = defaultFiles,
   compilerOptions: ts.CompilerOptions = {},
 ) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-access-'));
+  const root = createTempDirectory('maintainability-access-');
   try {
     const files = { 'main.ts': source, ...extraFiles };
     for (const [name, contents] of Object.entries(files)) {
@@ -35,7 +34,7 @@ function findings(
     const sourceFile = ts.createSourceFile(path.join(root, 'main.ts'), source, ts.ScriptTarget.Latest, true);
     return checkDataAccess(sourceFile, 'main.ts', resolve, validateDataAccess(rule, relativeName), compilerOptions);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 

@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-An iframe has no title, so screen readers cannot say what it contains.
+An iframe has no accessible name when its title is absent, empty, or whitespace-only and it has no ARIA label. In JSX, a prop such as `title={undefined}` renders without a title.
 
 ## How to review or fix
 

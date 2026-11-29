@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { lint } from './helpers.js';
+import { analyzeSources } from '../../lib/performance/projects.js';
 import { sequelize, mongoose } from './fixtures/schema/orm-stubs.js';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
@@ -97,6 +98,40 @@ export async function load(ids: number[]) {
 }
 `;
   assert.deepEqual(scan(ungeneratedMonorepo(context, source)).lines, []);
+});
+
+test('Prisma schema fallback lists repository packages once per scan and sees new owners on rescan', (context) => {
+  const source = `declare const prisma: any;
+export function load(first: string, second: string) {
+  return Promise.all([
+    prisma.user.findMany({ where: { email: first } }),
+    prisma.user.findMany({ where: { email: second } }),
+  ]);
+}
+`;
+  const api = ungeneratedMonorepo(context, source);
+  const packages = path.resolve(api, '../../packages');
+  const schema = 'datasource db {\n  provider = "postgresql"\n}\n' + SCHEMA;
+  fs.writeFileSync(path.join(packages, 'database', 'schema', 'main.prisma'), schema);
+  const read = context.mock.method(fs, 'readdirSync');
+  const packageReads = () =>
+    read.mock.calls.filter(({ arguments: [directory] }) => typeof directory === 'string' && directory === packages)
+      .length;
+  const findings = () =>
+    analyzeSources({ project: path.join(api, 'tsconfig.json'), files: [] }).findings.filter(
+      ({ ruleId }) => ruleId === 'index-missing-filter',
+    );
+
+  assert.equal(findings().length, 2);
+  assert.equal(packageReads(), 1);
+
+  const duplicate = path.join(packages, 'duplicate');
+  fs.mkdirSync(duplicate);
+  fs.writeFileSync(path.join(duplicate, 'package.json'), '{}');
+  fs.writeFileSync(path.join(duplicate, 'schema.prisma'), schema);
+  read.mock.resetCalls();
+  assert.deepEqual(findings(), []);
+  assert.equal(packageReads(), 1);
 });
 
 const listHeader = `import { Model } from 'sequelize';

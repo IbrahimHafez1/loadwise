@@ -235,10 +235,26 @@ test('fix --yes leaves both sides of a transaction boundary intact', (context) =
     'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', types: [] }, include: ['*.ts'] }),
   });
   const cli = path.join(import.meta.dirname, '../../../bin/loadwise.js');
-  const result = spawnSync(process.execPath, [cli, 'fix', '--yes'], { cwd: root, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [cli, 'fix', '--yes', '--json'], { cwd: root, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /0 automatic fix\(es\) in 0 file\(s\), 0 manual, 2 requiring individual review/);
   assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), source);
+  const report: {
+    changedFiles: number;
+    applied: Finding[];
+    manual: Finding[];
+    pendingReview: Finding[];
+    notApplied: unknown[];
+  } = JSON.parse(result.stdout);
+  assert.equal(report.changedFiles, 0);
+  assert.deepEqual(report.applied, []);
+  assert.deepEqual(report.manual, []);
+  assert.deepEqual(report.notApplied, []);
+  assert.deepEqual(report.pendingReview.map(({ ruleId, line }) => `${ruleId}:${line}`).sort(), [
+    'external-call-in-transaction:10',
+    'external-call-in-transaction:5',
+    'http-call-without-timeout:10',
+    'http-call-without-timeout:5',
+  ]);
 });
 
 test('keeps a first-step call in place when the outer function already uses its name or reads a callback value', (context) => {

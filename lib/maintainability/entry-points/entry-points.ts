@@ -569,7 +569,7 @@ function createEntryPoints(
   function isToolingFile(file: string): boolean {
     // Files beside package.json are scripts run by hand, a Dockerfile or CI.
     return (
-      testPathKind(file) ||
+      Boolean(testPathKind(file)) ||
       conventionalFolder.test(file) ||
       conventionalName.test(file) ||
       !packageRelative(file).includes('/')

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../temp-project.js';
 import type { TestContext } from 'node:test';
 
 import { runChecker, runPillars, selectPillars } from '../../../lib/shared/reporting/pillars.js';
@@ -28,7 +29,7 @@ const duplicatedSource = Array.from({ length: 3 }, (_unused, index) =>
 
 // Each test gets its own cache folder, so it never reads or fills the user's cache.
 function isolateCache(context: TestContext) {
-  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-scan-cache-'));
+  const cacheRoot = createTempDirectory('loadwise-scan-cache-', os.tmpdir());
   const saved = { LOCALAPPDATA: process.env.LOCALAPPDATA, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME };
   process.env.LOCALAPPDATA = cacheRoot;
   process.env.XDG_CACHE_HOME = cacheRoot;
@@ -37,13 +38,13 @@ function isolateCache(context: TestContext) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    fs.rmSync(cacheRoot, { recursive: true, force: true });
+    removeTempDirectory(cacheRoot);
   });
 }
 
 function project(context: TestContext, { git = true } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-scan-cache-project-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = createTempDirectory('loadwise-scan-cache-project-', os.tmpdir());
+  context.after(() => removeTempDirectory(root));
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   fs.writeFileSync(path.join(root, 'math.ts'), duplicatedSource);
   if (git) spawnSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
@@ -148,8 +149,8 @@ test('a folder outside git runs uncached', async (context) => {
 
 test('a run that exits 2 for skipped files is not stored', async (context) => {
   isolateCache(context);
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-scan-cache-skipped-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = createTempDirectory('loadwise-scan-cache-skipped-', os.tmpdir());
+  context.after(() => removeTempDirectory(root));
   fs.writeFileSync(path.join(root, 'broken.ts'), 'export const broken = ;');
   fs.writeFileSync(path.join(root, 'tsconfig.json'), '{"compilerOptions":{"strict":true},"files":["broken.ts"]}');
   assert.equal(spawnSync('git', ['init', '--quiet'], { cwd: root }).status, 0);

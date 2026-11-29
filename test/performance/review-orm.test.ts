@@ -1,21 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import ts from 'typescript';
+import * as ts from 'typescript';
 import { withProgram } from './helpers.js';
 import { checkRedisCall } from '../../lib/performance/datastores/redis.js';
 import { isRepeated } from '../../lib/performance/collections/repeated.js';
-import type { Node, SourceFile } from 'typescript';
+import { withSyntax } from '../../lib/performance/engine/compiler.js';
+import type { CallExpression, Node, SourceFile } from 'typescript';
 import type { PerformanceRuleContext, ProgramAdapter } from '../../lib/shared/types.js';
 
-const CALLS_IN_LOOP = 4000;
-// Quadratic rescans of the loop body took over 10 s for this input; linear takes well under 1 s.
-const TIME_BUDGET_MS = 4000;
+function checkLoopCalls(sourceFile: SourceFile, check: (call: CallExpression) => void) {
+  let checkedCalls = 0;
+  let bodyWalks = 0;
+  const forEachChild: typeof ts.forEachChild = (node, visitChild, visitChildren) => {
+    if (ts.isBlock(node) && ts.isForOfStatement(node.parent) && node.parent.statement === node) bodyWalks++;
+    return ts.forEachChild(node, visitChild, visitChildren);
+  };
+  // Only rule walks use the wrapped syntax API. The fixture's walk to dispatch calls is separate.
+  withSyntax({ ...ts, forEachChild }, () => {
+    (function visit(node: Node): void {
+      if (ts.isCallExpression(node)) {
+        checkedCalls++;
+        check(node);
+      }
+      ts.forEachChild(node, visit);
+    })(sourceFile);
+  });
+  return { checkedCalls, bodyWalks };
+}
+
+const CALLS_IN_LOOP = 80;
 
 test('many get calls in one loop do not rescan the loop body for each call', () => {
   const calls = Array.from({ length: CALLS_IN_LOOP }, (_, index) => `  cache.get(ids[${index}]);`).join('\n');
   const source = `const cache = new Map<string, string>();\nfunction run(ids: string[]) { for (const id of ids) {\n${calls}\n} }`;
   withProgram(source, {}, (program: ProgramAdapter, sourceFile: SourceFile) => {
     const checker = program.getTypeChecker();
+    let reported = 0;
     const context: PerformanceRuleContext = {
       checker,
       program,
@@ -24,24 +44,21 @@ test('many get calls in one loop do not rescan the loop body for each call', () 
       fireAndForgetNames: new Set(),
       isPackageType: () => false,
       isRepeated: (node: Node) => isRepeated(node, checker),
-      report() {},
+      report() {
+        reported++;
+      },
     };
-    const start = performance.now();
-    (function visit(node: Node): void {
-      if (ts.isCallExpression(node)) checkRedisCall(node, context);
-      ts.forEachChild(node, visit);
-    })(sourceFile);
-    assert.ok(performance.now() - start < TIME_BUDGET_MS);
+    const { checkedCalls, bodyWalks } = checkLoopCalls(sourceFile, (call) => checkRedisCall(call, context));
+    assert.equal(checkedCalls, CALLS_IN_LOOP);
+    assert.equal(bodyWalks, 1);
+    assert.equal(reported, 0);
   });
 });
 
 import { checkPostgresCall } from '../../lib/performance/datastores/postgres.js';
+import { onFailurePath } from '../../lib/performance/query-loops/query-loop-exits.js';
 
-const PG_QUERIES_IN_LOOP = 3000;
-// Rescanning the loop body for each query took over 30 s for this input on a developer machine; one scan per loop
-// takes 4-6 s there and up to 17 s on a shared CI runner running eight test files at once. Rescanning scales with the
-// square of the query count, so a regression still lands far above this budget.
-const PG_TIME_BUDGET_MS = process.env.CI ? 45000 : 15000;
+const PG_QUERIES_IN_LOOP = 80;
 
 test('many pg queries in one loop do not rescan the loop body for each query', () => {
   const pgTypes = `interface PgResult { rows: { id: number }[] }
@@ -69,15 +86,25 @@ export class Pool { query(input: string, values?: unknown[]): Promise<PgResult>;
           reported++;
         },
       };
-      const start = performance.now();
-      (function visit(node: Node): void {
-        if (ts.isCallExpression(node)) checkPostgresCall(node, context);
-        ts.forEachChild(node, visit);
-      })(sourceFile);
-      assert.ok(performance.now() - start < PG_TIME_BUDGET_MS);
+      const { checkedCalls, bodyWalks } = checkLoopCalls(sourceFile, (call) => checkPostgresCall(call, context));
+      assert.equal(checkedCalls, PG_QUERIES_IN_LOOP);
+      assert.equal(bodyWalks, 2, 'expected one ordered-SQL walk and one failure-only call-site walk');
       assert.equal(reported, PG_QUERIES_IN_LOOP);
     },
   );
+});
+
+test('normal calls in one function share the search for failure-only callers', (context) => {
+  withProgram('function run() { query(); query(); } run();', {}, (_program, sourceFile) => {
+    const owner = sourceFile.statements.find(ts.isFunctionDeclaration);
+    assert.ok(owner?.body);
+    const readScope = context.mock.method(owner, 'getSourceFile');
+    for (const statement of owner.body.statements) {
+      assert.ok(ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression));
+      assert.equal(onFailurePath(statement.expression), false);
+    }
+    assert.equal(readScope.mock.callCount(), 1);
+  });
 });
 
 import * as findThenCreate from '../../lib/performance/orm/find-then-create.js';

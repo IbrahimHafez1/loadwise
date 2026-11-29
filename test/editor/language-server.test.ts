@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { createTempDirectory } from '../shared/temp-project.js';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -87,7 +88,7 @@ function within<Value>(promise: Promise<Value>, timeoutMs: number): Promise<Valu
 const shutdownTimeoutMs = 5_000;
 
 function temporaryBase(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-lsp-'));
+  return createTempDirectory('loadwise-lsp-', os.tmpdir());
 }
 
 function writeReport(workspace: Workspace, name: string, findings: unknown[]): void {
@@ -235,7 +236,10 @@ test('diagnostics carry the checker, rule link, severity and related locations, 
   assert.equal(first.source, 'loadwise perf');
   assert.equal(first.code, 'array-repeated-membership');
   assert.equal(first.severity, 2);
-  assert.match(String(record(first.codeDescription).href), /\/docs\/rules\/array-repeated-membership\.md$/);
+  assert.match(
+    String(record(first.codeDescription).href),
+    /\/docs\/rules\/performance\/array-repeated-membership\.md$/,
+  );
   assert.deepEqual(record(first.range).start, { line: 0, character: 0 });
   assert.deepEqual(
     String(first.message).split('\n').slice(1),

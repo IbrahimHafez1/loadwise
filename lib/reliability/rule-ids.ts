@@ -50,6 +50,7 @@ const sourceRules = [
   'stream-pipe-unhandled-error',
   'swallowed-error',
   'switch-not-exhaustive',
+  'test-cleanup-after-await',
   'throw-non-error',
   'typeorm-transaction-client-escape',
   'unbounded-promise-all',
@@ -182,6 +183,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'stream-pipe-unhandled-error': 'high',
   'swallowed-error': 'medium',
   'switch-not-exhaustive': 'medium',
+  'test-cleanup-after-await': 'medium',
   'throw-non-error': 'medium',
   'typeorm-transaction-client-escape': 'critical',
   'unbounded-promise-all': 'high',
@@ -304,6 +306,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'swallowed-error': 'A catch block drops the error and the code after the try carries on as if it succeeded.',
   'switch-not-exhaustive':
     'A switch over a union or enum has no default and misses members, so the missing value leaves the result undefined.',
+  'test-cleanup-after-await': 'A test waits before cleaning up a local resource, so a rejection can leave it running.',
   'throw-non-error': 'A string, number or object literal is thrown instead of an Error, so there is no stack trace.',
   'typeorm-transaction-client-escape':
     'A write inside a TypeORM transaction goes through a repository not bound to it.',

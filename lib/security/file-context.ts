@@ -3,6 +3,7 @@ import { ts } from '../performance/engine/compiler.js';
 import { isSeedSource, relativeToProject } from '../performance/analysis/review-context.js';
 import {
   classifyExecutionContext,
+  testPathKind,
   testPathKindInProject,
   workspaceScopedPath,
 } from '../shared/analysis/execution-context.js';
@@ -26,6 +27,7 @@ function isTestSource(file: string) {
   return (
     Boolean(testPathKindInProject(file)) ||
     isSeedSource(file) ||
+    testPathKind(relativeToCheckedFolder(file)) === 'fixture' ||
     sampleSourcePattern.test(relativeToCheckedFolder(file)) ||
     sampleSourcePattern.test(workspaceScopedPath(file)) ||
     storySourcePattern.test(file)
@@ -88,4 +90,4 @@ function createFileContext(sourceFile: SourceFile) {
   };
 }
 
-export { createFileContext, isTestSource, underNonProductionGuard, testSourceReason };
+export { createFileContext, isTestSource, testSourceReason };

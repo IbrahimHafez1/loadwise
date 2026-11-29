@@ -1,6 +1,6 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
-import { testSourcePattern } from '../maintainability/analysis/snapshot-context.js';
+import { testPathKind } from '../shared/analysis/execution-context.js';
 import { generatedSource } from '../maintainability/quality/duplicates.js';
 import type {
   Block,
@@ -17,8 +17,10 @@ import type {
 import type { Finding } from '../shared/types.js';
 
 // Static assets and bundled third-party code are copied as they are, not maintained here.
-const vendoredFolder = /(?:^|\/)(?:vendors?|third[-_]party|assets|compiled)\//i;
+const vendoredFolder = /(?:^|\/)(?:vendors?|vendored|third[-_]party|assets|compiled)\//i;
 const javaScriptFile = /\.[cm]?jsx?$/i;
+const bundleVersion = /\s(?:v\d+|\d+\.\d+)(?:\.\d+)*\b/i;
+const bundleLicenseNotice = /for license information please see\b/i;
 const loggerNames = new Set(['console', 'logger', 'log']);
 const cleanupMethods = new Set([
   'close',
@@ -219,7 +221,10 @@ function hasDistinctFallback(tryStatement: TryStatement): boolean {
   if (ts.isBlock(parent) && !continuesAfter(tryStatement)) {
     const inLoop = ts.isIterationStatement(parent.parent, false);
     if (inLoop && ts.isBreakStatement(last) && !last.label) return true;
-    if ((inLoop || ts.isFunctionLike(parent.parent)) && ts.isReturnStatement(last) && last.expression) return true;
+    if ((inLoop || ts.isFunctionLike(parent.parent)) && ts.isReturnStatement(last) && last.expression) {
+      const value = withoutWrappers(last.expression);
+      return !ts.isVoidExpression(value) && !(ts.isIdentifier(value) && value.text === 'undefined');
+    }
   }
   return setsHttpFailure(nextStatement(tryStatement)) && returnsOnSuccess(tryBlock);
 }
@@ -340,15 +345,18 @@ function parsesInput(tryBlock: Block): boolean {
   return found;
 }
 
-// A copied library build opens with the banner its bundler keeps: `/*! name v1 | MIT */` or a
-// comment carrying `@license`. TypeScript sources with license headers are the project's own.
+// Preserved version banners and bundler license references identify copied builds. A plain license
+// comment is also common in authored JavaScript, so it is insufficient by itself.
 function hasBundleBanner(sourceFile: SourceFile, file: string): boolean {
   if (!javaScriptFile.test(file)) return false;
   const text = sourceFile.text;
   const [first] = ts.getLeadingCommentRanges(text, text.startsWith('#!') ? text.indexOf('\n') + 1 : 0) ?? [];
   if (!first) return false;
   const comment = text.slice(first.pos, first.end);
-  return comment.startsWith('/*!') || /@license\b/.test(comment);
+  return (
+    bundleLicenseNotice.test(comment) ||
+    (bundleVersion.test(comment) && (comment.startsWith('/*!') || /@license\b/.test(comment)))
+  );
 }
 
 const advice =
@@ -356,7 +364,7 @@ const advice =
 
 function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?: boolean): Finding[] {
   if (
-    testSourcePattern.test(file) ||
+    testPathKind(file) ||
     vendoredFolder.test(file.replaceAll('\\', '/')) ||
     hasBundleBanner(sourceFile, file) ||
     (isGenerated ?? Boolean(generatedSource(sourceFile, file)))
