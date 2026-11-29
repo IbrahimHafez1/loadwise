@@ -1,6 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { hasPriorAxiosTimeout, importsDefaultAxios, isDefaultAxios } from './axios-timeout-defaults.js';
 import { rootRelativePath } from './node-fs-context.js';
+import { bindingUses, mayWriteLimit } from './http-options-writes.js';
 import { classifyExecutionContext, hasUseClientDirective } from '../../shared/analysis/execution-context.js';
 import {
   constInitializer,
@@ -25,7 +26,7 @@ import type {
   SourceFile,
   VariableDeclaration,
 } from 'typescript';
-import type { CheckerAdapter, PerformanceRuleContext, RuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, PerformanceRuleContext, RuleContext, TypeAdapter } from '../../shared/types.js';
 import type { HttpCallDescription } from '../types/http-call.js';
 
 const rule = 'http-call-without-timeout';
@@ -66,6 +67,7 @@ const reactHooks = new Set([
 const browserGlobals = new Set(['window', 'document']);
 const clientFiles = new WeakMap<SourceFile, boolean>();
 const maxFetchPrototypeDepth = 8;
+const maxUrlDepth = 8;
 
 // The signals beside a call that explain why a missing limit may be fine.
 interface TimeoutEvidence {
@@ -76,23 +78,55 @@ interface TimeoutEvidence {
 // A variable or private field that holds a client, as one of its uses.
 type ClientUse = Identifier | PropertyAccessExpression;
 
+// A URL spelled as a string, template or concatenation, as opposed to a config object.
+function isUrlSyntax(argument: Expression): boolean {
+  const value = unwrapExpression(argument);
+  if (ts.isConditionalExpression(value)) return isUrlSyntax(value.whenTrue) && isUrlSyntax(value.whenFalse);
+  return (
+    ts.isStringLiteralLike(value) ||
+    ts.isTemplateExpression(value) ||
+    (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken)
+  );
+}
+
+// Whether a value of this type may be a URL. `any`, `unknown` and an unconstrained type parameter
+// stay reported; the fix builder, which reads syntax only, offers no edit for them.
+function mayBeUrlType(type: TypeAdapter, checker: CheckerAdapter, depth = 0): boolean {
+  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.StringLike)) return true;
+  if (depth >= maxUrlDepth) return false;
+  const isMemberUrl = (member: TypeAdapter) => mayBeUrlType(member, checker, depth + 1);
+  if (type.isUnion()) {
+    const members = (type.types ?? []).filter(
+      (member) => !(member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)),
+    );
+    return members.length > 0 && members.every(isMemberUrl);
+  }
+  if (type.flags & ts.TypeFlags.Intersection) return !!type.types?.some(isMemberUrl);
+  if (!(type.flags & ts.TypeFlags.TypeParameter)) return false;
+  const declaration = type.getSymbol()?.declarations?.[0];
+  if (!declaration || !ts.isTypeParameterDeclaration(declaration) || !declaration.constraint) return true;
+  return isMemberUrl(checker.getTypeAtLocation(declaration.constraint));
+}
+
 // Syntactic shape of a call this rule cares about: which argument holds the options and which keys
 // count as a limit.
 function describeCall(
   call: CallExpression,
   isAxiosReceiver: (receiver: Identifier) => boolean = (receiver) => receiver.text === 'axios',
+  isUrl: (argument: Expression) => boolean = isUrlSyntax,
 ): HttpCallDescription | undefined {
   const callee = unwrapExpression(call.expression);
   if (ts.isIdentifier(callee) && callee.text === 'fetch') {
     return { library: 'fetch', receiver: callee, optionsIndex: 1, limitKeys: ['signal'], limitProperty: 'signal' };
   }
   if (ts.isIdentifier(callee) && isAxiosReceiver(callee)) {
-    const [first] = call.arguments;
-    const optionsIndex = first && ts.isObjectLiteralExpression(unwrapExpression(first)) ? 0 : 1;
+    const [first, second] = call.arguments;
+    // `axios(config)` and `axios(url, config)`: a lone argument is the config unless it is a URL.
+    const isConfig = !!first && (ts.isObjectLiteralExpression(unwrapExpression(first)) || (!second && !isUrl(first)));
     return {
       library: 'axios',
       receiver: callee,
-      optionsIndex,
+      optionsIndex: isConfig ? 0 : 1,
       limitKeys: ['timeout', 'signal'],
       limitProperty: 'timeout',
     };
@@ -190,12 +224,13 @@ function startsRootRelative(text: string): boolean {
 }
 
 // Node's fetch rejects a URL without an origin, so `fetch('/api/x')` only ever runs in a browser.
-function isRootRelativeUrl(argument: Expression, checker: CheckerAdapter): boolean {
+// The depth bound stops a const that refers to itself.
+function isRootRelativeUrl(argument: Expression, checker: CheckerAdapter, depth = 0): boolean {
   let url: Expression | undefined = unwrapExpression(argument);
   if (ts.isIdentifier(url)) url = constInitializer(url, checker);
-  if (!url) return false;
+  if (!url || depth >= maxUrlDepth) return false;
   if (ts.isConditionalExpression(url)) {
-    return isRootRelativeUrl(url.whenTrue, checker) && isRootRelativeUrl(url.whenFalse, checker);
+    return [url.whenTrue, url.whenFalse].every((branch) => isRootRelativeUrl(branch, checker, depth + 1));
   }
   if (ts.isStringLiteral(url) || ts.isNoSubstitutionTemplateLiteral(url)) return startsRootRelative(url.text);
   return ts.isTemplateExpression(url) && startsRootRelative(url.head.text);
@@ -240,9 +275,7 @@ function unchangedOptionsLiteral(
   const literal = constInitializer(identifier, checker);
   if (!literal || !ts.isObjectLiteralExpression(literal)) return;
   if (literal.getSourceFile() !== identifier.getSourceFile()) return;
-  const name = identifier.text.replaceAll('$', '\\$');
-  const keys = limitKeys.join('|');
-  const potentiallyTruthyKeys = limitKeys.filter((key) => {
+  const truthyKeys = limitKeys.filter((key) => {
     const property = effectiveProperty(literal, key);
     return (
       !property ||
@@ -252,24 +285,7 @@ function unchangedOptionsLiteral(
       !staticFalsy(property.initializer, checker)
     );
   });
-  const logicalAndWrite = potentiallyTruthyKeys.length ? `|(?:${potentiallyTruthyKeys.join('|')})\\s*&&=` : '';
-  const mutation = new RegExp(
-    `\\b${name}\\s*(?:\\[|\\.\\s*(?:(?:${keys})\\s*(?:[?]{2}|[|]{2})?=${logicalAndWrite}))|Object\\.assign\\(\\s*${name}\\b|` +
-      `\\bdelete\\s+${name}\\s*\\??\\.\\s*(?:${keys})(?![\\w$])`,
-  );
-  const propertyDefinition = new RegExp(
-    `Object\\s*\\.\\s*defineProperty\\s*\\(\\s*${name}\\s*,\\s*(['"])(?:${keys})\\1`,
-  );
-  const source = identifier.getSourceFile().text;
-  const sameExecutionBody =
-    ts.findAncestor(literal, ts.isFunctionLike) === ts.findAncestor(identifier, ts.isFunctionLike);
-  const candidateWrites = source.slice(literal.end, sameExecutionBody ? identifier.pos : undefined);
-  const prototypeChange =
-    limitKeys.length === 1 &&
-    limitKeys[0] === 'signal' &&
-    effectiveProperty(literal, 'signal') === undefined &&
-    new RegExp(`Object\\s*\\.\\s*setPrototypeOf\\s*\\(\\s*${name}\\s*,`).test(candidateWrites);
-  if (!mutation.test(source) && !propertyDefinition.test(candidateWrites) && !prototypeChange) return literal;
+  if (!mayWriteLimit(literal, identifier, limitKeys, truthyKeys, checker)) return literal;
 }
 
 function hasBrowserOnlyOption(literal: ObjectLiteralExpression): boolean {
@@ -373,6 +389,7 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
   const target = describeCall(
     node,
     (receiver) => receiver.text === 'axios' || importsDefaultAxios(receiver, context.checker),
+    (argument) => isUrlSyntax(argument) || mayBeUrlType(context.checker.getTypeAtLocation(argument), context.checker),
   );
   if (!target) return;
   const sourceFile = node.getSourceFile();
@@ -451,16 +468,7 @@ function constUses(declaration: VariableDeclaration, checker: CheckerAdapter): I
     statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
   )
     return;
-  const name = declaration.name.text;
-  const uses: Identifier[] = [];
-  (function visit(node: Node): void {
-    if (ts.isIdentifier(node) && node.text === name && node !== declaration.name) {
-      const target = checker.getSymbolAtLocation(node)?.declarations?.[0];
-      if (target?.pos === declaration.pos && target.getSourceFile() === declaration.getSourceFile()) uses.push(node);
-    }
-    ts.forEachChild(node, visit);
-  })(declaration.getSourceFile());
-  return uses;
+  return bindingUses(declaration, checker);
 }
 
 // The uses of the variable or private field that holds this client, when every one of them is

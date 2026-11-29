@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { lint } from '../helpers.js';
 import { scanWithFixes, requireOnlyChange } from '../site-fix-helpers.js';
@@ -467,4 +467,154 @@ current.timeout = 5000;
 axios.get('/x');`),
     1,
   );
+});
+
+test('a single non-URL argument to a direct Axios call is read as its config', () => {
+  const source = (body: string) => `import axios, { type AxiosRequestConfig } from 'axios';\n${body}`;
+  for (const body of [
+    'export async function run(config: AxiosRequestConfig) { await axios(config); }',
+    'export async function run(build: () => AxiosRequestConfig) { await axios(build()); }',
+    "export async function run() { const config = { url: '/x', timeout: 5 }; await axios(config); }",
+  ]) {
+    assert.equal(count(source(body)), 0, body);
+  }
+  for (const body of [
+    "export async function run() { const config = { url: '/x' }; await axios(config); }",
+    'export async function run(url: string) { await axios(url); }',
+    "export async function run(base: string) { await axios(base + '/x'); }",
+  ]) {
+    assert.equal(count(source(body)), 1, body);
+  }
+});
+
+function fixed(context: TestContext, source: string) {
+  const { findings } = scanWithFixes(context, { 'a.ts': source, ...typedAxios });
+  const found = findings.filter((entry) => entry.ruleId === rule);
+  assert.equal(found.length, 1, source);
+  return found[0].fix;
+}
+
+test('the fix never appends a second argument after a possible Axios config', (context) => {
+  const source =
+    "import axios from 'axios';\nexport async function run() { const config = { url: '/x' }; await axios(config); }";
+  assert.equal(fixed(context, source), undefined);
+});
+
+test('the fix leaves a literal constrained by satisfies alone', (context) => {
+  for (const options of [
+    "{ method: 'POST' } satisfies Init",
+    "({ method: 'POST' } satisfies Init) as Init",
+    '{ signal: undefined } satisfies Init',
+    '{ ...({ signal: undefined } satisfies Init) }',
+  ]) {
+    const source = `${init}export async function run(url: string) { await fetch(url, ${options}); }`;
+    assert.equal(fixed(context, source), undefined, options);
+  }
+});
+
+test('the fix is withheld when AbortSignal is not the global', (context) => {
+  for (const binding of [
+    'const AbortSignal = { any: 1 };',
+    "import { AbortSignal } from './signals';",
+    'class AbortSignal {}',
+  ]) {
+    const source = `${binding}\nexport async function run(url: string) { await fetch(url); }`;
+    assert.equal(fixed(context, source), undefined, binding);
+  }
+});
+
+test('a body supplied through a literal spread marks the fix for review', (context) => {
+  const source = "export async function run(url: string) { await fetch(url, { ...{ body: 'x', method: 'POST' } }); }";
+  assert.equal(fixed(context, source)?.requiresReview, true);
+});
+
+test('writes to a const options object are read from the syntax tree', () => {
+  const source = (mutation: string, options = '$options', initial = '{ timeout: 0 }') =>
+    [
+      "import axios from 'axios';",
+      'export async function run(url: string, key: string, items: string[]) {',
+      `  const ${options}: { timeout?: number; signal?: AbortSignal; method?: string } = ${initial};`,
+      `  ${mutation}`,
+      `  await axios.get(url, ${options});`,
+      '}',
+    ].join('\n');
+  assert.equal(count(source('')), 1);
+  for (const mutation of [
+    '$options.timeout = 1000;',
+    '$options.timeout += 1000;',
+    '$options.timeout!++;',
+    '[$options.timeout] = [1000];',
+    '({ limit: $options.timeout } = { limit: 1000 });',
+    "$options['timeout'] = 1000;",
+    '$options[key] = 1000;',
+    '($options as { timeout: number }).timeout = 1000;',
+    'const alias = $options; alias.timeout = 1000;',
+    'Object.assign($options, { timeout: 1000 });',
+    "Object['assign']($options, { timeout: 1000 });",
+    "Object['defineProperty']($options, `timeout`, { value: 1000 });",
+    "Reflect.defineProperty($options, 'timeout', { value: 1000 });",
+    "Reflect.set($options, 'timeout', 1000);",
+    "Reflect.deleteProperty($options, 'signal');",
+  ]) {
+    assert.equal(count(source(mutation)), 0, mutation);
+  }
+  for (const mutation of [
+    "$options.method = 'GET';",
+    "const copy = { ...$options }; copy.timeout = 1000; console.log($options['timeout']);",
+    "Object.defineProperty($options, 'method', { value: 'GET' });",
+    'function other($options: { timeout: number }) { $options.timeout = 1; }',
+  ]) {
+    assert.equal(count(source(mutation)), 1, mutation);
+  }
+});
+
+test('a later write in the same loop reaches the next request', () => {
+  const source = (mutation: string) =>
+    `export async function run(urls: string[]) {
+      const options: RequestInit = {};
+      for (const url of urls) {
+        await fetch(url, options);
+        ${mutation}
+      }
+    }`;
+  assert.equal(count(source('')), 1);
+  assert.equal(count(source("Object.defineProperty(options, 'signal', { value: AbortSignal.timeout(1) });")), 0);
+  assert.equal(count(source('Object.setPrototypeOf(options, { signal: AbortSignal.timeout(1) });')), 0);
+});
+
+test('a self-referencing const URL does not recurse forever', () => {
+  const source =
+    "export async function run(flag: boolean) { const url: string = flag ? '/x' : url; await fetch(url); }";
+  assert.equal(count(source), 1);
+});
+
+test('a lone Axios argument that may be a URL string is reported', () => {
+  const source = (body: string) => `import axios from 'axios';\n${body}`;
+  for (const body of [
+    'export async function run(u: string | undefined) { await axios(u); }',
+    'export async function run(f: boolean) { await axios(f ? "https://a.test/x" : "https://b.test/x"); }',
+    'export async function run(u: "https://a.test" | "https://b.test") { await axios(u); }',
+    'export async function run<T extends string>(u: T) { await axios(u); }',
+    'export async function run<T extends string | null>(u: T) { await axios(u); }',
+    'export async function run(u: string & { brand?: true }) { await axios(u); }',
+    'export async function run<T>(u: T) { await axios(u); }',
+    'export async function run(u: any) { await axios(u); }',
+    'export async function run(u: unknown) { await axios(u as any); }',
+    'export async function run(b: any) { await axios(b.url); }',
+  ]) {
+    assert.equal(count(source(body)), 1, body);
+  }
+  const generic = 'export async function run<T extends { url: string }>(c: T) { await axios(c); }';
+  assert.equal(count(source(generic)), 0);
+});
+
+test('an untyped lone Axios argument is reported without a fix', (context) => {
+  for (const body of ['(u) { await axios(u); }', '(o) { await axios(o.url); }']) {
+    const { findings } = scanWithFixes(context, {
+      'a.js': `import axios from 'axios';\nexport async function run${body}`,
+    });
+    const found = findings.filter((entry) => entry.ruleId === rule);
+    assert.equal(found.length, 1, body);
+    assert.equal(found[0].fix, undefined, body);
+  }
 });
