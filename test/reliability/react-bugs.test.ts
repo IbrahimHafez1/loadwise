@@ -605,3 +605,19 @@ test('react-state-mutated-in-place keeps a reassigned alias inside its branch', 
   for (const statements of flagged)
     assert.deepEqual(mutationReports(statements), ['react-state-mutated-in-place'], statements);
 });
+
+test('react-state-mutated-in-place keeps the receiver a call had before its arguments ran', () => {
+  const copied = 'let alias = [...items]; alias.push((alias = items, item)); setItems(items);';
+  assert.deepEqual(mutationReports(copied), []);
+  const original = 'let alias = items; alias.push((alias = [], item)); setItems(items);';
+  assert.deepEqual(mutationReports(original), ['react-state-mutated-in-place']);
+});
+
+test('react-state-mutated-in-place does not carry aliases from a loop exit into the loop body', () => {
+  for (const jump of ['break', 'continue']) {
+    const copied = `let alias = [...items]; for (const step of items) { if (step > 0) { alias = items; ${jump}; } alias.push(item); } setItems(items);`;
+    assert.deepEqual(mutationReports(copied), [], jump);
+    const mutatedBeforeExit = `for (const step of items) { if (step > 0) { items.push(item); ${jump}; } } setItems(items);`;
+    assert.deepEqual(mutationReports(mutatedBeforeExit), ['react-state-mutated-in-place'], jump);
+  }
+});

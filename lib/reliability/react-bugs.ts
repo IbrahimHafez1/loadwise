@@ -337,7 +337,13 @@ function isCallbackArgument(node: Node): boolean {
 // Callbacks passed straight to a call (`items.forEach(...)`) run as part of the function; a nested helper that is
 // only declared does not, and is checked as a function of its own.
 // Two branches of one `if` or `?:` never both run, so each is walked with the facts known before the branch.
-function walkRunningCode(root: Node, visit: (node: Node) => void, branches: BranchTracker) {
+// A call's receiver is fixed before its arguments run, so `beforeArguments` sees the aliases as they were then.
+function walkRunningCode(
+  root: Node,
+  visit: (node: Node) => void,
+  beforeArguments: (call: CallExpression) => void,
+  branches: BranchTracker,
+) {
   (function walk(node: Node): void {
     if (node !== root && ts.isFunctionLike(node) && !isCallbackArgument(node)) return;
     const exclusive = exclusiveBranches(node);
@@ -345,9 +351,13 @@ function walkRunningCode(root: Node, visit: (node: Node) => void, branches: Bran
       walk(exclusive.condition);
       branches.begin();
       walk(exclusive.first);
-      branches.next(leavesFunction(exclusive.first));
+      branches.next(exclusive.first);
       if (exclusive.second) walk(exclusive.second);
-      branches.end(exclusive.second !== undefined && leavesFunction(exclusive.second));
+      branches.end(exclusive.second);
+    } else if (ts.isCallExpression(node)) {
+      walk(node.expression);
+      beforeArguments(node);
+      node.arguments.forEach(walk);
     } else {
       ts.forEachChild(node, walk);
     }
@@ -369,10 +379,16 @@ function leavesFunction(branch: Node): boolean {
   return statements.some((statement) => ts.isReturnStatement(statement) || ts.isThrowStatement(statement));
 }
 
+// `break` and `continue` skip the rest of the loop body too.
+function jumpsWithinLoop(branch: Node): boolean {
+  const statements = ts.isBlock(branch) ? branch.statements : [branch];
+  return statements.some((statement) => ts.isBreakStatement(statement) || ts.isContinueStatement(statement));
+}
+
 interface BranchTracker {
   begin(): void;
-  next(firstLeaves: boolean): void;
-  end(secondLeaves: boolean): void;
+  next(first: Node): void;
+  end(second: Node | undefined): void;
 }
 
 interface BranchFrame {
@@ -397,13 +413,14 @@ function mergedAliases(branches: Map<object, object>[]): Map<object, object> {
 }
 
 // Facts from before a branch stay visible inside it. After it, mutations and aliases from either continuing branch
-// count.
+// count. A branch ending in `break` or `continue` keeps its mutations but not its aliases: where it resumes is not
+// tracked, and a missed alias costs less than a false report.
 function branchTrackerFor(mutated: Set<object>, aliases: Map<object, object>): BranchTracker {
   const open: BranchFrame[] = [];
-  const closeBranch = (frame: BranchFrame, leaves: boolean) => {
-    if (leaves) return;
+  const closeBranch = (frame: BranchFrame, branch: Node | undefined) => {
+    if (branch && leavesFunction(branch)) return;
     for (const symbol of mutated) frame.fromBranches.add(symbol);
-    frame.aliasesAfter.push(new Map(aliases));
+    if (!branch || !jumpsWithinLoop(branch)) frame.aliasesAfter.push(new Map(aliases));
   };
   return {
     begin: () =>
@@ -413,18 +430,18 @@ function branchTrackerFor(mutated: Set<object>, aliases: Map<object, object>): B
         aliasesBefore: new Map(aliases),
         aliasesAfter: [],
       }),
-    next(firstLeaves) {
+    next(first) {
       const frame = open[open.length - 1];
       if (!frame) return;
-      closeBranch(frame, firstLeaves);
+      closeBranch(frame, first);
       mutated.clear();
       for (const symbol of frame.before) mutated.add(symbol);
       replaceAliases(aliases, frame.aliasesBefore);
     },
-    end(secondLeaves) {
+    end(second) {
       const frame = open.pop();
       if (!frame) return;
-      closeBranch(frame, secondLeaves);
+      closeBranch(frame, second);
       mutated.clear();
       for (const symbol of frame.fromBranches) mutated.add(symbol);
       replaceAliases(aliases, mergedAliases(frame.aliasesAfter));
@@ -440,12 +457,13 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
     const mutated = new Set<object>();
     const aliases = new Map<object, object>();
     const setterCalls: { call: CallExpression; setter: StateSetter }[] = [];
+    const calledOn = new Map<CallExpression, object>();
     // Source order puts the mutation before the setter call it feeds; a mutation after the call is another update.
     walkRunningCode(
       node.body,
       (inner: Node) => {
         recordAlias(inner, checker, aliases);
-        const symbol = mutatedSymbolOf(inner, checker, aliases);
+        const symbol = ts.isCallExpression(inner) ? calledOn.get(inner) : mutatedSymbolOf(inner, checker, aliases);
         if (symbol) mutated.add(symbol);
         if (!ts.isCallExpression(inner)) return;
         const setter = stateSetterCalledBy(inner, checker);
@@ -453,6 +471,10 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
         if (!setter?.stateSymbol || !argument || !ts.isIdentifier(argument)) return;
         if (checker.getSymbolAtLocation(argument) === setter.stateSymbol && mutated.has(setter.stateSymbol))
           setterCalls.push({ call: inner, setter });
+      },
+      (call) => {
+        const receiver = mutatedSymbolOf(call, checker, aliases);
+        if (receiver) calledOn.set(call, receiver);
       },
       branchTrackerFor(mutated, aliases),
     );
