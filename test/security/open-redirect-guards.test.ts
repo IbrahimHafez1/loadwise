@@ -199,3 +199,21 @@ test('an origin comparison against a request value does not clear a query-buildi
     `${check}\n${queryBuilder}`,
   );
 });
+
+test('host guard evidence requires the same value and a trusted comparison', () => {
+  assertCount(
+    `${setup} const { host } = new URL(next, 'https://app.example.com'); if (host !== req.query.site) return; res.redirect(next);`,
+    1,
+  );
+  assertCount(
+    `const choices = req.query; if (new URL(choices.first as string, 'https://app.example.com').host !== 'app.example.com') return; res.redirect(choices.second as string);`,
+    1,
+  );
+});
+
+test('parsed host membership requires an inline literal collection', () => {
+  const guarded = `${setup} ${parse} const hosts = ['app.example.com'];`;
+  assertCount(`${guarded} if (hosts.includes(url.host)) res.redirect(next);`, 1);
+  assertCount(`${setup} ${parse} if (['app.example.com'].includes(url.host)) res.redirect(next);`, 0);
+  assertCount(`${setup} ${parse} if (new Set(['app.example.com']).has(url.host)) res.redirect(next);`, 0);
+});

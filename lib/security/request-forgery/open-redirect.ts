@@ -14,6 +14,11 @@ import {
   isProjectValidated,
   isHostHeader,
   isAllowedHost,
+  constantDeclaration,
+  stableIdentifier,
+  sameValue,
+  checkedAgainstLiteral,
+  urlReferenceEscapes,
 } from './shared.js';
 import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { isGuardedByCondition } from '../taint/guards.js';
@@ -22,6 +27,7 @@ import { queryOnlyRedirect } from './open-redirect-query.js';
 import type {
   CallExpression,
   Expression,
+  Identifier,
   Node,
   ReturnStatement,
   SignatureDeclaration,
@@ -278,53 +284,47 @@ function contextualReasonFor(node: Node, target: Expression, trace: Trace, conte
   if (requestPathLabel.test(trace.label)) return requestPathReason;
 }
 
-const allowlistMethods = new Set(['includes', 'has']);
 const originFields = new Set(['origin', 'hostname', 'host']);
 
-// `new URL(target, base)`: whether the parsed string is the redirect target.
-function parsesTarget(
-  node: Expression | undefined,
-  targetSymbols: ReadonlySet<SymbolAdapter>,
-  checker: CheckerAdapter,
-) {
-  if (!node || !ts.isNewExpression(node) || !isUrlConstructor(strip(node.expression), checker)) return undefined;
-  const urlArg = node.arguments?.[0];
-  return Boolean(urlArg && [...identifierSymbols(urlArg, checker)].some((s) => targetSymbols.has(s)));
-}
-
-// `host` in `const { host } = new URL(target, base)`.
-function destructuredOriginMatchesTarget(
-  side: Expression,
-  targetSymbols: ReadonlySet<SymbolAdapter>,
-  checker: CheckerAdapter,
-): boolean {
-  if (!ts.isIdentifier(side)) return false;
-  const decl = checker.getSymbolAtLocation(side)?.valueDeclaration;
-  if (!decl || !ts.isBindingElement(decl) || !ts.isObjectBindingPattern(decl.parent)) return false;
-  const field = decl.propertyName ? staticPropertyName(decl.propertyName) : side.text;
-  const variable = decl.parent.parent;
-  if (field === undefined || !originFields.has(field) || !ts.isVariableDeclaration(variable)) return false;
-  if (!(variable.parent.flags & ts.NodeFlags.Const)) return false;
-  return parsesTarget(variable.initializer && strip(variable.initializer), targetSymbols, checker) === true;
+function parsesTarget(node: Expression | undefined, target: Identifier, checker: CheckerAdapter): boolean {
+  const parsed = strip(node);
+  return Boolean(
+    parsed &&
+    ts.isNewExpression(parsed) &&
+    isUrlConstructor(strip(parsed.expression), checker) &&
+    sameValue(parsed.arguments?.[0], target, checker),
+  );
 }
 
 function originPropertyMatchesTarget(
   side: Expression,
-  targetSymbols: ReadonlySet<SymbolAdapter>,
+  target: Identifier,
+  sink: Node,
   checker: CheckerAdapter,
 ): boolean {
-  if (destructuredOriginMatchesTarget(side, targetSymbols, checker)) return true;
+  if (ts.isIdentifier(side)) {
+    const declaration = checker.getSymbolAtLocation(side)?.valueDeclaration;
+    if (!declaration || !ts.isBindingElement(declaration) || !ts.isObjectBindingPattern(declaration.parent))
+      return false;
+    const field = declaration.propertyName ? staticPropertyName(declaration.propertyName) : side.text;
+    const variable = declaration.parent.parent;
+    return (
+      field !== undefined &&
+      originFields.has(field) &&
+      ts.isVariableDeclaration(variable) &&
+      Boolean(variable.parent.flags & ts.NodeFlags.Const) &&
+      parsesTarget(variable.initializer, target, checker)
+    );
+  }
   if (!ts.isPropertyAccessExpression(side) || !originFields.has(side.name.text)) return false;
   const receiver = strip(side.expression);
-  if (ts.isIdentifier(receiver)) {
-    const decl = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
-    const init = decl && ts.isVariableDeclaration(decl) && decl.initializer ? strip(decl.initializer) : undefined;
-    const parsed = parsesTarget(init, targetSymbols, checker);
-    if (parsed !== undefined) return parsed;
-  }
-  const parsed = parsesTarget(receiver, targetSymbols, checker);
-  if (parsed !== undefined) return parsed;
-  return [...identifierSymbols(receiver, checker)].some((s) => targetSymbols.has(s));
+  if (!ts.isIdentifier(receiver)) return parsesTarget(receiver, target, checker);
+  const parsed = stableIdentifier(receiver, sink, checker, true);
+  return Boolean(
+    parsed &&
+    !urlReferenceEscapes(sink, parsed, checker) &&
+    parsesTarget(constantDeclaration(parsed, checker)?.initializer, target, checker),
+  );
 }
 
 // `url`, `url.href` and `url.toString()`: the parsed URL whose host a guard may have checked.
@@ -341,33 +341,27 @@ function parsedUrlTarget(target: Expression): Expression {
   return value;
 }
 
-function isOriginOrAllowlistGuarded(node: Node, target: Expression, checker: CheckerAdapter): boolean {
-  const targetSymbols = identifierSymbols(target, checker);
-  if (!targetSymbols.size) return false;
-  return isGuardedByCondition(node, (condition, truth) => {
-    if (truth && ts.isCallExpression(condition) && ts.isPropertyAccessExpression(condition.expression)) {
-      const method = condition.expression.name.text;
-      const arg = condition.arguments[0] && strip(condition.arguments[0]);
-      if (
-        allowlistMethods.has(method) &&
-        arg &&
-        ([...identifierSymbols(arg, checker)].some((s) => targetSymbols.has(s)) ||
-          originPropertyMatchesTarget(arg, targetSymbols, checker))
-      ) {
-        return true;
-      }
-    }
-    if (ts.isBinaryExpression(condition)) {
-      const operator = condition.operatorToken.kind;
-      const matchesOriginEquality = truth
-        ? operator === ts.SyntaxKind.EqualsEqualsEqualsToken || operator === ts.SyntaxKind.EqualsEqualsToken
-        : operator === ts.SyntaxKind.ExclamationEqualsEqualsToken || operator === ts.SyntaxKind.ExclamationEqualsToken;
-      if (matchesOriginEquality) {
-        const sides = [strip(condition.left), strip(condition.right)];
-        return sides.some((side) => originPropertyMatchesTarget(side, targetSymbols, checker));
-      }
-    }
-    return false;
+function usesInlineHostCollection(condition: CallExpression, checker: CheckerAdapter): boolean {
+  const callee = strip(condition.expression);
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  const receiver = strip(callee.expression);
+  if (callee.name.text === 'includes') return ts.isArrayLiteralExpression(receiver);
+  if (callee.name.text !== 'has' || !ts.isNewExpression(receiver)) return false;
+  const constructor = strip(receiver.expression);
+  return ts.isIdentifier(constructor) && constructor.text === 'Set' && isGlobalIdentifier(constructor, checker);
+}
+
+function hasParsedOriginGuard(sink: Node, target: Expression, checker: CheckerAdapter): boolean {
+  const value = stableIdentifier(target, sink, checker);
+  if (!value) return false;
+  return isGuardedByCondition(sink, (condition, truth) => {
+    if (ts.isCallExpression(condition) && !usesInlineHostCollection(condition, checker)) return false;
+    return checkedAgainstLiteral(
+      condition,
+      truth,
+      (side) => originPropertyMatchesTarget(strip(side), value, sink, checker),
+      checker,
+    );
   });
 }
 
@@ -381,7 +375,7 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
   if (
     isRelativeRedirect(node, target, context) ||
     isProjectValidated(node, target, validatedKinds, context) ||
-    isOriginOrAllowlistGuarded(node, target, context.checker) ||
+    hasParsedOriginGuard(node, target, context.checker) ||
     isAllowedHost(node, parsedUrlTarget(target), context, false)
   )
     return;
