@@ -1,7 +1,7 @@
 // jsx-javascript-url: an untrusted value at the start of a JSX link, form action or frame source
 // decides its scheme, so a `javascript:` URL runs script. Only React 18 and older and Preact render
 // these URLs as written; react-version.ts reads which one the project uses.
-import { ts } from '../../performance/engine/compiler.js';
+import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { rendersJavaScriptUrls } from './react-version.js';
 import {
@@ -9,6 +9,7 @@ import {
   declarationsOf,
   declaredInDefaultLibrary,
   declaredInitializer,
+  memberChain,
   moduleOfDeclaration,
   originModule,
   untrustedMemberLabel,
@@ -109,27 +110,14 @@ function memberRead(node: Node) {
   return name === undefined ? undefined : { receiver: node.expression, name };
 }
 
-// `window['location'].hash` -> { root: <window identifier>, path: 'window.location.hash' }.
-function memberChain(node: Expression) {
-  const names: string[] = [];
-  let current = unwrap(node);
-  while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
-    const member = memberRead(current);
-    if (!member || member.name.includes('.')) return;
-    names.unshift(member.name);
-    current = unwrap(member.receiver);
-  }
-  return ts.isIdentifier(current) ? { root: current, path: [current.text, ...names].join('.') } : undefined;
-}
-
 function untrustedLabel(node: PropertyAccessExpression | ElementAccessExpression, context: SecurityRuleContext) {
-  const urlLabel = urlControlledLabel(node, context, memberChain);
+  const urlLabel = urlControlledLabel(node, context, true);
   if (urlLabel || !ts.isPropertyAccessExpression(node)) return urlLabel;
   return untrustedMemberLabel(node, context);
 }
 
 function isOwnAddress(node: Expression, context: SecurityRuleContext, transformed: boolean) {
-  const chain = memberChain(node);
+  const chain = memberChain(node, true);
   if (!chain || !declaredInDefaultLibrary(chain.root, context)) return false;
   const member = memberRead(node)?.name ?? '';
   if (SCHEME_SAFE_PATHS.has(chain.path)) return !transformed || HOST_MEMBERS.has(member);
@@ -289,27 +277,15 @@ function isParsedUrlHost(node: Expression, context: SecurityRuleContext) {
   return context.checker.getTypeAtLocation(member.receiver).getSymbol()?.name === 'URL';
 }
 
-// `decodeURIComponent`, `x.slice` and `x['slice']`: the called name and the node that resolves to
-// its declaration.
-function calledName(callee: Expression) {
-  if (ts.isIdentifier(callee)) return { name: callee.text, nameNode: callee };
-  if (ts.isPropertyAccessExpression(callee))
-    return ts.isIdentifier(callee.name) ? { name: callee.name.text, nameNode: callee.name } : undefined;
+function calledBinding(callee: Expression, context: SecurityRuleContext) {
+  if (ts.isIdentifier(callee)) return { name: callee.text, declarations: declarationsOf(callee, context) };
+  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name))
+    return { name: callee.name.text, declarations: declarationsOf(callee.name, context) };
   if (!ts.isElementAccessExpression(callee)) return;
   const name = staticMemberName(callee);
-  return name === undefined ? undefined : { name, nameNode: callee.argumentExpression };
-}
-
-// A method such as `x.slice(1)` reads its receiver; a global function, even reached through
-// `window.String(x)`, reads its first argument.
-function callInput(call: CallExpression | NewExpression, nameNode: Node, context: SecurityRuleContext) {
-  const member = memberRead(unwrap(call.expression));
-  const isMethod =
-    member !== undefined &&
-    declarationsOf(nameNode, context).some(
-      (declaration) => ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration),
-    );
-  return isMethod ? member.receiver : call.arguments?.[0];
+  if (name === undefined) return;
+  const receiverType = context.checker.getTypeAtLocation(callee.expression);
+  return { name, declarations: receiverType.getProperty(name)?.declarations ?? [] };
 }
 
 // `decodeURIComponent(x)`, `x.slice(1)`, `new URL(x)`: standard library calls pass their first
@@ -320,14 +296,20 @@ function leadOfLibraryCall(
   depth: number,
   state: TraceState,
 ) {
-  const called = calledName(unwrap(call.expression));
-  if (!called || !declaredInDefaultLibrary(called.nameNode, context)) return;
-  const { name, nameNode } = called;
+  const callee = unwrap(call.expression);
+  const binding = calledBinding(callee, context);
+  if (!binding?.declarations.some((declaration) => isDefaultLibrary(context.checker, declaration.getSourceFile())))
+    return;
+  const { name, declarations } = binding;
   const escapesColon = SCHEME_ESCAPING_CALLS.has(name);
   // `encodeURI` keeps `:` but escapes `%`, so an outer decoder only undoes this layer.
   const escapesPercent = name === 'encodeURI';
   if (escapesColon && !state.decoded) return;
-  const input = callInput(call, nameNode, context);
+  const member = memberRead(callee);
+  const isMethod = declarations.some(
+    (declaration) => ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration),
+  );
+  const input = member && isMethod ? member.receiver : call.arguments?.[0];
   if (!input) return;
   const cutsStart = cutsPrefix(call, name);
   // `location.hash.slice(0, 80)` still starts with `#`.

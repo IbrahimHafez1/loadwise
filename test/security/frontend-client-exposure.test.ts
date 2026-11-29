@@ -311,6 +311,7 @@ test('jsx-javascript-url: bracket reads of URL sources, readers and methods are 
   const untrusted = [
     `${reactHeader}export const View = () => <a href={location['hash'].slice(1)}>Go</a>;`,
     `${reactHeader}export const View = () => <a href={window['location'].hash['slice'](1)}>Go</a>;`,
+    `${reactHeader}export const View = () => <a href={window['location'].hash[('slice')](1)}>Go</a>;`,
     `${reactHeader}export const View = () => <a href={document['referrer'].substring(1)}>Back</a>;`,
     `${reactHeader}import { useSearchParams } from 'next/navigation';\nexport function View() { const params = useSearchParams(); return <a href={params['get']('next') ?? '/'}>Back</a>; }`,
     `${reactHeader}import { useRouter } from 'next/router';\nexport function View() { const router = useRouter(); return <a href={String(router['query'].redirect)}>Back</a>; }`,
@@ -320,6 +321,8 @@ test('jsx-javascript-url: bracket reads of URL sources, readers and methods are 
     `${reactHeader}export const View = () => <a href={location['hash']}>Anchor</a>;`,
     `${reactHeader}export const View = () => <a href={window['location']['href']}>Share</a>;`,
     `${reactHeader}export const View = () => <a href={location['hash']['slice'](0, 80)}>Anchor</a>;`,
+    `${reactHeader}export const View = () => <a href={location['hash'][('slice')](0, 80)}>Anchor</a>;`,
+    `${reactHeader}const local = { slice: (value: string) => value };\nexport const View = () => <a href={local[('slice')](location.hash.slice(1))}>Local</a>;`,
     `${reactHeader}export const View = () => <a href={encodeURIComponent(location['hash'].slice(1))}>Go</a>;`,
     `${reactHeader}export const View = () => <a href={new URL(location['hash'].slice(1), location.origin)['origin']}>Home</a>;`,
     `${reactHeader}const target = location.hash.slice(1);\nexport const View = () => <a href={new URL(target, location.origin)['protocol'] === 'https:' ? target : '/'}>Go</a>;`,
