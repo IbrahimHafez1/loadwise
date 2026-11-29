@@ -181,8 +181,17 @@ function localFunction(expression: Expression, handler: Node, checker: CheckerAd
   return target && target.pos >= handler.pos && target.end <= handler.end ? target : undefined;
 }
 
+// `-1` parses as a sign applied to a literal. A plus sign on a BigInt throws, so it yields no value.
+function isSignedNumberLiteral(value: Node): boolean {
+  if (!ts.isPrefixUnaryExpression(value)) return false;
+  if (value.operator === ts.SyntaxKind.MinusToken)
+    return ts.isNumericLiteral(value.operand) || ts.isBigIntLiteral(value.operand);
+  return value.operator === ts.SyntaxKind.PlusToken && ts.isNumericLiteral(value.operand);
+}
+
 function isNonNullishLiteral(value: Node): boolean {
   return (
+    isSignedNumberLiteral(value) ||
     ts.isStringLiteralLike(value) ||
     ts.isNumericLiteral(value) ||
     ts.isBigIntLiteral(value) ||
@@ -350,7 +359,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
     // A named function handed to a scheduler runs later, like an inline callback.
     for (const argument of callbackArguments(call, name)) {
       const scheduled = localFunction(argument, handler, checker);
-      if (scheduled) visitHelper(scheduled, promiseReactionName.test(name), false, name);
+      if (scheduled) visitHelper(scheduled, promiseReactionName.test(name), inExitCodeValue, name);
     }
   };
   const visit = (node: Node, swallowed: boolean, inExitCodeValue = false): void => {
@@ -371,7 +380,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
       if (ts.isAwaitExpression(node)) runsLater ||= pendingMicrotasks.length > 0 || scheduler !== undefined;
       if (!ends && ts.isCallExpression(node)) {
         const callee = localFunction(node.expression, handler, checker);
-        if (callee) visitHelper(callee, swallowed);
+        if (callee) visitHelper(callee, swallowed, inExitCodeValue);
       }
     }
   };

@@ -475,3 +475,17 @@ test('uncaught-exception-continues keeps the exception context of repeated helpe
     [6],
   );
 });
+
+test('uncaught-exception-continues skips dead exits behind signed literals and inside called helpers', () => {
+  const source = [
+    "process.on('uncaughtException', () => { process.exitCode = void (-1 || process.exit(1)); });",
+    "process.on('uncaughtException', () => { const idle = () => false && process.exit(1); process.exitCode = void idle(); });",
+    "process.on('uncaughtException', () => { const idle = () => false && process.exit(1); process.exitCode = void setTimeout(idle); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (-0 || process.exit(1)); });",
+    "process.on('uncaughtException', () => { const stop = () => true && process.exit(1); process.exitCode = void stop(); });",
+  ].join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    [1, 2, 3],
+  );
+});
