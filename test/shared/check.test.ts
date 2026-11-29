@@ -120,6 +120,39 @@ test('quality workspace findings stay contextual while production findings remai
   }
 });
 
+test('reliability and maintainability respect declared quality roles', (context) => {
+  const helper = 'packages/quality/testing/runner';
+  const production = 'quality/testing';
+  const standalone = 'export function save(write) { try { write(); } catch {} }';
+  const nested =
+    'export function visit(items: number[][][][][]) { for (const a of items) { for (const b of a) { for (const c of b) { for (const d of c) { for (const e of d) { return e; } } } } } }';
+  const root = project(context, {
+    'package.json': '{"workspaces":["packages/quality/testing/*"]}',
+    'tsconfig.json': '{"include":["main.ts"]}',
+    'main.ts': 'export {};',
+    [helper + '/package.json']: '{"name":"runner"}',
+    [helper + '/nested.ts']: nested,
+    [helper + '/standalone.js']: standalone,
+    [production + '/nested.ts']: nested,
+    [production + '/standalone.js']: standalone,
+  });
+  const reliability = loadwise(root, 'rel', '--json');
+  const reliabilityReport: { findings: Finding[] } = JSON.parse(reliability.stdout);
+  const swallow = reliabilityReport.findings
+    .filter(({ ruleId }) => ruleId === 'swallowed-error')
+    .map(({ file }) => file);
+  assert.deepEqual(swallow, [production + '/standalone.js']);
+  const maintainability = loadwise(root, 'maint', '--json', '--include-contextual');
+  const maintainabilityReport: { findings: Finding[] } = JSON.parse(maintainability.stdout);
+  const deep = maintainabilityReport.findings
+    .filter(({ ruleId }) => ruleId === 'deep-control-flow')
+    .map(({ file, contextualReason }) => [file, Boolean(contextualReason)]);
+  assert.deepEqual(deep, [
+    [helper + '/nested.ts', true],
+    [production + '/nested.ts', false],
+  ]);
+});
+
 test('maintainability sees production code below a test-like parent folder', (context) => {
   const production = 'specs/service/src/server.ts';
   const testSource = 'specs/service/specs/server.ts';

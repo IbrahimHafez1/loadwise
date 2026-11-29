@@ -1,7 +1,11 @@
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { generatedSource } from './duplicates.js';
-import { isVendoredMinified, testPathKindInProject } from '../../shared/analysis/execution-context.js';
+import {
+  hasTestCaseFileName,
+  isVendoredMinified,
+  testPathKindInProject,
+} from '../../shared/analysis/execution-context.js';
 import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
 import type { Node, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
@@ -117,7 +121,7 @@ function isTestFile(sourceFile: SourceFile, file: string): boolean {
 function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {
   if (!/\bonly\b|\bf(?:it|describe)\b/.test(sourceFile.text)) return [];
   const kind = testPathKindInProject(sourceFile.fileName, () => file);
-  if (kind !== 'test-file' && kind !== 'test-directory' && kind !== 'e2e') return [];
+  if (kind !== 'test-file' && kind !== 'test-directory' && kind !== 'e2e' && !hasTestCaseFileName(file)) return [];
   const findings: Finding[] = [];
   const runnerNames = runnerNamesOf(sourceFile);
   walkNodes(sourceFile, (node) => {

@@ -1,4 +1,4 @@
-import { testPathKind } from '../../shared/analysis/execution-context.js';
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import path from 'node:path';
 import { ts, lineStart, nextLineStart, indentationAt, newlineOf, nameUsed } from './helpers.js';
 import { bindings, checkerFor } from './duplicate-bindings.js';
@@ -78,7 +78,12 @@ function commonWords(names: readonly string[]): string {
 }
 
 export function shareExportedArrows(sites: readonly ArrowSite[]): FixResult | undefined {
-  if (sites.length !== 2 || sites[0].file !== sites[1].file || testPathKind(sites[0].file)) return;
+  if (
+    sites.length !== 2 ||
+    sites[0].file !== sites[1].file ||
+    testPathKindInProject(sites[0].sourceFile.fileName, () => sites[0].file)
+  )
+    return;
   const [first, second] = sites;
   const original = exportedArrow(first);
   const copy = exportedArrow(second);

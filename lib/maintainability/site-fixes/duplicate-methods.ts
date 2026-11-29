@@ -1,4 +1,4 @@
-import { testPathKind, testPathKindInProject } from '../../shared/analysis/execution-context.js';
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, lineEnd, indentationAt, newlineOf, nameUsed, hasMultilineLiteral, dedentLines } from './helpers.js';
@@ -145,7 +145,7 @@ function sharedMethodCandidate(site: MethodSite, helper: string, checker: TypeCh
   if (
     !ts.isClassLike(fn.parent) ||
     !site.file.endsWith('.ts') ||
-    testPathKind(site.file) ||
+    testPathKindInProject(site.sourceFile.fileName, () => site.file) ||
     !ts.isExternalModule(site.sourceFile) ||
     fn.questionToken ||
     fn.asteriskToken ||

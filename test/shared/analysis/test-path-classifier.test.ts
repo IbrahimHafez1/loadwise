@@ -89,10 +89,12 @@ test('declared workspaces retain their quality helper paths across nested packag
     'package.json': '{"private":true}',
     'pnpm-workspace.yaml': "packages:\n  - packages/quality/**\n  - '!packages/quality/testing/local'\n",
     'packages/quality/environments/containers/package.json': '{"name":"containers"}',
+    'packages/quality/testing/package.json': '{"name":"intermediate-package"}',
     'packages/quality/testing/runner/package.json': '{"name":"runner"}',
     'packages/quality/testing/local/package.json': '{"name":"local"}',
     'packages/quality/environments/external/package.json': '{"name":"external"}',
     'packages/quality/environments/external/.git': 'gitdir: elsewhere\n',
+    'packages/quality/environments/external/nested/package.json': '{"name":"nested"}',
     'packages/quality/production/containers/package.json': '{"name":"app-containers"}',
   });
   const classify = (file: string) => testPathKindInProject(path.join(root, file));
@@ -100,6 +102,7 @@ test('declared workspaces retain their quality helper paths across nested packag
   assert.equal(classify('packages/quality/testing/runner/src/run.ts'), 'helper');
   assert.equal(classify('packages/quality/testing/local/src/service.ts'), undefined);
   assert.equal(classify('packages/quality/environments/external/src/service.ts'), undefined);
+  assert.equal(classify('packages/quality/environments/external/nested/src/service.ts'), undefined);
   assert.equal(classify('packages/quality/production/containers/src/service.ts'), undefined);
 });
 
@@ -111,6 +114,16 @@ test('lookalike standalone packages keep their own source paths', (context) => {
   });
   for (const file of ['quality/environments/src/server.ts', 'quality/environments/containers/src/server.ts']) {
     assert.equal(testPathKindInProject(path.join(root, file)), undefined);
+  }
+});
+
+test('ordinary sources beneath undeclared quality folders retain their server runtime', (context) => {
+  const root = tempProject(context, { 'package.json': '{"name":"production"}' });
+  for (const folder of ['quality/testing', 'quality/environments']) {
+    const filename = path.join(root, folder, 'src/server.ts');
+    const source = ts.createSourceFile(filename, "import fs from 'node:fs';", ts.ScriptTarget.Latest, true);
+    assert.equal(testPathKindInProject(filename), undefined, folder);
+    assert.equal(classifyExecutionContext(source).runtime, 'node-server', folder);
   }
 });
 

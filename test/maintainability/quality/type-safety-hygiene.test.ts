@@ -46,6 +46,13 @@ test('focused-test-committed leaves mock and helper exports alone', () => {
   }
 });
 
+test('focused-test-committed checks explicitly named cases in helper and story folders', () => {
+  const source = "it.only('case', () => {});";
+  for (const file of ['sandbox/worker.spec.ts', 'test-utils/worker.test.ts', 'stories/worker.cy.ts']) {
+    assert.deepEqual(lines(file, source, 'focused-test-committed'), [1], file);
+  }
+});
+
 test('focused-test-committed ignores files that are not tests', () => {
   assert.deepEqual(lines('src/runner.ts', "it.only('b', () => {});", 'focused-test-committed'), []);
   assert.deepEqual(lines('test/fixtures/a.test.ts', "it.only('b', () => {});", 'focused-test-committed'), []);

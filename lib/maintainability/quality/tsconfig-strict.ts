@@ -1,4 +1,4 @@
-import { testPathKind } from '../../shared/analysis/execution-context.js';
+import { testPathKind, testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -59,26 +59,29 @@ function checkTsconfig(root: string, file: string): Finding[] {
   ];
 }
 
-function isProductionTsconfig(file: string): boolean {
+function isProductionTsconfig(root: string, file: string): boolean {
   const normalized = file.replaceAll('\\', '/');
   return (
     TSCONFIG_FILE.test(normalized) &&
     !isVendoredOrSamplePath(normalized) &&
     !testPathKind(normalized) &&
     !NON_PRODUCTION_FOLDER.test(normalized) &&
-    !NON_PRODUCTION_CONFIG.test(path.posix.basename(normalized))
+    !NON_PRODUCTION_CONFIG.test(path.posix.basename(normalized)) &&
+    !testPathKindInProject(path.resolve(root, file))
   );
 }
 
 function checkTsconfigStrictness(root: string, inventory: readonly string[]): Finding[] {
-  return inventory.filter(isProductionTsconfig).flatMap((file) => {
-    try {
-      return checkTsconfig(root, file);
-    } catch {
-      // An unreadable config is not this rule's finding.
-      return [];
-    }
-  });
+  return inventory
+    .filter((file) => isProductionTsconfig(root, file))
+    .flatMap((file) => {
+      try {
+        return checkTsconfig(root, file);
+      } catch {
+        // An unreadable config is not this rule's finding.
+        return [];
+      }
+    });
 }
 
 export { checkTsconfigStrictness };

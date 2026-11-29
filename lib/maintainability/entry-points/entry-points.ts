@@ -1,4 +1,4 @@
-import { testPathKind } from '../../shared/analysis/execution-context.js';
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -569,7 +569,7 @@ function createEntryPoints(
   function isToolingFile(file: string): boolean {
     // Files beside package.json are scripts run by hand, a Dockerfile or CI.
     return (
-      Boolean(testPathKind(file)) ||
+      Boolean(testPathKindInProject(path.resolve(root, file), () => file)) ||
       conventionalFolder.test(file) ||
       conventionalName.test(file) ||
       !packageRelative(file).includes('/')

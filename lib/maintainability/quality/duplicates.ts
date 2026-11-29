@@ -1,4 +1,4 @@
-import { testPathKind } from '../../shared/analysis/execution-context.js';
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import ts from 'typescript';
 import { childBuffer, bufferChildren } from './child-buffer.js';
 import type { Block, FunctionLikeDeclaration, Node, NonNullExpression, SourceFile, Statement } from 'typescript';
@@ -63,8 +63,8 @@ function generatedSource(file: SourceFile, path: string): boolean {
   );
 }
 
-function documentsReferenceCopy(file: SourceFile, relativePath: string): boolean {
-  if (!testPathKind(relativePath)) return false;
+function documentsReferenceCopy(file: SourceFile, testSource: boolean): boolean {
+  if (!testSource) return false;
   // Test oracles may deliberately retain the previous implementation for comparison.
   // Only consider introductory comments before the first implementation statement.
   const comments: string[] = [];
@@ -289,7 +289,7 @@ function extractImplementations(
 ): ExtractedImplementations | undefined {
   if (standaloneCopyDirectory.test(relativePath) || (isGenerated ?? generatedSource(file, relativePath))) return;
   const implementations: ExtractedImplementations['implementations'] = [];
-  const testSource = Boolean(testPathKind(relativePath));
+  const testSource = Boolean(testPathKindInProject(file.fileName, () => relativePath));
   function visit({ node, parent, insideFunction }: VisitFrame, pending: VisitFrame[]): void {
     // Closures declared inside a test callback are that test's own setup, not shared production
     // logic.
@@ -315,7 +315,7 @@ function extractImplementations(
   // the call stack.
   const pending: VisitFrame[] = [{ node: file, parent: undefined, insideFunction: false }];
   for (let frame = pending.pop(); frame; frame = pending.pop()) visit(frame, pending);
-  return { implementations, documentsReference: documentsReferenceCopy(file, relativePath) };
+  return { implementations, documentsReference: documentsReferenceCopy(file, testSource) };
 }
 
 function createDuplicateIndex(): ImplementationIndex {
