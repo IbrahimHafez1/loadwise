@@ -119,9 +119,14 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
         else if (before === undefined) fs.unlinkSync(file);
         else {
           const mode = fs.statSync(file).mode;
-          fs.writeFileSync(temporary, before, { flag: 'wx', mode });
-          // The umask narrows the creation mode, so set the exact bits again before the rename.
-          fs.chmodSync(temporary, mode);
+          const descriptor = fs.openSync(temporary, 'wx', mode);
+          try {
+            fs.writeFileSync(descriptor, before);
+            // The umask narrows the creation mode, so set the exact bits again before the rename.
+            fs.fchmodSync(descriptor, mode);
+          } finally {
+            fs.closeSync(descriptor);
+          }
           renameWithRetry(temporary, file);
         }
       } catch {
