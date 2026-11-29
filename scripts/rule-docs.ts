@@ -47,6 +47,7 @@ const FIXABLE_VALUES = ['none', 'inline', 'manual'] as const;
 type Fixable = (typeof FIXABLE_VALUES)[number];
 
 const RULE_DOCS_DIR = 'docs/rules';
+const RULE_ALIAS_MARKER = '<!-- loadwise:rule-alias -->';
 const FRONTMATTER_PATTERN = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
 const MARKER_PATTERN =
   /<!-- loadwise:rules:start checker=([a-z]+) group=([a-z0-9-]+) -->[\s\S]*?<!-- loadwise:rules:end -->/g;
@@ -181,18 +182,35 @@ function parsePage(file: string, text: string): RulePage {
 
 function readPages(rootDir: string): { file: string; page: RulePage }[] {
   const pagesDir = path.join(rootDir, RULE_DOCS_DIR);
-  const seen = new Set<string>();
-  return fs
+  const files = fs
     .readdirSync(pagesDir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
     .map((entry) => path.relative(pagesDir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
-    .sort()
-    .map((file) => {
-      const page = parsePage(file, fs.readFileSync(path.join(pagesDir, file), 'utf8'));
-      if (seen.has(page.id)) throw new Error(`${RULE_DOCS_DIR}/${file}: duplicate rule page for ${page.id}`);
-      seen.add(page.id);
-      return { file, page };
-    });
+    .sort();
+  const pages = new Map<string, { file: string; page: RulePage }>();
+  const aliases = new Map<string, string>();
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(pagesDir, file), 'utf8').replaceAll('\r\n', '\n');
+    if (text.startsWith(RULE_ALIAS_MARKER)) {
+      aliases.set(file, text);
+      continue;
+    }
+    const page = parsePage(file, text);
+    if (pages.has(page.id)) throw new Error(`${RULE_DOCS_DIR}/${file}: duplicate rule page for ${page.id}`);
+    pages.set(page.id, { file, page });
+  }
+  for (const [file, text] of aliases) {
+    const id = file.slice(0, -3);
+    const target = pages.get(id)?.file;
+    if (
+      !target ||
+      !target.includes('/') ||
+      text !== `${RULE_ALIAS_MARKER}\n\n[Read the \`${id}\` rule](${target}).\n`
+    ) {
+      throw new Error(`${RULE_DOCS_DIR}/${file}: expected a rule alias linking to its categorized page`);
+    }
+  }
+  return [...pages.values()];
 }
 
 const groupSlug = (group: string): string =>

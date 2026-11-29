@@ -88,6 +88,28 @@ test('categorized rule pages have redirects from their former flat routes', () =
   }
 });
 
+test('former GitHub paths link to the categorized files and stay out of the Mintlify site', () => {
+  const aliases = fs
+    .readdirSync(path.join(siteDir, 'rules'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map(({ name }) => `rules/${name}`)
+    .filter((file) => readSitePage(file).startsWith('<!-- loadwise:rule-alias -->'))
+    .sort();
+  const ignoredAliases = readSitePage('.mintignore')
+    .split('\n')
+    .filter((line) => /^\/rules\/[a-z0-9-]+\.md$/.test(line))
+    .map((line) => line.slice(1))
+    .sort();
+  assert.deepEqual(ignoredAliases, aliases);
+  assert.ok(aliases.length > 0);
+  for (const alias of aliases) {
+    const id = path.posix.basename(alias, '.md');
+    const target = ruleFiles.find(({ page }) => page.id === id)?.file;
+    assert.ok(target && target.includes('/'), `${alias} needs a categorized rule page`);
+    assert.equal(readSitePage(alias), `<!-- loadwise:rule-alias -->\n\n[Read the \`${id}\` rule](${target}).\n`);
+  }
+});
+
 test('every guide page is in the navigation', () => {
   const listed = new Set(allNavigationPages);
   assert.deepEqual(
