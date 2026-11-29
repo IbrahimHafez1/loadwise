@@ -792,6 +792,42 @@
       "file": "watcher.test.js",
       "line": 8,
       "source": "CodeRabbit on Loadwise #11 and #13: test/shared/heap-respawn.test.ts could leave its watcher process running when readiness rejected"
+    },
+    {
+      "id": "maint-registration-deprecated-node-api",
+      "pillar": "maint",
+      "ruleId": "deprecated-node-api",
+      "project": "maintainability-registration",
+      "file": "registration.ts",
+      "line": 4,
+      "source": "Synthetic workshop registration module"
+    },
+    {
+      "id": "maint-registration-focused-test-committed",
+      "pillar": "maint",
+      "ruleId": "focused-test-committed",
+      "project": "maintainability-registration",
+      "file": "registration.test.ts",
+      "line": 4,
+      "source": "Synthetic workshop registration module"
+    },
+    {
+      "id": "maint-registration-ts-suppression-without-reason",
+      "pillar": "maint",
+      "ruleId": "ts-suppression-without-reason",
+      "project": "maintainability-registration",
+      "file": "registration.ts",
+      "line": 7,
+      "source": "Synthetic workshop registration module"
+    },
+    {
+      "id": "maint-registration-unused-import",
+      "pillar": "maint",
+      "ruleId": "unused-import",
+      "project": "maintainability-registration",
+      "file": "registration.ts",
+      "line": 1,
+      "source": "Synthetic workshop registration module"
     }
   ]
 }
