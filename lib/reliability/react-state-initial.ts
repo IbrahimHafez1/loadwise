@@ -1,8 +1,14 @@
-// Which properties `useState` state is known to hold at runtime. A declared type or assertion proves nothing, so this
+// What `useState` state properties are known to hold at runtime. A declared type or assertion proves nothing, so this
 // reads the initial value and every use of the state and its setter, and gives up on anything else.
 import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
-import { effectiveProperty, staticMemberName, symbolOf, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import {
+  effectiveProperty,
+  staticFalsy,
+  staticMemberName,
+  symbolOf,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
 import { walkNodes } from './walk.js';
 import { isAccess, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
@@ -11,7 +17,7 @@ import type { CheckerAdapter } from '../shared/types.js';
 
 // Kept per file so each state does not walk the whole file again.
 const identifiersByFile = new WeakMap<SourceFile, Map<string, Identifier[]>>();
-// Whether a state binding keeps a property, so repeated writes do not check the same uses again.
+// Whether a state binding skips an assignment to a property, so repeated writes do not check the same uses again.
 const verdictsByBinding = new WeakMap<Node, Map<string, boolean>>();
 
 function identifiersNamed(name: Identifier): Identifier[] {
@@ -56,13 +62,20 @@ function isNonNullishLiteral(value: Expression): boolean {
   );
 }
 
-// An object literal whose own `member` ends up as a non-nullish literal, with nothing later that may replace it.
-function startsWith(initial: Expression, member: string): boolean {
+// Whether the logical assignment `operator` leaves a property that holds `value` alone.
+function skipsAssignment(operator: number, value: Expression, checker: CheckerAdapter): boolean {
+  if (operator === ts.SyntaxKind.QuestionQuestionEqualsToken) return isNonNullishLiteral(value);
+  if (operator === ts.SyntaxKind.BarBarEqualsToken) return isNonNullishLiteral(value) && !staticFalsy(value, checker);
+  return operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken && staticFalsy(value, checker);
+}
+
+// What an object literal's own `member` starts as, when nothing later in the literal may replace it.
+function initialValue(initial: Expression, member: string): Expression | undefined {
   const object = unwrapExpression(initial);
-  if (!ts.isObjectLiteralExpression(object)) return false;
+  if (!ts.isObjectLiteralExpression(object)) return;
   const property = effectiveProperty(object, member);
-  if (property === undefined || property === 'unknown') return false;
-  return ts.isPropertyAssignment(property) && isNonNullishLiteral(property.initializer);
+  if (property === undefined || property === 'unknown') return;
+  return ts.isPropertyAssignment(property) ? property.initializer : undefined;
 }
 
 // What is called when `name` is the callee, allowing the parentheses that `stateSetterCalledBy` allows.
@@ -81,9 +94,15 @@ function isSetBack(use: Identifier, state: object, checker: CheckerAdapter): boo
   return Boolean(argument && ts.isIdentifier(argument) && checker.getSymbolAtLocation(argument) === state);
 }
 
-// The only uses of the state that cannot remove `member`, or let other code do so: `setState(state)` and
-// `state.member ??= value`.
-function keepsMember(use: Identifier, member: string, setter: object, checker: CheckerAdapter): boolean {
+// The only uses of the state that cannot change `member`, or let other code do so: `setState(state)` and a logical
+// assignment to `state.member` that its initial value skips.
+function keepsMember(
+  use: Identifier,
+  member: string,
+  initial: Expression,
+  setter: object,
+  checker: CheckerAdapter,
+): boolean {
   const value = outermostWrapper(use);
   const parent = value.parent;
   if (ts.isCallExpression(parent) && parent.arguments[0] === value) {
@@ -94,13 +113,11 @@ function keepsMember(use: Identifier, member: string, setter: object, checker: C
   const target = outermostWrapper(parent);
   const write = target.parent;
   return (
-    ts.isBinaryExpression(write) &&
-    write.left === target &&
-    write.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken
+    ts.isBinaryExpression(write) && write.left === target && skipsAssignment(write.operatorToken.kind, initial, checker)
   );
 }
 
-function provesMember(binding: Node, member: string, checker: CheckerAdapter): boolean {
+function provesSkip(binding: Node, member: string, operator: number, checker: CheckerAdapter): boolean {
   if (!ts.isBindingElement(binding) || !ts.isIdentifier(binding.name)) return false;
   const pattern = binding.parent;
   if (!ts.isArrayBindingPattern(pattern)) return false;
@@ -115,19 +132,20 @@ function provesMember(binding: Node, member: string, checker: CheckerAdapter): b
   if (!initializer || !ts.isCallExpression(initializer)) return false;
   if (importedName(initializer.expression, checker, REACT_MODULES) !== 'useState') return false;
   const [initial] = initializer.arguments;
-  if (!initial || !startsWith(initial, member)) return false;
+  const value = initial && initialValue(initial, member);
+  if (!value || !skipsAssignment(operator, value, checker)) return false;
   const state = checker.getSymbolAtLocation(binding.name);
   const setter = checker.getSymbolAtLocation(setterElement.name);
   if (!state || !setter) return false;
   // Any other setter call, or the setter handed elsewhere, could replace the state with a value that is not known.
   return (
     usesOf(setterElement.name, checker).every((use) => isSetBack(use, state, checker)) &&
-    usesOf(binding.name, checker).every((use) => keepsMember(use, member, setter, checker))
+    usesOf(binding.name, checker).every((use) => keepsMember(use, member, value, setter, checker))
   );
 }
 
-// Whether `state.member` certainly holds a value, so `state.member ??= value` never writes it.
-function isAlwaysInState(target: AccessExpression, checker: CheckerAdapter): boolean {
+// Whether `state.member` certainly holds a value that the logical assignment `operator` does not replace.
+function isSkippedByInitialValue(operator: number, target: AccessExpression, checker: CheckerAdapter): boolean {
   const root = unwrapExpression(target.expression);
   const member = staticMemberName(target);
   if (member === undefined || !ts.isIdentifier(root)) return false;
@@ -135,9 +153,10 @@ function isAlwaysInState(target: AccessExpression, checker: CheckerAdapter): boo
   if (!binding) return false;
   let verdicts = verdictsByBinding.get(binding);
   if (!verdicts) verdictsByBinding.set(binding, (verdicts = new Map()));
-  let verdict = verdicts.get(member);
-  if (verdict === undefined) verdicts.set(member, (verdict = provesMember(binding, member, checker)));
+  const key = `${operator} ${member}`;
+  let verdict = verdicts.get(key);
+  if (verdict === undefined) verdicts.set(key, (verdict = provesSkip(binding, member, operator, checker)));
   return verdict;
 }
 
-export { isAlwaysInState };
+export { isSkippedByInitialValue };

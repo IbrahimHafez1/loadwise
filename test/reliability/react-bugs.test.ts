@@ -945,7 +945,7 @@ test('react-state-mutated-in-place trusts an iteration method name that has no d
   const push = '(value: any) => items.push(value)';
   assertMutationReports(
     [
-      `(item as any).forEach(${push}); setItems(items);`,
+      `([item] as any).forEach(${push}); setItems(items);`,
       `const rows = JSON.parse('[1]'); rows.forEach(${push}); setItems(items);`,
     ],
     [`const rows = { forEach(callback: (value: number) => void) {} }; rows.forEach(${push}); setItems(items);`],
@@ -1454,26 +1454,25 @@ test('react-state-mutated-in-place needs a built-in array method on a numericall
   assert.deepEqual(stateReports(mixedLists, 'items.sort(); setItems(items);'), mutationRule);
 });
 
-test('react-state-mutated-in-place skips a logical assignment to a property of one boolean value', () => {
-  const reports = (type: string, statement: string) =>
-    stateReports(`<${type}>(null!)`, `${statement} setItems(items);`);
-  for (const statement of ['items.flag ||= true;', "items['flag'] ||= true;"]) {
-    assert.deepEqual(reports('{ flag: true }', statement), [], statement);
-    for (const type of ['{ flag: false }', '{ flag: boolean }', '{ flag?: true }', '{ flag: true } | { flag: false }'])
-      assert.deepEqual(reports(type, statement), mutationRule, `${type}: ${statement}`);
+test('react-state-mutated-in-place skips a logical assignment that the initial boolean makes a no-op', () => {
+  const reports = (initial: string, statement: string, type = '{ flag: boolean }') =>
+    stateReports(`<${type}>(${initial})`, `${statement} setItems(items);`);
+  for (const target of ['items.flag', "items['flag']", "items['flag' as const]", "items[('flag')]", "items['flag'!]"]) {
+    const or = `${target} ||= true;`;
+    const and = `${target} &&= false;`;
+    assert.deepEqual(reports('{ flag: true }', or), [], or);
+    assert.deepEqual(reports('{ flag: false }', and), [], and);
+    assert.deepEqual(reports('{ flag: false }', or), mutationRule, or);
+    assert.deepEqual(reports('{ flag: true }', and), mutationRule, and);
+    // A declared or asserted type does not show what the state holds.
+    assert.deepEqual(reports("JSON.parse('{}')", or, '{ flag: true }'), mutationRule, or);
+    assert.deepEqual(reports("JSON.parse('{}') as { flag: true }", or, '{ flag: true }'), mutationRule, or);
+    assert.deepEqual(reports(`JSON.parse('{"flag":true}')`, and, '{ flag: false }'), mutationRule, and);
   }
-  assert.deepEqual(reports('{ flag: false }', 'items.flag &&= false;'), []);
-  assert.deepEqual(reports('{ flag: boolean }', '(items as { flag: false }).flag &&= false;'), []);
-  assert.deepEqual(reports('{ flag: boolean }', '(items as { flag: true }).flag ||= true;'), []);
-  for (const type of ['{ flag: true }', '{ flag: boolean }', '{ flag?: false }'])
-    assert.deepEqual(reports(type, 'items.flag &&= false;'), mutationRule, type);
-  // Narrowing can be stale by the time of the write, so only the declared type counts.
-  assert.deepEqual(reports('{ flag: boolean }', 'if (items.flag) items.flag ||= true;'), mutationRule);
-  const mapped = 'type Widened<T> = { [Key in keyof T]: boolean };';
-  assert.deepEqual(
-    reports('{ flag: boolean }', `${mapped} (items as Widened<{ flag: true }>).flag ||= true;`),
-    mutationRule,
-  );
+  assert.deepEqual(reports('{ flag: true }', 'items.flag ||= true; items.flag ??= true;'), []);
+  // An assignment that does run ends the proof for the others.
+  assert.deepEqual(reports('{ flag: true }', 'items.flag &&= false; items.flag ||= true;'), mutationRule);
+  assert.deepEqual(reports('{ flag: true }', "items['other' as 'flag'] ||= true;"), mutationRule);
 });
 
 test('react-state-mutated-in-place does not trust an untyped method that the file assigns', () => {
@@ -1485,7 +1484,7 @@ test('react-state-mutated-in-place does not trust an untyped method that the fil
       `${queue} queue.forEach(${push}); setItems(items);`,
       `${queue} queue.map = ${deferred}; queue.forEach(${push}); setItems(items);`,
       `${queue} const other = JSON.parse('[]'); other.forEach = ${deferred}; queue.forEach(${push}); setItems(items);`,
-      `(item as any).forEach(${push}); setItems(items);`,
+      `([item] as any).forEach(${push}); setItems(items);`,
     ],
     [
       `${queue} queue.forEach = ${deferred}; queue.forEach(${push}); setItems(items);`,
@@ -1494,31 +1493,20 @@ test('react-state-mutated-in-place does not trust an untyped method that the fil
   );
 });
 
-test('react-state-mutated-in-place skips a logical assignment to a property of one unit value', () => {
-  const reports = (type: string, statement: string) =>
-    stateReports(`<${type}>(null!)`, `${statement} setItems(items);`);
+test('react-state-mutated-in-place reads which logical assignment an initial literal skips', () => {
+  const reports = (value: string, operator: string) =>
+    stateReports(`<{ count: unknown }>({ count: ${value} })`, `items.count ${operator} item; setItems(items);`);
   const cases = [
-    { operator: '||=', opposite: '&&=', types: ['1', '-1', '1n', '"done"', '`done`', 'true'] },
-    { operator: '&&=', opposite: '||=', types: ['0', '-0', '0n', '""', 'false', 'null', 'undefined'] },
+    { operator: '||=', opposite: '&&=', values: ['1', '-1', '1n', "'done'", '`done`', 'true'] },
+    { operator: '&&=', opposite: '||=', values: ['0', '-0', '0n', "''", 'false', 'null', 'undefined'] },
   ];
-  for (const { operator, opposite, types } of cases) {
-    for (const type of types) {
-      const write = `items.count ${operator} null!;`;
-      assert.deepEqual(reports(`{ count: ${type} }`, write), [], `${type} ${operator}`);
-      assert.deepEqual(reports(`{ count?: ${type} }`, write), mutationRule, `optional ${type} ${operator}`);
-      const writes = `items.count ${opposite} null!;`;
-      assert.deepEqual(reports(`{ count: ${type} }`, writes), mutationRule, `${type} ${opposite}`);
+  for (const { operator, opposite, values } of cases) {
+    for (const value of values) {
+      assert.deepEqual(reports(value, operator), [], `${value} ${operator}`);
+      assert.deepEqual(reports(value, opposite), mutationRule, `${value} ${opposite}`);
     }
-    for (const type of ['number', 'string', 'bigint', '0 | 1'])
-      assert.deepEqual(reports(`{ count: ${type} }`, `items.count ${operator} null!;`), mutationRule, type);
+    assert.deepEqual(reports('item', operator), mutationRule, operator);
   }
-  assert.deepEqual(reports('{ count: number }', '(items as { count: 1 }).count ||= 1;'), []);
-  assert.deepEqual(reports('{ count: 1 }', "items['count'] ||= 1;"), []);
-  const mapped = 'type Zeroed<T> = { [Key in keyof T]: 0 };';
-  assert.deepEqual(
-    reports('{ count: number }', `${mapped} (items as Zeroed<{ count: 1 }>).count ||= 1;`),
-    mutationRule,
-  );
 });
 
 test('react-state-mutated-in-place follows const aliases of an object whose method the file assigns', () => {
@@ -1786,16 +1774,25 @@ test('react-state-mutated-in-place needs a built-in collection method', () => {
   }
 });
 
-test('react-state-mutated-in-place reads a wrapped literal key in a logical assignment', () => {
-  const reports = (type: string, key: string) =>
-    stateReports(`<${type}>({ flag: true })`, `items[${key}] ||= true; setItems(items);`);
-  for (const key of ["'flag' as const", "('flag')", "'flag'!"]) {
-    assert.deepEqual(reports('{ flag: true }', key), [], key);
-    for (const type of ['{ flag: boolean }', '{ flag?: true }', 'Record<string, boolean>'])
-      assert.deepEqual(reports(type, key), mutationRule, `${type}: ${key}`);
+test('react-state-mutated-in-place reads through a getter that returns a stored property', () => {
+  const writes = ["items.rows['push'](item);", 'items.rows.push(item);', 'items.rows[0] = item;', 'items.rows[0]++;'];
+  const reports = (state: string, write: string) => stateReports(state, `${write} setItems(items);`);
+  for (const write of writes) {
+    for (const state of [
+      '({ stored: [0], get rows() { return this.stored; } })',
+      "({ stored: [0], get rows(): number[] { return this['stored']!; } })",
+    ])
+      assert.deepEqual(reports(state, write), mutationRule, `${state}: ${write}`);
+    for (const state of [
+      '({ get rows() { return [0]; } })',
+      '({ stored: [0], get rows() { return this.stored.slice(); } })',
+      '({ stored: [0], get rows() { return item ? this.stored : []; } })',
+      '({ stored: [0], get rows() { if (item) return []; return this.stored; } })',
+      '({ get stored() { return [0]; }, get rows() { return this.stored; } })',
+      "({ stored: [0], ...(JSON.parse('{}') as { other?: number }), get rows(): number[] { return this.stored; } })",
+    ])
+      assert.deepEqual(reports(state, write), [], `${state}: ${write}`);
   }
-  // Asserting the key to another name does not change which property is read.
-  assert.deepEqual(reports('{ flag: true; other: boolean }', "'other' as 'flag'"), mutationRule);
 });
 
 // A `let` state binding, so statements can rebind it; they hold the only setter calls.

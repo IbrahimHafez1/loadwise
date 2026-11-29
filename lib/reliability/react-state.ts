@@ -1,6 +1,6 @@
 // The rule for React state changed in place and passed back to its own setter.
 import { ts } from '../performance/engine/compiler.js';
-import { staticFalsy, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { effectiveProperty, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
   finishesBeforeCallerContinues,
   fulfilledReceiverOf,
@@ -14,7 +14,7 @@ import {
   outermostWrapper,
   synchronousPrefixEnd,
 } from './callback-completion.js';
-import { isAlwaysInState } from './react-state-initial.js';
+import { isSkippedByInitialValue } from './react-state-initial.js';
 import {
   assignedIdentifiers,
   isLoop,
@@ -34,11 +34,11 @@ import type {
   CaseBlock,
   CatchClause,
   Expression,
+  GetAccessorDeclaration,
   Identifier,
   Node,
   SourceFile,
   TryStatement,
-  TypeNode,
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
@@ -98,11 +98,29 @@ function tryPath(aliases: Aliases, walkPath: () => void): Map<object, object | u
   return outcome;
 }
 
-// A getter may build a new value on every read, so what is read through one is not known to be part of state.
+// `get rows() { return this.stored; }` beside a plain `stored` property gives the stored value, not a new one.
+function returnsOwnData(getter: GetAccessorDeclaration): boolean {
+  const holder = getter.parent;
+  const statements = getter.body?.statements;
+  const statement = statements?.[0];
+  if (!ts.isObjectLiteralExpression(holder) || statements?.length !== 1 || !statement) return false;
+  if (!ts.isReturnStatement(statement) || !statement.expression) return false;
+  const returned = unwrapExpression(statement.expression);
+  if (!isAccess(returned) || unwrapExpression(returned.expression).kind !== ts.SyntaxKind.ThisKeyword) return false;
+  const field = staticMemberName(returned);
+  const property = field === undefined ? undefined : effectiveProperty(holder, field);
+  if (property === undefined || property === 'unknown') return false;
+  return ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property);
+}
+
+// A getter may build a new value on every read, so what is read through one is not known to be part of state unless the
+// getter only hands back a stored property.
 function readsGetter(access: AccessExpression, checker: CheckerAdapter): boolean {
   if (staticMemberName(access) === undefined) return false;
   const declarations = memberSymbol(access, checker)?.declarations ?? [];
-  return declarations.some((declaration: Node) => ts.isGetAccessorDeclaration(declaration));
+  return declarations.some(
+    (declaration: Node) => ts.isGetAccessorDeclaration(declaration) && !returnsOwnData(declaration),
+  );
 }
 
 // An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
@@ -148,39 +166,11 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
   return isCollection(callee.expression, checker) && isBuiltInMember(callee, collectionOwner, checker);
 }
 
-// A written type with one value of the given truthiness, such as `1`, `'done'`, `true`, `null` or `undefined`.
-function isUnitType(type: TypeNode, truthy: boolean, checker: CheckerAdapter): boolean {
-  if (type.kind === ts.SyntaxKind.UndefinedKeyword) return !truthy;
-  return ts.isLiteralTypeNode(type) && staticFalsy(type.literal, checker) !== truthy;
-}
-
-// A property declared as one value of the given truthiness, and never optional. The type of the access is compared too,
-// because a mapped type keeps the declaration of the property it was made from while changing its type. Like any
-// declared type, this trusts an assertion such as `as { count: 1 }`.
-function isDeclaredUnit(target: AccessExpression, truthy: boolean, checker: CheckerAdapter): boolean {
-  const symbol = memberSymbol(target, checker);
-  if (!symbol || symbol.flags & ts.SymbolFlags.Optional) return false;
-  const declarations = symbol.declarations ?? [];
-  if (declarations.length === 0) return false;
-  const accessType = checker.typeToString(checker.getTypeAtLocation(target));
-  return declarations.every(
-    (declaration: Node) =>
-      ts.isPropertySignature(declaration) &&
-      !declaration.questionToken &&
-      declaration.type !== undefined &&
-      isUnitType(declaration.type, truthy, checker) &&
-      checker.typeToString(checker.getTypeAtLocation(declaration.type)) === accessType,
-  );
-}
-
-// An array's `length` is always a number, so `??=` never assigns it, nor a property that state is known to hold.
-// A property that is always truthy is never assigned by `||=`, and one that is always falsy never by `&&=`.
+// A logical assignment is skipped only when the value that state holds is known; a declared or asserted type does not
+// show it. An array's `length` is always a number, so `??=` never assigns it either.
 function isSkippedWrite(operator: number, target: AccessExpression, checker: CheckerAdapter): boolean {
-  if (operator === ts.SyntaxKind.BarBarEqualsToken) return isDeclaredUnit(target, true, checker);
-  if (operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) return isDeclaredUnit(target, false, checker);
-  if (operator !== ts.SyntaxKind.QuestionQuestionEqualsToken) return false;
-  if (isAlwaysInState(target, checker)) return true;
-  if (staticMemberName(target) !== 'length') return false;
+  if (isSkippedByInitialValue(operator, target, checker)) return true;
+  if (operator !== ts.SyntaxKind.QuestionQuestionEqualsToken || staticMemberName(target) !== 'length') return false;
   return checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(target.expression)));
 }
 
