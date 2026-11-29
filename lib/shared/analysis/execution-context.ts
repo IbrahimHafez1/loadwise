@@ -77,6 +77,7 @@ interface CachedExecutionContext {
   result: ExecutionContext;
   root: string | undefined;
   profile: PackageProfile | undefined;
+  scoped: string;
 }
 
 const cache = new WeakMap<SourceFile, CachedExecutionContext>();
@@ -151,6 +152,15 @@ function findPackageRoot(directory: string): string | undefined {
   } else if (!isTempRoot(directory)) {
     const parent = path.dirname(directory);
     if (parent !== directory) root = findPackageRoot(parent);
+  }
+  // Package boundaries can move between scans even when TypeScript reuses the SourceFile.
+  if (packageRootCache.size === 0) {
+    queueMicrotask(() => {
+      packageRootCache.clear();
+      workspaceSubpackageCache.clear();
+      workspaceScopedPathCache.clear();
+      relativeProjectPathCache.clear();
+    });
   }
   packageRootCache.set(directory, root);
   return root;
@@ -338,18 +348,18 @@ export function classifyExecutionContext(
   sourceFile: SourceFile,
   program?: Pick<ProgramAdapter, 'getCompilerOptions'>,
 ): ExecutionContext {
+  const pkgRoot = findPackageRoot(path.dirname(path.resolve(sourceFile.fileName)));
+  const profile = pkgRoot ? packageProfileForRoot(pkgRoot) : undefined;
+  const scoped = workspaceScopedPath(sourceFile.fileName);
   const existing = cache.get(sourceFile);
-  if (existing && (existing.root === undefined || packageProfileForRoot(existing.root) === existing.profile)) {
+  if (existing && existing.root === pkgRoot && existing.profile === profile && existing.scoped === scoped) {
     return existing.result;
   }
   const relative = relativePathInProject(sourceFile.fileName);
-  const scoped = workspaceScopedPath(sourceFile.fileName);
-  const pkgRoot = findPackageRoot(path.dirname(path.resolve(sourceFile.fileName)));
-  const profile = pkgRoot ? packageProfileForRoot(pkgRoot) : undefined;
   const result =
     classifyTestOrCli(sourceFile, relative, scoped, profile) ??
     classifyBrowserOrServer(sourceFile, relative, scoped, profile, program);
-  cache.set(sourceFile, { result, root: pkgRoot, profile });
+  cache.set(sourceFile, { result, root: pkgRoot, profile, scoped });
   return result;
 }
 

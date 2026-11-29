@@ -96,3 +96,24 @@ test('a templateUrl through a link inside the project that leads out of it is no
   fs.writeFileSync(path.join(app, 'src', 'x.component.html'), UNTRACKED_LOOP);
   assert.equal(trackByFindings(app, './x.component.html').length, 1);
 });
+
+test('a linked template inside the project is read from its resolved path', (context) => {
+  const { app } = createWorkspace(context);
+  const shared = path.join(app, 'shared');
+  fs.mkdirSync(shared);
+  const template = path.join(shared, 'items.html');
+  fs.writeFileSync(template, UNTRACKED_LOOP);
+  const link = path.join(app, 'src', 'linked');
+  try {
+    fs.symlinkSync(shared, link, 'junction');
+  } catch {
+    context.skip('this machine does not allow creating a directory link');
+    return;
+  }
+  const readFile = context.mock.method(ts.sys, 'readFile');
+  assert.equal(trackByFindings(app, './linked/items.html').length, 1);
+  const templateReads = readFile.mock.calls
+    .map((call) => call.arguments[0])
+    .filter((file) => path.basename(file) === 'items.html');
+  assert.deepEqual(templateReads, [fs.realpathSync.native(template)]);
+});
