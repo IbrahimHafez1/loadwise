@@ -79,26 +79,22 @@ function isStatementLike(node: Node): boolean {
   return ts.isStatement(node) || ts.isPropertyDeclaration(node) || ts.isSourceFile(node);
 }
 
-function normalized(text: string): string {
-  return text.replaceAll(/\s+/g, '');
+function isReadScope(node: Node): boolean {
+  return isStatementLike(node) || ts.isFunctionLike(node);
 }
 
-// The reads of the same receiver in the statement, without descending into nested statements, so one
-// run guards every one of them and a rescan finds nothing left to change there.
+// Group identical receiver text without crossing into nested statements or functions. Keep whitespace
+// intact because it can distinguish string literal keys.
 function sameReceiverReads(access: AccessExpression, sourceFile: SourceFile): AccessExpression[] {
-  const statement = ts.findAncestor(access, isStatementLike) ?? access;
-  const receiver = normalized(access.expression.getText(sourceFile));
+  const scope = ts.findAncestor(access, isReadScope) ?? access;
+  const receiver = access.expression.getText(sourceFile);
   const reads: AccessExpression[] = [];
   (function visit(current: Node): void {
-    if (current !== statement && isStatementLike(current)) return;
-    if (
-      isAccess(current) &&
-      !current.questionDotToken &&
-      normalized(current.expression.getText(sourceFile)) === receiver
-    )
+    if (current !== scope && isReadScope(current)) return;
+    if (isAccess(current) && !current.questionDotToken && current.expression.getText(sourceFile) === receiver)
       reads.push(current);
     ts.forEachChild(current, visit);
-  })(statement);
+  })(scope);
   return reads;
 }
 

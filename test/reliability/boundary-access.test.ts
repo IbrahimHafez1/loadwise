@@ -299,6 +299,32 @@ test('the fix leaves reads of other values and nested statements alone', (contex
   );
 });
 
+test('the fix leaves reads from shadowed callback parameters alone', (context) => {
+  assert.equal(
+    fixed(
+      context,
+      'export function a(req: Req) { return [req.body.user.email, (req: { body: { user: { email: string } } }) => req.body.user.email]; }',
+      true,
+    ).output,
+    'export function a(req: Req) { return [req.body.user?.email, (req: { body: { user: { email: string } } }) => req.body.user.email]; }',
+  );
+});
+
+test('the fix handles a boundary read inside a concise arrow callback', (context) => {
+  assert.equal(
+    fixed(context, 'export function a(req: Req) { return () => req.body.user.email; }', true).output,
+    'export function a(req: Req) { return () => req.body.user?.email; }',
+  );
+});
+
+test('the fix preserves whitespace in bracket keys when matching receivers', (context) => {
+  assert.equal(
+    fixed(context, 'export function a(req: Req) { return [req.body["a b"].email, req.body["ab"].email]; }', true)
+      .output,
+    'export function a(req: Req) { return [req.body["a b"]?.email, req.body["ab"].email]; }',
+  );
+});
+
 test('a read inside an array or object literal that is not assigned still gets the fix', (context) => {
   assert.equal(
     fixed(context, 'export function a(req: Req) { return [req.body.user.email]; }', true).output,
