@@ -114,7 +114,7 @@ function isImmutableVariable(declaration: VariableDeclaration): boolean {
   return flags === ts.NodeFlags.Const || flags === ts.NodeFlags.Using || flags === ts.NodeFlags.AwaitUsing;
 }
 
-function requiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | undefined {
+function resolveRequiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | undefined {
   if (
     !ts.isCallExpression(node) ||
     !isUnshadowedGlobal(node.expression, 'require', checker) ||
@@ -159,7 +159,7 @@ function valueBinding(
     const owner = valueBinding(value.expression, checker, seen, ownerOptions, memberDepth + 1);
     return memberBinding(owner, staticMemberName(value), options);
   }
-  return options.allowRequire === false ? undefined : requiredModule(value, checker);
+  return options.allowRequire === false ? undefined : resolveRequiredModule(value, checker);
 }
 
 function aliasBinding(
@@ -487,6 +487,7 @@ export {
   isEffectivelySet,
   isUnshadowedGlobal,
   resolveImportedBinding,
+  resolveRequiredModule,
   staticFalsy,
   staticMemberName,
   staticPropertyName,
