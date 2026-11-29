@@ -65,7 +65,7 @@ const buildDeepControlFlow: SiteFixBuilder = ({ node, offset, sourceFile }: Deep
     if (after === 0) return result(candidate);
     lowered ??= candidate;
   }
-  if (lowered) return result(lowered);
+  if (lowered) return { ...result(lowered), omitWhyComment: true };
 };
 
 function result({ edits, name }: Candidate): FixResult {
