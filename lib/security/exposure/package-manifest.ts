@@ -3,6 +3,7 @@
 // when the editor's long-lived process sees a manifest change.
 import fs from 'node:fs';
 import path from 'node:path';
+import { isWorkspaceMember } from '../../shared/workspaces.js';
 
 type Manifest = Record<string, unknown>;
 
@@ -28,11 +29,14 @@ function declaredRange(manifest: Manifest, packageName: string): string | undefi
 }
 
 // The first manifest, from the file's directory upward, whose `answerOf` is defined; false when none.
-function nearestManifestAnswer(fileName: string, answerOf: (manifest: Manifest) => boolean | undefined): boolean {
+function nearestManifestAnswer(
+  fileName: string,
+  answerOf: (manifest: Manifest, directory: string) => boolean | undefined,
+): boolean {
   let directory = path.dirname(path.resolve(fileName));
   for (;;) {
     const manifest = readManifest(path.join(directory, 'package.json'));
-    const answer = manifest && answerOf(manifest);
+    const answer = manifest && answerOf(manifest, directory);
     if (answer !== undefined) return answer;
     const parent = path.dirname(directory);
     if (parent === directory) return false;
@@ -45,5 +49,32 @@ function projectDeclares(fileName: string, packageName: string): boolean {
   return nearestManifestAnswer(fileName, (manifest) => declaredRange(manifest, packageName) !== undefined);
 }
 
-export { declaredRange, nearestManifestAnswer, projectDeclares };
+function hasDeclaredDependency(manifest: Manifest, matches: (name: string) => boolean): boolean {
+  return DEPENDENCY_FIELDS.some((field) => {
+    const dependencies = manifest[field];
+    return (
+      dependencies !== null &&
+      typeof dependencies === 'object' &&
+      Object.entries(dependencies).some(([name, range]) => typeof range === 'string' && matches(name))
+    );
+  });
+}
+
+function projectOrWorkspaceDeclares(fileName: string, matches: (name: string) => boolean): boolean {
+  let projectRoot: string | undefined;
+  return nearestManifestAnswer(fileName, (manifest, directory) => {
+    projectRoot ??= directory;
+    if (!hasDeclaredDependency(manifest, matches)) return;
+    // Hoisted dependencies count only for members. An unrelated ancestor package proves nothing.
+    if (directory === projectRoot) return true;
+    try {
+      return isWorkspaceMember(directory, projectRoot) || undefined;
+    } catch {
+      // An unreadable workspace gives the rule no evidence about its members.
+      return undefined;
+    }
+  });
+}
+
+export { declaredRange, nearestManifestAnswer, projectDeclares, projectOrWorkspaceDeclares };
 export type { Manifest };

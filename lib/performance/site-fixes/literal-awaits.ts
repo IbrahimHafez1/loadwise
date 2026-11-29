@@ -1,3 +1,4 @@
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import { calleeName, skipParentheses } from '../analysis/call-syntax.js';
 import { ts, textOf, replaceNode, insertLinesBefore, freshName, indentationAt } from './helpers.js';
 import { isPure, hoistAnchor, startsOwnLine } from './hoisting.js';
@@ -391,10 +392,6 @@ function reindentEdits(text: string, from: number, to: number, unit: string, rep
   return edits;
 }
 
-// Tests create fixtures in a fixed order on purpose (ids, timestamps, foreign keys), so their
-// literals stay serial.
-const testFile =
-  /(?:^|[\\/])(?:__tests__|__mocks__|tests?|specs?|e2e|fixtures)[\\/]|[.-](?:test|spec|e2e|itest|e2e-spec|int-spec)\.[cm]?[jt]sx?$/i;
 // A call writes when its name starts with one of these verbs (`create`, `addStore`, `$executeRaw`,
 // Redis `hset`) or joins one with Or/And (`findOrCreate`). Nouns later in a name, such as
 // `getPost`, do not count.
@@ -470,7 +467,7 @@ function looksLikeWrite(awaited: AwaitExpression): boolean {
 }
 
 function serialLiteralFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
-  if (!node || !sourceFile || testFile.test(sourceFile.fileName)) return;
+  if (!node || !sourceFile || testPathKindInProject(sourceFile.fileName)) return;
   let found: ReturnType<typeof literalAwaiting>;
   for (let current: Node | undefined = node; current && !found; current = current.parent) {
     found = ts.isCallExpression(current) ? literalAwaiting(current) : undefined;

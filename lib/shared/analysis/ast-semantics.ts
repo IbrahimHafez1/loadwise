@@ -97,6 +97,17 @@ function isUnshadowedGlobal(node: Node, name: string, checker: CheckerAdapter): 
   return declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile);
 }
 
+function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (
+    declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.parent.flags & ts.NodeFlags.Const &&
+    declaration.initializer
+  )
+    return unwrapExpression(declaration.initializer);
+}
+
 function isImmutableVariable(declaration: VariableDeclaration): boolean {
   if (!ts.isVariableDeclarationList(declaration.parent)) return false;
   const flags = declaration.parent.flags & ts.NodeFlags.BlockScoped;
@@ -123,21 +134,30 @@ function valueBinding(
   expression: Expression | undefined,
   checker: CheckerAdapter,
   seen: Set<Node>,
+  allowRequire: boolean,
   memberDepth = 0,
 ): ModuleBinding | undefined {
   const value = unwrapExpression(expression);
   if (!value) return;
-  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen);
+  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen, allowRequire);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
     if (memberDepth >= maxMemberDepth) return;
-    return memberBinding(valueBinding(value.expression, checker, seen, memberDepth + 1), staticMemberName(value));
+    return memberBinding(
+      valueBinding(value.expression, checker, seen, allowRequire, memberDepth + 1),
+      staticMemberName(value),
+    );
   }
-  return requiredModule(value, checker);
+  return allowRequire ? requiredModule(value, checker) : undefined;
 }
 
-function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set<Node>): ModuleBinding | undefined {
+function aliasBinding(
+  identifier: Identifier,
+  checker: CheckerAdapter,
+  seen: Set<Node>,
+  allowRequire: boolean,
+): ModuleBinding | undefined {
   const declaration = symbolOf(identifier, checker)?.declarations?.[0];
-  if (!declaration) return;
+  if (!declaration || (!allowRequire && ts.isImportEqualsDeclaration(declaration))) return;
   if (
     ts.isImportSpecifier(declaration) ||
     ts.isImportClause(declaration) ||
@@ -148,7 +168,9 @@ function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set
   if (seen.has(declaration) || seen.size >= maxAliasDepth) return;
   seen.add(declaration);
   if (ts.isVariableDeclaration(declaration))
-    return isImmutableVariable(declaration) ? valueBinding(declaration.initializer, checker, seen) : undefined;
+    return isImmutableVariable(declaration)
+      ? valueBinding(declaration.initializer, checker, seen, allowRequire)
+      : undefined;
   if (
     !ts.isBindingElement(declaration) ||
     declaration.dotDotDotToken ||
@@ -163,14 +185,20 @@ function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set
     : ts.isIdentifier(declaration.name)
       ? declaration.name.text
       : undefined;
-  return member === undefined ? undefined : memberBinding(valueBinding(variable.initializer, checker, seen), member);
+  return member === undefined
+    ? undefined
+    : memberBinding(valueBinding(variable.initializer, checker, seen, allowRequire), member);
 }
 
 // The module export an identifier stands for, through imports, requires and immutable aliases:
 // `const P = Pool` and `const { Pool } = pg` (with `pg` a namespace or required module) both give
-// { module: 'pg', exported: 'Pool' }.
-function resolveImportedBinding(identifier: Node, checker: CheckerAdapter): ModuleBinding | undefined {
-  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set()) : undefined;
+// { module: 'pg', exported: 'Pool' }. Disable require resolution when export names depend on ESM interop.
+function resolveImportedBinding(
+  identifier: Node,
+  checker: CheckerAdapter,
+  { allowRequire = true }: { allowRequire?: boolean } = {},
+): ModuleBinding | undefined {
+  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set(), allowRequire) : undefined;
 }
 
 function isFunctionWithBody(node: Node): node is FunctionLikeDeclaration {
@@ -380,6 +408,7 @@ function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker:
 }
 
 export {
+  constInitializer,
   effectiveProperty,
   forEachExecutedNode,
   isEffectivelySet,

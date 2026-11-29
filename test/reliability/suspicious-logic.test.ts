@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
@@ -9,6 +8,8 @@ import ts from 'typescript';
 import { checkSuspiciousLogic } from '../../lib/reliability/suspicious-logic.js';
 import { buildFix, createFileCache, loadBuilders } from '../../lib/performance/site-fix.js';
 import type { Finding } from '../../lib/shared/types.js';
+import { withProgram } from '../performance/helpers.js';
+import { tempDirectory } from '../shared/temp-project.js';
 
 await loadBuilders();
 
@@ -22,9 +23,15 @@ function ruleIds(source: string, file?: string, options?: ts.CompilerOptions): s
   return check(source, file, options).map(({ ruleId }) => ruleId);
 }
 
+// Binds names with the program's checker; the rules still read the source as unchecked JavaScript.
+function checkedRuleIds(source: string): string[] {
+  return withProgram(source, {}, (program, sourceFile) =>
+    checkSuspiciousLogic(sourceFile, 'src/example.js', {}, program.getTypeChecker()).map(({ ruleId }) => ruleId),
+  );
+}
+
 function fixFixture(context: TestContext, source: string, fileName = 'fixture.js') {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-suspicious-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-suspicious-');
   const file = path.join(directory, fileName);
   fs.writeFileSync(file, source);
   const [finding] = check(source, file);
@@ -47,12 +54,35 @@ test('assignment-in-condition flags = against a literal, identifier or property'
   assert.deepEqual([finding.line, finding.column], [1, 5]);
 });
 
+test('assignment-in-condition flags a ternary condition that assigns inside its required parentheses', () => {
+  const sources = [
+    'const label = (x = 1) ? "a" : "b";',
+    'const label = (x = y) ? "a" : "b";',
+    'const label = (x = options.mode) ? "a" : "b";',
+    'function pick(a, b) { return (a = b) ? 1 : 0; }',
+  ];
+  for (const source of sources) assert.deepEqual(ruleIds(source), ['assignment-in-condition'], source);
+  const [finding] = check('const label = (x = y) ? "a" : "b";');
+  assert.deepEqual([finding.line, finding.column], [1, 16]);
+});
+
+test('assignment-in-condition fix compares inside a ternary condition', (context) => {
+  const { fix } = fixFixture(context, 'const label = (x = y) ? "a" : "b";\n');
+  assert.deepEqual(
+    fix?.changes.map(({ after }) => after),
+    ['const label = (x === y) ? "a" : "b";'],
+  );
+});
+
 test('assignment-in-condition accepts doubled parentheses, calls, loops over chains and compound assignment', () => {
   const sources = [
     'if ((x = y)) { go(); }',
     'const label = ((x = 1)) ? "a" : "b";',
-    'const label = (x = 1) ? "a" : "b";',
-    'const label = (x = y) ? "a" : "b";',
+    'const label = ((x = y)) ? "a" : "b";',
+    'const value = x = y ? "a" : "b";',
+    'const value = (match = pattern.exec(text)) ? match[1] : null;',
+    'const value = (item = new Item()) ? item : fallback;',
+    'const value = (x += 1) ? "a" : "b";',
     'while (match = pattern.exec(text)) { go(); }',
     'while ((match = pattern.exec(text))) { go(); }',
     'if (value = await load()) { go(); }',
@@ -87,6 +117,22 @@ test('nan-comparison flags every equality operator, either side and Number.NaN i
   for (const source of sources) assert.deepEqual(ruleIds(source), ['nan-comparison'], source);
   assert.match(check('x === NaN')[0].message, /always false/);
   assert.match(check('x !== NaN')[0].message, /always true/);
+});
+
+test('nan-comparison reads parentheses and a bracket Number member', () => {
+  for (const source of ['if ((x) === (NaN)) {}', "if (x === Number['NaN']) {}", 'if (x === (Number).NaN) {}'])
+    assert.deepEqual(ruleIds(source), ['nan-comparison'], source);
+});
+
+test('nan-comparison with the checker skips a local NaN or Number and keeps the globals', () => {
+  const quiet = [
+    'export function ok(x: unknown, NaN: unknown) { return x === NaN; }',
+    'export function ok(x: unknown) { const NaN = 0; return x === NaN; }',
+    'export function ok(x: unknown, Number: { NaN: number }) { return x === Number.NaN; }',
+  ];
+  for (const source of quiet) assert.deepEqual(checkedRuleIds(source), [], source);
+  assert.deepEqual(checkedRuleIds('export function bad(x: unknown) { return x === NaN; }'), ['nan-comparison']);
+  assert.deepEqual(checkedRuleIds('export function bad(x: unknown) { return Number.NaN !== x; }'), ['nan-comparison']);
 });
 
 test('nan-comparison is left to the compiler in TypeScript, checkJs and @ts-check files', () => {
@@ -129,6 +175,42 @@ test('invalid-typeof-comparison flags misspelled results in unchecked JavaScript
   ];
   for (const source of sources) assert.deepEqual(ruleIds(source), ['invalid-typeof-comparison'], source);
   assert.deepEqual(check("if (typeof x === 'strnig') {}")[0].column, 18);
+});
+
+test('invalid-typeof-comparison reads parentheses, template literals and switch cases', () => {
+  const sources = [
+    "if (typeof (x) === ('strng')) {}",
+    "if ((typeof x) !== 'strng') {}",
+    'if (typeof x === `strng`) {}',
+    "switch (typeof x) { case 'string': break; case 'strng': break; }",
+    "switch ((typeof x)) { case ('strng'): break; }",
+  ];
+  for (const source of sources) assert.deepEqual(ruleIds(source), ['invalid-typeof-comparison'], source);
+  assert.equal(check("switch (typeof x) { case 'strng': break; }")[0].column, 26);
+});
+
+test('invalid-typeof-comparison accepts valid switch cases, other switches and TypeScript', () => {
+  assert.deepEqual(ruleIds("switch (typeof x) { case 'string': case `number`: break; default: break; }"), []);
+  assert.deepEqual(ruleIds("switch (kind) { case 'strng': break; }"), []);
+  assert.deepEqual(ruleIds('if (typeof x === `${prefix}strng`) {}'), []);
+  assert.deepEqual(ruleIds("switch (typeof x) { case 'strng': break; }", 'src/example.ts'), []);
+});
+
+test('invalid-typeof-comparison fix corrects a switch case', (context) => {
+  const { fix } = fixFixture(context, "switch (typeof value) {\n  case 'strnig':\n    go();\n}\n");
+  assert.deepEqual(
+    fix?.changes.map(({ after }) => after),
+    ["  case 'string':"],
+  );
+});
+
+test('invalid-typeof-comparison fix preserves backticks and requires review', (context) => {
+  const { fix } = fixFixture(context, 'if (typeof value === `strnig`) {\n  go();\n}\n');
+  assert.equal(fix?.requiresReview, true);
+  assert.deepEqual(
+    fix?.changes.map(({ after }) => after),
+    ['if (typeof value === `string`) {'],
+  );
 });
 
 test('invalid-typeof-comparison accepts valid names, other comparisons, TypeScript and checked JavaScript', () => {
@@ -250,6 +332,74 @@ test('loop-index-past-length accepts < length, other receivers, writes, reassign
   for (const source of sources) assert.deepEqual(ruleIds(source), [], source);
 });
 
+test('loop-index-past-length reads a bracket length, a parenthesized condition and a reversed comparison', () => {
+  const sources = [
+    "for (let i = 0; i <= items['length']; i++) { use(items[i]); }",
+    'for (let i = 0; (i <= items.length); i++) { use(items[i]); }',
+    'for (let i = 0; items.length >= i; i++) { use(items[i]); }',
+    'for (let i = 0; (i) <= (items).length; i++) { use(items[i]); }',
+  ];
+  for (const source of sources) assert.deepEqual(ruleIds(source), ['loop-index-past-length'], source);
+  assert.equal(check('for (let i = 0; (i <= items.length); i++) { use(items[i]); }')[0].column, 18);
+});
+
+test('loop-index-past-length accepts strict bounds and guards written with a bracket length', () => {
+  const sources = [
+    'for (let i = 0; items.length > i; i++) { use(items[i]); }',
+    'for (let i = 0; i >= items.length; i++) { use(items[i]); }',
+    'for (let i = 0; items.length <= i; i++) { use(items[i]); }',
+    "for (let i = 0; i <= items.length; i++) { if (i < items['length']) use(items[i]); }",
+    'for (let i = 0; items.length >= i; i++) { if ((i) < items.length) use(items[i]); }',
+    'for (let i = 0; i <= items[length]; i++) { use(items[i]); }',
+  ];
+  for (const source of sources) assert.deepEqual(ruleIds(source), [], source);
+});
+
+test('loop-index-past-length fix changes <= to < in a bracket length and parenthesized condition', (context) => {
+  const sources = [
+    [
+      "for (let i = 0; i <= items['length']; i++) {\n  use(items[i]);\n}\n",
+      "for (let i = 0; i < items['length']; i++) {",
+    ],
+    [
+      'for (let i = 0; (i <= items.length); i++) {\n  use(items[i]);\n}\n',
+      'for (let i = 0; (i < items.length); i++) {',
+    ],
+  ];
+  for (const [source, expected] of sources) {
+    const { fix } = fixFixture(context, source);
+    assert.deepEqual(
+      fix?.changes.map(({ after }) => after),
+      [expected],
+    );
+  }
+});
+
+test('loop-index-past-length accepts one read from a fresh nonempty block-local array before break', () => {
+  const source =
+    'function scan() { const items = [1]; for (let i = 0; items.length >= i; i++) { use(items[i]); break; } }';
+  assert.deepEqual(ruleIds(source), []);
+});
+
+test('loop-index-past-length reports when a read can run before or despite a break', () => {
+  const sources = [
+    'function scan() { const items = []; for (let i = 0; items.length >= i; i++) { use(items[i]); break; } }',
+    'function scan() { const items = [1]; for (let i = 0; items.length >= i; i++) { use(items[i]); if (i === 0) continue; break; } }',
+  ];
+  for (const source of sources) assert.deepEqual(ruleIds(source), ['loop-index-past-length'], source);
+});
+
+test('loop-index-past-length preserves operand order in a reversed bound fix', (context) => {
+  const source = "for (let index = 0; (items['length'] >= index); index++) {\n  use(items[index]);\n}\n";
+  const { finding, fix } = fixFixture(context, source);
+  assert.match(finding.message, /items\.length >= index.*Use >/);
+  assert.equal(fix?.requiresReview, true);
+  assert.deepEqual(
+    fix?.changes.map(({ after }) => after),
+    ["for (let index = 0; (items['length'] > index); index++) {"],
+  );
+});
+
 test('loop-index-past-length accepts a sentinel pass that tests the read value for undefined', () => {
   const sources = [
     'for (let i = 0; i <= tokens.length; i++) { const t = tokens[i]; if (!t) { flush(); break; } use(t); }',
@@ -283,8 +433,7 @@ test('test files, vendored folders and generated sources are skipped', () => {
 });
 
 test('rel --json reports a JavaScript finding with a fix', (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-suspicious-cli-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-suspicious-cli-');
   const file = path.join(directory, 'check.js');
   fs.writeFileSync(file, 'export function isMissing(value) {\n  return value === NaN;\n}\n');
   const run = spawnSync(process.execPath, [bin, 'rel', file, '--json'], {

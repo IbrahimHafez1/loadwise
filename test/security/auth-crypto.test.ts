@@ -97,6 +97,38 @@ test('random value flow survives type-only assertions and satisfies expressions'
   assert.deepEqual(summary(untyped, 'insecure-random-for-secret'), summary(typed, 'insecure-random-for-secret'));
 });
 
+test('insecure-random-for-secret follows bracket access and const aliases of Math.random', () => {
+  const source = [
+    'const { random } = Math;',
+    'const { random: rand } = Math;',
+    'const pick = Math.random;',
+    "export const resetToken = Math['random']().toString(36);",
+    'export const sessionId = random().toString(36);',
+    'export const apiKey = rand().toString(36);',
+    'export const csrfToken = pick().toString(36);',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source);
+  assert.deepEqual(lines(typed, 'insecure-random-for-secret'), [4, 5, 6, 7]);
+  assert.deepEqual(summary(untyped, 'insecure-random-for-secret'), summary(typed, 'insecure-random-for-secret'));
+});
+
+test('insecure-random-for-secret is silent for a local Math or a non-const alias', () => {
+  const findings = lint(
+    [
+      'let pick = Math.random;',
+      'pick = () => 4;',
+      'export function make() {',
+      '  const Math = { random: () => 4 };',
+      '  const token = Math.random().toString(36);',
+      '  const secret = pick().toString(36);',
+      '  return { token, secret };',
+      '}',
+      'export function rotate(random: () => number) { const resetToken = random(); return resetToken; }',
+    ].join('\n'),
+  );
+  assert.deepEqual(summary(findings, 'insecure-random-for-secret'), []);
+});
+
 test('insecure-random-for-secret is contextual for plain identifiers and silent for non-secret names', () => {
   const findings = lint(
     [
