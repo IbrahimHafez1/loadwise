@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { packagePath } from '../../lib/shared/package-root.js';
-import { tempProject } from './temp-project.js';
 
 const hookDirectory = 'hooks';
 const configuration = [
@@ -24,7 +24,12 @@ function git(root: string, ...args: string[]): string {
 }
 
 function repository(context: TestContext, files: Record<string, string>): string {
-  const root = tempProject(context, files, { prefix: 'loadwise-format-hook-' });
+  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const root = fs.mkdtempSync(path.join(base, 'loadwise-format-hook-'));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  fs.writeFileSync(path.join(root, 'package.json'), '{ "private": true }\n');
+  for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content);
   for (const file of configuration) fs.copyFileSync(packagePath(file), path.join(root, file));
   fs.symlinkSync(packagePath('node_modules'), path.join(root, 'node_modules'), 'junction');
   git(root, 'init', '--quiet');
@@ -37,6 +42,71 @@ function repository(context: TestContext, files: Record<string, string>): string
   fs.cpSync(packagePath(hookDirectory), path.join(root, hookDirectory), { recursive: true });
   return root;
 }
+
+test('the pre-commit hook formats source with over 1 MiB of staged paths', (context) => {
+  const file = 'entry.ts';
+  const root = repository(context, { [file]: 'export const first = 1;\n' });
+  const blob = git(root, 'rev-parse', `HEAD:${file}`).trim();
+  const longName = 'x'.repeat(180);
+  const entries = Array.from(
+    { length: 6_000 },
+    (_, index) => `100644 ${blob}\tunrelated/${longName}-${index}.txt\n`,
+  ).join('');
+  const result = spawnSync('git', ['update-index', '--index-info'], {
+    cwd: root,
+    encoding: 'utf8',
+    input: entries,
+    windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const rawDiff = spawnSync('git', ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '-z'], {
+    cwd: root,
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+  });
+  assert.equal(rawDiff.status, 0);
+  assert.ok(rawDiff.stdout.length > 1024 * 1024);
+
+  fs.writeFileSync(path.join(root, file), 'export const first={name:"entry"}\n');
+  git(root, 'add', '--', file);
+  git(root, 'commit', '--quiet', '-m', 'Format source with many staged paths');
+  const expected = "export const first = { name: 'entry' };\n";
+  assert.equal(git(root, 'show', `HEAD:${file}`), expected);
+  assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), expected);
+  assert.equal(git(root, 'rev-parse', `HEAD:unrelated/${longName}-5999.txt`).trim(), blob);
+});
+
+test(
+  'the pre-commit hook skips invalid UTF-8 paths while formatting valid ones',
+  {
+    skip: process.platform === 'win32' || process.platform === 'darwin',
+  },
+  (context) => {
+    const validFile = 'entry-\uFFFD.ts';
+    const original = 'export const first = 1;\n';
+    const unformatted = 'export const first={name:"entry"}\n';
+    const root = repository(context, { [validFile]: original });
+    const invalidName = Buffer.concat([Buffer.from('entry-'), Buffer.of(0xff), Buffer.from('.ts')]);
+    const invalidFile = Buffer.concat([Buffer.from(root + path.sep), invalidName]);
+    const unmatchedName = Buffer.concat([
+      Buffer.from(root + path.sep + 'different-'),
+      Buffer.of(0xff),
+      Buffer.from('.ts'),
+    ]);
+    fs.writeFileSync(invalidFile, unformatted);
+    fs.writeFileSync(unmatchedName, unformatted);
+    fs.writeFileSync(path.join(root, validFile), unformatted);
+    git(root, 'add', '.');
+    git(root, 'commit', '--quiet', '-m', 'Format the valid UTF-8 path');
+
+    const names = spawnSync('git', ['diff-tree', '--no-commit-id', '--name-only', '-z', '-r', 'HEAD'], { cwd: root });
+    assert.equal(names.status, 0);
+    assert.ok(names.stdout.includes(Buffer.concat([invalidName, Buffer.of(0)])));
+    assert.equal(fs.readFileSync(invalidFile, 'utf8'), unformatted);
+    assert.equal(fs.readFileSync(unmatchedName, 'utf8'), unformatted);
+    assert.equal(git(root, 'show', `HEAD:${validFile}`), "export const first = { name: 'entry' };\n");
+  },
+);
 
 test('the pre-commit hook formats a fully staged source file with a space in its name', (context) => {
   const file = 'package info.ts';

@@ -1,4 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,21 +32,43 @@ function nullSeparated(files) {
   return files.map((file) => file + '\0').join('');
 }
 
-function regularFiles(diff) {
-  const parts = diff.split('\0');
-  const files = [];
-  for (let index = 0; index < parts.length - 1; index += 2) {
-    const [, mode] = parts[index].split(' ');
-    const file = parts[index + 1];
-    if (
-      (mode === '100644' || mode === '100755') &&
-      !file.startsWith(vendorDirectory) &&
-      (lintable.test(file) || formattable.test(file))
-    ) {
-      files.push(file);
+async function readStagedDiff(files) {
+  const child = spawn('git', stagedDiff, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  const closed = once(child, 'close');
+  const hash = createHash('sha256');
+
+  async function consumeOutput() {
+    let remainder = Buffer.alloc(0);
+    let metadata;
+    for await (const chunk of child.stdout) {
+      hash.update(chunk);
+      if (!files) continue;
+
+      const data = remainder.length ? Buffer.concat([remainder, chunk]) : chunk;
+      let start = 0;
+      for (let end = data.indexOf(0); end !== -1; end = data.indexOf(0, start)) {
+        const field = data.subarray(start, end);
+        start = end + 1;
+        if (!metadata) {
+          metadata = field;
+          continue;
+        }
+
+        const [, mode] = metadata.toString('ascii').split(' ');
+        metadata = undefined;
+        if (mode !== '100644' && mode !== '100755') continue;
+        const file = field.toString('utf8');
+        if (file.startsWith(vendorDirectory) || !(lintable.test(file) || formattable.test(file))) continue;
+        // Formatter arguments are strings. A lossy decode could point to a different index entry.
+        if (Buffer.from(file).equals(field)) files.push(file);
+      }
+      remainder = data.subarray(start);
     }
   }
-  return files;
+
+  const [[status]] = await Promise.all([closed, consumeOutput()]);
+  if (status !== 0) throw new Error('git diff failed');
+  return hash.digest('hex');
 }
 
 function* fileBatches(files) {
@@ -76,9 +100,9 @@ function runBatches(binary, args, files, cwd) {
   }
 }
 
-function formatStaged() {
-  const originalDiff = git(stagedDiff);
-  const files = regularFiles(originalDiff);
+async function formatStaged() {
+  const files = [];
+  const originalDiff = await readStagedDiff(files);
   if (!files.length) return;
 
   const snapshot = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-pre-commit-'));
@@ -101,7 +125,7 @@ function formatStaged() {
 
     const changed = files.filter((file) => !before.get(file).equals(fs.readFileSync(path.join(snapshot, file))));
     if (!changed.length) return;
-    if (git(stagedDiff) !== originalDiff)
+    if ((await readStagedDiff()) !== originalDiff)
       throw new Error('The staged files changed while the hook was checking them. Retry the commit.');
 
     // Git detects mode-only working changes according to core.filemode before the index is updated.
@@ -137,7 +161,7 @@ function formatStaged() {
 }
 
 try {
-  formatStaged();
+  await formatStaged();
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
