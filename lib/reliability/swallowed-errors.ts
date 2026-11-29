@@ -1,6 +1,6 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
-import { testSourcePattern } from '../maintainability/analysis/snapshot-context.js';
+import { testPathKind } from '../shared/analysis/execution-context.js';
 import { generatedSource } from '../maintainability/quality/duplicates.js';
 import type {
   Block,
@@ -319,7 +319,7 @@ const advice =
 
 function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?: boolean): Finding[] {
   if (
-    testSourcePattern.test(file) ||
+    testPathKind(file) ||
     vendoredFolder.test(file.replaceAll('\\', '/')) ||
     (isGenerated ?? Boolean(generatedSource(sourceFile, file)))
   )

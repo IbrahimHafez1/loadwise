@@ -1,4 +1,4 @@
-import path from 'node:path';
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import { coverage, fixFor, createIndex, patternIndex, expressionIndex } from '../schema/model.js';
 import { currentSnapshot } from '../schema/context.js';
 import { isSeedSource, isToolingSource } from '../analysis/review-context.js';
@@ -13,8 +13,6 @@ import type { SchemaIndex, SchemaOrm, SchemaTable } from '../types/schema-model.
 
 // Below this many rows a scan is cheap; the snapshot's estimate turns a finding contextual.
 const smallTableRows = 10_000;
-
-const testSource = /(?:^|[/\\])(?:__tests__|tests?|e2e)[/\\]|\.(?:spec|test|e2e(?:-ee|-spec)?)\.[cm]?[jt]sx?$/i;
 
 const candidateKinds = new Set(['eq', 'in', 'range']);
 
@@ -190,8 +188,7 @@ export function sizeCaveat(info: TableInfo): string {
 // Judged inside the owning project, so a project that itself sits under a `test/` folder is not a
 // test source.
 export function isTestSource(filename: string): boolean {
-  const root = projectRootOf(filename);
-  return testSource.test(root ? path.relative(root, filename) : filename);
+  return Boolean(testPathKindInProject(filename));
 }
 
 // Operator tooling is judged from the parsed file, which a schema file passed by name to

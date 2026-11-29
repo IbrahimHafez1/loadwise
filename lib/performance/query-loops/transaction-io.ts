@@ -1,3 +1,4 @@
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import { ts } from '../engine/compiler.js';
 import { modulePathOf } from '../analysis/call-syntax.js';
 import { isFunctionLikeDeclaration } from '../request/request-handlers.js';
@@ -115,7 +116,6 @@ const TYPEORM_WRITE_METHODS = new Set([
 ]);
 const RECEIVER_KINDS: Readonly<Record<string, string>> = { Repository: 'repository', EntityManager: 'manager' };
 const WRITE_SQL = /^\s*(?:insert|update|delete|merge)\b/i;
-const TEST_FILE = /(?:\/(?:__tests__|e2e)\/|\.(?:test|spec|e2e|e2e-spec|itest|e2e-test)\.[cm]?[jt]sx?$)/;
 // A project method that calls a project method that does the IO is the realistic service ->
 // provider shape.
 const PROJECT_RESOLUTION_DEPTH = 2;
@@ -462,7 +462,7 @@ function message(work: FoundWork, call: CallExpression, manager: string | undefi
 }
 
 function check(node: CallExpression, context: PerformanceRuleContext): void {
-  if (!isAwaited(node) || TEST_FILE.test(node.getSourceFile().fileName.replaceAll('\\', '/'))) return;
+  if (!isAwaited(node) || testPathKindInProject(node.getSourceFile().fileName)) return;
   const transaction = enclosingTransaction(node, context.checker);
   if (!transaction || receivesClient(node, transaction.client)) return;
   const work =

@@ -1,3 +1,4 @@
+import { testPathKind } from '../../shared/analysis/execution-context.js';
 import path from 'node:path';
 import { innermostNodeAt } from '../../shared/fix/fix-hunks.js';
 import {
@@ -12,7 +13,6 @@ import {
   nameUsed,
   ownsLines,
 } from './helpers.js';
-import { testFile } from '../quality/duplicates.js';
 import { stripExtension, moduleKey } from './duplicate-bindings.js';
 import type { ImportDeclaration, Node, ParameterDeclaration, PropertyName, SourceFile, Statement } from 'typescript';
 import type { Finding, TextEdit } from '../../shared/types.js';
@@ -97,7 +97,7 @@ export function canonicalCandidate(site: DuplicateSite): site is NamedFunctionSi
   return (
     isNamedFunctionDeclaration(fn) &&
     ts.isSourceFile(fn.parent) &&
-    !testFile.test(file) &&
+    !testPathKind(file) &&
     ts.isExternalModule(sourceFile) &&
     !callSensitive(fn)
   );

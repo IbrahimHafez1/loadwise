@@ -17,7 +17,11 @@ const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['
 function project(context: TestContext, files: FileMap) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-check-'));
   context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
   return root;
 }
 
@@ -73,6 +77,47 @@ test('a configless mixed project infers its JavaScript and TypeScript, unless a 
     nested.stderr,
     /No tsconfig\.json or jsconfig\.json in .+ Run loadwise fix from the project folder, or add a tsconfig\.json or jsconfig\.json there\./,
   );
+});
+
+test('quality workspace findings stay contextual while production findings remain active', (context) => {
+  const helper = 'packages/quality/environments/containers/src/start.ts';
+  const production = 'apps/api/quality/environments/containers/src/start.ts';
+  const source = `export async function start(urls: string[], token: string) {
+    for (const url of urls) { await fetch(url); }
+    console.log(token);
+  }`;
+  const root = project(context, {
+    'package.json': '{"workspaces":["packages/quality/**","apps/*"]}',
+    'packages/quality/environments/containers/package.json': '{"name":"quality-containers"}',
+    'packages/quality/environments/containers/tsconfig.json': '{"include":["src"]}',
+    'apps/api/package.json': '{"name":"api"}',
+    'apps/api/tsconfig.json': '{"include":["quality"]}',
+    'apps/api/quality/environments/containers/package.json': '{"name":"production-containers"}',
+    [helper]: source,
+    [production]: source,
+  });
+  const check = ['check', '--only', 'perf,sec', '--json'];
+  const run = loadwise(root, ...check, '--include-contextual');
+  assert.equal(run.code, 1, run.stderr);
+  const defaultRun = loadwise(root, ...check);
+  assert.equal(defaultRun.code, 1, defaultRun.stderr);
+  const report: Record<'performance' | 'security', { findings: Finding[] }> = JSON.parse(run.stdout);
+  const defaultReport: typeof report = JSON.parse(defaultRun.stdout);
+  for (const [pillar, ruleId] of [
+    ['performance', 'sequential-http-in-loop'],
+    ['security', 'secret-in-log'],
+  ] as const) {
+    const findings = report[pillar].findings.filter((finding) => finding.ruleId === ruleId);
+    assert.equal(findings.length, 2, ruleId);
+    assert.equal(Boolean(findings.find(({ file }) => file === helper)?.contextualReason), true, ruleId);
+    const active = findings.find(({ file }) => file === production);
+    assert.ok(active, ruleId);
+    assert.equal(active.contextualReason, undefined, ruleId);
+    const defaultPaths = defaultReport[pillar].findings
+      .filter((finding) => finding.ruleId === ruleId)
+      .map(({ file }) => file);
+    assert.deepEqual(defaultPaths, [production], ruleId);
+  }
 });
 
 test('plain loadwise checks the current folder with every checker in titled sections', (context) => {

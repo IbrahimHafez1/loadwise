@@ -1,19 +1,18 @@
 import path from 'node:path';
 import { ts } from '../performance/engine/compiler.js';
+import { isSeedSource, relativeToProject } from '../performance/analysis/review-context.js';
 import {
-  isTestSource as isPerformanceTestSource,
-  isSeedSource,
-  relativeToProject,
-} from '../performance/analysis/review-context.js';
-import { classifyExecutionContext, workspaceScopedPath } from '../shared/analysis/execution-context.js';
+  classifyExecutionContext,
+  testPathKind,
+  testPathKindInProject,
+  workspaceScopedPath,
+} from '../shared/analysis/execution-context.js';
 import type { Expression, Node, SourceFile } from 'typescript';
 
 // Fixtures, mocks, examples and stories hold sample values on purpose, so security findings there
 // are contextual.
-const sampleSourcePattern = /(?:^|[/\\])(?:fixtures?|__fixtures__|mocks?|__mocks__|examples?|stories)[/\\]/i;
+const sampleSourcePattern = /(?:^|[/\\])(?:mocks?|examples?)[/\\]/i;
 const storySourcePattern = /\.stories\.[cm]?[jt]sx?$/i;
-// Shared test code named after its role: `jwt-test.helper.ts`, `test-utils.ts`, `testSetup.ts`.
-const testHelperSourcePattern = /(?:^|[/\\._-])test[-_.]?(?:helpers?|utils?|setup|fixtures?)\.[cm]?[jt]sx?$/i;
 const testSourceReason = 'Test or example source.';
 
 // Relative to the folder Loadwise runs in, so a project that itself sits in an `examples/` folder
@@ -26,12 +25,12 @@ function relativeToCheckedFolder(file: string) {
 
 function isTestSource(file: string) {
   return (
-    isPerformanceTestSource(file) ||
+    Boolean(testPathKindInProject(file)) ||
     isSeedSource(file) ||
+    testPathKind(relativeToCheckedFolder(file)) === 'fixture' ||
     sampleSourcePattern.test(relativeToCheckedFolder(file)) ||
     sampleSourcePattern.test(workspaceScopedPath(file)) ||
-    storySourcePattern.test(file) ||
-    testHelperSourcePattern.test(file)
+    storySourcePattern.test(file)
   );
 }
 
