@@ -1,27 +1,3 @@
----
-id: a11y-heading-level-skipped
-title: a11y-heading-level-skipped
-description: "A heading jumps more than one level down, which leaves a gap in the page outline."
-checker: accessibility
-group: "Rules"
-impact: low
-fixable: manual
----
+<!-- loadwise:rule-alias -->
 
-## What it flags
-
-A heading jumps more than one level down, which leaves a gap in the page outline.
-
-## How to review or fix
-
-Review the outline and use the next heading level, styling it with CSS as needed.
-
-## Configuration
-
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
-
-```json
-{
-  "rules": { "a11y-heading-level-skipped": "off" }
-}
-```
+[Read the `a11y-heading-level-skipped` rule](accessibility/a11y-heading-level-skipped.md).

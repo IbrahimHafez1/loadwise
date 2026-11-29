@@ -80,4 +80,4 @@ async function main(args: readonly string[], scanOptions?: VulnerabilityLookupOp
   );
 }
 
-export { main, usage, noteOffline };
+export { main, noteOffline };
