@@ -521,3 +521,62 @@ test('React effect checks recognize a hoisted callback before a later direct wri
   assert.deepEqual(reports(true), []);
   assert.deepEqual(reports(false), ['react-async-effect-callback']);
 });
+
+function mutationReports(statements: string): string[] {
+  return ruleIds(`${reactImport}export function View() {
+    const [items, setItems] = useState<number[]>([]);
+    const [seen, setSeen] = useState(new Set<number>());
+    function update(item: number, method: 'push') {
+      ${statements}
+    }
+    return null;
+  }`);
+}
+
+test('react-state-mutated-in-place sees state through type assertions and non-null assertions', () => {
+  for (const statements of [
+    '(items as number[]).push(item); setItems(items);',
+    'items!.push(item); setItems(items);',
+    '(items satisfies number[])[0] = item; setItems(items);',
+    '(items![0] as number)++; setItems(items);',
+    'const alias = items as number[]; alias.push(item); setItems(items);',
+    'items.push(item); setItems(items as number[]);',
+    'items.push(item); setItems(items!);',
+    '(items.push as (value: number) => number)(item); setItems(items);',
+  ])
+    assert.deepEqual(mutationReports(statements), ['react-state-mutated-in-place'], statements);
+  for (const statements of [
+    'const next = [...items] as number[]; next.push(item); setItems(next);',
+    'setItems([...(items as number[]), item]);',
+  ])
+    assert.deepEqual(mutationReports(statements), [], statements);
+});
+
+test('react-state-mutated-in-place reads bracket calls with literal method names only', () => {
+  for (const statements of [
+    "items['push'](item); setItems(items);",
+    'items[`push`](item); setItems(items);',
+    "items!['push' as const](item); setItems(items);",
+    "seen['add'](item); setSeen(seen);",
+  ])
+    assert.deepEqual(mutationReports(statements), ['react-state-mutated-in-place'], statements);
+  for (const statements of [
+    'items[method](item); setItems(items);',
+    "items['indexOf'](item); setItems(items);",
+    "items['slice']()['sort'](); setItems(items);",
+  ])
+    assert.deepEqual(mutationReports(statements), [], statements);
+});
+
+test('next-server-env-in-client sees a typeof window guard through type assertions', () => {
+  const reports = (expression: string) =>
+    ruleIds(`'use client';\nexport const value = ${expression} ? process.env.DATABASE_URL : '';`, 'client.ts');
+  for (const guard of [
+    "(typeof window as string) === 'undefined'",
+    "typeof window! === 'undefined'",
+    "typeof (window as unknown) === ('undefined' as const)",
+    "(typeof window === 'undefined') as boolean",
+  ])
+    assert.deepEqual(reports(guard), [], guard);
+  assert.deepEqual(reports("(typeof window as string) !== 'undefined'"), ['next-server-env-in-client']);
+});

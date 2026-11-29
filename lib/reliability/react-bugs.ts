@@ -3,10 +3,11 @@
 // in a client component. Hooks are recognised by their import from react, never by name alone.
 import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName, walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
-import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { reactEffectCall, stableEffectCallback } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isAssignmentOperator, isIgnoredSource, withoutParentheses } from './source-helpers.js';
+import type { AccessExpression } from './source-helpers.js';
 import type {
   ArrowFunction,
   Block,
@@ -270,8 +271,8 @@ function stateSymbolOfRoot(
   checker: CheckerAdapter,
   aliases: Map<object, object>,
 ): object | undefined {
-  let current = withoutParentheses(expression);
-  while (isAccess(current)) current = withoutParentheses(current.expression);
+  let current = unwrapExpression(expression);
+  while (isAccess(current)) current = unwrapExpression(current.expression);
   const symbol = ts.isIdentifier(current) ? checker.getSymbolAtLocation(current) : undefined;
   return symbol && (aliases.get(symbol) ?? symbol);
 }
@@ -282,27 +283,27 @@ function isCollection(receiver: Expression, checker: CheckerAdapter): boolean {
   return name !== undefined && collectionTypeNames.has(name);
 }
 
-function isMutatingCall(callee: Expression, checker: CheckerAdapter): boolean {
-  if (!ts.isPropertyAccessExpression(callee)) return false;
-  if (mutatingArrayMethods.has(callee.name.text)) return true;
-  return mutatingCollectionMethods.has(callee.name.text) && isCollection(callee.expression, checker);
+function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is AccessExpression {
+  if (!isAccess(callee)) return false;
+  const method = staticMemberName(callee);
+  if (method === undefined) return false;
+  if (mutatingArrayMethods.has(method)) return true;
+  return mutatingCollectionMethods.has(method) && isCollection(callee.expression, checker);
 }
 
 function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Map<object, object>): object | undefined {
   if (ts.isCallExpression(node)) {
-    const callee = withoutParentheses(node.expression);
+    const callee = unwrapExpression(node.expression);
     // A call result in the chain (`items.map(...).sort()`) is a copy, and the root lookup finds no state behind it.
-    return isMutatingCall(callee, checker) && ts.isPropertyAccessExpression(callee)
-      ? stateSymbolOfRoot(callee.expression, checker, aliases)
-      : undefined;
+    return isMutatingCall(callee, checker) ? stateSymbolOfRoot(callee.expression, checker, aliases) : undefined;
   }
   if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-    const target = withoutParentheses(node.left);
+    const target = unwrapExpression(node.left);
     return isAccess(target) ? stateSymbolOfRoot(target, checker, aliases) : undefined;
   }
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
     const isStep = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
-    const target = withoutParentheses(node.operand);
+    const target = unwrapExpression(node.operand);
     return isStep && isAccess(target) ? stateSymbolOfRoot(target, checker, aliases) : undefined;
   }
 }
@@ -311,7 +312,7 @@ function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Map<objec
 function recordAlias(node: Node, checker: CheckerAdapter, aliases: Map<object, object>) {
   if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
   const source = stateSymbolOfRoot(node.initializer, checker, aliases);
-  const initializer = withoutParentheses(node.initializer);
+  const initializer = unwrapExpression(node.initializer);
   const aliasSymbol = checker.getSymbolAtLocation(node.name);
   if (source && aliasSymbol && ts.isIdentifier(initializer)) aliases.set(aliasSymbol, source);
 }
@@ -408,7 +409,7 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
         if (symbol) mutated.add(symbol);
         if (!ts.isCallExpression(inner)) return;
         const setter = stateSetterCalledBy(inner, checker);
-        const argument = inner.arguments[0] && withoutParentheses(inner.arguments[0]);
+        const argument = inner.arguments[0] && unwrapExpression(inner.arguments[0]);
         if (!setter?.stateSymbol || !argument || !ts.isIdentifier(argument)) return;
         if (checker.getSymbolAtLocation(argument) === setter.stateSymbol && mutated.has(setter.stateSymbol))
           setterCalls.push({ call: inner, setter });
@@ -575,8 +576,8 @@ function environmentReadsIn(node: Node, checker: CheckerAdapter): EnvironmentRea
 }
 
 function isServerTypeofCheck(operand: Expression, checker: CheckerAdapter): boolean {
-  const target = withoutParentheses(operand);
-  const subject = ts.isTypeOfExpression(target) ? withoutParentheses(target.expression) : undefined;
+  const target = unwrapExpression(operand);
+  const subject = ts.isTypeOfExpression(target) ? unwrapExpression(target.expression) : undefined;
   // A parameter or variable named `window` is not the browser global, so a typeof check on it says nothing.
   return (
     subject !== undefined &&
@@ -587,7 +588,7 @@ function isServerTypeofCheck(operand: Expression, checker: CheckerAdapter): bool
 }
 
 function isUndefinedLiteral(operand: Expression): boolean {
-  const target = withoutParentheses(operand);
+  const target = unwrapExpression(operand);
   return ts.isStringLiteralLike(target) && target.text === 'undefined';
 }
 
@@ -598,7 +599,7 @@ function flipped(branch: ServerBranch | undefined): ServerBranch | undefined {
 
 // Which branch of `condition` only runs on the server (`typeof window === 'undefined'` is true there, `!==` is false).
 function serverBranchOf(condition: Expression, checker: CheckerAdapter): ServerBranch | undefined {
-  const target = withoutParentheses(condition);
+  const target = unwrapExpression(condition);
   if (ts.isPrefixUnaryExpression(target) && target.operator === ts.SyntaxKind.ExclamationToken)
     return flipped(serverBranchOf(target.operand, checker));
   if (ts.isBinaryExpression(target)) {
