@@ -52,7 +52,7 @@ interface TestBody {
 
 const testNames = new Set(['it', 'test', 'specify', 'fit']);
 const testModules = new Set(['test', 'vitest', '@jest/globals', 'mocha', '@playwright/test', 'bun:test']);
-const hookNames = new Set(['after', 'afterEach', 'onTestFinished']);
+const hookNames = new Set(['after', 'onTestFinished']);
 const contextHookNames = new Set(['after', 'onTestFinished', 'onTestFailed']);
 const eventMethods = new Set([
   'on',
@@ -62,8 +62,10 @@ const eventMethods = new Set([
   'prependOnceListener',
   'addEventListener',
 ]);
-// A closure given to a timer runs on a schedule, and `afterAll` registered inside a test is not that test's teardown.
+// A closure given to a timer runs on a schedule. `afterAll` registered inside a test is not that test's teardown.
 const nonTeardownNames = new Set(['setTimeout', 'setInterval', 'setImmediate', 'afterAll']);
+// Runners that do not run an `afterEach` registered inside a test as its teardown; Mocha does.
+const noInTestAfterEachModules = new Set(['test', '@jest/globals', 'bun:test']);
 const childProcessMembers = new Set(['spawn', 'fork', 'exec', 'execFile']);
 const noHandoffMethods: ReadonlySet<string> = new Set();
 
@@ -210,8 +212,28 @@ function closureRegistration(closure: Node): Registration | undefined {
   if (ts.isVariableDeclaration(owner) && isUsingDeclaration(owner)) return owner;
 }
 
-function runsOutsideTeardown(registration: Registration): boolean {
+function usesJest(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
+  let found = false;
+  walkNodes(sourceFile, (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier))
+      found ||= node.moduleSpecifier.text === '@jest/globals';
+    if (ts.isPropertyAccessExpression(node)) found ||= isUnshadowedGlobal(node.expression, 'jest', checker);
+  });
+  return found;
+}
+
+function isIgnoredAfterEach(call: CallExpression, checker: CheckerAdapter, bindings: RequireBindings): boolean {
+  const callee = unwrapExpression(call.expression);
+  const name = isAccess(callee) ? staticMemberName(callee) : runnerName(callee, checker, bindings);
+  if (name !== 'afterEach') return false;
+  const owner = isAccess(callee) ? unwrapExpression(callee.expression) : callee;
+  const module = moduleExport(owner, checker, bindings)?.module;
+  return (module !== undefined && noInTestAfterEachModules.has(module)) || usesJest(call.getSourceFile(), checker);
+}
+
+function runsOutsideTeardown(registration: Registration, checker: CheckerAdapter, bindings: RequireBindings): boolean {
   if (!ts.isCallExpression(registration)) return false;
+  if (isIgnoredAfterEach(registration, checker, bindings)) return true;
   const callee = unwrapExpression(registration.expression);
   if (ts.isIdentifier(callee)) return nonTeardownNames.has(callee.text);
   if (!isAccess(callee)) return false;
@@ -248,8 +270,40 @@ function releaseExecution(
   const registration = registrations.at(-1);
   if (!registration) return;
   const isHook = ts.isCallExpression(registration) && isCleanupHook(registration, callback, checker, bindings);
-  if (!isHook && registrations.some((candidate) => candidate && runsOutsideTeardown(candidate))) return;
+  if (!isHook && registrations.some((candidate) => candidate && runsOutsideTeardown(candidate, checker, bindings)))
+    return;
   return { action: registration, waitRegions: [], protectsOnly: !isHook };
+}
+
+function containsOwnStatement(body: Node, matches: (node: Node) => boolean): boolean {
+  let found = false;
+  walkNodes(body, (node) => {
+    if (matches(node) && !insideNestedFunction(node, body)) found = true;
+  });
+  return found;
+}
+
+// `await ready().catch(handler)` does not reject unless the handler throws.
+function catchesOwnRejection(awaited: AwaitExpression): boolean {
+  const call = unwrapExpression(awaited.expression);
+  if (!ts.isCallExpression(call)) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!isAccess(callee) || staticMemberName(callee) !== 'catch') return false;
+  const handler = unwrapExpression(call.arguments[0]);
+  if (!handler) return false;
+  if (!ts.isArrowFunction(handler) && !ts.isFunctionExpression(handler)) return true;
+  return !containsOwnStatement(handler.body, ts.isThrowStatement);
+}
+
+// True when a rejection is handled and execution still reaches the release.
+function rejectionReaches(awaited: AwaitExpression, release: Node): boolean {
+  if (catchesOwnRejection(awaited)) return true;
+  for (let child: Node = awaited, parent = child.parent; parent; child = parent, parent = parent.parent) {
+    if (!ts.isTryStatement(parent) || parent.tryBlock !== child || !parent.catchClause) continue;
+    const leaves = (node: Node) => ts.isThrowStatement(node) || ts.isReturnStatement(node);
+    if (release.getStart() >= parent.end && !containsOwnStatement(parent.catchClause.block, leaves)) return true;
+  }
+  return false;
 }
 
 function cleanupAfterAwait(
@@ -278,7 +332,10 @@ function cleanupAfterAwait(
         (!catchOnly && action.end <= awaited.end) || waitRegions.some((region) => contains(region, awaited)),
     );
     if (hasProtectedCleanup) continue;
-    const late = releases.find(({ action, protectsOnly }) => !protectsOnly && action.getStart() >= awaited.end);
+    const late = releases.find(
+      ({ action, protectsOnly }) =>
+        !protectsOnly && action.getStart() >= awaited.end && !rejectionReaches(awaited, action),
+    );
     if (late) return late.action;
   }
 }

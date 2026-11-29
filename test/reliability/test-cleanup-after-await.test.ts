@@ -74,10 +74,59 @@ test('does not treat event, timer or suite-level registrations as teardown', () 
   }
 });
 
+const inTest = (body: string) => `${spawnImport}test('x', async () => { const child = spawn('node'); ${body} });`;
+
+test('leaves cleanup alone when the rejection is caught before it', () => {
+  const bodies = [
+    'try { await ready(); } catch {} child.kill();',
+    'try { await ready(); } catch (error) { console.log(error); } child.kill();',
+    'try { try { await ready(); } catch (error) { throw error; } } catch {} child.kill();',
+    'await ready().catch(() => {}); child.kill();',
+    'await ready().catch(ignore); child.kill();',
+  ];
+  for (const body of bodies) assert.deepEqual(findings(inTest(body)), [], body);
+});
+
+test('reports cleanup that a caught rejection can still skip', () => {
+  const bodies = [
+    'try { await ready(); child.kill(); } catch {}',
+    'try { await ready(); } catch (error) { throw error; } child.kill();',
+    'try { await ready(); } catch { return; } child.kill();',
+    'try { await ready(); } catch {} await settle(); child.kill();',
+    'await ready().catch((error) => { throw error; }); child.kill();',
+  ];
+  for (const body of bodies) assert.equal(findings(inTest(body)).length, 1, body);
+});
+
+const withAfterEach = (preamble: string, hook = 'afterEach') =>
+  `${spawnImport}${preamble}
+test('x', async () => { const child = spawn('node'); ${hook}(() => child.kill()); await ready(); child.kill(); });`;
+
+test('reports an in-test afterEach from a runner that does not run it as teardown', () => {
+  const sources = [
+    withAfterEach("import test, { afterEach } from 'node:test';"),
+    withAfterEach("import { afterEach, test } from '@jest/globals';"),
+    withAfterEach("import { afterEach, test } from 'bun:test';"),
+    withAfterEach("import test from 'node:test';", 'test.afterEach'),
+    withAfterEach('jest.useFakeTimers();'),
+    withAfterEach('jest.useFakeTimers();', 'test.afterEach'),
+  ];
+  for (const source of sources) assert.equal(findings(source).length, 1, source);
+});
+
+test('treats any other in-test afterEach as protection', () => {
+  const sources = [
+    withAfterEach(''),
+    withAfterEach('', 'test.afterEach'),
+    withAfterEach("import { afterEach } from 'mocha';"),
+    withAfterEach('const jest = { run() {} }; jest.run();'),
+  ];
+  for (const source of sources) assert.deepEqual(findings(source), [], source);
+});
+
 test('leaves protected, escaped, synchronous and unrelated cleanup alone', () => {
   const tests = [
     "test('x', async (context) => { const child = spawn('node'); context.after(() => child.kill()); await once(child.stdout, 'data'); child.kill(); });",
-    "test('x', async () => { const child = spawn('node'); afterEach(() => child.kill()); await ready(); child.kill(); });",
     "test('x', async (context) => { const child = spawn('node'); context.onTestFinished(() => child.kill()); await ready(); child.kill(); });",
     "test('x', async ({ onTestFinished }) => { const child = spawn('node'); onTestFinished(() => child.kill()); await ready(); child.kill(); });",
     "test('x', async ({ onTestFinished: cleanUp }) => { const child = spawn('node'); cleanUp(() => child.kill()); await ready(); child.kill(); });",
