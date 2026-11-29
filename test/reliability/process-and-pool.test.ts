@@ -380,3 +380,47 @@ test('uncaught-exception-continues orders exit-code writes from eager and queued
     [3, 4, 5, 6, 7, 10],
   );
 });
+
+test('uncaught-exception-continues reads late callbacks in a wide microtask queue', () => {
+  const source = [
+    "process.on('uncaughtException', () => {",
+    '  queueMicrotask(() => {',
+    ...Array.from({ length: 32 }, () => '    queueMicrotask(() => {});'),
+    '    queueMicrotask(() => { process.exit(1); });',
+    '  });',
+    '});',
+  ].join('\n');
+  assert.deepEqual(scanHandler(source), []);
+});
+
+test('uncaught-exception-continues orders fulfilled Promise reactions with queued microtasks', () => {
+  const source = [
+    "process.on('uncaughtException', () => { queueMicrotask(() => { Promise.resolve().then(() => { process.exitCode = 1; }); }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+    "process.on('uncaughtException', () => { queueMicrotask(() => { (Promise['resolve'](1))['then']((() => { process.exitCode = 1; })); }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+    "process.on('uncaughtException', () => { queueMicrotask(() => { Promise.resolve(unknownValue).then(() => { process.exitCode = 1; }); }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+    "process.on('uncaughtException', (error) => { Promise.resolve().then(() => { throw error; }); });",
+    "process.on('uncaughtException', () => { Promise.resolve().then(() => { queueMicrotask(() => { process.exitCode = 1; }); }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+  ].join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    [3, 4],
+  );
+});
+
+test('uncaught-exception-continues evaluates call arguments before a synchronous helper', () => {
+  const source = [
+    "process.on('uncaughtException', () => {",
+    '  const mark = (_ignored: unknown) => { queueMicrotask(() => { process.exitCode = 1; }); };',
+    '  mark(queueMicrotask(() => { process.exitCode = undefined; }));',
+    '  process.exitCode = 1;',
+    '});',
+    "process.on('uncaughtException', () => {",
+    '  const clearCode = (_ignored: unknown) => { process.exitCode = undefined; };',
+    '  clearCode(process.exitCode = 1);',
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    [6],
+  );
+});

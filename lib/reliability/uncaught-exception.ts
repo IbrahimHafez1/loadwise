@@ -213,29 +213,64 @@ function skipsExitCodeOperand(node: Node, checker: CheckerAdapter): boolean {
   );
 }
 
+// Promise.resolve of a primitive is already fulfilled. Objects may require thenable assimilation.
+function isFulfilledPromiseReaction(call: CallExpression, checker: CheckerAdapter): boolean {
+  const then = unwrapExpression(call.expression);
+  if (call.arguments.length !== 1 || (!ts.isPropertyAccessExpression(then) && !ts.isElementAccessExpression(then)))
+    return false;
+  if (staticMemberName(then) !== 'then') return false;
+  const receiver = unwrapExpression(then.expression);
+  if (!ts.isCallExpression(receiver) || receiver.arguments.length > 1) return false;
+  const resolve = unwrapExpression(receiver.expression);
+  if (!ts.isPropertyAccessExpression(resolve) && !ts.isElementAccessExpression(resolve)) return false;
+  if (
+    staticMemberName(resolve) !== 'resolve' ||
+    !isUnshadowedGlobal(unwrapExpression(resolve.expression), 'Promise', checker)
+  )
+    return false;
+  const value = unwrapExpression(receiver.arguments[0]);
+  return (
+    value === undefined ||
+    isNonNullishLiteral(value) ||
+    value.kind === ts.SyntaxKind.NullKeyword ||
+    isUnshadowedGlobal(value, 'undefined', checker)
+  );
+}
+
 // A throw counts only when it leaves the handler, so one inside a `try` that has a `catch`, whose `finally` returns, or
 // inside a promise callback is not evidence. The last write to `process.exitCode` decides whether an exit status stays.
-function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
+function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undefined {
   let ends = false;
   let exitCodeRetained = false;
   const visitedHelpers = new Set<Node>();
-  const pendingMicrotasks: { callback: Node; callSites: readonly CallExpression[]; inExitCodeValue: boolean }[] = [];
-  // Keep recursively scheduled callbacks bounded without deduplicating separate queue entries.
-  const maxNestedMicrotasks = 32;
+  const pendingMicrotasks: {
+    callback: Node;
+    callSites: readonly CallExpression[];
+    inExitCodeValue: boolean;
+    swallowed: boolean;
+  }[] = [];
+  // The source span bounds the cost of modeling repeated nested registrations without capping shallow siblings at a fixed width.
+  const nestedMicrotaskBudget = handler.end - handler.pos;
   let nestedMicrotasks = 0;
+  let queueComplete = true;
   let microtaskCallSites: readonly CallExpression[] = [];
-  const queuesMicrotask = (call: CallExpression) =>
-    isUnshadowedGlobal(unwrapExpression(call.expression), 'queueMicrotask', checker);
-  const enqueueMicrotask = (call: CallExpression, inExitCodeValue: boolean): void => {
+  const queuedCallbackKind = (call: CallExpression): 'microtask' | 'promise' | undefined => {
+    if (isUnshadowedGlobal(unwrapExpression(call.expression), 'queueMicrotask', checker)) return 'microtask';
+    if (isFulfilledPromiseReaction(call, checker)) return 'promise';
+  };
+  const enqueueMicrotask = (call: CallExpression, inExitCodeValue: boolean, swallowed: boolean): void => {
     const argument = unwrapExpression(call.arguments[0]);
     if (argument === undefined || microtaskCallSites.includes(call)) return;
     const callback = ts.isFunctionLike(argument) ? argument : localFunction(argument, handler, checker);
     if (callback === undefined) return;
     if (microtaskCallSites.length > 0) {
-      if (nestedMicrotasks >= maxNestedMicrotasks) return;
+      if (nestedMicrotasks >= nestedMicrotaskBudget) {
+        queueComplete = false;
+        return;
+      }
       nestedMicrotasks++;
     }
-    pendingMicrotasks.push({ callback, callSites: [...microtaskCallSites, call], inExitCodeValue });
+    pendingMicrotasks.push({ callback, callSites: [...microtaskCallSites, call], inExitCodeValue, swallowed });
   };
   const visitChildren = (node: Node, swallowed: boolean, inExitCodeValue = false): void => {
     ts.forEachChild(node, (child) => {
@@ -247,7 +282,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
       if (
         ts.isCallExpression(node) &&
         node.arguments[0] === child &&
-        queuesMicrotask(node) &&
+        queuedCallbackKind(node) !== undefined &&
         ts.isFunctionLike(unwrapExpression(node.arguments[0]))
       )
         return;
@@ -266,13 +301,12 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
     visitedHelpers.add(helper);
     visitChildren(helper, swallowed || isAsyncFunction(helper), inExitCodeValue);
   };
-  const visitCalledHelpers = (call: CallExpression, swallowed: boolean, inExitCodeValue: boolean): void => {
-    if (queuesMicrotask(call)) {
-      enqueueMicrotask(call, inExitCodeValue);
+  const visitScheduledHelpers = (call: CallExpression, inExitCodeValue: boolean): void => {
+    const queuedKind = queuedCallbackKind(call);
+    if (queuedKind !== undefined) {
+      enqueueMicrotask(call, inExitCodeValue, queuedKind === 'promise');
       return;
     }
-    const callee = localFunction(call.expression, handler, checker);
-    if (callee) visitHelper(callee, swallowed);
     const name = deferredCallbackName(call, checker);
     if (name === undefined) return;
     // A named function handed to a scheduler runs later, like an inline callback.
@@ -294,19 +328,23 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
       if (node.catchClause) visit(node.catchClause, swallowed || cancelsThrow, inExitCodeValue);
       if (node.finallyBlock) visit(node.finallyBlock, swallowed, inExitCodeValue);
     } else {
-      if (ts.isCallExpression(node)) visitCalledHelpers(node, swallowed, inExitCodeValue);
+      if (ts.isCallExpression(node)) visitScheduledHelpers(node, inExitCodeValue);
       visitChildren(node, swallowed, inExitCodeValue);
+      if (!ends && ts.isCallExpression(node)) {
+        const callee = localFunction(node.expression, handler, checker);
+        if (callee) visitHelper(callee, swallowed);
+      }
     }
   };
   visitChildren(handler, isAsyncFunction(handler));
   // Queued microtasks run after the handler's synchronous writes, in the order they were queued.
-  for (const { callback, callSites, inExitCodeValue } of pendingMicrotasks) {
+  for (const { callback, callSites, inExitCodeValue, swallowed } of pendingMicrotasks) {
     if (ends) break;
     microtaskCallSites = callSites;
     visitedHelpers.clear();
-    visitHelper(callback, false, inExitCodeValue);
+    visitHelper(callback, swallowed, inExitCodeValue);
   }
-  return ends || exitCodeRetained;
+  return ends || (queueComplete ? exitCodeRetained : undefined);
 }
 
 // The handler's code when it is written in place or is a function, method or property of this file; undefined when it
@@ -326,7 +364,7 @@ function checkUncaughtException(sourceFile: SourceFile, file: string, checker: C
   walkNodes(sourceFile, (node) => {
     if (!ts.isCallExpression(node) || !isProcessListenerCall(node, checker)) return;
     const body = node.arguments[1] && handlerBody(node.arguments[1], checker);
-    if (!body || endsOrRethrows(body, checker)) return;
+    if (!body || endsOrRethrows(body, checker) !== false) return;
     const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
     findings.push({
       file,
