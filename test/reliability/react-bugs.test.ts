@@ -580,3 +580,10 @@ test('next-server-env-in-client sees a typeof window guard through type assertio
     assert.deepEqual(reports(guard), [], guard);
   assert.deepEqual(reports("(typeof window as string) !== 'undefined'"), ['next-server-env-in-client']);
 });
+
+test('react-state-mutated-in-place drops an alias once it is reassigned', () => {
+  const copied = 'let alias = items as number[]; alias = [...alias]; alias.push(item); setItems(items);';
+  assert.deepEqual(mutationReports(copied), []);
+  const restored = 'let alias = items; alias = []; alias = items; alias.push(item); setItems(items);';
+  assert.deepEqual(mutationReports(restored), ['react-state-mutated-in-place']);
+});

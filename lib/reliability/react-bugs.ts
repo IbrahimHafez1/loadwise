@@ -308,13 +308,22 @@ function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Map<objec
   }
 }
 
-// `const alias = items` makes `alias` another name for the same state value.
+// `const alias = items` makes `alias` another name for the same state value, until it is assigned something else.
 function recordAlias(node: Node, checker: CheckerAdapter, aliases: Map<object, object>) {
-  if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
-  const source = stateSymbolOfRoot(node.initializer, checker, aliases);
-  const initializer = unwrapExpression(node.initializer);
-  const aliasSymbol = checker.getSymbolAtLocation(node.name);
-  if (source && aliasSymbol && ts.isIdentifier(initializer)) aliases.set(aliasSymbol, source);
+  let name: Node;
+  let value: Expression;
+  if (ts.isVariableDeclaration(node) && node.initializer) {
+    name = node.name;
+    value = node.initializer;
+  } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    name = node.left;
+    value = node.right;
+  } else return;
+  const aliasSymbol = ts.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
+  if (!aliasSymbol) return;
+  const source = stateSymbolOfRoot(value, checker, aliases);
+  if (source && ts.isIdentifier(unwrapExpression(value))) aliases.set(aliasSymbol, source);
+  else aliases.delete(aliasSymbol);
 }
 
 function isCallbackArgument(node: Node): boolean {
