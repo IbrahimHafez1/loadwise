@@ -630,3 +630,10 @@ test('react-state-mutated-in-place keeps the target a write had before its value
     assert.deepEqual(mutationReports(original), ['react-state-mutated-in-place'], operator);
   }
 });
+
+test('react-state-mutated-in-place keeps the target a write had before its computed key ran', () => {
+  const copied = 'let alias = [...items]; alias[(alias = items, 0)] = item; setItems(items);';
+  assert.deepEqual(mutationReports(copied), []);
+  const original = 'let alias = items; alias[(alias = [...items], 0)] = item; setItems(items);';
+  assert.deepEqual(mutationReports(original), ['react-state-mutated-in-place']);
+});

@@ -338,8 +338,8 @@ function isCallbackArgument(node: Node): boolean {
 // Callbacks passed straight to a call (`items.forEach(...)`) run as part of the function; a nested helper that is
 // only declared does not, and is checked as a function of its own.
 // Two branches of one `if` or `?:` never both run, so each is walked with the facts known before the branch.
-// A call's receiver and an assignment's target are fixed before the arguments or value run, so `beforeOperands` sees
-// the aliases as they were then.
+// A call's receiver and an assignment's target are fixed before the arguments, computed key or value run, so
+// `beforeOperands` sees the aliases as they were then.
 function walkRunningCode(
   root: Node,
   visit: (node: Node) => void,
@@ -361,8 +361,11 @@ function walkRunningCode(
       beforeOperands(node);
       node.arguments.forEach(walk);
     } else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-      walk(node.left);
+      const target = unwrapExpression(node.left);
+      const key = ts.isElementAccessExpression(target) ? target.argumentExpression : undefined;
+      walk(ts.isElementAccessExpression(target) ? target.expression : node.left);
       beforeOperands(node);
+      if (key) walk(key);
       walk(node.right);
     } else {
       ts.forEachChild(node, walk);
