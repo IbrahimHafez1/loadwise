@@ -8,6 +8,7 @@ import { isRecord } from './system/is-record.js';
 import { isTempRoot } from './project-root.js';
 import * as ts from 'typescript';
 import { listFiles } from '../maintainability/cli/inputs.js';
+import { workspaceGitEntries } from '../maintainability/cli/git-inventory.js';
 
 export interface WorkspaceDirectory {
   name: string;
@@ -164,6 +165,10 @@ function packageDirectories(root: string, patterns: readonly string[], target?: 
   return [...included].filter((directory) => isFile(path.join(directory, 'package.json'))).sort();
 }
 
+function declaredWorkspaceDirectories(root: string): string[] {
+  return packageDirectories(root, workspacePatterns(root));
+}
+
 function isWorkspaceMember(root: string, directory: string): boolean {
   return packageDirectories(root, workspacePatterns(root), directory).some(
     (member) => path.relative(member, directory) === '',
@@ -175,7 +180,7 @@ function isWorkspaceMember(root: string, directory: string): boolean {
 function discoverWorkspaces(root: string): { packages: WorkspacePackage[]; withoutConfig: WorkspaceDirectory[] } {
   const packages: WorkspacePackage[] = [];
   const withoutConfig: WorkspaceDirectory[] = [];
-  for (const directory of packageDirectories(root, workspacePatterns(root))) {
+  for (const directory of declaredWorkspaceDirectories(root)) {
     const manifestName = readJson(path.join(directory, 'package.json'))?.name;
     const name = typeof manifestName === 'string' ? manifestName : path.relative(root, directory);
     const config = projectConfig(directory);
@@ -331,13 +336,21 @@ function workspaceFolderExclusions(directory: string, patterns: readonly string[
   );
 }
 
+type WorkspaceFileInventory = (directory: string, exclude?: readonly string[]) => readonly string[];
+
+function workspaceFileInventory(root: string, shareRepositoryListings: boolean): WorkspaceFileInventory {
+  if (!shareRepositoryListings) return listFiles;
+  const gitEntries = workspaceGitEntries(root);
+  return (directory, exclude) => listFiles(directory, exclude, undefined, gitEntries);
+}
+
 // The sources of a Node package without a config of its own, which are checked with the standalone
 // defaults (ES2022, NodeNext). A workspace root keeps to its packages' configs unless it publishes
 // code of its own, which is then checked outside the package folders. A source under a sub-folder's
 // own tsconfig.json or jsconfig.json needs that config's settings, such as paths and decorators, so
 // that folder is left out rather than checked with defaults that would misread it and let fixes
 // through.
-function configlessCoverage(directory: string) {
+function configlessCoverage(directory: string, inventory: WorkspaceFileInventory = listFiles) {
   const manifestFile = path.join(directory, 'package.json');
   if (!isFile(manifestFile) || projectConfig(directory)) return undefined;
   const patterns = workspacePatterns(directory);
@@ -345,7 +358,7 @@ function configlessCoverage(directory: string) {
   const packageFolders = workspaceFolderExclusions(directory, patterns);
   const sources: string[] = [];
   const skippedSources: string[] = [];
-  for (const file of listFiles(directory, packageFolders)) {
+  for (const file of inventory(directory, packageFolders)) {
     if (!implementationSource.test(file)) continue;
     const destination = hasNestedSourceConfig(directory, file) ? skippedSources : sources;
     destination.push(path.resolve(directory, file));
@@ -371,9 +384,9 @@ function requireCompleteConfiglessSources(
 }
 
 // A workspace root that publishes code of its own, as a workspace checked beside its packages.
-function workspaceRootSources(root: string) {
+function workspaceRootSources(root: string, inventory: WorkspaceFileInventory = listFiles) {
   if (!workspacePatterns(root).length) return undefined;
-  const coverage = configlessCoverage(root);
+  const coverage = configlessCoverage(root, inventory);
   if (!coverage) return undefined;
   const name = readJson(path.join(root, 'package.json'))?.name;
   return { name: typeof name === 'string' ? name : '.', directory: root, ...coverage };
@@ -414,15 +427,19 @@ function missingWorkspaceSourcesDetail(root: string): string {
 
 // Check which files a selected package leaves to nested workspaces, accounting for children
 // selected independently by the outer workspace.
-function workspacePackageCoverage(directory: string, selectedDirectories: readonly string[]) {
-  const coverage = configlessCoverage(directory);
+function workspacePackageCoverage(
+  directory: string,
+  selectedDirectories: readonly string[],
+  inventory: WorkspaceFileInventory,
+) {
+  const coverage = configlessCoverage(directory, inventory);
   const children = packageDirectories(directory, workspacePatterns(directory));
   const selectedChildren = selectedDirectories.filter((child) => child !== directory && isWithin(directory, child));
   const outsideSelectedChildren = (file: string) => !selectedChildren.some((child) => isWithin(child, file));
 
   const nestedWorkspaceSkips =
     !coverage || children.length
-      ? listFiles(directory)
+      ? inventory(directory)
           .filter((file) => implementationSource.test(file))
           .map((file) => path.resolve(directory, file))
           .filter(
@@ -437,10 +454,12 @@ function workspacePackageCoverage(directory: string, selectedDirectories: readon
 }
 
 // Packages without a config whose sources cannot all be checked with the standalone defaults.
-function uncheckedWorkspaces({ packages, withoutConfig }: ReturnType<typeof discoverWorkspaces>) {
+function uncheckedWorkspaces(root: string) {
+  const { packages, withoutConfig } = discoverWorkspaces(root);
+  const inventory = workspaceFileInventory(root, withoutConfig.length > 1);
   const directories = [...packages, ...withoutConfig].map(({ directory }) => directory);
   return withoutConfig.filter(
-    ({ directory }) => workspacePackageCoverage(directory, directories).skippedSources.length,
+    ({ directory }) => workspacePackageCoverage(directory, directories, inventory).skippedSources.length,
   );
 }
 
@@ -465,6 +484,7 @@ function missingPackageBase(diagnostic: ts.Diagnostic): string | undefined {
 }
 
 export {
+  declaredWorkspaceDirectories,
   coveringConfig,
   discoverWorkspaces,
   isWithin,
@@ -480,6 +500,7 @@ export {
   uncheckedWorkspaces,
   workspacePackageCoverage,
   isProjectDirectory,
+  workspaceFileInventory,
   isWorkspaceMember,
   workspacePackagesAround,
   workspaceRootSources,

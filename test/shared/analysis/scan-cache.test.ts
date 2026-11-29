@@ -7,8 +7,8 @@ import test from 'node:test';
 import { createTempDirectory, removeTempDirectory } from '../temp-project.js';
 import type { TestContext } from 'node:test';
 
-import { runChecker } from '../../../lib/shared/reporting/pillars.js';
-import { stats } from '../../../lib/shared/analysis/scan-cache.js';
+import { runChecker, runPillars, selectPillars } from '../../../lib/shared/reporting/pillars.js';
+import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -68,6 +68,37 @@ test('an identical rerun replays the stored report byte for byte', async (contex
   assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
   assert.ok([0, 1].includes(first.code), first.stderr);
   assert.deepEqual(second, first);
+});
+
+test('checkers started together hash repository files once and the next check hashes them afresh', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const source = path.join(root, 'math.ts');
+  const config = path.join(root, 'tsconfig.json');
+  fs.writeFileSync(path.join(root, '.gitignore'), 'tsconfig.json\n');
+  fs.writeFileSync(config, '{}');
+  const reads = context.mock.method(fs, 'readFileSync');
+  const scan = () =>
+    runPillars(
+      selectPillars({ only: 'perf,maint' }).map((pillar) => ({
+        ...pillar,
+        run: () => cachedRun([pillar.name, '--json'], root, async () => ({ code: 0, stdout: pillar.name, stderr: '' })),
+      })),
+      () => ({ directory: root, flags: ['--json'], workspaces: [], relative: (target) => target }),
+    );
+  const fileReads = (name: string) =>
+    reads.mock.calls.filter(
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.basename(filename) === name,
+    ).length;
+  const first = await scan();
+  assert.equal(fileReads('math.ts'), 1);
+  assert.equal(fileReads('tsconfig.json'), 1);
+  fs.appendFileSync(source, '\nexport const extra = 1;\n');
+  const before = counts();
+  assert.deepEqual(await scan(), first);
+  assert.equal(fileReads('math.ts'), 2);
+  assert.equal(fileReads('tsconfig.json'), 2);
+  assert.deepEqual(delta(before), { hits: 0, misses: 2, bypasses: 0 });
 });
 
 test('an install that rewrites node_modules misses even though git ignores it', async (context) => {
@@ -148,3 +179,123 @@ test('editing a gitignored loadwise.config.json misses the cache', async (contex
   await runChecker(['maint', '.', '--json'], root);
   assert.deepEqual(delta(before), { hits: 0, misses: 1, bypasses: 0 });
 });
+
+test('an explicitly named config outside the repository still invalidates the scan', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const external = project(context, { git: false });
+  const config = path.join(external, 'custom.json');
+  fs.writeFileSync(path.join(external, 'extra.ts'), 'export {};\n');
+  fs.writeFileSync(config, '{"files":["math.ts"]}');
+  const scan = () => runChecker(['perf', `--project=${config}`, '--json', '--engine', 'js'], root);
+
+  const before = counts();
+  const initial = await scan();
+  assert.equal(JSON.parse(initial.stdout).scannedFiles, 1);
+  assert.deepEqual(await scan(), initial);
+
+  fs.writeFileSync(config, '{"files":["math.ts","extra.ts"]}');
+  const updated = await scan();
+  assert.equal(JSON.parse(updated.stdout).scannedFiles, 2);
+  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
+});
+
+test('an outer scan bypasses the cache when Git lists an embedded repository', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const nested = path.join(root, 'embedded');
+  const config = path.join(nested, 'tsconfig.json');
+  fs.mkdirSync(nested);
+  const setupGit = (cwd: string, args: string[]) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  setupGit(nested, ['init', '-q']);
+  fs.writeFileSync(path.join(nested, '.gitignore'), 'tsconfig.json\n');
+  fs.writeFileSync(path.join(nested, 'read.ts'), 'export const value = 1;\n');
+  assert.ok(setupGit(root, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').includes('embedded/'));
+
+  const scan = () => runChecker(['perf', '-p', '.', '--json', '--engine', 'js'], root);
+  const before = counts();
+  const initial = await scan();
+  assert.equal(initial.code, 0, initial.stdout + initial.stderr);
+  assert.equal(JSON.parse(initial.stdout).scannedFiles, 2);
+
+  fs.writeFileSync(config, '{}');
+  const configured = await scan();
+  assert.equal(configured.code, 0, configured.stdout + configured.stderr);
+  assert.equal(JSON.parse(configured.stdout).scannedFiles, 1);
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 2 });
+});
+
+test('declared workspace scans cache normal packages and bypass ignored embedded repositories', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const workspaceRoot = path.join(root, 'workspace');
+  const nested = path.join(workspaceRoot, 'embedded');
+  const config = path.join(nested, 'src', 'tsconfig.json');
+  fs.mkdirSync(path.dirname(config), { recursive: true });
+  fs.writeFileSync(path.join(workspaceRoot, 'package.json'), '{"workspaces":["embedded"]}');
+  fs.writeFileSync(path.join(nested, 'package.json'), '{"name":"embedded"}');
+  fs.writeFileSync(path.join(nested, '.gitignore'), 'tsconfig.json\n');
+  fs.writeFileSync(path.join(nested, 'index.ts'), 'export const entry = 1;\n');
+  fs.writeFileSync(path.join(nested, 'src', 'read.ts'), 'export const value = 1;\n');
+
+  const scan = () => runChecker(['perf', '-p', 'workspace', '--json', '--engine', 'js'], root);
+  const beforeNormal = counts();
+  const normal = await scan();
+  assert.equal(normal.code, 0, normal.stdout + normal.stderr);
+  assert.equal(JSON.parse(normal.stdout).scannedFiles, 2);
+  assert.deepEqual(await scan(), normal);
+  assert.deepEqual(delta(beforeNormal), { hits: 1, misses: 1, bypasses: 0 });
+
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: nested, windowsHide: true }).status, 0);
+  fs.writeFileSync(path.join(root, '.gitignore'), '/workspace/embedded/\n');
+  const beforeEmbedded = counts();
+  const initial = await scan();
+  assert.equal(initial.code, 0, initial.stdout + initial.stderr);
+  assert.equal(JSON.parse(initial.stdout).scannedFiles, 2);
+
+  fs.writeFileSync(config, '{}');
+  const configured = await scan();
+  assert.equal(configured.code, 0, configured.stdout + configured.stderr);
+  assert.equal(JSON.parse(configured.stdout).scannedFiles, 1);
+  assert.deepEqual(delta(beforeEmbedded), { hits: 0, misses: 0, bypasses: 2 });
+});
+
+for (const configName of ['tsconfig.json', 'jsconfig.json']) {
+  test(`adding or removing a gitignored nested ${configName} invalidates configless coverage`, async (context) => {
+    isolateCache(context);
+    const root = project(context);
+    const nestedConfig = path.join(root, 'src', configName);
+    fs.writeFileSync(path.join(root, 'math.ts'), 'export {};\n');
+    fs.writeFileSync(path.join(root, '.gitignore'), `src/${configName}\n`);
+    fs.mkdirSync(path.join(root, 'src'));
+    fs.writeFileSync(
+      path.join(root, 'src', 'read.ts'),
+      "import fs from 'node:fs'; export async function load(file: string) { return fs.readFileSync(file); }\n",
+    );
+    fs.writeFileSync(nestedConfig, '{}');
+    const scan = () => runChecker(['perf', '-p', '.', '--json', '--engine', 'js'], root);
+
+    const before = counts();
+    const initial = await scan();
+    assert.equal(initial.code, 0, initial.stdout + initial.stderr);
+    assert.equal(JSON.parse(initial.stdout).scannedFiles, 1);
+    assert.deepEqual(await scan(), initial);
+
+    fs.unlinkSync(nestedConfig);
+    const unconfigured = await scan();
+    assert.equal(JSON.parse(unconfigured.stdout).scannedFiles, 2);
+    assert.equal(unconfigured.code, 1, unconfigured.stdout + unconfigured.stderr);
+    assert.ok(JSON.parse(unconfigured.stdout).findings.some(({ file }: { file: string }) => file === 'src/read.ts'));
+    assert.deepEqual(await scan(), unconfigured);
+
+    fs.writeFileSync(nestedConfig, '{}');
+    assert.deepEqual(await scan(), initial);
+    fs.writeFileSync(nestedConfig, '{"compilerOptions":{"strict":true}}');
+    assert.deepEqual(await scan(), initial);
+    assert.deepEqual(delta(before), { hits: 3, misses: 3, bypasses: 0 });
+  });
+}

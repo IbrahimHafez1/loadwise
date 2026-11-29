@@ -13,7 +13,7 @@ import {
 import type { Finding } from '../types.js';
 import type { PillarName } from '../types/pillar-name.js';
 import type { ChildRun, PillarDefinition, PillarRunOptions } from '../types/checker-run.js';
-import { cachedRun } from '../analysis/scan-cache.js';
+import { cachedRun, withSharedInputFingerprint } from '../analysis/scan-cache.js';
 import { isRecord } from '../system/is-record.js';
 import { rulesByPillar } from '../rule-registry.js';
 import { hasInfrastructureFiles } from '../../security/files/index.js';
@@ -343,11 +343,11 @@ async function runPillars(
       sourcePillarNames.has(pillar.name) &&
       (pillar.name !== 'a11y' || hasFrontendSourcesInWorkspaces(options(pillar).directory, options(pillar).workspaces)),
   );
-  if (shared.length < 2) return Promise.all(selected.map((pillar) => pillar.run(options(pillar))));
-  const sharedRun = runSharedSourceCheck(shared, options);
-  const runs = await Promise.all(
-    selected.map((pillar) => (shared.includes(pillar) ? sharedRun : pillar.run(options(pillar)))),
-  );
+  const runs = await withSharedInputFingerprint(() => {
+    if (shared.length < 2) return Promise.all(selected.map((pillar) => pillar.run(options(pillar))));
+    const sharedRun = runSharedSourceCheck(shared, options);
+    return Promise.all(selected.map((pillar) => (shared.includes(pillar) ? sharedRun : pillar.run(options(pillar)))));
+  });
   return runs.map((run, index) => (run && 'reports' in run ? run.reports[selected[index].jsonKey] : run));
 }
 

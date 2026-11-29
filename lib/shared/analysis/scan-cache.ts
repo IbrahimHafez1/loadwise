@@ -8,8 +8,9 @@ import { writeFileAtomic } from '../system/atomic-write.js';
 import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
+import { declaredWorkspaceDirectories } from '../workspaces.js';
 
-const formatVersion = 1;
+const formatVersion = 2;
 const maxEntries = 20;
 const gitListBuffer = 1 << 28;
 const cacheableCommands = new Set(['check', 'perf', 'rel', 'maint', 'sec', 'a11y']);
@@ -38,6 +39,19 @@ const cacheableExitCodes = new Set([0, 1]);
 
 const stats = { hits: 0, misses: 0, bypasses: 0 };
 let toolFingerprint: string | undefined;
+type InputSnapshot = { fingerprint: string; coversWorkspaces(directory: string): boolean };
+let launchFingerprints: Map<string, InputSnapshot | undefined> | undefined;
+
+export function withSharedInputFingerprint<Result>(launch: () => Result): Result {
+  const previous = launchFingerprints;
+  launchFingerprints = new Map();
+  try {
+    return launch();
+  } finally {
+    // Only the synchronous launch shares a snapshot. Later checkers should observe newer edits.
+    launchFingerprints = previous;
+  }
+}
 
 function sha1(content: string | Buffer): string {
   return crypto.createHash('sha1').update(content).digest('hex');
@@ -101,16 +115,107 @@ const installMarkers = [
   'node_modules/.pnpm/lock.yaml',
 ];
 
+const projectConfigNames = ['tsconfig.json', 'jsconfig.json'];
+const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
+
+function addConfigDirectories(directories: Set<string>, directory: string): void {
+  for (let folder = directory; !directories.has(folder); folder = path.posix.dirname(folder)) {
+    directories.add(folder);
+  }
+}
+
+function projectConfigHash(absolute: string): string | undefined {
+  try {
+    const stat = fs.statSync(absolute, { throwIfNoEntry: false });
+    if (stat?.isFile()) return fileHash(absolute, stat);
+  } catch {
+    // An indexed path can have a missing or replaced parent in the working tree.
+  }
+}
+
+// Configless discovery checks source ancestors on disk, including markers Git ignores.
+function hashIgnoredProjectConfigs(
+  hash: crypto.Hash,
+  topLevel: string,
+  relativeCwd: string,
+  names: ReadonlySet<string>,
+): void {
+  const directories = new Set(['.']);
+  addConfigDirectories(directories, relativeCwd || '.');
+  for (const name of names) {
+    if (projectInputs.test(name)) addConfigDirectories(directories, path.posix.dirname(name));
+  }
+  for (const directory of directories) {
+    for (const configName of projectConfigNames) {
+      const name = path.posix.join(directory, configName);
+      if (names.has(name)) continue;
+      const configHash = projectConfigHash(path.join(topLevel, name));
+      if (configHash !== undefined) hash.update(`\0project-config\0${name}\0${configHash}`);
+    }
+  }
+}
+
+// Declared workspace globs are expanded on disk and can select a separate repository ignored by
+// the outer Git listing. Share these checks across pillars using the same input snapshot.
+function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputSnapshot['coversWorkspaces'] {
+  const checkedAncestors = new Set([path.normalize(topLevel)]);
+  const coveredDirectories = new Map<string, boolean>();
+  const coveredByRepository = (directory: string): boolean => {
+    const canonical = fs.realpathSync.native(directory);
+    const relative = path.relative(topLevel, canonical);
+    if (path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) return false;
+    const ancestors: string[] = [];
+    for (let folder = canonical; !checkedAncestors.has(folder); folder = path.dirname(folder)) {
+      if (!path.relative(topLevel, folder)) break;
+      if (fs.lstatSync(path.join(folder, '.git'), { throwIfNoEntry: false })) return false;
+      ancestors.push(folder);
+    }
+    for (const folder of ancestors) checkedAncestors.add(folder);
+    return true;
+  };
+  return (directory) => {
+    const earlier = coveredDirectories.get(directory);
+    if (earlier !== undefined) return earlier;
+    let covered = false;
+    try {
+      const canonical = fs.realpathSync.native(directory);
+      covered =
+        coveredByRepository(canonical) &&
+        declaredWorkspaceDirectories(canonical).every((workspace) => {
+          const manifest = path.relative(topLevel, path.join(workspace, 'package.json')).split(path.sep).join('/');
+          return names.has(manifest) && coveredByRepository(workspace);
+        });
+    } catch {
+      // Let the checker handle invalid or unreadable workspace paths and manifests.
+    }
+    coveredDirectories.set(directory, covered);
+    return covered;
+  };
+}
+
 // Checkers may read ancestor configs and repository-level files, so the whole repository is the
 // input set. Undefined outside git, where no cache is used.
-function inputFingerprint(cwd: string): string | undefined {
+function inputFingerprint(cwd: string): InputSnapshot | undefined {
   const topLevel = git(cwd, ['rev-parse', '--show-toplevel'])?.trim();
   if (!topLevel) return undefined;
   const listing = git(topLevel, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (listing === undefined) return undefined;
-  const names = [...new Set(listing.split('\0').filter(Boolean))].sort();
+  const names = new Set(listing.split('\0').filter(Boolean).sort());
   const hash = crypto.createHash('sha256').update(topLevel);
-  for (const name of names) hash.update(`\0${name}\0${fileHash(path.join(topLevel, name))}`);
+  // Match Git's canonical paths when cwd is a symlink or uses a Windows short name.
+  let relativeCwd: string;
+  try {
+    relativeCwd = path.relative(topLevel, fs.realpathSync.native(cwd));
+  } catch {
+    return undefined;
+  }
+  for (const name of names) {
+    const digest = fileHash(path.join(topLevel, name));
+    // Git lists embedded repositories as a single path, while checkers can read files inside them.
+    if (digest === undefined) return undefined;
+    hash.update(`\0${name}\0${digest}`);
+  }
+  hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names);
   const unindexedConfigs = new Set<string>();
   for (const directory of new Set([topLevel, path.resolve(cwd)])) {
     for (const configName of ['loadwise-baseline.json', 'loadwise.config.json']) {
@@ -125,43 +230,52 @@ function inputFingerprint(cwd: string): string | undefined {
   for (const filename of [...unindexedConfigs].sort()) {
     hash.update(`\0config\0${filename}\0${fileHash(filename)}`);
   }
-  return hash.digest('hex');
+  return { fingerprint: hash.digest('hex'), coversWorkspaces: workspaceCoverage(topLevel, names) };
 }
 
 const maxHashedFileBytes = 16 * 1024 * 1024;
 
-function fileHash(absolute: string, existingStat?: fs.Stats): string {
+function fileHash(absolute: string, existingStat?: fs.Stats): string | undefined {
   try {
     const stat = existingStat ?? fs.lstatSync(absolute);
     if (stat.isSymbolicLink()) return `symlink:${sha1(fs.readlinkSync(absolute))}`;
+    if (stat.isDirectory()) return undefined;
     if (!stat.isFile()) return `special:${stat.mode}`;
     if (binaryExtensions.has(path.extname(absolute).toLowerCase()) || stat.size > maxHashedFileBytes) {
       return `size:${stat.size}:${stat.mtimeMs}`;
     }
     return sha1(fs.readFileSync(absolute));
   } catch {
-    // Deleted tracked files, submodule folders and unreadable entries still count as distinct
-    // states.
+    // Deleted tracked files and unreadable entries still count as distinct states.
     return 'missing';
   }
 }
 
 function cacheKey(args: readonly string[], cwd: string): string | undefined {
-  const inputs = inputFingerprint(cwd);
-  if (!inputs) return undefined;
+  const directory = path.resolve(cwd);
+  if (launchFingerprints && !launchFingerprints.has(directory)) {
+    launchFingerprints.set(directory, inputFingerprint(directory));
+  }
+  const inputs = launchFingerprints ? launchFingerprints.get(directory) : inputFingerprint(directory);
+  if (!inputs?.coversWorkspaces(directory)) return undefined;
   const environment = Object.keys(process.env)
     .filter((name) => name.startsWith('LOADWISE_') && name !== 'LOADWISE_NO_CACHE')
     .sort()
     .map((name) => `${name}=${process.env[name]}`);
   // A config file named in the args may live outside the repository.
-  const namedFiles = args.map((arg) => {
+  const namedFiles: string[] = [];
+  for (const arg of args) {
     const candidate = arg.startsWith('-') && arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
-    if (!candidate) return '';
+    if (!candidate) {
+      namedFiles.push('');
+      continue;
+    }
     const absolute = path.resolve(cwd, candidate);
     const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
-    return stat?.isFile() ? fileHash(absolute, stat) : '';
-  });
-  const parts = [formatVersion, loadwiseFingerprint(), path.resolve(cwd), args, namedFiles, environment, inputs];
+    if (stat?.isDirectory() && !inputs.coversWorkspaces(absolute)) return undefined;
+    namedFiles.push(stat?.isFile() ? (fileHash(absolute, stat) ?? '') : '');
+  }
+  const parts = [formatVersion, loadwiseFingerprint(), directory, args, namedFiles, environment, inputs.fingerprint];
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 

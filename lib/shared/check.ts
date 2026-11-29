@@ -14,7 +14,6 @@ import type { ChildRun, CheckerReport, PillarDefinition, PillarRunOptions } from
 import type { OutputFormat, ReportEntry } from './types/report-formats.js';
 import type { LoadwiseSettings } from './types/settings.js';
 import {
-  discoverWorkspaces,
   projectConfig,
   requireCompleteConfiglessSources,
   requireCompleteWorkspaceSources,
@@ -268,7 +267,7 @@ async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
   const options = parseCheckArgs(checkers ? ['--json', '--only', checkers.join(',')] : ['--json']);
   if (options.selected.some(({ name }) => name !== 'maint') && !projectConfig(options.directory)) {
     // A package the scan skips could hold callers a fix breaks.
-    requireCompleteWorkspaceSources(uncheckedWorkspaces(discoverWorkspaces(options.directory)));
+    requireCompleteWorkspaceSources(uncheckedWorkspaces(options.directory));
     requireCompleteConfiglessSources(options.directory);
   }
   const runs = await scanCheck(options);
