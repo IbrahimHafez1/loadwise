@@ -32,71 +32,71 @@ Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.
 
 {/* loadwise:rules:start checker=performance group=source-checks */}
 
-- [`angular-default-change-detection`](/rules/angular-default-change-detection) (low): An Angular component uses default change detection instead of OnPush, so its subtree is re-checked on every event.
-- [`angular-ngfor-missing-trackby`](/rules/angular-ngfor-missing-trackby) (low): An \*ngFor has no trackBy, so a list replaced with new objects recreates the DOM of every item.
-- [`angular-subscribe-without-cleanup`](/rules/angular-subscribe-without-cleanup) (medium): An RxJS subscription in a component has no completing operator or ngOnDestroy unsubscribe and keeps running after destruction.
-- [`array-repeated-find`](/rules/array-repeated-find) (medium): An array is searched with find or findIndex repeatedly where a Map lookup would do.
-- [`array-repeated-membership`](/rules/array-repeated-membership) (medium): An array is tested with includes or indexOf repeatedly where a Set would do.
-- [`dom-layout-thrashing`](/rules/dom-layout-thrashing) (medium): A loop reads layout metrics and mutates DOM styles or classes, forcing a reflow on each iteration.
-- [`dom-listener-without-cleanup`](/rules/dom-listener-without-cleanup) (low): A window or document listener uses an inline function with no AbortSignal or once, so it can never be removed.
-- [`dom-unthrottled-scroll-resize`](/rules/dom-unthrottled-scroll-resize) (low): A scroll, resize, mousemove, wheel or touch listener runs unthrottled work (or is non-passive) on the main thread.
-- [`express-missing-compression`](/rules/express-missing-compression) (low): An Express server registers no response compression middleware.
-- [`external-call-in-transaction`](/rules/external-call-in-transaction) (high): An external call is awaited inside a database transaction, holding its connection and locks.
-- [`filter-for-existence`](/rules/filter-for-existence) (low): filter(...).length is used only to test whether any element matches.
-- [`frontend-barrel-heavy-import`](/rules/frontend-barrel-heavy-import) (low): A client module imports the whole of lodash or moment instead of subpaths or a lighter library.
-- [`graphql-n-plus-one-resolver`](/rules/graphql-n-plus-one-resolver) (high): A GraphQL field resolver executes a database or HTTP query per parent item without DataLoader batching.
-- [`heavy-media-in-request-handler`](/rules/heavy-media-in-request-handler) (medium): Heavy image (sharp) or PDF rendering runs directly inside an HTTP request handler.
-- [`json-roundtrip-clone`](/rules/json-roundtrip-clone) (low): A value is deep-cloned with JSON.parse(JSON.stringify(...)) on a request path.
-- [`json-stringify-in-loop`](/rules/json-stringify-in-loop) (medium): JSON.stringify runs inside a loop instead of serializing once or streaming.
-- [`list-count-per-request`](/rules/list-count-per-request) (medium): A list endpoint runs a full count query on every request.
-- [`list-query-overfetch`](/rules/list-query-overfetch) (medium): A list query loads large columns or nested relations without a narrow projection.
-- [`llm-call-without-max-tokens`](/rules/llm-call-without-max-tokens) (medium): An OpenAI chat or responses call sets no output token limit.
-- [`loop-copy-accumulator`](/rules/loop-copy-accumulator) (medium): A loop copies its growing result on every iteration.
-- [`mongoose-hydrate-for-to-object`](/rules/mongoose-hydrate-for-to-object) (medium): A Mongoose query hydrates full Documents only to convert them immediately via .toObject() or .toJSON().
-- [`mongoose-missing-lean`](/rules/mongoose-missing-lean) (medium): A Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.
-- [`node-event-listener-leak`](/rules/node-event-listener-leak) (high): An event listener is registered inside a repeated or per-request context without matching cleanup.
-- [`node-sync-compression-in-async`](/rules/node-sync-compression-in-async) (medium): A synchronous zlib call blocks the event loop inside an async function.
-- [`node-sync-crypto-in-async`](/rules/node-sync-crypto-in-async) (high): A synchronous crypto call blocks the event loop inside an async function.
-- [`node-sync-fs-in-async`](/rules/node-sync-fs-in-async) (medium): A synchronous fs call blocks the event loop inside an async function.
-- [`node-sync-process-in-async`](/rules/node-sync-process-in-async) (high): A synchronous child_process call blocks the event loop inside an async function.
-- [`notification-send-in-loop`](/rules/notification-send-in-loop) (high): A push, email or Firebase message is sent once per loop iteration instead of in one batch.
-- [`orm-cartesian-include`](/rules/orm-cartesian-include) (high): One query joins two or more one-to-many relations, so the returned rows multiply.
-- [`orm-deep-offset`](/rules/orm-deep-offset) (high): A list query pages with a large or unbounded offset, so the database reads and discards every skipped row.
-- [`password-hash-pure-js`](/rules/password-hash-pure-js) (medium): bcryptjs hashes passwords in pure JavaScript on the main thread.
-- [`password-hash-sync-in-async`](/rules/password-hash-sync-in-async) (high): A synchronous bcrypt call blocks the event loop inside an async function.
-- [`pg-count-materialization`](/rules/pg-count-materialization) (medium): A pg query loads rows only to count them.
-- [`pg-filter-materialization`](/rules/pg-filter-materialization) (medium): A pg query loads an unbounded result that JavaScript then filters by equality.
-- [`pg-first-materialization`](/rules/pg-first-materialization) (medium): A pg query loads an unbounded result to read only its first row.
-- [`pg-query-in-loop`](/rules/pg-query-in-loop) (high): A pg query runs once per loop iteration.
-- [`pg-top-k-materialization`](/rules/pg-top-k-materialization) (medium): A pg query loads an unbounded result that JavaScript sorts to keep the top rows.
-- [`pg-unreleased-checkout`](/rules/pg-unreleased-checkout) (critical): A chained pool checkout loses the client, so it is never released.
-- [`pool-created-per-request-or-item`](/rules/pool-created-per-request-or-item) (critical): A database, Redis, S3, OpenAI, Anthropic or Stripe client or pool is created on a per-request or per-item path.
-- [`prisma-count-materialization`](/rules/prisma-count-materialization) (medium): A Prisma query loads rows only to count them.
-- [`prisma-filter-materialization`](/rules/prisma-filter-materialization) (medium): A Prisma query loads an unbounded result that JavaScript then filters by equality.
-- [`prisma-first-materialization`](/rules/prisma-first-materialization) (medium): A Prisma query loads an unbounded result to read only its first row.
-- [`prisma-query-in-loop`](/rules/prisma-query-in-loop) (high): A Prisma query runs once per loop iteration.
-- [`prisma-top-k-materialization`](/rules/prisma-top-k-materialization) (medium): A Prisma query loads an unbounded result that JavaScript sorts to keep the top rows.
-- [`queue-add-in-loop`](/rules/queue-add-in-loop) (high): A job queue add runs once per item instead of one addBulk.
-- [`react-component-defined-in-component`](/rules/react-component-defined-in-component) (medium): A component is declared inside another component and rendered as an element, so it remounts on every render and loses its state and DOM.
-- [`react-context-value-recreated`](/rules/react-context-value-recreated) (low): An inline object or array literal in Context.Provider value creates a new reference on every render.
-- [`react-fetch-in-effect-no-abort`](/rules/react-fetch-in-effect-no-abort) (low): A fetch in an effect has no AbortController or cleanup, so dependency changes can race and apply stale results.
-- [`react-index-as-key`](/rules/react-index-as-key) (low): A list item uses the map index as its React key, which breaks reconciliation when items are inserted or reordered.
-- [`react-inline-object-in-jsx-prop`](/rules/react-inline-object-in-jsx-prop) (low): An inline object literal is passed to a memo() component, creating a new reference each render and defeating the memo.
-- [`react-missing-cleanup`](/rules/react-missing-cleanup) (medium): An effect starts a global listener, interval, socket or endless subscription and returns no cleanup, so it leaks on every remount.
-- [`rebuild-lookup-in-loop`](/rules/rebuild-lookup-in-loop) (high): A Set or Map is rebuilt from the same data on every loop iteration.
-- [`redis-command-in-loop`](/rules/redis-command-in-loop) (high): A per-key Redis command runs once per loop iteration.
-- [`redis-keys-command`](/rules/redis-keys-command) (high): A Redis KEYS call blocks the server while it scans the keyspace.
-- [`reduce-copy-accumulator`](/rules/reduce-copy-accumulator) (medium): A reduce callback copies its growing accumulator on every step.
-- [`sequential-http-in-loop`](/rules/sequential-http-in-loop) (high): Independent HTTP requests are awaited one at a time inside a loop.
-- [`serial-awaits-in-literal`](/rules/serial-awaits-in-literal) (medium): An array or object literal awaits two or more independent values one after another.
-- [`service-query-in-loop`](/rules/service-query-in-loop) (high): A loop calls a project function that runs several database operations per item.
-- [`session-memory-store`](/rules/session-memory-store) (high): An express-session middleware has no store, so sessions live in process memory.
-- [`sql-select-star-in-query`](/rules/sql-select-star-in-query) (low): A raw SQL query selects every column with SELECT \* instead of the columns it needs.
-- [`unbounded-list-query`](/rules/unbounded-list-query) (high): A request handler returns query results without an apparent row limit.
-- [`unbounded-module-cache`](/rules/unbounded-module-cache) (medium): A long-lived cache accepts dynamic keys without an apparent bound or eviction.
-- [`vue-v-for-missing-key`](/rules/vue-v-for-missing-key) (low): A list rendered with h() has no key prop, forcing inefficient patching.
-- [`vue-watch-missing-cleanup`](/rules/vue-watch-missing-cleanup) (medium): onMounted registers a global listener, timer or observer with no unmount cleanup.
-- [`whole-payload-in-memory`](/rules/whole-payload-in-memory) (medium): An operation loads an entire file, stream, or response into memory.
+- [`angular-default-change-detection`](/rules/performance/angular-default-change-detection) (low): An Angular component uses default change detection instead of OnPush, so its subtree is re-checked on every event.
+- [`angular-ngfor-missing-trackby`](/rules/performance/angular-ngfor-missing-trackby) (low): An \*ngFor has no trackBy, so a list replaced with new objects recreates the DOM of every item.
+- [`angular-subscribe-without-cleanup`](/rules/performance/angular-subscribe-without-cleanup) (medium): An RxJS subscription in a component has no completing operator or ngOnDestroy unsubscribe and keeps running after destruction.
+- [`array-repeated-find`](/rules/performance/array-repeated-find) (medium): An array is searched with find or findIndex repeatedly where a Map lookup would do.
+- [`array-repeated-membership`](/rules/performance/array-repeated-membership) (medium): An array is tested with includes or indexOf repeatedly where a Set would do.
+- [`dom-layout-thrashing`](/rules/performance/dom-layout-thrashing) (medium): A loop reads layout metrics and mutates DOM styles or classes, forcing a reflow on each iteration.
+- [`dom-listener-without-cleanup`](/rules/performance/dom-listener-without-cleanup) (low): A window or document listener uses an inline function with no AbortSignal or once, so it can never be removed.
+- [`dom-unthrottled-scroll-resize`](/rules/performance/dom-unthrottled-scroll-resize) (low): A scroll, resize, mousemove, wheel or touch listener runs unthrottled work (or is non-passive) on the main thread.
+- [`express-missing-compression`](/rules/performance/express-missing-compression) (low): An Express server registers no response compression middleware.
+- [`external-call-in-transaction`](/rules/performance/external-call-in-transaction) (high): An external call is awaited inside a database transaction, holding its connection and locks.
+- [`filter-for-existence`](/rules/performance/filter-for-existence) (low): filter(...).length is used only to test whether any element matches.
+- [`frontend-barrel-heavy-import`](/rules/performance/frontend-barrel-heavy-import) (low): A client module imports the whole of lodash or moment instead of subpaths or a lighter library.
+- [`graphql-n-plus-one-resolver`](/rules/performance/graphql-n-plus-one-resolver) (high): A GraphQL field resolver executes a database or HTTP query per parent item without DataLoader batching.
+- [`heavy-media-in-request-handler`](/rules/performance/heavy-media-in-request-handler) (medium): Heavy image (sharp) or PDF rendering runs directly inside an HTTP request handler.
+- [`json-roundtrip-clone`](/rules/performance/json-roundtrip-clone) (low): A value is deep-cloned with JSON.parse(JSON.stringify(...)) on a request path.
+- [`json-stringify-in-loop`](/rules/performance/json-stringify-in-loop) (medium): JSON.stringify runs inside a loop instead of serializing once or streaming.
+- [`list-count-per-request`](/rules/performance/list-count-per-request) (medium): A list endpoint runs a full count query on every request.
+- [`list-query-overfetch`](/rules/performance/list-query-overfetch) (medium): A list query loads large columns or nested relations without a narrow projection.
+- [`llm-call-without-max-tokens`](/rules/performance/llm-call-without-max-tokens) (medium): An OpenAI chat or responses call sets no output token limit.
+- [`loop-copy-accumulator`](/rules/performance/loop-copy-accumulator) (medium): A loop copies its growing result on every iteration.
+- [`mongoose-hydrate-for-to-object`](/rules/performance/mongoose-hydrate-for-to-object) (medium): A Mongoose query hydrates full Documents only to convert them immediately via .toObject() or .toJSON().
+- [`mongoose-missing-lean`](/rules/performance/mongoose-missing-lean) (medium): A Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.
+- [`node-event-listener-leak`](/rules/performance/node-event-listener-leak) (high): An event listener is registered inside a repeated or per-request context without matching cleanup.
+- [`node-sync-compression-in-async`](/rules/performance/node-sync-compression-in-async) (medium): A synchronous zlib call blocks the event loop inside an async function.
+- [`node-sync-crypto-in-async`](/rules/performance/node-sync-crypto-in-async) (high): A synchronous crypto call blocks the event loop inside an async function.
+- [`node-sync-fs-in-async`](/rules/performance/node-sync-fs-in-async) (medium): A synchronous fs call blocks the event loop inside an async function.
+- [`node-sync-process-in-async`](/rules/performance/node-sync-process-in-async) (high): A synchronous child_process call blocks the event loop inside an async function.
+- [`notification-send-in-loop`](/rules/performance/notification-send-in-loop) (high): A push, email or Firebase message is sent once per loop iteration instead of in one batch.
+- [`orm-cartesian-include`](/rules/performance/orm-cartesian-include) (high): One query joins two or more one-to-many relations, so the returned rows multiply.
+- [`orm-deep-offset`](/rules/performance/orm-deep-offset) (high): A list query pages with a large or unbounded offset, so the database reads and discards every skipped row.
+- [`password-hash-pure-js`](/rules/performance/password-hash-pure-js) (medium): bcryptjs hashes passwords in pure JavaScript on the main thread.
+- [`password-hash-sync-in-async`](/rules/performance/password-hash-sync-in-async) (high): A synchronous bcrypt call blocks the event loop inside an async function.
+- [`pg-count-materialization`](/rules/performance/pg-count-materialization) (medium): A pg query loads rows only to count them.
+- [`pg-filter-materialization`](/rules/performance/pg-filter-materialization) (medium): A pg query loads an unbounded result that JavaScript then filters by equality.
+- [`pg-first-materialization`](/rules/performance/pg-first-materialization) (medium): A pg query loads an unbounded result to read only its first row.
+- [`pg-query-in-loop`](/rules/performance/pg-query-in-loop) (high): A pg query runs once per loop iteration.
+- [`pg-top-k-materialization`](/rules/performance/pg-top-k-materialization) (medium): A pg query loads an unbounded result that JavaScript sorts to keep the top rows.
+- [`pg-unreleased-checkout`](/rules/performance/pg-unreleased-checkout) (critical): A chained pool checkout loses the client, so it is never released.
+- [`pool-created-per-request-or-item`](/rules/performance/pool-created-per-request-or-item) (critical): A database, Redis, S3, OpenAI, Anthropic or Stripe client or pool is created on a per-request or per-item path.
+- [`prisma-count-materialization`](/rules/performance/prisma-count-materialization) (medium): A Prisma query loads rows only to count them.
+- [`prisma-filter-materialization`](/rules/performance/prisma-filter-materialization) (medium): A Prisma query loads an unbounded result that JavaScript then filters by equality.
+- [`prisma-first-materialization`](/rules/performance/prisma-first-materialization) (medium): A Prisma query loads an unbounded result to read only its first row.
+- [`prisma-query-in-loop`](/rules/performance/prisma-query-in-loop) (high): A Prisma query runs once per loop iteration.
+- [`prisma-top-k-materialization`](/rules/performance/prisma-top-k-materialization) (medium): A Prisma query loads an unbounded result that JavaScript sorts to keep the top rows.
+- [`queue-add-in-loop`](/rules/performance/queue-add-in-loop) (high): A job queue add runs once per item instead of one addBulk.
+- [`react-component-defined-in-component`](/rules/performance/react-component-defined-in-component) (medium): A component is declared inside another component and rendered as an element, so it remounts on every render and loses its state and DOM.
+- [`react-context-value-recreated`](/rules/performance/react-context-value-recreated) (low): An inline object or array literal in Context.Provider value creates a new reference on every render.
+- [`react-fetch-in-effect-no-abort`](/rules/performance/react-fetch-in-effect-no-abort) (low): A fetch in an effect has no AbortController or cleanup, so dependency changes can race and apply stale results.
+- [`react-index-as-key`](/rules/performance/react-index-as-key) (low): A list item uses the map index as its React key, which breaks reconciliation when items are inserted or reordered.
+- [`react-inline-object-in-jsx-prop`](/rules/performance/react-inline-object-in-jsx-prop) (low): An inline object literal is passed to a memo() component, creating a new reference each render and defeating the memo.
+- [`react-missing-cleanup`](/rules/performance/react-missing-cleanup) (medium): An effect starts a global listener, interval, socket or endless subscription and returns no cleanup, so it leaks on every remount.
+- [`rebuild-lookup-in-loop`](/rules/performance/rebuild-lookup-in-loop) (high): A Set or Map is rebuilt from the same data on every loop iteration.
+- [`redis-command-in-loop`](/rules/performance/redis-command-in-loop) (high): A per-key Redis command runs once per loop iteration.
+- [`redis-keys-command`](/rules/performance/redis-keys-command) (high): A Redis KEYS call blocks the server while it scans the keyspace.
+- [`reduce-copy-accumulator`](/rules/performance/reduce-copy-accumulator) (medium): A reduce callback copies its growing accumulator on every step.
+- [`sequential-http-in-loop`](/rules/performance/sequential-http-in-loop) (high): Independent HTTP requests are awaited one at a time inside a loop.
+- [`serial-awaits-in-literal`](/rules/performance/serial-awaits-in-literal) (medium): An array or object literal awaits two or more independent values one after another.
+- [`service-query-in-loop`](/rules/performance/service-query-in-loop) (high): A loop calls a project function that runs several database operations per item.
+- [`session-memory-store`](/rules/performance/session-memory-store) (high): An express-session middleware has no store, so sessions live in process memory.
+- [`sql-select-star-in-query`](/rules/performance/sql-select-star-in-query) (low): A raw SQL query selects every column with SELECT \* instead of the columns it needs.
+- [`unbounded-list-query`](/rules/performance/unbounded-list-query) (high): A request handler returns query results without an apparent row limit.
+- [`unbounded-module-cache`](/rules/performance/unbounded-module-cache) (medium): A long-lived cache accepts dynamic keys without an apparent bound or eviction.
+- [`vue-v-for-missing-key`](/rules/performance/vue-v-for-missing-key) (low): A list rendered with h() has no key prop, forcing inefficient patching.
+- [`vue-watch-missing-cleanup`](/rules/performance/vue-watch-missing-cleanup) (medium): onMounted registers a global listener, timer or observer with no unmount cleanup.
+- [`whole-payload-in-memory`](/rules/performance/whole-payload-in-memory) (medium): An operation loads an entire file, stream, or response into memory.
 
 {/* loadwise:rules:end */}
 
@@ -106,16 +106,16 @@ Covered libraries: Prisma, Drizzle ORM (PostgreSQL, MySQL and SQLite core APIs),
 
 {/* loadwise:rules:start checker=performance group=orm-and-query-integrity-checks */}
 
-- [`drizzle-query-in-loop`](/rules/drizzle-query-in-loop) (high): A Drizzle statement executes once per loop iteration.
-- [`guard-query-per-request`](/rules/guard-query-per-request) (medium): A guard or per-request hook runs a database query before every handler.
-- [`orm-count-materialization`](/rules/orm-count-materialization) (medium): A TypeORM, Sequelize, Mongoose, Knex or Kysely query loads rows only to count them.
-- [`orm-query-in-loop`](/rules/orm-query-in-loop) (high): A TypeORM, Sequelize, Mongoose, Knex or Kysely operation runs once per loop iteration.
-- [`prisma-distinct-in-memory`](/rules/prisma-distinct-in-memory) (medium): Prisma findMany with distinct reads every matching row and de-duplicates in memory.
-- [`prisma-relation-count-in-list`](/rules/prisma-relation-count-in-list) (medium): A paged Prisma findMany selects a relation \_count computed over the whole related table.
-- [`typeorm-existence-materialization`](/rules/typeorm-existence-materialization) (medium): A TypeORM entity is loaded only to check whether it exists.
-- [`typeorm-load-then-save`](/rules/typeorm-load-then-save) (high): A TypeORM entity is loaded only to change a few fields and save it back.
-- [`typeorm-transaction-in-loop`](/rules/typeorm-transaction-in-loop) (high): A loop calls a helper that starts one TypeORM transaction per item.
-- [`typeorm-wide-projection`](/rules/typeorm-wide-projection) (low): A TypeORM DTO projection loads wide columns it never uses.
+- [`drizzle-query-in-loop`](/rules/performance/drizzle-query-in-loop) (high): A Drizzle statement executes once per loop iteration.
+- [`guard-query-per-request`](/rules/performance/guard-query-per-request) (medium): A guard or per-request hook runs a database query before every handler.
+- [`orm-count-materialization`](/rules/performance/orm-count-materialization) (medium): A TypeORM, Sequelize, Mongoose, Knex or Kysely query loads rows only to count them.
+- [`orm-query-in-loop`](/rules/performance/orm-query-in-loop) (high): A TypeORM, Sequelize, Mongoose, Knex or Kysely operation runs once per loop iteration.
+- [`prisma-distinct-in-memory`](/rules/performance/prisma-distinct-in-memory) (medium): Prisma findMany with distinct reads every matching row and de-duplicates in memory.
+- [`prisma-relation-count-in-list`](/rules/performance/prisma-relation-count-in-list) (medium): A paged Prisma findMany selects a relation \_count computed over the whole related table.
+- [`typeorm-existence-materialization`](/rules/performance/typeorm-existence-materialization) (medium): A TypeORM entity is loaded only to check whether it exists.
+- [`typeorm-load-then-save`](/rules/performance/typeorm-load-then-save) (high): A TypeORM entity is loaded only to change a few fields and save it back.
+- [`typeorm-transaction-in-loop`](/rules/performance/typeorm-transaction-in-loop) (high): A loop calls a helper that starts one TypeORM transaction per item.
+- [`typeorm-wide-projection`](/rules/performance/typeorm-wide-projection) (low): A TypeORM DTO projection loads wide columns it never uses.
 
 {/* loadwise:rules:end */}
 
@@ -127,15 +127,15 @@ Put the policy in the `performance` section of `loadwise.config.json` beside the
 
 {/* loadwise:rules:start checker=performance group=async-work-and-sorting */}
 
-- [`await-before-early-exit`](/rules/await-before-early-exit) (medium): An awaited read runs before a guard that returns or throws without using its result.
-- [`count-then-page-serial`](/rules/count-then-page-serial) (low): A count and a page query with the same filter run one after the other.
-- [`drizzle-last-insert-id`](/rules/drizzle-last-insert-id) (medium): A MySQL insert is followed by an extra query for its generated ID.
-- [`known-reads-awaited-serially`](/rules/known-reads-awaited-serially) (medium): Two independent reads from a configured parallelReads group are awaited one after the other.
-- [`numeric-sort-for-extreme`](/rules/numeric-sort-for-extreme) (low): A numeric sort is used only to read the smallest or largest value.
-- [`prisma-count-for-existence`](/rules/prisma-count-for-existence) (medium): A Prisma query counts all matches only to check whether any row exists.
-- [`promise-combinator-serial-await`](/rules/promise-combinator-serial-await) (medium): Promise.all receives calls that were already awaited one by one.
-- [`repeated-workbook-decode`](/rules/repeated-workbook-decode) (medium): A workflow decodes the same input with ExcelJS more than once.
-- [`typeorm-unused-count`](/rules/typeorm-unused-count) (medium): A TypeORM count-and-list query discards its total in immediate tuple destructuring.
+- [`await-before-early-exit`](/rules/performance/await-before-early-exit) (medium): An awaited read runs before a guard that returns or throws without using its result.
+- [`count-then-page-serial`](/rules/performance/count-then-page-serial) (low): A count and a page query with the same filter run one after the other.
+- [`drizzle-last-insert-id`](/rules/performance/drizzle-last-insert-id) (medium): A MySQL insert is followed by an extra query for its generated ID.
+- [`known-reads-awaited-serially`](/rules/performance/known-reads-awaited-serially) (medium): Two independent reads from a configured parallelReads group are awaited one after the other.
+- [`numeric-sort-for-extreme`](/rules/performance/numeric-sort-for-extreme) (low): A numeric sort is used only to read the smallest or largest value.
+- [`prisma-count-for-existence`](/rules/performance/prisma-count-for-existence) (medium): A Prisma query counts all matches only to check whether any row exists.
+- [`promise-combinator-serial-await`](/rules/performance/promise-combinator-serial-await) (medium): Promise.all receives calls that were already awaited one by one.
+- [`repeated-workbook-decode`](/rules/performance/repeated-workbook-decode) (medium): A workflow decodes the same input with ExcelJS more than once.
+- [`typeorm-unused-count`](/rules/performance/typeorm-unused-count) (medium): A TypeORM count-and-list query discards its total in immediate tuple destructuring.
 
 {/* loadwise:rules:end */}
 
@@ -145,12 +145,12 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 {/* loadwise:rules:start checker=performance group=schema-aware-index-checks */}
 
-- [`index-missing-filter`](/rules/index-missing-filter) (high): A query filters on a column that no index leads with.
-- [`index-missing-foreign-key`](/rules/index-missing-foreign-key) (high): A foreign key column in the schema has no index.
-- [`index-missing-order`](/rules/index-missing-order) (medium): A query orders by columns that no index serves in that order.
-- [`index-redundant-prefix`](/rules/index-redundant-prefix) (low): An index repeats the leading columns of a longer index on the same table, adding write cost for no read benefit.
-- [`index-unusable-expression`](/rules/index-unusable-expression) (high): A function or expression on an indexed column keeps the index from being used.
-- [`index-unusable-pattern`](/rules/index-unusable-pattern) (high): A predicate such as a leading-wildcard LIKE cannot use an ordinary index.
+- [`index-missing-filter`](/rules/performance/index-missing-filter) (high): A query filters on a column that no index leads with.
+- [`index-missing-foreign-key`](/rules/performance/index-missing-foreign-key) (high): A foreign key column in the schema has no index.
+- [`index-missing-order`](/rules/performance/index-missing-order) (medium): A query orders by columns that no index serves in that order.
+- [`index-redundant-prefix`](/rules/performance/index-redundant-prefix) (low): An index repeats the leading columns of a longer index on the same table, adding write cost for no read benefit.
+- [`index-unusable-expression`](/rules/performance/index-unusable-expression) (high): A function or expression on an indexed column keeps the index from being used.
+- [`index-unusable-pattern`](/rules/performance/index-unusable-pattern) (high): A predicate such as a leading-wildcard LIKE cannot use an ordinary index.
 
 {/* loadwise:rules:end */}
 
@@ -160,23 +160,23 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 {/* loadwise:rules:start checker=performance group=polyglot-source-checks */}
 
-- [`csharp-fixed-regex-in-loop`](/rules/csharp-fixed-regex-in-loop) (medium): A C# Regex with a fixed pattern is constructed inside a loop.
-- [`csharp-string-concat-in-loop`](/rules/csharp-string-concat-in-loop) (medium): String concatenation in a C# loop allocates repeatedly; use StringBuilder.
-- [`go-fixed-regexp-in-loop`](/rules/go-fixed-regexp-in-loop) (medium): A Go regexp with a fixed pattern is compiled inside a loop.
-- [`go-sql-query-in-loop`](/rules/go-sql-query-in-loop) (high): A Go database query executes inside a loop instead of batching.
-- [`go-string-concat-in-loop`](/rules/go-string-concat-in-loop) (medium): String concatenation in a Go loop allocates repeatedly; use strings.Builder.
-- [`java-fixed-regex-in-loop`](/rules/java-fixed-regex-in-loop) (medium): A Java Pattern with a fixed pattern is compiled inside a loop.
-- [`java-jdbc-query-in-loop`](/rules/java-jdbc-query-in-loop) (high): A JDBC query executes inside a Java loop instead of batching.
-- [`java-string-concat-in-loop`](/rules/java-string-concat-in-loop) (medium): String concatenation in a Java loop allocates repeatedly; use StringBuilder.
-- [`python-blocking-sleep-in-async`](/rules/python-blocking-sleep-in-async) (high): A blocking time.sleep call runs inside a Python async def function.
-- [`python-copy-growing-list`](/rules/python-copy-growing-list) (medium): A Python loop rebuilds a growing list with items = items + \[value\].
-- [`python-fixed-regex-in-loop`](/rules/python-fixed-regex-in-loop) (low): A Python loop compiles a fixed pattern with re.compile on every iteration.
-- [`python-n-plus-one-orm-loop`](/rules/python-n-plus-one-orm-loop) (high): An ORM query executes inside a Python loop instead of using eager loading or batching.
-- [`python-sync-requests-in-async`](/rules/python-sync-requests-in-async) (high): A blocking requests HTTP call runs inside a Python async def function.
-- [`python-unbounded-comprehension`](/rules/python-unbounded-comprehension) (medium): A Python list comprehension materializes an unbounded collection in memory.
-- [`rust-clone-in-loop`](/rules/rust-clone-in-loop) (low): Cloning values inside a Rust loop adds avoidable heap allocations.
-- [`rust-fixed-regex-in-loop`](/rules/rust-fixed-regex-in-loop) (medium): A Rust Regex with a fixed pattern is compiled inside a loop.
-- [`rust-format-in-loop`](/rules/rust-format-in-loop) (low): Calling format! inside a Rust loop allocates a new String on every iteration.
+- [`csharp-fixed-regex-in-loop`](/rules/performance/csharp-fixed-regex-in-loop) (medium): A C# Regex with a fixed pattern is constructed inside a loop.
+- [`csharp-string-concat-in-loop`](/rules/performance/csharp-string-concat-in-loop) (medium): String concatenation in a C# loop allocates repeatedly; use StringBuilder.
+- [`go-fixed-regexp-in-loop`](/rules/performance/go-fixed-regexp-in-loop) (medium): A Go regexp with a fixed pattern is compiled inside a loop.
+- [`go-sql-query-in-loop`](/rules/performance/go-sql-query-in-loop) (high): A Go database query executes inside a loop instead of batching.
+- [`go-string-concat-in-loop`](/rules/performance/go-string-concat-in-loop) (medium): String concatenation in a Go loop allocates repeatedly; use strings.Builder.
+- [`java-fixed-regex-in-loop`](/rules/performance/java-fixed-regex-in-loop) (medium): A Java Pattern with a fixed pattern is compiled inside a loop.
+- [`java-jdbc-query-in-loop`](/rules/performance/java-jdbc-query-in-loop) (high): A JDBC query executes inside a Java loop instead of batching.
+- [`java-string-concat-in-loop`](/rules/performance/java-string-concat-in-loop) (medium): String concatenation in a Java loop allocates repeatedly; use StringBuilder.
+- [`python-blocking-sleep-in-async`](/rules/performance/python-blocking-sleep-in-async) (high): A blocking time.sleep call runs inside a Python async def function.
+- [`python-copy-growing-list`](/rules/performance/python-copy-growing-list) (medium): A Python loop rebuilds a growing list with items = items + \[value\].
+- [`python-fixed-regex-in-loop`](/rules/performance/python-fixed-regex-in-loop) (low): A Python loop compiles a fixed pattern with re.compile on every iteration.
+- [`python-n-plus-one-orm-loop`](/rules/performance/python-n-plus-one-orm-loop) (high): An ORM query executes inside a Python loop instead of using eager loading or batching.
+- [`python-sync-requests-in-async`](/rules/performance/python-sync-requests-in-async) (high): A blocking requests HTTP call runs inside a Python async def function.
+- [`python-unbounded-comprehension`](/rules/performance/python-unbounded-comprehension) (medium): A Python list comprehension materializes an unbounded collection in memory.
+- [`rust-clone-in-loop`](/rules/performance/rust-clone-in-loop) (low): Cloning values inside a Rust loop adds avoidable heap allocations.
+- [`rust-fixed-regex-in-loop`](/rules/performance/rust-fixed-regex-in-loop) (medium): A Rust Regex with a fixed pattern is compiled inside a loop.
+- [`rust-format-in-loop`](/rules/performance/rust-format-in-loop) (low): Calling format! inside a Rust loop allocates a new String on every iteration.
 
 {/* loadwise:rules:end */}
 
@@ -186,10 +186,10 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 {/* loadwise:rules:start checker=performance group=trace-checks-in-other-languages-and-databases */}
 
-- [`duplicate-key-read`](/rules/duplicate-key-read) (medium): A trace repeats the same key or row read under one parent span.
-- [`redis-keys-scan`](/rules/redis-keys-scan) (high): A trace shows a Redis KEYS command scanning the keyspace.
-- [`redis-repeated-read`](/rules/redis-repeated-read) (medium): A trace shows repeated sibling Redis GET or HGET calls.
-- [`repeated-db-span`](/rules/repeated-db-span) (high): A trace shows many similar sibling database calls under one parent.
+- [`duplicate-key-read`](/rules/performance/duplicate-key-read) (medium): A trace repeats the same key or row read under one parent span.
+- [`redis-keys-scan`](/rules/performance/redis-keys-scan) (high): A trace shows a Redis KEYS command scanning the keyspace.
+- [`redis-repeated-read`](/rules/performance/redis-repeated-read) (medium): A trace shows repeated sibling Redis GET or HGET calls.
+- [`repeated-db-span`](/rules/performance/repeated-db-span) (high): A trace shows many similar sibling database calls under one parent.
 
 {/* loadwise:rules:end */}
 
@@ -199,12 +199,12 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 {/* loadwise:rules:start checker=performance group=executed-query-plans */}
 
-- [`mongo-collection-scan`](/rules/mongo-collection-scan) (high): A MongoDB plan scans many documents for each one it returns.
-- [`mongo-deep-skip`](/rules/mongo-deep-skip) (high): A MongoDB query skips past many documents to return a page.
-- [`mongo-disk-sort`](/rules/mongo-disk-sort) (medium): A MongoDB sort spilled to disk.
-- [`pg-deep-offset`](/rules/pg-deep-offset) (high): A PostgreSQL plan walks past many rows with OFFSET to return a page.
-- [`pg-disk-sort`](/rules/pg-disk-sort) (medium): A PostgreSQL sort spilled to disk.
-- [`pg-sequential-scan`](/rules/pg-sequential-scan) (high): A PostgreSQL plan scans many rows for each one it returns.
+- [`mongo-collection-scan`](/rules/performance/mongo-collection-scan) (high): A MongoDB plan scans many documents for each one it returns.
+- [`mongo-deep-skip`](/rules/performance/mongo-deep-skip) (high): A MongoDB query skips past many documents to return a page.
+- [`mongo-disk-sort`](/rules/performance/mongo-disk-sort) (medium): A MongoDB sort spilled to disk.
+- [`pg-deep-offset`](/rules/performance/pg-deep-offset) (high): A PostgreSQL plan walks past many rows with OFFSET to return a page.
+- [`pg-disk-sort`](/rules/performance/pg-disk-sort) (medium): A PostgreSQL sort spilled to disk.
+- [`pg-sequential-scan`](/rules/performance/pg-sequential-scan) (high): A PostgreSQL plan scans many rows for each one it returns.
 
 {/* loadwise:rules:end */}
 
@@ -233,13 +233,13 @@ npx loadwise perf --schema snapshot.json
 
 {/* loadwise:rules:start checker=performance group=database-inspection-optional */}
 
-- [`db-duplicate-index`](/rules/db-duplicate-index) (low): A database index is covered by another index on the same table.
-- [`db-missing-index`](/rules/db-missing-index) (high): A query plan scans a table that a suggested index would let it seek.
-- [`db-seq-scan-heavy-table`](/rules/db-seq-scan-heavy-table) (high): A large table is read by many sequential scans on the live database.
-- [`db-slow-query-plan`](/rules/db-slow-query-plan) (high): One of the slowest statements reads a table with a full table scan.
-- [`db-unindexed-foreign-key`](/rules/db-unindexed-foreign-key) (high): A foreign key on the live database has no index that leads with its columns.
-- [`db-unused-index`](/rules/db-unused-index) (low): A database index has not been scanned since statistics were last reset.
-- [`mongo-collection-scan-observed`](/rules/mongo-collection-scan-observed) (high): Profiled MongoDB operations scanned a whole collection.
+- [`db-duplicate-index`](/rules/performance/db-duplicate-index) (low): A database index is covered by another index on the same table.
+- [`db-missing-index`](/rules/performance/db-missing-index) (high): A query plan scans a table that a suggested index would let it seek.
+- [`db-seq-scan-heavy-table`](/rules/performance/db-seq-scan-heavy-table) (high): A large table is read by many sequential scans on the live database.
+- [`db-slow-query-plan`](/rules/performance/db-slow-query-plan) (high): One of the slowest statements reads a table with a full table scan.
+- [`db-unindexed-foreign-key`](/rules/performance/db-unindexed-foreign-key) (high): A foreign key on the live database has no index that leads with its columns.
+- [`db-unused-index`](/rules/performance/db-unused-index) (low): A database index has not been scanned since statistics were last reset.
+- [`mongo-collection-scan-observed`](/rules/performance/mongo-collection-scan-observed) (high): Profiled MongoDB operations scanned a whole collection.
 
 {/* loadwise:rules:end */}
 

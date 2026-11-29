@@ -45,7 +45,7 @@ The CLI and checkers are TypeScript (`.ts`) compiled by `npm run build` to ES mo
 
 - Add checker code to the existing topic under `lib/<checker>/`, such as `lib/performance/request/` or `lib/security/exposure/`. Keep each rule and its implementation helpers in the topic that owns the behavior.
 - Keep a helper next to its callers. Use `lib/shared/` when multiple checkers share the same behavior, and place the helper in the existing topic, such as `analysis/`, `fix/`, or `reporting/`. Keep checker-specific policy in the checker.
-- Put tests under `test/<checker>/` in the closest matching topic. If a regular test falls outside the patterns in `scripts/run-tests.ts`, update the runner.
+- Put tests under `test/<checker>/` in the closest matching topic. If a regular test falls outside the existing patterns, update `scripts/test-files.ts`.
 
 ## Benchmarks
 
@@ -76,7 +76,9 @@ Earlier integration checks used PostgreSQL 18.0, MongoDB 8.2.3 and Redis 7.2.16:
 
 ## Docs site
 
-The [Mintlify](https://mintlify.com) docs site lives in `docs/`, configured by `docs/docs.json`. Its guide pages (`docs/*.mdx` and `docs/checkers/*.mdx`) are written from `README.md` and `CONTRIBUTING.md`, so a change to either needs the same change on the matching page. Each rule page `docs/rules/<rule-id>.md` is also a site page. `npm run docs:rules` writes the rule lists between the `{/* loadwise:rules:start ... */}` markers of the checker pages and the Rules tab of `docs/docs.json` (`test/shared/site-docs.test.ts` enforces this). MDX rejects HTML comments and a bare `<` or `{` in prose, so escape them with a backslash, as `\<` and `\{`.
+The [Mintlify](https://mintlify.com) docs site lives in `docs/`, configured by `docs/docs.json`. Its guide pages (`docs/*.mdx` and `docs/checkers/*.mdx`) are written from `README.md` and `CONTRIBUTING.md`, so a change to either needs the same change on the matching page. Each rule under `docs/rules/` is also a site page. `npm run docs:rules` writes the rule lists between the `{/* loadwise:rules:start ... */}` markers of the checker pages and updates the Rules tab and legacy rule redirects in `docs/docs.json` (`test/shared/site-docs.test.ts` enforces this). MDX rejects HTML comments and a bare `<` or `{` in prose, so escape them with a backslash, as `\<` and `\{`.
+
+When moving a published rule page, keep a one-link Markdown alias at its old GitHub path. Start the alias with the `loadwise:rule-alias` marker and add its path to `docs/.mintignore` so Mintlify serves the redirect.
 
 ## Before Opening a Pull Request
 
@@ -91,7 +93,7 @@ npm run bench:recall
 
 `npm run check` runs Prettier format checks, `oxlint --deny-warnings`, `tsc -p tsconfig.json`, and the full Node test suite.
 
-- Keep rules, autofixes, and `--help` docs in sync. A new rule adds a page `docs/rules/<rule-id>.md` (copy a neighbouring page for the frontmatter and sections) and runs `npm run docs:rules` to refresh the rule index in `README.md` and the docs site, instead of editing a README table (`test/shared/docs-sync.test.js` enforces this).
+- Keep rules, autofixes, and `--help` docs in sync. Add a new rule page alongside that checker’s existing canonical pages, such as `docs/rules/performance/<rule-id>.md` for a performance rule. Copy a neighbouring canonical page for the frontmatter and sections, then run `npm run docs:rules` to refresh the rule index in `README.md` and the docs site (`test/shared/docs-sync.test.ts` enforces this).
 - Include focused positive and negative regression tests for any rule, parser, or autofix change.
 - Insert a new rule id in sorted position in every rule registry list (`test/shared/registry-order.test.ts` enforces this), so parallel rule pull requests do not conflict.
 - Keep commits small and focused: one logical change per commit (a rule, a fix, a refactor, a docs update), with its tests in the same commit, and a [Conventional Commits](https://www.conventionalcommits.org/) message such as `fix(rel): ...` or `feat(a11y): ...`. Don't mix unrelated changes, formatting sweeps or dependency updates into a feature commit. Each commit should build and pass its tests.

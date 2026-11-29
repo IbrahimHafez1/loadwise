@@ -182,7 +182,7 @@ function collectChanges({
     if (!targetEntry || !validFix(targetEntry, target.edits)) return;
     const maxBeforeLines = originalLineLimit(result, target.edits ?? []);
     const { edits, comment, row } =
-      comments && targetEntry === entry
+      comments && !result.omitWhyComment && targetEntry === entry
         ? withWhyComment({ ruleId: finding.ruleId, entry, edits: target.edits, findingOffset: offset })
         : { edits: target.edits };
     if (comment) commentRow = row;

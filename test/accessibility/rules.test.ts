@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import ts from 'typescript';
+import { withProgram } from '../performance/helpers.js';
+import { analyzeFile } from '../../lib/accessibility/analyze.js';
+import { tempDirectory } from '../shared/temp-project.js';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import buttonFixes from '../../lib/accessibility/site-fixes/buttons.js';
@@ -44,6 +46,11 @@ test('img-missing-alt flags img, area and image inputs without alt', () => {
   assertFlags('a11y-img-missing-alt', [
     '<img src="a.png" />',
     '<img src={logo} />',
+    '<img alt={null} />',
+    '<img alt={false} />',
+    '<img alt />',
+    '<area alt={true} href="/x" />',
+    '<input type="image" alt={void 0} src="go.png" />',
     '<area href="/x" />',
     '<input type="image" src="go.png" />',
   ]);
@@ -193,15 +200,47 @@ test('html-missing-lang flags a missing or empty lang', () => {
 });
 
 test('iframe-missing-title flags an iframe without a name', () => {
-  assertFlags('a11y-iframe-missing-title', ['<iframe src="/x" />']);
+  assertFlags('a11y-iframe-missing-title', [
+    '<iframe src="/x" />',
+    '<iframe title="" />',
+    '<iframe title={" "} />',
+    '<iframe title={null} />',
+  ]);
   assertSilent([
     '<iframe title="Map" />',
     '<iframe title={name} />',
     '<iframe aria-label="Map" />',
+    '<iframe title="" aria-label="Map" />',
     '<iframe aria-labelledby="map" />',
     '<iframe aria-hidden="true" />',
     '<iframe {...props} />',
   ]);
+});
+
+test('the JSX analyzer distinguishes the global undefined from a local binding', () => {
+  withProgram(
+    '',
+    {
+      'App.tsx': [
+        'export const globalImage = <img alt={undefined} />;',
+        'export const globalFrame = <iframe title={undefined} />;',
+        'export function localImage(undefined: string) { return <img alt={undefined} />; }',
+      ].join('\n'),
+    },
+    (program) => {
+      const sourceFile = program.getSourceFiles?.().find((file) => path.basename(file.fileName) === 'App.tsx');
+      assert.ok(sourceFile);
+      const findings = analyzeFile(program, sourceFile);
+      assert.deepEqual(
+        findings.map(({ ruleId, line }) => [ruleId, line]),
+        [
+          ['a11y-img-missing-alt', 1],
+          ['a11y-iframe-missing-title', 2],
+        ],
+      );
+    },
+    { jsx: ts.JsxEmit.Preserve },
+  );
 });
 
 test('positive-tabindex flags static values above zero', () => {
@@ -231,8 +270,7 @@ test('viewport-zoom-disabled flags blocked or tightly limited zoom', () => {
 });
 
 function fixFixture(context: TestContext, source: string, fileName: string) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-a11y-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-a11y-');
   const file = path.join(directory, fileName);
   fs.writeFileSync(file, source);
   const finding: Finding = { file, line: 2, column: 3, ruleId: 'a11y-button-missing-type', message: '' };

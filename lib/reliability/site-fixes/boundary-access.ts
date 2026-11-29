@@ -1,8 +1,8 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { isAccess, isAssignmentOperator } from '../source-helpers.js';
 import type { AccessExpression } from '../source-helpers.js';
-import type { Node } from 'typescript';
-import type { FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
+import type { Node, SourceFile } from 'typescript';
+import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const note =
   'The read now yields undefined instead of throwing when the value is missing, and that undefined flows on to the caller. ' +
@@ -66,22 +66,87 @@ function endsInWriteTarget(access: AccessExpression): boolean {
   return ts.isBinaryExpression(parent) && parent.left === top && isAssignmentOperator(parent.operatorToken.kind);
 }
 
-function optionalAccessFix({ node, text }: SiteFixInput): FixResult | undefined {
-  if (!node || text === undefined) return;
-  const access = reportedAccess(node);
-  if (!access || access.questionDotToken || endsInWriteTarget(access)) return;
+// A read anywhere inside a write target, including the key of `obj[input.a.b] = value`, would turn the
+// crash into a write under the key "undefined".
+function insideWriteTarget(access: AccessExpression): boolean {
+  for (let current: Node = access; !isStatementLike(current) && !ts.isFunctionLike(current); current = current.parent) {
+    if (isAccess(current) && endsInWriteTarget(current)) return true;
+  }
+  return false;
+}
+
+function isStatementLike(node: Node): boolean {
+  return ts.isStatement(node) || ts.isPropertyDeclaration(node) || ts.isSourceFile(node);
+}
+
+function isReadScope(node: Node): boolean {
+  return isStatementLike(node) || ts.isFunctionLike(node);
+}
+
+const maxReadScopeWidth = 8_192;
+
+// Bound the work of grouping reads and checking their write contexts. An incomplete group
+// could miss a write target, so leave wider scopes for manual review.
+function sameReceiverReads(access: AccessExpression, sourceFile: SourceFile): AccessExpression[] | undefined {
+  const scope = ts.findAncestor(access, isReadScope) ?? access;
+  if (scope.getFullWidth() > maxReadScopeWidth) return;
+
+  const receiver = access.expression.getText(sourceFile);
+  const reads: AccessExpression[] = [];
+  const pending: Node[] = [scope];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (!current) break;
+    if (current !== scope && isReadScope(current)) continue;
+    if (
+      isAccess(current) &&
+      !current.questionDotToken &&
+      current.expression.getWidth(sourceFile) === receiver.length &&
+      current.expression.getText(sourceFile) === receiver
+    )
+      reads.push(current);
+    ts.forEachChild(current, (child) => {
+      pending.push(child);
+    });
+  }
+  return reads;
+}
+
+// A parenthesized chain is a valid constructor expression; an unparenthesized one is not.
+function isConstructorChain(access: AccessExpression): boolean {
+  let current: Node = access;
+  while (
+    ((isAccess(current.parent) || ts.isCallExpression(current.parent)) && current.parent.expression === current) ||
+    ts.isNonNullExpression(current.parent)
+  )
+    current = current.parent;
+  return ts.isNewExpression(current.parent) && current.parent.expression === current;
+}
+
+function optionalEdit(access: AccessExpression, text: string): TextEdit | undefined {
+  if (isConstructorChain(access)) return;
   const isProperty = ts.isPropertyAccessExpression(access);
   const operatorEnd = isProperty ? access.name.getStart() : access.argumentExpression.getStart();
   const gap = text.slice(access.expression.end, operatorEnd);
-  const operator = isProperty ? '.' : '[';
-  const offset = gap.lastIndexOf(operator);
+  const offset = gap.lastIndexOf(isProperty ? '.' : '[');
   if (offset < 0) return;
   const start = access.expression.end + offset;
-  return {
-    edits: [{ start, end: start + 1, text: isProperty ? '?.' : '?.[' }],
-    note,
-    requiresReview: true,
-  };
+  return { start, end: start + 1, text: isProperty ? '?.' : '?.[' };
+}
+
+function optionalAccessFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
+  if (!node || !sourceFile || text === undefined) return;
+  const access = reportedAccess(node);
+  if (!access || access.questionDotToken) return;
+  const reads = sameReceiverReads(access, sourceFile);
+  if (!reads || reads.some(insideWriteTarget)) return;
+  const edits: TextEdit[] = [];
+  for (const read of reads) {
+    const edit = optionalEdit(read, text);
+    if (!edit) return;
+    edits.push(edit);
+  }
+  return { edits, note, requiresReview: true };
 }
 
 const builders: Record<string, SiteFixBuilder> = { 'unguarded-boundary-access': optionalAccessFix };

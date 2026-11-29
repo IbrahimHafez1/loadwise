@@ -9,27 +9,27 @@ description: "loadwise maint: design advisories and the architecture rules a tea
 
 {/* loadwise:rules:start checker=maintainability group=what-gets-checked */}
 
-- [`data-access-boundary`](/rules/data-access-boundary) (medium): A file outside the approved paths imports a configured database driver or ORM.
-- [`deep-control-flow`](/rules/deep-control-flow) (low): Control structures are nested four levels deep.
-- [`dependency-cycle`](/rules/dependency-cycle) (high): An eager chain of internal imports leads back to the module it started from.
-- [`deprecated-node-api`](/rules/deprecated-node-api) (medium): A deprecated Node.js API is used: new Buffer(), url.parse() or fs.exists().
-- [`double-type-assertion`](/rules/double-type-assertion) (low): A value is cast through unknown or any to a second type, bypassing the type checker.
-- [`duplicate-implementation`](/rules/duplicate-implementation) (medium): Substantial functions share the same implementation.
-- [`file-placement`](/rules/file-placement) (low): A file with a configured suffix sits outside its allowed folders.
-- [`focused-test-committed`](/rules/focused-test-committed) (medium): A committed .only, only: true, fit or fdescribe can make the test runner skip other tests.
-- [`folder-boundary`](/rules/folder-boundary) (medium): An import crosses a folder boundary the team declared.
-- [`high-branch-complexity`](/rules/high-branch-complexity) (medium): A function reaches a branch complexity score of 15.
-- [`large-class`](/rules/large-class) (low): A class has more than 30 methods, accessors, constructors or function-valued fields.
-- [`large-module`](/rules/large-module) (low): A file has more than 600 lines of code.
-- [`long-parameter-list`](/rules/long-parameter-list) (low): A function takes more than 5 positional parameters.
-- [`query-mutates-state`](/rules/query-mutates-state) (medium): A method marked @maintainabilityQuery writes through this.
-- [`stray-console`](/rules/stray-console) (low): A console call in production code bypasses the logger, so its output has no level or structure.
-- [`ts-suppression-without-reason`](/rules/ts-suppression-without-reason) (low): A @ts-ignore, @ts-expect-error or @ts-nocheck directive has no explanation.
-- [`tsconfig-strict-disabled`](/rules/tsconfig-strict-disabled) (medium): A tsconfig turns off strict type checking.
-- [`unreferenced-file`](/rules/unreferenced-file) (low): A source file that nothing imports and that is not an entry point.
-- [`unused-export`](/rules/unused-export) (low): An export that no scanned file imports.
-- [`unused-import`](/rules/unused-import) (low): An imported name is never used in the file.
-- [`unused-local-variable`](/rules/unused-local-variable) (low): A local variable is assigned but never read.
+- [`data-access-boundary`](/rules/maintainability/data-access-boundary) (medium): A file outside the approved paths imports a configured database driver or ORM.
+- [`deep-control-flow`](/rules/maintainability/deep-control-flow) (low): Control structures are nested four levels deep.
+- [`dependency-cycle`](/rules/maintainability/dependency-cycle) (high): An eager chain of internal imports leads back to the module it started from.
+- [`deprecated-node-api`](/rules/maintainability/deprecated-node-api) (medium): A deprecated Node.js API is used: new Buffer(), url.parse() or fs.exists().
+- [`double-type-assertion`](/rules/maintainability/double-type-assertion) (low): A value is cast through unknown or any to a second type, bypassing the type checker.
+- [`duplicate-implementation`](/rules/maintainability/duplicate-implementation) (medium): Substantial functions share the same implementation.
+- [`file-placement`](/rules/maintainability/file-placement) (low): A file with a configured suffix sits outside its allowed folders.
+- [`focused-test-committed`](/rules/maintainability/focused-test-committed) (medium): A committed .only, only: true, fit or fdescribe can make the test runner skip other tests.
+- [`folder-boundary`](/rules/maintainability/folder-boundary) (medium): An import crosses a folder boundary the team declared.
+- [`high-branch-complexity`](/rules/maintainability/high-branch-complexity) (medium): A function reaches a branch complexity score of 15.
+- [`large-class`](/rules/maintainability/large-class) (low): A class has more than 30 methods, accessors, constructors or function-valued fields.
+- [`large-module`](/rules/maintainability/large-module) (low): A file has more than 600 lines of code.
+- [`long-parameter-list`](/rules/maintainability/long-parameter-list) (low): A function takes more than 5 positional parameters.
+- [`query-mutates-state`](/rules/maintainability/query-mutates-state) (medium): A method marked @maintainabilityQuery writes through this.
+- [`stray-console`](/rules/maintainability/stray-console) (low): A console call in production code bypasses the logger, so its output has no level or structure.
+- [`ts-suppression-without-reason`](/rules/maintainability/ts-suppression-without-reason) (low): A @ts-ignore, @ts-expect-error or @ts-nocheck directive has no explanation.
+- [`tsconfig-strict-disabled`](/rules/maintainability/tsconfig-strict-disabled) (medium): A tsconfig turns off strict type checking.
+- [`unreferenced-file`](/rules/maintainability/unreferenced-file) (low): A source file that nothing imports and that is not an entry point.
+- [`unused-export`](/rules/maintainability/unused-export) (low): An export that no scanned file imports.
+- [`unused-import`](/rules/maintainability/unused-import) (low): An imported name is never used in the file.
+- [`unused-local-variable`](/rules/maintainability/unused-local-variable) (low): A local variable is assigned but never read.
 
 {/* loadwise:rules:end */}
 
