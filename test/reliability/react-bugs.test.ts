@@ -1276,11 +1276,21 @@ test('react-state-mutated-in-place applies what a started async callback changes
     assert.deepEqual(updateReports(statements), [], statements);
 });
 
-test('react-state-mutated-in-place keeps success-only changes in step with what the path still holds', () => {
+test('react-state-mutated-in-place gives a catch what has changed wherever its try can throw', () => {
   const all = 'await Promise.all([load(0).then(() => { items.push(0); })]);';
   const inTry = (work: string) => `try { ${work} } catch { setItems(items); }`;
   const afterTry = (work: string) => `try { ${work} } catch {} setItems(items);`;
   for (const statements of [
+    inTry(`${all} await load(2);`),
+    inTry(`if (items.length) { ${all} } else { ${all} } await load(2);`),
+    inTry('await load(1).catch(() => { items.push(1); }); await load(2);'),
+    inTry('await load(1).then(undefined, () => { items.push(1); }); await load(2);'),
+    inTry('if (items.length) { items.push(1); throw new Error(); }'),
+    inTry('for (const row of [1, 2]) { await load(row); items.push(row); }'),
+    inTry('await load(1).then(() => { items.push(1); throw new Error(); });'),
+    inTry(`${all} for (const row of [1]) { if (row) return; else return; } await load(2);`),
+    'try { if (items.length) { items.push(1); throw new Error(); } } catch {} setItems(items);',
+    inTry(`items.push(1); await load(2);`),
     inTry(`${all} items.push(1); await load(2);`),
     inTry(`items.push(1); ${all} await load(2);`),
     inTry(`${all} try { items.push(1); } finally {} await load(2);`),
@@ -1304,25 +1314,22 @@ test('react-state-mutated-in-place keeps success-only changes in step with what 
   for (const statements of [
     afterTry(`if (items.length) { ${all} return; }`),
     afterTry(`setTimeout(async () => { ${all} }, 10);`),
+    inTry(all),
+    inTry('await load(1).then(() => { items.push(1); });'),
+    inTry('await load(1).catch(() => { items.push(1); });'),
     inTry(`setTimeout(() => { items.push(1); }); await load(2);`),
     inTry(`await Promise.all([Promise.reject(0), load(0).then(() => { items.push(0); })]);`),
-    inTry(`${all} if (items.length) { items.push(1); return; } await load(2);`),
-    inTry(`${all} for (const row of [1]) { if (row) return; else return; } await load(2);`),
-    inTry(`${all} load(1).then(() => { items.push(1); }); await load(2);`),
-    inTry(`${all} load(1).then(() => { items.push(1); }); await Promise.reject(2);`),
-    inTry(`${all} (async () => { await load(1); items.push(1); })(); await load(2);`),
-    inTry(`${all} await load(1).catch(() => { items.push(1); }); await load(2);`),
-    inTry(`${all} await load(1).then(undefined, () => { items.push(1); }); await load(2);`),
-    inTry(`${all} await (async () => { setTimeout(() => { items.push(1); }); await load(1); })(); await load(2);`),
-    inTry(`${all} await (async () => { load(1).then(() => { items.push(1); }); })(); await load(2);`),
-    inTry(`${all} await Promise.all([Promise.reject(0), load(1).then(() => { items.push(1); })]);`),
-    inTry(`${all} await Promise.all([Promise.reject(0), (async () => { await load(1); items.push(1); })()]);`),
-    inTry(
-      `${all} await Promise.all([Promise.reject(0), (async () => { await load(1).then(() => { items.push(1); }); })()]);`,
-    ),
-    inTry(
-      `${all} await (async () => { await Promise.all([Promise.reject(0), load(1).then(() => { items.push(1); })]); })();`,
-    ),
+    inTry('if (items.length) { items.push(1); return; } await load(2);'),
+    inTry('load(1).then(() => { items.push(1); }); await load(2);'),
+    inTry('load(1).then(() => { items.push(1); }); await Promise.reject(2);'),
+    inTry('(async () => { await load(1); items.push(1); })(); await load(2);'),
+    inTry('await (async () => { setTimeout(() => { items.push(1); }); await load(1); })(); await load(2);'),
+    inTry('await (async () => { load(1).then(() => { items.push(1); }); })(); await load(2);'),
+    inTry('await Promise.all([Promise.reject(0), load(1).then(() => { items.push(1); })]);'),
+    inTry('await Promise.all([Promise.reject(0), (async () => { await load(1); items.push(1); })()]);'),
+    inTry('await Promise.all([Promise.reject(0), (async () => { await load(1).then(() => { items.push(1); }); })()]);'),
+    inTry('await (async () => { await Promise.all([Promise.reject(0), load(1).then(() => { items.push(1); })]); })();'),
+    'try { if (items.length) { items.push(1); await load(1); return; } } catch { return; } setItems(items);',
   ])
     assert.deepEqual(updateReports(statements), [], statements);
 });
@@ -1626,11 +1633,15 @@ test('react-state-mutated-in-place follows a promise returned from a block-bodie
     assert.deepEqual(asyncMutationReports(statements), [], statements);
 });
 
-test('react-state-mutated-in-place takes a certain change only from a switch path that reaches the caller', () => {
+test('react-state-mutated-in-place gives a catch a switch arm change only when that arm can reach it', () => {
   const all = 'await Promise.all([load(0).then(() => { items.push(0); })]);';
   const choose = (clauses: string) => `switch (items.length) { ${clauses} }`;
   const inTry = (work: string) => `try { ${work} await load(2); } catch { setItems(items); }`;
   for (const statements of [
+    inTry(choose(`case 1: ${all} break; default: ${all}`)),
+    inTry(choose(`case 1: ${all}`)),
+    inTry(choose('case 1: items.push(1); throw new Error();')),
+    inTry(choose(`case 1: items.push(1); return; default: ${all}`)),
     inTry(choose(`case 1: items.push(1); break; default: ${all}`)),
     inTry(choose(`case 1: ${all} break; default: items.push(1);`)),
     inTry(`${all} ${choose('case 1: items.push(1); break;')}`),
@@ -1643,13 +1654,11 @@ test('react-state-mutated-in-place takes a certain change only from a switch pat
   ])
     assert.deepEqual(updateReports(statements), mutationRule, statements);
   for (const statements of [
-    inTry(`${all} ${choose('case 1: items.push(1); return;')}`),
-    inTry(`${all} ${choose('case 1: { items.push(1); return; }')}`),
-    inTry(`${all} ${choose('case 1: items.push(1); throw new Error();')}`),
-    inTry(`${all} ${choose('case 1: items.push(1); case 2: return;')}`),
-    inTry(choose(`case 1: items.push(1); return; default: ${all}`)),
-    inTry(choose(`case 1: ${all} break; default: ${all}`)),
-    inTry(choose(`case 1: ${all}`)),
+    inTry(choose('case 1: items.push(1); return;')),
+    inTry(choose('case 1: { items.push(1); return; }')),
+    inTry(choose('case 1: items.push(1); case 2: return;')),
+    // Nothing can throw after the first arm's change, and the other arm rejects before its sibling runs.
+    `try { ${choose('case 1: items.push(1); break; default: await Promise.all([Promise.reject(0), load(1).then(() => { items.push(2); })]);')} } catch { setItems(items); }`,
   ])
     assert.deepEqual(updateReports(statements), [], statements);
 });

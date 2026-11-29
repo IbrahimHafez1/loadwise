@@ -197,18 +197,6 @@ function isInvokedArgument(callback: Node, call: CallExpression): boolean {
   return positions.some((position) => unwrapExpression(call.arguments[position]) === callback);
 }
 
-// `Promise.all` rejects as soon as one input does, while the others may still be waiting to run.
-function awaitsPromiseAll(awaited: Expression, checker: CheckerAdapter): boolean {
-  let current = unwrapExpression(awaited);
-  while (ts.isCallExpression(current)) {
-    const callee = unwrapExpression(current.expression);
-    if (!isAccess(callee)) return false;
-    if (staticMemberName(callee) === 'all' && isPromiseAggregation(current, checker)) return true;
-    current = unwrapExpression(callee.expression);
-  }
-  return false;
-}
-
 // The `.then`, `.catch` or `.finally` call a callback is passed to.
 function promiseStepOf(callback: Node, checker: CheckerAdapter): CallExpression | undefined {
   const call = callReceivingCallback(callback);
@@ -225,11 +213,6 @@ function fulfilledReceiverOf(callback: Node, checker: CheckerAdapter): Expressio
   const method = staticMemberName(callee);
   if (method === 'catch' || (method === 'then' && unwrapExpression(step.arguments[0]) !== callback)) return;
   return unwrapExpression(callee.expression);
-}
-
-// A `catch` callback, or the second one of `then`, runs only when the step before it fails.
-function isRejectionHandler(callback: Node, checker: CheckerAdapter): boolean {
-  return Boolean(promiseStepOf(callback, checker)) && !fulfilledReceiverOf(callback, checker);
 }
 
 // Array methods that run their callback only for elements of the array they are called on.
@@ -412,7 +395,6 @@ function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter):
 }
 
 export {
-  awaitsPromiseAll,
   finishesBeforeCallerContinues,
   fulfilledReceiverOf,
   isAwaitedAsyncInvocation,
@@ -420,7 +402,6 @@ export {
   isCallbackArgument,
   isMemberReceiver,
   isNeverCalled,
-  isRejectionHandler,
   mayRunAfterSiblings,
   memberNode,
   synchronousPrefixEnd,

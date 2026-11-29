@@ -2,7 +2,6 @@
 import { ts } from '../performance/engine/compiler.js';
 import { staticFalsy, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
-  awaitsPromiseAll,
   finishesBeforeCallerContinues,
   fulfilledReceiverOf,
   isAwaitedAsyncInvocation,
@@ -10,7 +9,6 @@ import {
   isCallbackArgument,
   isMemberReceiver,
   isNeverCalled,
-  isRejectionHandler,
   mayRunAfterSiblings,
   memberNode,
   synchronousPrefixEnd,
@@ -30,9 +28,10 @@ import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
 import type {
-  AwaitExpression,
+  Block,
   CallExpression,
   CaseBlock,
+  CatchClause,
   Expression,
   Identifier,
   Node,
@@ -338,6 +337,19 @@ function mayJumpToCaller(node: Node): boolean {
   return ts.forEachChild(node, mayJumpToCaller) ?? false;
 }
 
+// Where control can move to a `catch`. A loop may fail on a later pass, after what its body has written.
+function mayThrow(node: Node): boolean {
+  return (
+    ts.isCallExpression(node) ||
+    ts.isNewExpression(node) ||
+    ts.isTaggedTemplateExpression(node) ||
+    ts.isAwaitExpression(node) ||
+    ts.isYieldExpression(node) ||
+    ts.isThrowStatement(node) ||
+    isLoop(node)
+  );
+}
+
 function exclusiveBranches(node: Node): { condition: Node; first: Node; second: Node | undefined } | undefined {
   if (ts.isIfStatement(node))
     return { condition: node.expression, first: node.thenStatement, second: node.elseStatement };
@@ -373,25 +385,18 @@ function walkRunningCode(
 ) {
   // What awaited callbacks change, which the caller sees only once the wait is over.
   let pending = new Set<object>();
-  // Changes known only because a `Promise.all` succeeded, so a `catch` must not rely on them.
-  let successOnly = new Set<object>();
-  // What awaited callbacks surely write, even to state already changed: after the wait it is no longer success-only.
-  let joinedWrites = new Set<object>();
-  // Inside a callback that may run later, what it has surely written, which its caller still has to wait for.
-  let callbackWrites: Set<object> | undefined;
+  // What the `try` being walked has changed wherever it can throw, which is all its `catch` can rely on.
+  let thrown: Set<object> | undefined;
   const pendingByReceiver = new Map<Node, Set<object>>();
   // Where the running `async` callback's synchronous prefix ends, and what had changed by then.
   let prefixEnd: Node | undefined;
   let changedInPrefix = new Set<object>();
-  // False once a callback that may run later is past that prefix: its writes do not make a change certain.
-  let runsBeforeCallerContinues = true;
 
   function walk(node: Node): void {
     if (ts.isCallExpression(node) && isMemberReceiver(node)) walkReceiver(node);
     else dispatch(node);
     if (node !== prefixEnd) return;
     changedInPrefix = new Set(mutated);
-    runsBeforeCallerContinues = false;
   }
 
   function dispatch(node: Node) {
@@ -406,43 +411,28 @@ function walkRunningCode(
     else run(node);
   }
 
-  // A `case` sees an earlier one's mutations only by falling through. After the `switch`, any of them may have run.
-  // A change stays certain only on a path that goes on in the caller, as with the arms of an `if`.
+  // A `case` sees an earlier one's mutations only by falling through. After the `switch`, only those of a path that
+  // goes on in the caller are left, as with the arms of an `if`.
   function walkCases(caseBlock: CaseBlock) {
     const before = new Set(mutated);
     const afterCases = new Set(before);
-    const successOnlyBefore = new Set(successOnly);
-    const certainBefore = new Set([...before].filter((symbol) => !successOnlyBefore.has(symbol)));
-    const uncertain = new Set(successOnlyBefore);
-    const certainAfterCases = new Set(certainBefore);
     let fallingThrough = new Set<object>();
-    let certainFallingThrough = new Set<object>();
     const subject = switchSubject(caseBlock, checker);
     let enteringValues: CaseValue[] = [];
     for (const clause of caseBlock.clauses) {
       enteringValues.push(ts.isCaseClause(clause) ? literalValue(clause.expression) : undefined);
       replaceMembers(mutated, new Set([...before, ...fallingThrough]));
-      const isUncertain = (symbol: object) => !certainBefore.has(symbol) && !certainFallingThrough.has(symbol);
-      replaceMembers(
-        successOnly,
-        new Set([...mutated].filter((symbol) => uncertain.has(symbol) && isUncertain(symbol))),
-      );
       walk(clause);
-      for (const symbol of mutated) afterCases.add(symbol);
-      for (const symbol of successOnly) uncertain.add(symbol);
-      const certain = new Set([...mutated].filter((symbol) => !successOnly.has(symbol)));
-      if (mayJumpToCaller(clause)) for (const symbol of certain) certainAfterCases.add(symbol);
+      if (mayJumpToCaller(clause)) for (const symbol of mutated) afterCases.add(symbol);
       const leaves =
         endsInJump([...clause.statements]) ||
         clause.statements.some((statement) => alwaysJumps(statement, enteringValues, subject));
       fallingThrough = leaves ? new Set() : new Set(mutated);
-      certainFallingThrough = leaves ? new Set() : certain;
       if (leaves) enteringValues = [];
     }
     // The last `case` may also run off the end of the `switch`.
-    for (const symbol of certainFallingThrough) certainAfterCases.add(symbol);
+    for (const symbol of fallingThrough) afterCases.add(symbol);
     replaceMembers(mutated, afterCases);
-    replaceMembers(successOnly, new Set([...uncertain].filter((symbol) => !certainAfterCases.has(symbol))));
   }
 
   function run(node: Node) {
@@ -453,62 +443,43 @@ function walkRunningCode(
       walkBranches(exclusive.first, exclusive.second);
     } else if (ts.isTryStatement(node)) walkTry(node);
     else forEachInRunningOrder(node, walk);
-    if (ts.isAwaitExpression(node)) settlePending(node);
+    // Before an `await` settles: when it rejects, what it was waiting for may not have run.
+    if (thrown && mayThrow(node)) for (const symbol of mutated) thrown.add(symbol);
+    if (ts.isAwaitExpression(node)) settlePending();
     // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
     visit(node, written);
-    // A direct change holds whether or not a `Promise.all` succeeded.
-    if (!written) return;
-    if (runsBeforeCallerContinues) successOnly.delete(written);
-    else callbackWrites?.add(written);
   }
 
   // Two arms of one `if` or `?:` never both run. After them, mutations from either continuing arm count.
   function walkBranches(first: Node, second: Node | undefined) {
     const before = new Set(mutated);
-    const successOnlyBefore = new Set(successOnly);
     const afterArms = new Set<object>();
-    const certainAfterArms = new Set<object>();
     const arms = [first, second].map((arm) => () => {
       replaceMembers(mutated, before);
-      replaceMembers(successOnly, successOnlyBefore);
       if (arm) walk(arm);
       if (arm && leavesFunction(arm)) return;
-      for (const symbol of mutated) {
-        afterArms.add(symbol);
-        if (!successOnly.has(symbol)) certainAfterArms.add(symbol);
-      }
+      for (const symbol of mutated) afterArms.add(symbol);
     });
     walkAlternatives(aliases, arms);
     replaceMembers(mutated, afterArms);
-    replaceMembers(successOnly, new Set([...afterArms].filter((symbol) => !certainAfterArms.has(symbol))));
   }
 
   // A part that may not run cannot undo an earlier mutation, even when each of its own branches returns.
   function walkSkippable(node: Node) {
     const before = new Set(mutated);
-    const successOnlyBefore = new Set(successOnly);
     walkAlternatives(aliases, [() => run(node), () => {}]);
-    for (const symbol of before) {
-      if (!mutated.has(symbol) && successOnlyBefore.has(symbol)) successOnly.add(symbol);
-      mutated.add(symbol);
-    }
+    for (const symbol of before) mutated.add(symbol);
   }
 
   function walkDeferred(node: Node) {
     const mutatedBefore = new Set(mutated);
     const outerPending = pending;
-    const outerSuccessOnly = successOnly;
-    const outerJoinedWrites = joinedWrites;
-    const outerCallbackWrites = callbackWrites;
+    const outerThrown = thrown;
     pending = new Set();
-    successOnly = new Set();
-    joinedWrites = new Set();
-    callbackWrites = undefined;
+    thrown = undefined;
     tryPath(aliases, () => run(node));
     pending = outerPending;
-    successOnly = outerSuccessOnly;
-    joinedWrites = outerJoinedWrites;
-    callbackWrites = outerCallbackWrites;
+    thrown = outerThrown;
     replaceMembers(mutated, mutatedBefore);
   }
 
@@ -521,29 +492,16 @@ function walkRunningCode(
     const outerPending = pending;
     const outerPrefixEnd = prefixEnd;
     const outerChangedInPrefix = changedInPrefix;
-    const outerRunsBeforeCallerContinues = runsBeforeCallerContinues;
-    const outerJoinedWrites = joinedWrites;
-    const outerCallbackWrites = callbackWrites;
-    const writes = new Set<object>();
-    joinedWrites = new Set();
-    callbackWrites = writes;
     pending = new Set();
     prefixEnd = synchronousPrefixEnd(callback, checker);
     changedInPrefix = new Set();
-    runsBeforeCallerContinues &&= prefixEnd !== undefined;
     walkSkippable(callback);
     for (const symbol of mutated) if (!before.has(symbol)) outerPending.add(symbol);
     for (const symbol of pending) outerPending.add(symbol);
     pending = outerPending;
-    // A rejection handler may not run at all, so waiting for it makes nothing certain.
-    if (!isRejectionHandler(callback, checker))
-      for (const symbol of [...writes, ...joinedWrites]) outerJoinedWrites.add(symbol);
-    joinedWrites = outerJoinedWrites;
-    callbackWrites = outerCallbackWrites;
     replaceMembers(mutated, new Set([...before, ...changedInPrefix]));
     prefixEnd = outerPrefixEnd;
     changedInPrefix = outerChangedInPrefix;
-    runsBeforeCallerContinues = outerRunsBeforeCallerContinues;
   }
 
   // Keeps what one promise leaves pending apart from its siblings, for the step chained onto it.
@@ -556,39 +514,32 @@ function walkRunningCode(
     pending = outerPending;
   }
 
-  function settlePending(node: AwaitExpression) {
-    if (pending.size === 0 && joinedWrites.size === 0) return;
-    const mayReject = awaitsPromiseAll(node.expression, checker);
-    for (const symbol of pending) {
-      if (mayReject && !mutated.has(symbol)) successOnly.add(symbol);
-      mutated.add(symbol);
-    }
+  function settlePending() {
+    for (const symbol of pending) mutated.add(symbol);
     pending.clear();
-    if (!mayReject) for (const symbol of joinedWrites) settleWrite(symbol);
-    joinedWrites.clear();
-  }
-
-  // Inside a callback that may run later, its own caller has yet to wait.
-  function settleWrite(symbol: object) {
-    if (callbackWrites) callbackWrites.add(symbol);
-    else successOnly.delete(symbol);
   }
 
   function walkTry({ tryBlock, catchClause, finallyBlock }: TryStatement) {
-    const outerSuccessOnly = successOnly;
-    // A copy, so a direct change inside the `try` also settles what an earlier wait left uncertain.
-    successOnly = new Set(outerSuccessOnly);
-    walk(tryBlock);
-    const inTry = [...successOnly].filter((symbol) => !outerSuccessOnly.has(symbol));
-    for (const symbol of outerSuccessOnly) if (!successOnly.has(symbol)) outerSuccessOnly.delete(symbol);
-    successOnly = outerSuccessOnly;
-    if (catchClause) {
-      // Only what the path still holds comes back: a branch that returned took its changes with it.
-      const removed = inTry.filter((symbol) => mutated.delete(symbol));
-      walk(catchClause);
-      for (const symbol of removed) mutated.add(symbol);
-    } else for (const symbol of inTry) successOnly.add(symbol);
+    if (!catchClause) walk(tryBlock);
+    else walkTryCatch(tryBlock, catchClause);
     if (finallyBlock) walk(finallyBlock);
+  }
+
+  function walkTryCatch(tryBlock: Block, catchClause: CatchClause) {
+    const before = new Set(mutated);
+    const outerThrown = thrown;
+    const reached = new Set<object>();
+    thrown = reached;
+    walk(tryBlock);
+    thrown = outerThrown;
+    const completed = new Set(mutated);
+    const entering = new Set([...before, ...reached]);
+    replaceMembers(mutated, entering);
+    walk(catchClause);
+    // A `catch` that leaves takes what only the failing path held with it.
+    if (leavesFunction(catchClause.block))
+      for (const symbol of entering) if (!completed.has(symbol)) mutated.delete(symbol);
+    for (const symbol of completed) mutated.add(symbol);
   }
 
   walk(root);

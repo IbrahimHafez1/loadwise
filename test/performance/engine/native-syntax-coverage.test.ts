@@ -171,12 +171,14 @@ test('react-state-mutated-in-place judges joined writes and empty lists alike on
       checkReactBugs(sourceFile, 'main.ts', program.getTypeChecker()).map(({ ruleId }) => ruleId),
     );
   const all = 'await Promise.all([load(0).then(() => items.push(0))]);';
-  const inTry = (work: string): string => `try { ${all} ${work} } catch { setItems(items); }`;
+  const inTry = (work: string): string => `try { ${work} } catch { setItems(items); }`;
   const expected: [string, number][] = [
     [inTry('await (async () => { await load(1); items.push(1); })(); await Promise.reject(2);'), 1],
     [inTry('await load(1).then(() => items.push(1)); await Promise.reject(2);'), 1],
     [inTry('load(1).then(() => items.push(1)); await Promise.reject(2);'), 0],
     [inTry('await Promise.all([Promise.reject(0), load(1).then(() => items.push(1))]);'), 0],
+    [inTry(`${all} await load(2);`), 1],
+    [inTry('for (const row of [1]) { if (row) throw new Error(); items.push(row); }'), 1],
     ['[1].forEach(() => items!.push(1)); setItems(items);', 1],
     ['[].forEach(() => items!.push(1)); setItems(items);', 0],
     ['([] as number[]).map(() => items.push(1)); setItems(items);', 0],
