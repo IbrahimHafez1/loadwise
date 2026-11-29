@@ -9,6 +9,7 @@ import type {
   ObjectLiteralExpression,
   PropertyAssignment,
   ShorthandPropertyAssignment,
+  SpreadElement,
   Statement,
 } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
@@ -81,6 +82,69 @@ function chainRootName(expression: Expression) {
 function methodName(call: CallExpression) {
   const callee = unwrap(call.expression);
   return ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
+}
+
+// Parentheses, `as`, `!` and `await` removed. bindings.cjs offers the same, but its type-assertion
+// check is missing from the native syntax, which would skip every file that reads it.
+function unwrapAwaited(expression: Expression): Expression;
+function unwrapAwaited(expression: Expression | undefined): Expression | undefined;
+function unwrapAwaited(expression: Expression | undefined): Expression | undefined {
+  let value = expression && ts.skipOuterExpressions(expression);
+  while (value && ts.isAwaitExpression(value)) value = ts.skipOuterExpressions(value.expression);
+  return value;
+}
+
+// A spread's type is its element type, which says nothing about whether an element exists. Only a
+// tuple with a required first element proves that.
+function spreadMayPassNothing(value: SpreadElement, checker: CheckerAdapter) {
+  const type = checker.getTypeAtLocation(value.expression);
+  const first = checker.isTupleType?.(type) ? type.getProperty('0') : undefined;
+  return !first || Boolean(first.flags & ts.SymbolFlags.Optional);
+}
+
+// Yields, in order, each value that may be passed first: `f(...tags, value)` passes an element of
+// `tags`, or `value` when `tags` is empty. Every candidate after the first is therefore conditional.
+// Spread array and string literals are looked through; a non-empty string stands for its first
+// character. Returns true once a position is certainly filled, including by a hole's `undefined`.
+function* firstArgumentCandidates(
+  elements: readonly Expression[],
+  checker: CheckerAdapter,
+): Generator<Expression, boolean> {
+  for (const element of elements) {
+    if (!ts.isSpreadElement(element)) {
+      if (!ts.isOmittedExpression(element)) yield element;
+      return true;
+    }
+    const spread = unwrapAwaited(element.expression);
+    if (ts.isArrayLiteralExpression(spread)) {
+      if (yield* firstArgumentCandidates(spread.elements, checker)) return true;
+    } else if (ts.isStringLiteralLike(spread)) {
+      if (!spread.text) continue;
+      yield spread;
+      return true;
+    } else {
+      yield element;
+      if (!spreadMayPassNothing(element, checker)) return true;
+    }
+  }
+  return false;
+}
+
+// Assesses what a call passes first, stopping at the first candidate `assess` has a result for. A
+// result for a later candidate becomes `conditionalResult`, as that value is passed only when every
+// spread before it is empty.
+function assessFirstArgument<Result>(
+  call: CallExpression,
+  checker: CheckerAdapter,
+  assess: (value: Expression) => Result | undefined,
+  conditionalResult: Result,
+): Result | undefined {
+  let isFallback = false;
+  for (const candidate of firstArgumentCandidates(call.arguments, checker)) {
+    const result = assess(candidate);
+    if (result) return isFallback ? conditionalResult : result;
+    isFallback = true;
+  }
 }
 
 const nonProductionWhenTrue = [
@@ -163,6 +227,7 @@ function underNonProductionGuard(node: Node) {
 
 export {
   unwrap,
+  unwrapAwaited,
   nameText,
   objectLiteralOf,
   findProperty,
@@ -171,6 +236,7 @@ export {
   isFalse,
   chainRootName,
   methodName,
+  assessFirstArgument,
   enclosingBranches,
   precedingExitGuards,
   underNonProductionGuard,

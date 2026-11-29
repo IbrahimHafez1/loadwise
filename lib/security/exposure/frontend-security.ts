@@ -13,6 +13,7 @@ import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
+import { assessFirstArgument, unwrapAwaited as unwrap } from './literals.js';
 import type {
   BinaryExpression,
   CallExpression,
@@ -154,16 +155,6 @@ function declaredInitializer(identifier: Identifier, context: SecurityRuleContex
       ? ts.findAncestor(declaration, ts.isVariableDeclaration)
       : declaration;
   return variable && ts.isVariableDeclaration(variable) ? variable.initializer : undefined;
-}
-
-// Parentheses, `as`, `!` and `await` removed. bindings.cjs offers the same, but its type-assertion
-// check is missing from the native syntax, which would skip every file this module reads.
-function unwrap(expression: Expression): Expression;
-function unwrap(expression: Expression | undefined): Expression | undefined;
-function unwrap(expression: Expression | undefined): Expression | undefined {
-  let value = expression && ts.skipOuterExpressions(expression);
-  while (value && ts.isAwaitExpression(value)) value = ts.skipOuterExpressions(value.expression);
-  return value;
 }
 
 function requiredModule(initializer: Expression | undefined): string | undefined {
@@ -379,19 +370,18 @@ function assess(expression: Expression, context: SecurityRuleContext, depth = 0)
   return ts.isIdentifier(node) ? assessIdentifier(node, context, depth) : unknownValue;
 }
 
-interface DynamicValueReport {
+interface SinkReport {
   ruleId: string;
   sink: string;
-  value: Expression;
   advice: string;
 }
 
-function reportDynamicValue(
+function reportAssessment(
   node: Node,
   context: SecurityRuleContext,
-  { ruleId, sink, value, advice }: DynamicValueReport,
+  { ruleId, sink, advice }: SinkReport,
+  assessment: Assessment | undefined,
 ) {
-  const assessment = assess(value, context);
   if (!assessment) return;
   context.report(
     node,
@@ -399,6 +389,10 @@ function reportDynamicValue(
     `${assessment.label} reaches ${sink} unsanitized, which allows XSS if it holds attacker-controlled input. ${advice}`,
     assessment.reason,
   );
+}
+
+function reportDynamicValue(node: Node, context: SecurityRuleContext, report: SinkReport & { value: Expression }) {
+  reportAssessment(node, context, report, assess(report.value, context));
 }
 
 function assignedText(assignment: BinaryExpression) {
@@ -432,16 +426,16 @@ function checkDomHtmlMethod(call: CallExpression, member: StaticMemberRead, cont
   });
 }
 
-function checkAngularBypass(call: CallExpression, { access }: StaticMemberRead, context: SecurityRuleContext) {
-  if (!ts.isPropertyAccessExpression(access)) return;
-  if (originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE || !call.arguments[0]) return;
-  reportDynamicValue(call, context, {
+function checkAngularBypass(call: CallExpression, { name }: StaticMemberRead, context: SecurityRuleContext) {
+  if (originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE) return;
+  const report: SinkReport = {
     ruleId: 'angular-bypass-security-trust',
-    sink: `\`${access.name.text}()\``,
-    value: call.arguments[0],
+    sink: `\`${name}()\``,
     advice:
       "This disables Angular's built-in sanitization: sanitize the value with `DOMPurify.sanitize(...)` or avoid bypassing `DomSanitizer`.",
-  });
+  };
+  const assessment = assessFirstArgument(call, context.checker, (value) => assess(value, context), unknownValue);
+  reportAssessment(call, context, report, assessment);
 }
 
 function literalKeyText(node: Expression, checker: CheckerAdapter): string | undefined {
