@@ -6,7 +6,7 @@ import {
   staticMemberName,
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
-import type { CallExpression, Expression, Identifier, Node } from 'typescript';
+import type { Block, CallExpression, Expression, Identifier, Node } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
 const ARRAY_LOOP_METHODS = new Set(['forEach', 'map', 'reduce', 'flatMap', 'filter']);
@@ -80,6 +80,27 @@ function constSource(identifier: Identifier, checker: CheckerAdapter): Expressio
   return initializer && !ts.isFunctionLike(initializer) ? initializer : undefined;
 }
 
+// One walk per block, however many of its declarations are looked up. The index holds syntax only,
+// so a watch build that reuses the block with a new checker cannot read stale symbols from it.
+const blockIdentifiers = new WeakMap<Block, Map<string, Identifier[]>>();
+
+function identifiersByName(block: Block): Map<string, Identifier[]> {
+  const known = blockIdentifiers.get(block);
+  if (known) return known;
+  const byName = new Map<string, Identifier[]>();
+  function visit(node: Node): void {
+    if (ts.isIdentifier(node)) {
+      const sameName = byName.get(node.text);
+      if (sameName) sameName.push(node);
+      else byName.set(node.text, [node]);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(block);
+  blockIdentifiers.set(block, byName);
+  return byName;
+}
+
 function valueSymbol(identifier: Identifier, checker: CheckerAdapter) {
   const parent = identifier.parent;
   return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
@@ -134,6 +155,7 @@ export {
   constSource,
   containsMatchingNode,
   enclosingLoop,
+  identifiersByName,
   isGlobalMethodCall,
   isStatementLoop,
   valueSymbol,

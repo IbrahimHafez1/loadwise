@@ -26,9 +26,16 @@ export interface AnalysisOptions {
   disk?: SourceRead;
 }
 
+/** One syntax error: `parseError` reads "file:line:column message" and `line` is zero-based. */
+export interface UnparsedError {
+  parseError: string;
+  code?: number;
+  line?: number;
+}
+
 /** A file that does not parse: its imports are still read from the recovered tree. */
 export interface UnparsableSource {
-  parseError: string;
+  parseErrors: UnparsedError[];
   usage: ModuleUsage;
   facts: SourceFacts;
   failure?: undefined;
@@ -38,7 +45,7 @@ export interface UnparsableSource {
  * Everything computed from one parsed source file, as plain data so it can cross a thread boundary.
  */
 export interface AnalyzedSource {
-  parseError?: undefined;
+  parseErrors?: undefined;
   failure?: undefined;
   generated: boolean;
   duplicates: ExtractedImplementations | undefined;
@@ -52,7 +59,7 @@ export interface AnalyzedSource {
 /** A file a worker thread could not analyse, with the reason. */
 export interface FailedSource {
   failure: string;
-  parseError?: undefined;
+  parseErrors?: undefined;
   facts?: undefined;
 }
 

@@ -65,21 +65,17 @@ function analyzeSource(
   const disk: DiskFacts = options.disk?.size === undefined ? { size: Buffer.byteLength(text) } : options.disk;
   const filename = path.join(root, file);
   const source = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true);
-  const [error] = source.parseDiagnostics ?? [];
-  if (error) {
-    const where = source.getLineAndCharacterOfPosition(error.start ?? 0);
+  const errors = source.parseDiagnostics ?? [];
+  if (errors.length) {
     // One broken file, such as a deliberately invalid fixture, must not cost the report on the rest
     // of the project. Its imports are still read from the recovered tree, so the modules it uses
     // are not reported as unused.
     return {
-      parseError:
-        file +
-        ':' +
-        (where.line + 1) +
-        ':' +
-        (where.character + 1) +
-        ' ' +
-        ts.flattenDiagnosticMessageText(error.messageText, '\n'),
+      parseErrors: errors.map(({ code, start, messageText }) => {
+        const { line, character } = source.getLineAndCharacterOfPosition(start ?? 0);
+        const message = ts.flattenDiagnosticMessageText(messageText, '\n');
+        return { parseError: `${file}:${line + 1}:${character + 1} ${message}`, code, line };
+      }),
       usage: collectModuleUsage(source, file, resolve),
       facts: sourceFacts(source, text, disk, options),
     };

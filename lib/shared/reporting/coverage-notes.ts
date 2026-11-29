@@ -1,3 +1,5 @@
+import type { SkippedFile } from '../types.js';
+
 const ABSENT_PATH_CODES = ['ENOENT', 'ENOTDIR'];
 const reportedNotes = new Set<string>();
 
@@ -31,6 +33,14 @@ function noteOnce(key: string, message: string) {
 
 function resetCoverageNotes() {
   reportedNotes.clear();
+}
+
+// A skipped file is coverage the report lacks, so it is listed once and the run can never look like
+// a pass.
+export function recordSkippedFile(skippedFiles: SkippedFile[], { file, reason }: SkippedFile, note: string): void {
+  if (skippedFiles.some((skipped) => skipped.file === file && skipped.reason === reason)) return;
+  skippedFiles.push({ file, reason });
+  console.error('Note: ' + note);
 }
 
 export { noteOnce, noteUnreadable, resetCoverageNotes };
