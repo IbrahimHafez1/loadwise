@@ -10,6 +10,7 @@ import {
   isMemberReceiver,
   isNeverCalled,
   mayRunAfterSiblings,
+  memberSymbol,
   outermostWrapper,
   promiseStepOf,
   promiseStepSettlement,
@@ -62,7 +63,7 @@ import {
 } from './switch-fallthrough.js';
 import type { CaseValue, CaseWrites, Fallthrough, Subject } from './switch-fallthrough.js';
 import { walkNodes } from './walk.js';
-import { findingAt, isAccess } from './source-helpers.js';
+import { findingAt, isAccess, isAssignmentOperator } from './source-helpers.js';
 import type {
   Block,
   CallExpression,
@@ -89,6 +90,13 @@ function isSimpleAssignmentTarget(node: Node): boolean {
   );
 }
 
+function invokesPropertySetter(node: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isBinaryExpression(node) || !isAssignmentOperator(node.operatorToken.kind)) return false;
+  const target = unwrapExpression(node.left);
+  if (!isAccess(target)) return false;
+  return memberSymbol(target, checker)?.declarations?.some(ts.isSetAccessorDeclaration) ?? false;
+}
+
 // Whether an operation reads a getter or evaluates an operand that can throw before the operation takes effect.
 function settlementMayThrowBeforeEffect(operation: Node, checker: CheckerAdapter): boolean {
   if (isAccess(operation) && readsGetter(operation, checker)) return true;
@@ -96,6 +104,7 @@ function settlementMayThrowBeforeEffect(operation: Node, checker: CheckerAdapter
     if (ts.isFunctionLike(operand)) return;
     return (
       mayThrow(operand) ||
+      invokesPropertySetter(operand, checker) ||
       (isAccess(operand) && !isSimpleAssignmentTarget(operand) && readsGetter(operand, checker)) ||
       ts.forEachChild(operand, reaches)
     );
@@ -544,6 +553,8 @@ function walkRunningCode(
         const symbol = mutatedSymbolOf(operation, checker, aliases);
         if (symbol) changed.add(symbol);
         else if (mayThrow(operation)) break;
+        // A setter may throw after the write reaches it, so later operations are no longer guaranteed.
+        if (invokesPropertySetter(operation, checker)) break;
         // A nested write leaves its name unknown; only a plain declaration or assignment makes an alias.
         forgetWritten(operation, checker, aliases);
         recordAlias(ts.isVariableDeclaration(evaluation) ? evaluation : operation, checker, aliases, writersByName);

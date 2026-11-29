@@ -2198,6 +2198,19 @@ test('react-state-mutated-in-place distinguishes finally setter writes from gett
     assert.deepEqual(reports(write), [], write);
 });
 
+test('react-state-mutated-in-place stops the guaranteed finally prefix after invoking a property setter', () => {
+  const chain = (property: string, body: string) =>
+    `const other = ${property}; await load(0).finally(() => { ${body} }).finally(() => { setItems(items); });`;
+  const accessor = '{ get x() { return 0; }, set x(value: number) { throw 0; } }';
+  assertRebindableReports(
+    [chain('{ x: 0 }', 'other.x = 1; items.push(1);'), chain(accessor, 'items.push(1); other.x = 1;')],
+    [
+      chain(accessor, 'other.x = 1; items.push(1);'),
+      chain(accessor, "const next = (other['x'] = 1) + 1; items.push(next);"),
+    ],
+  );
+});
+
 test('react-state-mutated-in-place ignores what a caller rebinds after awaiting an async invocation', () => {
   const push = 'items.push(1);';
   const suspended = '(async () => { await 0; setItems(items); })()';
