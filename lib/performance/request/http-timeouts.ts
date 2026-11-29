@@ -239,6 +239,34 @@ function isDefaultTimeoutTarget(target: Expression, context: RuleContext): boole
   );
 }
 
+// A standalone `??=` leaves the initial 0 intact. An adjacent, unconditional nullish write makes it effective.
+function setsAxiosDefaultAfterNullishWrite(sourceFile: SourceFile, context: RuleContext): boolean {
+  return sourceFile.statements.some((statement, index, statements) => {
+    if (!ts.isExpressionStatement(statement)) return false;
+    const assignment = unwrapExpression(statement.expression);
+    if (
+      !ts.isBinaryExpression(assignment) ||
+      assignment.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionEqualsToken
+    )
+      return false;
+    const previous = statements[index - 1];
+    if (!previous || !ts.isExpressionStatement(previous)) return false;
+    const initial = unwrapExpression(previous.expression);
+    if (!ts.isBinaryExpression(initial) || initial.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+    const value = unwrapExpression(initial.right);
+    const nullish =
+      value.kind === ts.SyntaxKind.NullKeyword ||
+      ts.isVoidExpression(value) ||
+      isUnshadowedGlobal(value, 'undefined', context.checker);
+    return (
+      nullish &&
+      isDefaultTimeoutTarget(initial.left, context) &&
+      isDefaultTimeoutTarget(assignment.left, context) &&
+      !staticFalsy(assignment.right, context.checker)
+    );
+  });
+}
+
 // A file that sets a default timeout on the axios instance, anywhere, limits every call through it.
 // A timeout of 0 means none in axios.
 function setsAxiosDefaultTimeout(sourceFile: SourceFile, context: RuleContext): boolean {
@@ -256,6 +284,7 @@ function setsAxiosDefaultTimeout(sourceFile: SourceFile, context: RuleContext): 
       !staticFalsy(node.right, context.checker);
     if (!found) ts.forEachChild(node, visit);
   })(sourceFile);
+  found ||= setsAxiosDefaultAfterNullishWrite(sourceFile, context);
   defaultTimeoutFiles.set(sourceFile, found);
   return found;
 }

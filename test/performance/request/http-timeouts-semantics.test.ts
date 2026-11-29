@@ -169,6 +169,8 @@ test('only a non-zero timeout assigned to the default axios instance silences it
     'axios.defaults.timeout = 5000;',
     "axios.defaults['timeout'] = 5000;",
     'export function configure() { axios.defaults.timeout ||= 5000; }',
+    'axios.defaults.timeout = undefined; axios.defaults.timeout ??= 5000;',
+    "axios.defaults.timeout = null; axios.defaults['timeout'] ??= 5000;",
   ]) {
     assert.equal(count(`${header}${setup}${call}`), 0, setup);
   }
@@ -177,6 +179,8 @@ test('only a non-zero timeout assigned to the default axios instance silences it
     'axios.defaults.timeout = 0;',
     'axios.defaults.timeout ??= 5000;',
     "axios.defaults['timeout'] ??= 5000;",
+    'axios.defaults.timeout = 0; axios.defaults.timeout ??= 5000;',
+    'if (Date.now()) axios.defaults.timeout = undefined; axios.defaults.timeout ??= 5000;',
     'console.log(axios.defaults.timeout);',
     'const other = { defaults: { timeout: 0 } };\nother.defaults.timeout = 5000;',
   ]) {

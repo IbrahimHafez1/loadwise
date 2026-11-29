@@ -20,6 +20,7 @@ import type { CheckerAdapter, ModuleBinding } from '../types.js';
 
 const maxAliasDepth = 8;
 const maxMemberDepth = 8;
+const maxSpreadDepth = 8;
 
 // Parentheses, `as`, `satisfies`, `!` and `<T>x`. `await` stays: it changes the value.
 function unwrapExpression(expression: Expression): Expression;
@@ -295,13 +296,14 @@ function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
 function effectiveProperty(
   object: ObjectLiteralExpression,
   key: string,
+  spreadDepth = 0,
 ): ObjectLiteralElementLike | 'unknown' | undefined {
   let setter: ObjectLiteralElementLike | undefined;
   for (const property of object.properties.toReversed()) {
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapExpression(property.expression);
-      if (!ts.isObjectLiteralExpression(spread)) return 'unknown';
-      const found = effectiveProperty(spread, key);
+      if (spreadDepth >= maxSpreadDepth || !ts.isObjectLiteralExpression(spread)) return 'unknown';
+      const found = effectiveProperty(spread, key, spreadDepth + 1);
       if (found === 'unknown') return found;
       if (found !== undefined) return setter ?? found;
       continue;
