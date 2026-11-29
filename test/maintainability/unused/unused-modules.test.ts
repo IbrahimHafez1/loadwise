@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { scan } from '../../../lib/maintainability/scan.js';
 import { defaultLimits } from '../../../lib/maintainability/quality/limits.js';
 import type { MaintainabilityPolicy } from '../../../lib/maintainability/types/policy.js';
@@ -15,7 +15,7 @@ import { dockerNodeEntry, localDockerBuild } from '../../../lib/maintainability/
 const policy: MaintainabilityPolicy = { exclude: [], boundaries: [], placement: [], limits: defaultLimits };
 
 async function scanProject(files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maint-unused-'));
+  const root = createTempDirectory('maint-unused-');
   try {
     for (const [name, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -24,7 +24,7 @@ async function scanProject(files: FileMap) {
     const report = await scan(root, policy);
     return report.findings.filter((finding) => /^unused-export$|^unreferenced-file$/.test(finding.ruleId));
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 

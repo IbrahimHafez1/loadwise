@@ -1,0 +1,315 @@
+// Installs the packed tarball into a fresh project and runs the installed CLI, polyglot rules and plugin hook, which the
+// tests, run from the checkout, cannot see.
+// Usage: npm run build && node dist/scripts/pack-smoke.js
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import type { SpawnSyncReturns } from 'node:child_process';
+import { packageRoot } from '../lib/shared/package-root.js';
+
+const COMMAND_TIMEOUT_MS = 5 * 60 * 1000;
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+const POLYGLOT_FILE = 'src/load.py';
+
+// The lookup rule treats a UI file's arrays as bounded, so the component sits in its own file.
+const FIXTURES: Record<string, string> = {
+  'src/orders.ts': `type Order = { id: number; customerId: number };
+type Customer = { id: number; name: string };
+
+export function customerNames(orders: Order[], customers: Customer[]): string[] {
+  return orders.map((order) => customers.find((customer) => customer.id === order.customerId)?.name ?? 'Unknown');
+}
+
+export function checkedTotal(total: number): number {
+  if (total < 0) throw 'negative total';
+  return total;
+}
+
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+// @ts-ignore
+export const legacy: number = 'legacy';
+`,
+  'src/avatar.tsx': `export function Avatar() {
+  return <img src="avatar.png" />;
+}
+`,
+  [POLYGLOT_FILE]: `import pickle
+
+
+def load(data):
+    try:
+        return pickle.loads(data)
+    except:
+        return None
+
+
+def squares(values):
+    result = []
+    for value in values:
+        result = result + [value * value]
+    return result
+
+
+def filled_cells(rows):
+    found = []
+    for row in rows:
+        if row:
+            for cell in row:
+                if cell:
+                    found.append(cell)
+    return found
+`,
+};
+
+const EXPECTED_CHECK_RULES = {
+  performance: 'array-repeated-find',
+  reliability: 'throw-non-error',
+  maintainability: 'ts-suppression-without-reason',
+  security: 'tls-verification-disabled',
+  accessibility: 'a11y-img-missing-alt',
+} as const;
+
+// The maintainability checker scans non-JavaScript files inside `check` itself.
+const EXPECTED_CHECK_POLYGLOT_RULE = 'deep-control-flow';
+
+const POLYGLOT_RULE_FILES = [
+  'polyglot/maintainability/sgconfig.yml',
+  'dist/polyglot/maintainability/rules.js',
+  ...['performance', 'reliability', 'security'].flatMap((pillar) => [
+    `polyglot/${pillar}/sgconfig.yml`,
+    `polyglot/${pillar}/rules/python.yml`,
+  ]),
+];
+
+const EXPECTED_POLYGLOT_RULES = {
+  perf: 'python-copy-growing-list',
+  rel: 'python-bare-except',
+  sec: 'python-insecure-deserialization',
+} as const;
+
+// The hook scans maintainability through `--changed-since HEAD`, which needs Git history the temp project lacks.
+const EXPECTED_HOOK_RULES: Record<string, readonly string[]> = {
+  'src/orders.ts': [EXPECTED_CHECK_RULES.performance, EXPECTED_CHECK_RULES.reliability, EXPECTED_CHECK_RULES.security],
+  'src/avatar.tsx': [EXPECTED_CHECK_RULES.accessibility],
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function describe(result: SpawnSyncReturns<string>): string {
+  const output = [result.stderr, result.stdout].filter(Boolean).join('\n').trim();
+  const status = result.error ? result.error.message : `exit ${result.status ?? result.signal}`;
+  return output ? `${status}\n${output.slice(-4000)}` : status;
+}
+
+function parseJson(text: string, label: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${label} did not print JSON:\n${text.slice(0, 2000)}`);
+  }
+}
+
+function quoteForCmd(argument: string): string {
+  if (/["%]/.test(argument)) throw new Error(`Cannot pass ${argument} to cmd.exe`);
+  return /[\s&|<>^()]/.test(argument) ? `"${argument}"` : argument;
+}
+
+function runNpm(args: readonly string[], cwd: string): SpawnSyncReturns<string> {
+  const options = { cwd, encoding: 'utf8', timeout: COMMAND_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES } as const;
+  if (process.platform !== 'win32') return spawnSync('npm', args, { ...options, shell: false });
+  // npm is npm.cmd on Windows, which only cmd.exe can start. One quoted command line keeps temp paths with spaces whole
+  // and avoids Node's warning about unescaped shell arguments.
+  return spawnSync(['npm', ...args.map(quoteForCmd)].join(' '), { ...options, shell: true });
+}
+
+function runNode(args: readonly string[], cwd: string, input?: string): SpawnSyncReturns<string> {
+  return spawnSync(process.execPath, args, {
+    cwd,
+    input,
+    encoding: 'utf8',
+    timeout: COMMAND_TIMEOUT_MS,
+    maxBuffer: MAX_OUTPUT_BYTES,
+    shell: false,
+    windowsHide: true,
+    env: { ...process.env, LOADWISE_HOOK_TIMEOUT_MS: String(COMMAND_TIMEOUT_MS) },
+  });
+}
+
+function findingList(report: unknown, label: string): { ruleId: string; file: string }[] {
+  if (!isRecord(report) || !Array.isArray(report.findings)) throw new Error(`${label} has no findings array`);
+  return report.findings.map((finding: unknown) => {
+    if (!isRecord(finding) || typeof finding.ruleId !== 'string')
+      throw new Error(`${label} has a finding without a ruleId`);
+    return { ruleId: finding.ruleId, file: typeof finding.file === 'string' ? finding.file : '' };
+  });
+}
+
+function findingRules(report: unknown, label: string): string[] {
+  return findingList(report, label).map((finding) => finding.ruleId);
+}
+
+function expectRule(rules: readonly string[], ruleId: string, label: string): void {
+  if (!rules.includes(ruleId)) throw new Error(`${label}: expected ${ruleId}, got [${rules.join(', ')}]`);
+}
+
+function step(name: string, action: () => void): void {
+  const started = performance.now();
+  action();
+  console.log(`ok   ${name} (${((performance.now() - started) / 1000).toFixed(1)} s)`);
+}
+
+function packTarball(destination: string): string {
+  if (!fs.existsSync(path.join(packageRoot, 'dist', 'bin', 'loadwise.js'))) {
+    throw new Error('dist/bin/loadwise.js is missing: run npm run build first');
+  }
+  // The build already ran; the prepack build would only repeat it.
+  const pack = runNpm(['pack', '--json', '--ignore-scripts', '--pack-destination', destination], packageRoot);
+  if (pack.status !== 0) throw new Error(`npm pack failed: ${describe(pack)}`);
+  const report = parseJson(pack.stdout, 'npm pack --json');
+  const filename = Array.isArray(report) && isRecord(report[0]) ? report[0].filename : undefined;
+  if (typeof filename !== 'string') throw new Error(`npm pack --json reported no filename:\n${pack.stdout}`);
+  const tarball = path.join(destination, path.basename(filename));
+  if (!fs.existsSync(tarball)) throw new Error(`npm pack did not write ${tarball}`);
+  return tarball;
+}
+
+function createProject(project: string, tarball: string): void {
+  fs.mkdirSync(path.join(project, 'src'));
+  fs.writeFileSync(
+    path.join(project, 'package.json'),
+    JSON.stringify({ name: 'loadwise-pack-smoke', version: '1.0.0', private: true, type: 'module' }, null, 2) + '\n',
+  );
+  for (const [file, text] of Object.entries(FIXTURES)) fs.writeFileSync(path.join(project, file), text);
+  // Optional dependencies stay in: they carry the ast-grep binary the polyglot rules run on, as in a user's install,
+  // and without it every Python check skips. The default engine is TypeScript 6 either way. CI's `npm ci` has already
+  // cached the same versions, so --prefer-offline needs no network for them.
+  const install = runNpm(
+    ['install', tarball, '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-offline', '--no-package-lock'],
+    project,
+  );
+  if (install.status !== 0) throw new Error(`npm install of the tarball failed: ${describe(install)}`);
+}
+
+function checkBinShim(project: string): void {
+  const version = runNpm(['exec', '--no', '--', 'loadwise', '--version'], project);
+  const expected = parseJson(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'), 'package.json');
+  if (version.status !== 0) throw new Error(`npm exec loadwise --version failed: ${describe(version)}`);
+  if (!isRecord(expected) || version.stdout.trim() !== expected.version) {
+    throw new Error(`npm exec loadwise --version printed ${version.stdout.trim()}`);
+  }
+}
+
+function checkAllPillars(cli: string, project: string): void {
+  const check = runNode([cli, 'check', '--json'], project);
+  if (check.status !== 1) throw new Error(`loadwise check --json should exit 1 with findings: ${describe(check)}`);
+  const report = parseJson(check.stdout, 'loadwise check --json');
+  if (!isRecord(report)) throw new Error('loadwise check --json did not print an object');
+  for (const [pillar, ruleId] of Object.entries(EXPECTED_CHECK_RULES)) {
+    if (!(pillar in report)) throw new Error(`loadwise check --json has no ${pillar} key`);
+    expectRule(findingRules(report[pillar], `check ${pillar}`), ruleId, `check ${pillar}`);
+  }
+  const pythonRules = findingList(report.maintainability, 'check maintainability')
+    .filter((finding) => finding.file.replaceAll('\\', '/') === POLYGLOT_FILE)
+    .map((finding) => finding.ruleId);
+  expectRule(pythonRules, EXPECTED_CHECK_POLYGLOT_RULE, `check maintainability on ${POLYGLOT_FILE}`);
+}
+
+function checkPolyglotFiles(project: string): void {
+  const installed = path.join(project, 'node_modules', 'loadwise');
+  const missing = POLYGLOT_RULE_FILES.filter((file) => !fs.existsSync(path.join(installed, file)));
+  if (missing.length) throw new Error(`The installed package lacks polyglot rule files: ${missing.join(', ')}`);
+}
+
+function checkPolyglot(cli: string, project: string): void {
+  for (const [checker, ruleId] of Object.entries(EXPECTED_POLYGLOT_RULES)) {
+    const label = `loadwise ${checker} polyglot`;
+    const scan = runNode([cli, checker, 'polyglot', POLYGLOT_FILE, '--json'], project);
+    if (scan.stderr.includes('@ast-grep/cli is not installed')) {
+      throw new Error(`${label}: the installed package cannot find the ast-grep binary`);
+    }
+    if (scan.status !== 1) throw new Error(`${label} should exit 1 with findings: ${describe(scan)}`);
+    expectRule(findingRules(parseJson(scan.stdout, label), label), ruleId, label);
+  }
+}
+
+// The command hooks.json declares, with the plugin root a host substitutes for ${CLAUDE_PLUGIN_ROOT}.
+function pluginHookCommand(project: string): string[] {
+  const pluginRoot = path.join(project, 'node_modules', 'loadwise', 'plugin');
+  const manifest = parseJson(fs.readFileSync(path.join(pluginRoot, 'hooks', 'hooks.json'), 'utf8'), 'hooks.json');
+  const entries = isRecord(manifest) && isRecord(manifest.hooks) ? manifest.hooks.PostToolUse : undefined;
+  const group = Array.isArray(entries) && isRecord(entries[0]) ? entries[0] : undefined;
+  const hook = group && Array.isArray(group.hooks) && isRecord(group.hooks[0]) ? group.hooks[0] : undefined;
+  if (!hook || hook.command !== 'node' || !Array.isArray(hook.args)) {
+    throw new Error('hooks.json has no PostToolUse node command');
+  }
+  const args = hook.args.map((argument: unknown) => {
+    if (typeof argument !== 'string') throw new Error('hooks.json has a non-string argument');
+    return argument.replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot);
+  });
+  const script = args[0];
+  if (!script || !fs.existsSync(script)) throw new Error(`hooks.json points to a missing script: ${script}`);
+  return args;
+}
+
+// Sends the hook the PostToolUse payload of a Write to each fixture file.
+function checkPluginHook(project: string): void {
+  const args = pluginHookCommand(project);
+  for (const [file, ruleIds] of Object.entries(EXPECTED_HOOK_RULES)) {
+    const label = `the plugin hook on ${file}`;
+    const filePath = path.join(project, file);
+    const payload = {
+      session_id: 'pack-smoke',
+      transcript_path: path.join(project, 'transcript.jsonl'),
+      cwd: project,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: filePath, content: FIXTURES[file] },
+      tool_response: { filePath, success: true },
+    };
+    const run = runNode(args, project, JSON.stringify(payload));
+    if (run.status !== 0) throw new Error(`${label} should always exit 0: ${describe(run)}`);
+    if (!run.stdout.trim()) throw new Error(`${label} found no installed CLI or no findings: ${describe(run)}`);
+    const output = parseJson(run.stdout, label);
+    if (!isRecord(output) || output.decision !== 'block' || typeof output.reason !== 'string') {
+      throw new Error(`${label} printed an unexpected result:\n${run.stdout}`);
+    }
+    const reason = output.reason;
+    for (const ruleId of ruleIds) {
+      if (!reason.includes(` ${ruleId} at `)) throw new Error(`${label} did not report ${ruleId}:\n${reason}`);
+    }
+  }
+}
+
+function main(): number {
+  const started = performance.now();
+  // The real path: Windows runners report an 8.3 short temp path, which the hook would not match with the payload.
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-pack-smoke-')));
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  try {
+    let tarball = '';
+    step('npm pack', () => {
+      tarball = packTarball(root);
+    });
+    step(`npm install ${path.basename(tarball)}`, () => createProject(project, tarball));
+    const cli = path.join(project, 'node_modules', 'loadwise', 'dist', 'bin', 'loadwise.js');
+    step('npm exec loadwise --version', () => checkBinShim(project));
+    step('loadwise check --json reports all five pillars', () => checkAllPillars(cli, project));
+    step('polyglot rule files are installed', () => checkPolyglotFiles(project));
+    step('polyglot rules run on Python', () => checkPolyglot(cli, project));
+    step('plugin hook reports the edited files', () => checkPluginHook(project));
+    console.log(`Package smoke test passed in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
+    return 0;
+  } catch (error) {
+    console.error(`Package smoke test failed: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) process.exitCode = main();

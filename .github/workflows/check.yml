@@ -131,11 +131,52 @@ jobs:
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 
+  # Installs the packed tarball and runs the installed CLI and plugin hook, which the tests run from the checkout miss.
+  # A pull request runs it only when the packaging inputs change. The job itself always runs and succeeds when it skips
+  # the steps, so `passed` never sees it as skipped. Every push to main runs it, which also covers packaging regressions
+  # from code outside those paths before a release.
+  pack-smoke:
+    name: package smoke test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      # A pull request checks out its merge commit, whose first parent is the base branch it merges into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Check whether the packaging inputs changed
+        id: changes
+        shell: bash
+        run: |
+          pattern='^(package(-lock)?\.json|tsconfig[^/]*\.json|scripts/pack-smoke\.ts|\.github/workflows/check\.yml)$|^(bin|lib/performance/vendor|plugin|polyglot)/'
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! changed=$(git diff --name-only --no-renames HEAD^1 HEAD); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE "$pattern" <<< "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No packaging inputs changed; skipping the package smoke test."
+          fi
+      - if: steps.changes.outputs.run == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - if: steps.changes.outputs.run == 'true'
+        run: npm ci
+      - if: steps.changes.outputs.run == 'true'
+        run: npm run build
+      - if: steps.changes.outputs.run == 'true'
+        run: node dist/scripts/pack-smoke.js
+
   # The one check the main branch requires, so jobs can be added, split or renamed without editing the ruleset.
   passed:
     name: CI passed
     if: always()
-    needs: [lint, check, windows, macos, macos-native-engine, native-engine]
+    needs: [lint, check, windows, macos, macos-native-engine, native-engine, pack-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

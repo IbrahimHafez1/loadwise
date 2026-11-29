@@ -1,8 +1,7 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
-import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
-import { findPrismaSchemaFiles, loadPrismaSchema } from '../schema/prisma-schema.js';
+import { schemaDelegates, schemaOwnerDirectories } from '../schema/prisma-owners.js';
+import { loadPrismaSchema } from '../schema/prisma-schema.js';
 import {
   awaitedResult,
   chainedMethod,
@@ -78,11 +77,7 @@ const DELEGATE_OPERATIONS = new Set([
   'updateManyAndReturn',
   'deleteMany',
 ]);
-const SCHEMA_MODEL_BLOCK = /^[ \t]*(?:model|view)[ \t]+(\w+)[ \t]*\{/gm;
 const CLIENT_RECEIVER_NAME = /prisma|^(?:tx|trx|db|transaction)$/i;
-const delegatesByDirectory = new Map<string, Map<string, string>>();
-const delegatesByOwner = new Map<string, Map<string, string>>();
-const packagesByRepository = new Map<string, string[]>();
 
 // A property assignment whose name is a plain identifier or string, as written in a Prisma options
 // object.
@@ -124,94 +119,6 @@ function delegateName(owner: Node): string | undefined {
   }
 }
 
-const unreadableConsequence = 'its Prisma schema models were skipped';
-
-function readText(filename: string) {
-  try {
-    return fs.readFileSync(filename, 'utf8');
-  } catch (error) {
-    if (error instanceof Error) noteUnreadable({ error, location: filename, consequence: unreadableConsequence });
-    return undefined;
-  }
-}
-
-function hasManifest(directory: string) {
-  return fs.existsSync(path.join(directory, 'package.json'));
-}
-
-function isRepositoryRoot(directory: string) {
-  return fs.existsSync(path.join(directory, '.git')) || fs.existsSync(path.join(directory, 'pnpm-workspace.yaml'));
-}
-
-function childDirectories(directory: string) {
-  try {
-    return fs
-      .readdirSync(directory, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.'))
-      .map((entry) => path.join(directory, entry.name));
-  } catch (error) {
-    if (error instanceof Error) noteUnreadable({ error, location: directory, consequence: unreadableConsequence });
-    return [];
-  }
-}
-
-// The packages whose schema may define the client a file uses: the file's own package and its
-// ancestors, and in a repository every package up to two levels down (`packages/prisma`,
-// `apps/api`), where a client wrapper lives.
-function schemaOwnerDirectories(sourceDirectory: string): Set<string> {
-  const owners = new Set<string>();
-  let repositoryRoot: string | undefined;
-  for (let current = sourceDirectory; ; current = path.dirname(current)) {
-    if (hasManifest(current)) owners.add(current);
-    if (isRepositoryRoot(current)) {
-      repositoryRoot = current;
-      break;
-    }
-    if (path.dirname(current) === current) break;
-  }
-  for (const workspacePackage of repositoryRoot ? repositoryPackages(repositoryRoot) : []) owners.add(workspacePackage);
-  return owners;
-}
-
-function repositoryPackages(repositoryRoot: string): string[] {
-  let packages = packagesByRepository.get(repositoryRoot);
-  if (!packages) {
-    const packageLevel = childDirectories(repositoryRoot);
-    const candidates = [...packageLevel, ...packageLevel.flatMap(childDirectories)];
-    packages = candidates.filter(hasManifest);
-    packagesByRepository.set(repositoryRoot, packages);
-  }
-  return packages;
-}
-
-function ownerDelegates(owner: string): Map<string, string> {
-  let delegates = delegatesByOwner.get(owner);
-  if (!delegates) {
-    delegates = new Map<string, string>();
-    for (const schemaFile of findPrismaSchemaFiles(owner)) {
-      for (const [, modelName] of (readText(schemaFile) ?? '').matchAll(SCHEMA_MODEL_BLOCK)) {
-        delegates.set(modelName[0].toLowerCase() + modelName.slice(1), modelName);
-      }
-    }
-    delegatesByOwner.set(owner, delegates);
-  }
-  return delegates;
-}
-
-// Maps each client delegate property (`eventType`) to its model name (`EventType`).
-function schemaDelegates(sourceFile: SourceFile): Map<string, string> {
-  const sourceDirectory = path.dirname(path.resolve(sourceFile.fileName));
-  let delegates = delegatesByDirectory.get(sourceDirectory);
-  if (!delegates) {
-    delegates = new Map<string, string>();
-    for (const owner of schemaOwnerDirectories(sourceDirectory)) {
-      for (const [delegate, modelName] of ownerDelegates(owner)) delegates.set(delegate, modelName);
-    }
-    delegatesByDirectory.set(sourceDirectory, delegates);
-  }
-  return delegates;
-}
-
 // Without a generated client `prisma.user.findMany` resolves to nothing. A receiver named like a
 // client whose delegate property is unknown to the checker and matches a schema model is taken as
 // Prisma, at lower precision.
@@ -231,7 +138,7 @@ function modelNameFromSchema(methodName: Node, checker: CheckerAdapter): string 
   const client = delegate.expression;
   const clientName = ts.isIdentifier(client) ? client.text : ts.isPropertyAccessExpression(client) && client.name.text;
   if (!clientName || !CLIENT_RECEIVER_NAME.test(clientName)) return;
-  return schemaDelegates(methodName.getSourceFile()).get(delegate.name.text);
+  return schemaDelegates(path.dirname(methodName.getSourceFile().fileName)).get(delegate.name.text);
 }
 
 function prismaModelName(methodName: Node, checker: CheckerAdapter): string | undefined {
@@ -497,7 +404,6 @@ function checkPrismaRawTemplate(node: TaggedTemplateExpression, context: Perform
 export {
   checkPrismaCall,
   checkPrismaRawTemplate,
-  childDirectories,
   consumesPrismaQuery,
   isGeneratedPrismaFile,
   prismaModelName,
