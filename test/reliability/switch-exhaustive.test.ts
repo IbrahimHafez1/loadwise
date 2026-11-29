@@ -249,3 +249,54 @@ test('switch-not-exhaustive reports writes in conditional defaults and asynchron
   ];
   for (const source of reported) assert.equal(scan(source)[0]?.ruleId, 'switch-not-exhaustive', source);
 });
+
+const modeHead = "type M = 'a' | 'b';\ndeclare const ready: boolean;\ndeclare function load(): Promise<number>;\n";
+const unsetSwitch = "let value: number; switch (m) { case 'a': value = 1; break; }";
+
+function afterIife(iife: string, signature = 'function f(m: M)'): string {
+  return `${modeHead}export ${signature} { let value: number; ${iife}; switch (m) { case 'a': value = 1; break; } return value; }`;
+}
+
+test('switch-not-exhaustive ignores reads an earlier return can skip inside an invoked function', () => {
+  const source = `${modeHead}export function f(m: M) { ${unsetSwitch} (() => { if (ready) return; console.log(value); })(); }`;
+  assert.deepEqual(scan(source), [], source);
+});
+
+test('switch-not-exhaustive counts what an async invoked function runs before suspending', () => {
+  const quiet = [
+    afterIife('(async () => { value = 0; await load(); })()'),
+    afterIife('(async () => { await load((value = 0)); })()'),
+    afterIife('await (async () => { await load(); value = 0; })()', 'async function f(m: M)'),
+  ];
+  for (const source of quiet) assert.deepEqual(scan(source), [], source);
+  const reported = [
+    afterIife('(async () => { value = await load(); })()'),
+    afterIife('(async () => { if (ready) await load(); value = 0; })()'),
+    afterIife('(async () => { for await (const item of [load()]) value = item; })()'),
+    afterIife('(async () => { await (async () => { await load(); value = 0; })(); })()'),
+    afterIife('(async () => { await load(); (() => { value = 0; })(); })()'),
+    `${modeHead}export function f(m: M) { ${unsetSwitch} (async () => { console.log(value); })(); }`,
+  ];
+  for (const source of reported) assert.equal(scan(source)[0]?.ruleId, 'switch-not-exhaustive', source);
+});
+
+test('switch-not-exhaustive accepts an invoked function that assigns on every path', () => {
+  const quiet = [
+    afterIife('(() => { if (ready) value = 1; else value = 2; })()'),
+    afterIife('(() => { if (ready) { value = 1; return; } value = 2; })()'),
+    afterIife('(() => { if (ready) return (value = 1); value = 2; })()'),
+    afterIife("(() => { if (ready) throw new Error('x'); value = 2; })()"),
+    afterIife('(() => { (() => { if (ready) value = 1; else value = 2; })(); })()'),
+    afterIife('(() => (ready ? 0 : 1, (value = 2)))()'),
+  ];
+  for (const source of quiet) assert.deepEqual(scan(source), [], source);
+  const reported = [
+    afterIife('(() => { if (ready) return; if (ready) value = 1; else value = 2; })()'),
+    afterIife('(() => { if (ready) value = 1; })()'),
+    afterIife('(() => { while (ready) return; value = 2; })()'),
+    afterIife('ready && (() => { if (ready) value = 1; else value = 2; })()'),
+    afterIife("(async () => { if (ready) throw new Error('x'); value = 2; })()"),
+    afterIife('(function* () { if (ready) value = 1; else value = 2; })()'),
+  ];
+  for (const source of reported) assert.equal(scan(source)[0]?.ruleId, 'switch-not-exhaustive', source);
+});

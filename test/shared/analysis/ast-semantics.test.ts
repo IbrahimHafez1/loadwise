@@ -424,6 +424,31 @@ test('forEachExecutedNode walks eager class expressions and nongenerator IIFEs',
   ]);
 });
 
+test('forEachExecutedNode skips what an unawaited async IIFE runs after suspending', () => {
+  const source = [
+    'export async function outer() {',
+    '  (async () => { before(); await operand(); after(); (() => nested())(); })();',
+    '  (async () => { assigned(await argument()); })();',
+    '  (async () => { for await (const item of iterable()) each(item); })();',
+    '  await (async () => { await first(); awaited(); })();',
+    '  (async () => { await (async () => { await inner(); detached(); })(); })();',
+    '  (async () => { const later = async () => { await uncalled(); }; stillImmediate(); })();',
+    '  last();',
+    '}',
+  ].join('\n');
+  assert.deepEqual(executedCalls(source, 'outer'), [
+    'before',
+    'operand',
+    'argument',
+    'iterable',
+    'first',
+    'awaited',
+    'inner',
+    'stillImmediate',
+    'last',
+  ]);
+});
+
 test('forEachExecutedNode visits legacy parameter decorators without executing uncalled defaults', () => {
   const source = [
     'export function outer() {',

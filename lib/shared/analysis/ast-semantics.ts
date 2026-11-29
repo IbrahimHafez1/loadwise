@@ -260,16 +260,61 @@ function isExecutedChild(node: Node, child: Node, body: Node): boolean {
   return true;
 }
 
+// Whether what follows the invocation waits for it to finish, as in `await (async () => {})()`.
+function isAwaited(invocation: Node): boolean {
+  let current = invocation;
+  while (unwrapExpression(current.parent) === invocation) current = current.parent;
+  return ts.isAwaitExpression(current.parent);
+}
+
+// What an async function evaluates last before it can first suspend: the operand of its earliest `await`, or the
+// iterable of a `for await`.
+function firstSuspensionOperand(asyncBody: Node): Node | undefined {
+  let first: Node | undefined;
+  const pending = [asyncBody];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (ts.isFunctionLike(node)) continue;
+    let operand: Node | undefined;
+    if (ts.isAwaitExpression(node)) operand = node.expression;
+    else if (ts.isForOfStatement(node) && node.awaitModifier) operand = node.expression;
+    if (operand && (!first || operand.end < first.end)) first = operand;
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return first;
+}
+
+// The suspension operands that bound what runs immediately inside `node`. An invoked async function adds one unless
+// the code that follows waits for it; an await inside an already detached function does not make that code wait.
+function suspensionsInside(node: Node, outer: readonly Node[]): readonly Node[] {
+  if (!isFunctionWithBody(node) || !node.body) return outer;
+  if (!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return outer;
+  const invocation = functionInvocation(node);
+  if (!invocation || (outer.length === 0 && isAwaited(invocation))) return outer;
+  const operand = firstSuspensionOperand(node.body);
+  return operand ? [...outer, operand] : outer;
+}
+
+// Whether the node takes effect only after the suspension: it ends no earlier than the operand without being part of
+// it, as the assignment in `value = await load()` does.
+function runsAfter(node: Node, operand: Node): boolean {
+  return node.end >= operand.end && !(node.pos >= operand.pos && node.end <= operand.end);
+}
+
 // Visits `body` and its descendants in source order, skipping what runs only when called: the
 // bodies and defaults of uncalled functions, generator bodies, and unconstructed instance field initializers.
+// What an invoked async function runs after suspending is skipped too, unless the code that follows awaits it.
 // An explicit stack keeps deep operator chains off the call stack.
 function forEachExecutedNode(body: Node, visit: (node: Node) => void): void {
-  const pending = [body];
-  for (let node = pending.pop(); node; node = pending.pop()) {
-    visit(node);
-    const children: Node[] = [];
+  const pending: [Node, readonly Node[]][] = [[body, []]];
+  for (let entry = pending.pop(); entry; entry = pending.pop()) {
+    const [node, suspensions] = entry;
+    if (!suspensions.some((operand) => runsAfter(node, operand))) visit(node);
+    const inside = node === body ? suspensions : suspensionsInside(node, suspensions);
+    const children: [Node, readonly Node[]][] = [];
     ts.forEachChild(node, (child) => {
-      if (node === body || isExecutedChild(node, child, body)) children.push(child);
+      if (node === body || isExecutedChild(node, child, body)) children.push([child, inside]);
     });
     for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
   }
