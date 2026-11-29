@@ -249,6 +249,64 @@ test('native decides rate limits on auth routes as the JS engine does', { skip: 
   ]);
 });
 
+test(
+  'native recognizes JWT callbacks and Math.random bindings as the JS engine does',
+  { skip: nativeSkip },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', strict: true },
+        files: ['app.ts', 'jsonwebtoken.d.ts'],
+      }),
+      'jsonwebtoken.d.ts':
+        'declare module "jsonwebtoken" { export default class Jwt { static verify(value: string, key: string, options?: object): unknown; } }',
+      'app.ts': [
+        "import jwt from 'jsonwebtoken';",
+        'function onVerified(result: unknown) {}',
+        'export function check(value: string, key: string, callback: object) {',
+        '  jwt.verify(value, key, onVerified);',
+        '  jwt.verify(value, key, { algorithms: undefined });',
+        '  jwt.verify(value, key, callback);',
+        '}',
+        'const { random: sample } = Math;',
+        'export const sessionToken = sample();',
+        'export const bracketToken = Math["random"]();',
+        'export function preview(Math: { random(): number }) { return { previewToken: Math.random() }; }',
+        'export function configure(value: string, key: string, customize: (options: object) => void) {',
+        '  const isolated = { audience: "api" };',
+        '  jwt.verify(value, key, isolated);',
+        '  const shared = { audience: "api" };',
+        '  customize(shared);',
+        '  jwt.verify(value, key, shared);',
+        '}',
+        'let pick = Math.random;',
+        'pick = () => 4;',
+        'export const configuredToken = pick();',
+      ].join('\n'),
+    });
+    const authKeys = (report: ParityReport) =>
+      keysOf(report).filter((key) => /^(?:jwt-verify-without-algorithms|insecure-random-for-secret):/.test(key));
+    const js = runCli(directory, 'js', ['--include-contextual']);
+    const native = runCli(directory, 'native', ['--include-contextual']);
+    assert.equal(native.result.skippedFiles, undefined);
+    const expected = [
+      'insecure-random-for-secret:app.ts:10',
+      'insecure-random-for-secret:app.ts:9',
+      'jwt-verify-without-algorithms:app.ts:14',
+      'jwt-verify-without-algorithms:app.ts:4',
+      'jwt-verify-without-algorithms:app.ts:5',
+    ];
+    assert.deepEqual(authKeys(js.result), expected);
+    assert.deepEqual(authKeys(native.result), expected);
+    const authIds = (report: ParityReport) =>
+      report.findings
+        .filter(({ ruleId }) => ruleId === 'insecure-random-for-secret' || ruleId === 'jwt-verify-without-algorithms')
+        .map(({ id }) => id)
+        .sort();
+    assert.deepEqual(authIds(native.result), authIds(js.result));
+  },
+);
+
 test('native preserves TLS option order and local caller binding identity', { skip: nativeSkip }, (context) => {
   const directory = makeProject(context, {
     'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', strict: true }, files: ['options.ts'] }),
