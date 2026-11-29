@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { afterEach, beforeEach } from 'node:test';
 import type { TestContext } from 'node:test';
-import { configlessSources, discoverWorkspaces } from '../../lib/shared/workspaces.js';
+import { configlessSources, discoverWorkspaces, workspaceFileInventory } from '../../lib/shared/workspaces.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { listFiles } from '../../lib/maintainability/cli/inputs.js';
+import { workspaceGitEntries } from '../../lib/maintainability/cli/git-inventory.js';
 import { executable } from '../../lib/performance/engine/native-runtime.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+
+import { workspaceTarget } from '../../lib/performance/cli/cli-policy.js';
 
 let nativeSkip: string | false = false;
 try {
@@ -23,8 +28,34 @@ const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const quietSource = 'export function double(value: number) {\n  return value * 2;\n}\n';
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['*.ts'] });
 
+// A caller such as a Git hook can point these at its own repository, which fixture Git commands would then modify.
+// The object directory does not affect the inventory's listing, but it would receive the fixtures' objects.
+const repositoryVariables = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_PREFIX',
+  'GIT_CEILING_DIRECTORIES',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_OBJECT_DIRECTORY',
+];
+let callerRepositoryEnvironment: ReadonlyArray<readonly [string, string | undefined]> = [];
+
+beforeEach(() => {
+  callerRepositoryEnvironment = repositoryVariables.map((name) => [name, process.env[name]]);
+  for (const name of repositoryVariables) delete process.env[name];
+});
+
+afterEach(() => {
+  for (const [name, value] of callerRepositoryEnvironment) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+});
+
 function monorepo(context: TestContext, files: Readonly<Record<string, string | object>>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-workspaces-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-workspaces-')));
   context.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -49,6 +80,283 @@ function loadwise(root: string, ...args: string[]) {
   const run = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
+
+test('configless workspace discovery lists each package once and sees new files on the next call', (context) => {
+  const packageNames = ['one', 'two', 'three'];
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    ...Object.fromEntries(
+      packageNames.flatMap((name) => [
+        [`packages/${name}/package.json`, { name }],
+        [`packages/${name}/index.ts`, quietSource],
+      ]),
+    ),
+  });
+  const spawn = context.mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  context.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+
+  const discover = () => workspaceTarget({ project: root, workspace: [], fix: false }, []);
+  const searchedPackages = () =>
+    spawn.mock.calls.flatMap(({ arguments: [command, args] }) =>
+      command === 'git' && Array.isArray(args) && args[2] === 'ls-files' ? [path.basename(args[1])] : [],
+    );
+  assert.equal(discover()?.standaloneFiles.length, packageNames.length);
+  assert.deepEqual(searchedPackages().sort(), [...packageNames].sort());
+
+  fs.writeFileSync(path.join(root, 'packages', 'one', 'extra.ts'), quietSource);
+  spawn.mock.resetCalls();
+  assert.equal(discover()?.standaloneFiles.length, packageNames.length + 1);
+  assert.deepEqual(searchedPackages().sort(), [...packageNames].sort());
+
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  spawn.mock.resetCalls();
+  assert.equal(discover()?.standaloneFiles.length, packageNames.length + 1);
+  assert.deepEqual(searchedPackages(), [path.basename(root)]);
+
+  fs.writeFileSync(path.join(root, 'packages', 'two', 'extra.ts'), quietSource);
+  spawn.mock.resetCalls();
+  assert.equal(discover()?.standaloneFiles.length, packageNames.length + 2);
+  assert.deepEqual(searchedPackages(), [path.basename(root)]);
+});
+
+test('a subfolder workspace shares one Git listing scoped to the workspace', (context) => {
+  const root = monorepo(context, {
+    'outside/unrelated.ts': quietSource,
+    'project/package.json': { workspaces: ['packages/*'] },
+    'project/packages/one/package.json': { name: 'one' },
+    'project/packages/one/index.ts': quietSource,
+    'project/packages/one/nested/.gitignore': 'private.ts\n',
+    'project/packages/one/nested/visible.ts': quietSource,
+    'project/packages/one/nested/private.ts': quietSource,
+    'project/packages/two/package.json': { name: 'two' },
+    'project/packages/two/index.ts': quietSource,
+  });
+  const workspace = path.join(root, 'project');
+  const nested = path.join(workspace, 'packages', 'one', 'nested');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: nested }).status, 0);
+  const sources = ['one', 'two'].flatMap((name) => {
+    const directory = path.join(workspace, 'packages', name);
+    return listFiles(directory)
+      .filter((file) => file.endsWith('.ts'))
+      .map((file) => path.join(directory, file));
+  });
+  assert.ok(sources.includes(path.join(nested, 'visible.ts')));
+  assert.ok(!sources.includes(path.join(nested, 'private.ts')));
+
+  const spawn = context.mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  context.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const discover = () => workspaceTarget({ project: workspace, workspace: [], fix: false }, []);
+  assert.deepEqual(discover()?.standaloneFiles, sources);
+  assert.deepEqual(
+    spawn.mock.calls.flatMap(({ arguments: [command, args] }) =>
+      command === 'git' && Array.isArray(args) && args[2] === 'ls-files' ? [path.resolve(args[1])] : [],
+    ),
+    [workspace, nested],
+  );
+});
+
+test('workspace discovery reuses the repository listing without crossing package and nested Git boundaries', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    '.gitignore': 'packages/ignored/\n',
+    'packages/app/package.json': { name: 'app' },
+    'packages/app/.gitignore': 'private.ts\n',
+    'packages/app/start here.ts': quietSource,
+    'packages/app/tracked.ts': quietSource,
+    'packages/app/deleted.ts': quietSource,
+    'packages/app/private.ts': quietSource,
+    'packages/app/nested/.gitignore': 'quiet.ts\n',
+    'packages/app/nested/quiet.ts': quietSource,
+    'packages/app/nested/visible.ts': quietSource,
+    'packages/application/package.json': { name: 'application' },
+    'packages/application/index.ts': quietSource,
+    'packages/ignored/package.json': { name: 'ignored' },
+    'packages/ignored/index.ts': quietSource,
+  });
+  const app = path.join(root, 'packages', 'app');
+  const sibling = path.join(root, 'packages', 'application');
+  const ignored = path.join(root, 'packages', 'ignored');
+  const nested = path.join(app, 'nested');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  assert.equal(
+    spawnSync('git', ['add', 'packages/app/tracked.ts', 'packages/app/deleted.ts'], { cwd: root }).status,
+    0,
+  );
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: nested }).status, 0);
+  fs.unlinkSync(path.join(app, 'deleted.ts'));
+  const expected = [app, sibling, ignored].map((directory) => listFiles(directory));
+  assert.ok(expected[0].includes('nested/visible.ts'));
+  assert.ok(!expected[0].includes('nested/quiet.ts'));
+  assert.deepEqual(expected[2], []);
+
+  const spawn = context.mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  context.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const inventory = workspaceFileInventory(root, true);
+  assert.deepEqual(
+    [app, sibling, ignored].map((directory) => inventory(directory)),
+    expected,
+  );
+  assert.deepEqual(
+    spawn.mock.calls.flatMap(({ arguments: [command, args] }) =>
+      command === 'git' && Array.isArray(args) && args[2] === 'ls-files' ? [path.resolve(args[1])] : [],
+    ),
+    [root, nested],
+  );
+  fs.writeFileSync(path.join(app, 'new.ts'), quietSource);
+  assert.ok(workspaceFileInventory(root, true)(app).includes('new.ts'));
+
+  const index = process.env.GIT_INDEX_FILE;
+  process.env.GIT_INDEX_FILE = path.join(root, '.git', 'index');
+  try {
+    spawn.mock.resetCalls();
+    assert.deepEqual(workspaceFileInventory(root, true)(sibling), expected[1]);
+    assert.ok(
+      spawn.mock.calls.some(
+        ({ arguments: [, args] }) => Array.isArray(args) && args[1] === sibling && args[2] === 'ls-files',
+      ),
+    );
+  } finally {
+    if (index === undefined) delete process.env.GIT_INDEX_FILE;
+    else process.env.GIT_INDEX_FILE = index;
+  }
+});
+
+test('workspace listing keeps tracked files after a case-only directory rename', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/App/package.json': { name: 'app' },
+    'packages/App/source.ts': quietSource,
+  });
+  const original = path.join(root, 'packages', 'App');
+  const renamed = path.join(root, 'packages', 'app');
+  if (!fs.existsSync(renamed)) {
+    context.skip('requires a case-insensitive filesystem');
+    return;
+  }
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['config', 'core.ignorecase', 'true'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['add', 'packages/App'], { cwd: root }).status, 0);
+  const temporary = path.join(root, 'packages', 'renaming-app');
+  fs.renameSync(original, temporary);
+  fs.renameSync(temporary, renamed);
+
+  assert.deepEqual(listFiles(renamed), ['package.json', 'source.ts']);
+  assert.deepEqual(workspaceFileInventory(root, true)(renamed), ['package.json', 'source.ts']);
+
+  fs.writeFileSync(path.join(renamed, 'new.ts'), quietSource);
+  assert.deepEqual(listFiles(renamed), ['new.ts', 'package.json', 'source.ts']);
+  assert.deepEqual(workspaceFileInventory(root, true)(renamed), ['new.ts', 'package.json', 'source.ts']);
+});
+
+test('workspace listing falls back when Git records a canonically equivalent directory name', (context) => {
+  const composed = 'café'.normalize('NFC');
+  const decomposed = composed.normalize('NFD');
+  const spawn = context.mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  context.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+
+  for (const [onDisk, recorded] of [
+    [decomposed, composed],
+    [composed, decomposed],
+  ]) {
+    const root = monorepo(context, {});
+    const directory = path.join(root, 'packages', onDisk);
+    const empty = path.join(root, 'packages', 'empty');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.mkdirSync(empty);
+    const git = (...args: string[]) => {
+      const run = spawnSync('git', args, { cwd: root, encoding: 'utf8', input: '', windowsHide: true });
+      assert.equal(run.status, 0, run.stderr);
+      return run.stdout.trim();
+    };
+    git('init', '-q');
+    // Keeps the recorded form as written, so every platform sees the same mismatch.
+    git('config', 'core.precomposeunicode', 'false');
+    const blob = git('hash-object', '-w', '--stdin');
+    git('update-index', '--add', '--cacheinfo', `100644,${blob},packages/${recorded}/source.ts`);
+
+    const gitEntries = workspaceGitEntries(root);
+    // A directory can be rejected before anything is listed, so the root lookup fills the shared inventory.
+    assert.deepEqual(gitEntries(root), [`packages/${recorded}/source.ts`]);
+    spawn.mock.resetCalls();
+    assert.equal(gitEntries(directory), undefined);
+    assert.deepEqual(gitEntries(empty), []);
+    assert.equal(spawn.mock.callCount(), 0);
+  }
+});
+
+test('workspace listing uses the linked worktree index', (context) => {
+  const fixture = monorepo(context, {
+    'base/package.json': { workspaces: ['packages/*'] },
+    'base/packages/app/package.json': { name: 'app' },
+    'base/packages/app/index.ts': quietSource,
+  });
+  const root = path.join(fixture, 'base');
+  const linked = path.join(fixture, 'linked');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['add', '.'], { cwd: root }).status, 0);
+  assert.equal(
+    spawnSync(
+      'git',
+      [
+        '-c',
+        'user.name=Loadwise',
+        '-c',
+        'user.email=test@example.test',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-qm',
+        'Fixture',
+      ],
+      { cwd: root },
+    ).status,
+    0,
+  );
+  assert.equal(spawnSync('git', ['worktree', 'add', '--detach', '-q', linked, 'HEAD'], { cwd: root }).status, 0);
+  const app = path.join(linked, 'packages', 'app');
+  fs.writeFileSync(path.join(app, 'linked.ts'), quietSource);
+  assert.equal(spawnSync('git', ['add', 'linked.ts'], { cwd: app }).status, 0);
+  const spawn = context.mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  context.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const inventory = workspaceFileInventory(fixture, true);
+  assert.deepEqual(inventory(app), ['index.ts', 'linked.ts', 'package.json']);
+  assert.deepEqual(inventory(path.join(root, 'packages', 'app')), ['index.ts', 'package.json']);
+  assert.deepEqual(
+    spawn.mock.calls.flatMap(({ arguments: [command, args] }) =>
+      command === 'git' && Array.isArray(args) && args[2] === 'ls-files' ? [path.resolve(args[1])] : [],
+    ),
+    [linked, root],
+  );
+  spawn.mock.resetCalls();
+  assert.equal(workspaceTarget({ project: linked, workspace: [], fix: false }, [])?.standaloneFiles.length, 2);
+  assert.deepEqual(
+    spawn.mock.calls.flatMap(({ arguments: [command, args] }) =>
+      command === 'git' && Array.isArray(args) && args[2] === 'ls-files' ? [path.resolve(args[1])] : [],
+    ),
+    [app],
+  );
+});
 
 test('package.json workspaces as an array expands * and nested ** globs', (context) => {
   const root = monorepo(context, {

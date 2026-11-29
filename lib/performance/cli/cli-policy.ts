@@ -14,6 +14,7 @@ import {
   selectWorkspaces,
   type WorkspaceDirectory,
   type WorkspacePackage,
+  workspaceFileInventory,
   workspaceRootSources,
 } from '../../shared/workspaces.js';
 import { errorMessage } from './cli-arguments.js';
@@ -87,6 +88,7 @@ export function workspaceTarget(
   }
   if (!values.workspace.length && projectConfig(directory)) return undefined;
   const { packages, withoutConfig } = discoverWorkspaces(directory);
+  const inventory = workspaceFileInventory(directory, withoutConfig.length > 1);
   const selectedPackages = selectWorkspaces<WorkspacePackage | WorkspaceDirectory>(
     [...packages, ...withoutConfig],
     directory,
@@ -96,7 +98,7 @@ export function workspaceTarget(
   const selected = selectedPackages.map((workspace) =>
     'config' in workspace
       ? workspace
-      : { ...workspace, ...workspacePackageCoverage(workspace.directory, selectedDirectories) },
+      : { ...workspace, ...workspacePackageCoverage(workspace.directory, selectedDirectories, inventory) },
   );
   const unchecked = selected.flatMap((workspace) =>
     'skippedSources' in workspace && workspace.skippedSources.length ? [workspace] : [],
@@ -111,7 +113,7 @@ export function workspaceTarget(
     return undefined;
   }
   // A publishing root joins the scan when no --workspace selector narrows it.
-  const root = values.workspace.length ? undefined : workspaceRootSources(directory);
+  const root = values.workspace.length ? undefined : workspaceRootSources(directory, inventory);
   if (root) {
     if (values.fix) requireCompleteConfiglessSources(directory, root.skippedSources);
     noteConfiglessCoverage(directory, root.skippedSources);
