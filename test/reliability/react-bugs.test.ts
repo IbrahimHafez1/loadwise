@@ -2044,8 +2044,20 @@ test('react-state-mutated-in-place keeps what a promise chain surely ran however
 test('react-state-mutated-in-place keeps what an async finally callback ran before it waited', () => {
   const chain = (body: string) => `await load(0).finally(async () => ${body}).finally(() => { setItems(items); });`;
   assertRebindableReports(
-    [chain('(items.push(1), await load(1))'), chain('await (items.push(1), load(1))'), chain('await items.push(1)')],
     [
+      chain('(items.push(1), await load(1))'),
+      chain('await (items.push(1), load(1))'),
+      chain('await items.push(1)'),
+      chain('{ await items.push(1) }'),
+      chain('{ (items.push(1), await Promise.reject(0)); }'),
+      chain('{ const next = await items.push(1); }'),
+      chain('{ return await items.push(1); }'),
+    ],
+    [
+      chain('{ await load(1); items.push(1); }'),
+      chain('{ load(1); await items.push(1); }'),
+      chain('{ const next = await load(1), size = items.push(1); }'),
+      chain('{ if (load) await items.push(1); }'),
       chain('(await load(1), items.push(1))'),
       chain('items.push(await load(1))'),
       chain('(load(1), items.push(1), await load(1))'),
@@ -2107,12 +2119,19 @@ test('react-state-mutated-in-place orders rebindings around a suspended invocati
       `${push} await Promise.allSettled([${later}] as const); items = [];`,
       `${push} try { await Promise.allSettled([load, ${later}, 0]); } catch {} items = [];`,
       `${push} try { await Promise.allSettled([load(0), ${later}]); } catch {} items = [];`,
+      `${push} try { await Promise.allSettled([${later}, Promise.reject(1)]); } catch {} items = [];`,
+      `${push} try { await Promise.allSettled([${later}, Promise.resolve(1), Promise.resolve()]); } catch {} items = [];`,
     ],
     [
       `${push} await Promise.all([(items = []), (async () => { setItems(items); await 0; })()]);`,
       `${push} await (async () => { await 0; items = []; setItems(items); })();`,
       `${push} try { ${all}; } catch {} items = [];`,
       `${push} try { await Promise.allSettled([${later}, load(0)]); } catch {} items = [];`,
+      `${push} try { await Promise.allSettled([${later}, (() => { throw 0; })()]); } catch {} items = [];`,
+      `${push} try { await Promise.allSettled([${later}, (null as any).missing]); } catch {} items = [];`,
+      `${push} try { await Promise.allSettled([${later}, Promise.reject(load(0))]); } catch {} items = [];`,
+      `${push} try { await Promise.allSettled([${later}, Promise.resolve(load)]); } catch {} items = [];`,
+      `Promise.reject = load as any; ${push} try { await Promise.allSettled([${later}, Promise.reject(1)]); } catch {} items = [];`,
       `${push} ${all}.catch(() => {}); items = [];`,
       `${push} await Promise.race([${later}]); items = [];`,
     ],

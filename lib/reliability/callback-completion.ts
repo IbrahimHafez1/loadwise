@@ -192,12 +192,17 @@ function isBuiltInMethodCall(
   return isBuiltInMember(callee, owner, checker);
 }
 
-function isPromiseAggregation(call: CallExpression, checker: CheckerAdapter): boolean {
+// A call of one of `methods` on the built-in `Promise` constructor.
+function isPromiseConstructorCall(call: CallExpression, methods: Set<string>, checker: CheckerAdapter): boolean {
   const callee = unwrapExpression(call.expression);
   if (!isAccess(callee)) return false;
   const receiver = unwrapExpression(callee.expression);
   if (!ts.isIdentifier(receiver) || receiver.text !== 'Promise') return false;
-  return isBuiltInMethodCall(call, promiseAggregationMethods, promiseAggregationOwner, checker);
+  return isBuiltInMethodCall(call, methods, promiseAggregationOwner, checker);
+}
+
+function isPromiseAggregation(call: CallExpression, checker: CheckerAdapter): boolean {
+  return isPromiseConstructorCall(call, promiseAggregationMethods, checker);
 }
 
 function isInvokedArgument(callback: Node, call: CallExpression): boolean {
@@ -289,6 +294,22 @@ function evaluatedBeforeWaiting(expression: Expression): Expression[] {
 
 type Evaluation = Expression | VariableDeclaration;
 
+// The plain prefix, and the statement after it, which runs up to its first suspension.
+function statementsUntilWaiting(body: Block): Statement[] {
+  const prefix = plainPrefix(body);
+  const next = body.statements[prefix.length];
+  const returned = prefix.some((statement) => ts.isReturnStatement(statement));
+  return next && !returned && suspends(next) ? [...prefix, next] : prefix;
+}
+
+// Declarations in order. One that waits is not assigned yet, so only what it evaluated before waiting is kept.
+function declaredUntilWaiting(declarations: readonly VariableDeclaration[]): Evaluation[] {
+  const waiting = declarations.findIndex((declaration) => suspends(declaration));
+  if (waiting === -1) return [...declarations];
+  const initializer = declarations[waiting]?.initializer;
+  return [...declarations.slice(0, waiting), ...(initializer ? evaluatedBeforeWaiting(initializer) : [])];
+}
+
 // The expressions and declarations an inline callback evaluates, in order, for as long as none of them throws.
 function leadingEvaluations(argument: Expression | undefined): Evaluation[] {
   const callback = argument && unwrapExpression(argument);
@@ -296,8 +317,8 @@ function leadingEvaluations(argument: Expression | undefined): Evaluation[] {
   if (isGenerator(callback)) return [];
   const { body } = callback;
   if (!ts.isBlock(body)) return evaluatedBeforeWaiting(body);
-  return plainPrefix(body).flatMap((statement): Evaluation[] => {
-    if (ts.isVariableStatement(statement)) return [...statement.declarationList.declarations];
+  return statementsUntilWaiting(body).flatMap((statement): Evaluation[] => {
+    if (ts.isVariableStatement(statement)) return declaredUntilWaiting(statement.declarationList.declarations);
     if (!ts.isExpressionStatement(statement) && !ts.isReturnStatement(statement)) return [];
     return statement.expression ? evaluatedBeforeWaiting(statement.expression) : [];
   });
@@ -305,11 +326,7 @@ function leadingEvaluations(argument: Expression | undefined): Evaluation[] {
 
 function isEmptyResolve(promise: Expression, checker: CheckerAdapter): boolean {
   if (!ts.isCallExpression(promise) || promise.arguments.length > 0) return false;
-  const callee = unwrapExpression(promise.expression);
-  if (!isAccess(callee)) return false;
-  const receiver = unwrapExpression(callee.expression);
-  if (!ts.isIdentifier(receiver) || receiver.text !== 'Promise') return false;
-  return isBuiltInMethodCall(promise, new Set(['resolve']), promiseAggregationOwner, checker);
+  return isPromiseConstructorCall(promise, new Set(['resolve']), checker);
 }
 
 // The promise a `.then`, `.catch` or `.finally` call is chained on, and what it surely evaluates before it settles:
@@ -479,6 +496,7 @@ export {
   isMemberReceiver,
   isNeverCalled,
   isPromiseAggregation,
+  isPromiseConstructorCall,
   mayRunAfterSiblings,
   memberSymbol,
   outermostWrapper,

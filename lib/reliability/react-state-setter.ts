@@ -7,6 +7,7 @@ import {
   isAsync,
   isCallbackArgument,
   isPromiseAggregation,
+  isPromiseConstructorCall,
   outermostWrapper,
 } from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
@@ -161,17 +162,44 @@ function isInTry(node: Node): boolean {
   return Boolean(ts.findAncestor(node, (outer) => (ts.isFunctionLike(outer) ? 'quit' : ts.isTryStatement(outer))));
 }
 
+// A literal, a name or a function: evaluating it calls nothing and reads no property.
+function isInertValue(node: Node): boolean {
+  const value = unwrapExpression(node);
+  if (ts.isArrayLiteralExpression(value)) return value.elements.every(isInertValue);
+  return (
+    ts.isIdentifier(value) ||
+    ts.isLiteralExpression(value) ||
+    ts.isArrowFunction(value) ||
+    ts.isFunctionExpression(value) ||
+    ts.isOmittedExpression(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
+// An inert value, or the built-in `Promise.resolve` or `reject` of one. A name given to `resolve` may hold a promise
+// whose `constructor` getter throws, so it is not accepted there.
+function surelyEvaluates(operand: Node, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(operand);
+  if (!ts.isCallExpression(value)) return isInertValue(value);
+  if (!isPromiseConstructorCall(value, new Set(['reject', 'resolve']), checker)) return false;
+  const callee = unwrapExpression(value.expression);
+  const resolves = isAccess(callee) && staticMemberName(callee) === 'resolve';
+  return value.arguments.every(
+    (argument) => isInertValue(argument) && !(resolves && ts.isIdentifier(unwrapExpression(argument))),
+  );
+}
+
 // `allSettled` waits for everything it lists even when one rejects, so only an operand that throws before the call is
-// made can leave while `value` is still suspended.
-function waitsForListed(aggregation: CallExpression, value: Node): boolean {
+// made can leave while `value` is still suspended. Any operand not known to evaluate may be that one.
+function waitsForListed(aggregation: CallExpression, value: Node, checker: CheckerAdapter): boolean {
   const callee = unwrapExpression(aggregation.expression);
   const list = value.parent;
   if (!isAccess(callee) || staticMemberName(callee) !== 'allSettled' || !ts.isArrayLiteralExpression(list))
     return false;
   const later = list.elements.slice(list.elements.findIndex((element) => element === value) + 1);
-  return [...later, ...aggregation.arguments.slice(1)].every(
-    (operand) => !ts.isSpreadElement(operand) && !mayThrow(operand) && !operandsMayThrow(operand),
-  );
+  return [...later, ...aggregation.arguments.slice(1)].every((operand) => surelyEvaluates(operand, checker));
 }
 
 // Where the caller has finished waiting for an invoked function, as in `await (async () => {})()` or
@@ -185,7 +213,7 @@ function endOfAwait(callback: Node, checker: CheckerAdapter): number | undefined
   const aggregation = aggregationListing(value, checker);
   const waiting = aggregation ? outermostWrapper(aggregation).parent : value.parent;
   if (!ts.isAwaitExpression(waiting)) return;
-  if (aggregation && isInTry(waiting) && !waitsForListed(aggregation, value)) return;
+  if (aggregation && isInTry(waiting) && !waitsForListed(aggregation, value, checker)) return;
   return waiting.end;
 }
 
