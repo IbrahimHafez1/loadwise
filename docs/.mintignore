@@ -139,6 +139,7 @@
 /rules/orm-query-in-loop.md
 /rules/password-hash-pure-js.md
 /rules/password-hash-sync-in-async.md
+/rules/parse-failure-resets-file.md
 /rules/payment-missing-idempotency-key.md
 /rules/pg-count-materialization.md
 /rules/pg-deep-offset.md

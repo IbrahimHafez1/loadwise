@@ -210,6 +210,16 @@ test('--help prints usage and exits 0', async () => {
   assert.match(stdout, /^Usage: loadwise perf db/);
 });
 
+test('DB text reports sanitize catalog metadata and JSON preserves it', async () => {
+  const version = '18.7\u007f test';
+  const responses = postgresResponses({ serverInfo: { version } });
+  const text = await runDb([], { responses });
+  assert.equal(text.code, 1, text.stderr);
+  assert.ok(text.stdout.includes('18.7\uFFFD test'));
+  const json = await runDb(['--json'], { responses: postgresResponses({ serverInfo: { version } }) });
+  assert.equal(JSON.parse(json.stdout).serverVersion, version);
+});
+
 test('a URL passed as an argument or option is refused without echoing it', async () => {
   for (const argv of [[sentinelUrl], [`--url=${sentinelUrl}`], ['--top', sentinelUrl], ['--engine', sentinelUrl]]) {
     const { code, stdout, stderr, connected } = await runDb(argv);

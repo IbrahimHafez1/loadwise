@@ -11,7 +11,7 @@ related: [file-placement]
 
 ## What it flags
 
-An import crosses a boundary declared by the team, or a filename suffix occurs outside its allowed folders. Both policies are opt-in.
+An import crosses a boundary declared by the team. The policy is opt-in. Filename suffixes outside their allowed folders are reported by [`file-placement`](file-placement.md).
 
 ## Configuration
 

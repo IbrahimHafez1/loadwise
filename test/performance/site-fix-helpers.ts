@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { analyzeSources, performanceAnalyzers } from '../../lib/performance/projects.js';
 import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 
 await loadBuilders();
 import type { TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { Finding, FindingFix } from '../../lib/shared/types.js';
 import type { SourceAnalyzer } from '../../lib/performance/types/source-analyzer.js';
 import type { FileMap } from '../types/project-files.js';
@@ -31,10 +31,7 @@ function scanWithFixes(
   files: FileMap,
   { tsconfig, analyzers }: ScanWithFixesOptions = {},
 ): { root: string; findings: Finding[] } {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-fix-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-fix-');
   for (const [name, contents] of Object.entries(files)) {
     const filename = path.join(root, name);
     fs.mkdirSync(path.dirname(filename), { recursive: true });

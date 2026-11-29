@@ -242,6 +242,7 @@
                   "rules/reliability/mongoose-aggregate-uncast-id",
                   "rules/reliability/nan-comparison",
                   "rules/reliability/next-server-env-in-client",
+                  "rules/reliability/parse-failure-resets-file",
                   "rules/reliability/payment-missing-idempotency-key",
                   "rules/reliability/pg-transaction-on-pool",
                   "rules/reliability/pool-without-connection-timeout",
@@ -1022,6 +1023,10 @@
     {
       "source": "/rules/orm-query-in-loop",
       "destination": "/rules/performance/orm-query-in-loop"
+    },
+    {
+      "source": "/rules/parse-failure-resets-file",
+      "destination": "/rules/reliability/parse-failure-resets-file"
     },
     {
       "source": "/rules/password-hash-pure-js",

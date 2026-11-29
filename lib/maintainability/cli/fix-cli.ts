@@ -12,6 +12,7 @@ import type { ChangeCapture, FixRunOptions } from '../types/fix-files.js';
 import { applyBulkFixes } from '../../shared/fix.js';
 import { checkerHistory } from '../../shared/fix/fix-history.js';
 import type * as FixHistory from '../../shared/fix/fix-history.js';
+import { printTerminalLine } from '../../shared/system/terminal-safe.js';
 
 type WriteTracker = ReturnType<typeof createWriteTracker>;
 type CheckerHistory = NonNullable<ReturnType<typeof FixHistory.checkerHistory>>;
@@ -20,13 +21,13 @@ type CheckerHistory = NonNullable<ReturnType<typeof FixHistory.checkerHistory>>;
 type FixableFinding = Finding & { fix: FindingFix };
 
 function printFix(finding: Finding, fix: FindingFix, index: number, total: number): void {
-  console.log(`\n[${index}/${total}] ${finding.file}:${finding.line}:${finding.column} [${finding.ruleId}]`);
-  console.log('  ' + finding.message);
+  printTerminalLine(`\n[${index}/${total}] ${finding.file}:${finding.line}:${finding.column} [${finding.ruleId}]`);
+  printTerminalLine('  ' + finding.message);
   for (const change of fix.changes) {
-    console.log(`  ${change.file}:${change.line}`);
-    for (const line of diffLines(change.before, change.after)) console.log(line);
+    printTerminalLine(`  ${change.file}:${change.line}`);
+    for (const line of diffLines(change.before, change.after)) printTerminalLine(line);
   }
-  if (fix.note) for (const line of labelledLines('Note', fix.note)) console.log(line);
+  if (fix.note) for (const line of labelledLines('Note', fix.note)) printTerminalLine(line);
 }
 
 const alreadyAppliedSuffix = 'already applied';
@@ -94,7 +95,7 @@ function chosenFixError(finding: Finding | undefined, context: ApplyContext): st
 function printChosenOutcome(id: string, error: string | undefined): void {
   if (!error) console.log('  Applied.');
   else if (error.endsWith(alreadyAppliedSuffix)) console.log(`  ${id}: already applied by an earlier fix.`);
-  else console.log(`  ${id}: not applied, ${error}.`);
+  else printTerminalLine(`  ${id}: not applied, ${error}.`);
 }
 
 // `--fix --only`: applies exactly the named fixes without asking. An id whose change an earlier id
@@ -169,7 +170,7 @@ function recordOutcome(
     console.log('  Already applied by an earlier fix.');
   } else if (result.error) {
     tally.failed.push({ id: finding.id ?? '', reason: result.error });
-    console.log('  Skipped: ' + result.error + '.');
+    printTerminalLine('  Skipped: ' + result.error + '.');
   } else {
     tally.applied++;
     settle.capture.commit();

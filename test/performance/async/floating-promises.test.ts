@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { lint } from '../helpers.js';
 import { loadQueryPolicy } from '../../../lib/performance/query-loops/query-policy.js';
 import { scanWithFixes } from '../site-fix-helpers.js';
@@ -179,8 +179,7 @@ test('forEach with a synchronous callback, an async callback without await, or a
 });
 
 test('the policy loader accepts a list of helper names and rejects anything else', (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-policy-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-policy-');
   const load = (policy: unknown) => {
     const filename = path.join(directory, 'policy.json');
     fs.writeFileSync(filename, JSON.stringify(policy));
