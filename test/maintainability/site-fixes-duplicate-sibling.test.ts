@@ -40,7 +40,14 @@ function fixture(context: TestContext, source = template) {
     return { file, line, column: 10 };
   });
   const finding = { ...sites[0], ruleId: 'duplicate-implementation', message: 'duplicate', related: sites.slice(1) };
-  return { root, build: () => buildFix(finding, createFileCache(root)) };
+  return {
+    root,
+    build: (createdModules = new Set<string>()) => {
+      const load = createFileCache(root);
+      load.createdModules = createdModules;
+      return buildFix(finding, load);
+    },
+  };
 }
 
 test('duplicate sibling modules share a closed helper without importing each other or executing another initializer', async (context) => {
@@ -105,6 +112,8 @@ test('a new sibling follows the existing filename style and retains the shared l
   assert.equal(created?.file, 'parseItems.ts');
   assert.ok(created.after.startsWith(header));
   assert.ok(fix.changes.some((change: FixChange) => change.after?.includes("from './parseItems'")));
+  assert.ok(build(new Set(['other/PARSEITEMS.ts'])));
+  assert.equal(build(new Set(['PARSEITEMS.ts'])), undefined);
   fs.writeFileSync(path.join(root, 'PARSEITEMS.js'), 'export {};');
   assert.equal(build(), undefined);
 });
@@ -112,5 +121,29 @@ test('a new sibling follows the existing filename style and retains the shared l
 test('sibling extraction stays manual when the source licenses disagree', (context) => {
   const { root, build } = fixture(context, '// SPDX-License-Identifier: MIT\n\n' + template);
   fs.writeFileSync(path.join(root, 'update.ts'), '// SPDX-License-Identifier: ISC\n\n' + template);
+  assert.equal(build(), undefined);
+});
+
+test('a separate SPDX block still participates in deciding whether notices match', (context) => {
+  const copyright = '// Copyright Example Corp.\n\n';
+  const notice = copyright + '// SPDX-License-Identifier: MIT\n\n';
+  const { root, build } = fixture(context, notice + template);
+  const created = build()?.changes.find((change) => change.create);
+  assert.ok(created?.after.startsWith(notice));
+  fs.writeFileSync(path.join(root, 'update.ts'), copyright + '// SPDX-License-Identifier: ISC\n\n' + template);
+  assert.equal(Boolean(build()), false);
+});
+
+test('a sibling copies the license after a shebang without carrying the compiler directive', (context) => {
+  const header = '// SPDX-License-Identifier: MIT\n';
+  const { build } = fixture(context, '#!/usr/bin/env node\n' + header + '// @ts-nocheck\n\n' + template);
+  const created = build()?.changes.find((change) => change.create);
+  assert.ok(created);
+  assert.ok(created.after.startsWith(header + '\n'));
+  assert.doesNotMatch(created.after, /@ts-nocheck|#!\//);
+});
+
+test('a notice sharing a block comment with a compiler directive stays manual', (context) => {
+  const { build } = fixture(context, '/* SPDX-License-Identifier: MIT\n * @jsxRuntime classic\n */\n' + template);
   assert.equal(build(), undefined);
 });

@@ -66,8 +66,8 @@ function controllersWith(useLines: readonly string[]) {
   };
 }
 
-function finding(files: FileMap): LocatedFinding {
-  const marker = 'detectLanguage(request: Request)';
+function finding(files: FileMap, helper = 'detectLanguage'): LocatedFinding {
+  const marker = helper + '(request: Request)';
   const sites = Object.entries(files).map(([file, text]) => {
     const lines = text.split('\n');
     const line = lines.findIndex((row) => row.includes(marker));
@@ -269,10 +269,33 @@ test('two duplicate groups of one helper name with different bodies both get a m
   attachSiteFixes(findings, root);
   const created = findings.map((item) => fixOf(item).changes.find((change: FixChange) => change.create)?.file);
   assert.deepEqual(created, ['src/detect-language-2.ts', 'src/detect-language.ts']);
-  assert.match(String(fixOf(findings[0]).note), /src\/detect-language\.ts already holds a different detectLanguage/);
+  assert.match(String(fixOf(findings[0]).note), /src\/detect-language\.ts already occupies the unnumbered module name/);
   for (const item of findings) applyTo(root, fixOf(item));
   assert.match(read(root, 'src/detect-language-2.ts'), /return 'ar';/);
   assert.match(read(root, 'src/cart/cart.controller.ts'), /from '\.\.\/detect-language-2';/);
   const all = [...Object.keys(support), ...Object.keys(larger), ...Object.keys(smaller)];
   assert.deepEqual(typeErrors(root, [...all, 'src/detect-language.ts', 'src/detect-language-2.ts']), []);
+});
+
+test('same-scan method helpers cannot claim filenames that differ only by case', (context) => {
+  const larger = Object.fromEntries(
+    Object.entries(controllersWith(directUse)).map(([file, source]) => [
+      file,
+      source.replaceAll('detectLanguage', 'parseURL'),
+    ]),
+  );
+  const smaller = Object.fromEntries(
+    ['cart', 'wishlist'].map((name) => [
+      `src/${name}/${name}.controller.ts`,
+      controller(name, 1, directUse).replaceAll('detectLanguage', 'parseUrl').replace("'en'", "'ar'"),
+    ]),
+  );
+  const root = writeProject(context, { ...support, ...larger, ...smaller, 'src/parseLocale.ts': 'export {};' });
+  const findings = [finding(smaller, 'parseUrl'), finding(larger, 'parseURL')];
+  attachSiteFixes(findings, root);
+  const created = findings.map((item) => fixOf(item).changes.find((change) => change.create)?.file);
+  assert.deepEqual(created, ['src/parseUrl2.ts', 'src/parseURL.ts']);
+  assert.match(String(fixOf(findings[0]).note), /src\/parseURL\.ts already occupies the unnumbered module name/);
+  for (const item of findings) applyTo(root, fixOf(item));
+  assert.match(read(root, 'src/cart/cart.controller.ts'), /from '\.\.\/parseUrl2';/);
 });

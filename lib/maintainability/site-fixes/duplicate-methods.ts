@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ts, lineEnd, indentationAt, newlineOf, nameUsed, hasMultilineLiteral, dedentLines } from './helpers.js';
 import { testFile, canonicalKey } from '../quality/duplicates.js';
 import { moduleKey, importedBinding } from './duplicate-bindings.js';
-import { moduleNameExists, moduleStem, sharedLicense } from './duplicate-module-style.js';
+import { claimedModuleNames, occupiedModuleName, moduleStem, sharedLicense } from './duplicate-module-style.js';
 import {
   bindingDeclared,
   callSensitive,
@@ -391,12 +391,10 @@ function newHelperModule(
   if (header === undefined) return;
   // A numbered name never shadows the project's own module of the plain name, or a file another fix
   // creates.
+  const occupiedNames = [...neighbors, ...claimedModuleNames(folder, claimedModules)];
+  const plainCollision = occupiedModuleName(plainStem, occupiedNames);
   let stem = plainStem;
-  for (
-    let number = 2;
-    claimedModules?.has(folder + '/' + stem + '.ts') || moduleNameExists(stem, neighbors);
-    number++
-  ) {
+  for (let number = 2; occupiedModuleName(stem, occupiedNames); number++) {
     if (number > maximumModuleNumber) return;
     stem = plainStem + numberedSeparator + number;
   }
@@ -405,7 +403,7 @@ function newHelperModule(
   return {
     file: folder + '/' + stem + '.ts',
     text: header + moduleText.replaceAll('\n', newlineOf(first.sourceFile.text)),
-    ...(stem !== plainStem && { sharesNameWith: folder + '/' + plainStem + '.ts' }),
+    ...(plainCollision && { sharesNameWith: folder + '/' + plainCollision }),
   };
 }
 
@@ -452,7 +450,7 @@ export function shareClassMethods(
       ? 'Calls the exported function the project already has with this implementation, so no new module is created. Verify that these methods should evolve with it and that removed imports had no needed side effects.'
       : 'Moves identical private methods into a new shared module, and calls go to it. Verify that these methods should evolve together, that removed imports had no needed side effects and that your build includes the new module.' +
         (created?.sharesNameWith
-          ? ` ${created.sharesNameWith} already holds a different ${helper}; merge the two if they should behave the same.`
+          ? ` ${created.sharesNameWith} already occupies the unnumbered module name; check whether the helper can be shared.`
           : ''),
   };
 }
