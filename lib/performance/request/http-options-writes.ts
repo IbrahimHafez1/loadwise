@@ -1,12 +1,15 @@
 // Whether code may change the time limit of a const options object after its literal.
 import { ts } from '../engine/compiler.js';
 import { effectiveProperty, staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import { outsideWrappers } from '../query-loops/query-results.js';
 import type {
   CallExpression,
+  ElementAccessExpression,
   Identifier,
   Node,
   ObjectLiteralExpression,
   ParameterDeclaration,
+  PropertyAccessExpression,
   SignatureDeclaration,
   SourceFile,
   VariableDeclaration,
@@ -74,20 +77,6 @@ function bindingUses(declaration: Binding, checker: CheckerAdapter): Identifier[
   return (positions.get(declaration.pos) ?? []).filter((use) => use !== declaration.name);
 }
 
-// The expression with the parentheses and type syntax around it.
-function outsideWrappers(node: Node): Node {
-  let current = node;
-  while (
-    ts.isParenthesizedExpression(current.parent) ||
-    ts.isAsExpression(current.parent) ||
-    ts.isNonNullExpression(current.parent) ||
-    ts.isSatisfiesExpression(current.parent) ||
-    ts.isTypeAssertionExpression(current.parent)
-  )
-    current = current.parent;
-  return current;
-}
-
 function isLoop(node: Node): boolean {
   return (
     ts.isForStatement(node) ||
@@ -114,7 +103,7 @@ function orderBeforeRequest(literal: Node, request: Node): (write: Node) => bool
 }
 
 // An assignment, update, destructuring target or `delete` of `options.key` or `options[key]`.
-function writesMember(access: Node, watch: LimitWatch): boolean {
+function writesMember(access: PropertyAccessExpression | ElementAccessExpression, watch: LimitWatch): boolean {
   const target = outsideWrappers(access);
   const parent = target.parent;
   if (!ts.isAssignmentTarget(target) && !ts.isDeleteExpression(parent)) return false;
