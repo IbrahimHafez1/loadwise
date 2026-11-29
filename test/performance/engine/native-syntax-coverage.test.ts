@@ -34,6 +34,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+// The members `sourceFile` reads that `adapter` cannot supply, each with its line.
+function missingMembers(sourceFile: ts.SourceFile, adapter: object): { line: number; member: string }[] {
+  const missing: { line: number; member: string }[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'ts') {
+      const member = node.name.text;
+      const parent = node.parent;
+      const nested = ts.isPropertyAccessExpression(parent) && parent.expression === node ? parent : undefined;
+      const optionalCall = ts.isCallExpression(parent) && parent.expression === node ? parent : undefined;
+      const value: unknown = Reflect.get(adapter, member);
+      // `ts.Enum?.Member ?? fallback` and `ts.helper?.()` already tolerate a missing member.
+      const tolerated = (nested ?? optionalCall)?.questionDotToken !== undefined;
+      let absent: string | undefined;
+      if (value === undefined && !tolerated) absent = member;
+      else if (nested && isRecord(value) && !(nested.name.text in value)) absent = `${member}.${nested.name.text}`;
+      if (absent) {
+        const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+        missing.push({ line, member: `ts.${absent}` });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return missing;
+}
+
+test('a missing member is tolerated behind an optional call, not a direct one', () => {
+  const source = 'ts.createProgram?.([], {});\nts.createProgram([], {});';
+  const sourceFile = ts.createSourceFile('sample.ts', source, ts.ScriptTarget.Latest, true);
+  assert.deepEqual(missingMembers(sourceFile, {}), [{ line: 2, member: 'ts.createProgram' }]);
+});
+
 test('every ts member a rule reads exists on the native syntax adapter', { skip }, async () => {
   const { default: nativeSyntax } = await import('../../../lib/performance/engine/native-syntax.js');
   const missing: string[] = [];
@@ -42,25 +74,8 @@ test('every ts member a rule reads exists on the native syntax adapter', { skip 
     const text = fs.readFileSync(file, 'utf8');
     if (!usesLiveBinding.test(text) || bundledOnly.some((pattern) => pattern.test(relative))) continue;
     const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-    const visit = (node: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'ts') {
-        const member = node.name.text;
-        const parent = node.parent;
-        const nested = ts.isPropertyAccessExpression(parent) && parent.expression === node ? parent : undefined;
-        const value: unknown = Reflect.get(nativeSyntax, member);
-        // `ts.Enum?.Member ?? fallback` already tolerates a missing member.
-        const tolerated = nested?.questionDotToken !== undefined;
-        let absent: string | undefined;
-        if (value === undefined && !tolerated) absent = member;
-        else if (nested && isRecord(value) && !(nested.name.text in value)) absent = `${member}.${nested.name.text}`;
-        if (absent) {
-          const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-          missing.push(`${relative}:${line} ts.${absent}`);
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
+    for (const { line, member } of missingMembers(sourceFile, nativeSyntax))
+      missing.push(`${relative}:${line} ${member}`);
   }
   assert.deepEqual(missing, []);
 });
