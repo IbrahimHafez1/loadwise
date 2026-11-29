@@ -1,5 +1,5 @@
 # CodeRabbit and Greptile review pull requests automatically, subject to their filters.
-# Sourcery's automatic reviews remain enabled where available.
+# Sourcery reviews PRs with the `sourcery-review` label automatically, subject to its quota.
 # Qodo is a manual backup. Comment `/agentic_review` to request a review.
 # Keep the Qodo portal's "Code review trigger" on "Manual only" to match.
 
