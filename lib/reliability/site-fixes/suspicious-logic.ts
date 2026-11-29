@@ -49,7 +49,7 @@ function nanFix({ node, text }: SiteFixInput): FixResult | undefined {
 
 function typeofFix({ node }: SiteFixInput): FixResult | undefined {
   if (!node) return;
-  const literal = ancestor(node, ts.isStringLiteral);
+  const literal = ancestor(node, ts.isStringLiteralLike);
   const name = literal && closestTypeofName(literal.text);
   if (!literal || !name) return;
   const quote = literal.getText()[0];

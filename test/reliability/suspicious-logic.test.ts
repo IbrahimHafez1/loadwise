@@ -205,6 +205,15 @@ test('invalid-typeof-comparison fix corrects a switch case', (context) => {
   );
 });
 
+test('invalid-typeof-comparison fix preserves backticks and requires review', (context) => {
+  const { fix } = fixFixture(context, 'if (typeof value === `strnig`) {\n  go();\n}\n');
+  assert.equal(fix?.requiresReview, true);
+  assert.deepEqual(
+    fix?.changes.map(({ after }) => after),
+    ['if (typeof value === `string`) {'],
+  );
+});
+
 test('invalid-typeof-comparison accepts valid names, other comparisons, TypeScript and checked JavaScript', () => {
   assert.deepEqual(ruleIds("if (typeof x === 'string' || typeof x === 'function') {}"), []);
   assert.deepEqual(ruleIds("if (typeof x === 'bigint' && typeof y !== 'symbol') {}"), []);
@@ -365,6 +374,14 @@ test('loop-index-past-length fix changes <= to < in a bracket length and parenth
       [expected],
     );
   }
+});
+
+test('loop-index-past-length reports when a read can run before or despite a break', () => {
+  const sources = [
+    'const items = []; for (let i = 0; items.length >= i; i++) { use(items[i]); break; }',
+    'const items = [1]; for (let i = 0; items.length >= i; i++) { use(items[i]); if (i === 0) continue; break; }',
+  ];
+  for (const source of sources) assert.deepEqual(ruleIds(source), ['loop-index-past-length'], source);
 });
 
 test('loop-index-past-length preserves operand order in a reversed bound fix', (context) => {

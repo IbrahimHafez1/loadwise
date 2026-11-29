@@ -411,7 +411,7 @@ function loopIndexPastLength(node: Node): Hit | undefined {
   return {
     at: condition,
     ruleId: 'loop-index-past-length',
-    message: `This loop runs while ${boundText}, so its last pass reads ${receiver}[${index}] past the end and gets undefined. Use ${strictOperator} to stop before length.`,
+    message: `This loop runs while ${boundText}, so it can read ${receiver}[${index}] past the end and get undefined. Use ${strictOperator} to stop before length.`,
   };
 }
 
