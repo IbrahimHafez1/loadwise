@@ -418,3 +418,13 @@ test('child-process-without-error-listener does not take an unrelated member of 
     ].map((source) => spawnImport + source),
   );
 });
+
+test('child-process-without-error-listener runs the constructor of a variable-bound class expression', () => {
+  const watcher = "const Watcher = class { constructor() { child.on('error', onError); } };";
+  assertFlagged(
+    [`const child = spawn('ls');\n${watcher}`, `const child = spawn('ls');\nnew Watcher();\n${watcher}`].map(
+      (source) => spawnImport + source,
+    ),
+  );
+  assertQuiet([`const child = spawn('ls');\n${watcher}\nnew Watcher();`].map((source) => spawnImport + source));
+});

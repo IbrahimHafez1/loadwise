@@ -265,7 +265,8 @@ function methodName(member: Node): string | undefined {
 // What a call names when it calls this function: `function attach() {}`, `const attach = () => {}`, a method, or
 // the class of a constructor.
 function helperDeclaration(fn: Node): Node | undefined {
-  if (ts.isConstructorDeclaration(fn)) return ts.isClassDeclaration(fn.parent) ? fn.parent : undefined;
+  // `const Watcher = class {}` is constructed through its variable.
+  if (ts.isConstructorDeclaration(fn)) return ts.isClassDeclaration(fn.parent) ? fn.parent : ownerBinding(fn.parent);
   const member = methodMember(fn);
   if (member) return member;
   if (ts.isFunctionDeclaration(fn)) return fn.name ? fn : undefined;
