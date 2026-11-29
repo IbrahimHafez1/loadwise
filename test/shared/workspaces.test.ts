@@ -459,3 +459,49 @@ test('partial configless scans report skipped nested projects in direct and publ
     }
   }
 });
+
+test('fixes guard nested workspace containers within the selected scope', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/group/package.json': { name: 'group', main: 'index.js', workspaces: ['children/*'] },
+    'packages/group/index.js': 'export {};\n',
+    ...packageFiles('packages/group/children/child', 'child', slowSource),
+    ...packageFiles('packages/sibling', 'sibling', slowSource),
+  });
+  const sibling = path.join(root, 'packages/sibling/index.ts');
+  for (const args of [
+    ['fix', '--all', '--only', 'perf'],
+    ['perf', '--fix', '--yes'],
+    ['perf', '--workspace', 'group', '--workspace', 'sibling', '--fix', '--yes'],
+  ]) {
+    const fix = loadwise(root, ...args);
+    assert.equal(fix.code, 2, `${args.join(' ')}\n${fix.stderr}\n${fix.stdout}`);
+    assert.match(fix.stderr, /Workspace packages are missing a source config: group\. No fixes applied/);
+    assert.equal(fs.readFileSync(sibling, 'utf8'), slowSource);
+  }
+  fs.writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({ workspaces: ['packages/*', 'packages/group/children/*'] }),
+  );
+  for (const args of [
+    ['fix', '--all', '--only', 'perf'],
+    ['perf', '--fix', '--yes'],
+  ]) {
+    const fix = loadwise(root, ...args);
+    assert.equal(fix.code, 0, `${args.join(' ')}\n${fix.stderr}\n${fix.stdout}`);
+  }
+  fs.writeFileSync(
+    path.join(root, 'packages/group/package.json'),
+    JSON.stringify({ name: 'group', workspaces: ['children/*'] }),
+  );
+  fs.unlinkSync(path.join(root, 'packages/group/index.js'));
+  fs.writeFileSync(sibling, slowSource);
+  const complete = loadwise(root, 'perf', '--fix', '--yes');
+  assert.equal(complete.code, 0, complete.stderr + complete.stdout);
+  assert.notEqual(fs.readFileSync(sibling, 'utf8'), slowSource);
+
+  fs.writeFileSync(sibling, slowSource);
+  const scan = loadwise(root, 'perf', '--workspace', 'sibling', '--json');
+  assert.equal(scan.code, 1, scan.stderr + scan.stdout);
+  assert.doesNotMatch(scan.stderr, /workspace group/);
+});

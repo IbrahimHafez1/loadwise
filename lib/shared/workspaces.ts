@@ -390,9 +390,36 @@ function missingSourcesDetail(directory: string): string {
     : ', which has no JavaScript or TypeScript sources';
 }
 
+// Check which files a selected package leaves to nested workspaces, accounting for children
+// selected independently by the outer workspace.
+function workspacePackageCoverage(directory: string, selectedDirectories: readonly string[]) {
+  const coverage = configlessCoverage(directory);
+  const children = packageDirectories(directory, workspacePatterns(directory));
+  const selectedChildren = selectedDirectories.filter((child) => child !== directory && isWithin(directory, child));
+  const outsideSelectedChildren = (file: string) => !selectedChildren.some((child) => isWithin(child, file));
+
+  const nestedWorkspaceSkips =
+    !coverage || children.length
+      ? listFiles(directory)
+          .filter((file) => implementationSource.test(file))
+          .map((file) => path.resolve(directory, file))
+          .filter(
+            (file) => outsideSelectedChildren(file) && (!coverage || children.some((child) => isWithin(child, file))),
+          )
+      : [];
+  return {
+    container: nestedWorkspaceSkips.length > 0,
+    sources: (coverage?.sources ?? []).filter(outsideSelectedChildren),
+    skippedSources: [...(coverage?.skippedSources ?? []).filter(outsideSelectedChildren), ...nestedWorkspaceSkips],
+  };
+}
+
 // Packages without a config whose sources cannot all be checked with the standalone defaults.
-function uncheckedWorkspaces(withoutConfig: readonly WorkspaceDirectory[]) {
-  return withoutConfig.filter(({ directory }) => configlessCoverage(directory)?.skippedSources.length);
+function uncheckedWorkspaces({ packages, withoutConfig }: ReturnType<typeof discoverWorkspaces>) {
+  const directories = [...packages, ...withoutConfig].map(({ directory }) => directory);
+  return withoutConfig.filter(
+    ({ directory }) => workspacePackageCoverage(directory, directories).skippedSources.length,
+  );
 }
 
 function requireCompleteWorkspaceSources(unchecked: readonly WorkspaceDirectory[]): void {
@@ -429,6 +456,7 @@ export {
   hasWorkspaceSources,
   missingSourcesDetail,
   uncheckedWorkspaces,
+  workspacePackageCoverage,
   isProjectDirectory,
   workspacePackagesAround,
   workspaceRootSources,

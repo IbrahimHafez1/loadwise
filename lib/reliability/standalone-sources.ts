@@ -10,7 +10,8 @@ import { listFiles } from '../maintainability/cli/inputs.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { isWithin } from '../shared/workspaces.js';
 import { checkSwallowedErrors } from './swallowed-errors.js';
-import type { Finding } from '../shared/types.js';
+import { recordUnparsedFile } from '../performance/cli/flow-skips.js';
+import type { Finding, SkippedFile } from '../shared/types.js';
 
 const implementationFile = /(?<!\.d)\.[cm]?[jt]sx?$/i;
 
@@ -58,14 +59,22 @@ function sweptFolders({ config, scope, explicit, fileNames }: VisitedConfig): st
   return [scope ?? repositoryRoot(path.dirname(path.resolve(config)))];
 }
 
-function checkStandaloneFile(absolute: string): Finding[] {
+function checkStandaloneFile(absolute: string, skippedFiles: SkippedFile[]): Finding[] {
   const sourceFile = bundled.createSourceFile(
     absolute,
     fs.readFileSync(absolute, 'utf8'),
     bundled.ScriptTarget.Latest,
     true,
   );
-  if (sourceFile.parseDiagnostics?.length) return [];
+  const [diagnostic] = sourceFile.parseDiagnostics ?? [];
+  if (diagnostic) {
+    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
+    const { line, character } = sourceFile.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
+    const message = bundled.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
+    const reason = `${file}(${line + 1},${character + 1}) ${message}`;
+    recordUnparsedFile(skippedFiles, { file, reason }, `${reason} Skipped that file, which does not parse.`, absolute);
+    return [];
+  }
   const relative = relativeToProject(absolute).replaceAll('\\', '/');
   const findings = withSyntax(bundled, () => checkSwallowedErrors(sourceFile, relative));
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));
@@ -80,9 +89,11 @@ function checkStandaloneFile(absolute: string): Finding[] {
 function standaloneFindings(
   roots: Iterable<string>,
   isScanned: (file: string) => boolean,
+  skippedFiles: SkippedFile[],
   excludedFiles: readonly string[] = [],
 ): Finding[] {
   const checked = new Set(excludedFiles.map(normalizedPath));
+  for (const { file } of skippedFiles) checked.add(normalizedPath(file));
   const findings: Finding[] = [];
   for (const root of roots) {
     for (const relative of listFiles(root)) {
@@ -91,7 +102,7 @@ function standaloneFindings(
       if (!implementationFile.test(relative) || checked.has(key) || isScanned(absolute) || isVendoredMinified(absolute))
         continue;
       checked.add(key);
-      findings.push(...checkStandaloneFile(absolute));
+      findings.push(...checkStandaloneFile(absolute, skippedFiles));
     }
   }
   return findings;

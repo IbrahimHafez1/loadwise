@@ -33,7 +33,7 @@ function repository(context: TestContext, files: Record<string, string>): string
 // The files a sweep reports, given the files the programs analyzed.
 function reported(directory: string, folders: string[], scanned: string[]): string[] {
   const analyzed = new Set(scanned.map((file) => path.join(directory, file)));
-  return standaloneFindings(folders, (file) => analyzed.has(file))
+  return standaloneFindings(folders, (file) => analyzed.has(file), [])
     .map((finding) => path.relative(directory, finding.file ?? '').replaceAll('\\', '/'))
     .sort();
 }
@@ -112,5 +112,27 @@ test('an unfiltered workspace sweep is bounded by its requested root', (context)
   });
   for (const engine of engines) {
     assert.deepEqual(scan(directory, engine, '-p', 'monorepo'), ['monorepo/tools/script.js']);
+  }
+});
+
+test('malformed standalone reliability files are reported as skipped', (context) => {
+  const directory = repository(context, {
+    'tsconfig.json': '{"compilerOptions":{"allowJs":true},"include":["src"]}',
+    'src/index.ts': 'export {};\n',
+    'tools/bad.ts': 'const = ;\n',
+  });
+  for (const engine of engines) {
+    const run = spawnSync(process.execPath, [cli, 'rel', '--engine', engine, '--json'], {
+      cwd: directory,
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 2, run.stderr + run.stdout);
+    assert.match(run.stderr, /tools[\\/]bad\.ts.*Skipped that file/);
+    const { skippedFiles, findings } = JSON.parse(run.stdout);
+    assert.deepEqual(
+      skippedFiles.map(({ file }: { file: string }) => file),
+      ['tools/bad.ts'],
+    );
+    assert.deepEqual(findings, []);
   }
 });

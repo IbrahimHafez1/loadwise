@@ -418,13 +418,11 @@ function analyzeNative({
     );
     scan([...leftOut.files, ...configless], standaloneOptions, () => true);
     leftOut.note();
-    noteFlowSkips(skippedFiles);
-    if (!scanned.size && !onlyFiles && !skippedFiles.length)
-      throw new Error('No JavaScript or TypeScript source files to check.');
     if (!files.length && !onlyFiles && selectedAnalyzers.some((analyzer) => analyzer.pillar === 'reliability')) {
       for (const finding of standaloneFindings(
         standaloneRoots,
         (file) => scanned.has(canonical(file)),
+        skippedFiles,
         standaloneExcluded,
       )) {
         const file = finding.file ?? '';
@@ -437,6 +435,9 @@ function analyzeNative({
         );
       }
     }
+    noteFlowSkips(skippedFiles);
+    if (!scanned.size && !onlyFiles && !skippedFiles.length)
+      throw new Error('No JavaScript or TypeScript source files to check.');
     return {
       scannedFiles: scanned.size,
       findings: [...findings.values()].sort(compareFindings),

@@ -247,7 +247,7 @@ async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
   const options = parseCheckArgs(checkers ? ['--json', '--only', checkers.join(',')] : ['--json']);
   if (options.selected.some(({ name }) => name !== 'maint') && !projectConfig(options.directory)) {
     // A package the scan skips could hold callers a fix breaks.
-    requireCompleteWorkspaceSources(uncheckedWorkspaces(discoverWorkspaces(options.directory).withoutConfig));
+    requireCompleteWorkspaceSources(uncheckedWorkspaces(discoverWorkspaces(options.directory)));
     requireCompleteConfiglessSources(options.directory);
   }
   const runs = await scanCheck(options);

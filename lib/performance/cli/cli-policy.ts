@@ -6,13 +6,14 @@ import type { ScanSettings } from '../types/source-scan-values.js';
 import { resolveConfig } from '../analysis/source-inputs.js';
 import { validateQueryPolicy, loadQueryPolicy } from '../query-loops/query-policy.js';
 import {
-  configlessCoverage,
+  workspacePackageCoverage,
   discoverWorkspaces,
   projectConfig,
   requireCompleteConfiglessSources,
   requireCompleteWorkspaceSources,
   selectWorkspaces,
   type WorkspaceDirectory,
+  type WorkspacePackage,
   workspaceRootSources,
 } from '../../shared/workspaces.js';
 import { errorMessage } from './cli-arguments.js';
@@ -56,11 +57,12 @@ export function sourcePolicy(explicit: string | undefined, settings: ScanSetting
   };
 }
 
-function noteUncheckedWorkspaces(workspaces: readonly WorkspaceDirectory[]): void {
-  for (const { name } of workspaces) {
-    console.error(
-      `Note: workspace ${name} has no tsconfig.json or jsconfig.json, and a sub-folder's own tsconfig.json or jsconfig.json holds some sources; skipped those sources. Add a tsconfig.json to the package to check them.`,
-    );
+function noteUncheckedWorkspaces(workspaces: readonly (WorkspaceDirectory & { container: boolean })[]): void {
+  for (const { name, container } of workspaces) {
+    const explanation = container
+      ? 'it contains sources outside the outer workspace scan; skipped those sources. Check the nested workspace separately.'
+      : "a sub-folder's own tsconfig.json or jsconfig.json holds some sources; skipped those sources. Add a tsconfig.json to the package to check them.";
+    console.error(`Note: workspace ${name} has no tsconfig.json or jsconfig.json, and ${explanation}`);
   }
 }
 
@@ -85,15 +87,17 @@ export function workspaceTarget(
   }
   if (!values.workspace.length && projectConfig(directory)) return undefined;
   const { packages, withoutConfig } = discoverWorkspaces(directory);
-  const configless = withoutConfig.flatMap((workspace) => {
-    const coverage = configlessCoverage(workspace.directory);
-    return coverage ? [{ ...workspace, ...coverage }] : [];
-  });
-  const discovered = [
-    ...packages,
-    ...configless.filter(({ sources, skippedSources }) => sources.length || skippedSources.length),
-  ];
-  const selected = selectWorkspaces(discovered, directory, values.workspace);
+  const selectedPackages = selectWorkspaces<WorkspacePackage | WorkspaceDirectory>(
+    [...packages, ...withoutConfig],
+    directory,
+    values.workspace,
+  );
+  const selectedDirectories = selectedPackages.map(({ directory }) => directory);
+  const selected = selectedPackages.map((workspace) =>
+    'config' in workspace
+      ? workspace
+      : { ...workspace, ...workspacePackageCoverage(workspace.directory, selectedDirectories) },
+  );
   const unchecked = selected.flatMap((workspace) =>
     'skippedSources' in workspace && workspace.skippedSources.length ? [workspace] : [],
   );
@@ -111,7 +115,7 @@ export function workspaceTarget(
   if (root) {
     if (values.fix) requireCompleteConfiglessSources(directory, root.skippedSources);
     noteConfiglessCoverage(directory, root.skippedSources);
-    if (root.sources.length) chosen.unshift(root);
+    if (root.sources.length) chosen.unshift({ ...root, container: false });
   }
   return {
     directory,

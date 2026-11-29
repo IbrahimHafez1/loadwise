@@ -406,10 +406,16 @@ function standaloneReliabilityFindings(
   roots: ReadonlySet<string>,
   scanned: ReadonlySet<string>,
   analyzers: SourceScanOptions['analyzers'],
+  skippedFiles: SkippedFile[],
   excludedFiles: readonly string[] | undefined,
 ): Finding[] {
   if (!analyzers?.includes(reliabilityAnalyzer)) return [];
-  const findings = standaloneFindings(roots, (file) => scanned.has(canonicalFileName(file)), excludedFiles);
+  const findings = standaloneFindings(
+    roots,
+    (file) => scanned.has(canonicalFileName(file)),
+    skippedFiles,
+    excludedFiles,
+  );
   for (const finding of findings) {
     finding.file = relativeToWorkingDirectory(finding.file ?? '');
     if (analyzers.length > 1) finding.pillar = sourcePillarOf(finding.ruleId, reliabilityAnalyzer.pillar);
@@ -590,9 +596,6 @@ function analyzeSources({
     scan([...leftOut.files, ...configless], standaloneOptions);
     leftOut.note();
   }
-  noteFlowSkips(skippedFiles);
-  if (!scanned.size && !onlyFiles && !skippedFiles.length)
-    throw new Error('No JavaScript or TypeScript source files to check.');
   for (const packageName of unresolvedPackages) console.error(formatMissingPackagesNote(packageName));
   const uninstalled = new Set<string>();
   for (const scope of new Set(entries.map(({ config, scope }) => scope ?? path.dirname(config)))) {
@@ -603,7 +606,12 @@ function analyzeSources({
   }
   for (const finding of referenceFindings.values()) findings.push(finding);
   if (!files.length && !onlyFiles)
-    findings.push(...standaloneReliabilityFindings(standaloneRoots, scanned, analyzers, standaloneExcluded));
+    findings.push(
+      ...standaloneReliabilityFindings(standaloneRoots, scanned, analyzers, skippedFiles, standaloneExcluded),
+    );
+  noteFlowSkips(skippedFiles);
+  if (!scanned.size && !onlyFiles && !skippedFiles.length)
+    throw new Error('No JavaScript or TypeScript source files to check.');
   return {
     scannedFiles: scanned.size,
     findings: findings.sort(compareFindings),
