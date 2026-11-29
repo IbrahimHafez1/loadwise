@@ -299,32 +299,40 @@ test('node-event-listener-leak distinguishes fixed registration lists from repea
     declare const emitter: { on(event: string, listener: () => void): void };
     const signals = ['start', 'stop'];`;
   const register = `signals.forEach(signal => emitter.on(signal, () => {}));`;
-  const ruleId = 'node-event-listener-leak';
-  assert.equal(findingsFor(`${setup}\n${register}`, ruleId).length, 0);
+  const listenerFindings = (source: string, files: FileMap = {}) =>
+    lint(source, files).filter((finding) => finding.ruleId === 'node-event-listener-leak');
+  assert.equal(listenerFindings(`${setup}\n${register}`).length, 0);
+  assert.equal(listenerFindings(`${setup}\nfor (const signal of signals) { emitter.on(signal, () => {}); }`).length, 0);
+  assert.equal(listenerFindings(`${setup}\nfor (const task of getTasks()) { ${register} }`).length, 1);
   assert.equal(
-    findingsFor(`${setup}\nfor (const signal of signals) { emitter.on(signal, () => {}); }`, ruleId).length,
-    0,
-  );
-  assert.equal(findingsFor(`${setup}\nfor (const task of getTasks()) { ${register} }`, ruleId).length, 1);
-  assert.equal(
-    findingsFor(`${setup}\nexport function addSignal(name: string) { signals.push(name); }\n${register}`, ruleId)
-      .length,
+    listenerFindings(`${setup}\nexport function addSignal(name: string) { signals.push(name); }\n${register}`).length,
     1,
   );
-  assert.equal(findingsFor(`${setup}\nexport { signals };\n${register}`, ruleId).length, 1);
+  assert.equal(listenerFindings(`${setup}\nexport { signals };\n${register}`).length, 1);
 
   assert.equal(
-    findingsFor(`${setup}\nexport function handler(req: unknown, res: unknown) { ${register} }`, ruleId).length,
+    listenerFindings(`${setup}\nexport function handler(req: unknown, res: unknown) { ${register} }`).length,
     1,
   );
-  assert.equal(findingsFor(`${setup}\n['ready'].forEach(signal => emitter.on(signal, () => {}));`, ruleId).length, 0);
+  assert.equal(listenerFindings(`${setup}\n['ready'].forEach(signal => emitter.on(signal, () => {}));`).length, 0);
 
   const exposed = `${setup}
     signals.forEach((signal, index, list) => {
       list.push(signal);
       emitter.on(signal, () => {});
     });`;
-  assert.equal(findingsFor(exposed, ruleId).length, 1);
+  assert.equal(listenerFindings(exposed).length, 1);
+});
+
+test('node-event-listener-leak keeps findings when a sibling script can mutate a global list', () => {
+  const setup = `declare const emitter: { on(event: string, listener: () => void): void };`;
+  const list = `const signals = ['start', 'stop'];`;
+  const register = `signals.forEach(signal => emitter.on(signal, () => {}));`;
+  const scripts = { 'package.json': '{"type":"commonjs"}', 'add-signal.ts': 'signals.push("ready");' };
+  const listenerFindings = (source: string) =>
+    lint(source, scripts).filter((finding) => finding.ruleId === 'node-event-listener-leak');
+  assert.equal(listenerFindings(`${setup} ${list} ${register}`).length, 1);
+  assert.equal(listenerFindings(`${setup} { ${list} ${register} }`).length, 0);
 });
 
 // --- 6. json-stringify-in-loop -------------------------------------------------------------------

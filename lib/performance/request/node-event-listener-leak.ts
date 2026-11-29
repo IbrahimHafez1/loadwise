@@ -3,7 +3,7 @@ import { enclosingRequestHandler } from './request-handlers.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { ARRAY_LOOP_METHODS, containsMatchingNode, enclosingLoop, valueSymbol } from './phase5-ast.js';
-import type { CallExpression, Expression, Identifier, Node } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
@@ -99,6 +99,19 @@ function isIterationUse(reference: Identifier): boolean {
   );
 }
 
+// Require an explicit module marker before treating a top-level binding as file-local.
+function hasModuleSyntax(sourceFile: SourceFile): boolean {
+  return sourceFile.statements.some(
+    (statement) =>
+      ts.isImportDeclaration(statement) ||
+      (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) ||
+      ts.isExportDeclaration(statement) ||
+      ts.isExportAssignment(statement) ||
+      (ts.canHaveModifiers(statement) &&
+        ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)),
+  );
+}
+
 function isConstantList(expression: Expression, checker: CheckerAdapter): boolean {
   const value = unwrapExpression(expression);
   if (isLiteralList(value)) return true;
@@ -109,6 +122,7 @@ function isConstantList(expression: Expression, checker: CheckerAdapter): boolea
   const list = declaration.parent;
   if ((list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
   const sourceFile = value.getSourceFile();
+  if (list.parent.parent === sourceFile && !hasModuleSyntax(sourceFile)) return false;
   if (declaration.getSourceFile() !== sourceFile || !isLiteralList(declaration.initializer)) return false;
   if (
     ts.isVariableStatement(list.parent) &&
