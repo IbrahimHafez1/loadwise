@@ -95,7 +95,7 @@ test('findAncestor treats false, true and quit as TypeScript does', { skip }, as
   for (const verdict of [false, true, 'quit'] as const) {
     const walk = (findAncestor: typeof ts.findAncestor) => {
       const visited: ts.Node[] = [];
-      const match = findAncestor(statement.expression, (node) => {
+      const match: ts.Node | undefined = findAncestor(statement.expression, (node): boolean | 'quit' => {
         visited.push(node);
         return node === statement ? verdict : false;
       });
