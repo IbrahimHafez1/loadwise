@@ -406,20 +406,32 @@ function scanProgram({
   return { scannedFiles: scanned.size, findings: findings.sort(compareFindings) };
 }
 
+interface StandaloneReliabilitySweep {
+  roots: ReadonlySet<string>;
+  scanned: ReadonlySet<string>;
+  analyzers: SourceScanOptions['analyzers'];
+  skippedFiles: SkippedFile[];
+  excludedFiles: readonly string[] | undefined;
+  /** Collects the files the sweep read. */
+  checkedFiles: Set<string>;
+}
+
 // Reliability rules that need no types also run on source files outside every analyzed program.
-function standaloneReliabilityFindings(
-  roots: ReadonlySet<string>,
-  scanned: ReadonlySet<string>,
-  analyzers: SourceScanOptions['analyzers'],
-  skippedFiles: SkippedFile[],
-  excludedFiles: readonly string[] | undefined,
-): Finding[] {
+function standaloneReliabilityFindings({
+  roots,
+  scanned,
+  analyzers,
+  skippedFiles,
+  excludedFiles,
+  checkedFiles,
+}: StandaloneReliabilitySweep): Finding[] {
   if (!analyzers?.includes(reliabilityAnalyzer)) return [];
   const findings = standaloneFindings(
     roots,
     (file) => scanned.has(canonicalFileName(file)),
     skippedFiles,
     excludedFiles,
+    checkedFiles,
   );
   for (const finding of findings) {
     finding.file = relativeToWorkingDirectory(finding.file ?? '');
@@ -614,12 +626,20 @@ function scanSources({
     if (!unresolvedPackages.has(packageName)) console.error(formatUninstalledDependencyNote(packageName));
   }
   for (const finding of referenceFindings.values()) findings.push(finding);
+  const standaloneChecked = new Set<string>();
   if (!files.length && !onlyFiles)
     findings.push(
-      ...standaloneReliabilityFindings(standaloneRoots, scanned, analyzers, skippedFiles, standaloneExcluded),
+      ...standaloneReliabilityFindings({
+        roots: standaloneRoots,
+        scanned,
+        analyzers,
+        skippedFiles,
+        excludedFiles: standaloneExcluded,
+        checkedFiles: standaloneChecked,
+      }),
     );
   noteFlowSkips(skippedFiles);
-  if (!scanned.size && !onlyFiles && !skippedFiles.length)
+  if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length)
     throw new Error('No JavaScript or TypeScript source files to check.');
   return {
     scannedFiles: scanned.size,

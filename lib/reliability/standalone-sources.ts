@@ -86,12 +86,13 @@ function checkStandaloneFile(absolute: string, skippedFiles: SkippedFile[]): Fin
 }
 
 // `roots` are the folders to list; `isScanned` takes an absolute file name and says whether any
-// program analyzed it. Findings carry their absolute file name.
+// program analyzed it. Findings carry their absolute file name, and `checkedFiles` collects the files read.
 function standaloneFindings(
   roots: Iterable<string>,
   isScanned: (file: string) => boolean,
   skippedFiles: SkippedFile[],
   excludedFiles: readonly string[] = [],
+  checkedFiles = new Set<string>(),
 ): Finding[] {
   const checked = new Set(excludedFiles.map(normalizedPath));
   for (const { file } of skippedFiles) checked.add(normalizedPath(file));
@@ -103,6 +104,7 @@ function standaloneFindings(
       if (!implementationFile.test(relative) || checked.has(key) || isScanned(absolute) || isVendoredMinified(absolute))
         continue;
       checked.add(key);
+      checkedFiles.add(absolute);
       findings.push(...checkStandaloneFile(absolute, skippedFiles));
     }
   }

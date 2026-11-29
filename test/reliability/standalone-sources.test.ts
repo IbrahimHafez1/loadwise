@@ -156,3 +156,21 @@ test('standalone reliability ignores unparsable files outside rule applicability
     assert.deepEqual(findings, []);
   }
 });
+
+test('a standalone check counts as coverage when no program analyzed a file', (context) => {
+  const directory = repository(context, {
+    // With `allowJs` on, no standalone-settings program takes the script, so only the sweep reads it.
+    'tsconfig.json': '{"files":["missing.ts"],"compilerOptions":{"allowJs":true}}',
+    'tools/run.js': emptyCatch,
+  });
+  for (const engine of engines) {
+    assert.deepEqual(scan(directory, engine), ['tools/run.js']);
+    fs.writeFileSync(path.join(directory, 'tools/run.js'), 'work();\n');
+    const clean = spawnSync(process.execPath, [cli, 'rel', '--engine', engine, '--json'], {
+      cwd: directory,
+      encoding: 'utf8',
+    });
+    assert.equal(clean.status, 0, clean.stderr);
+    fs.writeFileSync(path.join(directory, 'tools/run.js'), emptyCatch);
+  }
+});

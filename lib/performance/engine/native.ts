@@ -423,12 +423,14 @@ function scanNative({
     );
     scan([...leftOut.files, ...configless], standaloneOptions, () => true);
     leftOut.note();
+    const standaloneChecked = new Set<string>();
     if (!files.length && !onlyFiles && selectedAnalyzers.some((analyzer) => analyzer.pillar === 'reliability')) {
       for (const finding of standaloneFindings(
         standaloneRoots,
         (file) => scanned.has(canonical(file)),
         skippedFiles,
         standaloneExcluded,
+        standaloneChecked,
       )) {
         const file = finding.file ?? '';
         finding.file = relativeToWorkingDirectory(file);
@@ -441,7 +443,7 @@ function scanNative({
       }
     }
     noteFlowSkips(skippedFiles);
-    if (!scanned.size && !onlyFiles && !skippedFiles.length)
+    if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length)
       throw new Error('No JavaScript or TypeScript source files to check.');
     return {
       scannedFiles: scanned.size,
