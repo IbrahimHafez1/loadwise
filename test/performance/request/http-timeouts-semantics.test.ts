@@ -727,6 +727,8 @@ test('writes made by an imported helper count as writes to the options', () => {
     'configure.ts': `
       export function limit(init: RequestInit) { init.signal = AbortSignal.timeout(1000); }
       export function describe(init: RequestInit) { return init.method; }
+      export function overloaded(init: RequestInit): void;
+      export function overloaded(init: RequestInit) { init.signal = AbortSignal.timeout(1000); }
       export default limit;`,
     'index-barrel.ts': "export { limit as barrelLimit } from './configure';",
   };
@@ -742,6 +744,7 @@ test('writes made by an imported helper count as writes to the options', () => {
     ["import configure from './configure';", 'configure(options);'],
     ["import * as helpers from './configure';", 'helpers.limit(options);'],
     ["import { barrelLimit } from './index-barrel';", 'barrelLimit(options);'],
+    ["import { overloaded } from './configure';", 'overloaded(options);'],
   ]) {
     assert.equal(count(source(imports, call), files), 0, imports);
   }

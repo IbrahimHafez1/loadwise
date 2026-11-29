@@ -173,7 +173,11 @@ function calledFunction(call: CallExpression, checker: CheckerAdapter): Signatur
   const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
   let symbol = checker.getSymbolAtLocation(name);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-  const declaration = symbol?.declarations?.[0];
+  // The first declaration of an overloaded function is a signature; only the implementation has the writes.
+  const implementation = symbol?.declarations?.find(
+    (candidate) => (ts.isFunctionDeclaration(candidate) || ts.isMethodDeclaration(candidate)) && candidate.body,
+  );
+  const declaration = implementation ?? symbol?.declarations?.[0];
   if (!declaration) return;
   if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) return declaration;
   if (!ts.isVariableDeclaration(declaration) && !ts.isPropertyAssignment(declaration)) return;
