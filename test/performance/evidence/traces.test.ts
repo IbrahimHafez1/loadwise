@@ -3,9 +3,9 @@ import test from 'node:test';
 import { inspectTraces } from '../../../lib/performance/evidence/traces.js';
 import type { OtlpValue } from '../../../lib/performance/types/otlp-attributes.js';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tempDirectory } from '../../shared/temp-project.js';
 
 type TraceOptions = Parameters<typeof inspectTraces>[1];
 
@@ -640,8 +640,8 @@ test('a large timed trace keeps one finding per group with correct impact', () =
   assert.equal(finding?.impact?.after, 1);
 });
 
-test('traces text output prints the Impact line under a finding', () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'traces-impact-')), 'trace.json');
+test('traces text output prints the Impact line under a finding', (context) => {
+  const file = join(tempDirectory(context, 'traces-impact-'), 'trace.json');
   const spans = [1, 2, 3, 4, 5].map((index) => timed(index, 0, 10));
   writeFileSync(file, JSON.stringify({ resourceSpans: [resource(spans)] }));
   const result = spawnSync(

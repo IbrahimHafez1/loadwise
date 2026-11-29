@@ -1,22 +1,19 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
+import { tempDirectory } from '../temp-project.js';
 const cli = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 
 function fixture(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const scratch = fs.mkdtempSync(path.join(base, 'loadwise-review-coverage-'));
+  const scratch = tempDirectory(context, 'loadwise-review-coverage-');
   const directory = path.join(scratch, 'project');
   const state = path.join(scratch, 'state');
   fs.mkdirSync(directory);
   fs.mkdirSync(state, { mode: 0o700 });
   fs.writeFileSync(path.join(directory, 'package.json'), '{}');
-  context.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const agent = (...args: string[]) =>
     spawnSync(process.execPath, [cli, 'agent', ...args], {
       cwd: directory,

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { lint, withProgram } from '../helpers.js';
 import type { Finding, ProgramAdapter } from '../../../lib/shared/types.js';
 import { findSourceFile } from '../../types/source-files.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import os from 'node:os';
 import { analyzeFile } from '../../../lib/performance/analyze.js';
 
 function fsLines(source: string) {
@@ -364,10 +364,7 @@ function scanProject(directory: string, file: string, content = projectHandler) 
 }
 
 test('a project that itself sits under a folder named scripts or tools keeps request-path findings at default level', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-root-path-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-root-path-');
   const request = scanProject(path.join(root, 'scripts', 'tools', 'app'), 'src/handler.ts');
   assert.deepEqual(request.map((finding: Finding) => finding.ruleId).sort(), [
     'http-call-without-timeout',
@@ -382,10 +379,7 @@ test('a project that itself sits under a folder named scripts or tools keeps req
 });
 
 test('a project nested under a test folder of a larger git repository keeps request-path findings at default level', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-nested-repo-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-nested-repo-');
   fs.mkdirSync(path.join(root, '.git'));
   const request = scanProject(path.join(root, 'test', 'app'), 'src/handler.ts');
   assert.equal(request.length, 2);
@@ -393,10 +387,7 @@ test('a project nested under a test folder of a larger git repository keeps requ
 });
 
 test('sequential sync process calls in a one-off CLI build script stay contextual even inside a loop', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-cli-loop-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-cli-loop-');
   const source = [
     "import { execSync } from 'node:child_process';",
     'async function main() {',

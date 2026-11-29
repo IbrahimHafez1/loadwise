@@ -163,12 +163,13 @@ async function declarationUsages(
 }
 
 function attachContextualReasons(
+  root: string,
   findings: Finding[],
   snapshots: ReadonlySet<string>,
   generated: ReadonlySet<string>,
 ): void {
   for (const finding of findings) {
-    const reason = finding.contextualReason || sourceContext(finding, snapshots, generated);
+    const reason = finding.contextualReason || sourceContext(finding, snapshots, generated, root);
     if (reason) finding.contextualReason = reason;
   }
 }
@@ -280,7 +281,7 @@ async function scan(
   }))
     findings.push(finding);
   const snapshots = archivedCopies([...jsFiles, ...otherSources]);
-  attachContextualReasons(findings, snapshots, generated);
+  attachContextualReasons(root, findings, snapshots, generated);
   return {
     mode: 'source',
     ...sourceCoverage({

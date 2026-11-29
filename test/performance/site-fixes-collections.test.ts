@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 import { analyzeSources } from '../../lib/performance/projects.js';
 import { validateParallelReads } from '../../lib/performance/query-loops/parallel-reads.js';
@@ -616,12 +616,7 @@ export async function load(id: string) {
 });
 
 test('known reads awaited one after another merge into one Promise.all', (context) => {
-  const base = path.join(
-    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir(),
-  );
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-fix-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-fix-');
   fs.mkdirSync(path.join(root, 'node_modules/@app/reads'), { recursive: true });
   fs.writeFileSync(
     path.join(root, 'node_modules/@app/reads/index.d.ts'),

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { scanWithFixes, onlyChange, assertReportedWithoutFix, requireOnlyChange } from './site-fix-helpers.js';
 import { attachSiteFixes } from '../../lib/performance/site-fix.js';
@@ -285,8 +285,7 @@ test('Drizzle: the shorter index is removed from the object form', (context) => 
 });
 
 function withProject(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'query-shapes-fix-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'query-shapes-fix-');
   fs.writeFileSync(path.join(root, 'package.json'), '{"dependencies":{"pg":"8.0.0"}}');
   for (const [name, contents] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });

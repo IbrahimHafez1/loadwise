@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { initAgent } from '../../lib/shared/agent/agent-init.js';
+import { tempDirectory } from './temp-project.js';
 
 function tempRoot(context: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-review-shared-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-review-shared-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   return root;
 }

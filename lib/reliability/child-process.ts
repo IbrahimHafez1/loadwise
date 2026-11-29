@@ -431,12 +431,35 @@ function receiverSymbol(expression: Expression, checker: CheckerAdapter): Symbol
   if (ts.isIdentifier(receiver)) return checker.getSymbolAtLocation(receiver);
 }
 
+// Where a callee that is an alias read its method from the module object; named imports never read it there.
+function aliasMemberRead(identifier: Expression, checker: CheckerAdapter): Node | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.valueDeclaration;
+  if (!declaration) return;
+  if (ts.isBindingElement(declaration)) return declaration;
+  if (!ts.isVariableDeclaration(declaration)) return;
+  const initializer = unwrapExpression(declaration.initializer);
+  if (!initializer) return;
+  return ts.isIdentifier(initializer) ? aliasMemberRead(initializer, checker) : declaration;
+}
+
+function topLevelReadPosition(read: Node): number | undefined {
+  if (ts.isCallExpression(read)) return isTopLevelCall(read) ? read.pos : undefined;
+  const declaration = ts.isBindingElement(read) ? read.parent.parent : read;
+  const statement = declaration.parent.parent;
+  if (ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent)) return declaration.pos;
+}
+
+// Only a read that provably runs before every replacement still holds the built-in method.
+function mayReadReplacement(read: Node, firstWrite: number): boolean {
+  const position = topLevelReadPosition(read);
+  return position === undefined || position >= firstWrite;
+}
+
 function checkChildProcesses(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   if (!sourceFile.text.includes('child_process') || isIgnoredSource(sourceFile, file)) return [];
   const requireBindings: RequireBindings = new Map();
   // Only direct top-level statements establish order. Other writes can affect any call.
   const firstMemberWrite = new Map<string, number>();
-  const uncertainMemberWrites = new Set<string>();
   const calls: { call: CallExpression; member: string }[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isCallExpression(node)) {
@@ -455,19 +478,15 @@ function checkChildProcesses(sourceFile: SourceFile, file: string, checker: Chec
     } else if (position === Number.NEGATIVE_INFINITY) {
       // Different require bindings can share the namespace object before either is rebound.
       const symbol = receiverSymbol(node.expression, checker);
-      if (symbol && requireBindings.get(symbol)?.binding.exported === '*') uncertainMemberWrites.add(member);
+      if (symbol && requireBindings.get(symbol)?.binding.exported === '*') firstMemberWrite.set(member, position);
     }
   });
   const findings: Finding[] = [];
   for (const { call, member } of calls) {
     const callee = unwrapExpression(call.expression);
-    if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
-      const firstWrite = firstMemberWrite.get(member);
-      if (firstWrite !== undefined && (!isTopLevelCall(call) || call.pos >= firstWrite)) continue;
-      const symbol = uncertainMemberWrites.has(member) ? receiverSymbol(callee.expression, checker) : undefined;
-      // Only withhold calls whose origin depends on accepting the binding before a later rebind.
-      if (symbol && requireBindings.get(symbol)?.firstWrite !== undefined) continue;
-    }
+    const read = ts.isIdentifier(callee) ? aliasMemberRead(callee, checker) : call;
+    const firstWrite = firstMemberWrite.get(member);
+    if (read && firstWrite !== undefined && mayReadReplacement(read, firstWrite)) continue;
     if (!lacksErrorListener(call, checker)) continue;
     findings.push(findingAt(sourceFile, file, call, 'child-process-without-error-listener', failureMessage(member)));
   }

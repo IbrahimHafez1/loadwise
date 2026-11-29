@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -19,6 +17,7 @@ import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
 
 import type { ReportEntry } from '../../lib/shared/types/report-formats.js';
+import { tempProject } from './temp-project.js';
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const bytesPerGigabyte = 1024 ** 3;
 const tinyHeapOption = '--max-old-space-size=8';
@@ -26,10 +25,7 @@ const findingSource =
   'export function check(keys: string[], raw: string) { const ids: string[] = JSON.parse(raw); return keys.map(key => ids.includes(key)); }';
 
 function project(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-check-failures-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
-  return root;
+  return tempProject(context, files, { isolate: false, prefix: 'loadwise-check-failures-' });
 }
 
 function quietProject(context: TestContext) {
@@ -94,6 +90,55 @@ function checkWithTinyHeap(root: string, args: readonly string[]) {
   });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
+
+test('changed-since starts the contract child before the shared source report finishes', (context) => {
+  const mockLauncher = `
+    import childProcess from 'node:child_process';
+    import { EventEmitter } from 'node:events';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { PassThrough } from 'node:stream';
+
+    let contractStarted = false;
+    childProcess.spawn = (_command, args) => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      const isContract = args.includes('contracts');
+      if (isContract) contractStarted = true;
+      const complete = () => {
+        const report = (findings) => ({ code: 0, stdout: JSON.stringify({ scannedFiles: 1, findings }) });
+        const output = isContract
+          ? { findings: [{ id: 'contract' }] }
+          : { performance: report([]), reliability: report([{ id: 'source' }]) };
+        child.stdout.end(JSON.stringify(output));
+        child.stderr.end(isContract ? 'contract finished\\n' : 'source observed contract start: ' + contractStarted + '\\n');
+        child.emit('close', isContract ? 1 : 0, null);
+      };
+      if (isContract) queueMicrotask(complete);
+      else setImmediate(complete);
+      return child;
+    };
+    syncBuiltinESMExports();
+    process.argv.splice(1, 0, ${JSON.stringify(cli)});
+    await import(${JSON.stringify(pathToFileURL(cli).href)});
+  `;
+  const run = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', mockLauncher, 'check', '--only', 'perf,rel', '--changed-since', 'HEAD', '--json'],
+    {
+      cwd: quietProject(context),
+      encoding: 'utf8',
+      env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    },
+  );
+
+  assert.equal(run.status, 1, run.stderr);
+  assert.equal(run.stderr, 'source observed contract start: true\ncontract finished\n');
+  assert.deepEqual(JSON.parse(run.stdout).reliability, {
+    scannedFiles: 1,
+    findings: [{ id: 'source' }, { id: 'contract' }],
+  });
+});
 
 test('--fix on check points to the fix command', (context) => {
   for (const args of [['--fix'], ['check', '--fix']]) {

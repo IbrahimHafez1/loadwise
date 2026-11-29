@@ -14,6 +14,8 @@ A promise-returning call is a bare statement in an async function or request han
 
 ## How to review or fix
 
+Inside an async callback given to `.on`, `.once`, `.addListener`, `.addEventListener`, `.prependListener` or `.prependOnceListener`, no `await` fix is offered: the emitter ignores the callback's promise, so awaiting would still leave the rejection unhandled. Attach `.catch(handler)` to the call instead.
+
 Test files and helpers listed under `fireAndForget` in the policy are skipped.
 
 ## Configuration

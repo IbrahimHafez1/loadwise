@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { loadSettings } from '../../lib/shared/config.js';
@@ -10,6 +9,7 @@ import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { JsonFileMap } from '../types/project-files.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { tempDirectory } from './temp-project.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
@@ -18,8 +18,7 @@ const perfRules = ['array-repeated-membership', 'array-repeated-find', 'reduce-c
 const placement = { placement: [{ suffix: '.ts', under: ['lib'] }] };
 
 function project(context: TestContext, files: JsonFileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-config-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-config-');
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), typeof text === 'string' ? text : JSON.stringify(text));

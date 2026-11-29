@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { foldFragments, parseFragment, readFragments } from '../../scripts/changelog.js';
 import type { TestContext } from 'node:test';
 import { packageRoot } from '../../lib/shared/package-root.js';
+import { tempDirectory } from './temp-project.js';
 
 const repoRoot = packageRoot;
 
@@ -39,8 +39,7 @@ function fragmentText(section: string, body: string): string {
 }
 
 function project(context: TestContext, fragments: Record<string, string>): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-changelog-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-changelog-');
   fs.writeFileSync(path.join(root, 'CHANGELOG.md'), sampleChangelog);
   fs.mkdirSync(path.join(root, 'changes'));
   for (const [name, text] of Object.entries(fragments)) fs.writeFileSync(path.join(root, 'changes', name), text);

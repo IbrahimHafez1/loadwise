@@ -1,0 +1,27 @@
+---
+id: a11y-button-missing-type
+title: a11y-button-missing-type
+description: "A button associated with a form has a click handler but no explicit type, so clicking it can also submit the form."
+checker: accessibility
+group: "Rules"
+impact: medium
+fixable: inline
+---
+
+## What it flags
+
+An intrinsic `<button>` inside a form or with a `form` attribute is reported when it has an explicit click handler (`onClick` or `onclick`) and no `type`. Its default submit behavior can run alongside the handler. The checker skips buttons with spread attributes or a static `disabled` attribute.
+
+## How to review or fix
+
+Review whether it should submit (`type="submit"`) or only run a click handler (`type="button"`).
+
+## Configuration
+
+Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
+
+```json
+{
+  "rules": { "a11y-button-missing-type": "off" }
+}
+```
