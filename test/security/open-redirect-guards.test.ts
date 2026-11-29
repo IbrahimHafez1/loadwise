@@ -48,11 +48,12 @@ test('a relative-path check that lets `/\\` or a tab through stays reported', ()
 });
 
 test('a host comparison on the parsed target quiets the redirect', () => {
+  const absolute = 'const url = new URL(next);';
+  assertCount(`${setup} if (new URL(next).host !== 'app.example.com') return; res.redirect(next);`, 0);
   assertCount(
-    `${setup} if (new URL(next, 'https://app.example.com').host !== 'app.example.com') return; res.redirect(next);`,
+    `${setup} ${absolute} if ('app.example.com' !== url.host) return res.redirect('/'); res.redirect(next);`,
     0,
   );
-  assertCount(`${setup} ${parse} if ('app.example.com' !== url.host) return res.redirect('/'); res.redirect(next);`, 0);
   assertCount(
     `${setup} ${parse} if (url.hostname !== 'app.example.com') throw new Error('bad'); res.redirect(url.href);`,
     0,
@@ -62,13 +63,39 @@ test('a host comparison on the parsed target quiets the redirect', () => {
     0,
   );
   assertCount(
-    `${setup} const { host } = new URL(next, 'https://app.example.com'); if (host !== 'app.example.com') return; res.redirect(next);`,
+    `${setup} const { host } = new URL(next); if (host !== 'app.example.com') return; res.redirect(next);`,
     0,
   );
   assertCount(
-    `${setup} const { hostname: h } = new URL(next, 'https://app.example.com'); if (h !== 'app.example.com') return; res.redirect(next);`,
+    `${setup} const { hostname: h } = new URL(next); if (h !== 'app.example.com') return; res.redirect(next);`,
     0,
   );
+});
+
+// `new URL('https:evil.com', 'https://app.example.com')` stays on the base host, but the raw value
+// leaves it when the browser resolves it against an `http:` page.
+test('a host check on a target resolved against a base leaves the raw target contextual', () => {
+  for (const check of [
+    "if (new URL(next, 'https://app.example.com').host !== 'app.example.com') return;",
+    `${parse} if (url.host !== 'app.example.com') return;`,
+    "const { host } = new URL(next, 'https://app.example.com'); if (host !== 'app.example.com') return;",
+    `${parse} if (!['app.example.com'].includes(url.host)) return;`,
+  ]) {
+    const body = `${setup} ${check} res.redirect(next);`;
+    const { typed, untyped } = lintBothWays(expressRoute(body), stubs.express);
+    for (const findings of [typed, untyped]) {
+      const redirects = findings.filter((finding) => finding.ruleId === ruleId);
+      assert.equal(redirects.length, 1, body);
+      assert.match(redirects[0].contextualReason ?? '', /resolving against a base/, body);
+    }
+  }
+});
+
+test('a redirect with no host check has no base-resolution reason', () => {
+  const { typed } = lintBothWays(expressRoute(`${setup} ${parse} res.redirect(next);`), stubs.express);
+  const [finding] = typed.filter((candidate) => candidate.ruleId === ruleId);
+  assert.ok(finding);
+  assert.equal(finding.contextualReason, undefined);
 });
 
 test('a check of another URL field, or a URL changed after the check, stays reported', () => {
@@ -214,8 +241,10 @@ test('host guard evidence requires the same value and a trusted comparison', () 
 test('parsed host membership requires an inline literal collection', () => {
   const guarded = `${setup} ${parse} const hosts = ['app.example.com'];`;
   assertCount(`${guarded} if (hosts.includes(url.host)) res.redirect(next);`, 1);
-  assertCount(`${setup} ${parse} if (['app.example.com'].includes(url.host)) res.redirect(next);`, 0);
-  assertCount(`${setup} ${parse} if (new Set(['app.example.com']).has(url.host)) res.redirect(next);`, 0);
+  assertCount(`${setup} ${parse} if (['app.example.com'].includes(url.host)) res.redirect(next);`, 1);
+  const absolute = 'const url = new URL(next);';
+  assertCount(`${setup} ${absolute} if (['app.example.com'].includes(url.host)) res.redirect(next);`, 0);
+  assertCount(`${setup} ${absolute} if (new Set(['app.example.com']).has(url.host)) res.redirect(next);`, 0);
   for (const target of ['url.href', 'url.toString()']) {
     assertCount(`${guarded} if (hosts.includes(url.host)) res.redirect(${target});`, 1);
     assertCount(`${setup} ${parse} if (['app.example.com'].includes(url.host)) res.redirect(${target});`, 0);

@@ -47,6 +47,8 @@ const requestPathReason =
   "The target is built from the request's own path, which starts at this site; confirm no proxy forwards absolute-form request lines.";
 const configuredOriginReason =
   'The redirect compares the parsed target origin with a configured URL and only changes query parameters. Confirm that the configured URL is the trusted site URL.';
+const basedParseReason =
+  "Host checked after resolving against a base; a scheme-only target like `https:evil.com` keeps that host only on a page served over the base's scheme; confirm, or redirect to the parsed `href`.";
 const namedValidationReason =
   'The target went through a validation helper (named like valid/allow/safe/trusted/site-url/resolve-redirect) before the redirect; confirm it rejects other hosts.';
 const requestPathLabel = /\.(?:path|pathname|originalUrl)$/;
@@ -286,13 +288,23 @@ function contextualReasonFor(node: Node, target: Expression, trace: Trace, conte
 
 const originFields = new Set(['origin', 'hostname', 'host']);
 
-function parsesTarget(node: Expression | undefined, target: Identifier, checker: CheckerAdapter): boolean {
+// Only a parse without a base describes the raw target: `https:evil.com` keeps an `https:` base's
+// host but leaves the site from an `http:` page.
+type TargetParse = 'raw' | 'based';
+
+function parsesTarget(
+  node: Expression | undefined,
+  target: Identifier,
+  checker: CheckerAdapter,
+  accepted: readonly TargetParse[],
+): boolean {
   const parsed = strip(node);
   return Boolean(
     parsed &&
     ts.isNewExpression(parsed) &&
     isUrlConstructor(strip(parsed.expression), checker) &&
-    sameValue(parsed.arguments?.[0], target, checker),
+    sameValue(parsed.arguments?.[0], target, checker) &&
+    accepted.includes(parsed.arguments?.length === 1 ? 'raw' : 'based'),
   );
 }
 
@@ -301,6 +313,7 @@ function originPropertyMatchesTarget(
   target: Identifier,
   sink: Node,
   checker: CheckerAdapter,
+  accepted: readonly TargetParse[],
 ): boolean {
   if (ts.isIdentifier(side)) {
     const declaration = checker.getSymbolAtLocation(side)?.valueDeclaration;
@@ -313,17 +326,17 @@ function originPropertyMatchesTarget(
       originFields.has(field) &&
       ts.isVariableDeclaration(variable) &&
       Boolean(variable.parent.flags & ts.NodeFlags.Const) &&
-      parsesTarget(variable.initializer, target, checker)
+      parsesTarget(variable.initializer, target, checker, accepted)
     );
   }
   if (!ts.isPropertyAccessExpression(side) || !originFields.has(side.name.text)) return false;
   const receiver = strip(side.expression);
-  if (!ts.isIdentifier(receiver)) return parsesTarget(receiver, target, checker);
+  if (!ts.isIdentifier(receiver)) return parsesTarget(receiver, target, checker, accepted);
   const parsed = stableIdentifier(receiver, sink, checker, true);
   return Boolean(
     parsed &&
     !urlReferenceEscapes(sink, parsed, checker) &&
-    parsesTarget(constantDeclaration(parsed, checker)?.initializer, target, checker),
+    parsesTarget(constantDeclaration(parsed, checker)?.initializer, target, checker, accepted),
   );
 }
 
@@ -351,7 +364,12 @@ function usesInlineHostCollection(condition: CallExpression, checker: CheckerAda
   return ts.isIdentifier(constructor) && constructor.text === 'Set' && isGlobalIdentifier(constructor, checker);
 }
 
-function hasParsedOriginGuard(sink: Node, target: Expression, checker: CheckerAdapter): boolean {
+function hasParsedOriginGuard(
+  sink: Node,
+  target: Expression,
+  checker: CheckerAdapter,
+  accepted: readonly TargetParse[],
+): boolean {
   const value = stableIdentifier(target, sink, checker);
   if (!value) return false;
   return isGuardedByCondition(sink, (condition, truth) => {
@@ -359,7 +377,7 @@ function hasParsedOriginGuard(sink: Node, target: Expression, checker: CheckerAd
     return checkedAgainstLiteral(
       condition,
       truth,
-      (side) => originPropertyMatchesTarget(strip(side), value, sink, checker),
+      (side) => originPropertyMatchesTarget(strip(side), value, sink, checker, accepted),
       checker,
     );
   });
@@ -375,7 +393,7 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
   if (
     isRelativeRedirect(node, target, context) ||
     isProjectValidated(node, target, validatedKinds, context) ||
-    hasParsedOriginGuard(node, target, context.checker) ||
+    hasParsedOriginGuard(node, target, context.checker, ['raw']) ||
     isAllowedHost(node, parsedUrlTarget(target), context, false, usesInlineHostCollection)
   )
     return;
@@ -384,9 +402,11 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
   const reason =
     queryProof === 'configured'
       ? configuredOriginReason
-      : (hopReason(trace) ??
-        (refererLabel.test(trace.label) ? refererReason : undefined) ??
-        contextualReasonFor(node, target, trace, context));
+      : hasParsedOriginGuard(node, target, context.checker, ['based'])
+        ? basedParseReason
+        : (hopReason(trace) ??
+          (refererLabel.test(trace.label) ? refererReason : undefined) ??
+          contextualReasonFor(node, target, trace, context));
   context.report(node, ruleId, message(trace.label), reason, { taint: trace });
 }
 
