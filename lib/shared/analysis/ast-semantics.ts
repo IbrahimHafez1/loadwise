@@ -290,6 +290,22 @@ function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
   return value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword;
 }
 
+function isPrimitiveGetter(property: ObjectLiteralElementLike): boolean {
+  if (!ts.isGetAccessorDeclaration(property) || property.body?.statements.length !== 1) return false;
+  const [statement] = property.body.statements;
+  if (!ts.isReturnStatement(statement)) return false;
+  const value = unwrapExpression(statement.expression);
+  return (
+    !value ||
+    ts.isStringLiteralLike(value) ||
+    ts.isNumericLiteral(value) ||
+    ts.isBigIntLiteral(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
 // The own property a read of `key` uses, searching spreads of object literals in place. A setter
 // preserves an earlier getter until a data property intervenes. 'unknown' when a dynamic key or
 // spread hides the answer; undefined when nothing sets the key.
@@ -305,7 +321,10 @@ function effectiveProperty(
       if (spreadDepth >= maxSpreadDepth || !ts.isObjectLiteralExpression(spread)) return 'unknown';
       // Spreading reads getters, which can change a different property before its value is copied.
       if (
-        spread.properties.some((entry) => ts.isGetAccessorDeclaration(entry) && staticPropertyName(entry.name) !== key)
+        spread.properties.some(
+          (entry) =>
+            ts.isGetAccessorDeclaration(entry) && staticPropertyName(entry.name) !== key && !isPrimitiveGetter(entry),
+        )
       )
         return 'unknown';
       const found = effectiveProperty(spread, key, spreadDepth + 1);

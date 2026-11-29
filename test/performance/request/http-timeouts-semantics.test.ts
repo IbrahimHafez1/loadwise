@@ -344,3 +344,47 @@ test('conditional public Axios defaults replacement keeps both possible object i
     assert.equal(count(header + source), 0, source);
   }
 });
+
+test('Axios preserves only demonstrated setup and ordered initializer timeout effects', () => {
+  const header = "import axios from 'axios';\n";
+  const configure = 'axios.defaults.timeout = 5000;';
+  const request = "axios.get('/x')";
+  for (const source of [
+    `${configure} export default () => ${request};`,
+    `${configure} export default (function () { return ${request}; });`,
+    `Object.assign(axios.defaults, { timeout: 5000 }); ${request};`,
+    `function configure() { axios.defaults.timeout = 5000; } configure(); ${request};`,
+    `const configure = () => { axios.defaults.timeout = 5000; }; configure(); export default () => ${request};`,
+    `${configure} const { result } = { result: ${request} }, reset = (axios.defaults.timeout = 0);`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+  for (const source of [
+    `${configure} const reset = (axios.defaults.timeout = 0), { result } = { result: ${request} };`,
+    `${configure} const { reset = (axios.defaults.timeout = 0) } = {}, result = ${request};`,
+    `${configure} export default () => (axios.defaults.timeout = 0, ${request});`,
+    `if (Date.now()) Object.assign(axios.defaults, { timeout: 5000 }); ${request};`,
+    `function configure() { if (Date.now()) axios.defaults.timeout = 5000; } configure(); ${request};`,
+    `function configure() { axios.defaults.timeout = 5000; } configure = () => {}; configure(); ${request};`,
+    `axios.defaults = {}; Object.assign(axios.defaults, { timeout: 5000 }); ${request};`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+});
+
+test('a no-op signal assignment and a primitive spread getter still allow a Fetch warning', () => {
+  const source = (mutation: string) =>
+    `export function run(url: string) { const options = { signal: undefined }; ${mutation} return fetch(url, options); }`;
+  assert.equal(count(source('options.signal &&= AbortSignal.timeout(1000);')), 1);
+  assert.equal(count(source('options.signal ||= AbortSignal.timeout(1000);')), 0);
+  assert.equal(
+    count(source('options.signal &&= AbortSignal.timeout(1000); options.signal = AbortSignal.timeout(1000);')),
+    0,
+  );
+  assert.equal(
+    count(`export function run(url: string) {
+    return fetch(url, { ...{ get method() { return 'GET'; }, signal: undefined } });
+  }`),
+    1,
+  );
+});
