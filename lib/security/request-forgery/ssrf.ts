@@ -153,4 +153,4 @@ function hostControl(expression: Expression, context: SecurityRuleContext): UrlC
   return trace && { part: 'host', trace };
 }
 
-export { ruleId, checkRequestUrl };
+export { checkRequestUrl };

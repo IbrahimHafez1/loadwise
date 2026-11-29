@@ -36,6 +36,14 @@ test('reads literals as static values and everything else as dynamic', () => {
   assert.deepEqual(values.h, { kind: 'static', text: '' });
 });
 
+test('keeps an undefined identifier dynamic without a checker', () => {
+  const root = firstRoot('function view(undefined: string) { return <img alt={undefined} />; }');
+  assert.deepEqual(
+    root.attributes.map(({ name, value }) => [name, value]),
+    [['alt', { kind: 'dynamic' }]],
+  );
+});
+
 test('flags spread attributes without listing them', () => {
   const root = firstRoot('const a = <img {...props} alt="x" />;');
   assert.equal(root.hasSpreadAttributes, true);
