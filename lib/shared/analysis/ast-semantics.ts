@@ -312,6 +312,7 @@ function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
 function effectiveProperty(
   object: ObjectLiteralExpression,
   key: string,
+  options?: { guardSpreadGetters: boolean },
   spreadDepth = 0,
 ): ObjectLiteralElementLike | 'unknown' | undefined {
   let setter: ObjectLiteralElementLike | undefined;
@@ -319,7 +320,9 @@ function effectiveProperty(
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapExpression(property.expression);
       if (spreadDepth >= maxSpreadDepth || !ts.isObjectLiteralExpression(spread)) return 'unknown';
-      const found = effectiveProperty(spread, key, spreadDepth + 1);
+      // Copying a getter can change which values are read from the source's other properties.
+      if (options?.guardSpreadGetters && spread.properties.some(ts.isGetAccessorDeclaration)) return 'unknown';
+      const found = effectiveProperty(spread, key, options, spreadDepth + 1);
       if (found === 'unknown') return found;
       if (found !== undefined) return setter ?? found;
       continue;

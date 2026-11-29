@@ -127,3 +127,22 @@ test('a shadowed undefined, a zero cap, dynamic keys and opaque spreads stay qui
     [],
   );
 });
+
+test('getters can set a cap before a literal spread copies it', () => {
+  const spread = [
+    '{',
+    '  get model() {',
+    "    Object.defineProperty(this, 'max_output_tokens', { value: 10 });",
+    "    return 'm';",
+    '  },',
+    '  max_output_tokens: undefined,',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    lint(
+      header + `client.responses.create({ ...${spread} });\nclient.responses.create({ ...{ ...${spread} } });`,
+      files,
+    ),
+    [],
+  );
+});

@@ -57,7 +57,7 @@ function isUnsetValue(property: ObjectLiteralElementLike, checker: CheckerAdapte
 // of a non-literal or a dynamic computed key may carry the cap from elsewhere, so those calls stay quiet.
 function lacksOutputCap(options: ObjectLiteralExpression, checker: CheckerAdapter): boolean {
   return OUTPUT_CAP_KEYS.every((key) => {
-    const property = effectiveProperty(options, key);
+    const property = effectiveProperty(options, key, { guardSpreadGetters: true });
     return property === undefined || (property !== 'unknown' && isUnsetValue(property, checker));
   });
 }
