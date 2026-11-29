@@ -125,6 +125,21 @@ test('dom-xss-sink: constants, numbers, escaped and sanitized values are clean',
   }
 });
 
+test('dom-xss-sink: a sanitizer called through a literal member name is clean, a computed one is not', () => {
+  const header =
+    "import DOMPurify from 'dompurify';\nimport _ from 'lodash';\ndeclare const el: HTMLElement; declare const method: 'sanitize';\n";
+  const files = { ...stubs.dompurify, 'node_modules/lodash/index.d.ts': 'declare const _: any; export default _;' };
+  const clean = [
+    "el.innerHTML = DOMPurify['sanitize'](location.hash);",
+    'el.innerHTML = DOMPurify[`sanitize`](location.hash);',
+    "el['innerHTML'] = (DOMPurify['sanitize'] as (html: string) => string)(location.hash);",
+    "el.innerHTML = _['escape'](location.hash);",
+  ];
+  for (const body of clean) assert.equal(findingsOf('dom-xss-sink', header + body, files).length, 0, body);
+  const reported = ['el.innerHTML = DOMPurify[method](location.hash);', "el.innerHTML = _['trim'](location.hash);"];
+  for (const body of reported) assert.equal(findingsOf('dom-xss-sink', header + body, files).length, 1, body);
+});
+
 test('dom-xss-sink: only DOM receivers and the document are sinks', () => {
   const sources = [
     'const model = { innerHTML: "" };\nmodel.innerHTML = location.hash;',

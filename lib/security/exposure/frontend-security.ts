@@ -221,8 +221,9 @@ function originModule(expression: Expression, context: SecurityRuleContext, dept
   const node = unwrap(expression);
   if (!node || depth > MAX_DEPTH) return;
   if (ts.isCallExpression(node)) return originModule(node.expression, context, depth + 1);
-  if (ts.isPropertyAccessExpression(node))
-    return annotatedModule(node, context) ?? originModule(node.expression, context, depth + 1);
+  // `DOMPurify['sanitize']` names its member as surely as the dot form; `DOMPurify[name]` does not.
+  const access = ts.isPropertyAccessExpression(node) ? node : staticMemberRead(node)?.access;
+  if (access) return annotatedModule(node, context) ?? originModule(access.expression, context, depth + 1);
   if (!ts.isIdentifier(node)) return;
   const bound = moduleOfDeclaration(declarationsOf(node, context)[0]) ?? annotatedModule(node, context);
   if (bound) return bound;
@@ -233,7 +234,7 @@ function originModule(expression: Expression, context: SecurityRuleContext, dept
 function isSafeOutputCall(call: CallExpression, context: SecurityRuleContext) {
   const module = originModule(call.expression, context);
   if (!module) return false;
-  const method = calleeName(call);
+  const method = staticMemberRead(unwrap(call.expression))?.name ?? calleeName(call);
   return (
     SAFE_OUTPUT_MODULES.has(module) ||
     (ESCAPING_MODULES.has(module) && method !== undefined && ESCAPE_METHODS.has(method))
