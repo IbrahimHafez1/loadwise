@@ -1692,28 +1692,50 @@ test('react-state-mutated-in-place ignores a rebinding that follows the setter i
 });
 
 test('react-state-mutated-in-place follows the target of a jump inside a switch case', () => {
-  const all = 'await Promise.all([load(0).then(() => { items.push(0); })]);';
-  const inTry = (work: string) => `try { ${work} await load(2); } catch { setItems(items); }`;
-  const choose = (clause: string) => `switch (items.length) { case 1: items.push(1); ${clause} }`;
-  const afterAll = (work: string) => inTry(`${all} ${work}`);
-  const inRows = (clause: string) => inTry(`rows: for (const row of [1]) { ${all} ${choose(clause)} }`);
+  // Nothing has changed the state before the switch, so only the tested jump can carry the change to the setter.
+  const reports = (work: string) => updateReports(`const kind = await load(1); ${work} setItems(items);`);
+  const choose = (clause: string) => `switch (kind) { case 1: items.push(1); ${clause} }`;
+  const inRows = (clause: string) => `rows: for (const row of [1]) { ${choose(clause)} }`;
   for (const statements of [
-    afterAll(`outer: { ${choose('inner: { break outer; } return;')} }`),
-    afterAll(`outer: { ${choose('for (;;) { break outer; } return;')} }`),
-    afterAll(`outer: { ${choose('switch (items.length) { default: break outer; } return;')} }`),
-    afterAll(`outer: ${choose('break outer;')}`),
+    `outer: { ${choose('inner: { break outer; } return;')} }`,
+    `outer: { ${choose('for (;;) { break outer; } return;')} }`,
+    `outer: { ${choose('switch (kind) { default: break outer; } return;')} }`,
+    `outer: ${choose('break outer;')}`,
     inRows('for (;;) { continue rows; } return;'),
     inRows('switch (row) { default: continue; } return;'),
   ])
-    assert.deepEqual(updateReports(statements), mutationRule, statements);
+    assert.deepEqual(reports(statements), mutationRule, statements);
   for (const statements of [
-    afterAll(choose('inner: { break inner; } return;')),
-    afterAll(choose('inner: for (;;) { switch (items.length) { default: break inner; } } return;')),
-    afterAll(choose('for (;;) { break; } return;')),
-    afterAll(choose('for (const row of [1]) { continue; } return;')),
-    afterAll(choose('switch (items.length) { default: break; } return;')),
+    choose('inner: { break inner; } return;'),
+    choose('inner: for (;;) { switch (kind) { default: break inner; } } return;'),
+    choose('for (;;) { break; } return;'),
+    choose('for (const row of [1]) { continue; } return;'),
+    choose('switch (kind) { default: break; } return;'),
   ])
-    assert.deepEqual(updateReports(statements), [], statements);
+    assert.deepEqual(reports(statements), [], statements);
+});
+
+test('react-state-mutated-in-place carries a switch change only to the catch its throw reaches', () => {
+  const reports = (work: string) => updateReports(`const kind = await load(1); ${work}`);
+  const failing = 'switch (kind) { case 1: items.push(1); throw new Error(); }';
+  const inTry = (work: string) => `try { ${work} } catch { setItems(items); }`;
+  for (const statements of [
+    inTry(failing),
+    `try { ${inTry(failing)} } catch {}`,
+    inTry(`try { ${failing} } finally {}`),
+    inTry(`try { await load(2); } catch { ${failing} }`),
+    // The inner `catch` consumes the throw, but the change is still there when the later wait rejects.
+    inTry(`try { ${failing} } catch {} await load(2);`),
+  ])
+    assert.deepEqual(reports(statements), mutationRule, statements);
+  for (const statements of [
+    inTry(`try { ${failing} } catch {}`),
+    inTry(`try { ${failing} } catch { return; } await load(2);`),
+    inTry(`setTimeout(() => { ${failing} }); await load(2);`),
+    inTry('switch (kind) { case 1: if (kind) throw new Error(); items.push(1); return; }'),
+    `${inTry('await load(2);')} ${failing}`,
+  ])
+    assert.deepEqual(reports(statements), [], statements);
 });
 
 test('react-state-mutated-in-place does not trust a typed array method that the file assigns', () => {
