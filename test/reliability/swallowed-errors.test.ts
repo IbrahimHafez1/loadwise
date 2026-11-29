@@ -135,3 +135,32 @@ test('standalone files with a finding at the same line and column are all report
     'src/main.ts',
   ]);
 });
+
+test('empty catches can leave a distinct fallback path', () => {
+  const sources = [
+    'function pick(): string | undefined { try { return readName(); } catch {} }',
+    'async function pick(): Promise<string | undefined> { try { return await readName(); } catch {} }',
+  ];
+  for (const source of sources) assert.deepEqual(check(source), [], source);
+});
+
+test('empty catches still report when a success path can silently continue', () => {
+  const sources = [
+    'function pick() { try { return readName(); } catch {} }',
+    'function pick(): string { try { return readName(); } catch {} }',
+    'function pick(): string | undefined { try { save(); return undefined; } catch {} }',
+    'function pick(): string | undefined { try { if (matches()) return readName(); } catch {} }',
+    'function pick(items) { for (const item of items) { try { select(item); break; } catch {} markSuccess(); } }',
+    'function route(response) { try { if (matches()) return send(response); } catch {} response.statusCode = 200; }',
+    'function route(state) { try { if (skip()) return; save(); } catch {} state.statusCode = 500; finish(); }',
+    'function pick(items) { for (const item of items) { try { select(item); break; } catch {} } markSuccess(); }',
+    'function pick(items) { for (const item of items) { try { return readName(item); } catch {} } markSuccess(); }',
+    'function route(response) { try { save(); } catch {} response.statusCode = 404; }',
+  ];
+  for (const source of sources)
+    assert.deepEqual(
+      check(source).map(({ ruleId }) => ruleId),
+      ['swallowed-error'],
+      source,
+    );
+});
