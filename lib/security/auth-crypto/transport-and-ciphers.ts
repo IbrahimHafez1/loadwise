@@ -215,8 +215,8 @@ function isSetTrueLater(
   return settingValue(effective, checker) === true;
 }
 
-// Whether a replacement leaves this setting nothing to report: a known boolean (a false one is
-// reported where it is written), or no value, which keeps verification on.
+// Whether a replacement leaves this setting nothing to report: true, a false one that is reported where
+// it is written (which a computed key is not), or no value, which keeps verification on.
 function isSafeReplacement(replacement: ObjectLiteralElementLike, checker: CheckerAdapter) {
   if (ts.isSetAccessorDeclaration(replacement)) return true;
   if (ts.isShorthandPropertyAssignment(replacement)) return settingValue(replacement, checker) !== undefined;
@@ -224,7 +224,8 @@ function isSafeReplacement(replacement: ObjectLiteralElementLike, checker: Check
   const value = ts.skipOuterExpressions(replacement.initializer);
   if (ts.isVoidExpression(value) || (ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker)))
     return true;
-  return settingValue(replacement, checker) !== undefined;
+  const known = settingValue(replacement, checker);
+  return known === true || (known === false && propertyKeyName(replacement.name) !== undefined);
 }
 
 // `{ ...{ rejectUnauthorized: false }, rejectUnauthorized: true }`: an object the literal is spread

@@ -466,6 +466,15 @@ test('tls-verification-disabled is quiet when a later setting in the object turn
   assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [7, 7, 8, 9, 10]);
 });
 
+test('tls-verification-disabled keeps a spread setting that a computed false key replaces', () => {
+  const source = [
+    'declare function connect(options: object): void;',
+    "connect({ ...{ rejectUnauthorized: false }, ['rejectUnauthorized']: false });",
+    "connect({ ...{ rejectUnauthorized: false }, ['rejectUnauthorized']: true });",
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [2]);
+});
+
 test('tls-verification-disabled ignores a spread literal whose setting an enclosing object replaces', () => {
   const source = [
     'declare function connect(options: object): void;',
