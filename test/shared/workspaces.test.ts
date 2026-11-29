@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { afterEach, beforeEach } from 'node:test';
 import type { TestContext } from 'node:test';
 import { configlessSources, discoverWorkspaces, workspaceFileInventory } from '../../lib/shared/workspaces.js';
 import type { Finding } from '../../lib/shared/types.js';
@@ -27,6 +27,32 @@ const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const quietSource = 'export function double(value: number) {\n  return value * 2;\n}\n';
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['*.ts'] });
+
+// A caller such as a Git hook can point these at its own repository, which fixture Git commands would then modify.
+// The object directory does not affect the inventory's listing, but it would receive the fixtures' objects.
+const repositoryVariables = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_PREFIX',
+  'GIT_CEILING_DIRECTORIES',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_OBJECT_DIRECTORY',
+];
+let callerRepositoryEnvironment: ReadonlyArray<readonly [string, string | undefined]> = [];
+
+beforeEach(() => {
+  callerRepositoryEnvironment = repositoryVariables.map((name) => [name, process.env[name]]);
+  for (const name of repositoryVariables) delete process.env[name];
+});
+
+afterEach(() => {
+  for (const [name, value] of callerRepositoryEnvironment) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+});
 
 function monorepo(context: TestContext, files: Readonly<Record<string, string | object>>) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-workspaces-')));
