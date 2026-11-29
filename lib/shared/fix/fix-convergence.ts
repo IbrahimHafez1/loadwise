@@ -310,20 +310,29 @@ function showFormattedChanges(
   directory: string,
   updates: FileUpdate[],
   hunksByFile: Map<string, UpdateHunk[]>,
+  typeErrorFiles: (candidates: FileUpdate[]) => ReadonlySet<string>,
 ): void {
   const formatted = formatUpdates(
     directory,
     updates.map((update: FileUpdate) => ({ ...update, hunks: hunksByFile.get(update.file) ?? [] })),
   );
   const unformatted = new Set<string>();
-  for (const update of updates) {
+  const candidates = updates.map((update: FileUpdate): FileUpdate => {
     const text = formatted.texts.get(update.file);
-    if (text === undefined) continue;
+    if (text === undefined) return update;
     if (introducedSyntaxError(update.file, update.before, text)) {
       unformatted.add(update.file);
-      continue;
+      return update;
     }
-    update.after = update.after.startsWith(byteOrderMark) ? byteOrderMark + withoutByteOrderMark(text) : text;
+    const after = update.after.startsWith(byteOrderMark) ? byteOrderMark + withoutByteOrderMark(text) : text;
+    return { ...update, after };
+  });
+  if (candidates.some((candidate, index) => candidate !== updates[index])) {
+    for (const file of typeErrorFiles(candidates)) unformatted.add(file);
+  }
+  for (const [index, update] of updates.entries()) {
+    if (candidates[index] === update || unformatted.has(update.file)) continue;
+    update.after = candidates[index].after;
     const hunks = hunksByFile.get(update.file) ?? [];
     const resized: UpdateHunk[] = [];
     for (const hunk of hunks) {
@@ -474,21 +483,26 @@ function relocateDeferred(
   const unresolvable: RefusedFinding[] = [];
   for (const item of deferred) {
     const relocated = hasFix(item.finding) ? relocateFindingChanges(item.finding, directory, priorEdits) : undefined;
-    if (relocated && stagesAlone(relocated, directory, virtualFiles)) retryable.push(relocated);
-    else unresolvable.push(item);
+    const reason = relocated ? refusalAlone(relocated, directory, virtualFiles, item.reason) : item.reason;
+    if (relocated && reason === undefined) retryable.push(relocated);
+    else unresolvable.push({ finding: item.finding, reason: reason ?? item.reason });
   }
   return { retryable, unresolvable };
 }
 
 // A deferred fix that no longer applies to the text earlier passes produced is left for the next run,
-// rather than stopping every other fix.
-function stagesAlone(finding: FixableFinding, directory: string, virtualFiles: ReadonlyMap<string, string>): boolean {
+// rather than stopping every other fix. A syntax-refused one is reported now, so it cannot use up a pass.
+function refusalAlone(
+  finding: FixableFinding,
+  directory: string,
+  virtualFiles: ReadonlyMap<string, string>,
+  deferredReason: string,
+): string | undefined {
   try {
-    stageFixes([finding], directory, virtualFiles);
-    return true;
+    return stageFixes([finding], directory, virtualFiles).refusals.values().next().value;
   } catch (error) {
     if (errorCode(error)) throw error;
-    return false;
+    return deferredReason;
   }
 }
 
@@ -518,6 +532,7 @@ function splitEarlierTypeError(
   findings: readonly FixableFinding[],
   { directory, diskOriginals, virtualFiles }: SinglePassInput,
   earlierError: string,
+  watchedFiles: ReadonlyMap<string, string>,
 ): Split {
   const kept: FixableFinding[] = [];
   const refused: RefusedFinding[] = [];
@@ -528,7 +543,7 @@ function splitEarlierTypeError(
       const staged = stageFixes(candidate, directory, virtualFiles);
       const ownFiles = new Set(finding.fix.changes.map((change) => realTarget(path.resolve(directory, change.file))));
       reason =
-        checkStagedTypes(directory, staged, diskOriginals, virtualFiles, ownFiles) ??
+        checkStagedTypes(directory, staged, { diskOriginals, virtualFiles, watchedFiles }, ownFiles) ??
         staged.refusals.values().next().value;
     } catch (error) {
       if (errorCode(error)) throw error;
@@ -543,6 +558,16 @@ function splitEarlierTypeError(
     : { kept: [], refused: findings.map((finding) => ({ finding, reason: earlierError })) };
 }
 
+function watchFirstEdits(
+  updates: readonly FileUpdate[],
+  virtualFiles: ReadonlyMap<string, string>,
+  watchedFiles: Map<string, string>,
+): void {
+  for (const { file, before } of updates) {
+    if (before !== undefined && !virtualFiles.has(file)) watchedFiles.set(file, before);
+  }
+}
+
 function runSinglePass(input: SinglePassInput): {
   applied: FixableFinding[];
   refused: RefusedFinding[];
@@ -554,21 +579,33 @@ function runSinglePass(input: SinglePassInput): {
   const overlaps = splitOverlapConflicts(conflicts.kept, directory);
   let remaining = overlaps.kept;
   const refused: RefusedFinding[] = [];
+  // The unchanged text of the files a rejected batch first edited, so that splitting it cannot lose sight of an
+  // error one fix causes in a file only another fix edits.
+  const watchedFiles = new Map<string, string>();
+  const history = { diskOriginals, virtualFiles, watchedFiles };
 
   for (;;) {
     const staged = stageFixes(remaining, directory, virtualFiles);
     const { updates, refusals, hunksByFile } = staged;
-    const earlierError =
-      verifyTypes && updates.length ? checkStagedTypes(directory, staged, diskOriginals, virtualFiles) : undefined;
+    const earlierError = verifyTypes && updates.length ? checkStagedTypes(directory, staged, history) : undefined;
     if (refusals.size || earlierError) {
+      if (earlierError) watchFirstEdits(updates, virtualFiles, watchedFiles);
       const split = earlierError
-        ? splitEarlierTypeError(remaining, input, earlierError)
+        ? splitEarlierTypeError(remaining, input, earlierError, watchedFiles)
         : splitRefused(remaining, directory, refusals);
       refused.push(...split.refused);
       remaining = split.kept;
       continue;
     }
-    if (format) showFormattedChanges(remaining, directory, updates, hunksByFile);
+    // The formatted text is what gets written, so it has to pass the type gate too.
+    const typeErrorFiles = (candidates: FileUpdate[]): ReadonlySet<string> => {
+      if (!verifyTypes) return new Set();
+      const formatted = { updates: candidates, refusals: new Map<string, string>() };
+      const error = checkStagedTypes(directory, formatted, history);
+      if (formatted.refusals.size) return new Set(formatted.refusals.keys());
+      return new Set(error ? candidates.map(({ file }) => file) : []);
+    };
+    if (format) showFormattedChanges(remaining, directory, updates, hunksByFile, typeErrorFiles);
     recordStagedUpdates(updates, diskOriginals, virtualFiles);
     const deferred = [...conflicts.refused, ...overlaps.refused];
     const priorEdits = new Map<string, AppliedFileEdits | undefined>();
