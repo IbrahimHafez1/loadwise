@@ -1,20 +1,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { isolateHistory } from '../history-test-state.js';
+import { tempDirectory } from '../temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 isolateHistory();
 
 function tempRoot(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-agent-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-agent-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   return root;
 }

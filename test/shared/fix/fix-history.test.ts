@@ -13,6 +13,7 @@ import { findProjectRoot } from '../../../lib/shared/agent/agent-init.js';
 import * as performance from '../../../lib/performance/cli/fix-cli.js';
 import * as maintainability from '../../../lib/maintainability/cli/fix-cli.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { tempDirectory } from '../temp-project.js';
 isolateHistory();
 
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
@@ -20,10 +21,7 @@ const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const untouched = '// existing unrelated change outside every edited hunk';
 
 function fixture(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-history-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-history-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   fs.writeFileSync(path.join(root, 'tsconfig.json'), '{"files":["slow.ts","connection.ts"]}');
   fs.writeFileSync(
