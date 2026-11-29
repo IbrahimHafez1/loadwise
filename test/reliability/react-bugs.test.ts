@@ -15,10 +15,10 @@ const packages = {
 };
 const options = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'], jsx: ts.JsxEmit.Preserve };
 
-function ruleIds(source: string, fileName = 'view.tsx'): string[] {
+function ruleIds(source: string, fileName = 'view.tsx', files: Record<string, string> = {}): string[] {
   return withProgram(
     'export {};',
-    { ...packages, [fileName]: source },
+    { ...packages, ...files, [fileName]: source },
     (program) => {
       assert.ok(program.getSourceFiles);
 
@@ -1279,17 +1279,36 @@ test('react-state-mutated-in-place keeps what both guard outcomes hold across th
 });
 
 test('react-state-mutated-in-place does not decide a case guard from an imported binding', () => {
-  const reports = (declaration: string) =>
-    ruleIds(`${reactImport}${declaration}
+  const reports = (declaration: string, files?: Record<string, string>) =>
+    ruleIds(
+      `${reactImport}${declaration}
     export function View() {
       const [items, setItems] = useState<number[]>([]);
       function update() {
         switch (mode) { case 1: items.push(1); advance(); if (mode === 2) break; case 2: setItems(items); }
       }
       return null;
-    }`);
+    }`,
+      'view.tsx',
+      files,
+    );
   assert.deepEqual(reports("import { mode, advance } from './mode.js';"), []);
   assert.deepEqual(reports('declare const mode: number; declare function advance(): void;'), mutationRule);
+  const modules = {
+    'mode.ts': 'export const mode: number = 1; export function advance(): void {}',
+    'barrel.ts': "export { mode, advance } from './mode.js';",
+  };
+  for (const origin of ['./mode.js', './barrel.js'])
+    assert.deepEqual(reports(`import { mode, advance } from '${origin}';`, modules), mutationRule, origin);
+});
+
+test('react-state-mutated-in-place keeps an alias assigned by a case selector that must run', () => {
+  const copy = 'let alias = [...items];';
+  const assigning = (label: number) => `case ((alias = items), ${label}): alias.push(item); setItems(items);`;
+  assertMutationReports(
+    [`${copy} switch (item) { ${assigning(1)} }`, `${copy} switch (0 as number) { case 1: break; ${assigning(0)} }`],
+    [`${copy} switch (0 as number) { case 0: ${assigning(1)} }`],
+  );
 });
 
 test('react-state-mutated-in-place applies awaited callback changes after the wait', () => {
