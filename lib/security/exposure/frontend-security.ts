@@ -432,11 +432,12 @@ function checkDomHtmlMethod(call: CallExpression, member: StaticMemberRead, cont
   });
 }
 
-function checkAngularBypass(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
+function checkAngularBypass(call: CallExpression, { access }: StaticMemberRead, context: SecurityRuleContext) {
+  if (!ts.isPropertyAccessExpression(access)) return;
   if (originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE || !call.arguments[0]) return;
   reportDynamicValue(call, context, {
     ruleId: 'angular-bypass-security-trust',
-    sink: `\`${callee.name.text}()\``,
+    sink: `\`${access.name.text}()\``,
     value: call.arguments[0],
     advice:
       "This disables Angular's built-in sanitization: sanitize the value with `DOMPurify.sanitize(...)` or avoid bypassing `DomSanitizer`.",
@@ -457,8 +458,8 @@ function isSensitiveKey(key: string) {
   return SENSITIVE_KEY_WORDS.test(normalized) && !NON_SECRET_KEY_WORDS.test(normalized);
 }
 
-function checkStorage(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (!declaredInDomInterface(declarationsOf(callee.name, context), context, STORAGE_INTERFACES) || !call.arguments[0])
+function checkStorage(call: CallExpression, member: StaticMemberRead, context: SecurityRuleContext) {
+  if (!declaredInDomInterface(memberDeclarations(member, context), context, STORAGE_INTERFACES) || !call.arguments[0])
     return;
   const key = literalKeyText(call.arguments[0], context.checker);
   if (!key || !isSensitiveKey(key)) return;
@@ -496,9 +497,9 @@ function carriesSensitiveKey(message: Expression | undefined) {
   });
 }
 
-function checkPostMessageSender(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
+function checkPostMessageSender(call: CallExpression, member: StaticMemberRead, context: SecurityRuleContext) {
   if (
-    !declaredInDomInterface(declarationsOf(callee.name, context), context, WINDOW_INTERFACES) ||
+    !declaredInDomInterface(memberDeclarations(member, context), context, WINDOW_INTERFACES) ||
     !wildcardTargetOrigin(call)
   )
     return;
@@ -524,7 +525,9 @@ function messageHandler(expression: Expression, context: SecurityRuleContext): S
 // aliased).
 function membersUsed(use: Node): string[] | undefined {
   const parent = use.parent;
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === use) return [parent.name.text];
+  // A computed key may name the sender check, so it falls through and counts as the event escaping.
+  const member = staticMemberRead(parent);
+  if (member?.access.expression === use) return [member.name];
   if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) return bindingMembers(parent.name);
 }
 
@@ -565,14 +568,14 @@ function readsMessageWithoutSenderCheck(handler: SignatureDeclaration, context: 
 
 // `self` is the worker scope in worker files, which have no page to spoof; only a page's own window
 // is checked.
-function listensOnWindow(callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  const receiver = unwrap(callee.expression);
+function listensOnWindow(member: StaticMemberRead, context: SecurityRuleContext) {
+  const receiver = unwrap(member.access.expression);
   if (ts.isIdentifier(receiver) && receiver.text === 'self') return false;
-  return declaredInDomInterface(declarationsOf(callee.name, context), context, WINDOW_INTERFACES);
+  return declaredInDomInterface(memberDeclarations(member, context), context, WINDOW_INTERFACES);
 }
 
-function checkMessageListener(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (call.arguments.length < 2 || !listensOnWindow(callee, context)) return;
+function checkMessageListener(call: CallExpression, member: StaticMemberRead, context: SecurityRuleContext) {
+  if (call.arguments.length < 2 || !listensOnWindow(member, context)) return;
   const eventName = unwrap(call.arguments[0]);
   if (!ts.isStringLiteralLike(eventName) || eventName.text !== 'message') return;
   const handler = messageHandler(call.arguments[1], context);
@@ -584,7 +587,7 @@ function checkMessageListener(call: CallExpression, callee: PropertyAccessExpres
   );
 }
 
-type CallHandler = (call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) => void;
+type CallHandler = (call: CallExpression, member: StaticMemberRead, context: SecurityRuleContext) => void;
 
 const callHandlers = new Map<string, CallHandler>([
   ...[...ANGULAR_BYPASS_METHODS].map((name): [string, CallHandler] => [name, checkAngularBypass]),
@@ -595,11 +598,9 @@ const callHandlers = new Map<string, CallHandler>([
 
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
   if (context.fileContext.isTestSource) return;
-  const callee = unwrap(call.expression);
-  const member = staticMemberRead(callee);
+  const member = staticMemberRead(unwrap(call.expression));
   if (member && DOM_HTML_METHODS.has(member.name)) return checkDomHtmlMethod(call, member, context);
-  if (!ts.isPropertyAccessExpression(callee)) return;
-  callHandlers.get(callee.name.text)?.(call, callee, context);
+  if (member) callHandlers.get(member.name)?.(call, member, context);
 }
 
 function importedModules(sourceFile: SourceFile) {

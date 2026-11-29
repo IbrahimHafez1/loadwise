@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lint } from '../helpers.js';
+import path from 'node:path';
+import { lint, withProgram } from '../helpers.js';
+import { analyzeFile } from '../../../lib/performance/analyze.js';
+import { packagePath } from '../../../lib/shared/package-root.js';
+import { findSourceFile } from '../../types/source-files.js';
 
 const poolTypes = `
   export interface PoolClient { query(sql: string): Promise<{}>; release(): void }
@@ -179,5 +183,159 @@ test('a named default import of a client class is recognized, a namespace import
   assert.deepEqual(
     findings.map(({ ruleId, line }) => [ruleId, line]),
     [['pool-created-per-request-or-item', 4]],
+  );
+});
+
+test('detects drivers through parentheses, bracket members, const aliases and import-equals bindings', () => {
+  const findings = lint(
+    [
+      "import { Pool as PgPool } from 'pg';",
+      "import * as pgModule from 'pg';",
+      "import pgRequired = require('pg');",
+      "import pgDefault from 'pg';",
+      "import type { Router } from 'express';",
+      'declare const router: Router;',
+      'const AliasedPool = PgPool;',
+      'const { Pool: DestructuredPool } = pgModule;',
+      'for (const id of [1,2]) {',
+      '  new (PgPool)();',
+      "  new pgModule['Pool']();",
+      '  new AliasedPool();',
+      '  new DestructuredPool();',
+      '  new pgRequired.Pool();',
+      '  new pgDefault.Pool();',
+      '}',
+      "router['get']('/users', () => new PgPool());",
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [10, 11, 12, 13, 14, 15, 17].map((line) => ['pool-created-per-request-or-item', line]),
+  );
+});
+
+test('detects a driver imported with an escaped module name', () => {
+  const findings = lint(
+    [String.raw`import { Pool } from 'p\u0067';`, 'for (const id of [1, 2]) new Pool();'].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [['pool-created-per-request-or-item', 2]],
+  );
+});
+
+test('detects immutable aliases of Pool from the pg default import', () => {
+  const findings = lint(
+    [
+      "import pg from 'pg';",
+      'const { Pool } = pg;',
+      'const AliasedPool = pg.Pool;',
+      'const pgAlias = pg;',
+      "const BracketPool = pgAlias['Pool'];",
+      'class LocalPool {}',
+      'const { Pool: OtherPool } = { Pool: LocalPool };',
+      'let ReassignedPool = pg.Pool;',
+      'ReassignedPool = LocalPool as typeof Pool;',
+      'for (const id of [1, 2]) {',
+      '  new Pool();',
+      '  new AliasedPool();',
+      '  new BracketPool();',
+      '  new OtherPool();',
+      '  new ReassignedPool();',
+      '}',
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [11, 12, 13].map((line) => ['pool-created-per-request-or-item', line]),
+  );
+});
+
+test('a Stripe namespace alias is not a driver constructor but its default export is', () => {
+  const findings = lint(
+    [
+      "import * as stripe from 'stripe';",
+      'const StripeModule = stripe;',
+      'const Stripe = StripeModule.default;',
+      "for (const id of [1, 2]) new StripeModule('key');",
+      "for (const id of [1, 2]) new Stripe('key');",
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [['pool-created-per-request-or-item', 5]],
+  );
+});
+
+test('reassignable aliases, dynamic members and bracket calls on other objects stay quiet', () => {
+  assert.deepEqual(
+    lint(
+      [
+        "import { Pool } from 'pg';",
+        "import * as pgModule from 'pg';",
+        'declare const key: string;',
+        'let Reassigned = Pool;',
+        'Reassigned = Pool;',
+        'const custom = { get(path: string, callback: () => unknown) { return callback(); } };',
+        'for (const id of [1,2]) {',
+        '  new Reassigned();',
+        '  new (pgModule as Record<string, typeof Pool>)[key]();',
+        '}',
+        "custom['get']('/users', () => new Pool());",
+      ].join('\n'),
+      files,
+    ),
+    [],
+  );
+});
+
+// The fixture's main file is TypeScript, where require() is untyped; a CommonJS script is where
+// the checker types a required driver.
+function lintCommonJs(source: string) {
+  const script = path.join(packagePath('test/performance/virtual-project'), 'app.cjs');
+  return withProgram('export {};', { ...files, 'app.cjs': source }, (program) =>
+    analyzeFile(
+      program,
+      findSourceFile(program, ({ fileName }) => path.resolve(fileName) === script),
+    ),
+  );
+}
+
+test('detects drivers bound by CommonJS require in a script', () => {
+  const findings = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      "const pg = require('pg');",
+      "const Stripe = require('stripe');",
+      'for (const id of [1, 2]) {',
+      '  new Pool();',
+      '  new pg.Pool();',
+      "  new Stripe('key');",
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [5, 6, 7].map((line) => ['pool-created-per-request-or-item', line]),
+  );
+});
+
+test('a required module that is not a default-exporting client stays quiet when called bare', () => {
+  assert.deepEqual(
+    lintCommonJs(
+      [
+        "const pg = require('pg');",
+        "const local = require('./local.cjs');",
+        'for (const id of [1, 2]) {',
+        '  new pg();',
+        '  new local.Pool();',
+        '}',
+      ].join('\n'),
+    ),
+    [],
   );
 });

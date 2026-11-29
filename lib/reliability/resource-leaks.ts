@@ -581,4 +581,12 @@ function checkResourceLeaks(sourceFile: SourceFile, file: string, checker: Check
 export { checkResourceLeaks };
 
 // Shared with the child-process rule, which resolves imports and finds uses of a local the same way.
-export { findingAt, insideNestedFunction, outermostWrapper, referencesTo };
+export {
+  findingAt,
+  insideNestedFunction,
+  isIntervalCall,
+  isUsingDeclaration,
+  outermostWrapper,
+  referenceKind,
+  referencesTo,
+};

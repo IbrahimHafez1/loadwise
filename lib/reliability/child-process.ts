@@ -26,7 +26,7 @@ type RequireBindingEvidence = {
   firstWrite: number | undefined;
   topLevelInitializationEnd: number | undefined;
 };
-type RequireBindings = Map<SymbolAdapter, RequireBindingEvidence | undefined>;
+export type RequireBindings = Map<SymbolAdapter, RequireBindingEvidence | undefined>;
 
 function isNodeRequire(expression: Expression, checker: CheckerAdapter): boolean {
   if (isUnshadowedGlobal(expression, 'require', checker)) return true;
@@ -382,4 +382,4 @@ function checkChildProcesses(sourceFile: SourceFile, file: string, checker: Chec
   return findings;
 }
 
-export { checkChildProcesses };
+export { checkChildProcesses, moduleExport };

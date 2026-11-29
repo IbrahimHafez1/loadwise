@@ -39,6 +39,17 @@ function migrations(cwd: string, ...args: string[]) {
 }
 
 describe('loadwise rel migrations', () => {
+  test('migration text reports sanitize file names and JSON preserves them', (context) => {
+    const root = temporaryProject(context);
+    const file = 'prisma/migrations/20240102_\u007f/migration.sql';
+    write(root, file, 'CREATE INDEX orders_id_idx ON orders (id);\n');
+    const text = migrations(root);
+    assert.equal(text.code, 1);
+    assert.ok(text.stdout.includes(file.replace('\u007f', '\uFFFD')));
+    const json = migrations(root, '--json');
+    assert.ok(JSON.parse(json.stdout).findings.some((finding: Finding) => finding.file === file));
+  });
+
   test('without a baseline every migration is enforced, with one stderr hint', (context) => {
     const root = temporaryProject(context);
     const { code, stdout, stderr } = migrations(root);

@@ -19,20 +19,22 @@ const header = [
 const pipeFindings = (source: string) =>
   lint(`${header}\n${source}`).filter((finding: Finding) => finding.ruleId === RULE);
 
-test('marks a pipe in a test source contextual', onBundledEngine, () => {
+test('skips pipes in test sources and fixtures while reporting the same pipe in production', onBundledEngine, () => {
   const source = `${header}\nexport function copy(res: any) { fs.createReadStream('a').pipe(res); }`;
-  const reported = withProgram('export {};', { 'src/__tests__/copy.test.ts': source }, (program: ProgramAdapter) =>
-    analyzeFile(
-      program,
-      findSourceFile(
-        program,
-        (file) =>
-          path.resolve(file.fileName) === packagePath('test/performance/virtual-project', 'src/__tests__/copy.test.ts'),
-      ),
-    ).filter((finding) => finding.ruleId === RULE),
+  const paths = ['src/copy.test.ts', 'src/__fixtures__/copy.ts', 'src/copy.ts'];
+  const reported = withProgram(
+    'export {};',
+    Object.fromEntries(paths.map((file) => [file, source])),
+    (program: ProgramAdapter) =>
+      paths.map((name) => {
+        const file = findSourceFile(
+          program,
+          (candidate) => path.resolve(candidate.fileName) === packagePath('test/performance/virtual-project', name),
+        );
+        return analyzeFile(program, file).filter((finding) => finding.ruleId === RULE).length;
+      }),
   );
-  assert.equal(reported.length, 1);
-  assert.match(reasonOf(reported[0]), /test source/);
+  assert.deepEqual(reported, [0, 0, 1]);
 });
 
 test('marks an archive piped while its completion is awaited in try/catch contextual', () => {

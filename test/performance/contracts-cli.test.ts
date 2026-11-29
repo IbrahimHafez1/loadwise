@@ -189,6 +189,37 @@ describe('loadwise rel contracts: OpenAPI', () => {
     assert.match(run.stderr, /Skipped openapi\.yaml: YAML OpenAPI documents are not compared/);
   });
 
+  test('direct and combined checks keep each skipped contract document on its own diagnostic line', (context) => {
+    const firstDocument = 'API drafts/openapi.yaml';
+    const secondDocument = 'API samples/swagger.yml';
+    const root = repository(
+      context,
+      {
+        'tsconfig.json': '{"files":["a.ts"]}',
+        'a.ts': 'export const version = 1;\n',
+        [firstDocument]: 'openapi: 3.0.0\n',
+        [secondDocument]: 'swagger: "2.0"\n',
+      },
+      { [firstDocument]: 'openapi: 3.0.1\n', [secondDocument]: 'swagger: "2.0"\ninfo: {}\n' },
+    );
+    const expected = [firstDocument, secondDocument].map(
+      (filename) =>
+        `Skipped ${filename}: YAML OpenAPI documents are not compared (no YAML parser is available). Check a JSON export instead.`,
+    );
+    for (const args of [
+      ['rel', 'contracts'],
+      ['check', '--only', 'rel'],
+    ]) {
+      const run = spawnSync(process.execPath, [BIN, ...args, '--changed-since', 'HEAD'], {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, LOADWISE_AGENT: '0' },
+      });
+      assert.equal(run.status, 0, run.stderr);
+      assert.deepEqual(run.stderr.trimEnd().split(/\r?\n/), expected);
+    }
+  });
+
   test('ignores malformed $ref escapes, prototype keys, and recursive array $ref cycles', () => {
     const doc = JSON.stringify({
       openapi: '3.0.0',
