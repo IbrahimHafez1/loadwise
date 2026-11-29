@@ -11,9 +11,12 @@ import { executable } from '../../lib/performance/engine/native-runtime.js';
 const emptyCatch = 'function run() {\n  try {\n    work();\n  } catch {}\n}\n';
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const engines = ['js'];
+const [major, minor] = process.versions.node.split('.').map(Number);
 try {
-  executable();
-  engines.push('native');
+  if (major > 22 || (major === 22 && minor >= 13)) {
+    executable();
+    engines.push('native');
+  }
 } catch {
   // The native compiler is an optional dependency.
 }

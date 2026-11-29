@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SkippedFile } from '../../shared/types.js';
-import { recordSkippedFile } from './scan-outcome.js';
+import type { SkippedFile } from '../types.js';
+import { recordSkippedFile } from './coverage-notes.js';
 
 // A shebang, then comments only: where the `@flow` pragma sits.
 const leadingComments = /^(?:#![^\n]*)?(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/;

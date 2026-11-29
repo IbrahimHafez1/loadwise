@@ -24,8 +24,8 @@ import {
   relativeToWorkingDirectory,
   resolveConfig,
 } from './analysis/source-inputs.js';
-import { recordSkippedFile } from './cli/scan-outcome.js';
-import { noteFlowSkips, recordUnparsedFile } from './cli/flow-skips.js';
+import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
+import { noteFlowSkips, recordUnparsedFile } from '../shared/reporting/flow-skips.js';
 import { withCallNameInventory } from '../shared/analysis/caller-name-inventory.js';
 import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } from '../shared/workspaces.js';
 import { existingRootFiles } from '../shared/config-root-files.js';

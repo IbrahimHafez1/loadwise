@@ -1,4 +1,4 @@
-import type { Finding, ScanResult, SkippedFile } from '../../shared/types.js';
+import type { Finding, ScanResult } from '../../shared/types.js';
 import type { ChangedScope, SourceScanValues } from '../types/source-scan-values.js';
 import { fixAllCommand } from '../../shared/fix/fix-command.js';
 import type { SourceCommand } from '../types/source-command.js';
@@ -24,14 +24,6 @@ function noteEmptyIgnoredScan(result: ScanResult, values: SourceScanValues, scop
   console.error(
     `Note: every source file matches "ignore" in ${values.settings.filename}; no files were left to check.`,
   );
-}
-
-// A skipped file is coverage the report lacks, so it is listed once and the run can never look like
-// a pass.
-function recordSkippedFile(skippedFiles: SkippedFile[], { file, reason }: SkippedFile, note: string): void {
-  if (skippedFiles.some((skipped) => skipped.file === file && skipped.reason === reason)) return;
-  skippedFiles.push({ file, reason });
-  console.error('Note: ' + note);
 }
 
 const invalidInputExitCode = 2;
@@ -68,4 +60,4 @@ async function editorAnalyzers() {
   return [...reliabilityAnalyzers, analyzer, accessibilityAnalyzer];
 }
 
-export { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, recordSkippedFile, reportSourceResult };
+export { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult };

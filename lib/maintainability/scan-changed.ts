@@ -11,7 +11,7 @@ import { checkTsconfigStrictness } from './quality/tsconfig-strict.js';
 import { analyzePolyglot } from './polyglot.js';
 import { readSources, analyzeSource } from './analysis/analyze-source.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
-import { noteFlowSkips } from '../performance/cli/flow-skips.js';
+import { noteFlowSkips } from '../shared/reporting/flow-skips.js';
 import type { ModuleEdge } from './types/module-graph.js';
 import type { MaintainabilityPolicy } from './types/policy.js';
 import type { ScanOptions, SourceScan } from './types/scan-report.js';
