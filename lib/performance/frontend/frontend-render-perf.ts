@@ -30,7 +30,7 @@ const STATIC_ARRAY_SOURCE = new RegExp(
 // A `trackBy` binding in the microsyntax (`trackBy: fn` or `trackBy fn`), not a property or a `let` or `as` local of
 // that name. String literals are blanked before matching.
 const TRACK_BY = /(?<![.\w$])(?<!\b(?:let|as)\s+)trackBy(?:\s*:|\s+[\w$])/;
-const QUOTED_TEXT = /'[^']*'|"[^"]*"|`[^`]*`/g;
+const QUOTED_TEXT = /'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`/g;
 // A terminated comment, or an unterminated `<!--` and everything after it, so no `<!--` survives.
 const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 const CONTROL_CHARACTERS = /\p{Cc}/gu;
@@ -145,44 +145,75 @@ function declaredIdentifier(declaration: Node | undefined): Identifier | undefin
   return declaration.name && ts.isIdentifier(declaration.name) ? declaration.name : undefined;
 }
 
-function refersTo(identifier: Identifier, declaration: Node, checker: CheckerAdapter): boolean {
+function referencedDeclarations(identifier: Identifier, checker: CheckerAdapter): readonly Node[] {
   const parent = identifier.parent;
   const symbol =
     ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
       ? checker.getShorthandAssignmentValueSymbol(parent)
       : checker.getSymbolAtLocation(identifier);
-  return Boolean(symbol?.declarations?.includes(declaration));
+  return symbol?.declarations ?? [];
 }
 
-// A local helper or nested component nothing in the outer component mentions never runs while it renders.
-// Callbacks, render props and called or rendered locals still count: `items.map(() => <Row />)` renders.
-function isUnusedLocalFunction(fn: FunctionNode, outer: FunctionNode, checker: CheckerAdapter): boolean {
-  const declaration = declarationOf(fn, checker);
-  const name = declaredIdentifier(declaration);
-  if (!declaration || !name) return false;
-  let used = false;
+function collectRenderedComponents(outer: FunctionNode, checker: CheckerAdapter): Set<Node> {
+  const rendered = new Set<Node>();
+  if (!isComponent(outer, checker) || !returnsJsx(outer, checker)) return rendered;
+
+  const localFunctions = new Map<FunctionNode, Node>();
+  const bindingNames = new Map<Node, Identifier>();
+  const localNames = new Set<string>();
   walkAll(outer, (node: Node) => {
-    if (used || node === name || !ts.isIdentifier(node) || node.text !== name.text) return;
-    used = refersTo(node, declaration, checker);
+    if (node === outer || !isFunctionNode(node)) return;
+    const declaration = declarationOf(node, checker);
+    const name = declaredIdentifier(declaration);
+    if (!declaration || !name) return;
+    localFunctions.set(node, declaration);
+    bindingNames.set(declaration, name);
+    localNames.add(name.text);
   });
-  return !used;
-}
 
-// Whether the outer component renders `<Inner />` where the tag resolves to this very declaration.
-// `forEachExecutedNode` would also skip the `.map` callbacks that render most lists, so the walk is local.
-function rendersAsElement(outer: FunctionNode, declaration: Node, name: string, checker: CheckerAdapter) {
-  let rendered = false;
+  const referenced = new Set<Node>();
+  walkAll(outer, (node: Node) => {
+    if (!ts.isIdentifier(node) || !localNames.has(node.text)) return;
+    for (const declaration of referencedDeclarations(node, checker)) {
+      const name = bindingNames.get(declaration);
+      if (name?.text === node.text && name !== node) referenced.add(declaration);
+    }
+  });
+
+  // Prune unused named locals while retaining anonymous callbacks such as `items.map(() => <Row />)`.
   (function visit(node: Node): void {
-    if (rendered || (node !== outer && isFunctionNode(node) && isUnusedLocalFunction(node, outer, checker))) return;
+    if (isFunctionNode(node)) {
+      const local = localFunctions.get(node);
+      if (local && !referenced.has(local)) return;
+    }
     if (
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       ts.isIdentifier(node.tagName) &&
-      node.tagName.text === name
+      localNames.has(node.tagName.text)
     ) {
-      rendered = Boolean(checker.getSymbolAtLocation(node.tagName)?.declarations?.includes(declaration));
+      for (const declaration of referencedDeclarations(node.tagName, checker)) {
+        if (bindingNames.get(declaration)?.text === node.tagName.text) rendered.add(declaration);
+      }
     }
     ts.forEachChild(node, visit);
   })(outer);
+  return rendered;
+}
+
+// Each analyzer context belongs to one file. Reuse the binding and render walks for sibling components.
+const renderedByContext = new WeakMap<PerformanceRuleContext, WeakMap<FunctionNode, Set<Node>>>();
+
+function renderedComponents(outer: FunctionNode, context: PerformanceRuleContext): Set<Node> {
+  let byOuter = renderedByContext.get(context);
+  if (!byOuter) {
+    byOuter = new WeakMap();
+    renderedByContext.set(context, byOuter);
+  }
+  let rendered = byOuter.get(outer);
+  if (!rendered) {
+    rendered = collectRenderedComponents(outer, context.checker);
+    byOuter.set(outer, rendered);
+  }
   return rendered;
 }
 
@@ -192,8 +223,7 @@ function checkComponentInComponent(fn: FunctionNode, context: PerformanceRuleCon
   const declaration = declarationOf(fn, checker);
   if (!name || !declaration || !COMPONENT_NAME.test(name)) return;
   const outer = enclosingFunction(fn);
-  if (!outer || !isComponent(outer, checker) || !returnsJsx(outer, checker)) return;
-  if (!rendersAsElement(outer, declaration, name, checker)) return;
+  if (!outer || !renderedComponents(outer, context).has(declaration)) return;
   context.report(
     declaration,
     'react-component-defined-in-component',

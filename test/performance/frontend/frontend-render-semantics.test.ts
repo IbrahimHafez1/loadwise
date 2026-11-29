@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { createRuleContext, withProgram } from '../helpers.js';
 import { checkFrontendFile } from '../../../lib/performance/frontend/frontend-perf.js';
 import type { Node } from 'typescript';
-import type { ProgramAdapter } from '../../../lib/shared/types.js';
+import type { CheckerAdapter, ProgramAdapter } from '../../../lib/shared/types.js';
 import type { NodeFinding } from '../../types/node-finding.js';
 
 const packages = {
@@ -18,7 +18,7 @@ const packages = {
 const REACT_IMPORT = "import { memo } from 'react';\n";
 const ANGULAR_IMPORT = "import { Component } from '@angular/core';\n";
 
-function findings(source: string, ruleId: string, fileName = 'view.tsx'): NodeFinding[] {
+function findings(source: string, ruleId: string, fileName = 'view.tsx', onBindingLookup?: () => void): NodeFinding[] {
   const options = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'], jsx: ts.JsxEmit.Preserve, experimentalDecorators: true };
   return withProgram(
     'export {};',
@@ -28,7 +28,14 @@ function findings(source: string, ruleId: string, fileName = 'view.tsx'): NodeFi
       const sourceFile = program.getSourceFiles().find((file) => file.fileName.endsWith(fileName));
       assert.ok(sourceFile);
       const found: NodeFinding[] = [];
+      const checker = program.getTypeChecker();
+      const observedChecker: CheckerAdapter = Object.create(checker);
+      observedChecker.getSymbolAtLocation = (node) => {
+        onBindingLookup?.();
+        return checker.getSymbolAtLocation(node);
+      };
       const context = createRuleContext(program, {
+        checker: observedChecker,
         report(node: Node, reported: string, message: string, contextualReason?: string) {
           if (reported === ruleId) found.push({ ruleId: reported, message, contextualReason, node });
         },
@@ -44,7 +51,7 @@ const nested = (source: string) => findings(source, 'react-component-defined-in-
 const names = (found: NodeFinding[]) => found.map((finding) => /^`(\w+)`/.exec(finding.message)?.[1]);
 
 function untracked(template: string, key = 'template'): NodeFinding[] {
-  const source = `${ANGULAR_IMPORT}@Component({ selector: 'x', ${key}: '${template}' })\nexport class X {}`;
+  const source = `${ANGULAR_IMPORT}@Component({ selector: 'x', ${key}: ${JSON.stringify(template)} })\nexport class X {}`;
   return findings(source, 'angular-ngfor-missing-trackby', 'x.ts');
 }
 
@@ -104,7 +111,7 @@ test('react-component-defined-in-component matches a returned local by binding, 
 test('angular-ngfor-missing-trackby needs a trackBy binding key, not a local or string of that name', () => {
   for (const template of [
     '<li *ngFor="let trackBy of items">x</li>',
-    `<li *ngFor="let item of lookup(\\'trackBy: id\\')">x</li>`,
+    `<li *ngFor="let item of lookup('trackBy: id')">x</li>`,
   ]) {
     assert.equal(untracked(template).length, 1, template);
   }
@@ -122,4 +129,25 @@ test('angular-ngfor-missing-trackby reads a computed template key and skips a dy
   assert.equal(untracked(loop, "'template'").length, 1);
   const dynamic = `${ANGULAR_IMPORT}declare const key: string;\n@Component({ selector: 'x', [key]: '${loop}' })\nexport class X {}`;
   assert.deepEqual(findings(dynamic, 'angular-ngfor-missing-trackby', 'x.ts'), []);
+});
+
+test('react-component-defined-in-component resolves references once for sibling candidates', () => {
+  const siblingCount = 20;
+  const locals = Array.from(
+    { length: siblingCount },
+    (_, index) =>
+      `const Row${index} = () => <li />; { const render = () => <Row${index} />; const unused = { render: null }; }`,
+  ).join('\n');
+  const source = `export function List() { ${locals} return <ul />; }`;
+  let lookups = 0;
+  const found = findings(source, 'react-component-defined-in-component', 'view.tsx', () => lookups++);
+  assert.equal(found.length, 0);
+  assert.ok(lookups < siblingCount * 10, `expected fewer than ${siblingCount * 10} binding lookups, got ${lookups}`);
+});
+
+test('angular-ngfor-missing-trackby respects escaped quotes in the loop expression', () => {
+  const tracked = String.raw`<li *ngFor="let item of lookup('it\'s ready'); trackBy: byId; let suffix = 'end'">x</li>`;
+  assert.equal(untracked(tracked).length, 0);
+  const untrackedLoop = String.raw`<li *ngFor="let item of lookup('it\'s trackBy: byId')">x</li>`;
+  assert.equal(untracked(untrackedLoop).length, 1);
 });
