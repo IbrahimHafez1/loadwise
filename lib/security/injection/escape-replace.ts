@@ -200,8 +200,10 @@ function priorBindingValue(variable: Identifier, context: SecurityRuleContext): 
     block = block.parent;
   }
   if (!block) return;
-  const ownAssignment = simpleAssignment(statement);
-  const reads = ownAssignment && ts.isIdentifier(unwrap(ownAssignment.left)) ? ownAssignment.right : statement;
+  const readContainer =
+    ts.isIfStatement(statement) && variable.end <= statement.expression.end ? statement.expression : statement;
+  const ownAssignment = simpleAssignment(readContainer);
+  const reads = ownAssignment && ts.isIdentifier(unwrap(ownAssignment.left)) ? ownAssignment.right : readContainer;
   if (hasWriteBeforeRead(reads, variable, symbol, context)) return;
   return enclosingBindingValue(block, statement, symbol, context);
 }
@@ -222,11 +224,20 @@ function hasWriteBeforeRead(reads: Node, variable: Identifier, symbol: SymbolAda
   return isReassigned(operand, symbol, context.checker);
 }
 
-function simpleAssignment(statement: Node) {
-  const expression = ts.isExpressionStatement(statement) ? unwrap(statement.expression) : undefined;
-  return expression && ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+function simpleAssignment(node: Node) {
+  const candidate = ts.isExpressionStatement(node) ? node.expression : node;
+  if (!ts.isExpression(candidate)) return;
+  const expression = unwrap(candidate);
+  return ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
     ? expression
     : undefined;
+}
+
+function assignedBindingValue(node: Node, symbol: SymbolAdapter, context: SecurityRuleContext) {
+  const assignment = simpleAssignment(node);
+  if (!assignment) return;
+  const target = unwrap(assignment.left);
+  if (ts.isIdentifier(target) && context.checker.getSymbolAtLocation(target) === symbol) return assignment.right;
 }
 
 function enclosingBindingValue(
@@ -246,6 +257,8 @@ function enclosingBindingValue(
     // A standalone block and a selected if branch enter once with the preceding value.
     // The condition itself runs before the branch. Loops and other control flow need a separate proof.
     if (ts.isIfStatement(owner)) {
+      const assigned = assignedBindingValue(owner.expression, symbol, context);
+      if (assigned) return assigned;
       if (isReassigned(owner.expression, symbol, context.checker)) return;
       statement = owner;
     } else statement = block;
@@ -265,11 +278,8 @@ function previousAssignment(
   const declaration = symbol.declarations?.[0];
   for (let index = statements.indexOf(use) - 1; index >= 0; index--) {
     const statement = statements[index];
-    const assignment = simpleAssignment(statement);
-    if (assignment) {
-      const target = unwrap(assignment.left);
-      if (ts.isIdentifier(target) && context.checker.getSymbolAtLocation(target) === symbol) return assignment.right;
-    }
+    const assigned = assignedBindingValue(statement, symbol, context);
+    if (assigned) return assigned;
 
     const bindings = ts.isVariableStatement(statement) ? statement.declarationList.declarations : undefined;
     const bindingIndex = bindings?.findIndex((binding) => binding === declaration) ?? -1;

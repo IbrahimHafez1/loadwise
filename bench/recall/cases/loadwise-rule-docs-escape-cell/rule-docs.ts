@@ -85,3 +85,10 @@ export function formatAfterCommaWrite(cell: string, plain: string) {
   cell = ((cell = plain), cell.replaceAll('|', '\\|'));
   return cell;
 }
+
+export function formatAfterConditionEscape(cell: string) {
+  let escaped = cell;
+  if ((escaped = cell.replaceAll('\\', '\\\\'))) {
+    return escaped.replaceAll('|', '\\|');
+  }
+}

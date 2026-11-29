@@ -169,11 +169,14 @@ test('escape-replace-incomplete preserves reads before a containing assignment w
 test('escape-replace-incomplete traces direct enclosing blocks without crossing uncertain writes', () => {
   assertQuiet([
     String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell.replaceAll('\\', '\\\\'); if (show) { { return escaped.replaceAll('|', '\\|'); } } }`,
+    String.raw`export function formatCell(cell: string) { let escaped = cell; if ((escaped = cell.replaceAll('\\', '\\\\'))) { return escaped.replaceAll('|', '\\|'); } }`,
+    String.raw`export function formatCell(cell: string) { let escaped = cell; if ((escaped = cell.replaceAll('\\', '\\\\'))) { return escaped; } else { return escaped.replaceAll('|', '\\|'); } }`,
   ]);
   assertReported(
     [
       String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell.replaceAll('\\', '\\\\'); if (show) { escaped = cell; return escaped.replaceAll('|', '\\|'); } }`,
       String.raw`export function formatCell(cell: string) { let escaped = cell.replaceAll('\\', '\\\\'); if ((escaped = cell)) { return escaped.replaceAll('|', '\\|'); } }`,
+      String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell; if (show || (escaped = cell.replaceAll('\\', '\\\\'))) { return escaped.replaceAll('|', '\\|'); } }`,
     ],
     'leaves backslashes unescaped',
   );
