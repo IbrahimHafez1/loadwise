@@ -82,6 +82,7 @@ function valueSymbol(identifier: Identifier, checker: CheckerAdapter) {
 }
 
 export {
+  ARRAY_LOOP_METHODS,
   MAX_SOURCE_DEPTH,
   constSource,
   containsMatchingNode,
