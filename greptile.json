@@ -1,5 +1,5 @@
 {
-  "autoReview": ["open", "push"],
+  "autoReview": ["open", "push", "rebase"],
   "effort": "base",
   "strictness": 3,
   "includeSequenceDiagram": false,
