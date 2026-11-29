@@ -113,14 +113,11 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
     commitStagedUpdates(staged, written);
   } catch (error) {
     const unrestored: string[] = [];
-    for (const { file, before, after, temporary } of written.reverse()) {
+    for (const { file, before, after } of written.reverse()) {
       try {
         if (realTarget(file) !== file || currentText(file) !== after) unrestored.push(file);
         else if (before === undefined) fs.unlinkSync(file);
-        else {
-          fs.writeFileSync(temporary, before, { flag: 'wx', mode: fs.statSync(file).mode });
-          renameWithRetry(temporary, file);
-        }
+        else writeResolvedFileAtomic(file, before);
       } catch {
         unrestored.push(file);
       }
