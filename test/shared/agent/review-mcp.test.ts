@@ -5,6 +5,7 @@ import path from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../temp-project.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
 
 interface JsonRpcRequest {
@@ -119,8 +120,8 @@ const call = (id: number, name: string, args: object): JsonRpcRequest =>
 test('an active session can scan its project, read all pages and keep project files intact', async (context) => {
   const base = process.platform === 'win32' ? path.join(os.tmpdir(), 'AI-Work') : os.tmpdir();
   await fs.mkdir(base, { recursive: true });
-  const project = await fs.mkdtemp(path.join(base, 'loadwise-mcp-scan-'));
-  context.after(() => fs.rm(project, { recursive: true, force: true }));
+  const project = createTempDirectory('loadwise-mcp-scan-', base);
+  context.after(() => removeTempDirectory(project));
   await fs.writeFile(path.join(project, 'tsconfig.json'), '{}');
   const source = await fs.readFile(packagePath('examples/slow.ts'), 'utf8');
   const files = Array.from({ length: 10 }, (_, index) => path.join(project, `example-${index}.ts`));
@@ -221,14 +222,14 @@ test('modern MCP clients discover read-only tools and call them without an initi
 test('tools read only original validated receipts from the configured package without consuming them', async (context) => {
   const base = process.platform === 'win32' ? path.join(os.tmpdir(), 'AI-Work') : os.tmpdir();
   await fs.mkdir(base, { recursive: true });
-  const scratch = await fs.mkdtemp(path.join(base, 'loadwise-mcp-'));
+  const scratch = createTempDirectory('loadwise-mcp-', base);
   const variable = process.platform === 'win32' ? 'LOCALAPPDATA' : 'XDG_STATE_HOME';
   const previous = process.env[variable];
   process.env[variable] = scratch;
-  context.after(async () => {
+  context.after(() => {
     if (previous === undefined) delete process.env[variable];
     else process.env[variable] = previous;
-    await fs.rm(scratch, { recursive: true, force: true });
+    removeTempDirectory(scratch);
   });
   const selectedProject = path.join(scratch, 'selected');
   const otherProject = path.join(scratch, 'other');

@@ -1,7 +1,7 @@
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { lint } from './helpers.js';
 import { loadQueryPolicy } from '../../lib/performance/query-loops/query-policy.js';
@@ -192,7 +192,7 @@ test('checks direct async returns and routes a protected union for review', () =
 });
 
 test('validates the configured table and trusted module specifiers', () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-drizzle-policy-'));
+  const directory = createTempDirectory('loadwise-drizzle-policy-');
   const filename = path.join(directory, 'policy.json');
   const scope = policy.drizzleScopes.invoices;
   try {
@@ -214,7 +214,6 @@ test('validates the configured table and trusted module specifiers', () => {
       assert.throws(() => loadQueryPolicy(filename), TypeError);
     }
   } finally {
-    fs.unlinkSync(filename);
-    fs.rmdirSync(directory);
+    removeTempDirectory(directory);
   }
 });
