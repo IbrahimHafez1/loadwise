@@ -124,10 +124,11 @@ function valueBinding(
   checker: CheckerAdapter,
   seen: Set<Node>,
   memberDepth = 0,
+  includeNamespaceImports = true,
 ): ModuleBinding | undefined {
   const value = unwrapExpression(expression);
   if (!value) return;
-  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen);
+  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen, includeNamespaceImports);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
     if (memberDepth >= maxMemberDepth) return;
     return memberBinding(valueBinding(value.expression, checker, seen, memberDepth + 1), staticMemberName(value));
@@ -135,9 +136,15 @@ function valueBinding(
   return requiredModule(value, checker);
 }
 
-function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set<Node>): ModuleBinding | undefined {
+function aliasBinding(
+  identifier: Identifier,
+  checker: CheckerAdapter,
+  seen: Set<Node>,
+  includeNamespaceImports: boolean,
+): ModuleBinding | undefined {
   const declaration = symbolOf(identifier, checker)?.declarations?.[0];
   if (!declaration) return;
+  if (ts.isNamespaceImport(declaration) && !includeNamespaceImports) return;
   if (
     ts.isImportSpecifier(declaration) ||
     ts.isImportClause(declaration) ||
@@ -148,7 +155,9 @@ function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set
   if (seen.has(declaration) || seen.size >= maxAliasDepth) return;
   seen.add(declaration);
   if (ts.isVariableDeclaration(declaration))
-    return isImmutableVariable(declaration) ? valueBinding(declaration.initializer, checker, seen) : undefined;
+    return isImmutableVariable(declaration)
+      ? valueBinding(declaration.initializer, checker, seen, 0, includeNamespaceImports)
+      : undefined;
   if (
     !ts.isBindingElement(declaration) ||
     declaration.dotDotDotToken ||
@@ -169,8 +178,15 @@ function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set
 // The module export an identifier stands for, through imports, requires and immutable aliases:
 // `const P = Pool` and `const { Pool } = pg` (with `pg` a namespace or required module) both give
 // { module: 'pg', exported: 'Pool' }.
-function resolveImportedBinding(identifier: Node, checker: CheckerAdapter): ModuleBinding | undefined {
-  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set()) : undefined;
+// Excluding namespace imports affects bare module references while leaving their named members resolvable.
+function resolveImportedBinding(
+  identifier: Node,
+  checker: CheckerAdapter,
+  { includeNamespaceImports = true }: { includeNamespaceImports?: boolean } = {},
+): ModuleBinding | undefined {
+  return ts.isIdentifier(identifier)
+    ? aliasBinding(identifier, checker, new Set(), includeNamespaceImports)
+    : undefined;
 }
 
 function isFunctionWithBody(node: Node): node is FunctionLikeDeclaration {

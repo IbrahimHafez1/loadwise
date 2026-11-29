@@ -215,6 +215,34 @@ test('detects drivers through parentheses, bracket members, const aliases and im
   );
 });
 
+test('detects a driver imported with an escaped module name', () => {
+  const findings = lint(
+    [String.raw`import { Pool } from 'p\u0067';`, 'for (const id of [1, 2]) new Pool();'].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [['pool-created-per-request-or-item', 2]],
+  );
+});
+
+test('a Stripe namespace alias is not a driver constructor but its default export is', () => {
+  const findings = lint(
+    [
+      "import * as stripe from 'stripe';",
+      'const StripeModule = stripe;',
+      'const Stripe = StripeModule.default;',
+      "for (const id of [1, 2]) new StripeModule('key');",
+      "for (const id of [1, 2]) new Stripe('key');",
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [['pool-created-per-request-or-item', 5]],
+  );
+});
+
 test('reassignable aliases, dynamic members and bracket calls on other objects stay quiet', () => {
   assert.deepEqual(
     lint(

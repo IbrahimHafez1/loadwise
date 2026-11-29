@@ -6,7 +6,6 @@ import type {
   CallExpression,
   Expression,
   FunctionExpression,
-  Identifier,
   NewExpression,
   Node,
   PropertyAccessExpression,
@@ -47,21 +46,21 @@ const cachingOperators = (): readonly SyntaxKind[] => [
   ts.SyntaxKind.BarBarToken,
 ];
 
-// Resolving a callee asks the checker, and most files never load a driver, so only files whose
-// text quotes a driver module (in an import or a require) are searched.
-function quotesDriverModule(file: SourceFile): boolean {
-  let quotes = driverFiles.get(file);
-  if (quotes === undefined) {
-    quotes = [...drivers.keys()].some((name) =>
-      ["'", '"', '`'].some((quote) => file.text.includes(quote + name + quote)),
-    );
-    driverFiles.set(file, quotes);
-  }
-  return quotes;
+function containsDriverLiteral(node: Node): true | undefined {
+  if (ts.isStringLiteralLike(node) && drivers.has(node.text)) return true;
+  return ts.forEachChild(node, containsDriverLiteral);
 }
 
-function isNamespaceImport(identifier: Identifier, checker: CheckerAdapter): boolean {
-  return checker.getSymbolAtLocation(identifier)?.declarations?.some(ts.isNamespaceImport) === true;
+// Escapes can hide a driver from the raw text search, so also check cooked literals in those files.
+function mayLoadDriver(file: SourceFile): boolean {
+  let mayLoad = driverFiles.get(file);
+  if (mayLoad === undefined) {
+    mayLoad =
+      [...drivers.keys()].some((name) => ["'", '"', '`'].some((quote) => file.text.includes(quote + name + quote))) ||
+      (file.text.includes('\\') && containsDriverLiteral(file) === true);
+    driverFiles.set(file, mayLoad);
+  }
+  return mayLoad;
 }
 
 // The module export a callee names, through aliased, default, namespace and require bindings:
@@ -70,9 +69,7 @@ function isNamespaceImport(identifier: Identifier, checker: CheckerAdapter): boo
 function importedMember(target: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
   const callee = unwrapExpression(target);
   if (ts.isIdentifier(callee)) {
-    const binding = resolveImportedBinding(callee, checker);
-    // A namespace import is a module object, never the exported class itself.
-    return binding?.exported === '*' && isNamespaceImport(callee, checker) ? undefined : binding;
+    return resolveImportedBinding(callee, checker, { includeNamespaceImports: false });
   }
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
   const member = staticMemberName(callee);
@@ -230,7 +227,7 @@ function checkPoolCreation(node: CallExpression | NewExpression, context: Perfor
     if (target.name.text === 'query') checkLostCheckout(node, target, context);
     if (target.name.text !== 'createClient') return;
   }
-  if (!quotesDriverModule(node.getSourceFile())) return;
+  if (!mayLoadDriver(node.getSourceFile())) return;
   const imported = importedMember(target, context.checker);
   const driver = imported && drivers.get(imported.module);
   if (!driver || !isDriverExport(imported.exported, driver) || constructing === (driver.member === 'createClient'))
