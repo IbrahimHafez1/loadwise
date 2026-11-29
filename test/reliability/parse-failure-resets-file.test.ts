@@ -574,6 +574,28 @@ export class Inventory {
   ]);
 });
 
+test('parse-failure-resets-file checks the directory in the caller that orders a read and write', () => {
+  const inventory = (filename: string, between: string, other = '') => `${fsImport}
+const filename = ${JSON.stringify(filename)};
+function load() {
+  try { return JSON.parse(fs.readFileSync(filename, 'utf8')); } catch { return []; }
+}
+function save(entries: unknown) { fs.writeFileSync(filename, JSON.stringify(entries)); }
+export function updateInventory() {
+  const entries = load();
+  ${between}
+  save(entries);
+}
+${other}`;
+  const changeDirectory = "process.chdir('/export');";
+  assertQuiet([inventory('inventory.json', changeDirectory)]);
+  assertReported([
+    inventory('inventory.json', ''),
+    inventory('/incoming/inventory.json', changeDirectory),
+    inventory('inventory.json', '', `export function changeExportDirectory() { ${changeDirectory} }`),
+  ]);
+});
+
 test('parse-failure-resets-file stays quiet when the catch tells a missing file from a broken one', () => {
   const tail = "\n  data.x = true;\n  fs.writeFileSync('a.json', JSON.stringify(data));\n}";
   const head = `${fsImport}export function add() {\n  let data: Record<string, boolean> = {};\n  try {\n    data = JSON.parse(fs.readFileSync('a.json', 'utf8'));\n  }`;

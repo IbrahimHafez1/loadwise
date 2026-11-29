@@ -516,13 +516,17 @@ function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: C
   for (const site of sites) {
     const readKeys = new Set(pathKeys(site.path, scan, true));
     const write = writes.find((candidate) => {
+      const matchingKeys = [...candidate.keys].filter((key) => readKeys.has(key));
+      if (matchingKeys.length === 0) return false;
+      if (directoryChangeOwners.size === 0 || matchingKeys.some(absolutePathKey))
+        return followsFailure(site, candidate, scan);
       const requireAbsolute =
         directoryChangeOwners.has(undefined) ||
         directoryChangeOwners.has(site.owner) ||
         directoryChangeOwners.has(executedOwner(candidate.call));
       return (
-        [...candidate.keys].some((key) => readKeys.has(key) && (!requireAbsolute || absolutePathKey(key))) &&
-        followsFailure(site, candidate, scan)
+        !requireAbsolute &&
+        followsFailure(site, candidate, scan, (call) => !directoryChangeOwners.has(executedOwner(call)))
       );
     });
     if (!write) continue;

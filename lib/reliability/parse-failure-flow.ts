@@ -19,6 +19,8 @@ import {
 import { isConstDeclaration, stableParameter } from './parse-failure-paths.js';
 import type { Scan, Site, Write } from './types/parse-failure.js';
 
+type CanUseCall = (call: CallExpression) => boolean;
+
 function guardedWrite(site: Site, write: CallExpression, checker: CheckerAdapter): boolean {
   if (site.guards.size === 0 || executedOwner(write) !== site.owner || write.getStart() < site.fallback.end)
     return false;
@@ -100,15 +102,21 @@ function argumentsMayExit(call: CallExpression, checker: CheckerAdapter): boolea
 }
 
 // Follow called write helpers up to a call site where the read ran first.
-function feeds(write: CallExpression, reads: readonly CallExpression[], scan: Scan, depth = 0): boolean {
-  if (argumentsMayExit(write, scan.checker)) return false;
+function feeds(
+  write: CallExpression,
+  reads: readonly CallExpression[],
+  scan: Scan,
+  canUseCall: CanUseCall,
+  depth = 0,
+): boolean {
+  if (!canUseCall(write) || argumentsMayExit(write, scan.checker)) return false;
   if (reads.some((read) => readBeforeWrite(read, write, scan.checker))) return true;
   const owner = executedOwner(write);
   return (
     owner !== undefined &&
     directBodyCall(write, owner, scan.checker) &&
     depth < maxCallerDepth &&
-    callSites(owner, scan).some((call) => feeds(call, reads, scan, depth + 1))
+    callSites(owner, scan).some((call) => feeds(call, reads, scan, canUseCall, depth + 1))
   );
 }
 
@@ -148,8 +156,14 @@ function opposingFlags(read: Node, write: Node, scan: Scan): boolean {
   return writeFlag?.declaration === readFlag.declaration && writeFlag.when !== readFlag.when;
 }
 
-function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan, depth = 0): boolean {
-  if (argumentsMayExit(call, scan.checker)) return false;
+function followsContinuingFallback(
+  site: Site,
+  call: CallExpression,
+  scan: Scan,
+  canUseCall: CanUseCall,
+  depth = 0,
+): boolean {
+  if (!canUseCall(call) || argumentsMayExit(call, scan.checker)) return false;
   if (executedOwner(call) === site.owner)
     return (
       call.getStart() >= site.fallback.end &&
@@ -163,12 +177,18 @@ function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan,
     owner !== undefined &&
     directBodyCall(call, owner, scan.checker) &&
     depth < maxCallerDepth &&
-    callSites(owner, scan).some((caller) => followsContinuingFallback(site, caller, scan, depth + 1))
+    callSites(owner, scan).some((caller) => followsContinuingFallback(site, caller, scan, canUseCall, depth + 1))
   );
 }
 
-function writesDuringFallback(site: Site, call: CallExpression, scan: Scan, depth = 0): boolean {
-  if (argumentsMayExit(call, scan.checker)) return false;
+function writesDuringFallback(
+  site: Site,
+  call: CallExpression,
+  scan: Scan,
+  canUseCall: CanUseCall,
+  depth = 0,
+): boolean {
+  if (!canUseCall(call) || argumentsMayExit(call, scan.checker)) return false;
   if (within(call, site.fallback)) {
     let executed = false;
     forEachExecutedNode(site.fallback, (node) => {
@@ -181,17 +201,17 @@ function writesDuringFallback(site: Site, call: CallExpression, scan: Scan, dept
     owner !== undefined &&
     depth < maxCallerDepth &&
     directBodyCall(call, owner, scan.checker) &&
-    callSites(owner, scan).some((caller) => writesDuringFallback(site, caller, scan, depth + 1))
+    callSites(owner, scan).some((caller) => writesDuringFallback(site, caller, scan, canUseCall, depth + 1))
   );
 }
 
-function followsFailure(site: Site, write: Write, scan: Scan): boolean {
+function followsFailure(site: Site, write: Write, scan: Scan, canUseCall: CanUseCall = () => true): boolean {
   const { call } = write;
   if (within(call, site.region) || !isLive(call, scan)) return false;
-  if (writesDuringFallback(site, call, scan)) return true;
+  if (writesDuringFallback(site, call, scan, canUseCall)) return true;
   if (within(call, site.fallback)) return false;
   if (executedOwner(call) === site.owner || (site.owner && within(call, site.owner)))
-    return site.continues && followsContinuingFallback(site, call, scan);
+    return site.continues && followsContinuingFallback(site, call, scan, canUseCall);
   if ((!site.returnsDefault && !site.moduleState) || !site.owner) return false;
   const attempt = site.fallback.parent?.parent;
   if (attempt && ts.isTryStatement(attempt) && attempt.finallyBlock && mayExit(attempt.finallyBlock, scan.checker))
@@ -202,7 +222,7 @@ function followsFailure(site: Site, write: Write, scan: Scan): boolean {
     const completedReads = site.asyncFallback
       ? reads.filter((read) => ts.isAwaitExpression(outermost(read).parent))
       : reads;
-    return feeds(call, completedReads, scan);
+    return feeds(call, completedReads, scan, canUseCall);
   }
   return (
     site.returnsDefault &&
