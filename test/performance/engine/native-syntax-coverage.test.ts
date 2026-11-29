@@ -182,6 +182,15 @@ test('react-state-mutated-in-place judges joined writes and empty lists alike on
     ['[1].forEach(() => items!.push(1)); setItems(items);', 1],
     ['[].forEach(() => items!.push(1)); setItems(items);', 0],
     ['([] as number[]).map(() => items.push(1)); setItems(items);', 0],
+    ['for (const row of [1, 2]) { if (row) { items.push(row); continue; } setItems(items); }', 1],
+    ['rows: for (const row of [1]) { switch (row) { case 1: items.push(row); continue rows; } setItems(items); }', 0],
+    ['try { await load(1); } catch { items.push(1); return; } finally {} setItems(items);', 0],
+    ['false ?? items.push(1); true || items.push(1); setItems(items);', 0],
+    ['null ?? items.push(1); setItems(items);', 1],
+    [
+      'const kind = await load(1); switch (kind) { case 1: case 2: if (kind === 1) items.push(1); if (kind === 1) break; case 3: setItems(items); }',
+      0,
+    ],
   ];
   for (const [statements, count] of expected) {
     const rules = Array<string>(count).fill('react-state-mutated-in-place');

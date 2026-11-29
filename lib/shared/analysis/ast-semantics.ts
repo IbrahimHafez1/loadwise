@@ -4,6 +4,7 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom, moduleName } from '../../security/bindings.js';
 import type {
+  BinaryExpression,
   CallExpression,
   Expression,
   FunctionLikeDeclaration,
@@ -388,6 +389,42 @@ function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
   return value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword;
 }
 
+// `null`, `void x` and an unshadowed `undefined`.
+function staticNullish(expression: Expression, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(expression);
+  if (ts.isIdentifier(value)) return isUnshadowedGlobal(value, 'undefined', checker);
+  return ts.isVoidExpression(value) || value.kind === ts.SyntaxKind.NullKeyword;
+}
+
+// Values that are truthy as written: `true`, nonzero numbers, non-empty strings, and what creates an object.
+function staticTruthy(expression: Expression, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(expression);
+  if (ts.isPrefixUnaryExpression(value)) {
+    const isSign = value.operator === ts.SyntaxKind.PlusToken || value.operator === ts.SyntaxKind.MinusToken;
+    const operand = unwrapExpression(value.operand);
+    const isNumber = ts.isNumericLiteral(operand) || ts.isBigIntLiteral(operand);
+    return isSign && isNumber && !staticFalsy(value, checker);
+  }
+  if (ts.isNumericLiteral(value) || ts.isBigIntLiteral(value) || ts.isStringLiteralLike(value))
+    return !staticFalsy(value, checker);
+  return (
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    ts.isObjectLiteralExpression(value) ||
+    ts.isArrayLiteralExpression(value) ||
+    ts.isArrowFunction(value) ||
+    ts.isFunctionExpression(value) ||
+    ts.isNewExpression(value)
+  );
+}
+
+// Whether the left side alone shows that the right side of `&&`, `||` or `??` never runs.
+function neverEvaluatesRight({ left, operatorToken }: BinaryExpression, checker: CheckerAdapter): boolean {
+  if (operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return staticFalsy(left, checker);
+  if (operatorToken.kind === ts.SyntaxKind.BarBarToken) return staticTruthy(left, checker);
+  if (operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return false;
+  return staticTruthy(left, checker) || (staticFalsy(left, checker) && !staticNullish(left, checker));
+}
+
 function isPrimitiveGetter(property: ObjectLiteralElementLike): boolean {
   if (!ts.isGetAccessorDeclaration(property) || property.body?.statements.length !== 1) return false;
   const [statement] = property.body.statements;
@@ -487,6 +524,7 @@ export {
   immediateInvocation,
   isEffectivelySet,
   isUnshadowedGlobal,
+  neverEvaluatesRight,
   resolveImportedBinding,
   resolveRequiredModule,
   staticFalsy,

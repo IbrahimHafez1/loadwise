@@ -1,13 +1,16 @@
-// Which `case` entries can run on into the next one or reach the end of the `switch`.
+// Which values of a `switch` can be on a path through its cases, and what each of them holds there.
 import { ts } from '../performance/engine/compiler.js';
 import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { isLoop, isStableBinding } from './react-state-setter.js';
+import { isStableBinding } from './react-state-setter.js';
 import { walkNodes } from './walk.js';
-import type { CaseBlock, CaseOrDefaultClause, Expression, IfStatement, Node } from 'typescript';
+import type { CaseBlock, Expression, Node } from 'typescript';
 import type { CheckerAdapter, SymbolAdapter } from '../shared/types.js';
 
 // The value of a literal `case` label; `undefined` for `default` and anything computed.
 type CaseValue = string | number | undefined;
+
+// Whether a value takes the true side of a condition, when that can be decided.
+type CaseGuard = (value: CaseValue) => boolean | undefined;
 
 // A switched binding. Its value inside a `case` is its label only while nothing reassigns it.
 interface Subject {
@@ -57,7 +60,7 @@ function readsSubject(condition: Expression, subject: Subject): boolean {
 
 // What `condition` says for each value of the subject. Only a comparison with a literal of the same type is decided;
 // anything else is unknown. The condition is read once, however many values enter it.
-function decisionOf(condition: Expression, subject: Subject): (value: CaseValue) => boolean | undefined {
+function decisionOf(condition: Expression, subject: Subject): CaseGuard {
   const unknown = () => undefined;
   const node = unwrapExpression(condition);
   if (!subject.isStable || !ts.isBinaryExpression(node)) return unknown;
@@ -95,82 +98,25 @@ function compare(operator: number, left: string | number, right: string | number
   }
 }
 
-// A `case` ending this way never runs on into the next one.
-function endsInJump(statements: readonly Node[], isJump: (node: Node) => boolean = isAnyJump): boolean {
-  const last = statements[statements.length - 1];
-  if (!last) return false;
-  if (ts.isBlock(last)) return endsInJump(last.statements, isJump);
-  return isJump(last);
+// What a condition that reads the switched binding says for each value; `undefined` for any other condition.
+function caseGuardOf(condition: Expression, subject: Subject | undefined): CaseGuard | undefined {
+  return subject && readsSubject(condition, subject) ? decisionOf(condition, subject) : undefined;
 }
 
-function isLoopOrSwitchJump(node: Node): boolean {
-  return ts.isBreakStatement(node) || ts.isContinueStatement(node);
+// The same set is returned when no value is dropped, so that unchanged paths keep sharing it.
+function keepValues(values: ReadonlySet<CaseValue>, isKept: (value: CaseValue) => boolean): ReadonlySet<CaseValue> {
+  const kept = [...values].filter(isKept);
+  return kept.length === values.size ? values : new Set(kept);
 }
 
-function isFunctionExit(node: Node): boolean {
-  return ts.isReturnStatement(node) || ts.isThrowStatement(node);
+// The values that may take the `outcome` side of a condition.
+function valuesInArm(guard: CaseGuard, values: ReadonlySet<CaseValue>, outcome: boolean) {
+  return keepValues(values, (value) => guard(value) !== !outcome);
 }
 
-function isAnyJump(node: Node): boolean {
-  return isLoopOrSwitchJump(node) || isFunctionExit(node);
-}
-
-function containsJump(node: Node, isJump: (node: Node) => boolean): boolean {
-  if (ts.isFunctionLike(node)) return false;
-  return isJump(node) || Boolean(ts.forEachChild(node, (child) => containsJump(child, isJump) || undefined));
-}
-
-// Whether a `case` can hand control to the code after its `switch` or to the next pass of a loop around it.
-function mayJumpToCaller(node: Node, clause: Node = node): boolean {
-  if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
-    // A labeled jump goes to its label; a plain one to the nearest loop, or for `break` the nearest `switch`.
-    const target = ts.findAncestor(node.parent, (ancestor) => {
-      if (node.label) return ts.isLabeledStatement(ancestor) && ancestor.label.text === node.label.text;
-      return isLoop(ancestor) || (ts.isBreakStatement(node) && ts.isSwitchStatement(ancestor));
-    });
-    return !target || target.pos < clause.pos || target.end > clause.end;
-  }
-  if (ts.isFunctionLike(node)) return false;
-  return ts.forEachChild(node, (child) => mayJumpToCaller(child, clause) || undefined) ?? false;
-}
-
-// Whether what a `case` holds can be seen after the `switch`. A `return` or `throw` takes it away from there unless
-// more of the function runs first, and a clause that runs on hands it to the next one.
-function reachesSwitchExit(clause: CaseOrDefaultClause, isLast: boolean, canLeave: boolean): boolean {
-  if (mayJumpToCaller(clause)) return true;
-  if (!canLeave && containsJump(clause, isFunctionExit)) return true;
-  return isLast && !endsInJump(clause.statements);
-}
-
-// The entering values that get past an `if`. A condition that does not read the switched binding may go either way.
-// One that does must be shown to let the value run on.
-function valuesPassing(statement: IfStatement, values: Set<CaseValue>, subject: Subject | undefined) {
-  const thenJumps = endsInJump([statement.thenStatement]);
-  const elseJumps = Boolean(statement.elseStatement && endsInJump([statement.elseStatement]));
-  if (thenJumps && elseJumps) return new Set<CaseValue>();
-  if ((!thenJumps && !elseJumps) || !subject || !readsSubject(statement.expression, subject)) return values;
-  // Running on needs the condition to pick the branch that does not jump.
-  const decide = decisionOf(statement.expression, subject);
-  return new Set([...values].filter((value) => decide(value) === elseJumps));
-}
-
-// Each guard narrows what the next one sees, so two guards can together stop every value.
-function survivingValues(statements: readonly Node[], values: Set<CaseValue>, subject: Subject | undefined) {
-  let surviving = values;
-  for (const statement of statements) {
-    if (surviving.size === 0) break;
-    if (ts.isBlock(statement)) surviving = survivingValues(statement.statements, surviving, subject);
-    else if (ts.isIfStatement(statement)) surviving = valuesPassing(statement, surviving, subject);
-  }
-  return surviving;
-}
-
-// Whether `return` and `throw` in this `switch` leave `root` without running more of it first.
-function leavesOutright(caseBlock: CaseBlock, root: Node): boolean {
-  return !ts.findAncestor(caseBlock, (node) => {
-    if (node === root) return 'quit';
-    return ts.isFunctionLike(node) || (ts.isTryStatement(node) && Boolean(node.finallyBlock));
-  });
+// The values shown to take it, which is what gets past a condition whose other side jumps away.
+function valuesProvenFor(guard: CaseGuard, values: ReadonlySet<CaseValue>, outcome: boolean) {
+  return keepValues(values, (value) => guard(value) === outcome);
 }
 
 // What runs on from one `case` into the next: the values that entered, and for each fact which of them carry it.
@@ -178,6 +124,9 @@ interface Fallthrough {
   values: Set<CaseValue>;
   holders: Map<object, Set<CaseValue>>;
 }
+
+// For each fact a `case` writes, the sets of values that were on the paths writing it.
+type CaseWrites = Map<object, Set<ReadonlySet<CaseValue>>>;
 
 function noFallthrough(): Fallthrough {
   return { values: new Set(), holders: new Map() };
@@ -197,23 +146,34 @@ function removeStopped(holding: Set<CaseValue>, surviving: Set<CaseValue>) {
   for (const value of holding) if (!surviving.has(value)) holding.delete(value);
 }
 
-// `facts` are held at the end of the clause and `written` are those its own statements produced for every value.
+// `facts` and `surviving` are what the path off the end of the clause holds. A fact its statements wrote is held only
+// by the values that could reach a write, besides those that already had it.
 function leaveClause(
   { values, holders }: Fallthrough,
-  clause: CaseOrDefaultClause,
-  subject: Subject | undefined,
   facts: Set<object>,
-  written: Set<object>,
+  surviving: ReadonlySet<CaseValue>,
+  written: CaseWrites,
 ): Fallthrough {
-  const surviving = survivingValues(clause.statements, values, subject);
-  if (endsInJump(clause.statements) || surviving.size === 0) return noFallthrough();
-  const next: Fallthrough = { values: surviving, holders: new Map() };
+  const isNarrowed = surviving !== values;
+  const next: Fallthrough = { values: isNarrowed ? new Set(surviving) : values, holders: new Map() };
   for (const fact of facts) {
-    const holding = (!written.has(fact) && holders.get(fact)) || new Set(values);
-    if (surviving !== values) removeStopped(holding, surviving);
+    const writes = written.get(fact);
+    const holding = holders.get(fact) ?? new Set(writes ? [] : values);
+    for (const reaching of writes ?? []) for (const value of reaching) holding.add(value);
+    if (isNarrowed) removeStopped(holding, next.values);
     if (holding.size > 0) next.holders.set(fact, holding);
   }
   return next;
 }
 
-export { enterClause, leaveClause, leavesOutright, literalValue, noFallthrough, reachesSwitchExit, switchSubject };
+export {
+  caseGuardOf,
+  enterClause,
+  leaveClause,
+  literalValue,
+  noFallthrough,
+  switchSubject,
+  valuesInArm,
+  valuesProvenFor,
+};
+export type { CaseValue, CaseWrites, Fallthrough, Subject };

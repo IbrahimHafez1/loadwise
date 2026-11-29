@@ -13,7 +13,7 @@ import {
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { isAccess, withoutParentheses } from './source-helpers.js';
-import type { CallExpression, Identifier, Node, SourceFile } from 'typescript';
+import type { CallExpression, Identifier, IterationStatement, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
 interface StateSetter {
@@ -54,7 +54,7 @@ function assignedIdentifiers(sourceFile: SourceFile): Map<string, Identifier[]> 
   return assigned;
 }
 
-function isLoop(node: Node): boolean {
+function isLoop(node: Node): node is IterationStatement {
   return (
     ts.isForStatement(node) ||
     ts.isForInStatement(node) ||

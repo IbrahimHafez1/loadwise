@@ -1299,6 +1299,8 @@ test('react-state-mutated-in-place does not decide a case guard from an imported
       files,
     );
   assert.deepEqual(reports("import { mode, advance } from './mode.js';"), []);
+  const live = { 'mode.ts': 'export let mode: number = 1; export function advance(): void { mode = 2; }' };
+  assert.deepEqual(reports("import { mode, advance } from './mode.js';", live), []);
   assert.deepEqual(reports('declare const mode: number; declare function advance(): void;'), mutationRule);
   const modules = {
     'mode.ts': 'export const mode: number = 1; export function advance(): void {}',
@@ -2174,4 +2176,149 @@ test('react-state-mutated-in-place orders rebindings around a suspended invocati
       `${push} await Promise.race([${later}]); items = [];`,
     ],
   );
+});
+
+// `kind` and `other` are not known, and nothing has changed the state before `statements`.
+function assertFlowReports(flagged: string[], quiet: string[]) {
+  const reports = (statements: string) =>
+    updateReports(`const kind = await load(1); const other = await load(2); ${statements}`);
+  for (const statements of flagged) assert.deepEqual(reports(statements), mutationRule, statements);
+  for (const statements of quiet) assert.deepEqual(reports(statements), [], statements);
+}
+
+test('react-state-mutated-in-place skips a right operand that its literal left side never evaluates', () => {
+  const after = (expression: string) => `${expression}; setItems(items);`;
+  const push = "items['push'](1)";
+  assertFlowReports(
+    [
+      `true && ${push}`,
+      `false || ${push}`,
+      `0 || ${push}`,
+      `null ?? ${push}`,
+      `undefined ?? ${push}`,
+      `(void 0 as unknown) ?? ${push}`,
+      `kind && ${push}`,
+      `kind || ${push}`,
+      `kind ?? ${push}`,
+    ].map(after),
+    [
+      `false && ${push}`,
+      `(0 as number)! && ${push}`,
+      `null && ${push}`,
+      `true || ${push}`,
+      `('on' satisfies string) || ${push}`,
+      `({}) || ${push}`,
+      `false ?? ${push}`,
+      `0 ?? ${push}`,
+      `-1 ?? ${push}`,
+    ].map(after),
+  );
+});
+
+test('react-state-mutated-in-place enters a case body only by matching it or falling into it', () => {
+  assertFlowReports(
+    [
+      "switch (1 as number) { case 1: case 2: items['push'](1); setItems(items); }",
+      "switch (1 as number) { case 1: kind.toFixed(); case 2: items['push'](1); case 3: setItems(items); }",
+      "items['push'](1); switch (1 as number) { case 1: case 2: setItems(items); }",
+    ],
+    [
+      "switch (1 as number) { case 1: break; case 2: items['push'](1); setItems(items); }",
+      "switch (1 as number) { case 2: items['push'](1); setItems(items); break; case 1: break; }",
+      "switch (1 as number) { case 1: break; default: items['push'](1); setItems(items); }",
+    ],
+  );
+});
+
+test('react-state-mutated-in-place carries a catch change on only when the catch goes on', () => {
+  const failing = (handler: string, rest = '') => `try { await load(3); ${rest} } catch { ${handler} }`;
+  const push = "items['push'](1);";
+  assertFlowReports(
+    [
+      `${failing(push)} setItems(items);`,
+      `${failing(`${push} if (kind) return;`)} setItems(items);`,
+      `${failing('return;', push)} setItems(items);`,
+      `${push} ${failing('return;')} setItems(items);`,
+      failing(`${push} setItems(items); return;`),
+      `try { ${failing(`${push} return;`)} } finally { setItems(items); }`,
+      `try { ${failing(`${push} throw kind;`)} } catch { setItems(items); }`,
+    ],
+    [
+      `${failing(`${push} return;`)} setItems(items);`,
+      `${failing(`${push} throw kind;`)} setItems(items);`,
+      `${failing(`${push} if (kind) return; else throw kind;`)} setItems(items);`,
+      `try { ${failing(`${push} return;`)} } finally {} setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place takes a loop jump to the next pass or past the loop', () => {
+  const loop = (rows: string, jump: string, tail = 'setItems(items);') =>
+    `for (const row of ${rows}) { switch (kind) { case 1: items['push'](row); ${jump} } ${tail} }`;
+  const nested = (jump: string) =>
+    `outer: for (const row of [1, 2]) { for (const column of [row]) { items['push'](column); ${jump} } setItems(items); }`;
+  assertFlowReports(
+    [
+      loop('[1]', 'break;'),
+      `${loop('[1]', 'continue;', '')} setItems(items);`,
+      `${loop('[1]', 'continue;')} setItems(items);`,
+      loop('[1, 2]', 'continue;'),
+      "for (const row of [1, 2]) { switch (row) { case 1: items['push'](1); continue; } setItems(items); }",
+      "let row = 0; while (row++ < kind) { if (row === 1) { items['push'](row); continue; } setItems(items); }",
+      "let row = 0; do { if (row) { setItems(items); } else { items['push'](row); continue; } } while (row++ < 2);",
+      `rows: ${loop('[1, 2]', 'continue rows;')}`,
+      nested('continue outer;'),
+      `${nested('break outer;')} setItems(items);`,
+      "for (const row of [1]) { try { items['push'](row); continue; } finally { kind.toFixed(); } } setItems(items);",
+      "for (const row of [1]) { try { continue; } finally { items['push'](row); } } setItems(items);",
+    ],
+    [
+      loop('[1]', 'continue;'),
+      loop('[1]', 'continue;', 'kind.toFixed(); setItems(items);'),
+      "for (const row of [1, 2]) { if (row) { items['push'](row); break; } setItems(items); }",
+      "for (const row of [1, 2]) { if (row) { items['push'](row); return; } } setItems(items);",
+      nested('break outer;'),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place ties a conditional case write to the values that reach it', () => {
+  const grouped = (body: string) => `switch (kind) { case 1: case 2: ${body} case 3: setItems(items); }`;
+  const push = "items['push'](1);";
+  const write = `if (kind === 1) ${push}`;
+  assertFlowReports(
+    [
+      grouped(`${write} if (kind === 2) break;`),
+      grouped(`if (kind === 2) ${push} if (kind === 1) break;`),
+      grouped(`if (kind === 1) {} else { ${push} } if (kind === 1) break;`),
+      grouped(`if (other) { ${write} } if (kind === 2) break;`),
+      grouped(`kind === 1 ? ${push.slice(0, -1)} : 0; if (kind === 2) break;`),
+      `${push} ${grouped(`${write} if (kind === 1) break;`)}`,
+      `switch (kind) { case (${push.slice(0, -1)}, 1): case 2: if (kind === 1) break; case 3: setItems(items); }`,
+      `switch (kind) { case 0: ${push} case 1: case 2: ${write} if (kind === 1) break; case 3: setItems(items); }`,
+    ],
+    [
+      grouped(`${write} if (kind === 1) break;`),
+      grouped(`if (kind === 1) { ${push} } if (kind === 1) { break; }`),
+      grouped(`kind === 1 && ${push.slice(0, -1)}; if (kind === 1) break;`),
+      grouped(`if (other) { ${write} } if (kind === 1) break;`),
+      grouped(`for (const row of [1]) { ${write} } if (kind === 1) break;`),
+      grouped(`try { ${write} } finally {} if (kind === 1) break;`),
+      grouped(`if (kind === 1) { switch (other) { default: ${push} } } if (kind === 1) break;`),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place resolves symbols in proportion to the size of a switch', () => {
+  assertLinearLookups((caseCount) => {
+    const cases = Array.from(
+      { length: caseCount },
+      (_, index) => `case ${index}:\n if (item === ${index}) items.push(item);\n if (item === ${index}) break;`,
+    ).join('\n');
+    return `${reactImport}export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      function update(item: number) { switch (item) { ${cases} default: setItems(items); } }
+      return null;
+    }`;
+  });
 });
