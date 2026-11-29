@@ -13,7 +13,7 @@ import {
   readRegistry,
   renderReadme,
 } from '../../scripts/rule-docs.js';
-import { ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
+import { repositoryUrl, ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const root = packageRoot;
@@ -86,7 +86,7 @@ test('every registered rule id has a page and every page has a registered rule i
   );
   const registered = new Set(ruleIds);
   assert.deepEqual(
-    pages.filter(({ file, page }) => file !== `${page.id}.md` || !registered.has(page.id)).map(({ file }) => file),
+    pages.filter(({ page }) => !registered.has(page.id)).map(({ file }) => file),
     [],
   );
 });
@@ -114,8 +114,8 @@ test('each rule page matches the registry', () => {
 // SARIF helpUri and the editor's codeDescription link here, so every linked rule needs its page.
 test('every rule documentation link points at an existing page', () => {
   const missing = ruleIds.filter((ruleId) => {
-    const url = ruleDocUrl(ruleId);
-    return !url || !fs.existsSync(path.join(root, RULE_DOCS_DIR, path.posix.basename(url)));
+    const page = pageById.get(ruleId);
+    return !page || ruleDocUrl(ruleId) !== `${repositoryUrl}/blob/main/docs/${page.route}.md`;
   });
   assert.deepEqual(missing, []);
 });

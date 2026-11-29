@@ -1,5 +1,6 @@
 // Translates the JSX of a TypeScript or JavaScript source file into the element model.
 import { ts } from '../performance/engine/compiler.js';
+import type { CheckerAdapter } from '../shared/types.js';
 import type {
   Expression,
   JsxAttribute,
@@ -91,6 +92,25 @@ function isPropagationOnlyHandler(attribute: JsxAttribute): boolean {
   return statements.every(isPropagationOnlyCall);
 }
 
+function isOmittedTextAttribute(attribute: JsxAttribute, checker: CheckerAdapter | undefined): boolean {
+  const initializer = attribute.initializer;
+  if (!initializer) return true;
+  if (!ts.isJsxExpression(initializer) || !initializer.expression) return false;
+  const value = unwrapExpression(initializer.expression);
+  return (
+    value.kind === ts.SyntaxKind.NullKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    ts.isVoidExpression(value) ||
+    (checker !== undefined &&
+      ts.isIdentifier(value) &&
+      value.text === 'undefined' &&
+      (checker.getSymbolAtLocation(value)?.declarations ?? []).every(
+        (declaration) => declaration.getSourceFile().isDeclarationFile,
+      ))
+  );
+}
+
 function position(sourceFile: SourceFile, node: Node): { line: number; column: number } {
   const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
   return { line: line + 1, column: character + 1 };
@@ -99,6 +119,7 @@ function position(sourceFile: SourceFile, node: Node): { line: number; column: n
 function translateAttributes(
   sourceFile: SourceFile,
   attributeNodes: readonly JsxAttributeLike[],
+  checker: CheckerAdapter | undefined,
 ): { attributes: MarkupAttribute[]; hasSpreadAttributes: boolean } {
   const attributes: MarkupAttribute[] = [];
   let hasSpreadAttributes = false;
@@ -110,6 +131,7 @@ function translateAttributes(
     const name = htmlAttributeName(attribute.name.getText(sourceFile));
     if (name === 'onclick' && isPropagationOnlyHandler(attribute)) continue;
     if (name === 'autoplay' && isFalsyAutoplay(attribute)) continue;
+    if ((name === 'alt' || name === 'title') && isOmittedTextAttribute(attribute, checker)) continue;
     attributes.push({ name, value: attributeValue(attribute), ...position(sourceFile, attribute.name) });
   }
   return { attributes, hasSpreadAttributes };
@@ -130,14 +152,19 @@ function linkText(sourceFile: SourceFile, children: readonly Node[]): string | u
   return text;
 }
 
-function translateElement(sourceFile: SourceFile, node: JsxElementNode, isConditional: boolean): MarkupElement {
+function translateElement(
+  sourceFile: SourceFile,
+  node: JsxElementNode,
+  isConditional: boolean,
+  checker: CheckerAdapter | undefined,
+): MarkupElement {
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
   const children = ts.isJsxElement(node) ? node.children : [];
   const tagName = opening.tagName.getText(sourceFile);
-  const { attributes, hasSpreadAttributes } = translateAttributes(sourceFile, opening.attributes.properties);
+  const { attributes, hasSpreadAttributes } = translateAttributes(sourceFile, opening.attributes.properties, checker);
   const nested: MarkupElement[] = [];
-  for (const attribute of opening.attributes.properties) collectElements(sourceFile, attribute, nested);
-  for (const child of children) collectElements(sourceFile, child, nested);
+  for (const attribute of opening.attributes.properties) collectElements(sourceFile, attribute, nested, false, checker);
+  for (const child of children) collectElements(sourceFile, child, nested, false, checker);
   const staticText = tagName === 'a' ? linkText(sourceFile, children) : undefined;
   return {
     tagName,
@@ -164,38 +191,45 @@ function collectConditionalElements(
   node: Node,
   into: MarkupElement[],
   isConditional: boolean,
+  checker: CheckerAdapter | undefined,
 ): boolean {
   if (ts.isConditionalExpression(node)) {
-    collectElements(sourceFile, node.condition, into, isConditional);
-    collectElements(sourceFile, node.whenTrue, into, true);
-    collectElements(sourceFile, node.whenFalse, into, true);
+    collectElements(sourceFile, node.condition, into, isConditional, checker);
+    collectElements(sourceFile, node.whenTrue, into, true, checker);
+    collectElements(sourceFile, node.whenFalse, into, true, checker);
     return true;
   }
   if (ts.isBinaryExpression(node) && logicalOperators.has(node.operatorToken.kind)) {
-    collectElements(sourceFile, node.left, into, isConditional);
-    collectElements(sourceFile, node.right, into, true);
+    collectElements(sourceFile, node.left, into, isConditional, checker);
+    collectElements(sourceFile, node.right, into, true, checker);
     return true;
   }
   return false;
 }
 
 // Fragments and expression wrappers are transparent: the elements inside them belong to the nearest enclosing element.
-function collectElements(sourceFile: SourceFile, node: Node, into: MarkupElement[], isConditional = false): void {
+function collectElements(
+  sourceFile: SourceFile,
+  node: Node,
+  into: MarkupElement[],
+  isConditional: boolean,
+  checker: CheckerAdapter | undefined,
+): void {
   if (isElementNode(node)) {
-    into.push(translateElement(sourceFile, node, isConditional));
+    into.push(translateElement(sourceFile, node, isConditional, checker));
     return;
   }
-  if (collectConditionalElements(sourceFile, node, into, isConditional)) return;
+  if (collectConditionalElements(sourceFile, node, into, isConditional, checker)) return;
   // A function produced inside a JSX expression may be called zero times, even when its enclosing element renders.
   const isJsxCallback =
     (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
     ts.findAncestor(node, ts.isJsxExpression) !== undefined;
-  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, isConditional || isJsxCallback));
+  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, isConditional || isJsxCallback, checker));
 }
 
-function jsxDocument(sourceFile: SourceFile, file: string): MarkupDocument {
+function jsxDocument(sourceFile: SourceFile, file: string, checker?: CheckerAdapter): MarkupDocument {
   const roots: MarkupElement[] = [];
-  collectElements(sourceFile, sourceFile, roots);
+  collectElements(sourceFile, sourceFile, roots, false, checker);
   return { file, roots, text: sourceFile.text };
 }
 

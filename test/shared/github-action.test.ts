@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { packageRoot } from '../../lib/shared/package-root.js';
+import { tempDirectory } from './temp-project.js';
 
 interface SarifResult {
   locations: { physicalLocation: { artifactLocation: { uri: string } } }[];
@@ -31,16 +31,8 @@ function runNode(script: string, args: readonly string[], options: Partial<Spawn
   return result;
 }
 
-function tempDirectory(context: TestContext) {
-  const parent = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp/AI-Work') : os.tmpdir();
-  fs.mkdirSync(parent, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(parent, 'loadwise-action-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return directory;
-}
-
 function fixture(context: TestContext) {
-  const directory = tempDirectory(context);
+  const directory = tempDirectory(context, 'loadwise-action-');
   const project = path.join(directory, 'example app');
   const invocationLog = path.join(directory, 'invocations');
   const outputFile = path.join(directory, 'step-outputs');

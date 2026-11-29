@@ -29,8 +29,7 @@ export interface BaselineRunOptions extends BaselineFlagOptions {
 }
 
 /**
- * The fingerprint of one finding: rule, file relative to the baseline's folder, and id without
- * collision suffix.
+ * The fingerprint of one finding: rule, file relative to the baseline's folder, and flagged code.
  */
 export interface BaselineEntry {
   ruleId: string;
@@ -48,10 +47,10 @@ export interface BaselineDocument {
   pillars: Record<string, { findings?: BaselineCount[] } | undefined>;
 }
 
-/** A finding's fingerprint and the one older versions wrote, when it differs. */
+/** A finding's fingerprint and the alternatives older versions could have written. */
 export interface FindingKey {
   key: BaselineEntry;
-  legacyKey: BaselineEntry | undefined;
+  legacyKeys: BaselineEntry[];
 }
 
 export interface BaselineWritten {
