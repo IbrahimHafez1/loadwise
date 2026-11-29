@@ -60,6 +60,9 @@ function conditionFor(condition: Expression, value: CaseValue, subject: Subject)
       return left > right;
     case ts.SyntaxKind.GreaterThanEqualsToken:
       return left >= right;
+    default:
+      // Any other operator leaves the comparison unknown.
+      return;
   }
 }
 
