@@ -1,0 +1,6 @@
+---
+section: Fixed
+---
+
+- Reliability rule `pool-without-connection-timeout` reads the option's value instead of its spelling: `connectionTimeoutMillis` set to `void 0`, `null` or `false` is reported like `0`, a local variable named `undefined` no longer counts as unset, an object literal spread in place (`...{ connectionTimeoutMillis: 0 }`) is searched instead of assumed to set the timeout, a parenthesized computed key is read, and a dynamic computed key (`[key]: value`) written after the option, or with no option at all, may set it, so it is no longer reported.
+- Reliability rule `uncaught-exception-continues` finds the listener on `process` imported or required under another name (`import proc from 'node:process'`, `const proc = require('process')`), on bracket calls such as `process['on']('uncaughtException', ...)` and with a parenthesized event name. Handlers that end with `process['exit'](1)`, `process['exitCode'] = 1` or `(process.exitCode) = 1` are no longer reported, while `process.exitCode = void 0` now clears the exit status like `undefined`. A throw inside `promise['then'](...)` or `new (Promise)(...)` no longer counts as leaving the handler, and a local `undefined` or `Promise` is no longer taken for the global.
