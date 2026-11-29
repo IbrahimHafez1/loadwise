@@ -151,3 +151,36 @@ test('escape-replace-incomplete tracks the matching initializer in a declaration
     'leaves backslashes unescaped',
   );
 });
+
+test('escape-replace-incomplete preserves reads before a containing assignment writes', () => {
+  assertQuiet([
+    String.raw`export function formatCell(cell: string) { cell = cell.replaceAll('\\', '\\\\'); cell = cell.replaceAll('|', '\\|'); return cell; }`,
+    String.raw`export function formatCell(cell: string) { cell = cell.replaceAll('\\', '\\\\'); cell = cell.trim(); return cell.replaceAll('|', '\\|'); }`,
+  ]);
+  assertReported(
+    [
+      String.raw`export function formatCell(cell: string, plain: string) { cell = cell.replaceAll('\\', '\\\\'); cell = (cell = plain, cell.replaceAll('|', '\\|')); return cell; }`,
+    ],
+    'leaves backslashes unescaped',
+  );
+});
+
+test('escape-replace-incomplete traces direct enclosing blocks without crossing uncertain writes', () => {
+  assertQuiet([
+    String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell.replaceAll('\\', '\\\\'); if (show) { { return escaped.replaceAll('|', '\\|'); } } }`,
+  ]);
+  assertReported(
+    [
+      String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell.replaceAll('\\', '\\\\'); if (show) { escaped = cell; return escaped.replaceAll('|', '\\|'); } }`,
+      String.raw`export function formatCell(cell: string) { let escaped = cell.replaceAll('\\', '\\\\'); if ((escaped = cell)) { return escaped.replaceAll('|', '\\|'); } }`,
+    ],
+    'leaves backslashes unescaped',
+  );
+});
+
+test('escape-replace-incomplete defers when the receiver walk exhausts its depth limit', () => {
+  const normalizers = '.trim()'.repeat(10);
+  assertQuiet([
+    String.raw`export function formatCell(cell: string) { return cell.replaceAll('\\', '\\\\')${normalizers}.replaceAll('|', '\\|'); }`,
+  ]);
+});

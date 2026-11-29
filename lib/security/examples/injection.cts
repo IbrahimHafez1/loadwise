@@ -16,7 +16,7 @@ const examples: RuleExamples = {
     'Use the `sql` tag for values and choose columns from a fixed map; keep `sql.raw` for constant text.',
   ],
   'escape-replace-incomplete': [
-    "const cell = text.replaceAll('\\\\', '\\\\\\\\').replaceAll('|', '\\\\|');\nconst html = name.replaceAll('<', '&lt;');",
+    "const cell = text.replaceAll('\\\\', '\\\\\\\\').replaceAll('|', '\\\\|');",
     'Escape every match, and escape backslashes before any delimiter you escape with a backslash.',
   ],
   'knex-raw-dynamic-text': [

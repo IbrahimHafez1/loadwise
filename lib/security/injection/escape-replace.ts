@@ -2,7 +2,7 @@
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { declarationsOf, declaredInDefaultLibrary, unwrap } from '../exposure/frontend-security.js';
 import { isReassigned } from '../taint/guards.js';
-import type { CallExpression, Expression, Identifier, Node } from 'typescript';
+import type { Block, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
 import type { SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
 
 const ruleId = 'escape-replace-incomplete';
@@ -161,13 +161,19 @@ function escapesBackslash(node: Node, context: SecurityRuleContext) {
   );
 }
 
+type EscapeEvidence = boolean | undefined;
+
 interface ChainWalk {
   context: SecurityRuleContext;
   seen: Set<Node>;
 }
 
 // A call into project code is opaque and counts as escaped; a library call passes on its input.
-function escapedByCall(call: CallExpression, walk: ChainWalk, next: (part: Expression) => boolean): boolean {
+function escapedByCall(
+  call: CallExpression,
+  walk: ChainWalk,
+  next: (part: Expression) => EscapeEvidence,
+): EscapeEvidence {
   if (escapesBackslash(call, walk.context)) return true;
   const callee = unwrap(call.expression);
   const nameNode = ts.isIdentifier(callee) ? callee : methodName(call)?.nameNode;
@@ -193,8 +199,45 @@ function priorBindingValue(variable: Identifier, context: SecurityRuleContext): 
     statement = block;
     block = block.parent;
   }
-  if (!block || isReassigned(statement, symbol, context.checker)) return;
-  return previousAssignment(block.statements, statement, context, symbol);
+  if (!block) return;
+  const ownAssignment = simpleAssignment(statement);
+  const reads = ownAssignment && ts.isIdentifier(unwrap(ownAssignment.left)) ? ownAssignment.right : statement;
+  if (isReassigned(reads, symbol, context.checker)) return;
+  return enclosingBindingValue(block, statement, symbol, context);
+}
+
+function simpleAssignment(statement: Node) {
+  const expression = ts.isExpressionStatement(statement) ? unwrap(statement.expression) : undefined;
+  return expression && ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ? expression
+    : undefined;
+}
+
+function enclosingBindingValue(
+  startingBlock: Block | SourceFile,
+  use: Node,
+  symbol: SymbolAdapter,
+  context: SecurityRuleContext,
+): Expression | undefined {
+  let block = startingBlock;
+  let statement = use;
+  while (true) {
+    const value = previousAssignment(block.statements, statement, context, symbol);
+    if (value !== undefined) return value || undefined;
+    if (ts.isSourceFile(block)) return;
+
+    const owner = block.parent;
+    // A standalone block and a selected if branch enter once with the preceding value.
+    // The condition itself runs before the branch. Loops and other control flow need a separate proof.
+    if (ts.isIfStatement(owner)) {
+      if (isReassigned(owner.expression, symbol, context.checker)) return;
+      statement = owner;
+    } else statement = block;
+
+    const outer = statement.parent;
+    if (!ts.isBlock(outer) && !ts.isSourceFile(outer)) return;
+    block = outer;
+  }
 }
 
 function previousAssignment(
@@ -202,19 +245,16 @@ function previousAssignment(
   use: Node,
   context: SecurityRuleContext,
   symbol: SymbolAdapter,
-): Expression | undefined {
+): Expression | false | undefined {
   const declaration = symbol.declarations?.[0];
   for (let index = statements.indexOf(use) - 1; index >= 0; index--) {
     const statement = statements[index];
-    const assignment = ts.isExpressionStatement(statement) ? unwrap(statement.expression) : undefined;
-    if (
-      assignment &&
-      ts.isBinaryExpression(assignment) &&
-      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
-    ) {
+    const assignment = simpleAssignment(statement);
+    if (assignment) {
       const target = unwrap(assignment.left);
       if (ts.isIdentifier(target) && context.checker.getSymbolAtLocation(target) === symbol) return assignment.right;
     }
+
     const bindings = ts.isVariableStatement(statement) ? statement.declarationList.declarations : undefined;
     const bindingIndex = bindings?.findIndex((binding) => binding === declaration) ?? -1;
     if (bindings && bindingIndex !== -1) {
@@ -222,16 +262,16 @@ function previousAssignment(
       const laterWrite = bindings
         .slice(bindingIndex + 1)
         .some((binding) => isReassigned(binding, symbol, context.checker));
-      return laterWrite ? undefined : bindings[bindingIndex].initializer;
+      return laterWrite ? false : (bindings[bindingIndex].initializer ?? false);
     }
-    if (isReassigned(statement, symbol, context.checker)) return;
+    if (isReassigned(statement, symbol, context.checker)) return false;
   }
 }
 
 // Follow the current string value through its call chain and direct local binding writes.
-function escapedInChain(expression: Expression, walk: ChainWalk, depth: number): boolean {
+function escapedInChain(expression: Expression, walk: ChainWalk, depth: number): EscapeEvidence {
   const value = unwrap(expression);
-  if (depth > MAX_DEPTH) return false;
+  if (depth > MAX_DEPTH) return;
   const next = (part: Expression) => escapedInChain(part, walk, depth + 1);
   if (ts.isCallExpression(value)) return escapedByCall(value, walk, next);
   if (!ts.isIdentifier(value) || walk.seen.has(value)) return false;
@@ -280,7 +320,7 @@ function checkEscapeReplace(call: CallExpression, context: SecurityRuleContext) 
   const character = backslashEscapedCharacter(pattern, replacement);
   if (character === undefined || !ESCAPE_RELEVANT.has(character)) return;
   const walk: ChainWalk = { context, seen: new Set() };
-  if (escapedInChain(method.receiver, walk, 0)) return;
+  if (escapedInChain(method.receiver, walk, 0) !== false) return;
   context.report(method.nameNode, ruleId, unescapedBackslashMessage(character));
 }
 

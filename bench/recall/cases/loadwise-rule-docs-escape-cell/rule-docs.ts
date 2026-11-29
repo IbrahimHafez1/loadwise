@@ -37,3 +37,39 @@ export function formatFromOverwrittenDeclaration(cell: string) {
     label = (escaped = cell);
   return [label, escaped.replaceAll('|', '\\|')];
 }
+
+export function formatAfterSelfAssignment(cell: string) {
+  cell = cell.replaceAll('\\', '\\\\');
+  cell = cell.replaceAll('|', '\\|');
+  return cell;
+}
+
+export function formatFromOuterBlock(cell: string, show: boolean) {
+  let escaped = cell.replaceAll('\\', '\\\\');
+  if (show) {
+    return escaped.replaceAll('|', '\\|');
+  }
+}
+
+export function formatAfterConditionWrite(cell: string) {
+  let escaped = cell.replaceAll('\\', '\\\\');
+  if ((escaped = cell)) {
+    return escaped.replaceAll('|', '\\|');
+  }
+}
+
+export function formatAfterLongChain(cell: string) {
+  return cell
+    .replaceAll('\\', '\\\\')
+    .trim()
+    .trim()
+    .trim()
+    .trim()
+    .trim()
+    .trim()
+    .trim()
+    .trim()
+    .trim()
+    .trim()
+    .replaceAll('|', '\\|');
+}
