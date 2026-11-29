@@ -251,9 +251,6 @@ test('axios default evidence follows module handlers and standalone blocks', () 
     `export const run = () => ${request}; run(); ${configured}`,
     `${configured} export const run = () => (axios.defaults.timeout = 0, ${request});`,
     `${configured} export const run = () => { axios.defaults.timeout = 0; return ${request}; };`,
-    `const previous = axios.defaults; axios.defaults = {}; previous.timeout = 5000; ${request};`,
-    `const { defaults: previous } = axios; axios.defaults = {}; previous.timeout = 5000; ${request};`,
-    `const previous = axios.defaults; axios.defaults = {}; { previous.timeout = 5000; ${request}; }`,
   ]) {
     assert.equal(count(header + source), 1, source);
   }
@@ -268,7 +265,6 @@ test('executed local resets and Object.assign invalidate the Axios timeout defau
     'const reset = () => { axios.defaults.timeout = 0; }; reset();',
     'Object.assign(axios.defaults, { timeout: 0 });',
     'const config = axios.defaults; Object.assign(config, { ...{ timeout: 0 } });',
-    'Object.assign(axios, { defaults: { timeout: 0 } });',
   ]) {
     assert.equal(count(header + configured + setup + request), 1, setup);
   }
@@ -276,8 +272,75 @@ test('executed local resets and Object.assign invalidate the Axios timeout defau
     'function reset() { axios.defaults.timeout = 0; }',
     'function prepare() { return 1; } prepare();',
     'Object.assign(axios.defaults, { headers: {} });',
+    'Object.assign(axios, { defaults: { timeout: 0 } });',
     'function run(Object: { assign(...args: unknown[]): void }) { Object.assign(axios.defaults, { timeout: 0 }); }',
   ]) {
     assert.equal(count(header + configured + setup + request), 0, setup);
+  }
+});
+
+test('Axios retains default evidence only for the request and object that use it', () => {
+  const header = "import axios from 'axios';\n";
+  const configure = 'axios.defaults.timeout = 5000;';
+  const call = "axios.get('/x')";
+  for (const source of [
+    `const timeoutMs = 5000; axios.defaults.timeout = timeoutMs; ${call};`,
+    `const previous = axios.defaults; axios.defaults = {}; previous.timeout = 5000; ${call};`,
+    `const { defaults: previous } = axios; axios.defaults = {}; { previous.timeout = 5000; ${call}; }`,
+    `${configure} axios.defaults = {}; ${call};`,
+    `${configure} const request = ${call}, reset = (axios.defaults.timeout = 0);`,
+    `console.log('starting'); ${configure} export function run() { return ${call}; }`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+  for (const source of [
+    `const timeoutMs = 0; axios.defaults.timeout = timeoutMs; ${call};`,
+    `const timeoutMs = undefined; axios.defaults.timeout = timeoutMs; ${call};`,
+    `axios.defaults = {}; axios.defaults.timeout = 5000; ${call};`,
+    `axios.defaults = {}; const defaults = axios.defaults; defaults.timeout = 5000; ${call};`,
+    `${configure} const reset = (axios.defaults.timeout = 0), request = ${call};`,
+    `${configure} const started = ${call}, reset = (axios.defaults.timeout = 0); ${call};`,
+    `${configure} const request = axios.get((axios.defaults.timeout = 0, '/x')), result = 0;`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+});
+
+test('Fetch options may acquire a signal through a property definition or spread getter', () => {
+  const configure = "Object.defineProperty(options, 'signal', { value: AbortSignal.timeout(1000) });";
+  const source = (mutation: string) =>
+    `export function run(url: string) { const options = { signal: undefined }; ${mutation} return fetch(url, options); }`;
+  assert.equal(count(source(configure)), 0);
+  assert.equal(count(source(configure.replace("'signal'", "'method'"))), 1);
+  assert.equal(count(source('')), 1);
+  assert.equal(
+    count(`export function run(url: string) {
+    return fetch(url, { ...{
+      get prepare() { Object.defineProperty(this, 'signal', { value: AbortSignal.timeout(1000) }); return true; },
+      signal: undefined,
+    } });
+  }`),
+    0,
+  );
+});
+
+test('conditional public Axios defaults replacement keeps both possible object identities', () => {
+  const header = "import axios from 'axios';\n";
+  const configure = 'axios.defaults.timeout = 5000;';
+  const replace = 'axios.defaults = {};';
+  const reset = 'axios.defaults.timeout = 0;';
+  const request = "axios.get('/x')";
+  for (const source of [
+    `${configure} if (Date.now() > 0) ${replace} ${reset} ${request};`,
+    `${configure} if (Date.now() > 0) ${replace} const current = axios.defaults; current.timeout = 0; ${request};`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+  for (const source of [
+    `${configure} ${replace} ${reset} ${request};`,
+    `const original = axios.defaults; if (Date.now() > 0) ${replace} original.timeout = 5000; ${request};`,
+    `${configure} if (Date.now() > 0) ${replace} axios.defaults.timeout = 3000; ${request};`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
   }
 });

@@ -303,6 +303,11 @@ function effectiveProperty(
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapExpression(property.expression);
       if (spreadDepth >= maxSpreadDepth || !ts.isObjectLiteralExpression(spread)) return 'unknown';
+      // Spreading reads getters, which can change a different property before its value is copied.
+      if (
+        spread.properties.some((entry) => ts.isGetAccessorDeclaration(entry) && staticPropertyName(entry.name) !== key)
+      )
+        return 'unknown';
       const found = effectiveProperty(spread, key, spreadDepth + 1);
       if (found === 'unknown') return found;
       if (found !== undefined) return setter ?? found;
