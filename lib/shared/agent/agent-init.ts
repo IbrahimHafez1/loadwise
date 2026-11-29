@@ -77,10 +77,10 @@ function withClaudeImport(existing: string | undefined): string {
 }
 
 // A CLAUDE.md linked to AGENTS.md already shows the block; importing would append a self-import to
-// AGENTS.md.
+// AGENTS.md. Bigint stats keep NTFS file ids exact; as numbers, distinct ids can round to one value.
 function isSameFile(first: string, second: string): boolean {
-  const firstStat = fs.statSync(first, { throwIfNoEntry: false });
-  const secondStat = fs.statSync(second, { throwIfNoEntry: false });
+  const firstStat = fs.statSync(first, { bigint: true, throwIfNoEntry: false });
+  const secondStat = fs.statSync(second, { bigint: true, throwIfNoEntry: false });
   return Boolean(firstStat && secondStat && firstStat.dev === secondStat.dev && firstStat.ino === secondStat.ino);
 }
 
