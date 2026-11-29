@@ -299,3 +299,66 @@ test('postmessage-missing-origin-check: listeners that check origin or source, o
   ];
   for (const source of clean) assert.equal(findingsOf('postmessage-missing-origin-check', source).length, 0, source);
 });
+
+test('DOM HTML sinks resolve static bracket members to their DOM declarations', () => {
+  const findings = defaultFindingsOf(
+    'dom-xss-sink',
+    `
+    declare const element: HTMLElement;
+    declare const member: 'innerHTML';
+    const model = { innerHTML: '', insertAdjacentHTML(_position: string, _html: string) {} };
+    element['innerHTML'] = location.hash;
+    element['insertAdjacentHTML' as const]('beforeend', document.referrer);
+    element[member] = location.hash;
+    model['innerHTML'] = location.hash;
+    model['insertAdjacentHTML']('beforeend', location.hash);
+  `,
+  );
+  assert.equal(findings.length, 2);
+  assert.match(findings[0].message, /innerHTML/);
+  assert.match(findings[1].message, /insertAdjacentHTML/);
+});
+
+test('DOM HTML findings trace static browser source members and built-in calls', () => {
+  const findings = defaultFindingsOf(
+    'dom-xss-sink',
+    `
+    declare const element: HTMLElement;
+    declare const input: HTMLInputElement;
+    declare const message: MessageEvent<string>;
+    element.innerHTML = window['location']['search'][('trim')]();
+    element.outerHTML = input['value'];
+    element.outerHTML = message['data'];
+    element.innerHTML = window['location.hash'];
+    function render(window: { location: { search: string } }) {
+      element.innerHTML = window['location']['search'];
+    }
+  `,
+  );
+  assert.equal(findings.length, 3);
+  assert.match(findings[0].message, /window\.location\.search/);
+  assert.match(findings[1].message, /form field/);
+  assert.match(findings[2].message, /postMessage/);
+});
+
+test('DOM HTML source reads recognize optional DOM receivers and require a browser message member', () => {
+  const findings = defaultFindingsOf(
+    'dom-xss-sink',
+    `
+    declare const element: HTMLElement;
+    declare const input: HTMLInputElement | undefined;
+    declare const message: MessageEvent<string> | undefined;
+    element.innerHTML = input?.['value'] ?? '';
+    element.outerHTML = message?.['data'] ?? '';
+    function render() {
+      interface MessageEvent { data: string }
+      const model: MessageEvent = { data: 'ready' };
+      element.innerHTML = model['data'];
+    }
+  `,
+  );
+  assert.deepEqual(
+    findings.map((finding) => finding.message.split(' reaches ')[0]),
+    ['A form field value', 'The `postMessage` payload'],
+  );
+});

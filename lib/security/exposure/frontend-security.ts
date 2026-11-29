@@ -52,6 +52,7 @@ const ANGULAR_BYPASS_METHODS = new Set([
   'bypassSecurityTrustStyle',
 ]);
 const ANGULAR_SANITIZER_MODULE = '@angular/platform-browser';
+const MESSAGE_EVENT_INTERFACES = new Set(['MessageEvent']);
 const FORM_FIELD_INTERFACES = new Set(['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement']);
 const WINDOW_INTERFACES = new Set(['Window']);
 const STORAGE_INTERFACES = new Set(['Storage']);
@@ -124,16 +125,22 @@ function declarationsOf(node: Node, context: SecurityRuleContext): readonly Node
   return symbol?.declarations ?? [];
 }
 
+function hasDefaultLibraryDeclaration(declarations: readonly Node[], context: SecurityRuleContext) {
+  return declarations.some((declaration) => isDefaultLibrary(context.checker, declaration.getSourceFile()));
+}
+
 function declaredInDefaultLibrary(node: Node, context: SecurityRuleContext) {
-  return declarationsOf(node, context).some((declaration) =>
-    isDefaultLibrary(context.checker, declaration.getSourceFile()),
-  );
+  return hasDefaultLibraryDeclaration(declarationsOf(node, context), context);
 }
 
 // `innerHTML` or `postMessage` resolved to one of the DOM library interfaces: a real DOM receiver,
 // whatever it is named.
-function declaredInDomInterface(nameNode: Node, context: SecurityRuleContext, interfaces: ReadonlySet<string>) {
-  return declarationsOf(nameNode, context).some((declaration) => {
+function declaredInDomInterface(
+  declarations: readonly Node[],
+  context: SecurityRuleContext,
+  interfaces: ReadonlySet<string>,
+) {
+  return declarations.some((declaration) => {
     const ownerName = declaredNameOf(declaration.parent);
     return (
       isDefaultLibrary(context.checker, declaration.getSourceFile()) &&
@@ -244,6 +251,26 @@ function isMarkupEscapingReplace(call: CallExpression) {
   return Boolean(pattern) && /[<&]/.test(pattern.getText());
 }
 
+interface StaticMemberRead {
+  access: PropertyAccessExpression | ElementAccessExpression;
+  name: string;
+}
+
+function staticMemberRead(node: Node): StaticMemberRead | undefined {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  const name = staticMemberName(node);
+  if (name !== undefined) return { access: node, name };
+}
+
+function memberDeclarations(member: StaticMemberRead, context: SecurityRuleContext): readonly Node[] {
+  const { access, name } = member;
+  if (ts.isPropertyAccessExpression(access)) return declarationsOf(access.name, context);
+  // A wrapped bracket key may have no symbol at its literal node. Resolve it on the receiver.
+  const receiver = context.checker.getTypeAtLocation(access.expression);
+  const receiverType = ts.isOptionalChain(access) ? context.checker.getNonNullableType(receiver) : receiver;
+  return receiverType.getProperty(name)?.declarations ?? [];
+}
+
 // `window.location.hash` -> { root: <window identifier>, path: 'window.location.hash' }.
 function memberChain(node: Expression, includeBracket = false) {
   const names: string[] = [];
@@ -265,9 +292,11 @@ function urlControlledLabel(node: Expression, context: SecurityRuleContext, incl
   return matches ? `\`${chain.path}\`` : undefined;
 }
 
-function isMessageEventData(node: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (node.name.text !== 'data') return false;
-  const typeName = context.checker.getTypeAtLocation(node.expression).getSymbol()?.name;
+function isMessageEventData(member: StaticMemberRead, context: SecurityRuleContext) {
+  if (member.name !== 'data') return false;
+  if (ts.isElementAccessExpression(member.access))
+    return declaredInDomInterface(memberDeclarations(member, context), context, MESSAGE_EVENT_INTERFACES);
+  const typeName = context.checker.getTypeAtLocation(member.access.expression).getSymbol()?.name;
   return typeName === 'MessageEvent';
 }
 
@@ -276,15 +305,20 @@ function assessMember(
   context: SecurityRuleContext,
   depth: number,
 ): Assessment | undefined {
-  const label = ts.isPropertyAccessExpression(node) ? untrustedMemberLabel(node, context) : undefined;
+  const label = untrustedMemberLabel(node, context);
   return label ? untrustedValue(label) : assess(node.expression, context, depth + 1);
 }
 
-function untrustedMemberLabel(node: PropertyAccessExpression, context: SecurityRuleContext) {
-  const urlLabel = urlControlledLabel(node, context);
+function untrustedMemberLabel(node: PropertyAccessExpression | ElementAccessExpression, context: SecurityRuleContext) {
+  const urlLabel = urlControlledLabel(node, context, true);
   if (urlLabel) return urlLabel;
-  if (isMessageEventData(node, context)) return 'The `postMessage` payload';
-  if (node.name.text === 'value' && declaredInDomInterface(node.name, context, FORM_FIELD_INTERFACES))
+  const member = staticMemberRead(node);
+  if (!member) return;
+  if (isMessageEventData(member, context)) return 'The `postMessage` payload';
+  if (
+    member.name === 'value' &&
+    declaredInDomInterface(memberDeclarations(member, context), context, FORM_FIELD_INTERFACES)
+  )
     return 'A form field value';
 }
 
@@ -310,11 +344,11 @@ function assessCall(call: CallExpression, context: SecurityRuleContext, depth: n
   if (isSafeOutputCall(call, context) || isMarkupEscapingReplace(call)) return;
   if (isRemoteCall(call, context)) return remoteValue('Fetched data');
   const callee = unwrap(call.expression);
-  const nameNode = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
-  if (!ts.isIdentifier(nameNode) || !declaredInDefaultLibrary(nameNode, context)) return unknownValue;
-  const inputs: Expression[] = ts.isPropertyAccessExpression(callee)
-    ? [callee.expression, ...call.arguments]
-    : [...call.arguments];
+  const method = staticMemberRead(callee);
+  if (!method && !ts.isIdentifier(callee)) return unknownValue;
+  const declarations = method ? memberDeclarations(method, context) : declarationsOf(callee, context);
+  if (!hasDefaultLibraryDeclaration(declarations, context)) return unknownValue;
+  const inputs = method ? [method.access.expression, ...call.arguments] : [...call.arguments];
   return strongest(inputs.map((input) => assess(input, context, depth + 1)));
 }
 
@@ -376,25 +410,25 @@ function assignedText(assignment: BinaryExpression) {
 
 function checkAssignment(node: BinaryExpression, context: SecurityRuleContext) {
   if (context.fileContext.isTestSource || !assignedText(node)) return;
-  const left = unwrap(node.left);
-  if (!ts.isPropertyAccessExpression(left) || !DOM_HTML_PROPS.has(left.name.text)) return;
-  if (!declaredInDomInterface(left.name, context, HTML_HOLDER_INTERFACES)) return;
+  const target = staticMemberRead(unwrap(node.left));
+  if (!target || !DOM_HTML_PROPS.has(target.name)) return;
+  if (!declaredInDomInterface(memberDeclarations(target, context), context, HTML_HOLDER_INTERFACES)) return;
   reportDynamicValue(node, context, {
     ruleId: 'dom-xss-sink',
-    sink: `\`${left.name.text}\``,
+    sink: `\`${target.name}\``,
     value: node.right,
     advice: 'Use `textContent` for plain text, or sanitize HTML with `DOMPurify.sanitize(...)` first.',
   });
 }
 
-function checkDomHtmlMethod(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  const method = DOM_HTML_METHODS.get(callee.name.text);
-  if (!method || !declaredInDomInterface(callee.name, context, method.interfaces)) return;
+function checkDomHtmlMethod(call: CallExpression, member: StaticMemberRead, context: SecurityRuleContext) {
+  const method = DOM_HTML_METHODS.get(member.name);
+  if (!method || !declaredInDomInterface(memberDeclarations(member, context), context, method.interfaces)) return;
   const html = call.arguments[method.htmlArgument];
   if (!html) return;
   reportDynamicValue(call, context, {
     ruleId: 'dom-xss-sink',
-    sink: `\`${callee.name.text}()\``,
+    sink: `\`${member.name}()\``,
     value: html,
     advice: 'Build DOM nodes safely or sanitize with `DOMPurify.sanitize(...)` first.',
   });
@@ -426,7 +460,8 @@ function isSensitiveKey(key: string) {
 }
 
 function checkStorage(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (!declaredInDomInterface(callee.name, context, STORAGE_INTERFACES) || !call.arguments[0]) return;
+  if (!declaredInDomInterface(declarationsOf(callee.name, context), context, STORAGE_INTERFACES) || !call.arguments[0])
+    return;
   const key = literalKeyText(call.arguments[0], context.checker);
   if (!key || !isSensitiveKey(key)) return;
   context.report(
@@ -464,7 +499,11 @@ function carriesSensitiveKey(message: Expression | undefined) {
 }
 
 function checkPostMessageSender(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
-  if (!declaredInDomInterface(callee.name, context, WINDOW_INTERFACES) || !wildcardTargetOrigin(call)) return;
+  if (
+    !declaredInDomInterface(declarationsOf(callee.name, context), context, WINDOW_INTERFACES) ||
+    !wildcardTargetOrigin(call)
+  )
+    return;
   context.report(
     call,
     'postmessage-missing-origin-check',
@@ -531,7 +570,7 @@ function readsMessageWithoutSenderCheck(handler: SignatureDeclaration, context: 
 function listensOnWindow(callee: PropertyAccessExpression, context: SecurityRuleContext) {
   const receiver = unwrap(callee.expression);
   if (ts.isIdentifier(receiver) && receiver.text === 'self') return false;
-  return declaredInDomInterface(callee.name, context, WINDOW_INTERFACES);
+  return declaredInDomInterface(declarationsOf(callee.name, context), context, WINDOW_INTERFACES);
 }
 
 function checkMessageListener(call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) {
@@ -550,7 +589,6 @@ function checkMessageListener(call: CallExpression, callee: PropertyAccessExpres
 type CallHandler = (call: CallExpression, callee: PropertyAccessExpression, context: SecurityRuleContext) => void;
 
 const callHandlers = new Map<string, CallHandler>([
-  ...[...DOM_HTML_METHODS.keys()].map((name): [string, CallHandler] => [name, checkDomHtmlMethod]),
   ...[...ANGULAR_BYPASS_METHODS].map((name): [string, CallHandler] => [name, checkAngularBypass]),
   ['setItem', checkStorage],
   ['postMessage', checkPostMessageSender],
@@ -560,6 +598,8 @@ const callHandlers = new Map<string, CallHandler>([
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
   if (context.fileContext.isTestSource) return;
   const callee = unwrap(call.expression);
+  const member = staticMemberRead(callee);
+  if (member && DOM_HTML_METHODS.has(member.name)) return checkDomHtmlMethod(call, member, context);
   if (!ts.isPropertyAccessExpression(callee)) return;
   callHandlers.get(callee.name.text)?.(call, callee, context);
 }
