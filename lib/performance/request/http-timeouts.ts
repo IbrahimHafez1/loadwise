@@ -1,8 +1,12 @@
 import { ts } from '../engine/compiler.js';
 import { hasPriorAxiosTimeout, importsDefaultAxios, isDefaultAxios } from './axios-timeout-defaults.js';
-import { rootRelativePath } from './node-fs-context.js';
+import { rootRelativePath, testRelativePath } from './node-fs-context.js';
 import { bindingUses, mayWriteLimit } from './http-options-writes.js';
-import { classifyExecutionContext, hasUseClientDirective } from '../../shared/analysis/execution-context.js';
+import {
+  classifyExecutionContext,
+  hasUseClientDirective,
+  testPathKindInProject,
+} from '../../shared/analysis/execution-context.js';
 import {
   constInitializer,
   effectiveProperty,
@@ -41,8 +45,6 @@ const axiosMethods: Record<string, { optionsIndex: number }> = {
   patch: { optionsIndex: 2 },
 };
 const clientExtensions = /\.[jt]sx$/i;
-const testFile =
-  /(?:\/(?:__tests__|__fixtures__|__mocks__|e2e|playwright|cypress)\/|\.(?:test|spec|e2e|e2e-spec|itest|e2e-test)\.[cm]?[jt]sx?$)/;
 const clientOnlyDirectory = /\/client-only\//;
 // Narrower than a CLI path: a command-line client that calls a server can still hang on it.
 const toolingPath =
@@ -200,12 +202,12 @@ function readsBrowserGlobalOnLoad(sourceFile: SourceFile, checker: CheckerAdapte
 // Browser code and test files talk to their own servers; a missing timeout there is not a server
 // hazard.
 function isClientFile(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
+  if (testPathKindInProject(sourceFile.fileName, testRelativePath) !== undefined) return true;
   const known = clientFiles.get(sourceFile);
   if (known !== undefined) return known;
   const fileName = sourceFile.fileName.replaceAll('\\', '/');
   const isClient =
     clientExtensions.test(fileName) ||
-    testFile.test(fileName) ||
     clientOnlyDirectory.test(fileName) ||
     hasUseClientDirective(sourceFile) ||
     importsClientModule(sourceFile) ||
