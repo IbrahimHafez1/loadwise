@@ -193,18 +193,25 @@ function mysql2OmitsIdentityByDefault(sourceFile: SourceFile): boolean {
   }
 }
 
-// `false`, written here or held by a constant.
-function isConstantFalse(expression: Expression, checker: CheckerAdapter) {
-  return booleanLiteral(resolveConstant(expression, checker)) === false;
-}
-
-// `name: false`, or a shorthand `name` whose constant holds `false`.
-function setsFalse(property: PropertyAssignment | ShorthandPropertyAssignment, checker: CheckerAdapter) {
-  if (ts.isPropertyAssignment(property)) return isConstantFalse(property.initializer, checker);
+// The boolean a `name: value` or shorthand `name` property provably holds, through constants.
+function settingValue(property: PropertyAssignment | ShorthandPropertyAssignment, checker: CheckerAdapter) {
+  if (ts.isPropertyAssignment(property)) return booleanLiteral(resolveConstant(property.initializer, checker));
   const declaration = checker.getShorthandAssignmentValueSymbol(property)?.valueDeclaration;
   if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
-    return false;
-  return declaration.initializer !== undefined && isConstantFalse(declaration.initializer, checker);
+    return;
+  return declaration.initializer && booleanLiteral(resolveConstant(declaration.initializer, checker));
+}
+
+// A later property or literal spread of the same object turns the setting back on.
+function isSetTrueLater(
+  property: PropertyAssignment | ShorthandPropertyAssignment,
+  key: string,
+  checker: CheckerAdapter,
+) {
+  const effective = effectiveProperty(property.parent, key);
+  if (effective === undefined || effective === 'unknown') return false;
+  if (!ts.isPropertyAssignment(effective) && !ts.isShorthandPropertyAssignment(effective)) return false;
+  return settingValue(effective, checker) === true;
 }
 
 function inlineOptions(node: Node) {
@@ -244,7 +251,7 @@ function checkMysqlTls(call: CallExpression, context: SecurityRuleContext) {
     const verification = findProperty(tls, 'rejectUnauthorized');
     // `checkTlsProperty` reports disabled verification, which leaves no certificate to match a host
     // against.
-    if (verification && setsFalse(verification, context.checker)) continue;
+    if (verification && settingValue(verification, context.checker) === false) continue;
     const identity = findProperty(tls, 'verifyIdentity');
     if (identity ? !explicitlyFalse(identity) : !mysql2OmitsIdentityByDefault(context.sourceFile)) continue;
     reportTlsOverride(
@@ -298,7 +305,7 @@ function isOverriddenAtEveryUse(
 function checkTlsProperty(property: PropertyAssignment | ShorthandPropertyAssignment, context: SecurityRuleContext) {
   const key = propertyKeyName(property.name);
   if (key === undefined || !verificationOptions.has(key)) return;
-  if (!setsFalse(property, context.checker)) return;
+  if (settingValue(property, context.checker) !== false || isSetTrueLater(property, key, context.checker)) return;
   if (isOverriddenAtEveryUse(property, key, context)) return;
   reportTlsOverride(property, context);
 }

@@ -417,3 +417,19 @@ test('tls-verification-disabled reports one finding for mysql2 with verification
   ].join('\n');
   assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [4, 5, 6]);
 });
+
+test('tls-verification-disabled is quiet when a later setting in the object turns verification on', () => {
+  const source = [
+    'declare function connect(options: object): void;',
+    'declare const extra: object;',
+    'declare const verify: boolean;',
+    'const DISABLED = false;',
+    'connect({ rejectUnauthorized: DISABLED, ...{ rejectUnauthorized: true } });',
+    'connect({ rejectUnauthorized: false, rejectUnauthorized: true });',
+    'connect({ rejectUnauthorized: DISABLED, ...{ rejectUnauthorized: false } });',
+    'connect({ rejectUnauthorized: DISABLED, ...extra });',
+    'connect({ rejectUnauthorized: DISABLED, ...{ rejectUnauthorized: verify } });',
+    'connect({ rejectUnauthorized: true, ...{ strictSSL: true }, strictSSL: DISABLED });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [7, 7, 8, 9, 10]);
+});
