@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { checkPolyglot } from '../../lib/performance/polyglot.js';
 import type { FileMap } from '../types/project-files.js';
@@ -18,14 +18,8 @@ try {
 const nativeOnly = { skip: nativeAvailable ? false : 'optional ast-grep native binary is absent' };
 
 function fixture(context: TestContext, files: FileMap): string {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise perf polyglot v2 '));
+  const directory = tempDirectory(context, 'loadwise perf polyglot v2 ');
   for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), content);
-  context.after(() => {
-    for (const name of Object.keys(files)) fs.unlinkSync(path.join(directory, name));
-    fs.rmdirSync(directory);
-  });
   return directory;
 }
 

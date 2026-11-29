@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { createRequire } from 'node:module';
 import { DbUsageError, resolveConnection, loadDriver, findProjectRoot } from '../../lib/performance/db/drivers.js';
@@ -10,8 +10,7 @@ import { DbUsageError, resolveConnection, loadDriver, findProjectRoot } from '..
 const sentinelUrl = 'postgresql://sentinel_user:sentinel_password@sentinel-host:5432/shop';
 
 function temporaryProject(t: TestContext, modules: Record<string, string> = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-db-drivers-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(t, 'bpc-db-drivers-');
   fs.writeFileSync(path.join(root, 'package.json'), '{"name":"app"}');
   for (const [name, source] of Object.entries(modules)) {
     const directory = path.join(root, 'node_modules', name);

@@ -1,7 +1,7 @@
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -25,9 +25,7 @@ interface ThresholdReport {
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 
 test('source fail-on thresholds apply after ignores while JSON keeps all remaining findings', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-threshold-'));
+  const directory = tempDirectory(context, 'loadwise-threshold-');
   const pgDirectory = path.join(directory, 'node_modules', 'pg');
   fs.mkdirSync(pgDirectory, { recursive: true });
   const files = {
@@ -43,10 +41,6 @@ test('source fail-on thresholds apply after ignores while JSON keeps all remaini
     'invalid.json': JSON.stringify({ prismaScopes: {} }),
   };
   for (const [name, contents] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), contents);
-  context.after(() => {
-    for (const name of Object.keys(files)) fs.unlinkSync(path.join(directory, name));
-    for (const target of [pgDirectory, path.dirname(pgDirectory), directory]) fs.rmdirSync(target);
-  });
   // pg-transaction-on-pool is a reliability contract rule; performance has no contract rules of its own.
   function run(args: string[], checker = 'rel') {
     return spawnSync(process.execPath, [bin, checker, ...args], { cwd: directory, encoding: 'utf8' });

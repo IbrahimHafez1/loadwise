@@ -1,8 +1,8 @@
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
@@ -42,14 +42,8 @@ function fixture(context: TestContext) {
       "process.on('exit', () => { if (nativeLoaded) process.stderr.write('native loaded'); });",
     ].join('\n'),
   };
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-engine-'));
+  const directory = tempDirectory(context, 'loadwise-engine-');
   for (const [name, contents] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), contents);
-  context.after(() => {
-    for (const name of Object.keys(files)) fs.unlinkSync(path.join(directory, name));
-    fs.rmdirSync(directory);
-  });
   return (args: string[], nodeOptions: string[] = []) =>
     spawnSync(process.execPath, [...nodeOptions, bin, 'perf', ...args], { cwd: directory, encoding: 'utf8' });
 }

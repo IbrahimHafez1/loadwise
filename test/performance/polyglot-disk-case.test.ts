@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { diskCasedPath } from '../../lib/performance/polyglot.js';
 
 test('diskCasedPath keeps the given name of a symlinked directory whose target differs only by case', async (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-disk-case-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-disk-case-');
   fs.mkdirSync(path.join(directory, 'deps', 'SRC'), { recursive: true });
   fs.mkdirSync(path.join(directory, 'repo'));
   fs.writeFileSync(path.join(directory, 'deps', 'SRC', 'a.py'), '');

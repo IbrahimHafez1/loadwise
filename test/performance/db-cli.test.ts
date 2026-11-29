@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { run } from '../../lib/performance/db/cli.js';
 import { DbUsageError } from '../../lib/performance/db/drivers.js';
@@ -63,8 +63,7 @@ class UnusedPgClient implements PgClient {
 const unusedDriver: DbDriver = { Client: UnusedPgClient };
 
 function temporaryDirectory(t: TestContext): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-db-cli-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(t, 'bpc-db-cli-');
   return directory;
 }
 
