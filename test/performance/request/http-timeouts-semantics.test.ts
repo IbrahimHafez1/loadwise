@@ -85,6 +85,24 @@ test('static computed keys and literal spreads count as option keys; dynamic key
   assert.equal(serverOption.contextualReason, undefined);
 });
 
+test('fetch options may inherit a signal unless they have an own signal', () => {
+  const prototype = '__proto__: { signal: AbortSignal.timeout(1000) }';
+  const source = (options: string) => `export async function run(url: string) { await fetch(url, { ${options} }); }`;
+  assert.equal(count(source(`${prototype}, ...{ method: 'GET' }`)), 0);
+  assert.equal(count(source(`${prototype}, signal: undefined`)), 1);
+  assert.equal(count(source(`...{ ${prototype} }`)), 1);
+  assert.equal(count(source(`['__proto__']: { signal: AbortSignal.timeout(1000) }`)), 1);
+});
+
+test('a logical assignment can change the signal in a const options object', () => {
+  const source = (assignment: string) =>
+    `export async function run(url: string) { const options: RequestInit = { signal: undefined }; ${assignment} await fetch(url, options); }`;
+  assert.equal(count(source('')), 1);
+  for (const operator of ['??=', '||=']) {
+    assert.equal(count(source(`options.signal ${operator} AbortSignal.timeout(1000);`)), 0, operator);
+  }
+});
+
 test('an AWS client whose every send passes an abortSignal, under any static key, is quiet', () => {
   const client = (options: string) =>
     [

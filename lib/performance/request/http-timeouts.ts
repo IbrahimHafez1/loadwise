@@ -273,6 +273,19 @@ function literalLacksLimit(literal: ObjectLiteralExpression, limitKeys: readonly
   return limitKeys.every((key) => effectiveProperty(literal, key) === undefined);
 }
 
+function mayInheritFetchSignal(literal: ObjectLiteralExpression): boolean {
+  return (
+    effectiveProperty(literal, 'signal') === undefined &&
+    literal.properties.some(
+      (property) =>
+        ts.isPropertyAssignment(property) &&
+        !ts.isComputedPropertyName(property.name) &&
+        staticPropertyName(property.name) === '__proto__' &&
+        unwrapExpression(property.initializer).kind !== ts.SyntaxKind.NullKeyword,
+    )
+  );
+}
+
 // A const options object, unless the file may add a limit to it later (`options.timeout = …`,
 // `Object.assign(options, …)`).
 function unchangedOptionsLiteral(
@@ -285,7 +298,7 @@ function unchangedOptionsLiteral(
   if (literal.getSourceFile() !== identifier.getSourceFile()) return;
   const name = identifier.text.replaceAll('$', '\\$');
   const mutation = new RegExp(
-    `\\b${name}\\s*(?:\\[|\\.\\s*(?:${limitKeys.join('|')})\\s*=)|Object\\.assign\\(\\s*${name}\\b`,
+    `\\b${name}\\s*(?:\\[|\\.\\s*(?:${limitKeys.join('|')})\\s*(?:[?]{2}|[|]{2}|&&)?=)|Object\\.assign\\(\\s*${name}\\b`,
   );
   if (!mutation.test(identifier.getSourceFile().text)) return literal;
 }
@@ -414,7 +427,8 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
     if (
       !literal ||
       !ts.isObjectLiteralExpression(literal) ||
-      !target.limitKeys.every((key) => isEffectivelySet(literal, key, context.checker) === false)
+      !target.limitKeys.every((key) => isEffectivelySet(literal, key, context.checker) === false) ||
+      (target.library === 'fetch' && mayInheritFetchSignal(literal))
     ) {
       return;
     }
