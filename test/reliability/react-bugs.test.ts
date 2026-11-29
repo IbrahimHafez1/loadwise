@@ -1878,6 +1878,25 @@ test('react-state-mutated-in-place needs a built-in collection method', () => {
   }
 });
 
+test('react-state-mutated-in-place trusts an undeclared collection method only on a built-in type', () => {
+  const calls = ["items['clear']();", "items['clear' as const]();", 'items.clear();'];
+  const reports = (declaration: string, call: string) =>
+    ruleIds(`${reactImport}${declaration}
+    export function View() {
+      const [items, setItems] = useState(new Map());
+      function update() { ${call} setItems(items); }
+      return null;
+    }`);
+  const indexed = '{ [key: string]: () => void; constructor() { this.clear = () => {}; } }';
+  for (const call of calls) {
+    assert.deepEqual(reports(`class Map ${indexed}`, call), [], call);
+    assert.deepEqual(reports('', call), mutationRule, call);
+    assert.deepEqual(reports('declare global { interface Map<K, V> { extra?: V } }', call), mutationRule, call);
+    // An inherited method is still the built-in one.
+    assert.deepEqual(reports('class Map extends globalThis.Map {}', call), mutationRule, call);
+  }
+});
+
 test('react-state-mutated-in-place reads through a getter that returns a stored property', () => {
   const writes = ["items.rows['push'](item);", 'items.rows.push(item);', 'items.rows[0] = item;', 'items.rows[0]++;'];
   const reports = (state: string, write: string) => stateReports(state, `${write} setItems(items);`);

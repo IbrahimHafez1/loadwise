@@ -1,5 +1,5 @@
 // The rule for React state changed in place and passed back to its own setter.
-import { ts } from '../performance/engine/compiler.js';
+import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { effectiveProperty, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
   chainedReceiverOf,
@@ -144,10 +144,16 @@ function stateSymbolOfRoot(expression: Expression, checker: CheckerAdapter, alia
   return symbol && referentOf(symbol, aliases);
 }
 
-function isCollection(receiver: Expression, checker: CheckerAdapter): boolean {
-  const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
-  const name = type.getSymbol()?.name;
-  return name !== undefined && collectionTypeNames.has(name);
+// A method with no declaration, as a local class's index signature leaves it, is only trusted on a type that the default
+// library declares. A declared method is checked by its own declarations.
+function isCollection(access: AccessExpression, checker: CheckerAdapter): boolean {
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(access.expression));
+  const symbol = type.getSymbol();
+  if (!symbol || !collectionTypeNames.has(symbol.name)) return false;
+  if (memberSymbol(access, checker)?.declarations?.length) return true;
+  return Boolean(
+    symbol.declarations?.some((declaration: Node) => isDefaultLibrary(checker, declaration.getSourceFile())),
+  );
 }
 
 // Arrays, tuples and typed arrays have numeric indexes, but so may a custom object, whose methods the caller checks
@@ -172,8 +178,8 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
   if (mutatingArrayMethods.has(method))
     return mayBeIndexedList(callee.expression, checker) && isBuiltInMember(callee, indexedListOwner, checker);
   if (!mutatingCollectionMethods.has(method)) return false;
-  // The type name rules out untyped receivers, and the declaration a local class or interface with the same name.
-  return isCollection(callee.expression, checker) && isBuiltInMember(callee, collectionOwner, checker);
+  // The type rules out untyped receivers and local look-alikes, and the declaration a method of another owner.
+  return isCollection(callee, checker) && isBuiltInMember(callee, collectionOwner, checker);
 }
 
 function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases): object | undefined {
