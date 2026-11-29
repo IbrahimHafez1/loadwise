@@ -86,3 +86,21 @@ test('every ts member a rule reads exists on the native syntax adapter', { skip 
   }
   assert.deepEqual(missing, []);
 });
+
+test('findAncestor treats false, true and quit as TypeScript does', { skip }, async () => {
+  const { default: nativeSyntax } = await import('../../../lib/performance/engine/native-syntax.js');
+  const sourceFile = ts.createSourceFile('sample.ts', 'value;', ts.ScriptTarget.Latest, true);
+  const [statement] = sourceFile.statements;
+  assert.ok(statement && ts.isExpressionStatement(statement));
+  for (const verdict of [false, true, 'quit'] as const) {
+    const walk = (findAncestor: typeof ts.findAncestor) => {
+      const visited: ts.Node[] = [];
+      const match = findAncestor(statement.expression, (node) => {
+        visited.push(node);
+        return node === statement ? verdict : false;
+      });
+      return { match, visited };
+    };
+    assert.deepEqual(walk(nativeSyntax.findAncestor), walk(ts.findAncestor), `verdict ${verdict}`);
+  }
+});
