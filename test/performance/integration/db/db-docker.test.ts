@@ -4,15 +4,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import type { TestContext } from 'node:test';
 import { run } from '../../../../lib/performance/db/cli.js';
 import { loadSnapshot } from '../../../../lib/performance/schema/context.js';
 import type { Finding } from '../../../../lib/shared/types.js';
 import { packagePath, packageRoot } from '../../../../lib/shared/package-root.js';
+import { tempDirectory } from '../../../shared/temp-project.js';
 
 const enabled = process.env.LOADWISE_DOCKER_TESTS === '1';
 const fixtureProject = packagePath('test/performance/integration/db/fixture-project');
@@ -83,12 +82,6 @@ async function runDb(argv: string[], env: NodeJS.ProcessEnv) {
   return { code, stdout: stdout.join('\n'), stderr: stderr.join('\n') };
 }
 
-function temporaryDirectory(t: TestContext) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-db-docker-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return directory;
-}
-
 function assertNoSecrets(texts: readonly string[], secrets: readonly string[]) {
   for (const text of texts) {
     for (const secret of secrets) assert.ok(!text.includes(secret), `leaked ${secret}`);
@@ -141,7 +134,7 @@ test('PostgreSQL 18', { skip: !enabled && 'set LOADWISE_DOCKER_TESTS=1', timeout
   const checksum = async () => (await admin.query(checksumSql)).rows[0];
   const before = await checksum();
   const env = { DATABASE_URL: url };
-  const directory = temporaryDirectory(t);
+  const directory = tempDirectory(t, 'bpc-db-docker-');
   const queries = path.join(directory, 'queries.sql');
   fs.writeFileSync(queries, 'SELECT * FROM orders WHERE customer_id = 7;\n');
   const snapshotFile = path.join(directory, 'snapshot.json');

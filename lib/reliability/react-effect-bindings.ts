@@ -55,6 +55,8 @@ function stableEffectCallback(effect: CallExpression, checker: CheckerAdapter): 
     (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
   )
     return callback;
+  // A script-global variable declared elsewhere can be reassigned by any file, so its initializer proves nothing.
+  if (ts.isVariableDeclaration(declaration) && declaration.getSourceFile() !== effect.getSourceFile()) return;
 
   const callbackName = callback.text;
   const owner = ts.findAncestor(declaration.parent, ts.isFunctionLike);

@@ -637,3 +637,24 @@ test('react-state-mutated-in-place keeps the target a write had before its compu
   const original = 'let alias = items; alias[(alias = [...items], 0)] = item; setItems(items);';
   assert.deepEqual(mutationReports(original), ['react-state-mutated-in-place']);
 });
+
+test('React effect checks skip a mutable callback declared in another script file', () => {
+  const reports = (declaration: string) =>
+    withProgram(
+      'export {};',
+      {
+        ...packages,
+        'globals.ts': declaration,
+        'writer.ts': 'load = () => Promise.resolve();',
+        'view.tsx': `${reactImport}useEffect(load, []);`,
+      },
+      (program) => {
+        const sourceFile = program.getSourceFiles?.().find((file) => file.fileName.endsWith('view.tsx'));
+        assert.ok(sourceFile);
+        return checkReactBugs(sourceFile, 'view.tsx', program.getTypeChecker()).map(({ ruleId }) => ruleId);
+      },
+      { ...options, moduleDetection: ts.ModuleDetectionKind.Legacy },
+    );
+  assert.deepEqual(reports('var load: () => Promise<void> = async () => {};'), []);
+  assert.deepEqual(reports('const load = async () => {};'), ['react-async-effect-callback']);
+});
