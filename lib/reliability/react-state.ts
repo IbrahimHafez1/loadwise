@@ -214,7 +214,7 @@ function walkRunningCode(
   }
 
   function noteWrite(symbol: object) {
-    if (normalFinally && stableGuards.get(normalFinally.symbol) !== !normalFinally.value)
+    if (writes && normalFinally && stableGuards.get(normalFinally.symbol) !== !normalFinally.value)
       normalFinally.writes.add(symbol);
     forgetGuardedWrite(symbol);
     const reaching = writes?.get(symbol);
@@ -532,13 +532,16 @@ function walkRunningCode(
     const outerPending = pending;
     const outerThrown = thrown;
     const outerWrites = writes;
+    const outerGuarded = lastGuarded;
     pending = new Set();
     thrown = undefined;
     writes = undefined;
+    lastGuarded = undefined;
     tryPath(aliases, () => run(node));
     pending = outerPending;
     thrown = outerThrown;
     writes = outerWrites;
+    lastGuarded = outerGuarded;
     replaceMembers(mutated, mutatedBefore);
   }
 

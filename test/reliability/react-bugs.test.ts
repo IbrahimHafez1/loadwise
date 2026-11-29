@@ -1263,6 +1263,7 @@ test('react-state-mutated-in-place follows only the switch and guard paths that 
         guarded(`case 1: case 2: ${push} if (item === 1) break; if (item === 2) break;`),
         `if (item) ${push} if (!item) setItems(items);`,
         `if (item) ${push} item.toFixed(); if (!item) setItems(items);`,
+        `if (item) ${push} setTimeout(() => { ${push} }); if (!item) setItems(items);`,
         `if (!item) { ${push} } if (item) { setItems(items); }`,
         `if (item) {} else { ${push} } if (item) setItems(items);`,
       ],
@@ -2421,7 +2422,14 @@ test('react-state-mutated-in-place sends a guarded finally write only to compati
   const after = (guard: string) => `try { if (kind) return; } finally { if (${guard}) ${push} } setItems(items);`;
   assertFlowReports(
     [after('!kind'), after('other'), `try { if (kind) return; } finally { ${push} } setItems(items);`],
-    [after('kind'), `try { if (!kind) return; } finally { if (!kind) ${push} } setItems(items);`],
+    [
+      after('kind'),
+      `try { if (!kind) return; } finally { if (!kind) ${push} } setItems(items);`,
+      `try { if (kind) return; } finally {
+        if (kind) ${push}
+        if (!kind) setTimeout(() => { ${push} });
+      } setItems(items);`,
+    ],
   );
 });
 
