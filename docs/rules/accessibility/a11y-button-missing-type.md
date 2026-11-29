@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-An intrinsic `<button>` inside a form or with a `form` attribute is reported when it has an explicit click handler (`onClick` or `onclick`) and no `type`. Its default submit behavior can run alongside the handler.
+An intrinsic `<button>` inside a form or with a `form` attribute is reported when it has an explicit click handler (`onClick` or `onclick`) and no `type`. Its default submit behavior can run alongside the handler. The checker skips buttons with spread attributes or a static `disabled` attribute.
 
 ## How to review or fix
 
