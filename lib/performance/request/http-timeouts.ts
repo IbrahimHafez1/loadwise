@@ -1,11 +1,12 @@
 import { ts } from '../engine/compiler.js';
+import { hasPriorAxiosTimeout, importsDefaultAxios, isDefaultAxios } from './axios-timeout-defaults.js';
 import { rootRelativePath } from './node-fs-context.js';
 import { classifyExecutionContext, hasUseClientDirective } from '../../shared/analysis/execution-context.js';
 import {
+  constInitializer,
   effectiveProperty,
   isEffectivelySet,
   isUnshadowedGlobal,
-  resolveImportedBinding,
   staticFalsy,
   staticMemberName,
   staticPropertyName,
@@ -64,7 +65,7 @@ const reactHooks = new Set([
 ]);
 const browserGlobals = new Set(['window', 'document']);
 const clientFiles = new WeakMap<SourceFile, boolean>();
-const defaultTimeoutFiles = new WeakMap<SourceFile, boolean>();
+const maxFetchPrototypeDepth = 8;
 
 // The signals beside a call that explain why a missing limit may be fine.
 interface TimeoutEvidence {
@@ -188,17 +189,6 @@ function startsRootRelative(text: string): boolean {
   return text.startsWith('/') && !text.startsWith('//');
 }
 
-function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
-  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
-  if (
-    declaration &&
-    ts.isVariableDeclaration(declaration) &&
-    declaration.parent.flags & ts.NodeFlags.Const &&
-    declaration.initializer
-  )
-    return unwrapExpression(declaration.initializer);
-}
-
 // Node's fetch rejects a URL without an origin, so `fetch('/api/x')` only ever runs in a browser.
 function isRootRelativeUrl(argument: Expression, checker: CheckerAdapter): boolean {
   let url: Expression | undefined = unwrapExpression(argument);
@@ -211,84 +201,6 @@ function isRootRelativeUrl(argument: Expression, checker: CheckerAdapter): boole
   return ts.isTemplateExpression(url) && startsRootRelative(url.head.text);
 }
 
-// `import axios from 'axios'`, `const axios = require('axios')` or an alias of either, for projects
-// whose axios types do not resolve.
-function importsDefaultAxios(receiver: Identifier, checker: CheckerAdapter): boolean {
-  const binding = resolveImportedBinding(receiver, checker);
-  return binding?.module === 'axios' && (binding.exported === 'default' || binding.exported === '*');
-}
-
-function isDefaultAxios(receiver: Identifier, context: RuleContext): boolean {
-  if (context.isPackageType(receiver, ['axios'], ['AxiosStatic'])) return true;
-  const unresolved = context.checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.Any;
-  return !!unresolved && importsDefaultAxios(receiver, context.checker);
-}
-
-// `axios.defaults.timeout = …` or `axios.defaults['timeout'] = …` on the default instance.
-function isDefaultTimeoutTarget(target: Expression, context: RuleContext): boolean {
-  const timeout = unwrapExpression(target);
-  if (!(ts.isPropertyAccessExpression(timeout) || ts.isElementAccessExpression(timeout))) return false;
-  const defaults = unwrapExpression(timeout.expression);
-  if (!(ts.isPropertyAccessExpression(defaults) || ts.isElementAccessExpression(defaults))) return false;
-  const receiver = unwrapExpression(defaults.expression);
-  return (
-    staticMemberName(timeout) === 'timeout' &&
-    staticMemberName(defaults) === 'defaults' &&
-    ts.isIdentifier(receiver) &&
-    isDefaultAxios(receiver, context)
-  );
-}
-
-// A standalone `??=` leaves the initial 0 intact. An adjacent, unconditional nullish write makes it effective.
-function setsAxiosDefaultAfterNullishWrite(sourceFile: SourceFile, context: RuleContext): boolean {
-  return sourceFile.statements.some((statement, index, statements) => {
-    if (!ts.isExpressionStatement(statement)) return false;
-    const assignment = unwrapExpression(statement.expression);
-    if (
-      !ts.isBinaryExpression(assignment) ||
-      assignment.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionEqualsToken
-    )
-      return false;
-    const previous = statements[index - 1];
-    if (!previous || !ts.isExpressionStatement(previous)) return false;
-    const initial = unwrapExpression(previous.expression);
-    if (!ts.isBinaryExpression(initial) || initial.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
-    const value = unwrapExpression(initial.right);
-    const nullish =
-      value.kind === ts.SyntaxKind.NullKeyword ||
-      ts.isVoidExpression(value) ||
-      isUnshadowedGlobal(value, 'undefined', context.checker);
-    return (
-      nullish &&
-      isDefaultTimeoutTarget(initial.left, context) &&
-      isDefaultTimeoutTarget(assignment.left, context) &&
-      !staticFalsy(assignment.right, context.checker)
-    );
-  });
-}
-
-// A file that sets a default timeout on the axios instance, anywhere, limits every call through it.
-// A timeout of 0 means none in axios.
-function setsAxiosDefaultTimeout(sourceFile: SourceFile, context: RuleContext): boolean {
-  const known = defaultTimeoutFiles.get(sourceFile);
-  if (known !== undefined) return known;
-  // `??=` does not replace Axios's initial timeout of 0.
-  const assignments = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.BarBarEqualsToken];
-  let found = false;
-  (function visit(node: Node): void {
-    if (found) return;
-    found =
-      ts.isBinaryExpression(node) &&
-      assignments.includes(node.operatorToken.kind) &&
-      isDefaultTimeoutTarget(node.left, context) &&
-      !staticFalsy(node.right, context.checker);
-    if (!found) ts.forEachChild(node, visit);
-  })(sourceFile);
-  found ||= setsAxiosDefaultAfterNullishWrite(sourceFile, context);
-  defaultTimeoutFiles.set(sourceFile, found);
-  return found;
-}
-
 function isRequestObject(argument: Expression, context: RuleContext): boolean {
   return context.checker.getTypeAtLocation(argument).getSymbol()?.name === 'Request';
 }
@@ -299,17 +211,24 @@ function literalLacksLimit(literal: ObjectLiteralExpression, limitKeys: readonly
   return limitKeys.every((key) => effectiveProperty(literal, key) === undefined);
 }
 
-function mayInheritFetchSignal(literal: ObjectLiteralExpression): boolean {
-  return (
-    effectiveProperty(literal, 'signal') === undefined &&
-    literal.properties.some(
-      (property) =>
-        ts.isPropertyAssignment(property) &&
-        !ts.isComputedPropertyName(property.name) &&
-        staticPropertyName(property.name) === '__proto__' &&
-        unwrapExpression(property.initializer).kind !== ts.SyntaxKind.NullKeyword,
+function mayInheritFetchSignal(literal: ObjectLiteralExpression, checker: CheckerAdapter, depth = 0): boolean {
+  if (effectiveProperty(literal, 'signal') !== undefined) return false;
+  for (const property of literal.properties) {
+    if (
+      !ts.isPropertyAssignment(property) ||
+      ts.isComputedPropertyName(property.name) ||
+      staticPropertyName(property.name) !== '__proto__'
     )
-  );
+      continue;
+
+    const prototype = unwrapExpression(property.initializer);
+    if (prototype.kind === ts.SyntaxKind.NullKeyword) return false;
+    if (depth >= maxFetchPrototypeDepth || !ts.isObjectLiteralExpression(prototype)) return true;
+    return (
+      isEffectivelySet(prototype, 'signal', checker) !== false || mayInheritFetchSignal(prototype, checker, depth + 1)
+    );
+  }
+  return false;
 }
 
 // A const options object, unless the file may write or delete a limit property.
@@ -323,11 +242,34 @@ function unchangedOptionsLiteral(
   if (literal.getSourceFile() !== identifier.getSourceFile()) return;
   const name = identifier.text.replaceAll('$', '\\$');
   const keys = limitKeys.join('|');
+  const potentiallyTruthyKeys = limitKeys.filter((key) => {
+    const property = effectiveProperty(literal, key);
+    return (
+      !property ||
+      property === 'unknown' ||
+      property.parent !== literal ||
+      !ts.isPropertyAssignment(property) ||
+      !staticFalsy(property.initializer, checker)
+    );
+  });
+  const logicalAndWrite = potentiallyTruthyKeys.length ? `|(?:${potentiallyTruthyKeys.join('|')})\\s*&&=` : '';
   const mutation = new RegExp(
-    `\\b${name}\\s*(?:\\[|\\.\\s*(?:${keys})\\s*(?:[?]{2}|[|]{2}|&&)?=)|Object\\.assign\\(\\s*${name}\\b|` +
+    `\\b${name}\\s*(?:\\[|\\.\\s*(?:(?:${keys})\\s*(?:[?]{2}|[|]{2})?=${logicalAndWrite}))|Object\\.assign\\(\\s*${name}\\b|` +
       `\\bdelete\\s+${name}\\s*\\??\\.\\s*(?:${keys})(?![\\w$])`,
   );
-  if (!mutation.test(identifier.getSourceFile().text)) return literal;
+  const propertyDefinition = new RegExp(
+    `Object\\s*\\.\\s*defineProperty\\s*\\(\\s*${name}\\s*,\\s*(['"])(?:${keys})\\1`,
+  );
+  const source = identifier.getSourceFile().text;
+  const sameExecutionBody =
+    ts.findAncestor(literal, ts.isFunctionLike) === ts.findAncestor(identifier, ts.isFunctionLike);
+  const candidateWrites = source.slice(literal.end, sameExecutionBody ? identifier.pos : undefined);
+  const prototypeChange =
+    limitKeys.length === 1 &&
+    limitKeys[0] === 'signal' &&
+    effectiveProperty(literal, 'signal') === undefined &&
+    new RegExp(`Object\\s*\\.\\s*setPrototypeOf\\s*\\(\\s*${name}\\s*,`).test(candidateWrites);
+  if (!mutation.test(source) && !propertyDefinition.test(candidateWrites) && !prototypeChange) return literal;
 }
 
 function hasBrowserOnlyOption(literal: ObjectLiteralExpression): boolean {
@@ -444,7 +386,10 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
     if (isRootRelativeUrl(node.arguments[0], context.checker)) return;
     if (hasEnclosingAbortTimeout(node)) return;
     evidence.raced = isRacedAgainstTimer(node, context.checker);
-  } else if (!isDefaultAxios(target.receiver, context) || setsAxiosDefaultTimeout(sourceFile, context)) {
+  } else if (
+    !isDefaultAxios(target.receiver, context) ||
+    hasPriorAxiosTimeout(node, target.receiver, context.checker)
+  ) {
     return;
   }
   const options = node.arguments[target.optionsIndex];
@@ -455,7 +400,7 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
       !literal ||
       !ts.isObjectLiteralExpression(literal) ||
       !target.limitKeys.every((key) => isEffectivelySet(literal, key, context.checker) === false) ||
-      (target.library === 'fetch' && mayInheritFetchSignal(literal))
+      (target.library === 'fetch' && mayInheritFetchSignal(literal, context.checker))
     ) {
       return;
     }
