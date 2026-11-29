@@ -130,6 +130,8 @@ test('child-process-without-error-listener ignores replaced methods on the modul
     requireModule + "const alias = cp;\nalias['spawn'] = () => {};\ncp.spawn('ls');",
     "var cp = require('child_process');\nconst alias = cp;\nalias.spawn = () => {};\ncp.spawn('ls');",
     "let cp = require('child_process');\nconst alias = cp;\nalias['spawn'] = () => {};\ncp['spawn']('ls');",
+    "var cp = require('child_process');\nconst alias = cp;\nalias.spawn = () => {};\ncp = other;\nrequire('child_process').spawn('ls');",
+    "let cp = require('child_process');\nconst alias = cp;\ncp = other;\nalias.spawn = () => {};\nrequire('child_process').spawn('ls');",
   ]);
   assertFlagged([
     requireModule + "cp['spawn']('ls');",

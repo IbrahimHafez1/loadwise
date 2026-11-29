@@ -21,7 +21,8 @@ const alwaysEmitting = new Set(['spawn', 'fork']);
 const callbackAccepting = new Set(['exec', 'execFile']);
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
 
-type RequireBindings = Map<SymbolAdapter, ModuleBinding | undefined>;
+type RequireBindingEvidence = { binding: ModuleBinding; firstWrite: number | undefined };
+type RequireBindings = Map<SymbolAdapter, RequireBindingEvidence | undefined>;
 
 function isNodeRequire(expression: Expression, checker: CheckerAdapter): boolean {
   if (isUnshadowedGlobal(expression, 'require', checker)) return true;
@@ -63,23 +64,34 @@ function requiredDeclaration(declaration: Node, checker: CheckerAdapter): Module
   return owner && ts.isIdentifier(member) ? { module: owner.module, exported: member.text } : undefined;
 }
 
-// A var can have uninitialized redeclarations. A second initializer or an assignment gives it an unknown value.
-function requiredBinding(
+function firstBindingWrite(sourceFile: SourceFile, symbol: SymbolAdapter, checker: CheckerAdapter): number | undefined {
+  let firstWrite: number | undefined;
+  for (const statement of sourceFile.statements) {
+    if (!isReassigned(statement, symbol, checker)) continue;
+    // Only a top-level expression proves the write cannot run before that statement starts.
+    if (!ts.isExpressionStatement(statement)) return Number.NEGATIVE_INFINITY;
+    firstWrite ??= statement.pos;
+  }
+  return firstWrite;
+}
+
+// A var can have uninitialized redeclarations. A second initializer gives it an unknown value.
+function requireBindingEvidence(
   expression: Expression,
   checker: CheckerAdapter,
   bindings: RequireBindings,
-): ModuleBinding | undefined {
+): RequireBindingEvidence | undefined {
   const symbol = checker.getSymbolAtLocation(expression);
   if (!symbol) return;
   if (bindings.has(symbol)) return bindings.get(symbol);
   const declarations = symbol.declarations?.filter((node) => !ts.isVariableDeclaration(node) || node.initializer);
   const binding = declarations?.length === 1 ? requiredDeclaration(declarations[0], checker) : undefined;
-  const resolved =
-    binding?.module === 'child_process' && !isReassigned(expression.getSourceFile(), symbol, checker)
-      ? binding
+  const evidence =
+    binding?.module === 'child_process'
+      ? { binding, firstWrite: firstBindingWrite(expression.getSourceFile(), symbol, checker) }
       : undefined;
-  bindings.set(symbol, resolved);
-  return resolved;
+  bindings.set(symbol, evidence);
+  return evidence;
 }
 
 // The module export a callee stands for: `spawn`, `run` (an alias), `cp.spawn`, `cp['spawn']` or
@@ -91,7 +103,9 @@ function moduleExport(
 ): ModuleBinding | undefined {
   const node = unwrapExpression(expression);
   if (ts.isIdentifier(node)) {
-    const binding = resolveImportedBinding(node, checker) ?? requiredBinding(node, checker, bindings);
+    const imported = resolveImportedBinding(node, checker);
+    const required = imported ? undefined : requireBindingEvidence(node, checker, bindings);
+    const binding = imported ?? (required?.firstWrite === undefined ? required?.binding : undefined);
     return binding?.exported === 'default' ? { module: binding.module, exported: '*' } : binding;
   }
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
@@ -123,7 +137,7 @@ function memberWriteOwner(
   const statement = declaration.parent.parent;
   if (!initializer || !ts.isIdentifier(initializer) || !ts.isVariableStatement(statement)) return;
   const source = checker.getSymbolAtLocation(initializer)?.valueDeclaration;
-  // A direct alias captures the initialized namespace. Use the cached proof that the source was never reassigned.
+  // A direct alias captures the namespace value at initialization, before any provably later rebind.
   if (!source || !ts.isVariableDeclaration(source) || !source.initializer) return;
   const sourceStatement = source.parent.parent;
   if (
@@ -131,8 +145,10 @@ function memberWriteOwner(
     ts.isSourceFile(statement.parent) &&
     sourceStatement.parent === statement.parent &&
     sourceStatement.pos < statement.pos
-  )
-    return requiredBinding(initializer, checker, bindings);
+  ) {
+    const evidence = requireBindingEvidence(initializer, checker, bindings);
+    if (evidence && (evidence.firstWrite === undefined || statement.pos < evidence.firstWrite)) return evidence.binding;
+  }
 }
 
 function spawnedMember(call: CallExpression, checker: CheckerAdapter, bindings: RequireBindings): string | undefined {
