@@ -482,3 +482,25 @@ test('React effect checks preserve the callback supplied before a straight-line 
   assert.deepEqual(ruleIds(source('after')), ['react-async-effect-callback', 'react-effect-sets-state-every-render']);
   assert.deepEqual(ruleIds(source('nested')), []);
 });
+
+test('React effect callback writes follow function, redeclaration and shorthand bindings', () => {
+  const reports = (declaration: string, write: string, after: boolean) => {
+    const register = 'effect(callback, []);';
+    return ruleIds(`
+      import React from 'react';
+      const effect = React.useEffect;
+      export function View() {
+        ${declaration}
+        ${after ? register + write : write + register}
+        return null;
+      }`);
+  };
+  for (const [declaration, write] of [
+    ['async function callback(): Promise<void> {}', 'callback = () => Promise.resolve();'],
+    ['var callback: () => void = async () => {};', 'var callback: () => void = () => {};'],
+    ['let callback: () => void = async () => {};', '({ callback } = { callback: () => {} });'],
+  ]) {
+    assert.deepEqual(reports(declaration, write, false), [], write);
+    assert.deepEqual(reports(declaration, write, true), ['react-async-effect-callback'], write);
+  }
+});

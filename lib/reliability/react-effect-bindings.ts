@@ -1,7 +1,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { REACT_EFFECTS, REACT_MODULES } from '../performance/frontend/frontend-helpers.js';
 import { resolveImportedBinding, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { isAccess } from './source-helpers.js';
+import { isAccess, isAssignmentOperator } from './source-helpers.js';
 import type { CallExpression, Expression, Node } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
@@ -47,39 +47,57 @@ function stableEffectCallback(effect: CallExpression, checker: CheckerAdapter): 
   if (!callback || !ts.isIdentifier(callback)) return callback;
   const symbol = checker.getSymbolAtLocation(callback);
   const declaration = symbol?.declarations?.[0];
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isVariableDeclarationList(declaration.parent))
+  if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isFunctionDeclaration(declaration)))
     return callback;
-  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const) return callback;
+  if (
+    ts.isVariableDeclaration(declaration) &&
+    ts.isVariableDeclarationList(declaration.parent) &&
+    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  )
+    return callback;
 
   const callbackName = callback.text;
-  const owner = ts.findAncestor(declaration, ts.isFunctionLike);
+  const owner = ts.findAncestor(declaration.parent, ts.isFunctionLike);
   const scope = owner ?? declaration.getSourceFile();
   const statementList = owner ? ('body' in owner ? owner.body : undefined) : scope;
   const registration = effect.parent;
+  const initialStatement = ts.isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
   // Nested execution can reorder writes relative to registration.
   const straightLineRegistration =
     ts.isExpressionStatement(registration) &&
     registration.parent === statementList &&
-    declaration.parent.parent.parent === statementList &&
-    declaration.end <= registration.pos;
+    initialStatement.parent === statementList &&
+    initialStatement.end <= registration.pos;
+
+  function laterStatement(statement: Node) {
+    return straightLineRegistration && statement.parent === statementList && statement.pos >= registration.end;
+  }
 
   function hasWrite(node: Node): boolean {
-    if (
-      ts.isIdentifier(node) &&
-      node.text === callbackName &&
-      ts.isAssignmentTarget(node) &&
-      checker.getSymbolAtLocation(node) === symbol
-    ) {
-      const assignment = node.parent;
-      const statement = assignment.parent;
-      const isLaterDirectWrite =
-        straightLineRegistration &&
-        ts.isBinaryExpression(assignment) &&
-        assignment.left === node &&
-        ts.isExpressionStatement(statement) &&
-        statement.parent === statementList &&
-        statement.pos >= registration.end;
-      return !isLaterDirectWrite;
+    if (ts.isVariableDeclaration(node) && node !== declaration && node.initializer && ts.isIdentifier(node.name)) {
+      if (node.name.text === callbackName && checker.getSymbolAtLocation(node.name) === symbol)
+        return !ts.isVariableStatement(node.parent.parent) || !laterStatement(node.parent.parent);
+    }
+    if (ts.isIdentifier(node) && node.text === callbackName && ts.isAssignmentTarget(node)) {
+      const parent = node.parent;
+      const target =
+        ts.isShorthandPropertyAssignment(parent) && parent.name === node
+          ? checker.getShorthandAssignmentValueSymbol(parent)
+          : checker.getSymbolAtLocation(node);
+      if (target === symbol) {
+        const statement = ts.findAncestor(node, ts.isStatement);
+        const assignment = statement && ts.isExpressionStatement(statement) && unwrapExpression(statement.expression);
+        return !(
+          statement &&
+          assignment &&
+          ts.isBinaryExpression(assignment) &&
+          isAssignmentOperator(assignment.operatorToken.kind) &&
+          ts.findAncestor(node, ts.isFunctionLike) === owner &&
+          node.pos >= assignment.left.pos &&
+          node.end <= assignment.left.end &&
+          laterStatement(statement)
+        );
+      }
     }
     return ts.forEachChild(node, hasWrite) ?? false;
   }
