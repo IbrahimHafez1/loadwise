@@ -4,6 +4,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
+import { forEachExecutedNode, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type {
   BinaryExpression,
   Block,
@@ -84,15 +85,17 @@ function unionAdmitsUndefined(type: TypeAdapter): boolean {
   return type.isUnion() && (type.types ?? []).some((member) => (member.flags & ts.TypeFlags.Undefined) !== 0);
 }
 
+function hasAsyncModifier(node: Node): boolean {
+  return (
+    ts.canHaveModifiers(node) &&
+    !!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
+  );
+}
+
 // Only an async function unwraps a returned promise; a plain function hands the promise itself to its caller.
 function isInsideAsyncFunction(node: Node): boolean {
   for (let current = node.parent; current; current = current.parent) {
-    if (ts.isFunctionLike(current)) {
-      return (
-        ts.canHaveModifiers(current) &&
-        !!ts.getModifiers(current)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-      );
-    }
+    if (ts.isFunctionLike(current)) return hasAsyncModifier(current);
   }
   return false;
 }
@@ -144,8 +147,10 @@ function isPlainAssignment(node: Node): node is BinaryExpression {
   return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 }
 
-// The variable declarations an assignment target writes, including those inside destructuring patterns.
-function assignedDeclarations(target: Node, checker: CheckerAdapter): Node[] {
+// The variable declarations an assignment target writes, including those inside destructuring patterns and wrappers
+// such as `(value)` or `value!`.
+function assignedDeclarations(written: Node, checker: CheckerAdapter): Node[] {
+  const target = unwrapExpression(written);
   if (ts.isIdentifier(target)) {
     const declaration = checker.getSymbolAtLocation(target)?.valueDeclaration;
     return declaration ? [declaration] : [];
@@ -178,24 +183,31 @@ function assignedWithin(statement: SwitchStatement, checker: CheckerAdapter): Se
   return declarations;
 }
 
-const conditionalFlowKinds = new Set([
-  ts.SyntaxKind.IfStatement,
-  ts.SyntaxKind.ConditionalExpression,
-  ts.SyntaxKind.ForStatement,
-  ts.SyntaxKind.ForInStatement,
-  ts.SyntaxKind.ForOfStatement,
-  ts.SyntaxKind.WhileStatement,
-  ts.SyntaxKind.DoStatement,
-  ts.SyntaxKind.CaseClause,
-  ts.SyntaxKind.DefaultClause,
-  ts.SyntaxKind.TryStatement,
-  ts.SyntaxKind.CatchClause,
-]);
-const shortCircuitOperators = new Set([
-  ts.SyntaxKind.AmpersandAmpersandToken,
-  ts.SyntaxKind.BarBarToken,
-  ts.SyntaxKind.QuestionQuestionToken,
-]);
+// Kinds are read when called: the native compiler numbers them differently and is selected after this module loads.
+function isConditionalFlow(node: Node): boolean {
+  return (
+    ts.isIfStatement(node) ||
+    ts.isConditionalExpression(node) ||
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node) ||
+    ts.isWhileStatement(node) ||
+    ts.isDoStatement(node) ||
+    ts.isCaseClause(node) ||
+    ts.isDefaultClause(node) ||
+    ts.isTryStatement(node) ||
+    ts.isCatchClause(node)
+  );
+}
+
+function isShortCircuit(node: BinaryExpression): boolean {
+  const kind = node.operatorToken.kind;
+  return (
+    kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+    kind === ts.SyntaxKind.BarBarToken ||
+    kind === ts.SyntaxKind.QuestionQuestionToken
+  );
+}
 
 // The condition of an `if` or a ternary is evaluated on every path; only its branches are conditional.
 function isConditionOf(statement: Node, child: Node): boolean {
@@ -203,26 +215,26 @@ function isConditionOf(statement: Node, child: Node): boolean {
   return ts.isConditionalExpression(statement) && statement.condition === child;
 }
 
-// Whether the node runs on every path through the function body: not behind a branch, a loop, a short-circuit or a nested
-// function that may never be called.
+// Whether a node that runs with the function body (see forEachExecutedNode) runs on every path through it: not behind a
+// branch, a loop, a short-circuit or a class.
 function runsUnconditionally(node: Node, body: Block): boolean {
   for (let current = node; current !== body; current = current.parent) {
     const parent = current.parent;
-    if (ts.isFunctionLike(parent) || ts.isClassLike(parent)) return false;
-    if (conditionalFlowKinds.has(parent.kind) && !isConditionOf(parent, current)) return false;
-    if (
-      ts.isBinaryExpression(parent) &&
-      parent.right === current &&
-      shortCircuitOperators.has(parent.operatorToken.kind)
-    )
-      return false;
+    if (ts.isClassLike(parent)) return false;
+    // A supplied argument can skip a default, and an async body may suspend before this node.
+    if (ts.isParameter(parent) || (ts.isFunctionLike(parent) && hasAsyncModifier(parent))) return false;
+    if (isConditionalFlow(parent) && !isConditionOf(parent, current)) return false;
+    if (ts.isBinaryExpression(parent) && parent.right === current && isShortCircuit(parent)) return false;
   }
   return true;
 }
 
+// `value = 1`, `(value) = 1` or `value! = 1`.
 function isAssignmentTarget(identifier: Node): boolean {
-  const parent = identifier.parent;
-  return isPlainAssignment(parent) && parent.left === identifier;
+  let target = identifier;
+  while (unwrapExpression(target.parent) === identifier) target = target.parent;
+  const parent = target.parent;
+  return isPlainAssignment(parent) && parent.left === target;
 }
 
 // The declaration a read of the identifier resolves to. A declaration's own name is not a read, and a shorthand
@@ -257,9 +269,19 @@ function leavesUnsetValueRead(
   if ((declaredType.flags & undefinedAdmittingFlags) !== 0 || unionAdmitsUndefined(declaredType)) return false;
   let assignedElsewhere = false;
   let readAfter = false;
-  walkNodes(body, (node) => {
-    if (isPlainAssignment(node) && !isWithin(node, statement.caseBlock) && runsUnconditionally(node, body)) {
-      assignedElsewhere = assignedElsewhere || assignedDeclarations(node.left, checker).includes(declaration);
+  const firstReturnEnds = new Map<Node, number>();
+  forEachExecutedNode(body, (node) => {
+    if (ts.isReturnStatement(node)) {
+      const owner = ts.findAncestor(node, ts.isFunctionLike);
+      if (owner && owner !== body.parent && !firstReturnEnds.has(owner)) firstReturnEnds.set(owner, node.end);
+    }
+    if (!assignedElsewhere && isPlainAssignment(node) && !isWithin(node, statement.caseBlock)) {
+      // A return in an invoked function can skip its write while execution continues after the call.
+      const hasEarlierReturn = ts.findAncestor(node, (parent) => (firstReturnEnds.get(parent) ?? Infinity) <= node.pos);
+      assignedElsewhere =
+        !hasEarlierReturn &&
+        runsUnconditionally(node, body) &&
+        assignedDeclarations(node.left, checker).includes(declaration);
     }
     if (!ts.isIdentifier(node) || node.getStart() < statement.end || isAssignmentTarget(node)) return;
     // `typeof value` in a type position names the variable without reading it.

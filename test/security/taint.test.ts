@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import { withContext, sinkArgument, stubs } from './helpers.js';
 import { withProgram } from '../performance/helpers.js';
 import { createTaint } from '../../lib/security/taint/index.js';
+import { createResolutionCache } from '../../lib/security/taint/resolution-cache.js';
 import * as ts from 'typescript';
 import type { Expression, Node, SourceFile } from 'typescript';
-import type { ProgramAdapter, SecurityRuleContext, SinkKind } from '../../lib/shared/types.js';
+import type { ProgramAdapter, SecurityRuleContext, SinkKind, TaintResult, TaintState } from '../../lib/shared/types.js';
 
 const sinkDeclaration = 'declare function sink(value: unknown): void;';
 
@@ -306,6 +307,76 @@ test('a cycle does not cache a miss', () => {
     return calls.map((call) => Boolean(context.taint.trace(call, 'sql')));
   });
   assert.deepEqual(labels, [true, true]);
+});
+
+test('cyclic writes can reuse clean lookups while their dependencies are active', () => {
+  const source = expressRoute(
+    [
+      'const record: Record<string, string> = {};',
+      ...Array.from({ length: 7 }, (_, index) => `record.field${index} = record.field${index} || defaultValue();`),
+      'sink(record.input);',
+    ].join('\n'),
+    'declare function defaultValue(): string;',
+  );
+  withProgram(source, stubs.express, (program: ProgramAdapter, sourceFile: SourceFile) => {
+    const checker = program.getTypeChecker();
+    let typeLookups = 0;
+    const observed: ProgramAdapter = {
+      ...program,
+      getTypeChecker: () => ({
+        ...checker,
+        getTypeAtLocation(node: Node) {
+          typeLookups++;
+          return checker.getTypeAtLocation(node);
+        },
+      }),
+    };
+    assert.equal(createTaint(observed).trace(sinkArgument(sourceFile), 'sql'), undefined);
+    assert.ok(typeLookups < 700, `revisited too many expressions: ${typeLookups} type lookups`);
+  });
+});
+
+test('dense clean cycles reuse misses as blockers finish', () => {
+  const state: TaintState = { sinkKind: 'sql', hops: 0 };
+  for (const size of [7, 10, 13]) {
+    const expressions = Array.from({ length: size }, () => ts.factory.createIdentifier('value'));
+    let evaluations = 0;
+    const resolve = createResolutionCache(() => {
+      evaluations++;
+      for (const expression of expressions) resolve(expression, state);
+      return undefined;
+    });
+    assert.equal(resolve(expressions[0], state), undefined);
+    assert.ok(evaluations <= size, `${size} expressions required ${evaluations} evaluations`);
+  }
+});
+
+test('a finished clean blocker passes on its dependency on a later source', () => {
+  const state: TaintState = { sinkKind: 'sql', hops: 0 };
+  const identify = ts.factory.createIdentifier;
+  const root = identify('root');
+  const outer = identify('outer');
+  const middle = identify('middle');
+  const inner = identify('inner');
+  const reader = identify('reader');
+  const source = { parameter: 0, steps: [], hops: 0 } satisfies TaintResult;
+  const resolve = createResolutionCache((expression) => {
+    if (expression === root) {
+      resolve(outer, state);
+      return resolve(reader, state);
+    }
+    if (expression === outer) {
+      resolve(middle, state);
+      resolve(reader, state);
+      return source;
+    }
+    if (expression === middle) {
+      resolve(inner, state);
+      return resolve(outer, state);
+    }
+    return resolve(expression === inner ? middle : inner, state);
+  });
+  assert.equal(resolve(root, state), source);
 });
 
 test('a spread does not hide later fields', () => {

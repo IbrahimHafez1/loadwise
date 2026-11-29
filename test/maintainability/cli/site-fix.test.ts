@@ -237,6 +237,7 @@ test('high-branch-complexity fix applies every exact simplification and reports 
   assert.match(text, /record\.name \|\|= "anonymous";/);
   assert.match(text, /if \(input\.blocked \|\| input\.deleted\) return -1;/);
   assert.match(text, /const verified = !!input\.email;/);
+  assert.match(text, /Loadwise high-branch-complexity:/);
   const rewritten = load(text).score;
   const original = load(source).score;
   for (const input of [{ level: 3, email: 'x' }, { blocked: true }, { deleted: 1, name: 'n' }, { level: 10 }]) {
@@ -245,6 +246,78 @@ test('high-branch-complexity fix applies every exact simplification and reports 
     assert.equal(rewritten(first), original(second));
     assert.deepEqual(first, second);
   }
+});
+
+test('branch fixes add a rationale when discounted guards clear the finding', (context) => {
+  const source = [
+    'function score(input) {',
+    '  if (input.blocked) return -1;',
+    '  if (input.deleted) return -1;',
+    ...Array.from({ length: 18 }, (_, index) => `  if (input.level === ${index}) return ${index};`),
+    '  return input.level;',
+    '}',
+    'module.exports = { score };',
+  ].join('\n');
+  const directory = project(context, { 'score.cjs': source });
+  const [finding] = ruleFindings(directory, 'high-branch-complexity');
+  const fix = fixOf(finding);
+  assert.match(fixNoteOf(fix), /from 21 to 20/);
+  const text = fixedFiles(directory, fix)['score.cjs'];
+  assert.match(text, /Loadwise high-branch-complexity:/);
+  assert.doesNotMatch(fixNoteOf(fix), /Extract the remaining decisions/);
+  fs.writeFileSync(path.join(directory, 'score.cjs'), text);
+  assert.equal(ruleFindings(directory, 'high-branch-complexity').length, 0);
+});
+
+test('partial branch fixes leave the remaining complexity visible without adding a comment', (context) => {
+  const source = [
+    'function score(input) {',
+    '  let points = 0;',
+    '  const record = input;',
+    '  if (!record.name) record.name = "anonymous";',
+    '  if (input.blocked) return -1;',
+    '  if (input.deleted) return -1;',
+    '  const verified = input.email ? true : false;',
+    ...Array.from({ length: 13 }, (_, index) => `  if (input.level === ${index}) points += ${index};`),
+    '  return points + (verified ? 1 : 0);',
+    '}',
+    'module.exports = { score };',
+  ].join('\n');
+  const directory = project(context, { 'score.cjs': source });
+  const [finding] = ruleFindings(directory, 'high-branch-complexity');
+  const fix = fixOf(finding);
+  assert.match(fixNoteOf(fix), /from 19 to 16/);
+  assert.match(fixNoteOf(fix), /Extract the remaining decisions/);
+  const text = fixedFiles(directory, fix)['score.cjs'];
+  assert.doesNotMatch(text, /Loadwise high-branch-complexity:/);
+  fs.writeFileSync(path.join(directory, 'score.cjs'), text);
+  assert.match(ruleFindings(directory, 'high-branch-complexity')[0].message, /branch complexity of 16/);
+});
+
+test('partial nesting fixes still leave deep-control-flow visible without adding a comment', (context) => {
+  const source = [
+    'function first(groups) {',
+    '  for (const group of groups) {',
+    '    for (const row of group) {',
+    '      for (const cell of row) {',
+    '        if (cell.enabled) {',
+    '          if (cell.valid) {',
+    '            if (cell.last) return cell;',
+    '          }',
+    '        }',
+    '      }',
+    '    }',
+    '  }',
+    '}',
+    'module.exports = { first };',
+  ].join('\n');
+  const directory = project(context, { 'first.cjs': source });
+  const [finding] = ruleFindings(directory, 'deep-control-flow');
+  const text = fixedFiles(directory, fixOf(finding))['first.cjs'];
+  assert.doesNotMatch(text, /Loadwise deep-control-flow:/);
+  assert.notEqual(text, source);
+  fs.writeFileSync(path.join(directory, 'first.cjs'), text);
+  assert.equal(ruleFindings(directory, 'deep-control-flow').length, 1);
 });
 
 test('literal cases that repeat the default preserve decoding and its side effects', (context) => {
