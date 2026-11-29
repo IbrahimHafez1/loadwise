@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { withPrismaPackageInventory } from './schema/prisma-owners.js';
 import { analyzeFile } from './analyze.js';
 import { analyzeFile as analyzeReliabilityFile } from '../reliability/analyze.js';
 import { repositoryRoot, standaloneFindings } from '../reliability/standalone-sources.js';
@@ -352,7 +353,11 @@ function runAnalyzers({
   return findings;
 }
 
-function analyzeProgram({
+function analyzeProgram(options: ProgramScanOptions): ScanResult {
+  return withPrismaPackageInventory(() => scanProgram(options));
+}
+
+function scanProgram({
   program,
   inputs = program.getRootFileNames(),
   scanned = new Set<string>(),
@@ -409,7 +414,11 @@ function standaloneReliabilityFindings(
 
 // `project` is one config or an array of them. `onlyFiles` limits the roots of each config to the changed files;
 // imports still resolve through the config.
-function analyzeSources({
+function analyzeSources(options: SourceScanOptions): ScanResult {
+  return withPrismaPackageInventory(() => scanSources(options));
+}
+
+function scanSources({
   project,
   files,
   standaloneFiles = [],
