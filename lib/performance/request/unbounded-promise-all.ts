@@ -1,0 +1,381 @@
+import { ts } from '../engine/compiler.js';
+import { declaredTypeNode } from '../collections/collection-bindings.js';
+import { hasSmallReadonlyTuple } from '../collections/collection-bounds.js';
+import { standardInterface } from '../collections/repeated.js';
+import {
+  effectiveProperty,
+  isUnshadowedGlobal,
+  staticMemberName,
+  staticPropertyName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
+import {
+  MAX_SOURCE_DEPTH,
+  constSource,
+  containsMatchingNode,
+  enclosingLoop,
+  isGlobalMethodCall,
+  isStatementLoop,
+  valueSymbol,
+} from './phase5-ast.js';
+import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
+
+const COLLECTION_TRANSFORMS = new Set(['map', 'flatMap', 'filter', 'sort', 'toSorted', 'reverse', 'toReversed']);
+const COLLECTION_SOURCES = new Set(['findMany', 'find', 'readdir']);
+
+const CONCURRENCY_LIMITER_PACKAGES = new Set([
+  'p-limit',
+  'p-map',
+  '@supercharge/promise-pool',
+  'bottleneck',
+  'p-queue',
+]);
+const CONCURRENCY_LIMITER_NAMES = /^(?:pLimit|limit|limiter|concurrencyLimit|pMap|PromisePool)$/i;
+
+function hasConcurrencyLimiterImport(sourceFile: SourceFile): boolean {
+  for (const stmt of sourceFile.statements) {
+    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      if (CONCURRENCY_LIMITER_PACKAGES.has(stmt.moduleSpecifier.text)) return true;
+    }
+  }
+  return false;
+}
+
+function isChunkingLoop(loopNode: Node): boolean {
+  if (!isStatementLoop(loopNode)) return false;
+  return containsMatchingNode(
+    loopNode,
+    (node) =>
+      (ts.isPropertyAccessExpression(node) && node.name.text === 'slice') ||
+      (ts.isIdentifier(node) && /(?:chunk|batch)/i.test(node.text)),
+    false,
+  );
+}
+
+function usesConcurrencyLimiter(arg: Expression, sourceFile: SourceFile): boolean {
+  const hasLimiterCall = containsMatchingNode(
+    arg,
+    (node) =>
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      CONCURRENCY_LIMITER_NAMES.test(node.expression.text),
+    false,
+  );
+  if (hasLimiterCall) return true;
+  if (!hasConcurrencyLimiterImport(sourceFile)) return false;
+  return containsMatchingNode(arg, (node) => ts.isCallExpression(node) && ts.isIdentifier(node.expression), false);
+}
+
+function isUndefinedSeparator(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
+  const value = unwrapExpression(expression);
+  if (!ts.isIdentifier(value)) return false;
+  if (value.text === 'undefined') return isUnshadowedGlobal(value, 'undefined', checker);
+  if (depth >= MAX_SOURCE_DEPTH) return false;
+  const declaration = valueSymbol(value, checker)?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  const source = constSource(value, checker);
+  return source !== undefined && isUndefinedSeparator(source, checker, depth + 1);
+}
+
+function literalSliceIndex(expression: Expression): number | undefined {
+  const value = unwrapExpression(expression);
+  if (ts.isNumericLiteral(value)) {
+    const index = Number(value.text.replaceAll('_', ''));
+    if (Number.isFinite(index)) return Math.trunc(index);
+  }
+  if (ts.isPrefixUnaryExpression(value)) {
+    const operand = unwrapExpression(value.operand);
+    if (!ts.isNumericLiteral(operand)) return;
+    const index = literalSliceIndex(operand);
+    if (index === undefined) return;
+    if (value.operator === ts.SyntaxKind.MinusToken) return -index;
+    if (value.operator === ts.SyntaxKind.PlusToken) return index;
+  }
+}
+
+function sliceCanPreserveUnboundedSize(call: CallExpression, checker: CheckerAdapter): boolean {
+  const [start, end] = call.arguments;
+  const startIndex =
+    start === undefined || isUnshadowedGlobal(unwrapExpression(start), 'undefined', checker)
+      ? 0
+      : literalSliceIndex(start);
+  // A negative start caps the tail length. A negative end only drops items from that tail.
+  if (startIndex === undefined || startIndex < 0) return false;
+  if (end === undefined || isUnshadowedGlobal(unwrapExpression(end), 'undefined', checker)) return true;
+  const endIndex = literalSliceIndex(end);
+  return endIndex !== undefined && endIndex < 0;
+}
+
+function isRequestReference(
+  expression: Expression,
+  checker: CheckerAdapter,
+  depth: number,
+  allowProperties = false,
+): boolean {
+  const value = unwrapExpression(expression);
+  if (allowProperties && (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)))
+    return isRequestReference(value.expression, checker, depth, allowProperties);
+  if (allowProperties && ts.isAwaitExpression(value))
+    return isRequestReference(value.expression, checker, depth, allowProperties);
+  if (allowProperties && ts.isCallExpression(value)) return isRequestJsonCall(value, checker, depth);
+  if (!ts.isIdentifier(value)) return false;
+  const source = constSource(value, checker);
+  return source
+    ? depth < MAX_SOURCE_DEPTH && isRequestReference(source, checker, depth + 1, allowProperties)
+    : /^(?:req|request)$/.test(value.text);
+}
+
+function isRequestJsonCall(call: CallExpression, checker: CheckerAdapter, depth: number): boolean {
+  const callee = unwrapExpression(call.expression);
+  return (
+    call.arguments.length === 0 &&
+    (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+    staticMemberName(callee) === 'json' &&
+    isRequestReference(callee.expression, checker, depth)
+  );
+}
+
+function hasRequestArrayLikeLength(input: Expression, checker: CheckerAdapter, depth: number): boolean {
+  const literal = unwrapExpression(input);
+  if (!ts.isObjectLiteralExpression(literal)) return false;
+  // An unknown key, spread, or supplied prototype can install an iterator and bypass the length.
+  if (
+    !literal.properties.every((property) => {
+      const name = staticPropertyName(property.name);
+      return name !== undefined && name !== '__proto__';
+    })
+  )
+    return false;
+  const property = effectiveProperty(literal, 'length');
+  if (!property || property === 'unknown') return false;
+  const length = ts.isPropertyAssignment(property)
+    ? property.initializer
+    : ts.isShorthandPropertyAssignment(property)
+      ? property.name
+      : undefined;
+  return (
+    length !== undefined &&
+    isRequestReference(length, checker, depth, true) &&
+    (checker.getTypeAtLocation(length).flags & ts.TypeFlags.NumberLike) !== 0
+  );
+}
+
+function flatMapExpandsRequestCollection(call: CallExpression, checker: CheckerAdapter, depth: number): boolean {
+  const callback = unwrapExpression(call.arguments[0]);
+  if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return false;
+  const isUnboundedArray = (result: Expression): boolean =>
+    isUnboundedCollection(result, checker, depth) && checker.isArrayType(checker.getTypeAtLocation(result));
+  return ts.isBlock(callback.body)
+    ? containsMatchingNode(
+        callback.body,
+        (node) => ts.isReturnStatement(node) && node.expression !== undefined && isUnboundedArray(node.expression),
+      )
+    : isUnboundedArray(callback.body);
+}
+
+function directlyUsesCollection(statement: Node, identifier: Identifier, checker: CheckerAdapter): boolean {
+  let expression: Expression | undefined;
+  if (ts.isExpressionStatement(statement) || ts.isReturnStatement(statement)) expression = statement.expression;
+  if (ts.isVariableStatement(statement) && statement.declarationList.declarations.length === 1)
+    expression = statement.declarationList.declarations[0].initializer;
+
+  let root = unwrapExpression(expression);
+  if (root && ts.isAwaitExpression(root)) root = unwrapExpression(root.expression);
+  if (!root || !ts.isCallExpression(root) || root.arguments.length !== 1) return false;
+  if (!isGlobalMethodCall(root, 'Promise', 'all', checker)) return false;
+
+  const mapping = unwrapExpression(root.arguments[0]);
+  if (mapping === identifier) return true;
+  if (!ts.isCallExpression(mapping) || mapping.arguments.length !== 1) return false;
+  const callee = unwrapExpression(mapping.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  if (staticMemberName(callee) !== 'map' || unwrapExpression(callee.expression) !== identifier) return false;
+  // Evaluating a callback factory or a second argument could grow the array before map reads its length.
+  const callback = unwrapExpression(mapping.arguments[0]);
+  return ts.isIdentifier(callback) || ts.isArrowFunction(callback) || ts.isFunctionExpression(callback);
+}
+
+function precedingCollectionStatement(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
+  const statement = ts.findAncestor(identifier, (node) => node.parent && ts.isBlock(node.parent));
+  if (!statement || !ts.isBlock(statement.parent) || !directlyUsesCollection(statement, identifier, checker)) return;
+  const statements = statement.parent.statements;
+  return statements.find((candidate, index) => statements[index + 1] === statement);
+}
+
+function isFreshLiteralAlias(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const previous = precedingCollectionStatement(identifier, checker);
+  if (!previous || !ts.isVariableStatement(previous) || previous.declarationList.declarations.length !== 1)
+    return false;
+  const [declaration] = previous.declarationList.declarations;
+  if (valueSymbol(identifier, checker)?.declarations?.[0] !== declaration) return false;
+  const source = constSource(identifier, checker);
+  return (
+    source !== undefined &&
+    ts.isArrayLiteralExpression(source) &&
+    source.elements.every((element) => !ts.isSpreadElement(element))
+  );
+}
+
+function directlyTruncatedBeforeUse(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const previous = precedingCollectionStatement(identifier, checker);
+  if (!previous || !ts.isExpressionStatement(previous)) return false;
+  const call = unwrapExpression(previous.expression);
+  if (!ts.isCallExpression(call) || call.arguments.length !== 1) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  if (staticMemberName(callee) !== 'splice') return false;
+  const receiver = unwrapExpression(callee.expression);
+  const symbol = valueSymbol(identifier, checker);
+  if (!symbol || !ts.isIdentifier(receiver) || valueSymbol(receiver, checker) !== symbol) return false;
+  const start = literalSliceIndex(call.arguments[0]);
+  // Array.splice(start) retains at most start elements for a nonnegative start.
+  return start !== undefined && start >= 0 && standardInterface(call, checker) === 'Array';
+}
+
+function hasDeclaredReadonlyTupleBound(value: Expression, checker: CheckerAdapter): boolean {
+  if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return false;
+  let receiver: Expression = value.expression;
+  while (
+    ts.isParenthesizedExpression(receiver) ||
+    ts.isPropertyAccessExpression(receiver) ||
+    ts.isElementAccessExpression(receiver)
+  ) {
+    receiver = receiver.expression;
+  }
+  // Trust the declared property of a direct parameter, not a tuple asserted on an input or receiver.
+  if (!ts.isIdentifier(receiver)) return false;
+  const root = valueSymbol(receiver, checker)?.declarations?.[0];
+  const member = staticMemberName(value);
+  if (!root || !ts.isParameter(root) || member === undefined) return false;
+  const receiverType = checker.getTypeAtLocation(value.expression);
+  if (receiverType.isUnion()) return false;
+  const declarations = receiverType.getProperty(member)?.declarations;
+  return declarations?.length === 1 && hasSmallReadonlyTuple(declaredTypeNode(declarations[0]));
+}
+
+function copiesUnboundedCollection(expression: Expression, checker: CheckerAdapter, depth: number): boolean {
+  const value = unwrapExpression(expression);
+  return !hasDeclaredReadonlyTupleBound(value, checker) && isUnboundedCollection(value, checker, depth);
+}
+
+function isUnboundedCollection(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
+  const value = unwrapExpression(expression);
+  if (ts.isIdentifier(value)) {
+    const source = constSource(value, checker);
+    return source
+      ? depth < MAX_SOURCE_DEPTH &&
+          !directlyTruncatedBeforeUse(value, checker) &&
+          isUnboundedCollection(source, checker, depth + 1)
+      : /^(?:req|request)$/.test(value.text);
+  }
+  if (ts.isArrayLiteralExpression(value))
+    return value.elements.some(
+      (element) => ts.isSpreadElement(element) && copiesUnboundedCollection(element.expression, checker, depth),
+    );
+  if (ts.isAwaitExpression(value)) return isUnboundedCollection(value.expression, checker, depth);
+  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
+    return isUnboundedCollection(value.expression, checker, depth);
+  return ts.isCallExpression(value) && isUnboundedCollectionCall(value, checker, depth);
+}
+
+function isUnboundedCollectionCall(value: CallExpression, checker: CheckerAdapter, depth: number): boolean {
+  const callee = unwrapExpression(value.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  const method = staticMemberName(callee);
+  if (method === undefined) return false;
+  if (method === 'from' && isUnshadowedGlobal(unwrapExpression(callee.expression), 'Array', checker)) {
+    const [input] = value.arguments;
+    return (
+      input !== undefined &&
+      (copiesUnboundedCollection(input, checker, depth) || hasRequestArrayLikeLength(input, checker, depth))
+    );
+  }
+  if (
+    (method === 'keys' || method === 'values' || method === 'entries') &&
+    isUnshadowedGlobal(unwrapExpression(callee.expression), 'Object', checker)
+  ) {
+    const [input] = value.arguments;
+    return input !== undefined && isRequestReference(input, checker, depth, true);
+  }
+  if (COLLECTION_SOURCES.has(method)) {
+    const owner = method === 'find' ? standardInterface(value, checker) : undefined;
+    if (owner !== 'Array' && owner !== 'ReadonlyArray') return true;
+    // A request batch can itself be unbounded. The size of an outer transformed list says nothing
+    // about the size of each element it produces.
+    const selectedType = checker.getNonNullableType(checker.getTypeAtLocation(value));
+    return checker.isArrayType(selectedType) && isRequestReference(callee.expression, checker, depth, true);
+  }
+  if (method === 'json') return isRequestJsonCall(value, checker, depth);
+  if (method === 'split') {
+    const [separator, limit] = value.arguments;
+    if (!separator || ts.isSpreadElement(separator)) return false;
+    return (
+      !isUndefinedSeparator(separator, checker) &&
+      (!limit || isUnshadowedGlobal(unwrapExpression(limit), 'undefined', checker)) &&
+      isUnboundedCollection(callee.expression, checker, depth)
+    );
+  }
+  // A transform's receiver determines its input size. Callback captures and other arguments do not.
+  if (
+    (COLLECTION_TRANSFORMS.has(method) || (method === 'slice' && sliceCanPreserveUnboundedSize(value, checker))) &&
+    isUnboundedCollection(callee.expression, checker, depth)
+  )
+    return true;
+  return method === 'flatMap' && flatMapExpandsRequestCollection(value, checker, depth);
+}
+
+const DB_QUERY_METHODS = new Set([
+  'query',
+  'execute',
+  'findUnique',
+  'findUniqueOrThrow',
+  'findFirst',
+  'findFirstOrThrow',
+  'findMany',
+  'findOne',
+  'findById',
+]);
+
+function isDbQueryInMap(arg: Expression): boolean {
+  if (!ts.isCallExpression(arg) || !ts.isPropertyAccessExpression(arg.expression)) return false;
+  if (arg.expression.name.text !== 'map') return false;
+  return containsMatchingNode(
+    arg,
+    (node) =>
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      DB_QUERY_METHODS.has(node.expression.name.text),
+    false,
+  );
+}
+
+function checkUnboundedPromiseAll(
+  call: CallExpression,
+  sourceFile: SourceFile,
+  context: PerformanceRuleContext,
+  cliReason?: string,
+): void {
+  if (!isGlobalMethodCall(call, 'Promise', 'all', context.checker) || call.arguments.length === 0) return;
+  const arg = unwrapExpression(call.arguments[0]);
+  if (ts.isArrayLiteralExpression(arg)) return;
+  if (
+    ts.isIdentifier(arg) &&
+    (isFreshLiteralAlias(arg, context.checker) || directlyTruncatedBeforeUse(arg, context.checker))
+  )
+    return;
+  const loop = enclosingLoop(call);
+  if (loop && isChunkingLoop(loop)) return;
+  if (usesConcurrencyLimiter(arg, sourceFile)) return;
+  if (isDbQueryInMap(arg)) return;
+  if (ts.isCallExpression(arg) && !isUnboundedCollection(arg, context.checker)) return;
+  const reason = cliReason;
+  context.report(
+    call,
+    'unbounded-promise-all',
+    'Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.',
+    reason,
+  );
+}
+
+export { checkUnboundedPromiseAll };
