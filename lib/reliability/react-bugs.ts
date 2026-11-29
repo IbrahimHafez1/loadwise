@@ -377,10 +377,16 @@ function flipped(branch: ServerBranch | undefined): ServerBranch | undefined {
 }
 
 // Which branch of `condition` only runs on the server (`typeof window === 'undefined'` is true there, `!==` is false).
-function serverBranchOf(condition: Expression, checker: CheckerAdapter): ServerBranch | undefined {
+function serverBranchOf(
+  condition: Expression,
+  checker: CheckerAdapter,
+  isWithinAssertion = false,
+): ServerBranch | undefined {
   const target = unwrapExpression(condition);
+  // The `isServer` name alone is weak evidence, so an asserted flag does not get the benefit of it.
+  const isAsserted = isWithinAssertion || target !== withoutParentheses(condition);
   if (ts.isPrefixUnaryExpression(target) && target.operator === ts.SyntaxKind.ExclamationToken)
-    return flipped(serverBranchOf(target.operand, checker));
+    return flipped(serverBranchOf(target.operand, checker, isAsserted));
   if (ts.isBinaryExpression(target)) {
     const kind = target.operatorToken.kind;
     const isEquals = kind === ts.SyntaxKind.EqualsEqualsEqualsToken || kind === ts.SyntaxKind.EqualsEqualsToken;
@@ -394,7 +400,7 @@ function serverBranchOf(condition: Expression, checker: CheckerAdapter): ServerB
     return isNotEquals ? 'whenFalse' : undefined;
   }
   const flag = ts.isPropertyAccessExpression(target) ? target.name : target;
-  const isServerFlag = ts.isIdentifier(flag) && flag.text === 'isServer';
+  const isServerFlag = !isAsserted && ts.isIdentifier(flag) && flag.text === 'isServer';
   return isServerFlag || target.getText() === 'import.meta.env.SSR' ? 'whenTrue' : undefined;
 }
 

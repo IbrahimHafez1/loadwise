@@ -638,6 +638,185 @@ test('react-state-mutated-in-place keeps the target a write had before its compu
   assert.deepEqual(mutationReports(original), ['react-state-mutated-in-place']);
 });
 
+const mutationRule = ['react-state-mutated-in-place'];
+
+function assertMutationReports(flagged: string[], quiet: string[]) {
+  for (const statements of flagged) assert.deepEqual(mutationReports(statements), mutationRule, statements);
+  for (const statements of quiet) assert.deepEqual(mutationReports(statements), [], statements);
+}
+
+function stateReports(state: string, statements: string): string[] {
+  return ruleIds(`${reactImport}export function View() {
+    const [items, setItems] = useState${state};
+    function update(item: number) {
+      ${statements}
+    }
+    return null;
+  }`);
+}
+
+test('next-server-env-in-client does not trust an asserted isServer flag by name', () => {
+  const reports = (guard: string) =>
+    ruleIds(
+      `'use client';\nconst isServer = true;\nexport const value = ${guard} ? process.env.DATABASE_URL : '';`,
+      'client.ts',
+    );
+  assert.deepEqual(reports('isServer'), []);
+  assert.deepEqual(reports('(isServer)'), []);
+  assert.deepEqual(reports('(isServer as boolean)'), ['next-server-env-in-client']);
+  assert.deepEqual(reports('isServer!'), ['next-server-env-in-client']);
+  assert.deepEqual(reports('!((!isServer) as boolean)'), ['next-server-env-in-client']);
+});
+
+test('react-state-mutated-in-place checks the receiver of an array method name', () => {
+  for (const statements of ["items['push'](item); setItems(items);", 'items.push(item); setItems(items);'])
+    assert.deepEqual(stateReports('({ push: (value: number) => value })', statements), [], statements);
+  for (const state of ['<[number, number]>([1, 2])', '(new Uint8Array(4))', '<number[] | undefined>([])'])
+    assert.deepEqual(stateReports(state, 'items!.sort(); setItems(items);'), mutationRule, state);
+  const untyped = `${reactImport}export function View() {
+    const [items, setItems] = useState([]);
+    function update() { items['push'](1); setItems(items); }
+    return null;
+  }`;
+  const withoutReactTypes = withProgram(
+    'export {};',
+    { 'view.tsx': untyped },
+    (program) => {
+      const sourceFile = program.getSourceFiles?.().find((file) => file.fileName.endsWith('view.tsx'));
+      assert.ok(sourceFile);
+      return checkReactBugs(sourceFile, 'view.tsx', program.getTypeChecker()).map(({ ruleId }) => ruleId);
+    },
+    options,
+  );
+  assert.deepEqual(withoutReactTypes, mutationRule);
+});
+
+test('react-state-mutated-in-place skips a logical assignment that cannot write', () => {
+  assertMutationReports(
+    ['items.length ||= item; setItems(items);', 'items.length &&= item; setItems(items);'],
+    ['(items as number[]).length ??= item; setItems(items);'],
+  );
+  const initialized = stateReports('<{ list?: number[] }>({})', 'items.list ??= []; setItems(items);');
+  assert.deepEqual(initialized, mutationRule);
+});
+
+test('react-state-mutated-in-place keeps deferred callback mutations out of the caller', () => {
+  assertMutationReports(
+    [
+      "queueMicrotask(() => { items['push'](item); setItems(items); });",
+      'items.push(item); setTimeout(() => setItems(items));',
+      "[item].forEach((value) => items['push'](value)); setItems(items);",
+    ],
+    [
+      "queueMicrotask(() => { items['push'](item); }); setItems(items);",
+      'setTimeout(function () { items.push(item); }, 0); setItems(items);',
+      'Promise.resolve().then(() => items.push(item)); setItems(items);',
+    ],
+  );
+});
+
+test('react-state-mutated-in-place captures the receiver before its computed keys run', () => {
+  const state = '<number[][]>([])';
+  const copy = 'items.map((row) => [...row])';
+  const copied = `let alias = ${copy}; alias[(alias = items, 0)]['push'](item); setItems(items);`;
+  assert.deepEqual(stateReports(state, copied), []);
+  const original = `let alias = items; alias[(alias = ${copy}, 0)]['push'](item); setItems(items);`;
+  assert.deepEqual(stateReports(state, original), mutationRule);
+});
+
+test('react-state-mutated-in-place runs a for increment after the body', () => {
+  const loop = (body: string) => `for (let i = 0; i < 1; i++, alias = items) { ${body} }`;
+  assertMutationReports(
+    [
+      `let alias = items; ${loop("alias['push'](item);")} setItems(items);`,
+      `let alias = [...items]; ${loop('')} alias.push(item); setItems(items);`,
+    ],
+    [`let alias = [...items]; ${loop("alias['push'](item);")} setItems(items);`],
+  );
+});
+
+test('react-state-mutated-in-place trusts a one-branch alias only outside later conditions', () => {
+  const maybe = 'let alias = [...items]; if (item > 0) alias = items;';
+  assertMutationReports(
+    [
+      `${maybe} alias.push(item); setItems(items);`,
+      `${maybe} if (item > 1) { item += 1; } alias.push(item); setItems(items);`,
+      'let alias = [...items]; if (item > 0) alias = items; else alias = items; if (item <= 0) { alias.push(item); setItems(items); }',
+    ],
+    [
+      `${maybe} if (!(item > 0)) { alias['push'](item); setItems(items); }`,
+      `${maybe} if (item > 0) return; alias.push(item); setItems(items);`,
+      `${maybe} const second = alias; if (item <= 0) { second.push(item); } setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place ignores a replaced state binding', () => {
+  const view = (statements: string) =>
+    ruleIds(`${reactImport}export function View() {
+      let [items, setItems] = useState<number[]>([]);
+      function update(item: number) {
+        ${statements}
+      }
+      return null;
+    }`);
+  for (const statements of [
+    "items['push'](item); items = [...items]; setItems(items);",
+    'items = [...items]; items.push(item); setItems(items);',
+    'items.push(item); if (item > 0) { items = []; } else { items = [item]; } setItems(items);',
+  ])
+    assert.deepEqual(view(statements), [], statements);
+  for (const statements of [
+    'items.push(item); setItems(items); items = [];',
+    'items.push(item); if (item > 0) { items = []; } setItems(items);',
+    'const original = items; items.push(item); items = []; items = original; setItems(items);',
+  ])
+    assert.deepEqual(view(statements), mutationRule, statements);
+});
+
+function setterReports(keyword: 'const' | 'let' | 'var', statements: string): string[] {
+  return ruleIds(`${reactImport}export function View() {
+    ${keyword} [items, setItems] = useState<number[]>([]);
+    ${statements}
+    return null;
+  }`);
+}
+
+const setterUses = [
+  {
+    use: "function update(item: number) { items['push'](item); setItems(items); }",
+    rule: 'react-state-mutated-in-place',
+  },
+  { use: 'useEffect(() => { setItems([]); });', rule: 'react-effect-sets-state-every-render' },
+];
+
+test('React state checks match a setter binding that is never replaced', () => {
+  for (const { use, rule } of setterUses) {
+    for (const keyword of ['const', 'let', 'var'] as const)
+      assert.deepEqual(setterReports(keyword, use), [rule], `${keyword}: ${use}`);
+    for (const unrelated of [
+      'const copy = setItems;',
+      'function reset(setItems: () => void) { setItems = () => {}; }',
+      '{ let setItems = () => {}; setItems = () => {}; }',
+    ])
+      assert.deepEqual(setterReports('let', `${unrelated} ${use}`), [rule], `${unrelated} ${use}`);
+  }
+});
+
+test('React state checks skip a setter binding that is replaced', () => {
+  for (const { use } of setterUses) {
+    for (const replacement of [
+      'setItems = () => {};',
+      '[setItems] = [() => {}];',
+      '({ setItems } = { setItems: () => {} });',
+      'for (setItems of []) {}',
+      'function replace() { setItems = () => {}; }',
+    ])
+      assert.deepEqual(setterReports('let', `${replacement} ${use}`), [], `${replacement} ${use}`);
+    assert.deepEqual(setterReports('var', `var setItems = () => {}; ${use}`), [], use);
+  }
+});
+
 test('React effect checks skip a mutable callback declared in another script file', () => {
   const reports = (declaration: string) =>
     withProgram(
