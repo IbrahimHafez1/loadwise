@@ -10,6 +10,7 @@ import { isAccess, isAssignmentOperator, isIgnoredSource, withoutParentheses } f
 import type { AccessExpression } from './source-helpers.js';
 import type {
   ArrowFunction,
+  BinaryExpression,
   Block,
   CallExpression,
   Expression,
@@ -337,11 +338,12 @@ function isCallbackArgument(node: Node): boolean {
 // Callbacks passed straight to a call (`items.forEach(...)`) run as part of the function; a nested helper that is
 // only declared does not, and is checked as a function of its own.
 // Two branches of one `if` or `?:` never both run, so each is walked with the facts known before the branch.
-// A call's receiver is fixed before its arguments run, so `beforeArguments` sees the aliases as they were then.
+// A call's receiver and an assignment's target are fixed before the arguments or value run, so `beforeOperands` sees
+// the aliases as they were then.
 function walkRunningCode(
   root: Node,
   visit: (node: Node) => void,
-  beforeArguments: (call: CallExpression) => void,
+  beforeOperands: (node: CallExpression | BinaryExpression) => void,
   branches: BranchTracker,
 ) {
   (function walk(node: Node): void {
@@ -356,8 +358,12 @@ function walkRunningCode(
       branches.end(exclusive.second);
     } else if (ts.isCallExpression(node)) {
       walk(node.expression);
-      beforeArguments(node);
+      beforeOperands(node);
       node.arguments.forEach(walk);
+    } else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
+      walk(node.left);
+      beforeOperands(node);
+      walk(node.right);
     } else {
       ts.forEachChild(node, walk);
     }
@@ -457,13 +463,14 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
     const mutated = new Set<object>();
     const aliases = new Map<object, object>();
     const setterCalls: { call: CallExpression; setter: StateSetter }[] = [];
-    const calledOn = new Map<CallExpression, object>();
+    const writtenTo = new Map<Node, object>();
     // Source order puts the mutation before the setter call it feeds; a mutation after the call is another update.
     walkRunningCode(
       node.body,
       (inner: Node) => {
         recordAlias(inner, checker, aliases);
-        const symbol = ts.isCallExpression(inner) ? calledOn.get(inner) : mutatedSymbolOf(inner, checker, aliases);
+        const isCapturedEarly = ts.isCallExpression(inner) || ts.isBinaryExpression(inner);
+        const symbol = isCapturedEarly ? writtenTo.get(inner) : mutatedSymbolOf(inner, checker, aliases);
         if (symbol) mutated.add(symbol);
         if (!ts.isCallExpression(inner)) return;
         const setter = stateSetterCalledBy(inner, checker);
@@ -472,9 +479,9 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
         if (checker.getSymbolAtLocation(argument) === setter.stateSymbol && mutated.has(setter.stateSymbol))
           setterCalls.push({ call: inner, setter });
       },
-      (call) => {
-        const receiver = mutatedSymbolOf(call, checker, aliases);
-        if (receiver) calledOn.set(call, receiver);
+      (operation) => {
+        const target = mutatedSymbolOf(operation, checker, aliases);
+        if (target) writtenTo.set(operation, target);
       },
       branchTrackerFor(mutated, aliases),
     );

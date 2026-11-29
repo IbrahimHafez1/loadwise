@@ -621,3 +621,12 @@ test('react-state-mutated-in-place does not carry aliases from a loop exit into 
     assert.deepEqual(mutationReports(mutatedBeforeExit), ['react-state-mutated-in-place'], jump);
   }
 });
+
+test('react-state-mutated-in-place keeps the target a write had before its value ran', () => {
+  for (const operator of ['=', '+=']) {
+    const copied = `let alias = [...items]; alias[0] ${operator} (alias = items, item); setItems(items);`;
+    assert.deepEqual(mutationReports(copied), [], operator);
+    const original = `let alias = items; alias[0] ${operator} (alias = [], item); setItems(items);`;
+    assert.deepEqual(mutationReports(original), ['react-state-mutated-in-place'], operator);
+  }
+});
