@@ -1,7 +1,12 @@
 import { ts } from '../engine/compiler.js';
 import { enclosingRequestHandler } from '../request/request-handlers.js';
 import { findRepeatOwner } from './repeated.js';
-import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import {
+  forEachExecutedNode,
+  isUnshadowedGlobal,
+  staticMemberName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
 import type { CallExpression, Expression, Identifier, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
@@ -11,7 +16,7 @@ const MESSAGE =
 
 // `JSON.parse(...)`, `JSON['parse'](...)` or `(JSON).parse(...)` on the global JSON.
 function isGlobalJsonCall(node: Node, methodName: string, checker: CheckerAdapter): node is CallExpression {
-  if (!ts.isCallExpression(node)) return false;
+  if (!ts.isCallExpression(node) || node.arguments.length !== 1 || ts.isSpreadElement(node.arguments[0])) return false;
   const callee = unwrapExpression(node.expression);
   return (
     (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
@@ -21,7 +26,7 @@ function isGlobalJsonCall(node: Node, methodName: string, checker: CheckerAdapte
 }
 
 function isSingleArgumentStringify(node: Node, checker: CheckerAdapter): boolean {
-  return isGlobalJsonCall(node, 'stringify', checker) && node.arguments.length === 1;
+  return isGlobalJsonCall(node, 'stringify', checker);
 }
 
 function isConstDeclaration(declaration: VariableDeclaration): boolean {
@@ -29,16 +34,43 @@ function isConstDeclaration(declaration: VariableDeclaration): boolean {
   return ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
 }
 
-// Counts every identifier spelled like `name`, shadows and property names included, so an
-// unrelated match can only keep the rule quiet.
-function sameNameCount(name: Identifier, scope: Node): number {
-  let count = 0;
-  const visit = (node: Node): void => {
-    if (ts.isIdentifier(node) && node !== name && node.text === name.text) count += 1;
-    ts.forEachChild(node, visit);
-  };
-  visit(scope);
-  return count;
+function hasOtherReference(
+  argument: Identifier,
+  declaration: VariableDeclaration,
+  scope: Node,
+  checker: CheckerAdapter,
+): boolean {
+  function visit(node: Node): boolean | undefined {
+    if (ts.isIdentifier(node) && node !== argument && node !== declaration.name && node.text === argument.text) {
+      const symbol = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
+      if (symbol?.declarations?.includes(declaration)) return true;
+    }
+    return ts.forEachChild(node, visit);
+  }
+  return visit(scope) === true;
+}
+
+function sharesRepeatedExecution(initializer: Expression, parse: CallExpression, checker: CheckerAdapter): boolean {
+  const parseOwner = findRepeatOwner(parse, checker);
+  if (parseOwner) {
+    const stringifyOwner = findRepeatOwner(initializer, checker);
+    if (!stringifyOwner) return false;
+    for (let owner: typeof parseOwner | undefined = parseOwner; owner; owner = findRepeatOwner(owner, checker)) {
+      if (owner === stringifyOwner) return true;
+    }
+    return false;
+  }
+  const handler = enclosingRequestHandler(parse);
+  if (!handler?.body) return false;
+  let executesStringify = false;
+  let executesParse = false;
+  forEachExecutedNode(handler.body, (node) => {
+    if (node === initializer) executesStringify = true;
+    if (node === parse) executesParse = true;
+  });
+  return executesStringify && executesParse;
 }
 
 // `const text = JSON.stringify(value); JSON.parse(text)` with `text` read nowhere else, so the string
@@ -49,19 +81,13 @@ function isTwoStepStringify(argument: Expression, parse: CallExpression, checker
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
   if (!isConstDeclaration(declaration) || !declaration.initializer) return false;
   if (!isSingleArgumentStringify(unwrapExpression(declaration.initializer), checker)) return false;
-  const repeatOwner = findRepeatOwner(parse, checker);
-  if (
-    repeatOwner
-      ? findRepeatOwner(declaration.initializer, checker) !== repeatOwner
-      : ts.findAncestor(declaration, ts.isFunctionLike) !== ts.findAncestor(parse, ts.isFunctionLike)
-  )
-    return false;
+  if (!sharesRepeatedExecution(declaration.initializer, parse, checker)) return false;
   const scope = ts.findAncestor(declaration, (node) => ts.isBlock(node) || ts.isSourceFile(node));
-  return !!scope && sameNameCount(declaration.name, scope) === 1;
+  return !!scope && !hasOtherReference(argument, declaration, scope, checker);
 }
 
 function isRoundTrip(node: Node, checker: CheckerAdapter): boolean {
-  if (!isGlobalJsonCall(node, 'parse', checker) || node.arguments.length !== 1) return false;
+  if (!isGlobalJsonCall(node, 'parse', checker)) return false;
   const inner = unwrapExpression(node.arguments[0]);
   return isSingleArgumentStringify(inner, checker) || isTwoStepStringify(inner, node, checker);
 }

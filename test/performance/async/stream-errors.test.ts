@@ -352,3 +352,37 @@ test('number fix inserts a 400 guard after the declaration', onBundledEngine, (c
     /const page = Number\(req\.query\.page\);\n\s*if \(!Number\.isFinite\(page\)\) return res\.status\(400\)\.json\(\{ error: 'Invalid page' \}\);/,
   );
 });
+
+test('traces nested fields from request sources and ignores unrelated root properties', () => {
+  const sources = [
+    'export function decode(req: any) { const { payload: { raw } } = req.body; return JSON.parse(raw); }',
+    'export function decode(req: any) { const { body: { payload: { raw } } } = req; return JSON.parse(raw); }',
+  ];
+  for (const source of sources) assert.equal(parse(source).length, 1, source);
+  assert.deepEqual(
+    parse('export function decode(req: any) { const { user: { raw } } = req; return JSON.parse(raw); }'),
+    [],
+  );
+});
+
+test('does not follow original request provenance after a destructured binding is reassigned', () => {
+  const source =
+    'export function decode(req: { body: { raw: string } }) { let { raw } = req.body; raw = "{}"; return JSON.parse(raw); }';
+  assert.deepEqual(parse(source), []);
+});
+
+test('distinguishes a string length from a request object field named length', () => {
+  const source =
+    'export function decode(req: { body: string }) { const { length } = req.body; return JSON.parse(String(length)); }';
+  const objectField = source.replace('body: string', 'body: { length: string }');
+  assert.deepEqual(parse(source), []);
+  assert.equal(parse(objectField).length, 1);
+});
+
+test('distinguishes string length in a nested request field from object length input', () => {
+  const source =
+    'export function decode(req: { body: string }) { const { body: { length } } = req; return JSON.parse(String(length)); }';
+  const objectField = source.replace('body: string', 'body: { length: string }');
+  assert.deepEqual(parse(source), []);
+  assert.equal(parse(objectField).length, 1);
+});

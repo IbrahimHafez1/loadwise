@@ -517,12 +517,22 @@ function destructuredRequestField(
   checker: CheckerAdapter,
   depth: number,
 ): OutsideInputKind | undefined {
-  const pattern = element.parent;
-  const variable = pattern.parent;
-  if (element.dotDotDotToken || !ts.isObjectBindingPattern(pattern) || !ts.isIdentifier(element.name)) return;
-  if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer) return;
+  let root = element;
+  while (true) {
+    if (root.dotDotDotToken || !ts.isObjectBindingPattern(root.parent)) return;
+    const owner = root.parent.parent;
+    if (!ts.isBindingElement(owner)) break;
+    root = owner;
+  }
+  const variable = root.parent.parent;
+  if (!ts.isVariableDeclaration(variable) || !variable.initializer) return;
+  if (!(variable.parent.flags & ts.NodeFlags.Const)) return;
   const source = unwrapExpression(variable.initializer);
-  const field = element.propertyName ? staticPropertyName(element.propertyName) : element.name.text;
+  const field = staticPropertyName(root.propertyName ?? (ts.isIdentifier(root.name) ? root.name : undefined));
+  const leafField = staticPropertyName(
+    element.propertyName ?? (ts.isIdentifier(element.name) ? element.name : undefined),
+  );
+  if (leafField === 'length' && checker.getTypeAtLocation(element.parent).flags & ts.TypeFlags.StringLike) return;
   if (ts.isIdentifier(source)) {
     const parameter = checker.getSymbolAtLocation(source)?.declarations?.find(ts.isParameter);
     if (parameter && hasRequestDecorator(parameter)) return 'request';

@@ -114,3 +114,60 @@ test('reports a two-step clone in the handler but skips parsing in a deferred ca
     [6],
   );
 });
+
+test('ignores spread arguments with unknown or multiple runtime arguments', () => {
+  const findings = check(`
+    export function run(items: object[]) {
+      for (const item of items) {
+        const text = JSON.stringify(...([item, ['id']] as const));
+        JSON.parse(text);
+        JSON.parse(...([JSON.stringify(item), (key: string, value: unknown) => value] as const));
+      }
+    }
+  `);
+  assert.deepEqual(findings, []);
+});
+
+test('ignores a two-step clone split across a handler and a deferred instance initializer', () => {
+  const findings = check(`
+    export function run(req: any, res: any) {
+      const snapshot = JSON.stringify(req.body);
+      return class { value = JSON.parse(snapshot); };
+    }
+  `);
+  assert.deepEqual(findings, []);
+});
+
+test('ignores unrelated names but recognizes a real shorthand use of the stringified binding', () => {
+  const findings = check(
+    [
+      'export function run(items: object[]) {',
+      '  for (const item of items) {',
+      '    const text = JSON.stringify(item);',
+      '    void { text: 1 };',
+      '    { const text = 1; void text; }',
+      '    JSON.parse(text);',
+      '    const reused = JSON.stringify(item);',
+      '    void { reused };',
+      '    JSON.parse(reused);',
+      '  }',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [6],
+  );
+});
+
+test('recognizes a clone repeated by an outer item callback', () => {
+  const findings = check(`
+    export function run(items: object[], sizes: number[]) {
+      return items.map((item) => {
+        const text = JSON.stringify(item);
+        return sizes.map(() => JSON.parse(text));
+      });
+    }
+  `);
+  assert.equal(findings.length, 1);
+});
