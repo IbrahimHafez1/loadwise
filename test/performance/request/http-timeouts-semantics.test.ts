@@ -258,3 +258,26 @@ test('axios default evidence follows module handlers and standalone blocks', () 
     assert.equal(count(header + source), 1, source);
   }
 });
+
+test('executed local resets and Object.assign invalidate the Axios timeout default', () => {
+  const header = "import axios from 'axios';\n";
+  const configured = 'axios.defaults.timeout = 5000;';
+  const request = "axios.get('/x');";
+  for (const setup of [
+    'function reset() { axios.defaults.timeout = 0; } reset();',
+    'const reset = () => { axios.defaults.timeout = 0; }; reset();',
+    'Object.assign(axios.defaults, { timeout: 0 });',
+    'const config = axios.defaults; Object.assign(config, { ...{ timeout: 0 } });',
+    'Object.assign(axios, { defaults: { timeout: 0 } });',
+  ]) {
+    assert.equal(count(header + configured + setup + request), 1, setup);
+  }
+  for (const setup of [
+    'function reset() { axios.defaults.timeout = 0; }',
+    'function prepare() { return 1; } prepare();',
+    'Object.assign(axios.defaults, { headers: {} });',
+    'function run(Object: { assign(...args: unknown[]): void }) { Object.assign(axios.defaults, { timeout: 0 }); }',
+  ]) {
+    assert.equal(count(header + configured + setup + request), 0, setup);
+  }
+});

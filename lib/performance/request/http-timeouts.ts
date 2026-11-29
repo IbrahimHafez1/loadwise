@@ -81,6 +81,8 @@ interface AxiosTimeoutScope {
 
 const defaultTimeoutScopes = new WeakMap<Block | SourceFile, AxiosTimeoutScope>();
 const conciseBodyMutations = new WeakMap<Expression, boolean>();
+type AxiosCallMutation = 'none' | 'timeout' | 'defaults';
+const localHelperMutations = new WeakMap<Block | Expression, AxiosCallMutation>();
 const maxFetchPrototypeDepth = 8;
 
 // The signals beside a call that explain why a missing limit may be fine.
@@ -290,10 +292,67 @@ function axiosTimeoutValue(expression: Expression, checker: CheckerAdapter): Axi
   return 'unknown';
 }
 
+function objectAssignMutation(call: CallExpression, checker: CheckerAdapter): AxiosCallMutation {
+  const callee = unwrapExpression(call.expression);
+  if (
+    !(ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) ||
+    staticMemberName(callee) !== 'assign' ||
+    !isUnshadowedGlobal(unwrapExpression(callee.expression), 'Object', checker)
+  )
+    return 'none';
+
+  const [target, ...sources] = call.arguments;
+  if (!target || sources.length === 0) return 'none';
+  const receiver = unwrapExpression(target);
+  const replacesDefaults = ts.isIdentifier(receiver) && importsDefaultAxios(receiver, checker);
+  if (!replacesDefaults && !isAxiosDefaults(receiver, checker)) return 'none';
+
+  const key = replacesDefaults ? 'defaults' : 'timeout';
+  const mayWrite = sources.some((source) => {
+    const value = unwrapExpression(source);
+    return !ts.isObjectLiteralExpression(value) || effectiveProperty(value, key) !== undefined;
+  });
+  if (!mayWrite) return 'none';
+  return replacesDefaults ? 'defaults' : 'timeout';
+}
+
+function localHelperMutation(call: CallExpression, checker: CheckerAdapter): AxiosCallMutation {
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isIdentifier(callee)) return 'none';
+  const declarations = checker.getSymbolAtLocation(callee)?.declarations;
+  if (!declarations || declarations.length !== 1) return 'none';
+  const [declaration] = declarations;
+  if (declaration.getSourceFile() !== call.getSourceFile()) return 'none';
+
+  const helper = ts.isFunctionDeclaration(declaration)
+    ? declaration
+    : ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const
+      ? unwrapExpression(declaration.initializer)
+      : undefined;
+  if (
+    !helper ||
+    (!ts.isFunctionDeclaration(helper) && !ts.isFunctionExpression(helper) && !ts.isArrowFunction(helper)) ||
+    !helper.body ||
+    helper.asteriskToken
+  )
+    return 'none';
+
+  const cached = localHelperMutations.get(helper.body);
+  if (cached !== undefined) return cached;
+  // Inspect one resolved helper body. Do not follow a chain of helper calls.
+  const result = axiosTimeoutAfterNode(helper.body, { timeout: 'unknown', mayHaveBeenReplaced: false }, checker, false);
+  let mutation: AxiosCallMutation = 'none';
+  if (result.mayHaveBeenReplaced) mutation = 'defaults';
+  else if (result.mutates) mutation = 'timeout';
+  localHelperMutations.set(helper.body, mutation);
+  return mutation;
+}
+
 function axiosTimeoutAfterNode(
   body: Statement | Expression,
   previous: AxiosDefaultsState,
   checker: CheckerAdapter,
+  inspectLocalHelpers = true,
 ): { timeout: AxiosTimeoutState; mayHaveBeenReplaced: boolean; mutates: boolean; calls: boolean } {
   const direct = ts.isExpressionStatement(body) ? unwrapExpression(body.expression) : undefined;
   let timeout = previous.timeout;
@@ -301,7 +360,18 @@ function axiosTimeoutAfterNode(
   let mutates = false;
   let calls = false;
   forEachExecutedNode(body, (node) => {
-    if (ts.isCallExpression(node) || ts.isNewExpression(node)) calls = true;
+    if (ts.isCallExpression(node)) {
+      calls = true;
+      const assignment = objectAssignMutation(node, checker);
+      const mutation = assignment === 'none' && inspectLocalHelpers ? localHelperMutation(node, checker) : assignment;
+      if (mutation !== 'none') {
+        mayHaveBeenReplaced ||= mutation === 'defaults';
+        timeout = 'unknown';
+        mutates = true;
+      }
+    } else if (ts.isNewExpression(node)) {
+      calls = true;
+    }
     if (
       (ts.isDeleteExpression(node) ||
         ts.isPostfixUnaryExpression(node) ||
