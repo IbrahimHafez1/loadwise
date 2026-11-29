@@ -218,21 +218,36 @@ test('the callback fix logs with console.error, or logger when the file has one'
   assert.match(fixHelpers().requireOnlyChange(logged).after, /logger\.error\(error\);/);
 });
 
-test('the callback fix leaves statements after the last await outside the try', onBundledEngine, (context) => {
-  const source = `declare function exit(code: number): void;
+test(
+  'the callback fix is withheld when trailing statements need an explicit failure policy',
+  onBundledEngine,
+  (context) => {
+    const source = `declare function exit(code: number): void;
+declare function markReady(): void;
 process.on('SIGINT', async () => {
   await load();
   exit(130);
 });
-`;
-  const [finding] = scan(context, source).filter((item) => item.ruleId === CALLBACK_RULE);
-  const { before, after } = fixHelpers().requireOnlyChange(finding);
-  assert.equal(before, 'await load();');
-  assert.equal(after, ['try {', '  await load();', '} catch (error) {', '  console.error(error);', '}'].join('\n'));
-  const fixed = source.replace(finding.fix?.changes[0].before ?? '', () => finding.fix?.changes[0].after ?? '');
-  assert.match(fixed, /\n {2}\}\n {2}exit\(130\);\n\}\);/);
-  assert.deepEqual(callbackFindings(fixed), []);
+process.on('message', async () => {
+  await load();
+  markReady();
 });
+setTimeout(async () => {
+  await load();
+  throw new Error('failed after load');
+}, 1000);
+setInterval(async () => {
+  interface State { ready: boolean }
+  type CurrentState = State;
+  await load();
+  const state: CurrentState = { ready: true };
+}, 1000);
+`;
+    const findings = scan(context, source).filter((item) => item.ruleId === CALLBACK_RULE);
+    assert.equal(findings.length, 4);
+    for (const finding of findings) assert.equal(finding.fix, undefined);
+  },
+);
 
 test(
   'the callback fix is withheld when a later statement reads a binding the try would scope',

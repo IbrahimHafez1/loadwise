@@ -1,13 +1,4 @@
-import {
-  requireReview,
-  ts,
-  ancestor,
-  bindingNames,
-  hasMultilineTemplate,
-  lineStart,
-  indentationAt,
-  mentionsIdentifier,
-} from './helpers.js';
+import { requireReview, ts, ancestor, hasMultilineTemplate, lineStart, indentationAt } from './helpers.js';
 import type { ArrowFunction, FunctionExpression, Node, SourceFile, Statement } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -29,13 +20,8 @@ function flaggedFunction(node: Node): ArrowFunction | FunctionExpression | undef
   );
 }
 
-// Replaces the first `count` statements of a multi-line block body (all of them by default) with
-// the same statements inside try/catch.
-function wrapBodyEdit(
-  fn: ArrowFunction | FunctionExpression,
-  catchStatement: string,
-  count?: number,
-): TextEdit | undefined {
+// Replaces the statements of a multi-line block body with the same statements inside try/catch.
+function wrapBodyEdit(fn: ArrowFunction | FunctionExpression, catchStatement: string): TextEdit | undefined {
   const body = fn.body;
   if (!body || !ts.isBlock(body) || body.statements.length === 0) return;
   const sourceFile = fn.getSourceFile();
@@ -43,11 +29,9 @@ function wrapBodyEdit(
   // Re-indenting lines would change the content of a multi-line template literal.
   if (hasMultilineTemplate(sourceFile, body.getStart(), body.end)) return;
   const first = body.statements[0];
-  const lastIndex = (count ?? body.statements.length) - 1;
-  const last = body.statements[lastIndex];
-  const next = body.statements[lastIndex + 1];
+  const last = body.statements[body.statements.length - 1];
   const openLine = lineOf(sourceFile, body.getStart());
-  const closeLine = next ? lineOf(sourceFile, next.getStart()) : lineOf(sourceFile, body.end - 1);
+  const closeLine = lineOf(sourceFile, body.end - 1);
   if (lineOf(sourceFile, first.getStart()) === openLine || lineOf(sourceFile, last.end) === closeLine) return;
   const statementIndent = indentationAt(text, first.getStart());
   const closeIndent = indentationAt(text, body.end - 1);
@@ -108,40 +92,15 @@ function containsOwnAwait(statement: Statement): boolean {
   return found;
 }
 
-function declaredNames(statement: Statement): string[] {
-  if (ts.isVariableStatement(statement))
-    return statement.declarationList.declarations.flatMap((declaration) => [...bindingNames(declaration.name)]);
-  if (
-    (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement)) &&
-    statement.name
-  )
-    return [statement.name.text];
-  return [];
-}
-
-// How many leading statements to wrap: through the last one that awaits, so statements after it
-// still run when the awaited work fails. Undefined when a later statement reads a binding the try
-// block would scope away.
-function awaitedPrefixLength(fn: ArrowFunction | FunctionExpression): number | undefined {
-  if (!ts.isBlock(fn.body)) return;
-  const statements = fn.body.statements;
-  let count = statements.length;
-  while (count > 0 && !containsOwnAwait(statements[count - 1])) count--;
-  if (count === 0) return;
-  const names = statements.slice(0, count).flatMap(declaredNames);
-  const trailing = statements.slice(count);
-  if (names.some((name) => trailing.some((statement) => mentionsIdentifier(statement, name)))) return;
-  return count;
-}
-
 function callbackTryCatch({ node }: SiteFixInput): FixResult | undefined {
   if (!node) return;
   const fn = flaggedFunction(node);
-  if (!fn) return;
-  const count = awaitedPrefixLength(fn);
-  if (count === undefined) return;
+  if (!fn || !ts.isBlock(fn.body)) return;
+  // Trailing work can be success-only or cleanup. Leave that failure policy to the author.
+  const last = fn.body.statements[fn.body.statements.length - 1];
+  if (!last || !containsOwnAwait(last)) return;
   const log = usesLogger(fn.getSourceFile()) ? 'logger.error(error);' : 'console.error(error);';
-  const wrap = wrapBodyEdit(fn, log, count);
+  const wrap = wrapBodyEdit(fn, log);
   if (!wrap) return;
   return {
     edits: [wrap],
