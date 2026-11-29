@@ -311,10 +311,19 @@ function leadOfLibraryCall(
   );
   const input = member && isMethod ? member.receiver : call.arguments?.[0];
   if (!input) return;
-  const cutsStart = cutsPrefix(call, name);
+  const keepsWholeString =
+    member &&
+    (name === 'toString' || (name === 'slice' && call.arguments?.length === 0)) &&
+    declarations.every(
+      (declaration) =>
+        ts.isInterfaceDeclaration(declaration.parent) &&
+        declaration.parent.name.text === 'String' &&
+        isDefaultLibrary(context.checker, declaration.getSourceFile()),
+    );
+  const cutsStart = !keepsWholeString && cutsPrefix(call, name);
   // `location.hash.slice(0, 80)` still starts with `#`.
   const keepsStart = SUBSTRING_METHODS.has(name) && !cutsStart;
-  const keepsPrefix = escapesColon || keepsStart || PREFIX_PRESERVING_CALLS.has(name);
+  const keepsPrefix = keepsWholeString || escapesColon || keepsStart || PREFIX_PRESERVING_CALLS.has(name);
   return urlLeadSource(input, context, depth + 1, {
     transformed: state.transformed || !keepsPrefix,
     prefixCut: state.prefixCut || cutsStart,
