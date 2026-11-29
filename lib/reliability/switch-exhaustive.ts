@@ -16,6 +16,7 @@ import type {
   Expression,
   Identifier,
   Node,
+  ParameterDeclaration,
   SourceFile,
   SwitchStatement,
   TryStatement,
@@ -219,6 +220,16 @@ function isConditionOf(statement: Node, child: Node): boolean {
   return ts.isConditionalExpression(statement) && statement.condition === child;
 }
 
+// A default of an immediately called function runs when no argument, spread or not, can reach its parameter.
+function alwaysUsesDefault(parameter: ParameterDeclaration, child: Node): boolean {
+  const owner = parameter.parent;
+  if (parameter.initializer !== child || (!ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner))) return false;
+  const invocation = ts.findAncestor(owner.parent, ts.isCallExpression);
+  if (!invocation || inlineFunction(invocation.expression) !== owner) return false;
+  const position = owner.parameters.indexOf(parameter);
+  return invocation.arguments.length <= position && !invocation.arguments.some(ts.isSpreadElement);
+}
+
 // Whether a node that runs with `root` (see forEachExecutedNode) runs on every path through it: not behind a branch,
 // a loop, a short-circuit or a class.
 function runsUnconditionally(node: Node, root: Node): boolean {
@@ -226,7 +237,7 @@ function runsUnconditionally(node: Node, root: Node): boolean {
     const parent = current.parent;
     if (ts.isClassLike(parent)) return false;
     // A supplied argument can skip a default.
-    if (ts.isParameter(parent)) return false;
+    if (ts.isParameter(parent) && !alwaysUsesDefault(parent, current)) return false;
     // `use?.(argument)` evaluates its arguments only when `use` is there.
     if (ts.isOptionalChain(parent) && parent.expression !== current) return false;
     if (isConditionalFlow(parent) && !isConditionOf(parent, current)) return false;
