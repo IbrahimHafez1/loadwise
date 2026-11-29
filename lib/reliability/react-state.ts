@@ -22,6 +22,8 @@ import {
   isLoop,
   isStableBinding,
   mayBeReboundBeforeRunning,
+  mayThrow,
+  operandsMayThrow,
   stateSetterCalledBy,
   writtenSymbol,
 } from './react-state-setter.js';
@@ -356,28 +358,6 @@ function leavesFunction(branch: Node): boolean {
   return statements.some((statement) => ts.isReturnStatement(statement) || ts.isThrowStatement(statement));
 }
 
-// Where control can move to a `catch`. A loop may fail on a later pass, after what its body has written.
-function mayThrow(node: Node): boolean {
-  return (
-    ts.isCallExpression(node) ||
-    ts.isNewExpression(node) ||
-    ts.isTaggedTemplateExpression(node) ||
-    ts.isAwaitExpression(node) ||
-    ts.isYieldExpression(node) ||
-    ts.isThrowStatement(node) ||
-    isLoop(node)
-  );
-}
-
-// Whether anything evaluated inside `node`, before `node` itself takes effect, may throw.
-function operandsMayThrow(node: Node): boolean {
-  const reaches = (child: Node): true | undefined => {
-    if (ts.isFunctionLike(child)) return;
-    return mayThrow(child) || ts.forEachChild(child, reaches);
-  };
-  return Boolean(ts.forEachChild(node, reaches));
-}
-
 function exclusiveBranches(node: Node): { condition: Node; first: Node; second: Node | undefined } | undefined {
   if (ts.isIfStatement(node))
     return { condition: node.expression, first: node.thenStatement, second: node.elseStatement };
@@ -418,6 +398,7 @@ interface RunningState {
   checker: CheckerAdapter;
   aliases: Aliases;
   mutated: Set<object>;
+  writersByName: WritersByName;
 }
 
 // Callbacks passed straight to a call (`items.forEach(...)`) and awaited async invocations run as part of the function;
@@ -427,7 +408,7 @@ interface RunningState {
 // `writtenBy` sees the aliases as they were then.
 function walkRunningCode(
   root: Node,
-  { checker, aliases, mutated }: RunningState,
+  { checker, aliases, mutated, writersByName }: RunningState,
   visit: (node: Node, written: object | undefined) => void,
   writtenBy: (node: Node) => object | undefined,
 ) {
@@ -595,13 +576,21 @@ function walkRunningCode(
     if (!step) return;
     const changed = new Set(changedOnceSettled(step.receiver));
     // A throw also settles the promise, so nothing after a call that may throw is sure to have run.
-    for (const expression of step.evaluated) {
-      const operation = unwrapExpression(expression);
-      if (operandsMayThrow(operation)) break;
-      const symbol = mutatedSymbolOf(operation, checker, aliases);
-      if (symbol) changed.add(symbol);
-      else if (mayThrow(operation)) break;
-    }
+    // What the callback assigns to its aliases is followed while it is read, then undone.
+    tryPath(aliases, () => {
+      for (const evaluation of step.evaluated) {
+        const value = ts.isVariableDeclaration(evaluation) ? evaluation.initializer : evaluation;
+        if (!value) continue;
+        const operation = unwrapExpression(value);
+        if (operandsMayThrow(operation)) break;
+        const symbol = mutatedSymbolOf(operation, checker, aliases);
+        if (symbol) changed.add(symbol);
+        else if (mayThrow(operation)) break;
+        // A nested write leaves its name unknown; only a plain declaration or assignment makes an alias.
+        forgetWritten(operation, checker, aliases);
+        recordAlias(ts.isVariableDeclaration(evaluation) ? evaluation : operation, checker, aliases, writersByName);
+      }
+    });
     changedByStep.set(promise, changed);
     return changed;
   }
@@ -688,7 +677,7 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
     // Source order puts the mutation before the setter call it feeds; a mutation after the call is another update.
     walkRunningCode(
       node.body,
-      { checker, aliases, mutated },
+      { checker, aliases, mutated, writersByName },
       (inner: Node, written: object | undefined) => {
         forgetOverwritten(inner, checker, aliases);
         recordAlias(inner, checker, aliases, writersByName);

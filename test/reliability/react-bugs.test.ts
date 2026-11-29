@@ -2041,6 +2041,39 @@ test('react-state-mutated-in-place keeps what a promise chain surely ran however
   );
 });
 
+test('react-state-mutated-in-place keeps what an async finally callback ran before it waited', () => {
+  const chain = (body: string) => `await load(0).finally(async () => ${body}).finally(() => { setItems(items); });`;
+  assertRebindableReports(
+    [chain('(items.push(1), await load(1))'), chain('await (items.push(1), load(1))'), chain('await items.push(1)')],
+    [
+      chain('(await load(1), items.push(1))'),
+      chain('items.push(await load(1))'),
+      chain('(load(1), items.push(1), await load(1))'),
+      chain('(load && items.push(1), await load(1))'),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place follows aliases a finally callback assigns for itself', () => {
+  const setter = '() => { setItems(items); }';
+  const chain = (body: string) => `await load(0).finally(() => { ${body} }).finally(${setter});`;
+  assertRebindableReports(
+    [
+      chain('const alias = items; alias.push(1);'),
+      chain('let alias: number[]; alias = items; alias.push(1);'),
+      chain('const first = items, alias = first; alias.push(1);'),
+    ],
+    [
+      chain('let alias = items; alias = [...items]; alias.push(1);'),
+      chain('let alias = items; [alias] = [[0]]; alias.push(1);'),
+      chain('let alias = items; const kept = [(alias = [])]; alias.push(1);'),
+      chain('const alias = items; load(1); alias.push(1);'),
+      `let alias: number[] = []; await load(0).finally(() => { alias = items; }).finally(() => { alias.push(1); }).finally(${setter});`,
+      `let alias = items; await load(0).finally(() => { alias = []; }).finally(() => { alias.push(1); }).finally(${setter});`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place ignores what a caller rebinds after awaiting an async invocation', () => {
   const push = 'items.push(1);';
   const suspended = '(async () => { await 0; setItems(items); })()';
@@ -2072,11 +2105,14 @@ test('react-state-mutated-in-place orders rebindings around a suspended invocati
       `await (async () => { ${push} await 0; setItems(items); items = []; })();`,
       `${push} ${all}; items = [];`,
       `${push} await Promise.allSettled([${later}] as const); items = [];`,
+      `${push} try { await Promise.allSettled([load, ${later}, 0]); } catch {} items = [];`,
+      `${push} try { await Promise.allSettled([load(0), ${later}]); } catch {} items = [];`,
     ],
     [
       `${push} await Promise.all([(items = []), (async () => { setItems(items); await 0; })()]);`,
       `${push} await (async () => { await 0; items = []; setItems(items); })();`,
       `${push} try { ${all}; } catch {} items = [];`,
+      `${push} try { await Promise.allSettled([${later}, load(0)]); } catch {} items = [];`,
       `${push} ${all}.catch(() => {}); items = [];`,
       `${push} await Promise.race([${later}]); items = [];`,
     ],

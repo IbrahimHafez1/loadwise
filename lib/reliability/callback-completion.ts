@@ -10,7 +10,16 @@ import {
 import { walkNodes } from './walk.js';
 import { isAccess } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
-import type { Block, CallExpression, Expression, Identifier, Node, SourceFile, Statement } from 'typescript';
+import type {
+  Block,
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  SourceFile,
+  Statement,
+  VariableDeclaration,
+} from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
 // Built-in methods that run a callback before they return, and the default library interfaces that declare them that
@@ -266,18 +275,31 @@ function synchronousPrefixEnd(callback: Node, checker: CheckerAdapter): Node | u
   return plainPrefix(body).at(-1);
 }
 
-// The expressions an inline callback evaluates, in order, for as long as none of them throws.
-function leadingExpressions(argument: Expression | undefined): Expression[] {
+// What an expression surely reaches, in order, before it first waits: the operands of a comma, up to and including
+// what the first `await` waits for.
+function evaluatedBeforeWaiting(expression: Expression): Expression[] {
+  const operation = unwrapExpression(expression);
+  if (ts.isBinaryExpression(operation) && operation.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+    const left = evaluatedBeforeWaiting(operation.left);
+    return suspends(operation.left) ? left : [...left, ...evaluatedBeforeWaiting(operation.right)];
+  }
+  if (ts.isAwaitExpression(operation)) return evaluatedBeforeWaiting(operation.expression);
+  return suspends(operation) ? [] : [operation];
+}
+
+type Evaluation = Expression | VariableDeclaration;
+
+// The expressions and declarations an inline callback evaluates, in order, for as long as none of them throws.
+function leadingEvaluations(argument: Expression | undefined): Evaluation[] {
   const callback = argument && unwrapExpression(argument);
   if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return [];
   if (isGenerator(callback)) return [];
   const { body } = callback;
-  if (!ts.isBlock(body)) return suspends(body) ? [] : [body];
-  return plainPrefix(body).flatMap((statement) => {
-    if (ts.isVariableStatement(statement))
-      return statement.declarationList.declarations.flatMap(({ initializer }) => (initializer ? [initializer] : []));
+  if (!ts.isBlock(body)) return evaluatedBeforeWaiting(body);
+  return plainPrefix(body).flatMap((statement): Evaluation[] => {
+    if (ts.isVariableStatement(statement)) return [...statement.declarationList.declarations];
     if (!ts.isExpressionStatement(statement) && !ts.isReturnStatement(statement)) return [];
-    return statement.expression ? [statement.expression] : [];
+    return statement.expression ? evaluatedBeforeWaiting(statement.expression) : [];
   });
 }
 
@@ -295,14 +317,14 @@ function isEmptyResolve(promise: Expression, checker: CheckerAdapter): boolean {
 function promiseStepSettlement(
   promise: Node,
   checker: CheckerAdapter,
-): { receiver: Expression; evaluated: Expression[] } | undefined {
+): { receiver: Expression; evaluated: Evaluation[] } | undefined {
   if (!ts.isCallExpression(promise) || !isBuiltInMethodCall(promise, promiseStepMethods, promiseOwner, checker)) return;
   const callee = unwrapExpression(promise.expression);
   if (!isAccess(callee)) return;
   const method = staticMemberName(callee);
   const receiver = unwrapExpression(callee.expression);
   const alwaysRuns = method === 'finally' || (method === 'then' && isEmptyResolve(receiver, checker));
-  return { receiver, evaluated: alwaysRuns ? leadingExpressions(promise.arguments[0]) : [] };
+  return { receiver, evaluated: alwaysRuns ? leadingEvaluations(promise.arguments[0]) : [] };
 }
 
 // The promise a `.then`, `.catch` or `.finally` callback is chained on.

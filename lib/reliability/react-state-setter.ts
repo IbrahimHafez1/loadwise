@@ -1,7 +1,7 @@
 // Which calls are `useState` setters, and which bindings a file writes again.
 import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
-import { immediateInvocation, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { immediateInvocation, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
   finishesBeforeCallerContinues,
   isAsync,
@@ -11,7 +11,7 @@ import {
 } from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
-import { withoutParentheses } from './source-helpers.js';
+import { isAccess, withoutParentheses } from './source-helpers.js';
 import type { CallExpression, Identifier, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
@@ -126,7 +126,7 @@ function followsSuspension(call: CallExpression, callback: Node): boolean {
 }
 
 // The built-in `Promise.all([...])` or `allSettled` call that lists `value` in a literal array.
-function aggregationListing(value: Node, checker: CheckerAdapter): Node | undefined {
+function aggregationListing(value: Node, checker: CheckerAdapter): CallExpression | undefined {
   const list = value.parent;
   if (!ts.isArrayLiteralExpression(list)) return;
   const argument = outermostWrapper(list);
@@ -135,20 +135,57 @@ function aggregationListing(value: Node, checker: CheckerAdapter): Node | undefi
   return isPromiseAggregation(call, checker) ? call : undefined;
 }
 
+// Where control can move to a `catch`. A loop may fail on a later pass, after what its body has written.
+function mayThrow(node: Node): boolean {
+  return (
+    ts.isCallExpression(node) ||
+    ts.isNewExpression(node) ||
+    ts.isTaggedTemplateExpression(node) ||
+    ts.isAwaitExpression(node) ||
+    ts.isYieldExpression(node) ||
+    ts.isThrowStatement(node) ||
+    isLoop(node)
+  );
+}
+
+// Whether anything evaluated inside `node`, before `node` itself takes effect, may throw.
+function operandsMayThrow(node: Node): boolean {
+  const reaches = (child: Node): true | undefined => {
+    if (ts.isFunctionLike(child)) return;
+    return mayThrow(child) || ts.forEachChild(child, reaches);
+  };
+  return Boolean(ts.forEachChild(node, reaches));
+}
+
 function isInTry(node: Node): boolean {
   return Boolean(ts.findAncestor(node, (outer) => (ts.isFunctionLike(outer) ? 'quit' : ts.isTryStatement(outer))));
 }
 
+// `allSettled` waits for everything it lists even when one rejects, so only an operand that throws before the call is
+// made can leave while `value` is still suspended.
+function waitsForListed(aggregation: CallExpression, value: Node): boolean {
+  const callee = unwrapExpression(aggregation.expression);
+  const list = value.parent;
+  if (!isAccess(callee) || staticMemberName(callee) !== 'allSettled' || !ts.isArrayLiteralExpression(list))
+    return false;
+  const later = list.elements.slice(list.elements.findIndex((element) => element === value) + 1);
+  return [...later, ...aggregation.arguments.slice(1)].every(
+    (operand) => !ts.isSpreadElement(operand) && !mayThrow(operand) && !operandsMayThrow(operand),
+  );
+}
+
 // Where the caller has finished waiting for an invoked function, as in `await (async () => {})()` or
-// `await Promise.all([(async () => {})()])`. A list can reject while the function is still suspended, so it counts only
-// outside a `try`, where a rejection leaves the caller before anything written after the `await` runs.
+// `await Promise.all([(async () => {})()])`. A list can reject while the function is still suspended, so inside a `try`
+// it counts only when it waits for everything. Outside one, a rejection leaves the caller before anything written after
+// the `await` runs.
 function endOfAwait(callback: Node, checker: CheckerAdapter): number | undefined {
   const invocation = immediateInvocation(callback);
   if (!invocation) return;
   const value = outermostWrapper(invocation);
   const aggregation = aggregationListing(value, checker);
   const waiting = aggregation ? outermostWrapper(aggregation).parent : value.parent;
-  if (!ts.isAwaitExpression(waiting) || (aggregation && isInTry(waiting))) return;
+  if (!ts.isAwaitExpression(waiting)) return;
+  if (aggregation && isInTry(waiting) && !waitsForListed(aggregation, value)) return;
   return waiting.end;
 }
 
@@ -192,5 +229,14 @@ function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): Sta
   return keepsSetter(declaration, call, callee, checker) ? setter : undefined;
 }
 
-export { assignedIdentifiers, isLoop, isStableBinding, mayBeReboundBeforeRunning, stateSetterCalledBy, writtenSymbol };
+export {
+  assignedIdentifiers,
+  isLoop,
+  isStableBinding,
+  mayBeReboundBeforeRunning,
+  mayThrow,
+  operandsMayThrow,
+  stateSetterCalledBy,
+  writtenSymbol,
+};
 export type { StateSetter };
