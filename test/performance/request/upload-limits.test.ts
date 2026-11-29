@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import * as ts from 'typescript';
 import type { TestContext } from 'node:test';
 import { applyFixes } from '../../../lib/performance/cli/fix-cli.js';
 import { scanWithFixes, dedent } from '../site-fix-helpers.js';
@@ -248,4 +249,118 @@ export const nestedSpreadGetter = multer({ ...{
 export const unrelatedGetter = multer({ get storage() { return undefined; } }); // reported
 `,
   );
+});
+
+test('checks namespace helpers and skips ordinary object member names and spread positions', (context) => {
+  assertMarkedLines(
+    context,
+    `import { FileInterceptor, FileInterceptor as Upload } from '@nestjs/platform-express';
+import * as nest from '@nestjs/platform-express';
+const helpers = { FilesInterceptor: FileInterceptor };
+export const renamed = helpers.FilesInterceptor('file', { limits: { fileSize: 5 } });
+export const spreadAlias = Upload(...['file', { limits: { fileSize: 5 } }] as const);
+export const spreadDirect = FileInterceptor(...['file', { limits: { fileSize: 5 } }] as const);
+export const namespace = nest['FileInterceptor']('file'); // reported
+export const ordinary = Upload('file'); // reported
+`,
+  );
+});
+
+test('previews effective limits without losing other upload settings', (context) => {
+  const findings = scan(
+    context,
+    `import { FileInterceptor, FileInterceptor as Upload } from '@nestjs/platform-express';
+export const unset = FileInterceptor('file', { limits: { fileSize: undefined } });
+export const laterSpread = FileInterceptor('file', { limits: { fileSize: 5 }, ...{ limits: { files: 1 } } });
+export const computed = FileInterceptor('file', { ['limits']: { files: 3 } });
+export const alias = Upload('file');
+export const unsetLimits = FileInterceptor('file', { limits: void 0 });
+export const unsetSizeNull = FileInterceptor('file', { limits: { fileSize: null } });
+export const unsetSizeVoid = FileInterceptor('file', { limits: { fileSize: void 0 } });
+declare function recordAttempt(): void;
+export const effectfulLimit = FileInterceptor('file', { limits: void recordAttempt() });
+`,
+  );
+  assert.equal(findings.length, 8);
+  assert.match(callChange(findings[0]).after, /limits: \{ fileSize: MAX_UPLOAD_FILE_SIZE_BYTES \}/);
+  assert.match(
+    callChange(findings[1]).after,
+    /\.\.\.\{ limits: \{ files: 1, fileSize: MAX_UPLOAD_FILE_SIZE_BYTES \} \}/,
+  );
+  assert.match(callChange(findings[2]).after, /\['limits'\]: \{ files: 3, fileSize: MAX_UPLOAD_FILE_SIZE_BYTES \}/);
+  assert.match(
+    callChange(findings[3]).after,
+    /Upload\('file', \{ limits: \{ fileSize: MAX_UPLOAD_FILE_SIZE_BYTES \} \}\)/,
+  );
+  assert.match(callChange(findings[4]).after, /limits: \{ fileSize: MAX_UPLOAD_FILE_SIZE_BYTES \}/);
+  assert.match(callChange(findings[5]).after, /limits: \{ fileSize: MAX_UPLOAD_FILE_SIZE_BYTES \}/);
+  assert.match(callChange(findings[6]).after, /limits: \{ fileSize: MAX_UPLOAD_FILE_SIZE_BYTES \}/);
+  assert.equal(findings[7].fix, undefined);
+});
+
+test('places the review constant after executable file headers and before the first upload call', (context) => {
+  const commonJsFiles = {
+    ...files,
+    'node_modules/multer/index.d.ts': 'declare function upload(options?: any): any; export = upload;',
+  };
+  const commands = "const upload = require('multer');\nexports.upload = upload();\n";
+  for (const header of ['#!/usr/bin/env node\n', "'use strict';\n", "#!/usr/bin/env node\n'use strict';\n"]) {
+    const [commonJs] = scanWithFixes(context, {
+      ...commonJsFiles,
+      'src/app.cjs': header + commands,
+    }).findings.filter((finding) => finding.ruleId === 'upload-without-size-limit');
+    const [declaration] = fixOf(commonJs).changes;
+    if (header.startsWith('#!')) assert.ok(declaration.line > 1);
+    if (header.includes('use strict')) {
+      assert.match(declaration.after, /'use strict';\s+const MAX_UPLOAD_FILE_SIZE_BYTES/);
+    } else {
+      assert.match(declaration.after, /^const MAX_UPLOAD_FILE_SIZE_BYTES/);
+    }
+  }
+
+  const [lateImport] = scan(
+    context,
+    `import multer from 'multer';
+export const upload = multer();
+import './later.js';
+`,
+  );
+  const [earlyDeclaration] = fixOf(lateImport).changes;
+  assert.equal(earlyDeclaration.line, 1);
+  assert.match(earlyDeclaration.after, /import multer from 'multer';\s+const MAX_UPLOAD_FILE_SIZE_BYTES/);
+});
+
+test('preserves TypeScript file references and leading declaration comments', (context) => {
+  const reference = '/// <reference path="./shared.d.ts" />\n';
+  const withoutLeadingImport =
+    reference + "const label = 'uploads';\nimport multer from 'multer';\nexport const upload = multer();\n";
+  const [uncertain] = scan(context, withoutLeadingImport);
+  assert.equal(uncertain.fix, undefined);
+
+  const withLeadingImport = reference + "import multer from 'multer';\nexport const upload = multer();\n";
+  const [finding] = scan(context, withLeadingImport);
+  const [declaration] = fixOf(finding).changes;
+  const before = ts.createSourceFile('app.ts', withLeadingImport, ts.ScriptTarget.Latest);
+  const after = ts.createSourceFile(
+    'app.ts',
+    withLeadingImport.replace(declaration.before, declaration.after),
+    ts.ScriptTarget.Latest,
+  );
+  assert.deepEqual(
+    before.referencedFiles.map(({ fileName }) => fileName),
+    ['./shared.d.ts'],
+  );
+  assert.deepEqual(after.referencedFiles, before.referencedFiles);
+
+  const commonJsFiles = {
+    ...files,
+    'node_modules/multer/index.d.ts': 'declare function upload(options?: any): any; export = upload;',
+  };
+  for (const comment of ['// @ts-nocheck', '/** @type {typeof import("multer")} */']) {
+    const [upload] = scanWithFixes(context, {
+      ...commonJsFiles,
+      'src/app.cjs': comment + "\nconst upload = require('multer');\nexports.upload = upload();\n",
+    }).findings.filter((candidate) => candidate.ruleId === 'upload-without-size-limit');
+    assert.equal(upload.fix, undefined);
+  }
 });

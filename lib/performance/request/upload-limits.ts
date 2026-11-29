@@ -57,8 +57,14 @@ function uploadHelper(name: string | undefined): UploadHelper | undefined {
 // type check to confirm.
 function calleeHelper(callee: Expression, checker: CheckerAdapter): UploadHelper | undefined {
   if (ts.isIdentifier(callee)) return uploadHelper(boundName(callee, checker)) ?? uploadHelper(callee.text);
-  if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
-    return uploadHelper(staticMemberName(callee));
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  const name = staticMemberName(callee);
+  // Preserve the existing typed .multer member behavior. Nest option positions require a namespace.
+  if (ts.isPropertyAccessExpression(callee) && name === 'multer') return uploadHelper(name);
+  const owner = unwrapExpression(callee.expression);
+  if (!ts.isIdentifier(owner) || !quotesUploadModule(callee.getSourceFile())) return;
+  const binding = resolveImportedBinding(owner, checker);
+  if (binding?.exported === '*' && NEST_PACKAGES.includes(binding.module)) return uploadHelper(name);
 }
 
 // busboy applies fileSize only when it is a number, so `0` is a limit that truncates every file,
@@ -129,12 +135,15 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
   const callee = unwrapExpression(node.expression);
   const helper = calleeHelper(callee, context.checker);
   if (!helper || !context.isPackageType(callee, helper.packages)) return;
+  if (node.arguments.slice(0, helper.index + 1).some(ts.isSpreadElement)) return;
   if (limitStatus(node.arguments[helper.index], context.checker) !== 'missing') return;
   const name = ts.isIdentifier(callee) ? callee.text : staticMemberName(callee);
   context.report(
     callee,
     'upload-without-size-limit',
     `\`${name}\` has no local \`limits.fileSize\`. Large files can exhaust memory with memory storage. Check the application's effective upload limits, including any global Multer configuration, and choose a byte limit that supports the files this endpoint accepts.`,
+    undefined,
+    { uploadOptionsIndex: helper.index },
   );
 }
 
