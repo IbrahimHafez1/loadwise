@@ -100,7 +100,9 @@ function parseCheckArgs(args: readonly string[]) {
     return { values, format, directory, selected: selectPillars(choice), settings, baselineOptions };
   }
   console.error(
-    `Note: "checkers" in ${settings.filename} lists perf but not rel; floating promises, races, timeouts and other reliability rules now run under rel. Add "rel" to keep them.`,
+    terminalSafe(
+      `Note: "checkers" in ${settings.filename} lists perf but not rel; floating promises, races, timeouts and other reliability rules now run under rel. Add "rel" to keep them.`,
+    ),
   );
   return { values, format, directory, selected: selectPillars(choice), settings, baselineOptions };
 }
@@ -270,7 +272,7 @@ async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
     }
   }
   const runs = await scanCheck(options);
-  for (const run of runs) process.stderr.write(run?.stderr ?? '');
+  for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
   return options.selected.flatMap((pillar, index) => {
     if (!runs[index] && pillar.optional) return [];
     if (!runs[index] && !projectConfig(options.directory)) {
@@ -307,7 +309,7 @@ async function runCheck(
   if (format === 'text') {
     selected.forEach((pillar, index) => printSection(pillar.title, runs[index], format));
   } else {
-    for (const run of runs) process.stderr.write(run?.stderr ?? '');
+    for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
     noteMissingResults(selected, runs, format);
     if (format === 'json') {
       console.log(JSON.stringify(report, null, 2));
