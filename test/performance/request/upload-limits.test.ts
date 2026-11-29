@@ -91,3 +91,126 @@ export const e = AnyFilesInterceptor({ limits: shared });
   );
   assert.equal(findings.length, 0);
 });
+
+// Every line marked `// reported`, and only those, has a finding.
+function assertMarkedLines(
+  context: TestContext,
+  source: string,
+  { file = 'src/app.ts', overrides = {} }: { file?: string; overrides?: Record<string, string> } = {},
+) {
+  const expected = source.split('\n').flatMap((line, index) => (line.includes('// reported') ? [index + 1] : []));
+  const findings = scanWithFixes(context, { ...files, ...overrides, [file]: source }).findings.filter(
+    (finding) => finding.ruleId === 'upload-without-size-limit',
+  );
+  assert.deepEqual(
+    findings.map((finding) => finding.line).sort((a = 0, b = 0) => a - b),
+    expected,
+  );
+}
+
+test('reads quoted keys, shorthand limits and a typed multer member like before', (context) => {
+  assertMarkedLines(
+    context,
+    `import { FileInterceptor } from '@nestjs/platform-express';
+declare const lib: { multer: typeof import('multer').default };
+const limits = { fileSize: 5 };
+export const a = FileInterceptor('file', { 'limits': { 'fileSize': 5 } });
+export const b = FileInterceptor('file', { 'limits': { files: 3 } }); // reported
+export const c = FileInterceptor('file', { limits });
+export const d = lib.multer(); // reported
+export const e = lib.multer({ limits: { fileSize: 5 } });
+`,
+  );
+});
+
+test('resolves aliased Nest imports and namespace members', (context) => {
+  assertMarkedLines(
+    context,
+    `import { FileInterceptor as Upload, FilesInterceptor as multer } from '@nestjs/platform-express';
+import * as nest from '@nestjs/platform-express';
+export const a = Upload('file'); // reported
+export const b = Upload('file', { limits: { fileSize: 5 } });
+export const c = multer('files', 2); // reported
+export const d = multer('files', 2, { limits: { fileSize: 5 } });
+export const e = nest.FileInterceptor('file'); // reported
+export const f = nest['FilesInterceptor']('files', 2); // reported
+export const g = nest.AnyFilesInterceptor({ limits: { fileSize: 5 } });
+`,
+  );
+});
+
+test('resolves a parenthesized callee', (context) => {
+  assertMarkedLines(
+    context,
+    `import { FileInterceptor } from '@nestjs/platform-express';
+export const a = (FileInterceptor)('file'); // reported
+export const b = (FileInterceptor)('file', { limits: { fileSize: 5 } });
+`,
+  );
+});
+
+test('resolves multer and Nest helpers bound by CommonJS require in a script', (context) => {
+  assertMarkedLines(
+    context,
+    `const upload = require('multer');
+const { FileInterceptor: Intercept } = require('@nestjs/platform-express');
+exports.a = upload(); // reported
+exports.b = upload({ limits: { fileSize: 5 } });
+exports.c = Intercept('file'); // reported
+exports.d = Intercept('file', { limits: { fileSize: 5 } });
+`,
+    {
+      file: 'src/app.cjs',
+      overrides: { 'node_modules/multer/index.d.ts': `declare function multer(options?: any): any;\nexport = multer;` },
+    },
+  );
+});
+
+test('reads static computed keys and stays quiet behind dynamic ones', (context) => {
+  assertMarkedLines(
+    context,
+    `import { FileInterceptor } from '@nestjs/platform-express';
+declare const key: string;
+export const a = FileInterceptor('file', { ['limits']: { files: 3 } }); // reported
+export const b = FileInterceptor('file', { ['limits']: { [\`fileSize\`]: 5 } });
+export const c = FileInterceptor('file', { limits: { files: 3 }, [key]: 1 });
+export const d = FileInterceptor('file', { limits: { files: 3, [key]: 1 } });
+`,
+  );
+});
+
+test('treats an unset limits or fileSize value as missing, and 0 as a limit', (context) => {
+  assertMarkedLines(
+    context,
+    `import { FileInterceptor } from '@nestjs/platform-express';
+export const a = FileInterceptor('file', { limits: { fileSize: undefined } }); // reported
+export const b = FileInterceptor('file', { limits: { fileSize: null } }); // reported
+export const c = FileInterceptor('file', { limits: { fileSize: void 0 } }); // reported
+export const d = FileInterceptor('file', { limits: undefined }); // reported
+export const e = FileInterceptor('file', { limits: null }); // reported
+export const f = FileInterceptor('file', { limits: { fileSize: 0 } });
+export const negativeZero = FileInterceptor('file', { limits: { fileSize: -0 } });
+export const positiveZero = FileInterceptor('file', { limits: { fileSize: +0 } });
+export function g() {
+  const undefined = 5;
+  return FileInterceptor('file', { limits: { fileSize: undefined } });
+}
+`,
+  );
+});
+
+test('lets the last write of limits and fileSize decide', (context) => {
+  assertMarkedLines(
+    context,
+    `import { FileInterceptor } from '@nestjs/platform-express';
+declare const shared: object;
+export const a = FileInterceptor('file', { limits: { fileSize: 5 }, ...{ limits: { files: 1 } } }); // reported
+export const b = FileInterceptor('file', { limits: { fileSize: 5, ...{ fileSize: undefined } } }); // reported
+export const c = FileInterceptor('file', { ...shared, limits: { files: 3 } }); // reported
+export const d = FileInterceptor('file', { ...{ limits: {} }, limits: { fileSize: 5 } });
+export const e = FileInterceptor('file', { ...shared, limits: { fileSize: 5 } });
+export const f = FileInterceptor('file', { limits: { files: 1 }, ...shared });
+export const g = FileInterceptor('file', { limits: { fileSize: undefined, ...shared } });
+`,
+  );
+});
