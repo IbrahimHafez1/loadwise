@@ -199,14 +199,9 @@ function createProjectRelativizer() {
 }
 
 const relativeToProject = createProjectRelativizer();
-const testSourceCache = new Map<string, boolean>();
 
 function isTestSource(file: string): boolean {
-  const cached = testSourceCache.get(file);
-  if (cached !== undefined) return cached;
-  const result = Boolean(testPathKindInProject(file));
-  testSourceCache.set(file, result);
-  return result;
+  return testPathKindInProject(file) !== undefined;
 }
 
 function isSeedSource(file: string): boolean {

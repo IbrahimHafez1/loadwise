@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { testPathKind, testPathKindInProject } from '../../../lib/shared/analysis/execution-context.js';
+import ts from 'typescript';
+import { isTestSource } from '../../../lib/performance/analysis/review-context.js';
+import {
+  classifyExecutionContext,
+  testPathKind,
+  testPathKindInProject,
+} from '../../../lib/shared/analysis/execution-context.js';
 import { tempProject } from '../temp-project.js';
 
 test('test path kinds distinguish test cases, support files and production paths', () => {
@@ -57,4 +64,61 @@ test('a nested TypeScript-only config keeps the source path inside its owning pa
   });
   const file = path.join(root, 'packages/service/src/__tests__/resources/case/fixture.ts');
   assert.equal(testPathKindInProject(file), 'test-directory');
+});
+
+test('declared workspaces retain their quality helper paths across nested package boundaries', (context) => {
+  const root = tempProject(context, {
+    'package.json': '{"private":true}',
+    'pnpm-workspace.yaml': "packages:\n  - packages/quality/**\n  - '!packages/quality/testing/local'\n",
+    'packages/quality/environments/containers/package.json': '{"name":"containers"}',
+    'packages/quality/testing/runner/package.json': '{"name":"runner"}',
+    'packages/quality/testing/local/package.json': '{"name":"local"}',
+    'packages/quality/environments/external/package.json': '{"name":"external"}',
+    'packages/quality/environments/external/.git': 'gitdir: elsewhere\n',
+    'packages/quality/production/containers/package.json': '{"name":"app-containers"}',
+  });
+  const classify = (file: string) => testPathKindInProject(path.join(root, file));
+  assert.equal(classify('packages/quality/environments/containers/src/tracing.ts'), 'helper');
+  assert.equal(classify('packages/quality/testing/runner/src/run.ts'), 'helper');
+  assert.equal(classify('packages/quality/testing/local/src/service.ts'), undefined);
+  assert.equal(classify('packages/quality/environments/external/src/service.ts'), undefined);
+  assert.equal(classify('packages/quality/production/containers/src/service.ts'), undefined);
+});
+
+test('lookalike standalone packages keep their own source paths', (context) => {
+  const root = tempProject(context, {
+    'package.json': '{"private":true,"workspaces":["packages/*"]}',
+    'quality/environments/package.json': '{"name":"production-environments"}',
+    'quality/environments/containers/package.json': '{"name":"production-containers"}',
+  });
+  for (const file of ['quality/environments/src/server.ts', 'quality/environments/containers/src/server.ts']) {
+    assert.equal(testPathKindInProject(path.join(root, file)), undefined);
+  }
+});
+
+test('workspace declarations refresh test paths and reused SourceFiles between analysis batches', async (context) => {
+  const declared = 'packages:\n  - packages/quality/**\n';
+  const packageFolder = 'packages/quality/environments/containers';
+  const root = tempProject(context, {
+    'pnpm-workspace.yaml': declared,
+    [`${packageFolder}/package.json`]: '{"name":"containers"}',
+  });
+  const declaration = path.join(root, 'pnpm-workspace.yaml');
+  const file = path.join(root, packageFolder, 'src/tracing.ts');
+  const source = ts.createSourceFile(file, "import fs from 'node:fs';", ts.ScriptTarget.Latest, true);
+  const reads = context.mock.method(fs, 'readFileSync');
+  const assertContext = (isTest: boolean, batches: number) => {
+    assert.equal(testPathKindInProject(file), isTest ? 'helper' : undefined);
+    assert.equal(isTestSource(file), isTest);
+    assert.equal(classifyExecutionContext(source).runtime, isTest ? 'test-fixture' : 'node-server');
+    assert.equal(reads.mock.calls.filter((call) => call.arguments[0] === declaration).length, batches);
+  };
+
+  assertContext(true, 1);
+  await Promise.resolve();
+  fs.writeFileSync(declaration, `${declared}  - '!${packageFolder}'\n`);
+  assertContext(false, 2);
+  await Promise.resolve();
+  fs.writeFileSync(declaration, declared);
+  assertContext(true, 3);
 });
