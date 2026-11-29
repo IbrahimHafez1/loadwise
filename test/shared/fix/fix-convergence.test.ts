@@ -82,6 +82,54 @@ test('checker hunks with a byte order mark keep it in the preview and the writte
   assert.equal(fs.readFileSync(file, 'utf8'), expected);
 });
 
+for (const originalMark of ['', '\uFEFF']) {
+  const label = originalMark ? 'marked' : 'unmarked';
+  test(`a header fix with a mark only in its replacement preserves the BOM state of the ${label} file`, (context) => {
+    const original = originalMark + "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\n";
+    const expected = originalMark + "import { readFileSync } from 'node:fs';\n";
+    const root = tempProject(context, { 'a.ts': original });
+    const file = path.join(root, 'a.ts');
+    const finding = unusedImportFix(file);
+    assert.ok(finding.fix);
+    const [change] = finding.fix.changes;
+    change.after = '\uFEFF' + change.after;
+
+    const preview = applyBulkFixes([finding], root, { verifyTypes: false, dryRun: true });
+    assert.equal(preview.updates[0].after, expected);
+    assert.deepEqual(fs.readFileSync(file), Buffer.from(original));
+
+    const written = applyBulkFixes([finding], root, { verifyTypes: false });
+    assert.deepEqual(written.refused, []);
+    assert.deepEqual(fs.readFileSync(file), Buffer.from(expected));
+  });
+}
+
+test('a marked first-line wrapper and deferred edit only write one BOM', (context) => {
+  const body = 'export function run() {\n  return 1;\n}';
+  const original = '\uFEFF' + body + '\n';
+  const root = tempProject(context, { 'route.ts': original });
+  const file = path.join(root, 'route.ts');
+  const wrapper = convergenceFinding('wrapper', [
+    {
+      file,
+      line: 1,
+      before: body,
+      after: '\uFEFFexport function run() {\n  try {\n    return 1;\n  } finally {}\n}',
+    },
+  ]);
+  const inner = convergenceFinding('inner', [{ file, line: 2, before: '  return 1;', after: '  return 2;' }]);
+  const result = applyBulkFixes([inner, wrapper], root, { verifyTypes: false });
+  assert.deepEqual(result.refused, []);
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper', 'inner'],
+  );
+  assert.deepEqual(
+    fs.readFileSync(file),
+    Buffer.from('\uFEFFexport function run() {\n  try {\n    return 2;\n  } finally {}\n}\n'),
+  );
+});
+
 function handlerFindings(file: string): { wrapper: Finding; inner: Finding } {
   return {
     wrapper: {
@@ -339,8 +387,12 @@ test('a deferred edit that would break an earlier staged file is refused before 
   assert.match(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8'), /try \{\n    return 1;/);
 });
 
-for (const safeFirst of [true, false]) {
-  test(`an earlier-file type error preserves independent deferred fixes (safe first: ${safeFirst})`, (context) => {
+for (const { safeFirst, localError } of [
+  { safeFirst: true, localError: false },
+  { safeFirst: false, localError: false },
+  { safeFirst: true, localError: true },
+]) {
+  test(`an earlier-file type error preserves independent deferred fixes (safe first: ${safeFirst}, local error: ${localError})`, (context) => {
     const route = "import { read } from './reader.js';\nexport const result = read();\n";
     const reader = "export function read() {\n  const label = 'old';\n  return 1;\n}\n";
     const helper = "export function helper() {\n  return 'old';\n}\n";
@@ -366,7 +418,12 @@ for (const safeFirst of [true, false]) {
       },
     ]);
     const broken = convergenceFinding('broken', [
-      { file: 'reader.ts', line: 3, before: '  return 1;', after: "  return 'changed';" },
+      {
+        file: 'reader.ts',
+        line: 3,
+        before: '  return 1;',
+        after: localError ? "  const local: number = 'wrong';\n  return 'changed';" : "  return 'changed';",
+      },
     ]);
     const sameFile = convergenceFinding('same-file', [
       { file: 'reader.ts', line: 2, before: "  const label = 'old';", after: "  const label = 'new';" },

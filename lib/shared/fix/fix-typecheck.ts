@@ -235,8 +235,10 @@ export function checkStagedTypes(
       ? undefined
       : `${file}: these fixes would introduce a type error in an earlier staged edit (${diagnostic})`,
   );
+  let earlierError: string | undefined;
   for (const [file, reason] of errors) {
     if (currentFiles.has(file)) refusals.set(file, reason);
+    else earlierError ??= reason;
   }
-  return refusals.size ? undefined : errors.values().next().value;
+  return earlierError;
 }

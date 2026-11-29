@@ -80,7 +80,7 @@ function withoutByteOrderMark(text: string): string {
 }
 
 function matchingChange(change: FixChange): FixChange {
-  if (change.create || change.line !== 1 || !change.before.startsWith(byteOrderMark)) return change;
+  if (change.create || change.line !== 1) return change;
   return { ...change, before: withoutByteOrderMark(change.before), after: withoutByteOrderMark(change.after) };
 }
 
