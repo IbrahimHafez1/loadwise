@@ -3,6 +3,7 @@ import path from 'node:path';
 import { ts, lineEnd, indentationAt, newlineOf, nameUsed, hasMultilineLiteral, dedentLines } from './helpers.js';
 import { testFile, canonicalKey } from '../quality/duplicates.js';
 import { moduleKey, importedBinding } from './duplicate-bindings.js';
+import { moduleNameExists, moduleStem, sharedLicense } from './duplicate-module-style.js';
 import {
   bindingDeclared,
   callSensitive,
@@ -11,7 +12,6 @@ import {
   importEdit,
   isNamedFunctionDeclaration,
   isStringImport,
-  kebabCase,
   moduleImports,
   parameterName,
   propertyNameText,
@@ -379,27 +379,32 @@ function newHelperModule(
   const sites = group.map((member) => member.site);
   const [first] = sites;
   const folder = commonFolder(sites.map((site) => site.file));
-  const plainStem = kebabCase(helper);
   if (!folder || folder === '.') return;
   const absoluteFolder = path.resolve(
     path.dirname(first.sourceFile.fileName),
     path.posix.relative(path.posix.dirname(first.file), folder),
   );
   const neighbors = fs.readdirSync(absoluteFolder);
-  const onDisk = (stem: string): boolean =>
-    neighbors.some((name) => name.toLowerCase() === stem || name.toLowerCase().startsWith(stem + '.'));
+  const plainStem = moduleStem(helper, neighbors);
+  const numberedSeparator = plainStem === helper && /[A-Z]/.test(helper) ? '' : '-';
+  const header = sharedLicense(sites.map((site) => site.sourceFile));
+  if (header === undefined) return;
   // A numbered name never shadows the project's own module of the plain name, or a file another fix
   // creates.
   let stem = plainStem;
-  for (let number = 2; claimedModules?.has(folder + '/' + stem + '.ts') || onDisk(stem); number++) {
+  for (
+    let number = 2;
+    claimedModules?.has(folder + '/' + stem + '.ts') || moduleNameExists(stem, neighbors);
+    number++
+  ) {
     if (number > maximumModuleNumber) return;
-    stem = plainStem + '-' + number;
+    stem = plainStem + numberedSeparator + number;
   }
   const imports = helperImports(first, references, folder);
   const moduleText = (imports.length ? imports.join('\n') + '\n\n' : '') + 'export function ' + helper + shape + '\n';
   return {
     file: folder + '/' + stem + '.ts',
-    text: moduleText.replaceAll('\n', newlineOf(first.sourceFile.text)),
+    text: header + moduleText.replaceAll('\n', newlineOf(first.sourceFile.text)),
     ...(stem !== plainStem && { sharesNameWith: folder + '/' + plainStem + '.ts' }),
   };
 }

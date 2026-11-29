@@ -138,6 +138,38 @@ test('callers of an identical private method call the shared function and the me
   assert.deepEqual(typeErrors(root, all), []);
 });
 
+test('a new method helper keeps the shared header and numbers occupied camelCase module names', (context) => {
+  const header = '// SPDX-License-Identifier: MIT\r\n\r\n';
+  const controllers = Object.fromEntries(
+    Object.entries(controllersWith(directUse)).map(([file, source]) => [
+      file,
+      header + source.replaceAll('\n', '\r\n'),
+    ]),
+  );
+  const root = writeProject(context, {
+    ...support,
+    ...controllers,
+    'src/DETECTLANGUAGE.js': 'export {};',
+    'src/parseLocale.ts': 'export {};',
+  });
+  const fix = fixFor(root, controllers);
+  const created = fix.changes.find((change: FixChange) => change.create);
+  assert.equal(created?.file, 'src/detectLanguage2.ts');
+  assert.ok(created.after.startsWith(header));
+  applyTo(root, fix);
+  const orders = read(root, 'src/orders/orders.controller.ts');
+  assert.match(orders, /from '\.\.\/detectLanguage2';/);
+  assert.deepEqual(typeErrors(root, [...Object.keys(support), ...Object.keys(controllers), created.file]), []);
+});
+
+test('method extraction stays manual when only some source files have a license header', (context) => {
+  const controllers = controllersWith(directUse);
+  controllers['src/orders/orders.controller.ts'] =
+    '// SPDX-License-Identifier: MIT\n\n' + controllers['src/orders/orders.controller.ts'];
+  const root = writeProject(context, { ...support, ...controllers });
+  assert.equal(buildFix(finding(controllers), createFileCache(root)), undefined);
+});
+
 test('a method used as a value keeps a delegating wrapper', (context) => {
   const controllers = controllersWith(['    const resolve = this.detectLanguage;', '    return resolve(request);']);
   const root = writeProject(context, { ...support, ...controllers });
