@@ -45,165 +45,165 @@
               {
                 "group": "Source checks",
                 "pages": [
-                  "rules/angular-default-change-detection",
-                  "rules/angular-ngfor-missing-trackby",
-                  "rules/angular-subscribe-without-cleanup",
-                  "rules/array-repeated-find",
-                  "rules/array-repeated-membership",
-                  "rules/dom-layout-thrashing",
-                  "rules/dom-listener-without-cleanup",
-                  "rules/dom-unthrottled-scroll-resize",
-                  "rules/express-missing-compression",
-                  "rules/external-call-in-transaction",
-                  "rules/filter-for-existence",
-                  "rules/frontend-barrel-heavy-import",
-                  "rules/graphql-n-plus-one-resolver",
-                  "rules/heavy-media-in-request-handler",
-                  "rules/json-roundtrip-clone",
-                  "rules/json-stringify-in-loop",
-                  "rules/list-count-per-request",
-                  "rules/list-query-overfetch",
-                  "rules/llm-call-without-max-tokens",
-                  "rules/loop-copy-accumulator",
-                  "rules/mongoose-hydrate-for-to-object",
-                  "rules/mongoose-missing-lean",
-                  "rules/node-event-listener-leak",
-                  "rules/node-sync-compression-in-async",
-                  "rules/node-sync-crypto-in-async",
-                  "rules/node-sync-fs-in-async",
-                  "rules/node-sync-process-in-async",
-                  "rules/notification-send-in-loop",
-                  "rules/orm-cartesian-include",
-                  "rules/orm-deep-offset",
-                  "rules/password-hash-pure-js",
-                  "rules/password-hash-sync-in-async",
-                  "rules/pg-count-materialization",
-                  "rules/pg-filter-materialization",
-                  "rules/pg-first-materialization",
-                  "rules/pg-query-in-loop",
-                  "rules/pg-top-k-materialization",
-                  "rules/pg-unreleased-checkout",
-                  "rules/pool-created-per-request-or-item",
-                  "rules/prisma-count-materialization",
-                  "rules/prisma-filter-materialization",
-                  "rules/prisma-first-materialization",
-                  "rules/prisma-query-in-loop",
-                  "rules/prisma-top-k-materialization",
-                  "rules/queue-add-in-loop",
-                  "rules/react-component-defined-in-component",
-                  "rules/react-context-value-recreated",
-                  "rules/react-fetch-in-effect-no-abort",
-                  "rules/react-index-as-key",
-                  "rules/react-inline-object-in-jsx-prop",
-                  "rules/react-missing-cleanup",
-                  "rules/rebuild-lookup-in-loop",
-                  "rules/redis-command-in-loop",
-                  "rules/redis-keys-command",
-                  "rules/reduce-copy-accumulator",
-                  "rules/sequential-http-in-loop",
-                  "rules/serial-awaits-in-literal",
-                  "rules/service-query-in-loop",
-                  "rules/session-memory-store",
-                  "rules/sql-select-star-in-query",
-                  "rules/unbounded-list-query",
-                  "rules/unbounded-module-cache",
-                  "rules/vue-v-for-missing-key",
-                  "rules/vue-watch-missing-cleanup",
-                  "rules/whole-payload-in-memory"
+                  "rules/performance/angular-default-change-detection",
+                  "rules/performance/angular-ngfor-missing-trackby",
+                  "rules/performance/angular-subscribe-without-cleanup",
+                  "rules/performance/array-repeated-find",
+                  "rules/performance/array-repeated-membership",
+                  "rules/performance/dom-layout-thrashing",
+                  "rules/performance/dom-listener-without-cleanup",
+                  "rules/performance/dom-unthrottled-scroll-resize",
+                  "rules/performance/express-missing-compression",
+                  "rules/performance/external-call-in-transaction",
+                  "rules/performance/filter-for-existence",
+                  "rules/performance/frontend-barrel-heavy-import",
+                  "rules/performance/graphql-n-plus-one-resolver",
+                  "rules/performance/heavy-media-in-request-handler",
+                  "rules/performance/json-roundtrip-clone",
+                  "rules/performance/json-stringify-in-loop",
+                  "rules/performance/list-count-per-request",
+                  "rules/performance/list-query-overfetch",
+                  "rules/performance/llm-call-without-max-tokens",
+                  "rules/performance/loop-copy-accumulator",
+                  "rules/performance/mongoose-hydrate-for-to-object",
+                  "rules/performance/mongoose-missing-lean",
+                  "rules/performance/node-event-listener-leak",
+                  "rules/performance/node-sync-compression-in-async",
+                  "rules/performance/node-sync-crypto-in-async",
+                  "rules/performance/node-sync-fs-in-async",
+                  "rules/performance/node-sync-process-in-async",
+                  "rules/performance/notification-send-in-loop",
+                  "rules/performance/orm-cartesian-include",
+                  "rules/performance/orm-deep-offset",
+                  "rules/performance/password-hash-pure-js",
+                  "rules/performance/password-hash-sync-in-async",
+                  "rules/performance/pg-count-materialization",
+                  "rules/performance/pg-filter-materialization",
+                  "rules/performance/pg-first-materialization",
+                  "rules/performance/pg-query-in-loop",
+                  "rules/performance/pg-top-k-materialization",
+                  "rules/performance/pg-unreleased-checkout",
+                  "rules/performance/pool-created-per-request-or-item",
+                  "rules/performance/prisma-count-materialization",
+                  "rules/performance/prisma-filter-materialization",
+                  "rules/performance/prisma-first-materialization",
+                  "rules/performance/prisma-query-in-loop",
+                  "rules/performance/prisma-top-k-materialization",
+                  "rules/performance/queue-add-in-loop",
+                  "rules/performance/react-component-defined-in-component",
+                  "rules/performance/react-context-value-recreated",
+                  "rules/performance/react-fetch-in-effect-no-abort",
+                  "rules/performance/react-index-as-key",
+                  "rules/performance/react-inline-object-in-jsx-prop",
+                  "rules/performance/react-missing-cleanup",
+                  "rules/performance/rebuild-lookup-in-loop",
+                  "rules/performance/redis-command-in-loop",
+                  "rules/performance/redis-keys-command",
+                  "rules/performance/reduce-copy-accumulator",
+                  "rules/performance/sequential-http-in-loop",
+                  "rules/performance/serial-awaits-in-literal",
+                  "rules/performance/service-query-in-loop",
+                  "rules/performance/session-memory-store",
+                  "rules/performance/sql-select-star-in-query",
+                  "rules/performance/unbounded-list-query",
+                  "rules/performance/unbounded-module-cache",
+                  "rules/performance/vue-v-for-missing-key",
+                  "rules/performance/vue-watch-missing-cleanup",
+                  "rules/performance/whole-payload-in-memory"
                 ]
               },
               {
                 "group": "ORM and query integrity checks",
                 "pages": [
-                  "rules/drizzle-query-in-loop",
-                  "rules/guard-query-per-request",
-                  "rules/orm-count-materialization",
-                  "rules/orm-query-in-loop",
-                  "rules/prisma-distinct-in-memory",
-                  "rules/prisma-relation-count-in-list",
-                  "rules/typeorm-existence-materialization",
-                  "rules/typeorm-load-then-save",
-                  "rules/typeorm-transaction-in-loop",
-                  "rules/typeorm-wide-projection"
+                  "rules/performance/drizzle-query-in-loop",
+                  "rules/performance/guard-query-per-request",
+                  "rules/performance/orm-count-materialization",
+                  "rules/performance/orm-query-in-loop",
+                  "rules/performance/prisma-distinct-in-memory",
+                  "rules/performance/prisma-relation-count-in-list",
+                  "rules/performance/typeorm-existence-materialization",
+                  "rules/performance/typeorm-load-then-save",
+                  "rules/performance/typeorm-transaction-in-loop",
+                  "rules/performance/typeorm-wide-projection"
                 ]
               },
               {
                 "group": "Async work and sorting",
                 "pages": [
-                  "rules/await-before-early-exit",
-                  "rules/count-then-page-serial",
-                  "rules/drizzle-last-insert-id",
-                  "rules/known-reads-awaited-serially",
-                  "rules/numeric-sort-for-extreme",
-                  "rules/prisma-count-for-existence",
-                  "rules/promise-combinator-serial-await",
-                  "rules/repeated-workbook-decode",
-                  "rules/typeorm-unused-count"
+                  "rules/performance/await-before-early-exit",
+                  "rules/performance/count-then-page-serial",
+                  "rules/performance/drizzle-last-insert-id",
+                  "rules/performance/known-reads-awaited-serially",
+                  "rules/performance/numeric-sort-for-extreme",
+                  "rules/performance/prisma-count-for-existence",
+                  "rules/performance/promise-combinator-serial-await",
+                  "rules/performance/repeated-workbook-decode",
+                  "rules/performance/typeorm-unused-count"
                 ]
               },
               {
                 "group": "Schema-aware index checks",
                 "pages": [
-                  "rules/index-missing-filter",
-                  "rules/index-missing-foreign-key",
-                  "rules/index-missing-order",
-                  "rules/index-redundant-prefix",
-                  "rules/index-unusable-expression",
-                  "rules/index-unusable-pattern"
+                  "rules/performance/index-missing-filter",
+                  "rules/performance/index-missing-foreign-key",
+                  "rules/performance/index-missing-order",
+                  "rules/performance/index-redundant-prefix",
+                  "rules/performance/index-unusable-expression",
+                  "rules/performance/index-unusable-pattern"
                 ]
               },
               {
                 "group": "Polyglot source checks",
                 "pages": [
-                  "rules/csharp-fixed-regex-in-loop",
-                  "rules/csharp-string-concat-in-loop",
-                  "rules/go-fixed-regexp-in-loop",
-                  "rules/go-sql-query-in-loop",
-                  "rules/go-string-concat-in-loop",
-                  "rules/java-fixed-regex-in-loop",
-                  "rules/java-jdbc-query-in-loop",
-                  "rules/java-string-concat-in-loop",
-                  "rules/python-blocking-sleep-in-async",
-                  "rules/python-copy-growing-list",
-                  "rules/python-fixed-regex-in-loop",
-                  "rules/python-n-plus-one-orm-loop",
-                  "rules/python-sync-requests-in-async",
-                  "rules/python-unbounded-comprehension",
-                  "rules/rust-clone-in-loop",
-                  "rules/rust-fixed-regex-in-loop",
-                  "rules/rust-format-in-loop"
+                  "rules/performance/csharp-fixed-regex-in-loop",
+                  "rules/performance/csharp-string-concat-in-loop",
+                  "rules/performance/go-fixed-regexp-in-loop",
+                  "rules/performance/go-sql-query-in-loop",
+                  "rules/performance/go-string-concat-in-loop",
+                  "rules/performance/java-fixed-regex-in-loop",
+                  "rules/performance/java-jdbc-query-in-loop",
+                  "rules/performance/java-string-concat-in-loop",
+                  "rules/performance/python-blocking-sleep-in-async",
+                  "rules/performance/python-copy-growing-list",
+                  "rules/performance/python-fixed-regex-in-loop",
+                  "rules/performance/python-n-plus-one-orm-loop",
+                  "rules/performance/python-sync-requests-in-async",
+                  "rules/performance/python-unbounded-comprehension",
+                  "rules/performance/rust-clone-in-loop",
+                  "rules/performance/rust-fixed-regex-in-loop",
+                  "rules/performance/rust-format-in-loop"
                 ]
               },
               {
                 "group": "Trace checks in other languages and databases",
                 "pages": [
-                  "rules/duplicate-key-read",
-                  "rules/redis-keys-scan",
-                  "rules/redis-repeated-read",
-                  "rules/repeated-db-span"
+                  "rules/performance/duplicate-key-read",
+                  "rules/performance/redis-keys-scan",
+                  "rules/performance/redis-repeated-read",
+                  "rules/performance/repeated-db-span"
                 ]
               },
               {
                 "group": "Executed query plans",
                 "pages": [
-                  "rules/mongo-collection-scan",
-                  "rules/mongo-deep-skip",
-                  "rules/mongo-disk-sort",
-                  "rules/pg-deep-offset",
-                  "rules/pg-disk-sort",
-                  "rules/pg-sequential-scan"
+                  "rules/performance/mongo-collection-scan",
+                  "rules/performance/mongo-deep-skip",
+                  "rules/performance/mongo-disk-sort",
+                  "rules/performance/pg-deep-offset",
+                  "rules/performance/pg-disk-sort",
+                  "rules/performance/pg-sequential-scan"
                 ]
               },
               {
                 "group": "Database inspection (optional)",
                 "pages": [
-                  "rules/db-duplicate-index",
-                  "rules/db-missing-index",
-                  "rules/db-seq-scan-heavy-table",
-                  "rules/db-slow-query-plan",
-                  "rules/db-unindexed-foreign-key",
-                  "rules/db-unused-index",
-                  "rules/mongo-collection-scan-observed"
+                  "rules/performance/db-duplicate-index",
+                  "rules/performance/db-missing-index",
+                  "rules/performance/db-seq-scan-heavy-table",
+                  "rules/performance/db-slow-query-plan",
+                  "rules/performance/db-unindexed-foreign-key",
+                  "rules/performance/db-unused-index",
+                  "rules/performance/mongo-collection-scan-observed"
                 ]
               }
             ]
@@ -220,6 +220,7 @@
                   "rules/browser-not-closed",
                   "rules/check-then-update-race",
                   "rules/child-process-without-error-listener",
+                  "rules/crlf-unsafe-line-split",
                   "rules/csharp-async-void",
                   "rules/csharp-disposable-without-using",
                   "rules/discarded-error-result",
@@ -524,8 +525,68 @@
       "destination": "/rules/accessibility/a11y-viewport-zoom-disabled"
     },
     {
+      "source": "/rules/angular-default-change-detection",
+      "destination": "/rules/performance/angular-default-change-detection"
+    },
+    {
+      "source": "/rules/angular-ngfor-missing-trackby",
+      "destination": "/rules/performance/angular-ngfor-missing-trackby"
+    },
+    {
+      "source": "/rules/angular-subscribe-without-cleanup",
+      "destination": "/rules/performance/angular-subscribe-without-cleanup"
+    },
+    {
+      "source": "/rules/array-repeated-find",
+      "destination": "/rules/performance/array-repeated-find"
+    },
+    {
+      "source": "/rules/array-repeated-membership",
+      "destination": "/rules/performance/array-repeated-membership"
+    },
+    {
+      "source": "/rules/await-before-early-exit",
+      "destination": "/rules/performance/await-before-early-exit"
+    },
+    {
+      "source": "/rules/count-then-page-serial",
+      "destination": "/rules/performance/count-then-page-serial"
+    },
+    {
+      "source": "/rules/csharp-fixed-regex-in-loop",
+      "destination": "/rules/performance/csharp-fixed-regex-in-loop"
+    },
+    {
+      "source": "/rules/csharp-string-concat-in-loop",
+      "destination": "/rules/performance/csharp-string-concat-in-loop"
+    },
+    {
       "source": "/rules/data-access-boundary",
       "destination": "/rules/maintainability/data-access-boundary"
+    },
+    {
+      "source": "/rules/db-duplicate-index",
+      "destination": "/rules/performance/db-duplicate-index"
+    },
+    {
+      "source": "/rules/db-missing-index",
+      "destination": "/rules/performance/db-missing-index"
+    },
+    {
+      "source": "/rules/db-seq-scan-heavy-table",
+      "destination": "/rules/performance/db-seq-scan-heavy-table"
+    },
+    {
+      "source": "/rules/db-slow-query-plan",
+      "destination": "/rules/performance/db-slow-query-plan"
+    },
+    {
+      "source": "/rules/db-unindexed-foreign-key",
+      "destination": "/rules/performance/db-unindexed-foreign-key"
+    },
+    {
+      "source": "/rules/db-unused-index",
+      "destination": "/rules/performance/db-unused-index"
     },
     {
       "source": "/rules/deep-control-flow",
@@ -540,16 +601,52 @@
       "destination": "/rules/maintainability/deprecated-node-api"
     },
     {
+      "source": "/rules/dom-layout-thrashing",
+      "destination": "/rules/performance/dom-layout-thrashing"
+    },
+    {
+      "source": "/rules/dom-listener-without-cleanup",
+      "destination": "/rules/performance/dom-listener-without-cleanup"
+    },
+    {
+      "source": "/rules/dom-unthrottled-scroll-resize",
+      "destination": "/rules/performance/dom-unthrottled-scroll-resize"
+    },
+    {
       "source": "/rules/double-type-assertion",
       "destination": "/rules/maintainability/double-type-assertion"
+    },
+    {
+      "source": "/rules/drizzle-last-insert-id",
+      "destination": "/rules/performance/drizzle-last-insert-id"
+    },
+    {
+      "source": "/rules/drizzle-query-in-loop",
+      "destination": "/rules/performance/drizzle-query-in-loop"
     },
     {
       "source": "/rules/duplicate-implementation",
       "destination": "/rules/maintainability/duplicate-implementation"
     },
     {
+      "source": "/rules/duplicate-key-read",
+      "destination": "/rules/performance/duplicate-key-read"
+    },
+    {
+      "source": "/rules/express-missing-compression",
+      "destination": "/rules/performance/express-missing-compression"
+    },
+    {
+      "source": "/rules/external-call-in-transaction",
+      "destination": "/rules/performance/external-call-in-transaction"
+    },
+    {
       "source": "/rules/file-placement",
       "destination": "/rules/maintainability/file-placement"
+    },
+    {
+      "source": "/rules/filter-for-existence",
+      "destination": "/rules/performance/filter-for-existence"
     },
     {
       "source": "/rules/focused-test-committed",
@@ -560,8 +657,84 @@
       "destination": "/rules/maintainability/folder-boundary"
     },
     {
+      "source": "/rules/frontend-barrel-heavy-import",
+      "destination": "/rules/performance/frontend-barrel-heavy-import"
+    },
+    {
+      "source": "/rules/go-fixed-regexp-in-loop",
+      "destination": "/rules/performance/go-fixed-regexp-in-loop"
+    },
+    {
+      "source": "/rules/go-sql-query-in-loop",
+      "destination": "/rules/performance/go-sql-query-in-loop"
+    },
+    {
+      "source": "/rules/go-string-concat-in-loop",
+      "destination": "/rules/performance/go-string-concat-in-loop"
+    },
+    {
+      "source": "/rules/graphql-n-plus-one-resolver",
+      "destination": "/rules/performance/graphql-n-plus-one-resolver"
+    },
+    {
+      "source": "/rules/guard-query-per-request",
+      "destination": "/rules/performance/guard-query-per-request"
+    },
+    {
+      "source": "/rules/heavy-media-in-request-handler",
+      "destination": "/rules/performance/heavy-media-in-request-handler"
+    },
+    {
       "source": "/rules/high-branch-complexity",
       "destination": "/rules/maintainability/high-branch-complexity"
+    },
+    {
+      "source": "/rules/index-missing-filter",
+      "destination": "/rules/performance/index-missing-filter"
+    },
+    {
+      "source": "/rules/index-missing-foreign-key",
+      "destination": "/rules/performance/index-missing-foreign-key"
+    },
+    {
+      "source": "/rules/index-missing-order",
+      "destination": "/rules/performance/index-missing-order"
+    },
+    {
+      "source": "/rules/index-redundant-prefix",
+      "destination": "/rules/performance/index-redundant-prefix"
+    },
+    {
+      "source": "/rules/index-unusable-expression",
+      "destination": "/rules/performance/index-unusable-expression"
+    },
+    {
+      "source": "/rules/index-unusable-pattern",
+      "destination": "/rules/performance/index-unusable-pattern"
+    },
+    {
+      "source": "/rules/java-fixed-regex-in-loop",
+      "destination": "/rules/performance/java-fixed-regex-in-loop"
+    },
+    {
+      "source": "/rules/java-jdbc-query-in-loop",
+      "destination": "/rules/performance/java-jdbc-query-in-loop"
+    },
+    {
+      "source": "/rules/java-string-concat-in-loop",
+      "destination": "/rules/performance/java-string-concat-in-loop"
+    },
+    {
+      "source": "/rules/json-roundtrip-clone",
+      "destination": "/rules/performance/json-roundtrip-clone"
+    },
+    {
+      "source": "/rules/json-stringify-in-loop",
+      "destination": "/rules/performance/json-stringify-in-loop"
+    },
+    {
+      "source": "/rules/known-reads-awaited-serially",
+      "destination": "/rules/performance/known-reads-awaited-serially"
     },
     {
       "source": "/rules/large-class",
@@ -572,12 +745,296 @@
       "destination": "/rules/maintainability/large-module"
     },
     {
+      "source": "/rules/list-count-per-request",
+      "destination": "/rules/performance/list-count-per-request"
+    },
+    {
+      "source": "/rules/list-query-overfetch",
+      "destination": "/rules/performance/list-query-overfetch"
+    },
+    {
+      "source": "/rules/llm-call-without-max-tokens",
+      "destination": "/rules/performance/llm-call-without-max-tokens"
+    },
+    {
       "source": "/rules/long-parameter-list",
       "destination": "/rules/maintainability/long-parameter-list"
     },
     {
+      "source": "/rules/loop-copy-accumulator",
+      "destination": "/rules/performance/loop-copy-accumulator"
+    },
+    {
+      "source": "/rules/mongo-collection-scan",
+      "destination": "/rules/performance/mongo-collection-scan"
+    },
+    {
+      "source": "/rules/mongo-collection-scan-observed",
+      "destination": "/rules/performance/mongo-collection-scan-observed"
+    },
+    {
+      "source": "/rules/mongo-deep-skip",
+      "destination": "/rules/performance/mongo-deep-skip"
+    },
+    {
+      "source": "/rules/mongo-disk-sort",
+      "destination": "/rules/performance/mongo-disk-sort"
+    },
+    {
+      "source": "/rules/mongoose-hydrate-for-to-object",
+      "destination": "/rules/performance/mongoose-hydrate-for-to-object"
+    },
+    {
+      "source": "/rules/mongoose-missing-lean",
+      "destination": "/rules/performance/mongoose-missing-lean"
+    },
+    {
+      "source": "/rules/node-event-listener-leak",
+      "destination": "/rules/performance/node-event-listener-leak"
+    },
+    {
+      "source": "/rules/node-sync-compression-in-async",
+      "destination": "/rules/performance/node-sync-compression-in-async"
+    },
+    {
+      "source": "/rules/node-sync-crypto-in-async",
+      "destination": "/rules/performance/node-sync-crypto-in-async"
+    },
+    {
+      "source": "/rules/node-sync-fs-in-async",
+      "destination": "/rules/performance/node-sync-fs-in-async"
+    },
+    {
+      "source": "/rules/node-sync-process-in-async",
+      "destination": "/rules/performance/node-sync-process-in-async"
+    },
+    {
+      "source": "/rules/notification-send-in-loop",
+      "destination": "/rules/performance/notification-send-in-loop"
+    },
+    {
+      "source": "/rules/numeric-sort-for-extreme",
+      "destination": "/rules/performance/numeric-sort-for-extreme"
+    },
+    {
+      "source": "/rules/orm-cartesian-include",
+      "destination": "/rules/performance/orm-cartesian-include"
+    },
+    {
+      "source": "/rules/orm-count-materialization",
+      "destination": "/rules/performance/orm-count-materialization"
+    },
+    {
+      "source": "/rules/orm-deep-offset",
+      "destination": "/rules/performance/orm-deep-offset"
+    },
+    {
+      "source": "/rules/orm-query-in-loop",
+      "destination": "/rules/performance/orm-query-in-loop"
+    },
+    {
+      "source": "/rules/password-hash-pure-js",
+      "destination": "/rules/performance/password-hash-pure-js"
+    },
+    {
+      "source": "/rules/password-hash-sync-in-async",
+      "destination": "/rules/performance/password-hash-sync-in-async"
+    },
+    {
+      "source": "/rules/pg-count-materialization",
+      "destination": "/rules/performance/pg-count-materialization"
+    },
+    {
+      "source": "/rules/pg-deep-offset",
+      "destination": "/rules/performance/pg-deep-offset"
+    },
+    {
+      "source": "/rules/pg-disk-sort",
+      "destination": "/rules/performance/pg-disk-sort"
+    },
+    {
+      "source": "/rules/pg-filter-materialization",
+      "destination": "/rules/performance/pg-filter-materialization"
+    },
+    {
+      "source": "/rules/pg-first-materialization",
+      "destination": "/rules/performance/pg-first-materialization"
+    },
+    {
+      "source": "/rules/pg-query-in-loop",
+      "destination": "/rules/performance/pg-query-in-loop"
+    },
+    {
+      "source": "/rules/pg-sequential-scan",
+      "destination": "/rules/performance/pg-sequential-scan"
+    },
+    {
+      "source": "/rules/pg-top-k-materialization",
+      "destination": "/rules/performance/pg-top-k-materialization"
+    },
+    {
+      "source": "/rules/pg-unreleased-checkout",
+      "destination": "/rules/performance/pg-unreleased-checkout"
+    },
+    {
+      "source": "/rules/pool-created-per-request-or-item",
+      "destination": "/rules/performance/pool-created-per-request-or-item"
+    },
+    {
+      "source": "/rules/prisma-count-for-existence",
+      "destination": "/rules/performance/prisma-count-for-existence"
+    },
+    {
+      "source": "/rules/prisma-count-materialization",
+      "destination": "/rules/performance/prisma-count-materialization"
+    },
+    {
+      "source": "/rules/prisma-distinct-in-memory",
+      "destination": "/rules/performance/prisma-distinct-in-memory"
+    },
+    {
+      "source": "/rules/prisma-filter-materialization",
+      "destination": "/rules/performance/prisma-filter-materialization"
+    },
+    {
+      "source": "/rules/prisma-first-materialization",
+      "destination": "/rules/performance/prisma-first-materialization"
+    },
+    {
+      "source": "/rules/prisma-query-in-loop",
+      "destination": "/rules/performance/prisma-query-in-loop"
+    },
+    {
+      "source": "/rules/prisma-relation-count-in-list",
+      "destination": "/rules/performance/prisma-relation-count-in-list"
+    },
+    {
+      "source": "/rules/prisma-top-k-materialization",
+      "destination": "/rules/performance/prisma-top-k-materialization"
+    },
+    {
+      "source": "/rules/promise-combinator-serial-await",
+      "destination": "/rules/performance/promise-combinator-serial-await"
+    },
+    {
+      "source": "/rules/python-blocking-sleep-in-async",
+      "destination": "/rules/performance/python-blocking-sleep-in-async"
+    },
+    {
+      "source": "/rules/python-copy-growing-list",
+      "destination": "/rules/performance/python-copy-growing-list"
+    },
+    {
+      "source": "/rules/python-fixed-regex-in-loop",
+      "destination": "/rules/performance/python-fixed-regex-in-loop"
+    },
+    {
+      "source": "/rules/python-n-plus-one-orm-loop",
+      "destination": "/rules/performance/python-n-plus-one-orm-loop"
+    },
+    {
+      "source": "/rules/python-sync-requests-in-async",
+      "destination": "/rules/performance/python-sync-requests-in-async"
+    },
+    {
+      "source": "/rules/python-unbounded-comprehension",
+      "destination": "/rules/performance/python-unbounded-comprehension"
+    },
+    {
       "source": "/rules/query-mutates-state",
       "destination": "/rules/maintainability/query-mutates-state"
+    },
+    {
+      "source": "/rules/queue-add-in-loop",
+      "destination": "/rules/performance/queue-add-in-loop"
+    },
+    {
+      "source": "/rules/react-component-defined-in-component",
+      "destination": "/rules/performance/react-component-defined-in-component"
+    },
+    {
+      "source": "/rules/react-context-value-recreated",
+      "destination": "/rules/performance/react-context-value-recreated"
+    },
+    {
+      "source": "/rules/react-fetch-in-effect-no-abort",
+      "destination": "/rules/performance/react-fetch-in-effect-no-abort"
+    },
+    {
+      "source": "/rules/react-index-as-key",
+      "destination": "/rules/performance/react-index-as-key"
+    },
+    {
+      "source": "/rules/react-inline-object-in-jsx-prop",
+      "destination": "/rules/performance/react-inline-object-in-jsx-prop"
+    },
+    {
+      "source": "/rules/react-missing-cleanup",
+      "destination": "/rules/performance/react-missing-cleanup"
+    },
+    {
+      "source": "/rules/rebuild-lookup-in-loop",
+      "destination": "/rules/performance/rebuild-lookup-in-loop"
+    },
+    {
+      "source": "/rules/redis-command-in-loop",
+      "destination": "/rules/performance/redis-command-in-loop"
+    },
+    {
+      "source": "/rules/redis-keys-command",
+      "destination": "/rules/performance/redis-keys-command"
+    },
+    {
+      "source": "/rules/redis-keys-scan",
+      "destination": "/rules/performance/redis-keys-scan"
+    },
+    {
+      "source": "/rules/redis-repeated-read",
+      "destination": "/rules/performance/redis-repeated-read"
+    },
+    {
+      "source": "/rules/reduce-copy-accumulator",
+      "destination": "/rules/performance/reduce-copy-accumulator"
+    },
+    {
+      "source": "/rules/repeated-db-span",
+      "destination": "/rules/performance/repeated-db-span"
+    },
+    {
+      "source": "/rules/repeated-workbook-decode",
+      "destination": "/rules/performance/repeated-workbook-decode"
+    },
+    {
+      "source": "/rules/rust-clone-in-loop",
+      "destination": "/rules/performance/rust-clone-in-loop"
+    },
+    {
+      "source": "/rules/rust-fixed-regex-in-loop",
+      "destination": "/rules/performance/rust-fixed-regex-in-loop"
+    },
+    {
+      "source": "/rules/rust-format-in-loop",
+      "destination": "/rules/performance/rust-format-in-loop"
+    },
+    {
+      "source": "/rules/sequential-http-in-loop",
+      "destination": "/rules/performance/sequential-http-in-loop"
+    },
+    {
+      "source": "/rules/serial-awaits-in-literal",
+      "destination": "/rules/performance/serial-awaits-in-literal"
+    },
+    {
+      "source": "/rules/service-query-in-loop",
+      "destination": "/rules/performance/service-query-in-loop"
+    },
+    {
+      "source": "/rules/session-memory-store",
+      "destination": "/rules/performance/session-memory-store"
+    },
+    {
+      "source": "/rules/sql-select-star-in-query",
+      "destination": "/rules/performance/sql-select-star-in-query"
     },
     {
       "source": "/rules/stray-console",
@@ -590,6 +1047,34 @@
     {
       "source": "/rules/tsconfig-strict-disabled",
       "destination": "/rules/maintainability/tsconfig-strict-disabled"
+    },
+    {
+      "source": "/rules/typeorm-existence-materialization",
+      "destination": "/rules/performance/typeorm-existence-materialization"
+    },
+    {
+      "source": "/rules/typeorm-load-then-save",
+      "destination": "/rules/performance/typeorm-load-then-save"
+    },
+    {
+      "source": "/rules/typeorm-transaction-in-loop",
+      "destination": "/rules/performance/typeorm-transaction-in-loop"
+    },
+    {
+      "source": "/rules/typeorm-unused-count",
+      "destination": "/rules/performance/typeorm-unused-count"
+    },
+    {
+      "source": "/rules/typeorm-wide-projection",
+      "destination": "/rules/performance/typeorm-wide-projection"
+    },
+    {
+      "source": "/rules/unbounded-list-query",
+      "destination": "/rules/performance/unbounded-list-query"
+    },
+    {
+      "source": "/rules/unbounded-module-cache",
+      "destination": "/rules/performance/unbounded-module-cache"
     },
     {
       "source": "/rules/unreferenced-file",
@@ -606,6 +1091,18 @@
     {
       "source": "/rules/unused-local-variable",
       "destination": "/rules/maintainability/unused-local-variable"
+    },
+    {
+      "source": "/rules/vue-v-for-missing-key",
+      "destination": "/rules/performance/vue-v-for-missing-key"
+    },
+    {
+      "source": "/rules/vue-watch-missing-cleanup",
+      "destination": "/rules/performance/vue-watch-missing-cleanup"
+    },
+    {
+      "source": "/rules/whole-payload-in-memory",
+      "destination": "/rules/performance/whole-payload-in-memory"
     }
   ]
 }

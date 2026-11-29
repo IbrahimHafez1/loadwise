@@ -1,6 +1,8 @@
 // express-missing-compression: Express server app without compression middleware registered in the
 // project. heavy-media-in-request-handler: CPU-heavy image (sharp) or PDF rendering inside an HTTP
 // request handler.
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
+import { testRelativePath } from './node-fs-context.js';
 import { ts } from '../engine/compiler.js';
 import { declaredInPackage } from '../schema/ts-helpers.js';
 import { enclosingRequestHandler } from './request-handlers.js';
@@ -18,9 +20,6 @@ const PDF_RENDERERS = [
   { packages: ['puppeteer', 'puppeteer-core'], methods: new Set(['pdf']), kind: 'headless browser PDF rendering' },
   { packages: ['html-pdf'], methods: new Set(['create']), kind: 'html-pdf rendering' },
 ];
-// Test files start throwaway servers with `app.listen(0)`.
-const TEST_FILE =
-  /(?:\/(?:__tests__|__fixtures__|__mocks__|e2e|playwright|cypress)\/|\.(?:test|spec|e2e|e2e-spec|itest|e2e-test)\.[cm]?[jt]sx?$)/;
 const COMPRESSION_REASON =
   'Reverse proxies (Nginx, Cloudflare, ALB) often compress responses outside Node; dismiss if compression is handled at the edge.';
 const HEAVY_MEDIA_REASON =
@@ -82,7 +81,8 @@ function isExpressAppListen(call: CallExpression, context: PerformanceRuleContex
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'listen') return false;
   const sourceFile = call.getSourceFile();
-  if (!importsModule(sourceFile, 'express') || TEST_FILE.test(sourceFile.fileName.replaceAll('\\', '/'))) return false;
+  if (!importsModule(sourceFile, 'express') || testPathKindInProject(sourceFile.fileName, testRelativePath))
+    return false;
   return (
     declaredInPackage(callee, context.checker, EXPRESS_PACKAGES) ||
     initializedByExpressCall(ts.skipOuterExpressions(callee.expression), context.checker)

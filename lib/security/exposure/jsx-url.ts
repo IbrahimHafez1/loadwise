@@ -1,7 +1,8 @@
 // jsx-javascript-url: an untrusted value at the start of a JSX link, form action or frame source
 // decides its scheme, so a `javascript:` URL runs script. Only React 18 and older and Preact render
 // these URLs as written; react-version.ts reads which one the project uses.
-import { ts } from '../../performance/engine/compiler.js';
+import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
+import { staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { rendersJavaScriptUrls } from './react-version.js';
 import {
   MAX_DEPTH,
@@ -13,15 +14,18 @@ import {
   originModule,
   untrustedMemberLabel,
   unwrap,
+  urlControlledLabel,
 } from './frontend-security.js';
 import type {
   BinaryExpression,
   CallExpression,
   ConditionalExpression,
+  ElementAccessExpression,
   Expression,
   JsxAttribute,
   NewExpression,
   Node,
+  PropertyAccessExpression,
   TemplateExpression,
 } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
@@ -99,10 +103,23 @@ type TraceState = { transformed: boolean; prefixCut: boolean; decoded: boolean }
 
 const untouched: TraceState = { transformed: false, prefixCut: false, decoded: false };
 
+// `a.b` and `a['b']`: the receiver and the member name.
+function memberRead(node: Node) {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  const name = staticMemberName(node);
+  return name === undefined ? undefined : { receiver: node.expression, name };
+}
+
+function untrustedLabel(node: PropertyAccessExpression | ElementAccessExpression, context: SecurityRuleContext) {
+  const urlLabel = urlControlledLabel(node, context, true);
+  if (urlLabel || !ts.isPropertyAccessExpression(node)) return urlLabel;
+  return untrustedMemberLabel(node, context);
+}
+
 function isOwnAddress(node: Expression, context: SecurityRuleContext, transformed: boolean) {
-  const chain = memberChain(node);
+  const chain = memberChain(node, true);
   if (!chain || !declaredInDefaultLibrary(chain.root, context)) return false;
-  const member = ts.isPropertyAccessExpression(node) ? node.name.text : '';
+  const member = memberRead(node)?.name ?? '';
   if (SCHEME_SAFE_PATHS.has(chain.path)) return !transformed || HOST_MEMBERS.has(member);
   return !transformed && RELATIVE_PART_MEMBERS.has(member);
 }
@@ -111,13 +128,14 @@ function isOwnAddress(node: Expression, context: SecurityRuleContext, transforme
 // `useRouter().query` from next/router.
 function routerQueryLabel(node: Expression, context: SecurityRuleContext) {
   if (ts.isCallExpression(node)) {
-    const callee = unwrap(node.expression);
-    const readsParam = ts.isPropertyAccessExpression(callee) && SEARCH_PARAM_READERS.has(callee.name.text);
-    const module = readsParam ? originModule(callee.expression, context) : undefined;
+    const reader = memberRead(unwrap(node.expression));
+    const readsParam = reader !== undefined && SEARCH_PARAM_READERS.has(reader.name);
+    const module = readsParam ? originModule(reader.receiver, context) : undefined;
     return module !== undefined && SEARCH_PARAMS_MODULES.has(module) ? 'A URL search parameter' : undefined;
   }
-  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'query') return;
-  return originModule(node.expression, context) === NEXT_ROUTER_MODULE ? 'The router query' : undefined;
+  const member = memberRead(node);
+  if (member?.name !== 'query') return;
+  return originModule(member.receiver, context) === NEXT_ROUTER_MODULE ? 'The router query' : undefined;
 }
 
 // `' '`, `' ' + '\t'`: the text of a string built only from literals.
@@ -130,22 +148,40 @@ function literalText(node: Expression): string | undefined {
   return left === undefined || right === undefined ? undefined : left + right;
 }
 
-// The bindings whose URL protocol a condition reads: `target` in
-// `new URL(target, location.origin).protocol === 'https:'`.
-function protocolCheckedBindings(condition: Expression, context: SecurityRuleContext) {
+function protocolBinding(node: Expression, context: SecurityRuleContext) {
+  const member = memberRead(node);
+  if (member?.name !== 'protocol') return;
+  const parsed = unwrap(member.receiver);
+  if (!ts.isNewExpression(parsed) || !isGlobalUrl(parsed.expression, context)) return;
+  const input = parsed.arguments?.[0] && unwrap(parsed.arguments[0]);
+  return input && ts.isIdentifier(input) ? declarationsOf(input, context)[0] : undefined;
+}
+
+function dotProtocolBindings(condition: Expression, context: SecurityRuleContext) {
   const bindings = new Set<Node>();
   const visit = (node: Node) => {
-    if (ts.isPropertyAccessExpression(node) && node.name.text === 'protocol') {
-      const parsed = unwrap(node.expression);
-      const input =
-        ts.isNewExpression(parsed) && isGlobalUrl(parsed.expression, context) ? parsed.arguments?.[0] : undefined;
-      const binding = input && ts.isIdentifier(unwrap(input)) ? declarationsOf(unwrap(input), context)[0] : undefined;
+    if (ts.isPropertyAccessExpression(node)) {
+      const binding = protocolBinding(node, context);
       if (binding) bindings.add(binding);
     }
     ts.forEachChild(node, visit);
   };
   visit(condition);
   return bindings;
+}
+
+function approvedBracketProtocolBinding(condition: Expression, context: SecurityRuleContext) {
+  const comparison = unwrap(condition);
+  if (!ts.isBinaryExpression(comparison) || comparison.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
+    return;
+
+  const comparedBinding = (member: Expression, protocol: Expression) => {
+    const access = unwrap(member);
+    const scheme = unwrap(protocol);
+    if (!ts.isElementAccessExpression(access) || !ts.isStringLiteralLike(scheme)) return;
+    if (scheme.text === 'http:' || scheme.text === 'https:') return protocolBinding(access, context);
+  };
+  return comparedBinding(comparison.left, comparison.right) ?? comparedBinding(comparison.right, comparison.left);
 }
 
 function isGlobalUrl(callee: Expression, context: SecurityRuleContext) {
@@ -159,13 +195,18 @@ function conditionalLeadSource(
   context: SecurityRuleContext,
   next: (part: Expression) => string | undefined,
 ) {
-  const checked = protocolCheckedBindings(node.condition, context);
-  const unguarded = (branch: Expression) => {
+  const dotBindings = dotProtocolBindings(node.condition, context);
+  const bracketBinding = approvedBracketProtocolBinding(node.condition, context);
+  const branchBinding = (branch: Expression) => {
     const value = unwrap(branch);
-    return !(ts.isIdentifier(value) && checked.has(declarationsOf(value, context)[0]));
+    return ts.isIdentifier(value) ? declarationsOf(value, context)[0] : undefined;
   };
-  const whenTrue = unguarded(node.whenTrue) ? next(node.whenTrue) : undefined;
-  return whenTrue ?? (unguarded(node.whenFalse) ? next(node.whenFalse) : undefined);
+
+  const trueBinding = branchBinding(node.whenTrue);
+  const trueGuarded = trueBinding !== undefined && (dotBindings.has(trueBinding) || trueBinding === bracketBinding);
+  const whenTrue = trueGuarded ? undefined : next(node.whenTrue);
+  const falseBinding = branchBinding(node.whenFalse);
+  return whenTrue ?? (falseBinding !== undefined && dotBindings.has(falseBinding) ? undefined : next(node.whenFalse));
 }
 
 function templateLeadSource(
@@ -222,8 +263,7 @@ function urlLeadSource(
   if (ts.isCallExpression(node) || ts.isNewExpression(node)) return leadOfLibraryCall(node, context, depth, state);
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     if (isParsedUrlHost(node, context)) return;
-    const label = ts.isPropertyAccessExpression(node) ? untrustedMemberLabel(node, context) : undefined;
-    return label ?? next(node.expression);
+    return untrustedLabel(node, context) ?? next(node.expression);
   }
   if (!ts.isIdentifier(node) || declaredInDefaultLibrary(node, context)) return;
   const initializer = declaredInitializer(node, context);
@@ -232,20 +272,43 @@ function urlLeadSource(
 
 // `new URL(x).origin` is `"null"` for a `javascript:` URL, and no host holds a scheme.
 function isParsedUrlHost(node: Expression, context: SecurityRuleContext) {
-  if (!ts.isPropertyAccessExpression(node) || !HOST_MEMBERS.has(node.name.text)) return false;
-  return context.checker.getTypeAtLocation(node.expression).getSymbol()?.name === 'URL';
+  const member = memberRead(node);
+  if (!member || !HOST_MEMBERS.has(member.name)) return false;
+  return context.checker.getTypeAtLocation(member.receiver).getSymbol()?.name === 'URL';
 }
 
-// A method such as `x.slice(1)` reads its receiver; a global function, even reached through
-// `window.String(x)`, reads its first argument.
-function callInput(call: CallExpression | NewExpression, nameNode: Node, context: SecurityRuleContext) {
-  const callee = unwrap(call.expression);
-  const isMethod =
-    ts.isPropertyAccessExpression(callee) &&
-    declarationsOf(nameNode, context).some(
-      (declaration) => ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration),
-    );
-  return isMethod ? callee.expression : call.arguments?.[0];
+function calledBinding(callee: Expression, context: SecurityRuleContext) {
+  if (ts.isIdentifier(callee)) return { name: callee.text, declarations: declarationsOf(callee, context) };
+  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name))
+    return { name: callee.name.text, declarations: declarationsOf(callee.name, context) };
+  if (!ts.isElementAccessExpression(callee)) return;
+  const name = staticMemberName(callee);
+  if (name === undefined) return;
+  const receiverType = context.checker.getTypeAtLocation(callee.expression);
+  return { name, declarations: receiverType.getProperty(name)?.declarations ?? [] };
+}
+
+function isStandardStringMethod(
+  receiver: Expression,
+  name: string,
+  declarations: readonly Node[],
+  context: SecurityRuleContext,
+) {
+  // A type assertion cannot change which method is called at runtime.
+  const value = unwrapExpression(receiver);
+  const members =
+    value === receiver
+      ? declarations
+      : (context.checker.getTypeAtLocation(value).getProperty(name)?.declarations ?? []);
+  return (
+    members.length > 0 &&
+    members.every(
+      (declaration) =>
+        ts.isInterfaceDeclaration(declaration.parent) &&
+        declaration.parent.name.text === 'String' &&
+        isDefaultLibrary(context.checker, declaration.getSourceFile()),
+    )
+  );
 }
 
 // `decodeURIComponent(x)`, `x.slice(1)`, `new URL(x)`: standard library calls pass their first
@@ -257,19 +320,28 @@ function leadOfLibraryCall(
   state: TraceState,
 ) {
   const callee = unwrap(call.expression);
-  const nameNode = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
-  if (!ts.isIdentifier(nameNode) || !declaredInDefaultLibrary(nameNode, context)) return;
-  const name = nameNode.text;
+  const binding = calledBinding(callee, context);
+  if (!binding?.declarations.some((declaration) => isDefaultLibrary(context.checker, declaration.getSourceFile())))
+    return;
+  const { name, declarations } = binding;
   const escapesColon = SCHEME_ESCAPING_CALLS.has(name);
   // `encodeURI` keeps `:` but escapes `%`, so an outer decoder only undoes this layer.
   const escapesPercent = name === 'encodeURI';
   if (escapesColon && !state.decoded) return;
-  const input = callInput(call, nameNode, context);
+  const member = memberRead(callee);
+  const isMethod = declarations.some(
+    (declaration) => ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration),
+  );
+  const input = member && isMethod ? member.receiver : call.arguments?.[0];
   if (!input) return;
-  const cutsStart = cutsPrefix(call, name);
+  const keepsWholeString =
+    member &&
+    (name === 'toString' || (name === 'slice' && call.arguments?.length === 0)) &&
+    isStandardStringMethod(member.receiver, name, declarations, context);
+  const cutsStart = !keepsWholeString && cutsPrefix(call, name);
   // `location.hash.slice(0, 80)` still starts with `#`.
   const keepsStart = SUBSTRING_METHODS.has(name) && !cutsStart;
-  const keepsPrefix = escapesColon || keepsStart || PREFIX_PRESERVING_CALLS.has(name);
+  const keepsPrefix = keepsWholeString || escapesColon || keepsStart || PREFIX_PRESERVING_CALLS.has(name);
   return urlLeadSource(input, context, depth + 1, {
     transformed: state.transformed || !keepsPrefix,
     prefixCut: state.prefixCut || cutsStart,
@@ -279,9 +351,19 @@ function leadOfLibraryCall(
 
 // `slice(1)` cuts; `slice(0, n)` keeps the start.
 function cutsPrefix(call: CallExpression | NewExpression, name: string) {
-  if (!PREFIX_CUTTING_METHODS.has(name) || !ts.isPropertyAccessExpression(unwrap(call.expression))) return false;
+  if (!PREFIX_CUTTING_METHODS.has(name) || !memberRead(unwrap(call.expression))) return false;
   const start = call.arguments?.[0];
-  return !(start && ts.isNumericLiteral(start) && Number(start.text) === 0);
+  if (start && ts.isNumericLiteral(start) && Number(start.text) === 0) return false;
+  if (name !== 'substring') return true;
+
+  // substring clamps a negative start to zero. slice and substr count from the end.
+  const offset = unwrap(start);
+  return !(
+    offset &&
+    ts.isPrefixUnaryExpression(offset) &&
+    offset.operator === ts.SyntaxKind.MinusToken &&
+    ts.isNumericLiteral(unwrap(offset.operand))
+  );
 }
 
 function urlAttributeOf(attribute: JsxAttribute) {
