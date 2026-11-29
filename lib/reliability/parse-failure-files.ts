@@ -141,12 +141,26 @@ function copyMode(mode: Expression | undefined, checker: CheckerAdapter): number
     return constants[name];
 }
 
-function canReplaceWithCopy(name: string, options: Expression | undefined, scan: Scan): boolean {
+function canReplaceWithMove(options: Expression | undefined, scan: Scan): boolean {
+  if (!options) return false;
+  const value = resolveOptions(options, scan);
+  if (!value || !ts.isObjectLiteralExpression(value)) return false;
+  const overwrite = effectiveProperty(value, 'overwrite');
+  return (
+    overwrite !== undefined &&
+    overwrite !== 'unknown' &&
+    ts.isPropertyAssignment(overwrite) &&
+    unwrapExpression(overwrite.initializer).kind === ts.SyntaxKind.TrueKeyword
+  );
+}
+
+function canReplaceWithCopy(module: string, name: string, options: Expression | undefined, scan: Scan): boolean {
   if (name === 'copyFile' || name === 'copyFileSync') {
     const mode = copyMode(options, scan.checker);
     return mode !== undefined && (mode & constants.COPYFILE_EXCL) === 0;
   }
   if (name === 'cp' || name === 'cpSync') return canReplaceWithCp(options, scan);
+  if (name === 'move' || name === 'moveSync') return module === 'fs-extra' && canReplaceWithMove(options, scan);
   return copyMethods.has(name);
 }
 
@@ -160,7 +174,7 @@ function directWriteIndex(call: CallExpression, scan: Scan): number | undefined 
   if (name === 'writeFile' || name === 'writeFileSync')
     return canReplaceWithOptions(call.arguments.at(2), false, scan) ? 0 : undefined;
   if (name === 'createWriteStream') return canReplaceWithOptions(call.arguments.at(1), true, scan) ? 0 : undefined;
-  if (canReplaceWithCopy(name, call.arguments.at(2), scan)) return 1;
+  if (canReplaceWithCopy(module, name, call.arguments.at(2), scan)) return 1;
   if (module === 'fs-extra' && fsExtraWrite.test(name)) return 0;
 }
 
@@ -262,7 +276,7 @@ function mayExit(statement: Node, checker: CheckerAdapter, target?: Node): boole
     if (ts.isReturnStatement(node)) {
       // A function invoked while evaluating this expression can return without stopping the caller.
       const owner = ts.findAncestor(node, isFunctionNode);
-      if (!owner || !within(owner, statement)) exits = true;
+      if (!owner || !within(owner, statement) || (target && within(target, owner))) exits = true;
     } else if (
       ts.isThrowStatement(node) ||
       ts.isBreakStatement(node) ||

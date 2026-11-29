@@ -1,3 +1,4 @@
+import { posix, win32 } from 'node:path';
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isIgnoredSource } from './source-helpers.js';
@@ -470,6 +471,22 @@ function hasTransientName(texts: readonly string[]): boolean {
   );
 }
 
+function changesWorkingDirectory(node: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = unwrapExpression(node.expression);
+  return (
+    isAccess(callee) &&
+    staticMemberName(callee) === 'chdir' &&
+    isUnshadowedGlobal(unwrapExpression(callee.expression), 'process', checker)
+  );
+}
+
+function absolutePathKey(key: string): boolean {
+  if (!key.startsWith('s:')) return false;
+  const path = key.slice(2);
+  return posix.isAbsolute(path) || (win32.isAbsolute(path) && win32.parse(path).root.length > 1);
+}
+
 function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   const text = sourceFile.text;
   if (!text.includes('catch') || !/read(?:FileSync|File|Json|JSON)/.test(text) || isIgnoredSource(sourceFile, file))
@@ -483,7 +500,9 @@ function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: C
     wrappers: new Map(),
   };
   const sites: Site[] = [];
+  const directoryChangeOwners = new Set<FunctionLikeDeclaration | undefined>();
   walkNodes(sourceFile, (node) => {
+    if (changesWorkingDirectory(node, checker)) directoryChangeOwners.add(executedOwner(node));
     const site = ts.isTryStatement(node)
       ? trySite(node, scan)
       : ts.isCallExpression(node)
@@ -496,9 +515,16 @@ function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: C
   const findings: Finding[] = [];
   for (const site of sites) {
     const readKeys = new Set(pathKeys(site.path, scan, true));
-    const write = writes.find(
-      (candidate) => [...candidate.keys].some((key) => readKeys.has(key)) && followsFailure(site, candidate, scan),
-    );
+    const write = writes.find((candidate) => {
+      const requireAbsolute =
+        directoryChangeOwners.has(undefined) ||
+        directoryChangeOwners.has(site.owner) ||
+        directoryChangeOwners.has(executedOwner(candidate.call));
+      return (
+        [...candidate.keys].some((key) => readKeys.has(key) && (!requireAbsolute || absolutePathKey(key))) &&
+        followsFailure(site, candidate, scan)
+      );
+    });
     if (!write) continue;
     const position = sourceFile.getLineAndCharacterOfPosition(site.report.getStart(sourceFile));
     const writeLine = sourceFile.getLineAndCharacterOfPosition(write.call.getStart(sourceFile)).line + 1;

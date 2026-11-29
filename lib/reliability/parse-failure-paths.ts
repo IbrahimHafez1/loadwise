@@ -262,13 +262,15 @@ function memberOf(fn: FunctionLikeDeclaration): { container: Node; name: string;
   return name === undefined ? undefined : { container: member.parent, name, member };
 }
 
-function isThisCall(node: Node, name: string): node is CallExpression {
+function isThisCall(node: Node, member: Node, checker: CheckerAdapter): node is CallExpression {
   if (!ts.isCallExpression(node)) return false;
   const callee = unwrapExpression(node.expression);
   return (
     isAccess(callee) &&
     unwrapExpression(callee.expression).kind === ts.SyntaxKind.ThisKeyword &&
-    staticMemberName(callee) === name
+    checker
+      .getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.name : callee)
+      ?.declarations?.includes(member) === true
   );
 }
 
@@ -286,7 +288,7 @@ function callSites(fn: FunctionLikeDeclaration, scan: Scan): CallExpression[] {
     }
   } else if (member) {
     walkNodes(member.container, (node) => {
-      if (isThisCall(node, member.name)) calls.push(node);
+      if (isThisCall(node, member.member, scan.checker)) calls.push(node);
     });
   }
   return calls;

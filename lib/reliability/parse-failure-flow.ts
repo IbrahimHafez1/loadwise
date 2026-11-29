@@ -1,6 +1,6 @@
 // Decide whether an identified write can run after the parse fallback.
 import { ts } from '../performance/engine/compiler.js';
-import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { forEachExecutedNode, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type { CheckerAdapter } from '../shared/types.js';
 import type { CallExpression, Node } from 'typescript';
 import {
@@ -16,6 +16,7 @@ import {
   outermost,
   within,
 } from './parse-failure-files.js';
+import { isConstDeclaration, stableParameter } from './parse-failure-paths.js';
 import type { Scan, Site, Write } from './types/parse-failure.js';
 
 function guardedWrite(site: Site, write: CallExpression, checker: CheckerAdapter): boolean {
@@ -39,6 +40,8 @@ function runsUnconditionally(read: CallExpression, boundary: Node): boolean {
   for (let node: Node = read; node !== boundary; node = node.parent) {
     const parent = node.parent;
     if (!parent || ts.isOptionalChain(node)) return false;
+    if (isFunctionNode(node) && ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))
+      return false;
     if (ts.isConditionalExpression(parent) && parent.condition !== node) return false;
     if (
       ts.isBinaryExpression(parent) &&
@@ -121,12 +124,37 @@ function opposedBranches(read: Node, write: Node): boolean {
   return false;
 }
 
+function controllingFlag(node: Node, scan: Scan): { declaration: Node; when: boolean } | undefined {
+  for (let branch = node.parent; branch && !isFunctionNode(branch); node = branch, branch = branch.parent) {
+    if (!ts.isIfStatement(branch) || (branch.thenStatement !== node && branch.elseStatement !== node)) continue;
+    const condition = unwrapExpression(branch.expression);
+    const negated = ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken;
+    const flag = negated ? unwrapExpression(condition.operand) : condition;
+    if (!ts.isIdentifier(flag)) continue;
+    const declaration = scan.checker.getSymbolAtLocation(flag)?.declarations?.[0];
+    if (!declaration) continue;
+    if (
+      (ts.isParameter(declaration) && stableParameter(declaration, scan)) ||
+      (ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration))
+    )
+      return { declaration, when: (branch.thenStatement === node) !== negated };
+  }
+}
+
+function opposingFlags(read: Node, write: Node, scan: Scan): boolean {
+  const readFlag = controllingFlag(read, scan);
+  if (!readFlag) return false;
+  const writeFlag = controllingFlag(write, scan);
+  return writeFlag?.declaration === readFlag.declaration && writeFlag.when !== readFlag.when;
+}
+
 function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan, depth = 0): boolean {
   if (argumentsMayExit(call, scan.checker)) return false;
   if (executedOwner(call) === site.owner)
     return (
       call.getStart() >= site.fallback.end &&
       !opposedBranches(site.report, call) &&
+      !opposingFlags(site.report, call, scan) &&
       hasContinuation(ts.isCatchClause(site.fallback.parent) ? site.fallback : site.report, call, scan.checker) &&
       !guardedWrite(site, call, scan.checker)
     );
@@ -139,13 +167,35 @@ function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan,
   );
 }
 
+function writesDuringFallback(site: Site, call: CallExpression, scan: Scan, depth = 0): boolean {
+  if (argumentsMayExit(call, scan.checker)) return false;
+  if (within(call, site.fallback)) {
+    let executed = false;
+    forEachExecutedNode(site.fallback, (node) => {
+      if (node === call) executed = true;
+    });
+    if (executed) return !mayExit(site.fallback, scan.checker, call);
+  }
+  const owner = executedOwner(call);
+  return (
+    owner !== undefined &&
+    depth < maxCallerDepth &&
+    directBodyCall(call, owner, scan.checker) &&
+    callSites(owner, scan).some((caller) => writesDuringFallback(site, caller, scan, depth + 1))
+  );
+}
+
 function followsFailure(site: Site, write: Write, scan: Scan): boolean {
   const { call } = write;
   if (within(call, site.region) || !isLive(call, scan)) return false;
-  if (within(call, site.fallback)) return !argumentsMayExit(call, scan.checker);
+  if (writesDuringFallback(site, call, scan)) return true;
+  if (within(call, site.fallback)) return false;
   if (executedOwner(call) === site.owner || (site.owner && within(call, site.owner)))
     return site.continues && followsContinuingFallback(site, call, scan);
   if ((!site.returnsDefault && !site.moduleState) || !site.owner) return false;
+  const attempt = site.fallback.parent?.parent;
+  if (attempt && ts.isTryStatement(attempt) && attempt.finallyBlock && mayExit(attempt.finallyBlock, scan.checker))
+    return false;
   const owner = site.owner;
   const reads = callSites(owner, scan);
   if (reads.length > 0) {
