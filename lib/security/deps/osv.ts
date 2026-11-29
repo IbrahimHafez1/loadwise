@@ -287,4 +287,4 @@ async function findVulnerabilities(
   return found;
 }
 
-export { findVulnerabilities, defaultCacheDirectory, maxBatchSize };
+export { findVulnerabilities, defaultCacheDirectory };

@@ -217,3 +217,58 @@ test('the callback fix logs with console.error, or logger when the file has one'
   );
   assert.match(fixHelpers().requireOnlyChange(logged).after, /logger\.error\(error\);/);
 });
+
+test(
+  'the callback fix is withheld when trailing statements need an explicit failure policy',
+  onBundledEngine,
+  (context) => {
+    const source = `declare function exit(code: number): void;
+declare function markReady(): void;
+process.on('SIGINT', async () => {
+  await load();
+  exit(130);
+});
+process.on('message', async () => {
+  await load();
+  markReady();
+});
+setTimeout(async () => {
+  await load();
+  throw new Error('failed after load');
+}, 1000);
+setInterval(async () => {
+  interface State { ready: boolean }
+  type CurrentState = State;
+  await load();
+  const state: CurrentState = { ready: true };
+}, 1000);
+`;
+    const findings = scan(context, source).filter((item) => item.ruleId === CALLBACK_RULE);
+    assert.equal(findings.length, 4);
+    for (const finding of findings) assert.equal(finding.fix, undefined);
+  },
+);
+
+test(
+  'the callback fix is withheld when a later statement reads a binding the try would scope',
+  onBundledEngine,
+  (context) => {
+    const source = `declare function use(value: string): void;
+process.on('message', async () => {
+  const value = await load();
+  use(value);
+});
+setTimeout(async () => {
+  const value = await load();
+  use(value);
+  await load();
+}, 1000);
+`;
+    const [scoped, wholeBody] = scan(context, source).filter((item) => item.ruleId === CALLBACK_RULE);
+    assert.equal(scoped.fix, undefined);
+    assert.match(
+      fixHelpers().requireOnlyChange(wholeBody).after,
+      /^try \{\n {2}const value = await load\(\);\n {2}use\(value\);\n {2}await load\(\);\n\} catch/,
+    );
+  },
+);

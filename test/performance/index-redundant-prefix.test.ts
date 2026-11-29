@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import { indexFindings, projectFiles, nativeAvailable, runOnNativeEngine } from './index-rules-fixtures.js';
 import type { Finding, ProgramAdapter } from '../../lib/shared/types.js';
 import { findSourceFile } from '../types/source-files.js';
@@ -126,7 +126,7 @@ const prismaHeader = `datasource db {
 `;
 
 function withProject<Result>(files: FileMap, run: (root: string) => Result): Result {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-redundant-'));
+  const root = createTempDirectory('loadwise-redundant-');
   try {
     fs.writeFileSync(path.join(root, 'package.json'), '{"dependencies":{"pg":"8.0.0"}}');
     for (const [name, contents] of Object.entries(files)) {
@@ -135,7 +135,7 @@ function withProject<Result>(files: FileMap, run: (root: string) => Result): Res
     }
     return run(root);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 

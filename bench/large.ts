@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
-import type { CliFinding } from '../lib/shared/types/cli-finding.js';
+import type { CliFinding } from './types/cli-finding.js';
 import * as typescript from 'typescript';
 
 const serviceCount = 8;

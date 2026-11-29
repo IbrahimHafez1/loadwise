@@ -102,4 +102,4 @@ function checkFilePath(call: CallExpression, context: SecurityRuleContext) {
   }
 }
 
-export { ruleId, checkFilePath };
+export { checkFilePath };

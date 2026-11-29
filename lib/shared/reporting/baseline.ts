@@ -22,7 +22,8 @@ import type {
 import type { PillarName } from '../types/pillar-name.js';
 import { pillarOfRule, rulesByPillar } from '../rule-registry.js';
 import { extractBaselineFlags } from './baseline-flags.js';
-import { assignFindingIds } from '../../performance/cli/finding-ids.js';
+import { normalizedBaselineLines } from './baseline-lines.js';
+import { findingBaseIds } from '../../performance/cli/finding-ids.js';
 import { discoverWorkspaces, selectWorkspaces } from '../workspaces.js';
 
 type FindingKeys = (findings: Finding[]) => FindingKey[];
@@ -95,37 +96,43 @@ function readDocument(baselineFile: string): BaselineDocument | undefined {
 
 const withoutSuffix = (id: string | undefined): string => (id ?? '').replace(/-\d+$/, '');
 
-// The fingerprint is the finding id without its collision suffix: the id hashes rule, file and
-// flagged text, never the line number. Ids hash the file relative to the folder they were computed
-// against (idRoot); when that is not the baseline's folder the fingerprint is recomputed against
-// the baseline's folder, so a baseline matches whichever folder is scanned. `legacyKey` is the key
-// older versions wrote, when it differs. Counts per key make N existing copies allow N findings.
+// Baselines use normalized tokens for source lines, with exact-text aliases for existing entries.
+// The file is relative to the baseline or, for older fingerprints, the original report root.
+// Counts per key make N existing copies allow N findings.
 function createFindingKeys(
   baselineFile: string,
   absoluteFileOf: (finding: Finding) => string,
   idRoot: string | undefined,
 ): FindingKeys {
   const baseDirectory = path.dirname(baselineFile);
-  const rehash = idRoot !== undefined && path.resolve(idRoot) !== baseDirectory;
-  const fingerprintsOf = (findings: Finding[]): string[] => {
-    if (!rehash) return findings.map(({ id }) => withoutSuffix(id));
+  const legacyRoot = idRoot !== undefined && path.resolve(idRoot) !== baseDirectory ? path.resolve(idRoot) : undefined;
+  return (findings: Finding[]) => {
     const located = findings.map((finding: Finding) => ({
       ...finding,
       file: typeof finding.file === 'string' ? absoluteFileOf(finding) : finding.file,
     }));
-    return assignFindingIds(located, baseDirectory).map(({ id }) => withoutSuffix(id));
-  };
-  return (findings: Finding[]) => {
-    const fingerprints = fingerprintsOf(findings);
+    // Source-independent findings use their reported ids.
+    const baseIds = (root: string, normalizedLine?: ReturnType<typeof normalizedBaselineLines>): string[] =>
+      findingBaseIds(located, root, normalizedLine).map((base: string, index: number) =>
+        typeof findings[index].file === 'string' ? base : withoutSuffix(findings[index].id),
+      );
+    const fingerprints = baseIds(baseDirectory, normalizedBaselineLines(located));
+    const exact = baseIds(baseDirectory);
+    const legacy = legacyRoot === undefined ? exact : baseIds(legacyRoot);
     return findings.map((finding: Finding, index: number) => {
+      const reportedId = withoutSuffix(finding.id);
+      const sourceLine = typeof finding.file === 'string' && (finding.line ?? 0) > 0;
+      // With no row text, two file-level findings can only be distinguished by their reported ids.
+      const useReportedId = !sourceLine && legacyRoot === undefined;
       const key = {
         ruleId: finding.ruleId,
         file: path.relative(baseDirectory, absoluteFileOf(finding)).split(path.sep).join('/'),
-        fingerprint: fingerprints[index],
+        fingerprint: useReportedId ? reportedId : fingerprints[index],
       };
-      const legacyFingerprint = withoutSuffix(finding.id);
-      const legacyKey = legacyFingerprint === key.fingerprint ? undefined : { ...key, fingerprint: legacyFingerprint };
-      return { key, legacyKey };
+      const aliases = new Set(useReportedId ? [] : [exact[index], legacy[index]]);
+      if (!sourceLine || idRoot === undefined) aliases.add(reportedId);
+      aliases.delete(key.fingerprint);
+      return { key, legacyKeys: [...aliases].map((fingerprint) => ({ ...key, fingerprint })) };
     });
   };
 }
@@ -251,10 +258,8 @@ function filterPillarBaseline(
   const fresh: Finding[] = [];
   const keys = findingKeys(findings);
   findings.forEach((finding: Finding, index: number) => {
-    const { key, legacyKey } = keys[index];
-    const matched = [key, legacyKey]
-      .flatMap((entry) => (entry ? [keyText(entry)] : []))
-      .find((text) => (remaining.get(text) ?? 0) > 0);
+    const { key, legacyKeys } = keys[index];
+    const matched = [key, ...legacyKeys].map(keyText).find((text) => (remaining.get(text) ?? 0) > 0);
     if (matched) remaining.set(matched, (remaining.get(matched) ?? 0) - 1);
     else fresh.push(finding);
   });

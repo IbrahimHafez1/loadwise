@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { packageRoot } from '../lib/shared/package-root.js';
+import { writeFileAtomic } from '../lib/shared/system/atomic-write.js';
 
 // Keep a Changelog order, used to place a heading that [Unreleased] does not have yet.
 const SECTIONS = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security'] as const;
@@ -87,7 +88,7 @@ function foldFragments(rootDir: string): string[] {
 
   const lines = fs.readFileSync(changelogPath, 'utf8').split(/\r?\n/);
   for (const { fragment } of fragments) addToUnreleased(lines, fragment);
-  fs.writeFileSync(changelogPath, lines.join('\n'));
+  writeFileAtomic(changelogPath, lines.join('\n'));
   for (const { name } of fragments) fs.rmSync(path.join(changesDir, name));
   return fragments.map(({ name }) => name);
 }
