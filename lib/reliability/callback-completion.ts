@@ -3,6 +3,7 @@ import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
 import {
   constInitializer,
+  effectiveProperty,
   immediateInvocation,
   staticMemberName,
   unwrapExpression,
@@ -20,7 +21,7 @@ import type {
   Statement,
   VariableDeclaration,
 } from 'typescript';
-import type { CheckerAdapter } from '../shared/types.js';
+import type { CheckerAdapter, SymbolAdapter } from '../shared/types.js';
 
 // Built-in methods that run a callback before they return, and the default library interfaces that declare them that
 // way. Lazy iterator helpers and look-alike methods declared on other types are not among them.
@@ -101,14 +102,14 @@ function isConstVariable(identifier: Identifier, checker: CheckerAdapter): boole
   return Boolean(declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const);
 }
 
-const originsByChecker = new WeakMap<CheckerAdapter, WeakMap<object, object>>();
+const originsByChecker = new WeakMap<CheckerAdapter, WeakMap<SymbolAdapter, SymbolAdapter>>();
 
 // `const alias = queue` names the same object when `queue` is a `const` too, so both lead to one binding. A binding
 // that may be reassigned is not followed.
-function originSymbol(identifier: Identifier, checker: CheckerAdapter): object | undefined {
+function originSymbol(identifier: Identifier, checker: CheckerAdapter): SymbolAdapter | undefined {
   let origins = originsByChecker.get(checker);
   if (!origins) originsByChecker.set(checker, (origins = new WeakMap()));
-  const aliases = new Set<object>();
+  const aliases = new Set<SymbolAdapter>();
   let current = identifier;
   let symbol = checker.getSymbolAtLocation(current);
   while (symbol && !origins.has(symbol) && !aliases.has(symbol)) {
@@ -123,7 +124,49 @@ function originSymbol(identifier: Identifier, checker: CheckerAdapter): object |
   return origin;
 }
 
-// For each binding, the members a file assigns on it, such as `queue.forEach = ...`. Kept per checker and file so the
+function constValue(symbol: SymbolAdapter | undefined): Expression | undefined {
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
+    return;
+  return unwrapExpression(declaration.initializer);
+}
+
+// Only own data from a local const object literal identifies a nested receiver. A getter can return a different
+// object each time, and a computed or inherited field is not known here.
+function hasOwnDataPath(root: SymbolAdapter, fields: string[], checker: CheckerAdapter): boolean {
+  let value = constValue(root);
+  for (const field of fields) {
+    if (!value || !ts.isObjectLiteralExpression(value)) return false;
+    const property = effectiveProperty(value, field, { guardSpreadGetters: true });
+    if (!property || property === 'unknown') return false;
+    if (ts.isPropertyAssignment(property)) value = unwrapExpression(property.initializer);
+    else if (ts.isShorthandPropertyAssignment(property))
+      value = constValue(checker.getShorthandAssignmentValueSymbol(property));
+    else return false;
+  }
+  return true;
+}
+
+function memberPath(access: AccessExpression, checker: CheckerAdapter): { root: object; path: string[] } | undefined {
+  const member = staticMemberName(access);
+  if (member === undefined) return;
+  const fields: string[] = [];
+  let receiver = unwrapExpression(access.expression);
+  while (isAccess(receiver)) {
+    const field = staticMemberName(receiver);
+    if (field === undefined) return;
+    fields.push(field);
+    receiver = unwrapExpression(receiver.expression);
+  }
+  if (!ts.isIdentifier(receiver)) return;
+  const root = originSymbol(receiver, checker);
+  if (!root) return;
+  fields.reverse();
+  if (fields.length && !hasOwnDataPath(root, fields, checker)) return;
+  return { root, path: [...fields, member] };
+}
+
+// For each binding, the member paths a file assigns, such as `queue.forEach = ...`. Kept per checker and file so the
 // file is walked once.
 const assignedMembersByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, Map<object, Set<string>>>>();
 
@@ -137,24 +180,25 @@ function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<o
     if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
     const target = unwrapExpression(node.left);
     if (!isAccess(target)) return;
-    const receiver = unwrapExpression(target.expression);
-    const member = staticMemberName(target);
-    const symbol = ts.isIdentifier(receiver) ? originSymbol(receiver, checker) : undefined;
-    if (!symbol || member === undefined) return;
-    const members = assigned.get(symbol);
-    if (members) members.add(member);
-    else assigned.set(symbol, new Set([member]));
+    const member = memberPath(target, checker);
+    if (!member) return;
+    const key = JSON.stringify(member.path);
+    const members = assigned.get(member.root);
+    if (members) members.add(key);
+    else assigned.set(member.root, new Set([key]));
   });
   membersByFile.set(sourceFile, assigned);
   return assigned;
 }
 
 function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): boolean {
-  const receiver = unwrapExpression(access.expression);
-  const symbol = ts.isIdentifier(receiver) ? originSymbol(receiver, checker) : undefined;
-  if (!symbol) return false;
-  const members = assignedMembers(access.getSourceFile(), checker).get(symbol);
-  return Boolean(members?.has(staticMemberName(access) ?? ''));
+  const member = memberPath(access, checker);
+  if (!member) return false;
+  const { root, path } = member;
+  const members = assignedMembers(access.getSourceFile(), checker).get(root);
+  if (!members?.has(JSON.stringify(path))) return false;
+  // Reassigning a receiver field can replace the object whose method was assigned.
+  return !path.some((_, index) => index > 0 && members.has(JSON.stringify(path.slice(0, index))));
 }
 
 // The checker resolves a bracket key only when the literal itself is the argument, so a wrapped key such as
@@ -207,17 +251,26 @@ function isPromiseAggregation(call: CallExpression, checker: CheckerAdapter): bo
   return isPromiseConstructorCall(call, promiseAggregationMethods, checker);
 }
 
+// A spread can shift every argument after it, so their positions are unknown.
+function fixedArgumentAt(call: CallExpression, position: number): Expression | undefined {
+  for (let i = 0; i <= position; i++) {
+    const argument = call.arguments[i];
+    if (!argument || ts.isSpreadElement(argument)) return;
+    if (i === position) return unwrapExpression(argument);
+  }
+}
+
 function isInvokedArgument(callback: Node, call: CallExpression): boolean {
   const callee = unwrapExpression(call.expression);
   const method = isAccess(callee) ? staticMemberName(callee) : undefined;
   const positions = callbackPositions.get(method ?? '') ?? [0];
-  return positions.some((position) => unwrapExpression(call.arguments[position]) === callback);
+  return positions.some((position) => fixedArgumentAt(call, position) === callback);
 }
 
 // The `.then`, `.catch` or `.finally` call a callback is passed to.
 function promiseStepOf(callback: Node, checker: CheckerAdapter): CallExpression | undefined {
   const call = callReceivingCallback(callback);
-  if (!call) return;
+  if (!call || !isInvokedArgument(callback, call)) return;
   return isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker) ? call : undefined;
 }
 
@@ -228,7 +281,7 @@ function fulfilledReceiverOf(callback: Node, checker: CheckerAdapter): Expressio
   const callee = unwrapExpression(step.expression);
   if (!isAccess(callee)) return;
   const method = staticMemberName(callee);
-  if (method !== 'then' || unwrapExpression(step.arguments[0]) !== callback) return;
+  if (method !== 'then' || fixedArgumentAt(step, 0) !== callback) return;
   return unwrapExpression(callee.expression);
 }
 
@@ -239,8 +292,9 @@ function rejectedReceiverOf(callback: Node, checker: CheckerAdapter): Expression
   const callee = unwrapExpression(step.expression);
   if (!isAccess(callee)) return;
   const method = staticMemberName(callee);
-  const handler = method === 'catch' ? step.arguments[0] : method === 'then' ? step.arguments[1] : undefined;
-  if (!handler || unwrapExpression(handler) !== callback) return;
+  const handler =
+    method === 'catch' ? fixedArgumentAt(step, 0) : method === 'then' ? fixedArgumentAt(step, 1) : undefined;
+  if (handler !== callback) return;
   return unwrapExpression(callee.expression);
 }
 

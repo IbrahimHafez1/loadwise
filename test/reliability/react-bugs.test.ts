@@ -728,6 +728,18 @@ test('react-state-mutated-in-place counts only the argument a method calls', () 
     assert.deepEqual(asyncMutationReports(statements), [], statements);
 });
 
+test('react-state-mutated-in-place requires a known callback position before an argument spread', () => {
+  const push = "() => items['push'](item)";
+  const mapper = '(value: number) => value';
+  assertMutationReports(
+    [
+      `Array.from([item], ${push}); setItems(items);`,
+      `Array.from([item], ${push}, ...([undefined] as const)); setItems(items);`,
+    ],
+    [`Array.from(...([[item], ${mapper}] as const), ${push}); setItems(items);`],
+  );
+});
+
 test('react-state-mutated-in-place skips a logical assignment that cannot write', () => {
   assertMutationReports(
     ['items.length ||= item; setItems(items);', 'items.length &&= item; setItems(items);'],
@@ -1727,6 +1739,17 @@ test('react-state-mutated-in-place keeps a ??= proof only through reads that can
     assert.deepEqual(reports(typed, use, write), mutationRule, use);
 });
 
+test('react-state-mutated-in-place keeps a logical assignment proof through a primitive sibling read', () => {
+  const checked = (state: string, use: string) => stateReports(state, `${use} items.count ??= 2; setItems(items);`);
+  const data = '({ count: 1 as number | null, label: "ready" })';
+  assert.deepEqual(checked(data, 'const label = items.label;'), []);
+  assert.deepEqual(checked(data, "const label = items['label'];"), []);
+  assert.deepEqual(checked(data, 'items.label = "later";'), mutationRule);
+  assert.deepEqual(checked(data, 'register(items);'), mutationRule);
+  const getter = '({ count: 1 as number | null, get label() { this.count = null; return "ready"; } })';
+  assert.deepEqual(checked(getter, 'const label = items.label;'), mutationRule);
+});
+
 test('React state checks keep a setter that a logical assignment cannot replace', () => {
   for (const { use, rule } of setterUses) {
     for (const keyword of ['let', 'var'] as const) {
@@ -1889,6 +1912,23 @@ test('react-state-mutated-in-place does not trust a typed array method that the 
   );
 });
 
+test('react-state-mutated-in-place checks method overrides on the full receiver path', () => {
+  const work = 'const work = { first: { rows: [1] }, second: { rows: [1] } };';
+  const run = "work.first.rows.forEach(() => items['push'](item)); setItems(items);";
+  assertMutationReports(
+    [
+      `${work} ${run}`,
+      `${work} work.second.rows.forEach = () => {}; ${run}`,
+      `${work} work.first.rows.forEach = () => {}; work.first.rows = [1]; ${run}`,
+      `${work} const other = { first: { rows: [1] } }; other.first.rows.forEach = () => {}; ${run}`,
+    ],
+    [
+      `${work} work.first.rows.forEach = () => {}; ${run}`,
+      `${work} const alias = work; alias['first'].rows['forEach'] = () => {}; ${run}`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place keeps a ??= proof through a parenthesized setter', () => {
   const reports = (statements: string) =>
     stateReports('({ count: 1 })', `items.count ??= 1; ${statements} setItems(items);`);
@@ -1912,6 +1952,15 @@ test('react-state-mutated-in-place does not take a getter result for part of sta
   // Writing a member that has an accessor pair still changes the object that holds it.
   const accessor = '({ stored: 0, get count() { return this.stored; }, set count(next) { this.stored = next; } })';
   assert.deepEqual(stateReports(accessor, 'items.count = item; setItems(items);'), mutationRule);
+});
+
+test('react-state-mutated-in-place resolves a proven computed key before attributing a getter result', () => {
+  const write = "const key = 'rows'; items[key].push(item); setItems(items);";
+  assert.deepEqual(stateReports('({ get rows() { return [0]; } })', write), []);
+  assert.deepEqual(stateReports('({ rows: [0] })', write), mutationRule);
+  assert.deepEqual(stateReports('({ data: [0], get rows() { return this.data; } })', write), mutationRule);
+  const choose = "const key = item ? 'rows' : 'data'; items[key].push(item); setItems(items);";
+  assert.deepEqual(stateReports('({ data: [0], get rows() { return [0]; } })', choose), []);
 });
 
 test('react-state-mutated-in-place needs a built-in collection method', () => {

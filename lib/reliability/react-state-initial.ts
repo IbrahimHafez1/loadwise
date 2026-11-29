@@ -122,12 +122,13 @@ interface MemberProof {
   member: string;
   skips: (operator: number) => boolean;
   hasElements: boolean;
+  isPrimitiveSibling: (key: string) => boolean;
 }
 
 // The only uses of the state that cannot change `member`, or let other code do so: `setState(state)`, a logical
-// assignment to `state.member` that its initial value skips, and a read of `state.member` or a typed array element.
+// assignment to `state.member` that its initial value skips, and a safe read of an own property or typed array element.
 function keepsMember(use: Identifier, proof: MemberProof, setter: object, checker: CheckerAdapter): boolean {
-  const { member, skips, hasElements } = proof;
+  const { member, skips, hasElements, isPrimitiveSibling } = proof;
   const value = outermostWrapper(use);
   const parent = value.parent;
   if (ts.isCallExpression(parent) && parent.arguments[0] === value) {
@@ -136,7 +137,8 @@ function keepsMember(use: Identifier, proof: MemberProof, setter: object, checke
   }
   if (!isAccess(parent) || parent.expression !== value) return false;
   const key = staticMemberName(parent);
-  if (key !== member && !(hasElements && key !== undefined && isElementKey(key))) return false;
+  if (key === undefined || (key !== member && !(hasElements && isElementKey(key)) && !isPrimitiveSibling(key)))
+    return false;
   const target = outermostWrapper(parent);
   const write = target.parent;
   if (key === member && ts.isBinaryExpression(write) && write.left === target && skips(write.operatorToken.kind))
@@ -172,7 +174,15 @@ function provesSkip(binding: Node, member: string, operator: number, checker: Ch
   if (!usesOf(setterElement.name, checker).every((use) => isSetBack(use, state, checker))) return false;
   // No use of an array can make its own `length` nullish, so only replacing the state matters.
   if (list === 'own') return true;
-  const proof: MemberProof = { member, skips, hasElements: list === 'inherited' };
+  const proof: MemberProof = {
+    member,
+    skips,
+    hasElements: list === 'inherited',
+    isPrimitiveSibling(key) {
+      const sibling = initialValue(initial, key);
+      return Boolean(sibling && (isNonNullishLiteral(sibling) || staticFalsy(sibling, checker)));
+    },
+  };
   return usesOf(binding.name, checker).every((use) => keepsMember(use, proof, setter, checker));
 }
 

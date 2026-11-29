@@ -524,6 +524,7 @@ export {
   immediateInvocation,
   isEffectivelySet,
   isUnshadowedGlobal,
+  literalKey,
   neverEvaluatesRight,
   resolveImportedBinding,
   resolveRequiredModule,

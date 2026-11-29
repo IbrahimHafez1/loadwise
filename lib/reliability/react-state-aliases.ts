@@ -1,6 +1,12 @@
 // Which names share a state value on the running path, and which operations change that value in place.
 import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
-import { effectiveProperty, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import {
+  constInitializer,
+  effectiveProperty,
+  literalKey,
+  staticMemberName,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
 import { isBuiltInMember, memberSymbol } from './callback-completion.js';
 import { isSkippedByInitialValue } from './react-state-initial.js';
 import { assignedIdentifiers, isReboundBeforeReaction, writtenSymbol } from './react-state-setter.js';
@@ -100,20 +106,35 @@ function returnsOwnData(getter: GetAccessorDeclaration): boolean {
 }
 
 // A getter may build a new value on every read, so what is read through one is not known to be part of state unless the
-// getter only hands back a stored property.
-function readsGetter(access: AccessExpression, checker: CheckerAdapter): boolean {
-  if (staticMemberName(access) === undefined) return false;
-  const declarations = memberSymbol(access, checker)?.declarations ?? [];
-  return declarations.some(
+// getter only hands back a stored property. An unresolved computed read might also be a getter.
+function getterRead(access: AccessExpression, checker: CheckerAdapter): boolean | undefined {
+  let member;
+  if (ts.isElementAccessExpression(access) && staticMemberName(access) === undefined) {
+    const key = unwrapExpression(access.argumentExpression);
+    if (!ts.isIdentifier(key)) return;
+    const initializer = constInitializer(key, checker);
+    const name = initializer && literalKey(initializer);
+    if (name === undefined) return;
+    const receiver = checker.getNonNullableType(checker.getTypeAtLocation(access.expression));
+    member = checker.getPropertyOfType(receiver, name);
+    if (!member?.declarations?.length) return;
+  } else {
+    member = memberSymbol(access, checker);
+  }
+  return (member?.declarations ?? []).some(
     (declaration: Node) => ts.isGetAccessorDeclaration(declaration) && !returnsOwnData(declaration),
   );
+}
+
+function readsGetter(access: AccessExpression, checker: CheckerAdapter): boolean {
+  return getterRead(access, checker) === true;
 }
 
 // An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
 function stateSymbolOfRoot(expression: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
   let current = unwrapExpression(expression);
   while (isAccess(current)) {
-    if (readsGetter(current, checker)) return;
+    if (getterRead(current, checker) !== false) return;
     current = unwrapExpression(current.expression);
   }
   const symbol = ts.isIdentifier(current) ? checker.getSymbolAtLocation(current) : undefined;
