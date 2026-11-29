@@ -155,6 +155,35 @@ test('parse-failure-resets-file leaves uncertain path bindings and unrelated pro
   ]);
 });
 
+test('parse-failure-resets-file keeps caller ordering and path evidence tied to one read', () => {
+  assertQuiet([
+    `${fsImport}function readInventory(filename: string) {
+  try { return JSON.parse(fs.readFileSync(filename, 'utf8')); }
+  catch { return []; }
+}
+export function updateInventory() {
+  const items = readInventory('incoming.json');
+  fs.writeFileSync('inventory.json', JSON.stringify(items));
+  return readInventory('inventory.json');
+}`,
+  ]);
+});
+
+test('parse-failure-resets-file requires the parser input to preserve the file contents', () => {
+  const update = (input: string) => `${fsImport}export function updateInventory(filename: string, options: string) {
+  let items: string[] = [];
+  try {
+    ${input}
+  } catch {}
+  fs.writeFileSync(filename, JSON.stringify(items));
+}`;
+  assertQuiet([
+    update("let text = fs.readFileSync(filename, 'utf8'); text = options; items = JSON.parse(text);"),
+    update("items = JSON.parse((fs.readFileSync(filename, 'utf8'), options));"),
+  ]);
+  assertReported([update("const text = fs.readFileSync(filename, 'utf8'); items = JSON.parse(text);")]);
+});
+
 test('parse-failure-resets-file stays quiet when the catch tells a missing file from a broken one', () => {
   const tail = "\n  data.x = true;\n  fs.writeFileSync('a.json', JSON.stringify(data));\n}";
   const head = `${fsImport}export function add() {\n  let data: Record<string, boolean> = {};\n  try {\n    data = JSON.parse(fs.readFileSync('a.json', 'utf8'));\n  }`;

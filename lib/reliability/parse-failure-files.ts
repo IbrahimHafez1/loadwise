@@ -213,13 +213,15 @@ function isCopy(call: CallExpression, checker: CheckerAdapter): boolean {
   return target !== undefined && isFsModule(target.module) && copyMethods.has(target.name);
 }
 
-function readPathIn(node: Node, checker: CheckerAdapter): Expression | undefined {
-  let path: Expression | undefined;
-  forEachExecutedNode(node, (child) => {
-    if (path === undefined && ts.isCallExpression(child) && readKind(child, checker) !== undefined)
-      path = child.arguments.at(0);
-  });
-  return path;
+function textReadPath(expression: Expression, checker: CheckerAdapter): Expression | undefined {
+  const value = unwrapExpression(expression);
+  const read = ts.isAwaitExpression(value) ? unwrapExpression(value.expression) : value;
+  if (!ts.isCallExpression(read)) return;
+  if (readKind(read, checker) === 'text') return read.arguments.at(0);
+  const callee = unwrapExpression(read.expression);
+  if (!isAccess(callee) || staticMemberName(callee) !== 'toString' || read.arguments.length !== 0) return;
+  const buffer = unwrapExpression(callee.expression);
+  if (ts.isCallExpression(buffer) && readKind(buffer, checker) === 'text') return buffer.arguments.at(0);
 }
 
 // The path a parse call reads: `JSON.parse(fs.readFileSync(path, 'utf8'))`, the same through a variable holding the
@@ -228,16 +230,18 @@ function parsedReadPath(call: CallExpression, checker: CheckerAdapter): Expressi
   if (readKind(call, checker) === 'json') return call.arguments.at(0);
   const [text] = call.arguments;
   if (!text || !isParser(call.expression, checker)) return;
-  const direct = readPathIn(text, checker);
+  const direct = textReadPath(text, checker);
   if (direct) return direct;
   const value = unwrapExpression(text);
   if (!ts.isIdentifier(value)) return;
   const declaration = checker.getSymbolAtLocation(value)?.declarations?.[0];
   return declaration &&
     ts.isVariableDeclaration(declaration) &&
+    isConstDeclaration(declaration) &&
     declaration.initializer &&
+    declaration.end <= call.getStart() &&
     executedOwner(declaration) === executedOwner(call)
-    ? readPathIn(declaration.initializer, checker)
+    ? textReadPath(declaration.initializer, checker)
     : undefined;
 }
 
@@ -421,8 +425,7 @@ function stableParameter(parameter: ParameterDeclaration, scan: Scan): boolean {
 }
 
 // Keys naming the file a path expression stands for: a stable binding, a static string or a readonly property.
-// On the read side a parameter also stands for the arguments its
-// function is called with in this file.
+// Map a reader parameter only when there is one call site, so ordering and path evidence refer to the same call.
 function pathKeys(expression: Expression | undefined, scan: Scan, mapParameters: boolean, depth = 0): string[] {
   const value = unwrapExpression(expression);
   if (!value || depth > maxDepth) return [];
@@ -464,8 +467,8 @@ function pathKeys(expression: Expression | undefined, scan: Scan, mapParameters:
     isFunctionNode(declaration.parent)
   ) {
     const index = declaration.parent.parameters.indexOf(declaration);
-    for (const call of callSites(declaration.parent, scan))
-      keys.push(...pathKeys(call.arguments.at(index), scan, true, depth + 1));
+    const calls = callSites(declaration.parent, scan);
+    if (calls.length === 1) keys.push(...pathKeys(calls[0].arguments.at(index), scan, true, depth + 1));
   }
   return keys;
 }
