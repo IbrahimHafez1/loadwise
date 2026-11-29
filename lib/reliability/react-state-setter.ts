@@ -149,25 +149,15 @@ function mayThrow(node: Node): boolean {
   );
 }
 
-// Whether anything evaluated inside `node`, before `node` itself takes effect, may throw.
-function operandsMayThrow(node: Node): boolean {
-  const reaches = (child: Node): true | undefined => {
-    if (ts.isFunctionLike(child)) return;
-    return mayThrow(child) || ts.forEachChild(child, reaches);
-  };
-  return Boolean(ts.forEachChild(node, reaches));
-}
-
 function isInTry(node: Node): boolean {
   return Boolean(ts.findAncestor(node, (outer) => (ts.isFunctionLike(outer) ? 'quit' : ts.isTryStatement(outer))));
 }
 
-// A literal, a name or a function: evaluating it calls nothing and reads no property.
+// These values require no binding lookup, which can throw for an uninitialized or missing name.
 function isInertValue(node: Node): boolean {
   const value = unwrapExpression(node);
   if (ts.isArrayLiteralExpression(value)) return value.elements.every(isInertValue);
   return (
-    ts.isIdentifier(value) ||
     ts.isLiteralExpression(value) ||
     ts.isArrowFunction(value) ||
     ts.isFunctionExpression(value) ||
@@ -178,23 +168,18 @@ function isInertValue(node: Node): boolean {
   );
 }
 
-// An inert value, or the built-in `Promise.resolve` or `reject` of one. A name given to `resolve` may hold a promise
-// whose `constructor` getter throws, so it is not accepted there.
+// An inert value, or the built-in `Promise.resolve` or `reject` of one.
 function surelyEvaluates(operand: Node, checker: CheckerAdapter): boolean {
   const value = unwrapExpression(operand);
   if (!ts.isCallExpression(value)) return isInertValue(value);
   if (!isPromiseConstructorCall(value, new Set(['reject', 'resolve']), checker)) return false;
-  const callee = unwrapExpression(value.expression);
-  const resolves = isAccess(callee) && staticMemberName(callee) === 'resolve';
-  return value.arguments.every(
-    (argument) => isInertValue(argument) && !(resolves && ts.isIdentifier(unwrapExpression(argument))),
-  );
+  return value.arguments.every(isInertValue);
 }
 
 // `allSettled` waits for everything it lists even when one rejects, so only an operand that throws before the call is
 // made can leave while `value` is still suspended. Any operand not known to evaluate may be that one.
 // This assumes standard promise machinery: a listed promise whose `constructor` lookup throws rejects the whole call
-// early, and a listed name or call result is not checked for that.
+// early, and a listed value before the invocation is not checked for that.
 function waitsForListed(aggregation: CallExpression, value: Node, checker: CheckerAdapter): boolean {
   const callee = unwrapExpression(aggregation.expression);
   const list = value.parent;
@@ -265,7 +250,6 @@ export {
   isStableBinding,
   mayBeReboundBeforeRunning,
   mayThrow,
-  operandsMayThrow,
   stateSetterCalledBy,
   writtenSymbol,
 };

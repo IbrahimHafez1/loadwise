@@ -23,7 +23,6 @@ import {
   isStableBinding,
   mayBeReboundBeforeRunning,
   mayThrow,
-  operandsMayThrow,
   stateSetterCalledBy,
   writtenSymbol,
 } from './react-state-setter.js';
@@ -133,6 +132,18 @@ function readsGetter(access: AccessExpression, checker: CheckerAdapter): boolean
   return declarations.some(
     (declaration: Node) => ts.isGetAccessorDeclaration(declaration) && !returnsOwnData(declaration),
   );
+}
+
+// Whether an operation reads a getter or evaluates an operand that can throw before the operation takes effect.
+function settlementMayThrowBeforeEffect(operation: Node, checker: CheckerAdapter): boolean {
+  if (isAccess(operation) && readsGetter(operation, checker)) return true;
+  const reaches = (operand: Node): true | undefined => {
+    if (ts.isFunctionLike(operand)) return;
+    return (
+      mayThrow(operand) || (isAccess(operand) && readsGetter(operand, checker)) || ts.forEachChild(operand, reaches)
+    );
+  };
+  return Boolean(ts.forEachChild(operation, reaches));
 }
 
 // An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
@@ -595,7 +606,7 @@ function walkRunningCode(
         const value = ts.isVariableDeclaration(evaluation) ? evaluation.initializer : evaluation;
         if (!value) continue;
         const operation = unwrapExpression(value);
-        if (operandsMayThrow(operation)) break;
+        if (settlementMayThrowBeforeEffect(operation, checker)) break;
         const symbol = mutatedSymbolOf(operation, checker, aliases);
         if (symbol) changed.add(symbol);
         else if (mayThrow(operation)) break;
