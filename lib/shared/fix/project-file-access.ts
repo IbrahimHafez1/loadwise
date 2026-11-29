@@ -1,10 +1,13 @@
 // The file access `--fix` gives a checker's applyFix. Every path must stay inside a project root, also after
 // resolving links, a byte order mark is kept out of the matched text and written back, and each write replaces the
 // file atomically so a crash or a full disk leaves either the old text or the new text.
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeResolvedFileAtomic } from '../system/atomic-write.js';
+import { renameWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
+import { errorCode, errorMessage } from '../system/error-code.js';
 import { realTarget } from '../system/real-target.js';
+import type { FileUpdate } from '../types/fix-run.js';
 
 const byteOrderMark = '\uFEFF';
 
@@ -62,4 +65,77 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
   };
 }
 
-export { projectFileAccess };
+interface StagedUpdate extends FileUpdate {
+  temporary: string;
+}
+
+function currentText(filename: string): string | undefined {
+  try {
+    return fs.readFileSync(filename, 'utf8');
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpdate[]): void {
+  for (const update of staged) {
+    const { file, before, temporary } = update;
+    if (currentText(file) !== before || realTarget(file) !== file)
+      throw new Error('File changed while applying fixes: ' + file);
+    if (before === undefined) fs.copyFileSync(temporary, file, fs.constants.COPYFILE_EXCL);
+    else renameWithRetry(temporary, file);
+    written.push(update);
+  }
+}
+
+// Stage the unified run's writes before replacing any file so a later failure can roll back earlier replacements.
+function writeFixUpdates(updates: readonly FileUpdate[]): void {
+  const staged: StagedUpdate[] = [];
+  const written: StagedUpdate[] = [];
+  try {
+    for (const update of updates) {
+      const { file, before } = update;
+      if (currentText(file) !== before || realTarget(file) !== file)
+        throw new Error('File changed while applying fixes: ' + file);
+      if (before === undefined) fs.mkdirSync(path.dirname(file), { recursive: true });
+      else fs.accessSync(file, fs.constants.W_OK);
+      const temporary = path.join(path.dirname(file), '.loadwise-' + randomUUID() + '.tmp');
+      const descriptor = fs.openSync(temporary, 'wx');
+      staged.push({ ...update, temporary });
+      try {
+        fs.writeFileSync(descriptor, update.after);
+        if (before !== undefined) fs.fchmodSync(descriptor, fs.statSync(file).mode);
+      } finally {
+        fs.closeSync(descriptor);
+      }
+    }
+    commitStagedUpdates(staged, written);
+  } catch (error) {
+    const unrestored: string[] = [];
+    for (const { file, before, after, temporary } of written.reverse()) {
+      try {
+        if (realTarget(file) !== file || currentText(file) !== after) unrestored.push(file);
+        else if (before === undefined) fs.unlinkSync(file);
+        else {
+          fs.writeFileSync(temporary, before, { flag: 'wx', mode: fs.statSync(file).mode });
+          renameWithRetry(temporary, file);
+        }
+      } catch {
+        unrestored.push(file);
+      }
+    }
+    const detail = unrestored.length ? ' Review files that could not be restored: ' + unrestored.join(', ') : '';
+    throw new Error(errorMessage(error) + detail);
+  } finally {
+    for (const { temporary } of staged) {
+      try {
+        fs.rmSync(temporary, { force: true });
+      } catch (error) {
+        console.error(`Could not remove ${temporary}: ${errorMessage(error)}`);
+      }
+    }
+  }
+}
+
+export { currentText, projectFileAccess, writeFixUpdates };

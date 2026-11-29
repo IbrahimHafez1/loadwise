@@ -1,25 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import * as ts from 'typescript';
 import { applyFix } from '../../editor/apply-fix.js';
-import { renameWithRetry } from '../system/atomic-write.js';
 import { realTarget } from '../system/real-target.js';
 import { introducedSyntaxError, refusalReason } from './fix-safety.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
 import { formatUpdates } from './fix-presentation.js';
 import { coalesceImportChanges, isPureImportChange } from './fix-imports.js';
 import { checkStagedTypes } from './fix-typecheck.js';
+import { currentText, writeFixUpdates } from './project-file-access.js';
 import type { Declaration, Node } from 'typescript';
 import type { Finding, FixChange } from '../types.js';
 import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js';
 
 const MAX_FIX_PASSES = 4;
 const byteOrderMark = '\uFEFF';
-
-interface StagedUpdate extends FileUpdate {
-  temporary: string;
-}
 
 export interface RefusedFinding {
   finding: Finding;
@@ -64,15 +59,6 @@ export interface WrittenFixes {
 
 function hasFix(finding: Finding): finding is FixableFinding {
   return Boolean(finding.fix);
-}
-
-function currentText(filename: string): string | undefined {
-  try {
-    return fs.readFileSync(filename, 'utf8');
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT') return undefined;
-    throw error;
-  }
 }
 
 function withoutByteOrderMark(text: string): string {
@@ -133,65 +119,6 @@ function validateSource(file: string, text: string): void {
   }
   const duplicate = duplicateImplementation(source);
   if (duplicate) throw new Error(`${file}: duplicate implementation of ${duplicate}. No fixes applied.`);
-}
-
-function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpdate[]): void {
-  for (const update of staged) {
-    const { file, before, temporary } = update;
-    if (currentText(file) !== before || realTarget(file) !== file)
-      throw new Error('File changed while applying fixes: ' + file);
-    if (before === undefined) fs.copyFileSync(temporary, file, fs.constants.COPYFILE_EXCL);
-    else renameWithRetry(temporary, file);
-    written.push(update);
-  }
-}
-
-function writeUpdates(updates: readonly FileUpdate[]): void {
-  const staged: StagedUpdate[] = [];
-  const written: StagedUpdate[] = [];
-  try {
-    for (const update of updates) {
-      const { file, before } = update;
-      if (currentText(file) !== before || realTarget(file) !== file)
-        throw new Error('File changed while applying fixes: ' + file);
-      if (before === undefined) fs.mkdirSync(path.dirname(file), { recursive: true });
-      else fs.accessSync(file, fs.constants.W_OK);
-      const temporary = path.join(path.dirname(file), '.loadwise-' + randomUUID() + '.tmp');
-      const descriptor = fs.openSync(temporary, 'wx');
-      staged.push({ ...update, temporary });
-      try {
-        fs.writeFileSync(descriptor, update.after);
-        if (before !== undefined) fs.fchmodSync(descriptor, fs.statSync(file).mode);
-      } finally {
-        fs.closeSync(descriptor);
-      }
-    }
-    commitStagedUpdates(staged, written);
-  } catch (error) {
-    const unrestored: string[] = [];
-    for (const { file, before, after, temporary } of written.reverse()) {
-      try {
-        if (realTarget(file) !== file || currentText(file) !== after) unrestored.push(file);
-        else if (before === undefined) fs.unlinkSync(file);
-        else {
-          fs.writeFileSync(temporary, before, { flag: 'wx', mode: fs.statSync(file).mode });
-          renameWithRetry(temporary, file);
-        }
-      } catch {
-        unrestored.push(file);
-      }
-    }
-    const detail = unrestored.length ? ' Review files that could not be restored: ' + unrestored.join(', ') : '';
-    throw new Error(errorMessage(error) + detail);
-  } finally {
-    for (const { temporary } of staged) {
-      try {
-        fs.rmSync(temporary, { force: true });
-      } catch (error) {
-        console.error(`Could not remove ${temporary}: ${errorMessage(error)}`);
-      }
-    }
-  }
 }
 
 function stageFixes(
@@ -685,6 +612,6 @@ export function writeFixes(
     const after = virtualFiles.get(file);
     if (after !== undefined && after !== before) finalUpdates.push({ file, before, after });
   }
-  if (!dryRun && finalUpdates.length) writeUpdates(finalUpdates);
+  if (!dryRun && finalUpdates.length) writeFixUpdates(finalUpdates);
   return { applied: allApplied, refused: allRefused, changedFiles: finalUpdates.length, updates: finalUpdates };
 }
