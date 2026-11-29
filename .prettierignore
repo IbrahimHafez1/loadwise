@@ -7,5 +7,7 @@ test/performance/integration/orms/app.ts
 dist/
 .tsbuildinfo
 
-# Local plans and saved analysis
+# Local plans, test artifacts, and saved analysis
 /.scratch/
+/.test-tmp/
+/.lw-*/
