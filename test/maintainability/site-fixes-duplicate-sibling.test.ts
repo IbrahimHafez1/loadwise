@@ -147,3 +147,12 @@ test('a notice sharing a block comment with a compiler directive stays manual', 
   const { build } = fixture(context, '/* SPDX-License-Identifier: MIT\n * @jsxRuntime classic\n */\n' + template);
   assert.equal(build(), undefined);
 });
+
+test('license continuation paragraphs without another marker are copied and compared', (context) => {
+  const notice = '// Copyright Example Corp.\n\n// Permission is hereby granted for redistribution.\n\n';
+  const { root, build } = fixture(context, notice + template);
+  const created = build()?.changes.find((change) => change.create);
+  assert.ok(created?.after.startsWith(notice));
+  fs.writeFileSync(path.join(root, 'update.ts'), notice.replace('granted', 'withheld') + template);
+  assert.equal(build(), undefined);
+});

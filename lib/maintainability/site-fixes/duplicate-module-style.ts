@@ -39,12 +39,12 @@ function leadingLicense(source: SourceFile): string | undefined {
   const shebang = /^#![^\r\n]*/.exec(text);
   const start = shebang?.[0].length ?? 0;
   const comments = ts.getLeadingCommentRanges(text, start) ?? [];
-  const notices: string[] = [];
+  const groups: string[] = [];
   let group: string[] = [];
   let previousEnd = start;
   for (const comment of comments) {
     if (/\n[^\S\n]*\n/.test(text.slice(previousEnd, comment.pos))) {
-      if (group.some((entry) => licenseMarker.test(entry))) notices.push(group.join('\n'));
+      if (group.length) groups.push(group.join('\n'));
       group = [];
     }
     const content = text.slice(comment.pos, comment.end);
@@ -56,8 +56,10 @@ function leadingLicense(source: SourceFile): string | undefined {
     }
     previousEnd = comment.end;
   }
-  if (group.some((entry) => licenseMarker.test(entry))) notices.push(group.join('\n'));
-  return notices.join('\n\n').replaceAll('\r\n', '\n');
+  if (group.length) groups.push(group.join('\n'));
+  const firstNotice = groups.findIndex((entry) => licenseMarker.test(entry));
+  // Later preamble paragraphs may continue the notice without another marker.
+  return firstNotice < 0 ? '' : groups.slice(firstNotice).join('\n\n').replaceAll('\r\n', '\n');
 }
 
 // Reuse a file header only when all of the code being moved carries the same notice.
