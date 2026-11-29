@@ -224,3 +224,12 @@ test('crlf-unsafe-line-split keeps includes when a different invocation supplied
     "import { readFileSync } from 'fs';\nfunction check(a: string[], b: string[]) {\n  a[0] = 'END';\n  const found = b.includes('END');\n  return found;\n}\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = process.argv.includes('--write') ? check(lines, ['FIXED']) : check(['FIXED'], lines);",
   ]);
 });
+
+test('crlf-unsafe-line-split accepts a direct immutable alias for a guaranteed includes match', () => {
+  const read = "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\n";
+  assertQuiet([`${read}const alias = lines;\nalias[0] = 'END';\nexport const found = lines.includes('END');`]);
+  assertReported([
+    `${read}let alias = lines;\nalias = ['OTHER'];\nalias[0] = 'END';\nexport const found = lines.includes('END');`,
+    `${read}const alias = lines.slice();\nalias[0] = 'END';\nexport const found = lines.includes('END');`,
+  ]);
+});

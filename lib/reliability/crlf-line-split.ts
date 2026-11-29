@@ -465,6 +465,18 @@ function directLineAssignment(write: ElementAccessExpression) {
     return assignment;
 }
 
+function isDirectConstAlias(alias: Node, binding: Node, scope: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isVariableDeclaration(alias) || !isConstDeclaration(alias)) return false;
+  if (!ts.isVariableDeclaration(binding) || !isConstDeclaration(binding)) return false;
+  if (alias.parent.parent.parent !== scope || binding.parent.parent.parent !== scope) return false;
+  const initializer = unwrapExpression(alias.initializer);
+  return (
+    !!initializer &&
+    ts.isIdentifier(initializer) &&
+    identifierBinding(initializer, checker)?.declarations?.includes(binding) === true
+  );
+}
+
 function includesGuaranteedMatch(call: CallExpression, needle: string, sources: LineSources, scan: Scan): boolean {
   if (methodName(call) !== 'includes' || call.arguments.length !== 1 || !isAccess(call.expression)) return false;
   const receiver = unwrapExpression(call.expression.expression);
@@ -485,7 +497,12 @@ function includesGuaranteedMatch(call: CallExpression, needle: string, sources: 
   return (
     sources.writtenIndexes.get('0')?.some((write) => {
       const target = unwrapExpression(write.expression);
-      if (!ts.isIdentifier(target) || !identifierBinding(target, scan.checker)?.declarations?.includes(binding))
+      if (!ts.isIdentifier(target)) return false;
+      const targetBinding = identifierBinding(target, scan.checker)?.declarations?.[0];
+      if (
+        !targetBinding ||
+        (targetBinding !== binding && !isDirectConstAlias(targetBinding, binding, scope, scan.checker))
+      )
         return false;
       const assignment = directLineAssignment(write);
       return assignment?.parent === previous && staticString(assignment.right, scan.checker) === needle;
