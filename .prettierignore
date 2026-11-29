@@ -6,3 +6,6 @@ test/performance/integration/orms/app.ts
 # Compiled output of npm run build
 dist/
 .tsbuildinfo
+
+# Local plans and saved analysis
+/.scratch/
