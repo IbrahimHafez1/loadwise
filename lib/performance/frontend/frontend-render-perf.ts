@@ -3,7 +3,13 @@
 // - angular-ngfor-missing-trackby
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
-import { isUnshadowedGlobal, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import {
+  effectiveProperty,
+  isUnshadowedGlobal,
+  resolveImportedBinding,
+  staticPropertyName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
 import { REACT_MODULES, importedName, walkAll, walkSkippingFunctions } from './frontend-helpers.js';
 import type {
   ArrowFunction,
@@ -14,6 +20,7 @@ import type {
   Node,
   ObjectLiteralExpression,
   PropertyAssignment,
+  ReturnStatement,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
@@ -61,11 +68,48 @@ function declaredName(fn: FunctionNode, checker: CheckerAdapter): string | undef
   return variable && ts.isIdentifier(variable.name) ? variable.name.text : undefined;
 }
 
-// `memo` imported from React, or `React.memo` on an import or the UMD global; not a project method of that name.
+function isDefaultReactDestructure(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (
+    !declaration ||
+    !ts.isBindingElement(declaration) ||
+    declaration.dotDotDotToken ||
+    declaration.initializer ||
+    !ts.isObjectBindingPattern(declaration.parent)
+  )
+    return false;
+  const variable = declaration.parent.parent;
+  if (
+    !ts.isVariableDeclaration(variable) ||
+    !ts.isVariableDeclarationList(variable.parent) ||
+    !(variable.parent.flags & ts.NodeFlags.Const) ||
+    !variable.initializer
+  )
+    return false;
+  const owner = resolveImportedBinding(unwrapExpression(variable.initializer), checker);
+  const member = staticPropertyName(declaration.propertyName ?? identifier);
+  return Boolean(
+    owner &&
+    owner.exported === 'default' &&
+    REACT_MODULES.includes(owner.module) &&
+    member &&
+    REACT_COMPONENT_WRAPPERS.has(member),
+  );
+}
+
+// Match wrappers by their React binding, including aliases and the UMD global.
 function isComponentWrapper(callee: Expression, checker: CheckerAdapter): boolean {
   const imported = importedName(callee, checker, REACT_MODULES);
   if (imported) return REACT_COMPONENT_WRAPPERS.has(imported);
   const target = unwrapExpression(callee);
+  if (ts.isIdentifier(target)) {
+    const binding = resolveImportedBinding(target, checker);
+    return binding
+      ? Boolean(
+          binding.exported && REACT_MODULES.includes(binding.module) && REACT_COMPONENT_WRAPPERS.has(binding.exported),
+        )
+      : isDefaultReactDestructure(target, checker);
+  }
   return (
     ts.isPropertyAccessExpression(target) &&
     REACT_COMPONENT_WRAPPERS.has(target.name.text) &&
@@ -100,6 +144,31 @@ function isJsx(expression: Expression, checker: CheckerAdapter): boolean {
   );
 }
 
+function clearsReturnedLocal(
+  returned: Identifier,
+  statement: ReturnStatement,
+  declaration: Node,
+  checker: CheckerAdapter,
+): boolean {
+  if (!ts.isBlock(statement.parent)) return false;
+  const statements = statement.parent.statements;
+  const preceding = statements[statements.indexOf(statement) - 1];
+  if (!preceding || !ts.isExpressionStatement(preceding)) return false;
+  const assignment = unwrapExpression(preceding.expression);
+  if (
+    !ts.isBinaryExpression(assignment) ||
+    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isIdentifier(assignment.left) ||
+    assignment.left.text !== returned.text
+  )
+    return false;
+  const value = unwrapExpression(assignment.right);
+  return (
+    (value.kind === ts.SyntaxKind.NullKeyword || isUnshadowedGlobal(value, 'undefined', checker)) &&
+    (checker.getSymbolAtLocation(assignment.left)?.declarations?.includes(declaration) ?? false)
+  );
+}
+
 function returnsJsx(fn: FunctionNode, checker: CheckerAdapter): boolean {
   if (!fn.body) return false;
   if (!ts.isBlock(fn.body)) return isJsx(fn.body, checker);
@@ -117,7 +186,11 @@ function returnsJsx(fn: FunctionNode, checker: CheckerAdapter): boolean {
       isJsx(returned, checker) ||
       (ts.isIdentifier(returned) &&
         Boolean(
-          checker.getSymbolAtLocation(returned)?.declarations?.some((declaration) => jsxLocals.has(declaration)),
+          checker
+            .getSymbolAtLocation(returned)
+            ?.declarations?.some(
+              (declaration) => jsxLocals.has(declaration) && !clearsReturnedLocal(returned, node, declaration, checker),
+            ),
         ));
   });
   return found;
@@ -243,6 +316,26 @@ function stringValueOf(initializer: Expression): string | undefined {
   }
 }
 
+function hasTrackByBinding(expression: string): boolean {
+  const unquoted = expression.replaceAll(QUOTED_TEXT, "''");
+  if (TRACK_BY.test(unquoted)) return true;
+  if (!unquoted.includes('trackBy')) return false;
+
+  // Only an explicit top-level separator makes `trackBy (...)` a clause rather than a function call.
+  const parenthesizedClause = /\s*trackBy\s+\(/y;
+  let depth = 0;
+  for (const token of unquoted.matchAll(/[()[\]{},;]/g)) {
+    const [delimiter] = token;
+    if ('([{'.includes(delimiter)) depth++;
+    else if (')]}'.includes(delimiter)) depth--;
+    else if (depth === 0) {
+      parenthesizedClause.lastIndex = token.index + 1;
+      if (parenthesizedClause.test(unquoted)) return true;
+    }
+  }
+  return false;
+}
+
 // The `*ngFor` expressions that name no trackBy. A loop over a literal array never reorders, so it
 // costs nothing.
 function untrackedLoops(template: string): string[] {
@@ -250,17 +343,14 @@ function untrackedLoops(template: string): string[] {
   // Angular drops HTML comments, so a commented-out loop renders nothing.
   for (const match of template.replaceAll(HTML_COMMENT, '').matchAll(NG_FOR_ATTRIBUTE)) {
     const expression = match[1] ?? match[2];
-    const tracked = TRACK_BY.test(expression.replaceAll(QUOTED_TEXT, "''"));
-    if (!tracked && !STATIC_ARRAY_SOURCE.test(expression)) loops.push(expression.trim());
+    if (!hasTrackByBinding(expression) && !STATIC_ARRAY_SOURCE.test(expression)) loops.push(expression.trim());
   }
   return loops;
 }
 
 function metadataProperty(metadata: ObjectLiteralExpression, name: string): PropertyAssignment | undefined {
-  return metadata.properties.find(
-    (property): property is PropertyAssignment =>
-      ts.isPropertyAssignment(property) && staticPropertyName(property.name) === name,
-  );
+  const property = effectiveProperty(metadata, name);
+  if (property && property !== 'unknown' && ts.isPropertyAssignment(property)) return property;
 }
 
 // A `templateUrl` is relative to its component; an absolute or UNC path would make the scan read an

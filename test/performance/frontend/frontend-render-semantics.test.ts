@@ -151,3 +151,54 @@ test('angular-ngfor-missing-trackby respects escaped quotes in the loop expressi
   const untrackedLoop = String.raw`<li *ngFor="let item of lookup('it\'s trackBy: byId')">x</li>`;
   assert.equal(untracked(untrackedLoop).length, 1);
 });
+
+test('react-component-defined-in-component ignores JSX locals definitely overwritten before return', () => {
+  const overwritten =
+    'export function List() { const Row = () => <li />; let content = <Row />; content = null; return content; }';
+  assert.equal(nested(overwritten).length, 0);
+  const conditional =
+    'export function List(flag: boolean) { const Row = () => <li />; let content = <Row />; if (flag) content = null; return content; }';
+  assert.deepEqual(names(nested(conditional)), ['Row']);
+  const afterReturn =
+    'export function List() { const Row = () => <li />; let content = <Row />; return content; content = null; }';
+  assert.deepEqual(names(nested(afterReturn)), ['Row']);
+});
+
+test('react-component-defined-in-component recognizes immutable wrappers destructured from React', () => {
+  const component = 'export function List() { const Row = wrap(() => <li />); return <Row />; }';
+  assert.deepEqual(names(nested("import React from 'react'; const { memo: wrap } = React; " + component)), ['Row']);
+  assert.deepEqual(names(nested("import * as React from 'react'; const { memo: wrap } = React; " + component)), [
+    'Row',
+  ]);
+  const local = 'const React = { memo: <T,>(component: T) => component }; const { memo: wrap } = React; ';
+  assert.equal(nested(local + component).length, 0);
+});
+
+test('angular-ngfor-missing-trackby reads the effective inline template property', () => {
+  const untrackedLoop = JSON.stringify('<li *ngFor="let item of items">x</li>');
+  const trackedLoop = JSON.stringify('<li *ngFor="let item of items; trackBy: byId">x</li>');
+  const inspect = (properties: string) =>
+    findings(
+      `${ANGULAR_IMPORT}declare const override: object; declare const key: string;
+@Component({${properties}}) export class X {}`,
+      'angular-ngfor-missing-trackby',
+      'x.ts',
+    ).length;
+  assert.equal(inspect(`template: ${untrackedLoop}, ['template']: ${trackedLoop}`), 0);
+  assert.equal(inspect(`['template']: ${trackedLoop}, template: ${untrackedLoop}`), 1);
+  assert.equal(inspect(`template: ${untrackedLoop}, ...{template: ${trackedLoop}}`), 0);
+  assert.equal(inspect(`template: ${untrackedLoop}, ...override`), 0);
+  assert.equal(inspect(`template: ${untrackedLoop}, [key]: ${trackedLoop}`), 0);
+  assert.equal(inspect(`...override, template: ${untrackedLoop}`), 1);
+});
+
+test('angular-ngfor-missing-trackby accepts a parenthesized trackBy expression without a colon', () => {
+  assert.equal(untracked(`<li *ngFor="let item of lookup('trackBy: id'); trackBy (byId)">x</li>`).length, 0);
+});
+
+test('angular-ngfor-missing-trackby distinguishes iterable calls from parenthesized tracking clauses', () => {
+  for (const expression of ['let item of trackBy (items)', 'let item of lookup(groups, trackBy (items))']) {
+    assert.equal(untracked(`<li *ngFor="${expression}">x</li>`).length, 1, expression);
+  }
+  assert.equal(untracked('<li *ngFor="let item of items, trackBy (byId)">x</li>').length, 0);
+});
