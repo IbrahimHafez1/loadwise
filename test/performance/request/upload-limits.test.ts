@@ -247,6 +247,13 @@ export const nestedSpreadGetter = multer({ ...{
   ...{ get storage() { this.limits = { fileSize: 5 }; return undefined; }, limits: undefined },
 } });
 export const unrelatedGetter = multer({ get storage() { return undefined; } }); // reported
+export const rootGetter = multer({ get storage() { this.limits = { fileSize: 5 }; return undefined; } });
+export const rootUnsetGetter = multer({
+  get storage() { this.limits = { fileSize: 5 }; return undefined; },
+  limits: undefined,
+});
+export const rootLimitsGetter = multer({ limits: { get files() { this.fileSize = 5; return 1; } } });
+export const superGetter = multer({ get storage() { super.limits = { fileSize: 5 }; return undefined; } });
 `,
   );
 });

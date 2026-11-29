@@ -7,7 +7,7 @@ import {
   staticPropertyName,
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
-import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, SourceFile } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node, ObjectLiteralExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 interface UploadHelper {
@@ -80,12 +80,19 @@ function isUnsetValue(value: Expression, checker: CheckerAdapter): boolean {
   );
 }
 
-// A getter can run while its object is spread and change which values subsequently get copied.
-function hasSpreadGetter(object: ObjectLiteralExpression): boolean {
+function usesReceiver(node: Node): boolean {
+  const { kind } = node;
+  if (kind === ts.SyntaxKind.ThisKeyword || kind === ts.SyntaxKind.SuperKeyword) return true;
+  return ts.forEachChild(node, usesReceiver) === true;
+}
+
+// A getter can run while its object is spread and change which values subsequently get copied. One
+// on the object itself can add or replace an option before it is read, through `this` or `super`.
+function hasMutatingGetter(object: ObjectLiteralExpression): boolean {
   const pending = [object];
   for (let current = pending.pop(); current; current = pending.pop()) {
     for (const property of current.properties) {
-      if (current !== object && ts.isGetAccessorDeclaration(property)) return true;
+      if (ts.isGetAccessorDeclaration(property) && (current !== object || usesReceiver(property))) return true;
       if (!ts.isSpreadAssignment(property)) continue;
       const spread = unwrapExpression(property.expression);
       if (ts.isObjectLiteralExpression(spread)) pending.push(spread);
@@ -106,7 +113,7 @@ function hasUnknownPrototype(object: ObjectLiteralExpression): boolean {
 
 // Multer reads these keys normally, so a missing own property may still have an inherited value.
 function uploadProperty(object: ObjectLiteralExpression, key: 'limits' | 'fileSize') {
-  if (hasSpreadGetter(object)) return 'unknown';
+  if (hasMutatingGetter(object)) return 'unknown';
   const property = effectiveProperty(object, key);
   return property === undefined && hasUnknownPrototype(object) ? 'unknown' : property;
 }
