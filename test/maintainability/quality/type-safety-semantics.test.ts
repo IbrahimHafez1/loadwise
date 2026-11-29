@@ -388,6 +388,40 @@ test('focused-test-committed looks past direct options getters that cannot chang
   assert.deepEqual(focusedLines(source), [2, 3, 6, 9]);
 });
 
+test('focused-test-committed does not trust source order for direct getters that may be copied early', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('integer', { only: true, get 0() { this.only = false; return 0; } }, fn);",
+    "check('quoted integer', { only: true, get '1'() { this.only = false; return 0; } }, fn);",
+    "check('computed integer', { only: true, get [2]() { this.only = false; return 0; } }, fn);",
+    "check('redefined', { a: 1, only: true, get a() { this.only = false; return 0; } }, fn);",
+    "check('paired', { set a(value) {}, only: true, get ['a']() { this.only = false; return 0; } }, fn);",
+    "check('spread key', { ...{ a: 1 }, only: true, get a() { this.only = false; return 0; } }, fn);",
+    "check('unknown spread', { ...options, only: true, get a() { this.only = false; return 0; } }, fn);",
+    "check('unknown key', { [key]: 1, only: true, get a() { this.only = false; return 0; } }, fn);",
+    "check('second getter', { b: 1, only: true, get a() { return this.x; }, get b() { this.only = false; return 0; } }, fn);",
+    "check('new key', { only: true, get a() { this.only = false; return 0; } }, fn);",
+    "check('other keys', { ...{ b: 1 }, ...null, c: 2, only: true, get a() { return this.x; } }, fn);",
+    "check('unreachable', { a: 1, only: true, get 0() { return 0; }, get a() { return 0; } }, fn);",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [11, 12, 13]);
+});
+
+test('focused-test-committed does not trust source order for spread getters that may be copied early', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('integer', { ...{ only: true, get 0() { this.only = false; return 0; } } }, fn);",
+    "check('computed integer', { ...{ only: true, get ['1']() { this.only = false; return 0; } } }, fn);",
+    "check('redefined', { ...{ a: 1, only: true, get a() { this.only = false; return 0; } } }, fn);",
+    "check('spread key', { ...{ ...{ a: 1 }, only: true, get a() { this.only = false; return 0; } } }, fn);",
+    "check('unknown spread', { ...{ ...options, only: true, get a() { this.only = false; return 0; } } }, fn);",
+    "check('second getter', { ...{ b: 1, only: true, get a() { return 0; }, get b() { return 0; } } }, fn);",
+    "check('new key', { ...{ c: 2, only: true, get a() { return 0; } } }, fn);",
+    "check('other keys', { ...{ ...{ b: 1 }, only: true, get a() { return 0; } } }, fn);",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [8, 9]);
+});
+
 test('focused-test-committed says a focus can skip other tests', () => {
   const sourceFile = ts.createSourceFile('src/a.test.ts', "it.only('a', fn);", ts.ScriptTarget.Latest, true);
   const [finding] = checkTypeSafetyHygiene(sourceFile, 'src/a.test.ts');

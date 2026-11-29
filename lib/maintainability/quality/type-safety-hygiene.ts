@@ -21,6 +21,7 @@ const JASMINE_FOCUSED = new Set(['fit', 'fdescribe']);
 const SUPPRESSION_DIRECTIVE = /^\s*(?:[/*]\s*)*@ts-(ignore|expect-error|nocheck)\b(.*)$/s;
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const WATCHED_DIRECTIVE = /@ts-(?:ignore|expect-error|nocheck)/;
+const INTEGER_KEY = /^(?:0|[1-9]\d*)$/;
 
 // Vitest chain flags that a test's registration options still apply over.
 const VITEST_CHAIN_MODIFIERS = new Set(['concurrent', 'sequential']);
@@ -181,21 +182,23 @@ function isJasmineFocusedCall(node: Node): boolean {
   return title !== undefined && ts.isStringLiteralLike(title);
 }
 
+function isPrimitiveLiteral(node: Node): boolean {
+  return (
+    ts.isStringLiteralLike(node) ||
+    ts.isNumericLiteral(node) ||
+    ts.isBigIntLiteral(node) ||
+    node.kind === ts.SyntaxKind.NullKeyword ||
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.SyntaxKind.FalseKeyword
+  );
+}
+
 function readOnlyOption(properties: readonly ts.ObjectLiteralElementLike[]): boolean | undefined {
   // A later spread or computed property can overwrite an earlier literal value.
   for (const property of properties.toReversed()) {
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapTestExpression(property.expression);
-      if (
-        ts.isStringLiteralLike(spread) ||
-        ts.isNumericLiteral(spread) ||
-        ts.isBigIntLiteral(spread) ||
-        spread.kind === ts.SyntaxKind.NullKeyword ||
-        spread.kind === ts.SyntaxKind.TrueKeyword ||
-        spread.kind === ts.SyntaxKind.FalseKeyword
-      ) {
-        continue;
-      }
+      if (isPrimitiveLiteral(spread)) continue;
       if (!ts.isObjectLiteralExpression(spread)) return false;
       const value = readCopiedOnlyOption(spread.properties);
       if (value !== undefined) return value;
@@ -216,12 +219,47 @@ function readOnlyOption(properties: readonly ts.ObjectLiteralElementLike[]): boo
   }
 }
 
-// Spreading runs getters in key order, so one can change an `only` that is copied after it.
-function readCopiedOnlyOption(properties: ts.NodeArray<ts.ObjectLiteralElementLike>): boolean | undefined {
+function staticPropertyKey({ name }: ts.ObjectLiteralElementLike): string | undefined {
+  if (!name) return;
+  if (ts.isComputedPropertyName(name)) {
+    const key = unwrapTestExpression(name.expression);
+    return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : undefined;
+  }
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+}
+
+function mayDefineKey(property: ts.ObjectLiteralElementLike, key: string): boolean {
+  if (ts.isSpreadAssignment(property)) {
+    const spread = unwrapTestExpression(property.expression);
+    if (ts.isObjectLiteralExpression(spread)) return spread.properties.some((inner) => mayDefineKey(inner, key));
+    return !isPrimitiveLiteral(spread);
+  }
+  const definedKey = staticPropertyKey(property);
+  return definedKey === undefined || definedKey === key;
+}
+
+// Integer keys are enumerated first and a redefined key keeps its first position, whatever the source order shows.
+function mayBeEnumeratedEarly(accessor: ts.ObjectLiteralElementLike, earlier: ts.ObjectLiteralElementLike[]): boolean {
+  const key = staticPropertyKey(accessor);
+  return key === undefined || INTEGER_KEY.test(key) || earlier.some((property) => mayDefineKey(property, key));
+}
+
+// Copying runs getters in key order, so one can change an `only` that has not been copied yet.
+function readOnlyOptionDuringCopy(
+  properties: ts.NodeArray<ts.ObjectLiteralElementLike>,
+  canChangeOnly: (property: ts.ObjectLiteralElementLike) => boolean,
+): boolean | undefined {
   const value = readOnlyOption(properties);
-  const accessorIndex = properties.findIndex(ts.isAccessor);
-  if (value && accessorIndex >= 0 && readOnlyOption(properties.slice(accessorIndex)) !== undefined) return false;
-  return value;
+  const firstIndex = properties.findIndex(canChangeOnly);
+  if (!value || firstIndex < 0) return value;
+  if (readOnlyOption(properties.slice(firstIndex)) !== undefined) return false;
+  return !properties.some(
+    (property, index) => canChangeOnly(property) && mayBeEnumeratedEarly(property, properties.slice(0, index)),
+  );
+}
+
+function readCopiedOnlyOption(properties: ts.NodeArray<ts.ObjectLiteralElementLike>): boolean | undefined {
+  return readOnlyOptionDuringCopy(properties, ts.isAccessor);
 }
 
 function canReachOwnObject(getter: ts.ObjectLiteralElementLike): boolean {
@@ -233,12 +271,9 @@ function canReachOwnObject(getter: ts.ObjectLiteralElementLike): boolean {
   return reachesObject;
 }
 
-// The runner copies inline options in key order, and their getters can only change `only` through `this` or `super`.
+// Inline options have no other reference, so their getters can only change `only` through `this` or `super`.
 function readDirectOnlyOption(properties: ts.NodeArray<ts.ObjectLiteralElementLike>): boolean | undefined {
-  const value = readOnlyOption(properties);
-  const getterIndex = properties.findIndex(canReachOwnObject);
-  if (value && getterIndex >= 0 && readOnlyOption(properties.slice(getterIndex)) !== undefined) return false;
-  return value;
+  return readOnlyOptionDuringCopy(properties, canReachOwnObject);
 }
 
 // Only a literal `only: false` that nothing later can overwrite counts.
