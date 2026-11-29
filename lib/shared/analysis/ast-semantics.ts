@@ -97,6 +97,17 @@ function isUnshadowedGlobal(node: Node, name: string, checker: CheckerAdapter): 
   return declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile);
 }
 
+function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (
+    declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.parent.flags & ts.NodeFlags.Const &&
+    declaration.initializer
+  )
+    return unwrapExpression(declaration.initializer);
+}
+
 function isImmutableVariable(declaration: VariableDeclaration): boolean {
   if (!ts.isVariableDeclarationList(declaration.parent)) return false;
   const flags = declaration.parent.flags & ts.NodeFlags.BlockScoped;
@@ -319,6 +330,22 @@ function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
   return value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword;
 }
 
+function isPrimitiveGetter(property: ObjectLiteralElementLike): boolean {
+  if (!ts.isGetAccessorDeclaration(property) || property.body?.statements.length !== 1) return false;
+  const [statement] = property.body.statements;
+  if (!ts.isReturnStatement(statement)) return false;
+  const value = unwrapExpression(statement.expression);
+  return (
+    !value ||
+    ts.isStringLiteralLike(value) ||
+    ts.isNumericLiteral(value) ||
+    ts.isBigIntLiteral(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
 // The own property a read of `key` uses, searching spreads of object literals in place. A setter
 // preserves an earlier getter until a data property intervenes. 'unknown' when a dynamic key or
 // spread hides the answer; undefined when nothing sets the key.
@@ -333,8 +360,16 @@ function effectiveProperty(
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapExpression(property.expression);
       if (spreadDepth >= maxSpreadDepth || !ts.isObjectLiteralExpression(spread)) return 'unknown';
-      // Copying a getter can change which values are read from the source's other properties.
-      if (options?.guardSpreadGetters && spread.properties.some(ts.isGetAccessorDeclaration)) return 'unknown';
+      // Spreading reads getters, which can change a different property before its value is copied. Callers that guard
+      // spread getters treat any getter this way, including one for the requested key.
+      if (
+        spread.properties.some(
+          (entry) =>
+            ts.isGetAccessorDeclaration(entry) &&
+            (options?.guardSpreadGetters || (staticPropertyName(entry.name) !== key && !isPrimitiveGetter(entry))),
+        )
+      )
+        return 'unknown';
       const found = effectiveProperty(spread, key, options, spreadDepth + 1);
       if (found === 'unknown') return found;
       if (found !== undefined) return setter ?? found;
@@ -365,15 +400,30 @@ function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker:
   if (ts.isPropertyAssignment(property)) return !staticFalsy(property.initializer, checker);
   if (ts.isShorthandPropertyAssignment(property)) return !staticFalsy(property.name, checker);
   if (ts.isGetAccessorDeclaration(property) && property.body) {
-    const [statement, ...remaining] = property.body.statements;
-    if (!statement) return false;
-    if (remaining.length === 0 && ts.isReturnStatement(statement))
-      return Boolean(statement.expression && !staticFalsy(statement.expression, checker));
+    for (const statement of property.body.statements) {
+      if (ts.isReturnStatement(statement))
+        return Boolean(statement.expression && !staticFalsy(statement.expression, checker));
+      let mayReturnEffective = false;
+      if (!ts.isFunctionDeclaration(statement)) {
+        forEachExecutedNode(statement, (node) => {
+          if (
+            ts.isReturnStatement(node) &&
+            ts.findAncestor(node, ts.isFunctionLike) === property &&
+            node.expression &&
+            !staticFalsy(node.expression, checker)
+          )
+            mayReturnEffective = true;
+        });
+      }
+      if (mayReturnEffective) return true;
+    }
+    return false;
   }
   return true;
 }
 
 export {
+  constInitializer,
   effectiveProperty,
   forEachExecutedNode,
   isEffectivelySet,

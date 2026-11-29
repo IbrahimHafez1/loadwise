@@ -19,12 +19,6 @@
           "count": 1
         },
         {
-          "ruleId": "unreferenced-file",
-          "file": "../../lib/shared/types/cli-finding.ts",
-          "fingerprint": "935d8cea16fb",
-          "count": 1
-        },
-        {
           "ruleId": "unused-export",
           "file": "../../lib/editor/apply-fix.ts",
           "fingerprint": "1d6a7c006b4a",
@@ -33,8 +27,8 @@
         {
           "ruleId": "unused-export",
           "file": "../../lib/maintainability/cli/apply-fix.ts",
-          "fingerprint": "bd2f5c94b42d",
-          "count": 2
+          "fingerprint": "68ed680a91c7",
+          "count": 1
         },
         {
           "ruleId": "unused-export",
@@ -69,8 +63,8 @@
         {
           "ruleId": "unused-export",
           "file": "../../lib/performance/db/redact.ts",
-          "fingerprint": "aa6650edb8bd",
-          "count": 2
+          "fingerprint": "3cbc51b41226",
+          "count": 1
         },
         {
           "ruleId": "unused-export",
@@ -86,44 +80,8 @@
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/performance/async/literal-awaits.ts",
-          "fingerprint": "4575b85fc135",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/performance/orm/orm-queries.ts",
-          "fingerprint": "41651b456f63",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
           "file": "../../lib/performance/query-loops/parallel-reads.ts",
           "fingerprint": "47c5fb591e20",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/performance/request/password-hashing.ts",
-          "fingerprint": "66b8f5e3b774",
-          "count": 2
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/performance/query-loops/query-loops.ts",
-          "fingerprint": "882a6bc0f6de",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/performance/index-rules/redundant-indexes.ts",
-          "fingerprint": "467da9cf0eae",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/performance/request/request-inputs.ts",
-          "fingerprint": "f898e955a7f8",
           "count": 1
         },
         {
@@ -176,24 +134,6 @@
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/security/deps/cli.ts",
-          "fingerprint": "8300b414603b",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/security/deps/osv.ts",
-          "fingerprint": "43cb340ef443",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/security/deps/scan.ts",
-          "fingerprint": "20d440c58510",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
           "file": "../../lib/security/exposure/cors-origin-regex.ts",
           "fingerprint": "54123c06ab56",
           "count": 1
@@ -220,30 +160,6 @@
           "ruleId": "unused-export",
           "file": "../../lib/security/request-forgery/open-redirect.ts",
           "fingerprint": "3d58d6735cbc",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/security/request-forgery/path-traversal.ts",
-          "fingerprint": "f41439afc14f",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/security/request-forgery/ssrf.ts",
-          "fingerprint": "065443a32435",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/security/request-forgery/upload-filename.ts",
-          "fingerprint": "560bf1f198f4",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/security/request-forgery/zip-slip.ts",
-          "fingerprint": "152a27a7caba",
           "count": 1
         },
         {
