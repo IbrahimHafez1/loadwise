@@ -148,4 +148,4 @@ function parseConnectionUrl(url: string | undefined): ParsedConnectionUrl | unde
   };
 }
 
-export { createRedactor, safeError, describeError, parseConnectionUrl, replacement };
+export { createRedactor, safeError, describeError, parseConnectionUrl };

@@ -115,29 +115,31 @@ function subdirectories(directory: string): string[] {
 }
 
 // Directories under `directory` matching the remaining glob segments; `**` spans zero or more
-// levels.
-function matchSegments(directory: string, segments: readonly string[], matches: Set<string>): void {
+// levels. A membership query visits only directories on the path to its target.
+function matchSegments(directory: string, segments: readonly string[], matches: Set<string>, target?: string): void {
+  if (target && !isWithin(directory, target)) return;
   if (!segments.length) {
-    matches.add(directory);
+    if (!target || path.relative(directory, target) === '') matches.add(directory);
     return;
   }
   const [segment, ...rest] = segments;
   if (segment === '**') {
-    matchSegments(directory, rest, matches);
-    for (const name of subdirectories(directory)) matchSegments(path.join(directory, name), segments, matches);
+    matchSegments(directory, rest, matches, target);
+    if (target && path.relative(directory, target) === '') return;
+    for (const name of subdirectories(directory)) matchSegments(path.join(directory, name), segments, matches, target);
     return;
   }
   if (!/[*?{]/.test(segment)) {
     const next = path.join(directory, segment);
-    if (fs.statSync(next, { throwIfNoEntry: false })?.isDirectory()) matchSegments(next, rest, matches);
+    if (fs.statSync(next, { throwIfNoEntry: false })?.isDirectory()) matchSegments(next, rest, matches, target);
     return;
   }
   const matcher = globExpression(segment);
   for (const name of subdirectories(directory))
-    if (matcher.test(name)) matchSegments(path.join(directory, name), rest, matches);
+    if (matcher.test(name)) matchSegments(path.join(directory, name), rest, matches, target);
 }
 
-function expandPattern(root: string, pattern: string): Set<string> {
+function expandPattern(root: string, pattern: string, target?: string): Set<string> {
   const segments = pattern
     .replaceAll('\\', '/')
     .replace(/^\.\//, '')
@@ -146,20 +148,26 @@ function expandPattern(root: string, pattern: string): Set<string> {
     .filter((segment) => segment && segment !== '.');
   const matches = new Set<string>();
   if (segments.some((segment) => segment === '..' || segment.includes('\0'))) return matches;
-  matchSegments(root, segments, matches);
+  matchSegments(root, segments, matches, target);
   return matches;
 }
 
-function packageDirectories(root: string, patterns: readonly string[]): string[] {
+function packageDirectories(root: string, patterns: readonly string[], target?: string): string[] {
   const included = new Set<string>();
   for (const pattern of patterns.filter((entry) => !entry.startsWith('!'))) {
-    for (const directory of expandPattern(root, pattern)) included.add(directory);
+    for (const directory of expandPattern(root, pattern, target)) included.add(directory);
   }
   for (const pattern of patterns.filter((entry) => entry.startsWith('!'))) {
-    for (const directory of expandPattern(root, pattern.slice(1))) included.delete(directory);
+    for (const directory of expandPattern(root, pattern.slice(1), target)) included.delete(directory);
   }
   included.delete(root);
   return [...included].filter((directory) => isFile(path.join(directory, 'package.json'))).sort();
+}
+
+function isWorkspaceMember(root: string, directory: string): boolean {
+  return packageDirectories(root, workspacePatterns(root), directory).some(
+    (member) => path.relative(member, directory) === '',
+  );
 }
 
 // { packages: [{ name, directory, config }], withoutConfig: [{ name, directory }] } for a monorepo root;
@@ -458,6 +466,7 @@ export {
   uncheckedWorkspaces,
   workspacePackageCoverage,
   isProjectDirectory,
+  isWorkspaceMember,
   workspacePackagesAround,
   workspaceRootSources,
   workspaceSourceEntry,

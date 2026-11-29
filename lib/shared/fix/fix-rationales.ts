@@ -194,7 +194,7 @@ const fixRationaleByRule: Readonly<Record<string, string>> = {
   'unused-import': 'The import was never used in this file, so removing it changes nothing at runtime.',
   'unused-local-variable': 'The variable was never read and its initializer has no side effects, so it was removed.',
   'stray-console': 'The message goes through the project logger, so it carries a level and the logger structure.',
-  'deprecated-node-api': 'The supported API replaces the deprecated call with the same result.',
+  'deprecated-node-api': 'The deprecated Node API is replaced by its supported successor.',
 
   // Reliability
   'unguarded-boundary-access': 'Optional chaining yields undefined instead of throwing when the input lacks the value.',
