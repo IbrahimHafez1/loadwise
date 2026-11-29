@@ -489,11 +489,15 @@ function walkRunningCode(
   // Where the running `async` callback's synchronous prefix ends, and what had changed by then.
   let prefixEnd: Node | undefined;
   let changedInPrefix = new Set<object>();
+  // False once a callback that may run later is past that prefix: its writes do not make a change certain.
+  let runsBeforeCallerContinues = true;
 
   function walk(node: Node): void {
     if (ts.isCallExpression(node) && isMemberReceiver(node)) walkReceiver(node);
     else dispatch(node);
-    if (node === prefixEnd) changedInPrefix = new Set(mutated);
+    if (node !== prefixEnd) return;
+    changedInPrefix = new Set(mutated);
+    runsBeforeCallerContinues = false;
   }
 
   function dispatch(node: Node) {
@@ -539,34 +543,51 @@ function walkRunningCode(
     if (ts.isAwaitExpression(node)) settlePending(node);
     // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
     visit(node, written);
+    // A direct change holds whether or not a `Promise.all` succeeded.
+    if (written && runsBeforeCallerContinues) successOnly.delete(written);
   }
 
   // Two arms of one `if` or `?:` never both run. After them, mutations from either continuing arm count.
   function walkBranches(first: Node, second: Node | undefined) {
     const before = new Set(mutated);
+    const successOnlyBefore = new Set(successOnly);
     const afterArms = new Set<object>();
+    const certainAfterArms = new Set<object>();
     const arms = [first, second].map((arm) => () => {
       replaceMembers(mutated, before);
+      replaceMembers(successOnly, successOnlyBefore);
       if (arm) walk(arm);
-      if (!arm || !leavesFunction(arm)) for (const symbol of mutated) afterArms.add(symbol);
+      if (arm && leavesFunction(arm)) return;
+      for (const symbol of mutated) {
+        afterArms.add(symbol);
+        if (!successOnly.has(symbol)) certainAfterArms.add(symbol);
+      }
     });
     walkAlternatives(aliases, arms);
     replaceMembers(mutated, afterArms);
+    replaceMembers(successOnly, new Set([...afterArms].filter((symbol) => !certainAfterArms.has(symbol))));
   }
 
   // A part that may not run cannot undo an earlier mutation, even when each of its own branches returns.
   function walkSkippable(node: Node) {
     const before = new Set(mutated);
+    const successOnlyBefore = new Set(successOnly);
     walkAlternatives(aliases, [() => run(node), () => {}]);
-    for (const symbol of before) mutated.add(symbol);
+    for (const symbol of before) {
+      if (!mutated.has(symbol) && successOnlyBefore.has(symbol)) successOnly.add(symbol);
+      mutated.add(symbol);
+    }
   }
 
   function walkDeferred(node: Node) {
     const mutatedBefore = new Set(mutated);
     const outerPending = pending;
+    const outerSuccessOnly = successOnly;
     pending = new Set();
+    successOnly = new Set();
     tryPath(aliases, () => run(node));
     pending = outerPending;
+    successOnly = outerSuccessOnly;
     replaceMembers(mutated, mutatedBefore);
   }
 
@@ -579,9 +600,11 @@ function walkRunningCode(
     const outerPending = pending;
     const outerPrefixEnd = prefixEnd;
     const outerChangedInPrefix = changedInPrefix;
+    const outerRunsBeforeCallerContinues = runsBeforeCallerContinues;
     pending = new Set();
     prefixEnd = synchronousPrefixEnd(callback, checker);
     changedInPrefix = new Set();
+    runsBeforeCallerContinues &&= prefixEnd !== undefined;
     walkSkippable(callback);
     for (const symbol of mutated) if (!before.has(symbol)) outerPending.add(symbol);
     for (const symbol of pending) outerPending.add(symbol);
@@ -589,6 +612,7 @@ function walkRunningCode(
     replaceMembers(mutated, new Set([...before, ...changedInPrefix]));
     prefixEnd = outerPrefixEnd;
     changedInPrefix = outerChangedInPrefix;
+    runsBeforeCallerContinues = outerRunsBeforeCallerContinues;
   }
 
   // Keeps what one promise leaves pending apart from its siblings, for the step chained onto it.
@@ -613,14 +637,17 @@ function walkRunningCode(
 
   function walkTry({ tryBlock, catchClause, finallyBlock }: TryStatement) {
     const outerSuccessOnly = successOnly;
-    const inTry = new Set<object>();
-    successOnly = inTry;
+    // A copy, so a direct change inside the `try` also settles what an earlier wait left uncertain.
+    successOnly = new Set(outerSuccessOnly);
     walk(tryBlock);
+    const inTry = [...successOnly].filter((symbol) => !outerSuccessOnly.has(symbol));
+    for (const symbol of outerSuccessOnly) if (!successOnly.has(symbol)) outerSuccessOnly.delete(symbol);
     successOnly = outerSuccessOnly;
     if (catchClause) {
-      for (const symbol of inTry) mutated.delete(symbol);
+      // Only what the path still holds comes back: a branch that returned took its changes with it.
+      const removed = inTry.filter((symbol) => mutated.delete(symbol));
       walk(catchClause);
-      for (const symbol of inTry) mutated.add(symbol);
+      for (const symbol of removed) mutated.add(symbol);
     } else for (const symbol of inTry) successOnly.add(symbol);
     if (finallyBlock) walk(finallyBlock);
   }

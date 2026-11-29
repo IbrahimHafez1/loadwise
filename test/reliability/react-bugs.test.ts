@@ -1250,6 +1250,37 @@ test('react-state-mutated-in-place applies what a started async callback changes
     assert.deepEqual(updateReports(statements), [], statements);
 });
 
+test('react-state-mutated-in-place keeps success-only changes in step with what the path still holds', () => {
+  const all = 'await Promise.all([load(0).then(() => { items.push(0); })]);';
+  const inTry = (work: string) => `try { ${work} } catch { setItems(items); }`;
+  const afterTry = (work: string) => `try { ${work} } catch {} setItems(items);`;
+  for (const statements of [
+    inTry(`${all} items.push(1); await load(2);`),
+    inTry(`items.push(1); ${all} await load(2);`),
+    inTry(`${all} try { items.push(1); } finally {} await load(2);`),
+    inTry(`${all} if (items.length) items.push(1); await load(2);`),
+    inTry(`if (items.length) { ${all} } else { items.push(1); } await load(2);`),
+    inTry(`${all} [1].forEach(() => { items.push(1); }); await load(2);`),
+    inTry(`${all} await (async () => { items.push(1); await load(1); })(); await load(2);`),
+    afterTry(all),
+    afterTry(`if (items.length) { ${all} }`),
+    // The second promise can reject, but the change made after the first wait is already certain.
+    `${all} try { await Promise.all([Promise.reject(0)]); } catch {} setItems(items);`,
+  ])
+    assert.deepEqual(updateReports(statements), mutationRule, statements);
+  for (const statements of [
+    afterTry(`if (items.length) { ${all} return; }`),
+    afterTry(`setTimeout(async () => { ${all} }, 10);`),
+    inTry(`setTimeout(() => { items.push(1); }); await load(2);`),
+    inTry(`await Promise.all([Promise.reject(0), load(0).then(() => { items.push(0); })]);`),
+    inTry(`${all} if (items.length) { items.push(1); return; } await load(2);`),
+    inTry(`${all} for (const row of [1]) { if (row) return; else return; } await load(2);`),
+    inTry(`${all} await (async () => { await load(1); items.push(1); })(); await load(2);`),
+    inTry(`${all} load(1).then(() => { items.push(1); }); await load(2);`),
+  ])
+    assert.deepEqual(updateReports(statements), [], statements);
+});
+
 test('react-state-mutated-in-place follows a wrapped first promise step into the next one', () => {
   const first = "load(0).then((() => { items['push'](1); }) as () => void)";
   const setter = '() => { setItems(items); }';
