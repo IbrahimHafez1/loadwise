@@ -145,23 +145,32 @@ function checkRethrowWithoutCause(
     );
 }
 
-function isErrorValue(expression: Expression): string | undefined {
-  const value = ts.skipOuterExpressions(expression);
+function nonErrorValueKind(expression: Expression, checker: CheckerAdapter | undefined): string | undefined {
+  const value = unwrapExpression(expression);
   if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return 'a string';
   if (ts.isNumericLiteral(value) || ts.isBigIntLiteral(value)) return 'a number';
-  if (ts.isPrefixUnaryExpression(value) && isErrorValue(value.operand) === 'a number') return 'a number';
-  if (ts.isIdentifier(value) && value.text === 'undefined') return 'undefined';
+  if (ts.isPrefixUnaryExpression(value) && nonErrorValueKind(value.operand, checker) === 'a number') return 'a number';
+  if (ts.isIdentifier(value) && isGlobal(value, 'undefined', checker)) return 'undefined';
   if (ts.isObjectLiteralExpression(value)) return 'an object literal';
   if (ts.isArrayLiteralExpression(value)) return 'an array';
   if (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword) return 'a boolean';
   if (value.kind === ts.SyntaxKind.NullKeyword) return 'null';
   if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken)
-    return isErrorValue(value.left) === 'a string' || isErrorValue(value.right) === 'a string' ? 'a string' : undefined;
+    return nonErrorValueKind(value.left, checker) === 'a string' ||
+      nonErrorValueKind(value.right, checker) === 'a string'
+      ? 'a string'
+      : undefined;
   return undefined;
 }
 
-function checkThrowNonError(node: ThrowStatement, sourceFile: SourceFile, file: string, findings: Finding[]) {
-  const kind = node.expression && isErrorValue(node.expression);
+function checkThrowNonError(
+  node: ThrowStatement,
+  sourceFile: SourceFile,
+  file: string,
+  checker: CheckerAdapter | undefined,
+  findings: Finding[],
+) {
+  const kind = node.expression && nonErrorValueKind(node.expression, checker);
   if (!kind) return;
   findings.push(
     findingAt(
@@ -284,7 +293,7 @@ function checkErrorValues(sourceFile: SourceFile, file: string, checker?: Checke
     if (ts.isCatchClause(node)) {
       checkRethrowWithoutCause(node, sourceFile, file, checker, findings);
       checkLoggedWithoutStack(node, sourceFile, file, checker, findings);
-    } else if (ts.isThrowStatement(node)) checkThrowNonError(node, sourceFile, file, findings);
+    } else if (ts.isThrowStatement(node)) checkThrowNonError(node, sourceFile, file, checker, findings);
   });
   return findings;
 }

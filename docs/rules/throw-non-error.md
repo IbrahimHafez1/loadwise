@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`throw` of a string, template, number, object literal, array, boolean or `null` gives no stack trace and fails `instanceof Error` checks in callers. Throw an `Error` or a subclass. Thrown variables and call results are not judged.
+`throw` of a string, template, number, object literal, array, boolean, `null` or global `undefined` gives no stack trace and fails `instanceof Error` checks in callers. Throw an `Error` or a subclass. Thrown variables and call results are not judged.
 
 ## Configuration
 
