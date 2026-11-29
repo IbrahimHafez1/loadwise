@@ -91,6 +91,16 @@ test('a host check on a target resolved against a base leaves the raw target con
   }
 });
 
+test('an undefined second argument parses the raw target, a shadowed `undefined` is a base', () => {
+  const check = (base: string) => `if (new URL(next, ${base}).host !== 'app.example.com') return; res.redirect(next);`;
+  assertCount(`${setup} ${check('undefined')}`, 0);
+  assertCount(`${setup} ${check('void 0')}`, 0);
+  const shadowed = `${setup} const undefined = 'https://app.example.com'; ${check('undefined')}`;
+  const { typed } = lintBothWays(expressRoute(shadowed), stubs.express);
+  const [finding] = typed.filter((candidate) => candidate.ruleId === ruleId);
+  assert.match(finding?.contextualReason ?? '', /resolving against a base/);
+});
+
 test('a redirect with no host check has no base-resolution reason', () => {
   const { typed } = lintBothWays(expressRoute(`${setup} ${parse} res.redirect(next);`), stubs.express);
   const [finding] = typed.filter((candidate) => candidate.ruleId === ruleId);

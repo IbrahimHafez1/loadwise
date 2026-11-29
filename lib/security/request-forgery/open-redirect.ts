@@ -20,7 +20,7 @@ import {
   checkedAgainstLiteral,
   urlReferenceEscapes,
 } from './shared.js';
-import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
+import { isUnshadowedGlobal, staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { isGuardedByCondition } from '../taint/guards.js';
 import { isUrlConstructor } from '../taint/url-parts.js';
 import { queryOnlyRedirect } from './open-redirect-query.js';
@@ -292,6 +292,12 @@ const originFields = new Set(['origin', 'hostname', 'host']);
 // host but leaves the site from an `http:` page.
 type TargetParse = 'raw' | 'based';
 
+// `new URL(target)`, `new URL(target, undefined)` and `new URL(target, void 0)` have no base.
+function hasNoBase(base: Expression | undefined, checker: CheckerAdapter): boolean {
+  const value = strip(base);
+  return !value || ts.isVoidExpression(value) || isUnshadowedGlobal(value, 'undefined', checker);
+}
+
 function parsesTarget(
   node: Expression | undefined,
   target: Identifier,
@@ -304,7 +310,7 @@ function parsesTarget(
     ts.isNewExpression(parsed) &&
     isUrlConstructor(strip(parsed.expression), checker) &&
     sameValue(parsed.arguments?.[0], target, checker) &&
-    accepted.includes(parsed.arguments?.length === 1 ? 'raw' : 'based'),
+    accepted.includes(hasNoBase(parsed.arguments?.[1], checker) ? 'raw' : 'based'),
   );
 }
 
