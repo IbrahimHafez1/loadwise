@@ -1,5 +1,6 @@
 // File reads, parses and writes, and the functions and exports a path flows through, for the
 // parse-failure-resets-file rule.
+import { constants } from 'node:fs';
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isAccess } from './source-helpers.js';
@@ -62,6 +63,7 @@ const copyMethods = new Set([
 ]);
 const fsExtraWrite = /^(?:write|output)(?:Json|JSON|File)(?:Sync)?$/;
 const fsExtraRead = /^read(?:Json|JSON)(?:Sync)?$/;
+const validCopyModeBits = constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE | constants.COPYFILE_FICLONE_FORCE;
 
 function outermost(node: Node): Node {
   const inner = unwrapExpression(node);
@@ -185,25 +187,73 @@ function isParser(expression: Expression, checker: CheckerAdapter): boolean {
 
 // `flag: 'wx'` creates the file only when it is missing and `'a'` or `'r+'` keep what is there, so none of them
 // replaces the contents.
-function keepsContents(options: Expression | undefined, key: string): boolean {
-  const value = unwrapExpression(options);
-  if (!value || !ts.isObjectLiteralExpression(value)) return false;
-  const property = effectiveProperty(value, key);
-  if (!property || property === 'unknown' || !ts.isPropertyAssignment(property)) return false;
+function canReplaceWithOptions(options: Expression | undefined, stream: boolean, scan: Scan): boolean {
+  let value = unwrapExpression(options);
+  if (value && ts.isIdentifier(value)) {
+    const declaration = scan.checker.getSymbolAtLocation(value)?.declarations?.[0];
+    if (
+      !declaration ||
+      !ts.isVariableDeclaration(declaration) ||
+      !ts.isIdentifier(declaration.name) ||
+      !isConstDeclaration(declaration) ||
+      !declaration.initializer ||
+      declaration.end > value.getStart() ||
+      referencesOf(declaration, declaration.name, scan, declaration.getSourceFile()).some((use) => use !== value)
+    )
+      return false;
+    value = unwrapExpression(declaration.initializer);
+  }
+  if (!value || value.kind === ts.SyntaxKind.NullKeyword || (!stream && ts.isStringLiteralLike(value))) return true;
+  if (!ts.isObjectLiteralExpression(value)) return false;
+  const descriptor = stream ? effectiveProperty(value, 'fd') : undefined;
+  if (
+    descriptor &&
+    (descriptor === 'unknown' ||
+      !ts.isPropertyAssignment(descriptor) ||
+      unwrapExpression(descriptor.initializer).kind !== ts.SyntaxKind.NullKeyword)
+  )
+    return false;
+  const property = effectiveProperty(value, stream ? 'flags' : 'flag');
+  if (!property) return true;
+  if (property === 'unknown' || !ts.isPropertyAssignment(property)) return false;
   const flag = unwrapExpression(property.initializer);
-  return ts.isStringLiteralLike(flag) && /^[ar]|x/.test(flag.text);
+  return ts.isStringLiteralLike(flag) && !/^[ar]|x/.test(flag.text);
+}
+
+function copyMode(mode: Expression | undefined, checker: CheckerAdapter): number | undefined {
+  const value = unwrapExpression(mode);
+  if (!value || isUnshadowedGlobal(value, 'undefined', checker)) return 0;
+  if (ts.isNumericLiteral(value)) {
+    const mode = Number(value.text);
+    return Number.isInteger(mode) && mode >= 0 && mode <= validCopyModeBits ? mode : undefined;
+  }
+  if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.BarToken) {
+    const left = copyMode(value.left, checker);
+    const right = copyMode(value.right, checker);
+    return left !== undefined && right !== undefined ? left | right : undefined;
+  }
+  if (!isAccess(value)) return;
+  const target = exportOf(value.expression, checker);
+  if (!target || !isFsModule(target.module) || target.name !== 'constants') return;
+  const name = staticMemberName(value);
+  if (name === 'COPYFILE_EXCL' || name === 'COPYFILE_FICLONE' || name === 'COPYFILE_FICLONE_FORCE')
+    return constants[name];
 }
 
 // The argument holding the path a call replaces.
-function directWriteIndex(call: CallExpression, checker: CheckerAdapter): number | undefined {
-  const target = exportOf(call.expression, checker);
+function directWriteIndex(call: CallExpression, scan: Scan): number | undefined {
+  const target = exportOf(call.expression, scan.checker);
   if (!target) return;
   const { module, name } = target;
   if (module === 'write-file-atomic') return name === 'default' || name === '*' || name === 'sync' ? 0 : undefined;
   if (!isFsModule(module)) return;
   if (name === 'writeFile' || name === 'writeFileSync')
-    return keepsContents(call.arguments.at(2), 'flag') ? undefined : 0;
-  if (name === 'createWriteStream') return keepsContents(call.arguments.at(1), 'flags') ? undefined : 0;
+    return canReplaceWithOptions(call.arguments.at(2), false, scan) ? 0 : undefined;
+  if (name === 'createWriteStream') return canReplaceWithOptions(call.arguments.at(1), true, scan) ? 0 : undefined;
+  if (name === 'copyFile' || name === 'copyFileSync') {
+    const mode = copyMode(call.arguments.at(2), scan.checker);
+    return mode !== undefined && (mode & constants.COPYFILE_EXCL) === 0 ? 1 : undefined;
+  }
   if (copyMethods.has(name)) return 1;
   if (module === 'fs-extra' && fsExtraWrite.test(name)) return 0;
 }
@@ -445,7 +495,7 @@ function pathKeys(expression: Expression | undefined, scan: Scan, mapParameters:
       !property.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword)
     )
       return [];
-    return pathKeys(value.expression, scan, mapParameters, depth).map((key) => `${key}.${name}`);
+    return pathKeys(value.expression, scan, mapParameters, depth).map((key) => `${key}.${idOf(property, scan)}`);
   }
   if (!ts.isIdentifier(value)) return [];
   const declaration = scan.checker.getSymbolAtLocation(value)?.declarations?.[0];
@@ -468,7 +518,8 @@ function pathKeys(expression: Expression | undefined, scan: Scan, mapParameters:
   ) {
     const index = declaration.parent.parameters.indexOf(declaration);
     const calls = callSites(declaration.parent, scan);
-    if (calls.length === 1) keys.push(...pathKeys(calls[0].arguments.at(index), scan, true, depth + 1));
+    if (calls.length === 1 && !calls[0].arguments.slice(0, index + 1).some(ts.isSpreadElement))
+      keys.push(...pathKeys(calls[0].arguments.at(index), scan, true, depth + 1));
   }
   return keys;
 }
@@ -532,8 +583,8 @@ function wrapperIndexes(fn: FunctionLikeDeclaration, scan: Scan): number[] {
   scan.wrappers.set(fn, indexes);
   if (fn.body)
     forEachExecutedNode(fn.body, (node) => {
-      if (!ts.isCallExpression(node)) return;
-      const argument = directWriteIndex(node, scan.checker);
+      if (!ts.isCallExpression(node) || !directBodyCall(node, fn)) return;
+      const argument = directWriteIndex(node, scan);
       const index = argument === undefined ? undefined : parameterIndex(node.arguments.at(argument), fn, scan);
       if (index !== undefined && index >= 0 && !indexes.includes(index)) indexes.push(index);
     });
@@ -541,10 +592,22 @@ function wrapperIndexes(fn: FunctionLikeDeclaration, scan: Scan): number[] {
 }
 
 function writtenPaths(call: CallExpression, scan: Scan): Expression[] {
-  const index = directWriteIndex(call, scan.checker);
+  if (call.arguments.some(ts.isSpreadElement)) return [];
+  const index = directWriteIndex(call, scan);
   if (index !== undefined) return call.arguments.slice(index, index + 1);
   const fn = calledFunction(call, scan.checker);
   return fn ? wrapperIndexes(fn, scan).flatMap((wrapped) => call.arguments.slice(wrapped, wrapped + 1)) : [];
+}
+
+function directBodyCall(call: CallExpression, owner: FunctionLikeDeclaration): boolean {
+  if (!owner.body || !ts.isBlock(owner.body)) return false;
+  let expression = outermost(call);
+  if (ts.isAwaitExpression(expression.parent)) expression = outermost(expression.parent);
+  const statement = expression.parent;
+  if (!ts.isExpressionStatement(statement) || statement.parent !== owner.body) return false;
+  return owner.body.statements.every(
+    (earlier) => earlier.pos >= statement.pos || ts.isVariableStatement(earlier) || ts.isExpressionStatement(earlier),
+  );
 }
 
 function collectWrites(scan: Scan): Write[] {
@@ -563,6 +626,7 @@ export {
   callSites,
   maxCallerDepth,
   collectWrites,
+  directBodyCall,
   enclosingFunctions,
   executedOwner,
   isConstDeclaration,

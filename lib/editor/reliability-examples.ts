@@ -62,8 +62,8 @@ const examples: Record<string, { before: string; code: string; note: string }> =
   },
   'parse-failure-resets-file': {
     before:
-      "try {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch {}\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
-    code: "try {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch (error) {\n  if (error.code !== 'ENOENT') throw error;\n}\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
+      "let entries = [];\ntry {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch {}\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
+    code: "let entries = [];\ntry {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch (error) {\n  if (error.code !== 'ENOENT') throw error;\n}\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
     note: 'A file that fails to parse would be overwritten with the default, losing everything it held.',
   },
   'pool-without-connection-timeout': {

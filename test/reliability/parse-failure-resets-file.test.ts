@@ -89,7 +89,7 @@ test('parse-failure-resets-file follows a write helper imported from another fil
   const findings = scan(source, { 'atomic.ts': atomic });
   assert.equal(findings.length, 1);
   assert.equal(findings[0].line, 5);
-  assert.match(findings[0].message, /line 16 writes the same path/);
+  assert.match(findings[0].message, /line 16 can write to the same path/);
 });
 
 test('parse-failure-resets-file requires the caller to read before it writes', () => {
@@ -182,6 +182,180 @@ test('parse-failure-resets-file requires the parser input to preserve the file c
     update("items = JSON.parse((fs.readFileSync(filename, 'utf8'), options));"),
   ]);
   assertReported([update("const text = fs.readFileSync(filename, 'utf8'); items = JSON.parse(text);")]);
+});
+
+test('parse-failure-resets-file considers the condition guarding each write', () => {
+  const inventory = (after: string) => `${fsImport}
+export function updateInventory(filename: string) {
+  let items: string[] = [];
+  let corrupt = false;
+  try { items = JSON.parse(fs.readFileSync(filename, 'utf8')); }
+  catch { corrupt = true; }
+  ${after}
+}`;
+  assertReported([
+    inventory(
+      "if (corrupt) console.warn('Inventory could not be read'); fs.writeFileSync(filename, JSON.stringify(items));",
+    ),
+    inventory('if (corrupt) fs.writeFileSync(filename, JSON.stringify(items));'),
+  ]);
+  assertQuiet([
+    inventory('if (!corrupt) fs.writeFileSync(filename, JSON.stringify(items));'),
+    inventory('function save() { fs.writeFileSync(filename, JSON.stringify(items)); } if (!corrupt) save();'),
+    `${fsImport}export function updateInventory(filename: string) {
+  let items: string[] = [];
+  let parsed = false;
+  try {
+    items = JSON.parse(fs.readFileSync(filename, 'utf8'));
+    parsed = true;
+  } catch {}
+  if (parsed) fs.writeFileSync(filename, JSON.stringify(items));
+}`,
+  ]);
+});
+
+test('parse-failure-resets-file requires ordered calls for module state', () => {
+  const inventory = (update: string) => `${fsImport}
+const filename = 'inventory.json';
+let items: string[] = [];
+function load() {
+  try { items = JSON.parse(fs.readFileSync(filename, 'utf8')); } catch {}
+}
+function save() { fs.writeFileSync(filename, JSON.stringify(items)); }
+${update}`;
+  assertQuiet([
+    inventory('export function update() { save(); load(); }'),
+    inventory('export function reload() { load(); } export function persist() { save(); }'),
+  ]);
+  assertReported([inventory('export function update() { load(); save(); }')]);
+});
+
+test('parse-failure-resets-file distinguishes preserving copies from replacing copies', () => {
+  const inventory = (onFailure: string, after = '') => `${fsImport}
+export function updateInventory(filename: string) {
+  let items: string[] = [];
+  try { items = JSON.parse(fs.readFileSync(filename, 'utf8')); }
+  catch { ${onFailure} }
+  ${after}
+}`;
+  assertQuiet([
+    inventory('', "fs.copyFileSync('inventory-default.json', filename, fs.constants.COPYFILE_EXCL);"),
+    inventory(
+      '',
+      "const copyMode = fs.constants.COPYFILE_EXCL; fs.copyFileSync('inventory-default.json', filename, copyMode);",
+    ),
+    inventory("fs.renameSync(filename, filename + '.bak');", 'fs.writeFileSync(filename, JSON.stringify(items));'),
+  ]);
+  assertReported([
+    inventory('', "fs.copyFileSync('inventory-default.json', filename);"),
+    inventory('', "fs.copyFileSync('inventory-default.json', filename, fs.constants.COPYFILE_FICLONE);"),
+    inventory("fs.copyFileSync('inventory-default.json', filename);"),
+    `${fsImport}export function updateInventory(filename: string) {
+  try { return JSON.parse(fs.readFileSync(filename, 'utf8')); }
+  catch { fs.copyFileSync('inventory-default.json', filename); }
+}`,
+  ]);
+});
+
+test('parse-failure-resets-file recognizes concise promise handlers that preserve input or terminate', () => {
+  const inventory = (handler: string) => `${fsImport}
+export async function updateInventory(filename: string) {
+  const items = await fs.promises.readFile(filename, 'utf8').then(JSON.parse).catch(() => ${handler});
+  await fs.promises.writeFile(filename, JSON.stringify(items));
+}`;
+  assertQuiet([
+    inventory('process.exit(1)'),
+    inventory("fs.renameSync(filename, filename + '.bak')"),
+    inventory("Promise.reject(new Error('Could not read inventory'))"),
+  ]);
+  assertReported([inventory('([])')]);
+});
+
+test('parse-failure-resets-file checks whether a promise catch flag prevents the write', () => {
+  const inventory = (write: string) => `${fsImport}
+export async function updateInventory(filename: string) {
+  let corrupt = false;
+  const entries = await fs.promises.readFile(filename, 'utf8').then(JSON.parse).catch(() => {
+    corrupt = true;
+    return [];
+  });
+  ${write}
+}`;
+  assertQuiet([inventory('if (!corrupt) await fs.promises.writeFile(filename, JSON.stringify(entries));')]);
+  assertReported([inventory('await fs.promises.writeFile(filename, JSON.stringify(entries));')]);
+});
+
+test('parse-failure-resets-file requires an actual overwrite of the opened path', () => {
+  const update = (save: string) => `${fsImport}export function updateInventory(filename: string, backupFd: number) {
+  let entries: string[] = [];
+  try { entries = JSON.parse(fs.readFileSync(filename, 'utf8')); } catch {}
+  ${save}
+}`;
+  assertQuiet([
+    update("const options = { flag: 'wx' }; fs.writeFileSync(filename, JSON.stringify(entries), options);"),
+    update('fs.createWriteStream(filename, { fd: backupFd }).end(JSON.stringify(entries));'),
+    `${fsImport}export class Inventory {
+  readonly file = 'inventory.json';
+  static readonly file = 'inventory-export.json';
+  load() {
+    try { return JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { return []; }
+  }
+  static save(entries: unknown) { fs.writeFileSync(this.file, JSON.stringify(entries)); }
+}`,
+  ]);
+  assertReported([update("fs.createWriteStream(filename, { flags: 'w' }).end(JSON.stringify(entries));")]);
+});
+
+test('parse-failure-resets-file leaves ambiguous caller execution quiet', () => {
+  const asyncInventory = (read: string) => `${fsImport}
+async function load(filename: string) {
+  try { return JSON.parse(await fs.promises.readFile(filename, 'utf8')); } catch { return []; }
+}
+export async function updateInventory(filename: string) {
+  const entries = ${read};
+  await fs.promises.writeFile(filename, JSON.stringify(entries));
+}`;
+  assertQuiet([
+    asyncInventory('load(filename)'),
+    `${fsImport}function load(label: string, filename: string, format?: string) {
+  try { return JSON.parse(fs.readFileSync(filename, 'utf8')); } catch { return []; }
+}
+export function updateInventory() {
+  const argumentsTuple = ['inventory', 'incoming.json'] as const;
+  const entries = load(...argumentsTuple, 'inventory.json');
+  fs.writeFileSync('inventory.json', JSON.stringify(entries));
+}`,
+    `${fsImport}function save(filename: string, entries: unknown, dryRun: boolean) {
+  if (!dryRun) fs.writeFileSync(filename, JSON.stringify(entries));
+}
+export function updateInventory(filename: string) {
+  let entries: string[] = [];
+  try { entries = JSON.parse(fs.readFileSync(filename, 'utf8')); } catch {}
+  save(filename, entries, true);
+}`,
+  ]);
+  assertReported([asyncInventory('await load(filename)')]);
+});
+
+test('parse-failure-resets-file requires a fallback on the parsed binding and a reachable write', () => {
+  const inventory = (write: string) => `${fsImport}export function updateInventory(filename: string, refresh: boolean) {
+  let entries: string[] = [];
+  if (refresh) {
+    try { entries = JSON.parse(fs.readFileSync(filename, 'utf8')); } catch {}
+  }
+  ${write}
+}`;
+  assertQuiet([
+    inventory('else { fs.writeFileSync(filename, JSON.stringify(entries)); }'),
+    `${fsImport}export function updateInventory(filename: string) {
+  let entries: string[] | undefined;
+  let status = 0;
+  try { entries = JSON.parse(fs.readFileSync(filename, 'utf8')); } catch { status = 1; }
+  if (entries === undefined) return status;
+  fs.writeFileSync(filename, JSON.stringify(entries));
+}`,
+  ]);
+  assertReported([inventory('fs.writeFileSync(filename, JSON.stringify(entries));')]);
 });
 
 test('parse-failure-resets-file stays quiet when the catch tells a missing file from a broken one', () => {

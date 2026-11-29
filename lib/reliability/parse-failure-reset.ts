@@ -24,6 +24,7 @@ import {
   callSites,
   maxCallerDepth,
   collectWrites,
+  directBodyCall,
   enclosingFunctions,
   executedOwner,
   isConstDeclaration,
@@ -49,7 +50,6 @@ interface Fallback {
   readonly assigned: readonly Expression[];
   // It sets something to `null`, `undefined` or another falsy value, which later code tells apart from data.
   readonly clears: boolean;
-  readonly flags: readonly Node[];
 }
 
 interface Site {
@@ -60,6 +60,8 @@ interface Site {
   readonly region: Node;
   // Writes here run only when it failed.
   readonly fallback: Node;
+  readonly guards: ReadonlyMap<Node, boolean>;
+  readonly asyncFallback: boolean;
   // The default goes on to the code after `region` in `owner`.
   readonly continues: boolean;
   // `owner` hands the default to its callers.
@@ -77,6 +79,35 @@ function isProcessExit(call: CallExpression, checker: CheckerAdapter): boolean {
     isAccess(callee) &&
     (name === 'exit' || name === 'abort') &&
     isUnshadowedGlobal(unwrapExpression(callee.expression), 'process', checker)
+  );
+}
+
+function isPromiseRejection(expression: Expression, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(expression);
+  if (!ts.isCallExpression(value)) return false;
+  const callee = unwrapExpression(value.expression);
+  return (
+    isAccess(callee) &&
+    staticMemberName(callee) === 'reject' &&
+    isUnshadowedGlobal(unwrapExpression(callee.expression), 'Promise', checker)
+  );
+}
+
+function preservesInput(call: CallExpression, path: Expression, scan: Scan): boolean {
+  if (!isCopy(call, scan.checker)) return false;
+  const [source, destination] = call.arguments;
+  if (!source || !destination) return false;
+  const keys = pathKeys(path, scan, false);
+  const isInput = (value: Expression) => pathKeys(value, scan, false).some((key) => keys.includes(key));
+  if (!isInput(source)) return false;
+  const target = unwrapExpression(destination);
+  if (ts.isStringLiteralLike(target)) return keys.some((key) => key.startsWith('s:') && key !== 's:' + target.text);
+  return (
+    ts.isBinaryExpression(target) &&
+    target.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+    isInput(target.left) &&
+    ts.isStringLiteralLike(target.right) &&
+    target.right.text.length > 0
   );
 }
 
@@ -113,75 +144,127 @@ function isReportOnly(reference: Identifier, checker: CheckerAdapter): boolean {
 
 // What the handler does when every error lands in it, or undefined when it rethrows, inspects the error (an ENOENT or
 // SyntaxError check), exits, leaves the loop, keeps a copy of the file or gives back no default.
-function fallbackOf(body: ConciseBody, variable: BindingName | undefined, scan: Scan): Fallback | undefined {
+function fallbackOf(
+  body: ConciseBody,
+  variable: BindingName | undefined,
+  path: Expression,
+  scan: Scan,
+): Fallback | undefined {
   if (variable && !ts.isIdentifier(variable)) return;
   if (variable) {
     const declaration = scan.checker.getSymbolAtLocation(variable)?.declarations?.[0];
     const used = declaration ? referencesOf(declaration, variable, scan, body) : [];
     if (!used.every((reference) => isReportOnly(reference, scan.checker))) return;
   }
-  if (!ts.isBlock(body))
-    return staticFalsy(unwrapExpression(body), scan.checker)
-      ? undefined
-      : { returns: true, assigned: [], clears: false, flags: [] };
+  if (!ts.isBlock(body)) {
+    const value = unwrapExpression(body);
+    if (staticFalsy(value, scan.checker) || isPromiseRejection(value, scan.checker)) return;
+    if (ts.isCallExpression(value) && (isProcessExit(value, scan.checker) || preservesInput(value, path, scan))) return;
+    return { returns: true, assigned: [], clears: false };
+  }
   let swallows = true;
   let returns = false;
   let defaulted = false;
   let clears = false;
   const assigned: Expression[] = [];
-  const flags: Node[] = [];
   forEachExecutedNode(body, (node) => {
     if (ts.isThrowStatement(node) || ts.isBreakStatement(node) || ts.isContinueStatement(node)) swallows = false;
-    else if (ts.isCallExpression(node) && (isProcessExit(node, scan.checker) || isCopy(node, scan.checker)))
+    else if (
+      ts.isCallExpression(node) &&
+      (isProcessExit(node, scan.checker) || (node.parent === body.statements[0] && preservesInput(node, path, scan)))
+    )
       swallows = false;
     else if (ts.isReturnStatement(node)) {
       returns = true;
-      if (node.expression && !staticFalsy(node.expression, scan.checker)) defaulted = true;
+      if (
+        node.expression &&
+        !staticFalsy(node.expression, scan.checker) &&
+        !isPromiseRejection(node.expression, scan.checker)
+      )
+        defaulted = true;
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const value = unwrapExpression(node.right);
       const target = unwrapExpression(node.left);
-      if (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword) {
-        const declaration = ts.isIdentifier(target)
-          ? scan.checker.getSymbolAtLocation(target)?.declarations?.[0]
-          : undefined;
-        if (declaration) flags.push(declaration);
-      } else if (staticFalsy(value, scan.checker)) clears = true;
+      if (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword) return;
+      if (staticFalsy(value, scan.checker)) clears = true;
       else assigned.push(target);
     }
   });
   if (!swallows || (returns && !defaulted)) return;
-  return { returns, assigned, clears, flags };
+  return { returns, assigned, clears };
 }
 
-function inCondition(reference: Node): boolean {
-  let node = reference;
-  for (let parent = node.parent; parent && !isFunctionNode(parent); node = parent, parent = parent.parent) {
+function booleanValue(value: Expression): boolean | undefined {
+  const { kind } = unwrapExpression(value);
+  if (kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (kind === ts.SyntaxKind.FalseKeyword) return false;
+}
+
+function failureGuards(
+  site: Node,
+  failure: Node,
+  scan: Scan,
+  success?: { statement: TryStatement; parse: CallExpression },
+): ReadonlyMap<Node, boolean> {
+  const values = new Map<Node, boolean>();
+  if (!ts.isBlock(failure)) return values;
+  const firstControlStatement = failure.statements.findIndex(
+    (action) => !ts.isExpressionStatement(action) && !ts.isVariableStatement(action),
+  );
+  const actions = success
+    ? [...success.statement.tryBlock.statements, ...failure.statements]
+    : failure.statements.slice(0, firstControlStatement < 0 ? undefined : firstControlStatement);
+  for (const action of actions) {
+    if (!ts.isExpressionStatement(action)) continue;
+    const assignment = unwrapExpression(action.expression);
     if (
-      (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) &&
-      parent.expression === node
+      !ts.isBinaryExpression(assignment) ||
+      assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isIdentifier(assignment.left)
     )
-      return true;
-    if (ts.isConditionalExpression(parent) && parent.condition === node) return true;
+      continue;
+    const flag = scan.checker.getSymbolAtLocation(assignment.left)?.declarations?.[0];
+    const value = booleanValue(assignment.right);
     if (
-      ts.isBinaryExpression(parent) &&
-      parent.left === node &&
-      (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-        parent.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+      value === undefined ||
+      !flag ||
+      !ts.isVariableDeclaration(flag) ||
+      !ts.isIdentifier(flag.name) ||
+      flag.end > site.getStart() ||
+      executedOwner(flag) !== executedOwner(site) ||
+      referencesOf(flag, flag.name, scan).some((use) => use !== assignment.left && ts.isAssignmentTarget(use))
     )
-      return true;
-    if (ts.isStatement(parent)) return false;
+      continue;
+    if (action.parent === failure) values.set(flag, value);
+    else if (
+      success &&
+      action.getStart() > success.parse.end &&
+      flag.initializer &&
+      ts.findAncestor(flag, ts.isVariableStatement)?.parent === success.statement.parent &&
+      ts.findAncestor(success.parse, (node) => ts.isStatement(node))?.parent === success.statement.tryBlock
+    ) {
+      const initial = booleanValue(flag.initializer);
+      if (initial !== undefined) values.set(flag, initial);
+    }
+  }
+  return values;
+}
+
+function guardedWrite(site: Site, write: CallExpression, checker: CheckerAdapter): boolean {
+  if (site.guards.size === 0 || executedOwner(write) !== site.owner || write.getStart() < site.fallback.end)
+    return false;
+  for (let node: Node = write; node.parent && !isFunctionNode(node.parent); node = node.parent) {
+    const branch = node.parent;
+    if (!ts.isIfStatement(branch) || (branch.thenStatement !== node && branch.elseStatement !== node)) continue;
+    const condition = unwrapExpression(branch.expression);
+    const negated = ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken;
+    const flag = negated ? unwrapExpression(condition.operand) : condition;
+    if (!ts.isIdentifier(flag)) continue;
+    const declaration = checker.getSymbolAtLocation(flag)?.declarations?.[0];
+    const failure = declaration && site.guards.get(declaration);
+    if (failure !== undefined && (failure !== negated) !== (branch.thenStatement === node)) return true;
   }
   return false;
-}
-
-// A flag the handler sets and that a condition elsewhere reads, such as `if (!corrupt) save()`.
-function isGuarded(flags: readonly Node[], body: Node, scan: Scan): boolean {
-  return flags.some(
-    (flag) =>
-      ts.isVariableDeclaration(flag) &&
-      ts.isIdentifier(flag.name) &&
-      referencesOf(flag, flag.name, scan).some((reference) => !within(reference, body) && inCondition(reference)),
-  );
 }
 
 function rootDeclaration(target: Expression, checker: CheckerAdapter): Node | 'this' | undefined {
@@ -200,6 +283,23 @@ function hasDefaultInitializer(target: Expression, checker: CheckerAdapter): boo
     ts.isVariableDeclaration(declaration) &&
     declaration.initializer !== undefined &&
     !staticFalsy(declaration.initializer, checker)
+  );
+}
+
+function sameAssignmentTarget(left: Expression, right: Expression, checker: CheckerAdapter): boolean {
+  const first = unwrapExpression(left);
+  const second = unwrapExpression(right);
+  if (first.kind === ts.SyntaxKind.ThisKeyword) return second.kind === first.kind;
+  if (ts.isIdentifier(first) && ts.isIdentifier(second)) {
+    const binding = checker.getSymbolAtLocation(first)?.declarations?.[0];
+    return binding !== undefined && checker.getSymbolAtLocation(second)?.declarations?.[0] === binding;
+  }
+  if (!isAccess(first) || !isAccess(second)) return false;
+  const member = staticMemberName(first);
+  return (
+    member !== undefined &&
+    member === staticMemberName(second) &&
+    sameAssignmentTarget(first.expression, second.expression, checker)
   );
 }
 
@@ -227,7 +327,7 @@ function functionName(fn: FunctionLikeDeclaration | undefined): string {
 // Where a default that stays in `owner` goes after `position`: kept in a variable (or property) the rest of the
 // function or module reads, or returned.
 function flowSite(
-  base: Pick<Site, 'report' | 'path' | 'owner' | 'region' | 'fallback'>,
+  base: Pick<Site, 'report' | 'path' | 'owner' | 'region' | 'fallback' | 'guards' | 'asyncFallback'>,
   target: Expression,
   position: number,
   scan: Scan,
@@ -276,22 +376,42 @@ function trySite(statement: TryStatement, scan: Scan): Site | undefined {
     if (path) parse = node;
   });
   if (!parse || !path) return;
-  const fallback = fallbackOf(clause.block, clause.variableDeclaration?.name, scan);
-  if (!fallback || isGuarded(fallback.flags, clause.block, scan)) return;
+  const fallback = fallbackOf(clause.block, clause.variableDeclaration?.name, path, scan);
+  if (!fallback) return;
   const owner = executedOwner(statement);
-  const base = { report: parse, path, owner, region: statement.tryBlock, fallback: clause.block };
+  const base = {
+    report: parse,
+    path,
+    owner,
+    region: statement.tryBlock,
+    fallback: clause.block,
+    guards: failureGuards(statement, clause.block, scan, { statement, parse }),
+    asyncFallback:
+      owner !== undefined &&
+      ts.getModifiers(owner)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) === true,
+  };
   const names = [...pathTexts(path, scan), functionName(owner)];
+  const catchReplacement = clause.block.statements.some((action) => {
+    if (!ts.isExpressionStatement(action)) return false;
+    const candidate = unwrapExpression(action.expression);
+    if (!ts.isCallExpression(candidate) || !isCopy(candidate, scan.checker)) return false;
+    const keys = pathKeys(path, scan, false);
+    return pathKeys(candidate.arguments.at(1), scan, false).some((key) => keys.includes(key));
+  });
+  const catchOnly = catchReplacement
+    ? { ...base, continues: false, returnsDefault: false, moduleState: false, names }
+    : undefined;
   if (fallback.returns) return { ...base, continues: false, returnsDefault: true, moduleState: false, names };
   if (
     ts.findAncestor(parse, (node) => node === statement.tryBlock || ts.isReturnStatement(node)) !== statement.tryBlock
   ) {
     const defaultReturned = returnsAfter(owner, statement.end, (value) => !staticFalsy(value, scan.checker));
-    return defaultReturned ? { ...base, continues: false, returnsDefault: true, moduleState: false, names } : undefined;
+    return defaultReturned ? { ...base, continues: false, returnsDefault: true, moduleState: false, names } : catchOnly;
   }
-  const tryTarget = assignedTarget(statement.tryBlock, parse);
-  const target = tryTarget ?? fallback.assigned.at(0);
-  if (!target) return;
-  if (fallback.assigned.length === 0 && (fallback.clears || !hasDefaultInitializer(target, scan.checker))) return;
+  const target = assignedTarget(statement.tryBlock, parse);
+  if (!target) return catchOnly;
+  const assignsDefault = fallback.assigned.some((assignment) => sameAssignmentTarget(assignment, target, scan.checker));
+  if (!assignsDefault && (fallback.clears || !hasDefaultInitializer(target, scan.checker))) return catchOnly;
   return flowSite(base, target, statement.end, scan);
 }
 
@@ -336,12 +456,21 @@ function chainSite(call: CallExpression, scan: Scan): Site | undefined {
   const chain = callee.expression;
   const path = promiseReadPath(chain, scan.checker);
   if (!path) return;
-  const fallback = fallbackOf(handler.body, handler.parameters.at(0)?.name, scan);
-  if (!fallback?.returns || isGuarded(fallback.flags, handler.body, scan)) return;
+  const fallback = fallbackOf(handler.body, handler.parameters.at(0)?.name, path, scan);
+  if (!fallback?.returns) return;
   const owner = executedOwner(call);
-  const base = { report: call, path, owner, region: chain, fallback: handler };
+  const base = {
+    report: call,
+    path,
+    owner,
+    region: chain,
+    fallback: handler,
+    guards: failureGuards(call, handler.body, scan),
+    asyncFallback: true,
+  };
   let outer = outermost(call);
-  if (ts.isAwaitExpression(outer.parent)) outer = outermost(outer.parent);
+  const awaited = ts.isAwaitExpression(outer.parent);
+  if (awaited) outer = outermost(outer.parent);
   const user = outer.parent;
   if (ts.isReturnStatement(user) || (ts.isArrowFunction(user) && user.body === outer))
     return {
@@ -351,6 +480,7 @@ function chainSite(call: CallExpression, scan: Scan): Site | undefined {
       moduleState: false,
       names: [...pathTexts(path, scan), functionName(owner)],
     };
+  if (!awaited) return;
   let target: Expression | undefined;
   if (ts.isVariableDeclaration(user) && user.initializer === outer && ts.isIdentifier(user.name)) target = user.name;
   else if (ts.isBinaryExpression(user) && user.right === outer && user.operatorToken.kind === ts.SyntaxKind.EqualsToken)
@@ -398,8 +528,37 @@ function feeds(write: CallExpression, reads: readonly CallExpression[], scan: Sc
   const owner = executedOwner(write);
   return (
     owner !== undefined &&
+    directBodyCall(write, owner) &&
     depth < maxCallerDepth &&
     callSites(owner, scan).some((call) => feeds(call, reads, scan, depth + 1))
+  );
+}
+
+function opposedBranches(read: Node, write: Node): boolean {
+  for (let branch = read.parent; branch && !isFunctionNode(branch); branch = branch.parent) {
+    if (!ts.isIfStatement(branch) || !branch.elseStatement) continue;
+    if (
+      (within(read, branch.thenStatement) && within(write, branch.elseStatement)) ||
+      (within(read, branch.elseStatement) && within(write, branch.thenStatement))
+    )
+      return true;
+  }
+  return false;
+}
+
+function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan, depth = 0): boolean {
+  if (executedOwner(call) === site.owner)
+    return (
+      call.getStart() >= site.fallback.end &&
+      !opposedBranches(site.report, call) &&
+      !guardedWrite(site, call, scan.checker)
+    );
+  const owner = executedOwner(call);
+  return (
+    owner !== undefined &&
+    directBodyCall(call, owner) &&
+    depth < maxCallerDepth &&
+    callSites(owner, scan).some((caller) => followsContinuingFallback(site, caller, scan, depth + 1))
   );
 }
 
@@ -408,13 +567,22 @@ function followsFailure(site: Site, write: Write, scan: Scan): boolean {
   if (within(call, site.region) || !isLive(call, scan)) return false;
   if (within(call, site.fallback)) return true;
   if (executedOwner(call) === site.owner || (site.owner && within(call, site.owner)))
-    return site.continues && call.pos >= site.fallback.end;
-  if (site.moduleState) return true;
-  if (!site.returnsDefault || !site.owner) return false;
+    return site.continues && followsContinuingFallback(site, call, scan);
+  if ((!site.returnsDefault && !site.moduleState) || !site.owner) return false;
   const owner = site.owner;
   const reads = callSites(owner, scan);
-  if (reads.length > 0) return feeds(call, reads, scan);
-  return isPublic(owner, scan) && enclosingFunctions(call).some((enclosing) => isPublic(enclosing, scan));
+  if (reads.length > 0) {
+    const completedReads = site.asyncFallback
+      ? reads.filter((read) => ts.isAwaitExpression(outermost(read).parent))
+      : reads;
+    return feeds(call, completedReads, scan);
+  }
+  return (
+    site.returnsDefault &&
+    !site.asyncFallback &&
+    isPublic(owner, scan) &&
+    enclosingFunctions(call).some((enclosing) => isPublic(enclosing, scan))
+  );
 }
 
 function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
@@ -454,7 +622,7 @@ function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: C
       line: position.line + 1,
       column: position.character + 1,
       ruleId: 'parse-failure-resets-file',
-      message: `A failure to read or parse this file falls back to a default value, and line ${writeLine} writes the same path afterwards, so a file that does not parse (a typo from a hand edit, a write cut short) is replaced by the default and its contents are lost. Fall back only when the error code is ENOENT, or skip the write when parsing failed.`,
+      message: `After a read or parse failure, line ${writeLine} can write to the same path and replace unreadable contents. Fall back only when the error code is ENOENT, or skip the write when parsing failed.`,
       contextualReason:
         'Resetting is harmless when the file only holds state the program can rebuild; it loses data when the file holds user edits or records that cannot be recreated.',
     });

@@ -261,7 +261,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'next-server-env-in-client':
     "A 'use client' file reads a process.env variable without the NEXT_PUBLIC_ prefix, so it is unavailable in the browser by default.",
   'parse-failure-resets-file':
-    'A file that fails to parse is replaced by a default value, and the same path is written afterwards, so its contents are lost.',
+    'A write after a read or parse failure can replace unreadable contents at the same path.',
   'payment-missing-idempotency-key':
     'A Stripe call that moves money has no idempotency key, so a retry can charge or pay out twice.',
   'pg-transaction-on-pool':
