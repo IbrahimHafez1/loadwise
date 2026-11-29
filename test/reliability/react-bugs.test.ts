@@ -1324,3 +1324,52 @@ test('react-state-mutated-in-place skips ??= only on a literal property the stat
 
   assert.deepEqual(stateReports('({ count: 1 })', '(items as any).other ??= 1; setItems(items);'), mutationRule);
 });
+
+test('React state checks keep a setter that a logical assignment cannot replace', () => {
+  for (const { use, rule } of setterUses) {
+    for (const keyword of ['let', 'var'] as const) {
+      for (const write of ['setItems ||= () => {};', 'setItems ??= () => {};', '(setItems as any) ||= () => {};'])
+        assert.deepEqual(setterReports(keyword, `${write} ${use}`), [rule], `${keyword}: ${write} ${use}`);
+      for (const write of [
+        'setItems &&= () => {};',
+        'setItems = undefined as any; setItems ||= () => {};',
+        'setItems = undefined as any; setItems ??= () => {};',
+      ])
+        assert.deepEqual(setterReports(keyword, `${write} ${use}`), [], `${keyword}: ${write} ${use}`);
+    }
+  }
+});
+
+test('react-state-mutated-in-place sees a wrapped inline callback of a known method', () => {
+  const push = '() => items.push(item)';
+  const type = '(value: number) => void';
+  for (const callback of [`(${push}) as ${type}`, `((${push}))`, `(${push})!`, `(${push}) satisfies ${type}`])
+    assertMutationReports(
+      [`items.forEach(${callback}); setItems(items);`],
+      [`setTimeout(${callback}, 10); setItems(items);`],
+    );
+});
+
+test('react-state-mutated-in-place follows a promise returned from a block-bodied callback', () => {
+  const chain = 'load(id).then((row) => { items.push(row); })';
+  const all = (callback: string) => `await Promise.all(ids.map(${callback}));`;
+  for (const statements of [
+    all(`(id) => { return ${chain}; }`),
+    all(`function (id) { return (${chain}); }`),
+    all(`((id: number) => { return ${chain}; }) as (id: number) => Promise<void>`),
+    'await load(0).then(() => { return load(1).then((row) => { items.push(row); }); });',
+  ])
+    assert.deepEqual(asyncMutationReports(statements), mutationRule, statements);
+  for (const statements of [
+    all(`(id) => { ${chain}; }`),
+    all(`(id) => { ${chain}; return load(id); }`),
+    all(`(id) => { return void ${chain}; }`),
+    all(`(id) => { return (${chain}, id); }`),
+    all(`(id) => { return [${chain}]; }`),
+    all(`(id) => { function start() { return ${chain}; } start(); }`),
+    all(`function* (id) { return ${chain}; }`),
+    `ids.map((id) => { return ${chain}; });`,
+    `await Promise.all(ids.reduce((total, id) => { return ${chain}; }, null as any));`,
+  ])
+    assert.deepEqual(asyncMutationReports(statements), [], statements);
+});

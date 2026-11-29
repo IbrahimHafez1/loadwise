@@ -96,6 +96,15 @@ function writtenSymbol(target: Identifier, checker: CheckerAdapter): object | un
     : checker.getSymbolAtLocation(target);
 }
 
+// The `useState` setter is a function, so `||=` and `??=` leave it in place for as long as the binding still holds it.
+// Every other write is checked on its own, so one that already replaced the setter still counts.
+function keepsFunctionValue(target: Identifier): boolean {
+  const assignment = ts.findAncestor(target, ts.isBinaryExpression);
+  if (!assignment || unwrapExpression(assignment.left) !== target) return false;
+  const operator = assignment.operatorToken.kind;
+  return operator === ts.SyntaxKind.BarBarEqualsToken || operator === ts.SyntaxKind.QuestionQuestionEqualsToken;
+}
+
 // A `let` or `var` setter that may be replaced before `call` runs is not trusted to be the `useState` setter.
 // A redeclared `var` has more than one declaration on its symbol.
 function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier, checker: CheckerAdapter): boolean {
@@ -103,7 +112,9 @@ function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier
   const symbol = checker.getSymbolAtLocation(setter);
   if (symbol?.declarations?.length !== 1) return false;
   const writes = assignedIdentifiers(declaration.getSourceFile()).get(setter.text) ?? [];
-  return writes.every((target) => writtenSymbol(target, checker) !== symbol || isWrittenAfter(call, target));
+  return writes.every(
+    (target) => writtenSymbol(target, checker) !== symbol || keepsFunctionValue(target) || isWrittenAfter(call, target),
+  );
 }
 
 function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): StateSetter | undefined {

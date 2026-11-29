@@ -51,12 +51,17 @@ const synchronousCallbackExports = new Map([
   ['unstable_batchedUpdates', ['react-dom', 'react-native', 'preact/compat']],
 ]);
 
+// The call an inline function is passed to, through any parentheses and type syntax around the function.
+function callReceivingCallback(node: Node): CallExpression | undefined {
+  if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return;
+  const argument = outermostWrapper(node);
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || !call.arguments.some((candidate) => candidate === argument)) return;
+  return call;
+}
+
 function isCallbackArgument(node: Node): boolean {
-  return (
-    (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
-    ts.isCallExpression(node.parent) &&
-    node.parent.arguments.some((argument) => argument === node)
-  );
+  return callReceivingCallback(node) !== undefined;
 }
 
 function isGenerator(callback: Node): boolean {
@@ -173,6 +178,13 @@ function outermostWrapper(node: Node): Node {
   return current;
 }
 
+// The function whose result is `value`, either as a concise arrow body or through `return`.
+function functionReturning(value: Node): Node | undefined {
+  const parent = value.parent;
+  if (ts.isArrowFunction(parent)) return parent.body === value ? parent : undefined;
+  return ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : undefined;
+}
+
 type NodeTest = (node: Node, checker: CheckerAdapter) => boolean;
 
 // Every callback in a promise chain or list asks about the same ancestors, so each node is classified once.
@@ -237,9 +249,11 @@ const isAwaitedPromise = cachedPerNode((promise, checker) => {
   }
   // `ids.map((id) => load(id).then(...))` puts the promise in the mapped list, and `.then(() => load())` waits for the
   // promise its callback returns.
-  if (!ts.isArrowFunction(parent) || parent.body !== value || !isCallbackArgument(parent)) return false;
-  const call = parent.parent;
-  if (!ts.isCallExpression(call)) return false;
+  const callback = functionReturning(value);
+  // A generator's `return` ends its iterator; the call it was passed to never receives the value.
+  if (!callback || isGenerator(callback)) return false;
+  const call = callReceivingCallback(callback);
+  if (!call) return false;
   if (isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker)) return isAwaitedPromise(call, checker);
   return isAwaitedMapping(call, checker);
 });
@@ -273,9 +287,9 @@ function isTransitionStarter(callee: Expression, checker: CheckerAdapter): boole
 // Whether the callback has finished when the caller continues. Only built-in and React functions are known to do that:
 // a local `startTransition` or a stream's own `map` may keep the callback for later.
 function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter): boolean {
-  const call = callback.parent;
+  const call = callReceivingCallback(callback);
   // Calling a generator runs none of its body.
-  if (!ts.isCallExpression(call) || isGenerator(callback)) return false;
+  if (!call || isGenerator(callback)) return false;
   if (isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker)) return isAwaitedPromise(call, checker);
   // An async callback returns at its first `await`; only waiting for the mapped promises finishes it.
   if (isAsync(callback)) return isAwaitedMapping(call, checker);
