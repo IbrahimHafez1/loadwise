@@ -389,13 +389,14 @@ function scanProgram({
     // Without a list to record skips in (watch mode), invalid input still surfaces as an error.
     if (syntaxErrors.length) {
       if (!skippedFiles) throw new Error(syntaxErrors.map(diagnosticText).join('\n'));
-      const reason = diagnosticText(syntaxErrors[0]);
-      recordUnparsedFile(
-        skippedFiles,
-        { file, reason },
-        `${reason} Skipped that file, which does not parse.`,
-        source.fileName,
-      );
+      const failures = syntaxErrors.map(({ code, start }) => ({
+        code,
+        line: source.getLineAndCharacterOfPosition(start).line,
+      }));
+      recordUnparsedFile(skippedFiles, source.fileName, failures, (index) => {
+        const reason = diagnosticText(syntaxErrors[index]);
+        return { skipped: { file, reason }, note: `${reason} Skipped that file, which does not parse.` };
+      });
       continue;
     }
     collectUnresolvedPackages(program, source, unresolvedPackages);

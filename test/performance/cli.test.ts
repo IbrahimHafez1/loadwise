@@ -128,25 +128,32 @@ test('Flow syntax skips share a note while ordinary syntax errors keep their own
     'jsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022' } }),
     'first.js': '// @flow\nopaque type First = string;\n',
     'second.js': '/* @flow */\nopaque type Second = string;\n',
+    'imports.js': "// @flow\nimport typeof App from './app';\n",
+    'exact.js': '// @flow\ntype Exact = {| name: string |};\n',
     'bad.js': 'const = ;\n',
     'broken.js': '// @flow\nconst = ;\n',
+    'regex.js': '// @flow\nconst brace = /{|/; run(brace;\n',
+    'string.js': "// @flow\nrun('|}';\n",
+    'mixed.js': '// @flow\nconst count: number = 1;\nrun(count;\n',
+    'opaque-mixed.js': '// @flow\nopaque type Id = string;\nrun(1;\n',
     'app.js': 'export const app = 1;\n',
   });
+  const flowFiles = ['exact.js', 'first.js', 'imports.js', 'second.js'];
+  const ordinaryErrors = { 'broken.js': 2, 'regex.js': 2, 'string.js': 2, 'mixed.js': 3, 'opaque-mixed.js': 3 };
   for (const engine of ['js', 'native']) {
     const result = run(['--engine', engine, '--json'], directory);
     assert.equal(result.status, 2, result.stderr);
     const report: { scannedFiles: number; skippedFiles: { file: string }[] } = JSON.parse(result.stdout);
     assert.equal(report.scannedFiles, 1);
-    assert.deepEqual(report.skippedFiles.map(({ file }) => file).sort(), [
-      'bad.js',
-      'broken.js',
-      'first.js',
-      'second.js',
-    ]);
-    assert.equal(result.stderr.match(/2 Flow-typed files were skipped/g)?.length, 1);
+    assert.deepEqual(
+      report.skippedFiles.map(({ file }) => file).sort(),
+      ['bad.js', ...Object.keys(ordinaryErrors), ...flowFiles].sort(),
+    );
+    assert.equal(result.stderr.match(/4 Flow-typed files were skipped/g)?.length, 1);
     assert.match(result.stderr, /bad\.js/);
-    assert.match(result.stderr, /broken\.js\(2,\d+\).*expected.*Skipped that file/);
-    assert.doesNotMatch(result.stderr, /first\.js|second\.js/);
+    for (const [file, line] of Object.entries(ordinaryErrors))
+      assert.match(result.stderr, new RegExp(`${file}\\(${line},\\d+\\).*expected.*Skipped that file`));
+    for (const file of flowFiles) assert.ok(!result.stderr.includes(file), result.stderr);
   }
 });
 

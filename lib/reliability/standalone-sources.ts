@@ -67,14 +67,19 @@ function checkStandaloneFile(absolute: string, skippedFiles: SkippedFile[]): Fin
     true,
   );
   const relative = relativeToProject(absolute).replaceAll('\\', '/');
-  const [diagnostic] = sourceFile.parseDiagnostics ?? [];
-  if (diagnostic) {
+  const diagnostics = sourceFile.parseDiagnostics ?? [];
+  if (diagnostics.length) {
     if (!withSyntax(bundled, () => swallowedErrorApplies(sourceFile, relative))) return [];
     const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
-    const { line, character } = sourceFile.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
-    const message = bundled.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
-    const reason = `${file}(${line + 1},${character + 1}) ${message}`;
-    recordUnparsedFile(skippedFiles, { file, reason }, `${reason} Skipped that file, which does not parse.`, absolute);
+    const positionOf = (start = 0) => sourceFile.getLineAndCharacterOfPosition(start);
+    const failures = diagnostics.map(({ code, start }) => ({ code, line: positionOf(start).line }));
+    recordUnparsedFile(skippedFiles, absolute, failures, (index) => {
+      const { start, messageText } = diagnostics[index];
+      const { line, character } = positionOf(start);
+      const message = bundled.flattenDiagnosticMessageText(messageText, '\n');
+      const reason = `${file}(${line + 1},${character + 1}) ${message}`;
+      return { skipped: { file, reason }, note: `${reason} Skipped that file, which does not parse.` };
+    });
     return [];
   }
   const findings = withSyntax(bundled, () => checkSwallowedErrors(sourceFile, relative));

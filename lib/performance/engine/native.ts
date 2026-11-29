@@ -270,13 +270,11 @@ function scanNative({
         const file = relativeToWorkingDirectory(source.fileName);
         const syntaxErrors = syntaxErrorsByFile.get(key);
         if (syntaxErrors) {
-          const reason = binding.formatDiagnostics([syntaxErrors[0]], api).trim();
-          recordUnparsedFile(
-            skippedFiles,
-            { file, reason },
-            `${reason} Skipped that file, which does not parse.`,
-            source.fileName,
-          );
+          const failures = syntaxErrors.map(({ code, startPosition }) => ({ code, line: startPosition.line }));
+          recordUnparsedFile(skippedFiles, source.fileName, failures, (index) => {
+            const reason = binding.formatDiagnostics([syntaxErrors[index]], api).trim();
+            return { skipped: { file, reason }, note: `${reason} Skipped that file, which does not parse.` };
+          });
           continue;
         }
         const fileFindings = analyzeWithEach(adapter, source, file);

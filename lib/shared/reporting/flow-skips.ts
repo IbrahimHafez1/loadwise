@@ -6,11 +6,32 @@ import { recordSkippedFile } from './coverage-notes.js';
 // A shebang, then comments only: where the `@flow` pragma sits.
 const leadingComments = /^(?:#![^\n]*)?(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/;
 const javaScript = /\.[cm]?jsx?$/i;
-const typeScriptOnlySyntax = /can only be used in TypeScript files/;
-// Opaque types, `declare export` and exact object types.
-const flowOnlySyntax = /^\s*(?:(?:declare\s+)?(?:export\s+)?opaque\s+type\b|declare\s+export\b)|\{\||\|\}/;
-// A reason holds `file(line,column)`, or starts with `line:column`.
-const diagnosticLine = /\((\d+),\d+\)|^(\d+):\d+ /;
+// The compiler's "... can only be used in TypeScript files" diagnostics.
+const typeScriptOnlyCodes = new Set([
+  8002, 8003, 8004, 8005, 8006, 8008, 8009, 8010, 8011, 8012, 8013, 8016, 8017, 8037,
+]);
+// The rest of a line holding one statement: no second `;`, at most simple parentheses, then a comment.
+const statementEnd = String.raw`(?:[^;()]|\([^()]*\))*;?\s*(?:\/\/.*)?$`;
+// Whole lines only Flow accepts. Matching a marker such as `{|` anywhere would also match the inside
+// of a string or a regular expression, so anything less clear keeps its own diagnostic.
+const flowOnlyLines = [
+  String.raw`(?:declare\s+)?(?:export\s+)?opaque\s+type\s`,
+  String.raw`declare\s+export\s`,
+  String.raw`import\s+typeof\s`,
+  // An exact object type written on one line.
+  String.raw`(?:export\s+)?type\s+[\w$]+\s*=\s*\{\|[^|{}]*\|\}`,
+].map((start) => new RegExp(String.raw`^\s*${start}${statementEnd}`));
+
+/** What classification needs from a compiler diagnostic; `line` is zero-based. */
+interface SyntaxFailure {
+  code?: number;
+  line?: number;
+}
+
+interface UnparsedNote {
+  skipped: SkippedFile;
+  note: string;
+}
 
 interface FlowSkips {
   count: number;
@@ -27,18 +48,6 @@ function readSource(filename: string): string {
   }
 }
 
-// The pragma says the file may hold Flow types, not that this error comes from them: the diagnostic
-// is TypeScript-only syntax, or the line it points at holds syntax only Flow has.
-function isFlowPragmaFailure(filename: string, reason: string): boolean {
-  const text = readSource(filename);
-  if (!/@flow\b/.test(leadingComments.exec(text)?.[0] ?? '')) return false;
-  if (typeScriptOnlySyntax.test(reason)) return true;
-  const position = diagnosticLine.exec(reason);
-  if (!position) return false;
-  const line = Number(position[1] ?? position[2]);
-  return flowOnlySyntax.test(text.split(/\r?\n/)[line - 1] ?? '');
-}
-
 // A `.flowconfig` in the folder or an ancestor, searching no higher than the repository root.
 function underFlowconfig(folder: string, flowconfigByFolder: Map<string, boolean>): boolean {
   const known = flowconfigByFolder.get(folder);
@@ -51,23 +60,42 @@ function underFlowconfig(folder: string, flowconfigByFolder: Map<string, boolean
   return found;
 }
 
-// Without a pragma, a file of a Flow project counts as Flow-typed only when what fails to parse is
-// type syntax. Any other failure keeps its own path and diagnostic.
-function isFlowFailure(filename: string, reason: string, flowconfigByFolder: Map<string, boolean>): boolean {
-  if (!javaScript.test(filename)) return false;
-  if (isFlowPragmaFailure(filename, reason)) return true;
-  return typeScriptOnlySyntax.test(reason) && underFlowconfig(path.dirname(path.resolve(filename)), flowconfigByFolder);
+// The index of the first diagnostic that Flow syntax does not clearly explain, or -1 when it explains
+// them all. A pragma or `.flowconfig` only says the file may hold Flow types, so every diagnostic is
+// checked, and without a pragma only type syntax counts.
+function firstOrdinaryFailure(
+  filename: string,
+  failures: readonly SyntaxFailure[],
+  flowconfigByFolder: Map<string, boolean>,
+): number {
+  if (!javaScript.test(filename)) return 0;
+  const text = readSource(filename);
+  const hasPragma = /@flow\b/.test(leadingComments.exec(text)?.[0] ?? '');
+  if (!hasPragma && !underFlowconfig(path.dirname(path.resolve(filename)), flowconfigByFolder)) return 0;
+  const lines = hasPragma ? text.split(/\r?\n/) : [];
+  return failures.findIndex(({ code, line }) => {
+    if (code !== undefined && typeScriptOnlyCodes.has(code)) return false;
+    const source = line === undefined ? undefined : lines[line];
+    return source === undefined || !flowOnlyLines.some((pattern) => pattern.test(source));
+  });
 }
 
 // A file that does not parse is listed like any skipped file, but the Flow-typed ones share the one
-// note of noteFlowSkips instead of a note each.
-function recordUnparsedFile(skippedFiles: SkippedFile[], skipped: SkippedFile, note: string, filename: string): void {
+// note of noteFlowSkips instead of a note each. `describe` words the diagnostic at an index.
+function recordUnparsedFile(
+  skippedFiles: SkippedFile[],
+  filename: string,
+  failures: readonly SyntaxFailure[],
+  describe: (index: number) => UnparsedNote,
+): void {
   let state = flowSkips.get(skippedFiles);
   if (!state) {
     state = { count: 0, flowconfigByFolder: new Map() };
     flowSkips.set(skippedFiles, state);
   }
-  if (!isFlowFailure(filename, skipped.reason, state.flowconfigByFolder)) {
+  const ordinary = firstOrdinaryFailure(filename, failures, state.flowconfigByFolder);
+  const { skipped, note } = describe(Math.max(ordinary, 0));
+  if (ordinary !== -1) {
     recordSkippedFile(skippedFiles, skipped, note);
   } else if (!skippedFiles.some(({ file, reason }) => file === skipped.file && reason === skipped.reason)) {
     skippedFiles.push({ file: skipped.file, reason: skipped.reason });
