@@ -1,7 +1,7 @@
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { lint } from './helpers.js';
 import { loadQueryPolicy } from '../../lib/performance/query-loops/query-policy.js';
@@ -184,7 +184,7 @@ test('checks all write branches, scoped updates and each item in a bulk create',
 
 test('requires an explicit policy and rejects ambiguous configurations', () => {
   assert.deepEqual(flagged(['db.invoice.findMany();'], {}), []);
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-policy-'));
+  const directory = createTempDirectory('loadwise-policy-');
   const filename = path.join(directory, 'policy.json');
   try {
     fs.writeFileSync(filename, JSON.stringify(policy));
@@ -225,7 +225,6 @@ test('requires an explicit policy and rejects ambiguous configurations', () => {
       assert.throws(() => loadQueryPolicy(filename), TypeError);
     }
   } finally {
-    fs.unlinkSync(filename);
-    fs.rmdirSync(directory);
+    removeTempDirectory(directory);
   }
 });

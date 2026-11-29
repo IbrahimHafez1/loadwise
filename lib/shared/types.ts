@@ -81,6 +81,7 @@ export interface FixResult {
   targets?: FileTarget[];
   note?: string;
   requiresReview?: boolean;
+  omitWhyComment?: boolean;
   comment?: string;
   separateEdits?: boolean;
 }
@@ -165,6 +166,7 @@ export interface CheckerAdapter {
   getNonNullableType(type: TypeAdapter): TypeAdapter;
   getAwaitedType(type: TypeAdapter): TypeAdapter | undefined;
   isArrayType(type: TypeAdapter): boolean;
+  isTupleType?(type: TypeAdapter): boolean;
   getTypeArguments(type: TypeAdapter): readonly TypeAdapter[];
   getIndexInfosOfType(type: TypeAdapter): readonly { keyType: TypeAdapter; type: TypeAdapter; isReadonly: boolean }[];
   /** Native only: whether a file is one of the compiler's default libraries. */

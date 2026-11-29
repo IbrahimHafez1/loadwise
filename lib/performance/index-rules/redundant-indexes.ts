@@ -496,4 +496,4 @@ function checkRedundantSchemaIndexes(root: string, { isChangedFile, dialect }: S
   return findings.filter((finding) => finding.file !== undefined && isChangedFile(path.resolve(finding.file)));
 }
 
-export { checkRedundantIndexes, checkRedundantSchemaIndexes, redundantIndexes };
+export { checkRedundantIndexes, checkRedundantSchemaIndexes };
