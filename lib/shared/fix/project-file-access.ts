@@ -113,11 +113,17 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
     commitStagedUpdates(staged, written);
   } catch (error) {
     const unrestored: string[] = [];
-    for (const { file, before, after } of written.reverse()) {
+    for (const { file, before, after, temporary } of written.reverse()) {
       try {
         if (realTarget(file) !== file || currentText(file) !== after) unrestored.push(file);
         else if (before === undefined) fs.unlinkSync(file);
-        else writeResolvedFileAtomic(file, before);
+        else {
+          const mode = fs.statSync(file).mode;
+          fs.writeFileSync(temporary, before, { flag: 'wx', mode });
+          // The umask narrows the creation mode, so set the exact bits again before the rename.
+          fs.chmodSync(temporary, mode);
+          renameWithRetry(temporary, file);
+        }
       } catch {
         unrestored.push(file);
       }

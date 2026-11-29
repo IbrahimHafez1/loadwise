@@ -169,7 +169,9 @@ test(
   { skip: process.platform === 'win32' && 'Windows has no POSIX permission bits' },
   (context) => {
     const root = fs.realpathSync.native(folder(context, 'loadwise-file-access-'));
-    const script = path.join(root, 'run.ts');
+    // Near the 255-byte name limit, so a rollback temporary named after the target would be too long.
+    const scriptName = 'a'.repeat(240) + '.ts';
+    const script = path.join(root, scriptName);
     const created = path.join(root, 'created.ts');
     fs.writeFileSync(script, 'before\n');
     fs.chmodSync(script, 0o775);
@@ -183,7 +185,7 @@ test(
     );
     assert.equal(fs.readFileSync(script, 'utf8'), 'before\n');
     assert.equal(fs.statSync(script).mode & 0o777, 0o775);
-    assert.deepEqual(fs.readdirSync(root), ['run.ts']);
+    assert.deepEqual(fs.readdirSync(root), [scriptName]);
   },
 );
 
