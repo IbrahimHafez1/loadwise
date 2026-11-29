@@ -83,18 +83,32 @@ function isReadScope(node: Node): boolean {
   return isStatementLike(node) || ts.isFunctionLike(node);
 }
 
-// Group identical receiver text without crossing into nested statements or functions. Keep whitespace
-// intact because it can distinguish string literal keys.
-function sameReceiverReads(access: AccessExpression, sourceFile: SourceFile): AccessExpression[] {
+const maxReadScopeWidth = 8_192;
+
+// Bound the work of grouping reads and checking their write contexts. An incomplete group
+// could miss a write target, so leave wider scopes for manual review.
+function sameReceiverReads(access: AccessExpression, sourceFile: SourceFile): AccessExpression[] | undefined {
   const scope = ts.findAncestor(access, isReadScope) ?? access;
+  if (scope.getFullWidth() > maxReadScopeWidth) return;
+
   const receiver = access.expression.getText(sourceFile);
   const reads: AccessExpression[] = [];
-  (function visit(current: Node): void {
-    if (current !== scope && isReadScope(current)) return;
-    if (isAccess(current) && !current.questionDotToken && current.expression.getText(sourceFile) === receiver)
+  const pending: Node[] = [scope];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (!current) break;
+    if (current !== scope && isReadScope(current)) continue;
+    if (
+      isAccess(current) &&
+      !current.questionDotToken &&
+      current.expression.getWidth(sourceFile) === receiver.length &&
+      current.expression.getText(sourceFile) === receiver
+    )
       reads.push(current);
-    ts.forEachChild(current, visit);
-  })(scope);
+    ts.forEachChild(current, (child) => {
+      pending.push(child);
+    });
+  }
   return reads;
 }
 
@@ -113,7 +127,7 @@ function optionalAccessFix({ node, sourceFile, text }: SiteFixInput): FixResult 
   const access = reportedAccess(node);
   if (!access || access.questionDotToken) return;
   const reads = sameReceiverReads(access, sourceFile);
-  if (reads.some(insideWriteTarget)) return;
+  if (!reads || reads.some(insideWriteTarget)) return;
   const edits: TextEdit[] = [];
   for (const read of reads) {
     const edit = optionalEdit(read, text);
