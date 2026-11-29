@@ -12,7 +12,8 @@ import type { Expression, Node, SourceFile } from 'typescript';
 // Fixtures, mocks, examples and stories hold sample values on purpose, so security findings there
 // are contextual.
 const sampleSourcePattern = /(?:^|[/\\])(?:mocks?|examples?)[/\\]/i;
-const specDirectory = /(?:^|\/)specs?(?=\/)/gi;
+const ambiguousTestDirectory = /(?:^|\/)(?:specs?|cypress)(?=\/)/gi;
+const cypressSupportDirectory = /(?:^|\/)cypress\/(?:support|component|integration)\//i;
 const storySourcePattern = /\.stories\.[cm]?[jt]sx?$/i;
 const testSourceReason = 'Test or example source.';
 
@@ -25,8 +26,9 @@ function relativeToCheckedFolder(file: string) {
 }
 
 function isTestSource(file: string) {
+  const kind = testPathKindInProject(file);
   return (
-    Boolean(testPathKindInProject(file)) ||
+    (kind !== undefined && !directoryLabelOnly(file, kind)) ||
     isSeedSource(file) ||
     testPathKind(relativeToCheckedFolder(file)) === 'fixture' ||
     sampleSourcePattern.test(relativeToCheckedFolder(file)) ||
@@ -35,21 +37,13 @@ function isTestSource(file: string) {
   );
 }
 
-// A production feature directory may be named "specs". Rules for server registration
-// keep their prior coverage when that name is the only test evidence.
-export function onlySpecDirectoryContext(file: string): boolean {
-  if (testPathKindInProject(file) !== 'test-directory' || isSeedSource(file) || storySourcePattern.test(file))
-    return false;
+// Specs and Cypress can be application directory names. Preserve contextual reporting when
+// the path contains other test evidence or a conventional Cypress support directory.
+function directoryLabelOnly(file: string, kind = testPathKindInProject(file)): boolean {
+  if (kind !== 'test-directory' && kind !== 'e2e') return false;
   const scoped = workspaceScopedPath(file);
-  const withoutSpecs = scoped.replaceAll(specDirectory, '');
-  const checked = relativeToCheckedFolder(file);
-  return (
-    withoutSpecs !== scoped &&
-    !testPathKind(withoutSpecs) &&
-    testPathKind(checked) !== 'fixture' &&
-    !sampleSourcePattern.test(checked) &&
-    !sampleSourcePattern.test(scoped)
-  );
+  const withoutLabel = scoped.replaceAll(ambiguousTestDirectory, '');
+  return withoutLabel !== scoped && !testPathKind(withoutLabel) && !cypressSupportDirectory.test(scoped);
 }
 
 const nonProductionNames = /^(?:isDev|isDevelopment|isTest|isLocal|debug|DEBUG)$/;
@@ -96,7 +90,9 @@ function createFileContext(sourceFile: SourceFile) {
   let testSource: boolean | undefined;
   const resolveTestSource = (): boolean =>
     (testSource ??=
-      isTestSource(sourceFile.fileName) || classifyExecutionContext(sourceFile).runtime === 'test-fixture');
+      isTestSource(sourceFile.fileName) ||
+      (classifyExecutionContext(sourceFile).runtime === 'test-fixture' &&
+        !directoryLabelOnly(path.resolve(sourceFile.fileName))));
   return {
     get isTestSource() {
       return resolveTestSource();

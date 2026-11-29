@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import ts from 'typescript';
+import { createFileContext } from '../../../lib/security/file-context.js';
 import { analyzeFile } from '../../../lib/performance/analyze.js';
 import { isTestSource } from '../../../lib/performance/analysis/review-context.js';
 import {
@@ -84,12 +85,38 @@ test('a nested TypeScript-only config keeps the source path inside its owning pa
   assert.equal(testPathKindInProject(file), 'test-directory');
 });
 
+test('a standalone TypeScript config prevents ambient helper folders from setting test context', (context) => {
+  const root = tempProject(context, {
+    'package.json': '{"private":true}',
+    'sandbox/api/tsconfig.json': '{"include":["src"]}',
+  });
+  const file = path.join(root, 'sandbox/api/src/server.ts');
+  const source = ts.createSourceFile(file, "import fs from 'node:fs';", ts.ScriptTarget.Latest, true);
+  assert.equal(testPathKindInProject(file), undefined);
+  assert.equal(isTestSource(file), false);
+  assert.equal(createFileContext(source).isTestSource, false);
+  assert.equal(classifyExecutionContext(source).runtime, 'node-server');
+});
+
+test('only explicit specs or Cypress test evidence changes security context', (context) => {
+  const root = tempProject(context, { 'package.json': '{"private":true}' });
+  const isSecurityTest = (file: string) =>
+    createFileContext(ts.createSourceFile(path.join(root, file), 'export {};', ts.ScriptTarget.Latest, true))
+      .isTestSource;
+
+  for (const file of ['src/specs/server.ts', 'src/cypress/server.ts']) assert.equal(isSecurityTest(file), false, file);
+  for (const file of ['src/specs/server.spec.ts', 'src/cypress/server.cy.ts', 'cypress/support/index.ts']) {
+    assert.equal(isSecurityTest(file), true, file);
+  }
+});
+
 test('declared workspaces retain their quality helper paths across nested package boundaries', (context) => {
   const root = tempProject(context, {
     'package.json': '{"private":true}',
     'pnpm-workspace.yaml': "packages:\n  - packages/quality/**\n  - '!packages/quality/testing/local'\n",
     'packages/quality/environments/containers/package.json': '{"name":"containers"}',
     'packages/quality/testing/package.json': '{"name":"intermediate-package"}',
+    'packages/quality/testing/runner/src/nested/tsconfig.json': '{}',
     'packages/quality/testing/runner/package.json': '{"name":"runner"}',
     'packages/quality/testing/local/package.json': '{"name":"local"}',
     'packages/quality/environments/external/package.json': '{"name":"external"}',
@@ -100,10 +127,26 @@ test('declared workspaces retain their quality helper paths across nested packag
   const classify = (file: string) => testPathKindInProject(path.join(root, file));
   assert.equal(classify('packages/quality/environments/containers/src/tracing.ts'), 'helper');
   assert.equal(classify('packages/quality/testing/runner/src/run.ts'), 'helper');
+  assert.equal(classify('packages/quality/testing/runner/src/nested/run.ts'), 'helper');
   assert.equal(classify('packages/quality/testing/local/src/service.ts'), undefined);
   assert.equal(classify('packages/quality/environments/external/src/service.ts'), undefined);
   assert.equal(classify('packages/quality/environments/external/nested/src/service.ts'), undefined);
   assert.equal(classify('packages/quality/production/containers/src/service.ts'), undefined);
+});
+
+test('nested configs retain context in declared helper packages', (context) => {
+  const helper = 'packages/test-utils';
+  const excluded = 'local/test-utils';
+  const root = tempProject(context, {
+    'package.json': '{"workspaces":["packages/*"]}',
+    [helper + '/package.json']: '{"name":"test-utils"}',
+    [helper + '/src/nested/tsconfig.json']: '{}',
+    [excluded + '/package.json']: '{"name":"local-test-utils"}',
+    [excluded + '/src/nested/tsconfig.json']: '{}',
+  });
+  const classify = (folder: string) => testPathKindInProject(path.join(root, folder, 'src/nested/worker.ts'));
+  assert.equal(classify(helper), 'helper');
+  assert.equal(classify(excluded), undefined);
 });
 
 test('lookalike standalone packages keep their own source paths', (context) => {

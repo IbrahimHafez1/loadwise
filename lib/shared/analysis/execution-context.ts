@@ -19,6 +19,7 @@ const TEST_FILE_PATTERN = /[.-](?:i?(?:spec|test)|int-spec|test-d)\.[cm]?[jt]sx?
 const TEST_DIRECTORY_PATTERN = /(?:^|\/)(?:tests?|specs?|__tests__|integration-tests?|test-d|type-tests|dtslint)\//i;
 const TEST_FIXTURE_PATTERN = /(?:^|\/)(?:fixtures?|__fixtures__|__mocks__|__stories__|stories)\//i;
 const TEST_HELPER_DIRECTORY_PATTERN = /(?:^|\/)(?:(?:[\w-]+-)?(?:test-utils|evals?)|sandbox|evaluations?)\//i;
+const NESTED_FIXTURE_DIRECTORY = /(?:^|\/)(?:fixtures?|__fixtures__|__tests__|__mocks__)\//i;
 const QUALITY_WORKSPACE_ROLE = /(?:^|\/)(quality\/(?:testing|environments)(?:\/.*)?)$/i;
 const TEST_HELPER_FILE_PATTERN =
   /(?:^(?:vitest\.[^/]+\.setup|jest\.setup|playwright(?:-ct)?\.(?:config|setup))|(?:^|[._-])test[-_.]?(?:helpers?|utils?|setup|fixtures?))\.[cm]?[jt]sx?$/i;
@@ -150,7 +151,7 @@ function relativePathInProject(fileName: string): string {
   return rel;
 }
 
-// Nested tsconfigs can select fixture inputs without starting a new package.
+// A config without a manifest is its own project unless its location supplies test ownership.
 function workspaceProjectRoot(projectRoot: string): string {
   const cached = workspaceProjectRoots.get(projectRoot);
   if (cached !== undefined) return cached;
@@ -163,6 +164,10 @@ function workspaceProjectRoot(projectRoot: string): string {
       break;
     }
     root = outer;
+  }
+  if (root !== projectRoot) {
+    const configPath = normalizeSlashes(path.relative(root, projectRoot)) + '/';
+    if (!NESTED_FIXTURE_DIRECTORY.test(configPath) && !declaredHelperWorkspaceRole(root)) root = projectRoot;
   }
   workspaceProjectRoots.set(projectRoot, root);
   return root;
@@ -183,11 +188,17 @@ function isDeclaredWorkspace(boundary: string, directory: string): boolean {
   return directories.has(directory);
 }
 
-function qualityWorkspaceRole(directory: string): string | undefined {
-  if (!QUALITY_WORKSPACE_ROLE.test(normalizeSlashes(directory)) || safeExists(path.join(directory, '.git'))) return;
+function declaredHelperWorkspaceRole(directory: string): string | undefined {
+  const packageName = path.basename(directory);
+  const helperName = TEST_HELPER_DIRECTORY_PATTERN.test(packageName + '/') ? packageName : undefined;
+  if (
+    (!helperName && !QUALITY_WORKSPACE_ROLE.test(normalizeSlashes(directory))) ||
+    safeExists(path.join(directory, '.git'))
+  )
+    return;
   let boundary = ancestorWithMarker(directory, WORKSPACE_BOUNDARY_MARKERS);
   while (boundary) {
-    const role = QUALITY_WORKSPACE_ROLE.exec(normalizeSlashes(path.relative(boundary, directory)))?.[1];
+    const role = QUALITY_WORKSPACE_ROLE.exec(normalizeSlashes(path.relative(boundary, directory)))?.[1] ?? helperName;
     if (role && isDeclaredWorkspace(boundary, directory)) return role;
     if (safeExists(path.join(boundary, '.git'))) return;
     boundary = ancestorWithMarker(boundary, WORKSPACE_BOUNDARY_MARKERS);
@@ -199,7 +210,8 @@ function qualityWorkspaceRole(directory: string): string | undefined {
 function workspacePackagePrefix(root: string): string {
   const cached = workspacePackagePrefixes.get(root);
   if (cached !== undefined) return cached;
-  const role = qualityWorkspaceRole(root) ?? (ancestorWithMarker(root, ['package.json']) ? path.basename(root) : '');
+  const role =
+    declaredHelperWorkspaceRole(root) ?? (ancestorWithMarker(root, ['package.json']) ? path.basename(root) : '');
   const prefix = role ? `${role}/` : '';
   workspacePackagePrefixes.set(root, prefix);
   return prefix;

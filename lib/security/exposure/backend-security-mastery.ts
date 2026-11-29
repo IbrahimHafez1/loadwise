@@ -1,7 +1,6 @@
 // express-missing-helmet: Express or NestJS (express platform) server app without security header
 // middleware. A hardcoded JWT fallback secret (`process.env.X || 'literal'`) is covered by
 // hardcoded-secret in auth-crypto/secrets.cjs.
-import { onlySpecDirectoryContext } from '../file-context.js';
 import { workspaceScopedPath } from '../../shared/analysis/execution-context.js';
 import { testRelativePath } from '../../performance/request/node-fs-context.js';
 import { ts } from '../../performance/engine/compiler.js';
@@ -90,7 +89,7 @@ function isServerListen(call: CallExpression, context: SecurityRuleContext) {
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
   if (!isServerListen(call, context)) return;
   const file = call.getSourceFile().fileName;
-  if (context.fileContext.isTestSource && !onlySpecDirectoryContext(file)) return;
+  if (context.fileContext.isTestSource) return;
   if (registeredTestSource.test(workspaceScopedPath(file, testRelativePath).replaceAll('\\', '/'))) return;
   if (programHandlesSecurityHeaders(context.program)) return;
   context.report(call, RULE_ID, MESSAGE, CONTEXTUAL_REASON);

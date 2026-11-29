@@ -5,7 +5,7 @@ import { createPackageTypeChecker } from '../performance/analysis/package-types.
 import { reviewedReason, reviewMarkers, repeatedReviewContext } from '../performance/analysis/review-context.js';
 import { movedRules } from './rule-ids.js';
 import { libraryCall } from './bindings.js';
-import { createFileContext, onlySpecDirectoryContext } from './file-context.js';
+import { createFileContext } from './file-context.js';
 import { createTaint } from './taint/index.js';
 import { hotPathOf } from '../shared/analysis/hot-path-graph.js';
 import * as pgDynamicQuery from './pg-dynamic-query.js';
@@ -117,9 +117,7 @@ function createAnalyzer(modules: readonly SecurityCheckModule[]) {
           contextualReason ||
           (movedRuleIds.has(ruleId)
             ? repeatedReviewContext(node, ruleId, checker, sourceFile)
-            : ruleId === 'auth-route-without-rate-limit' && onlySpecDirectoryContext(sourceFile.fileName)
-              ? undefined
-              : fileContext.testSourceReason);
+            : fileContext.testSourceReason);
         const finding: LocatedFinding = {
           file: sourceFile.fileName,
           line: line + 1,
