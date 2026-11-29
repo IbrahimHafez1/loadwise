@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
@@ -7,6 +6,7 @@ import type { Statement } from 'typescript';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { applyChangesToText, applyFix } from '../../../lib/maintainability/cli/apply-fix.js';
 import type { Finding, FindingFix, FixChange } from '../../../lib/shared/types.js';
 import type { FunctionWithBody } from '../../../lib/maintainability/types/site-fix-nodes.js';
@@ -32,8 +32,7 @@ interface GroupIndex {
 const cli = path.join(import.meta.dirname, '../../../bin/loadwise.js');
 
 function project(context: TestContext, files: FileMap) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-fix-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'maintainability-fix-');
   for (const [name, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
     fs.writeFileSync(path.join(directory, name), content);
