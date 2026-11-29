@@ -103,6 +103,21 @@ test('a logical assignment can change the signal in a const options object', () 
   }
 });
 
+test('deleting an own signal can expose an inherited fetch timeout', () => {
+  const source = (mutation: string) =>
+    `export async function run(url: string) {
+      const options: RequestInit & { __proto__?: object } = {
+        __proto__: { signal: AbortSignal.timeout(1000) }, signal: undefined,
+      };
+      ${mutation}
+      await fetch(url, options);
+    }`;
+  assert.equal(count(source('')), 1);
+  assert.equal(count(source('delete options.method;')), 1);
+  assert.equal(count(source('delete options.signal;')), 0);
+  assert.equal(count(source("delete options['signal'];")), 0);
+});
+
 test('an AWS client whose every send passes an abortSignal, under any static key, is quiet', () => {
   const client = (options: string) =>
     [

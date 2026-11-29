@@ -19,6 +19,7 @@ import type {
 import type { CheckerAdapter, ModuleBinding } from '../types.js';
 
 const maxAliasDepth = 8;
+const maxMemberDepth = 8;
 
 // Parentheses, `as`, `satisfies`, `!` and `<T>x`. `await` stays: it changes the value.
 function unwrapExpression(expression: Expression): Expression;
@@ -121,12 +122,15 @@ function valueBinding(
   expression: Expression | undefined,
   checker: CheckerAdapter,
   seen: Set<Node>,
+  memberDepth = 0,
 ): ModuleBinding | undefined {
   const value = unwrapExpression(expression);
   if (!value) return;
   if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen);
-  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
-    return memberBinding(valueBinding(value.expression, checker, seen), staticMemberName(value));
+  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
+    if (memberDepth >= maxMemberDepth) return;
+    return memberBinding(valueBinding(value.expression, checker, seen, memberDepth + 1), staticMemberName(value));
+  }
   return requiredModule(value, checker);
 }
 
