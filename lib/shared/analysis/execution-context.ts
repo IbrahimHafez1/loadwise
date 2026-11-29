@@ -228,7 +228,8 @@ function workspaceScopeForFile(fileName: string): WorkspaceFileScope {
   return scope;
 }
 
-function workspaceScopedPath(fileName: string): string {
+function workspaceScopedPath(fileName: string, relativeToScan?: (file: string) => string): string {
+  if (relativeToScan && !findPackageRoot(path.dirname(path.resolve(fileName)))) return relativeToScan(fileName);
   return workspaceScopeForFile(fileName).scopedPath;
 }
 

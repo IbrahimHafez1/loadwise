@@ -1,7 +1,9 @@
 // express-missing-helmet: Express or NestJS (express platform) server app without security header
 // middleware. A hardcoded JWT fallback secret (`process.env.X || 'literal'`) is covered by
 // hardcoded-secret in auth-crypto/secrets.cjs.
-import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
+import { onlySpecDirectoryContext } from '../file-context.js';
+import { workspaceScopedPath } from '../../shared/analysis/execution-context.js';
+import { testRelativePath } from '../../performance/request/node-fs-context.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { declaredInPackage } from '../../performance/schema/ts-helpers.js';
 import { importsModule } from '../../performance/request/request-heavy-work.js';
@@ -14,6 +16,8 @@ const NEST_PACKAGES = ['@nestjs/common', '@nestjs/core'];
 const HEADER_MIDDLEWARE_PATTERN = /['"](?:helmet|@fastify\/helmet|fastify-helmet|koa-helmet|lusca)(?:\/[^'"]*)?['"]/;
 // Headers set by hand count as handled; the usual pair that helmet exists to provide.
 const MANUAL_HEADER_PATTERN = /x-content-type-options|strict-transport-security/i;
+const registeredTestSource =
+  /(?:^|\/)(?:__tests__|__fixtures__|__mocks__|e2e|playwright|cypress)\/|\.(?:test|spec|e2e|e2e-spec|itest|e2e-test)\.[cm]?[jt]sx?$/;
 const CONTEXTUAL_REASON =
   'Reverse proxies and CDNs (Nginx, Cloudflare, ALB) often set security headers outside Node; dismiss if headers are handled at the edge.';
 const MESSAGE =
@@ -70,7 +74,6 @@ function isServerListen(call: CallExpression, context: SecurityRuleContext) {
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'listen') return false;
   const sourceFile = call.getSourceFile();
-  if (testPathKindInProject(sourceFile.fileName)) return false;
   const receiver = ts.skipOuterExpressions(callee.expression);
   if (importsModule(sourceFile, 'express')) {
     return (
@@ -85,7 +88,10 @@ function isServerListen(call: CallExpression, context: SecurityRuleContext) {
 }
 
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
-  if (!isServerListen(call, context) || context.fileContext.isTestSource) return;
+  if (!isServerListen(call, context)) return;
+  const file = call.getSourceFile().fileName;
+  if (context.fileContext.isTestSource && !onlySpecDirectoryContext(file)) return;
+  if (registeredTestSource.test(workspaceScopedPath(file, testRelativePath).replaceAll('\\', '/'))) return;
   if (programHandlesSecurityHeaders(context.program)) return;
   context.report(call, RULE_ID, MESSAGE, CONTEXTUAL_REASON);
 }

@@ -12,6 +12,7 @@ import type { Expression, Node, SourceFile } from 'typescript';
 // Fixtures, mocks, examples and stories hold sample values on purpose, so security findings there
 // are contextual.
 const sampleSourcePattern = /(?:^|[/\\])(?:mocks?|examples?)[/\\]/i;
+const specDirectory = /(?:^|\/)specs?(?=\/)/gi;
 const storySourcePattern = /\.stories\.[cm]?[jt]sx?$/i;
 const testSourceReason = 'Test or example source.';
 
@@ -31,6 +32,23 @@ function isTestSource(file: string) {
     sampleSourcePattern.test(relativeToCheckedFolder(file)) ||
     sampleSourcePattern.test(workspaceScopedPath(file)) ||
     storySourcePattern.test(file)
+  );
+}
+
+// A production feature directory may be named "specs". Rules for server registration
+// keep their prior coverage when that name is the only test evidence.
+export function onlySpecDirectoryContext(file: string): boolean {
+  if (testPathKindInProject(file) !== 'test-directory' || isSeedSource(file) || storySourcePattern.test(file))
+    return false;
+  const scoped = workspaceScopedPath(file);
+  const withoutSpecs = scoped.replaceAll(specDirectory, '');
+  const checked = relativeToCheckedFolder(file);
+  return (
+    withoutSpecs !== scoped &&
+    !testPathKind(withoutSpecs) &&
+    testPathKind(checked) !== 'fixture' &&
+    !sampleSourcePattern.test(checked) &&
+    !sampleSourcePattern.test(scoped)
   );
 }
 
