@@ -465,3 +465,37 @@ test('tls-verification-disabled is quiet when a later setting in the object turn
   ].join('\n');
   assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [7, 7, 8, 9, 10]);
 });
+
+test('tls-verification-disabled ignores a spread literal whose setting an enclosing object replaces', () => {
+  const source = [
+    'declare function connect(options: object): void;',
+    'declare const extra: object;',
+    'const DISABLED = false;',
+    'connect({ ...{ rejectUnauthorized: DISABLED }, rejectUnauthorized: true });',
+    'connect({ ...{ rejectUnauthorized: false }, rejectUnauthorized: true });',
+    'connect({ ...({ ...{ strictSSL: false } } as const), strictSSL: true });',
+    'connect({ ...{ rejectUnauthorized: false }, ...{ rejectUnauthorized: true } });',
+    'connect({ ...{ rejectUnauthorized: DISABLED }, rejectUnauthorized: false });',
+    'connect({ ...{ rejectUnauthorized: false }, ...extra });',
+    'connect({ rejectUnauthorized: true, ...{ rejectUnauthorized: DISABLED } });',
+    'connect({ ...{ rejectUnauthorized: false }, strictSSL: true });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [8, 9, 10, 11]);
+});
+
+test('tls-verification-disabled keeps a spread false whose replacement may leave verification off', () => {
+  const source = [
+    'declare function connect(options: object): void;',
+    'declare const flag: boolean;',
+    'connect({ ...{ rejectUnauthorized: false }, get rejectUnauthorized() { return false; } });',
+    'connect({ ...{ rejectUnauthorized: false }, rejectUnauthorized: !1 });',
+    'connect({ ...{ rejectUnauthorized: false }, rejectUnauthorized: flag ? false : false });',
+    'connect({ ...{ rejectUnauthorized: false }, rejectUnauthorized: flag });',
+    'connect({ ...{ ...{ strictSSL: false }, strictSSL: flag } });',
+    'connect({ ...{ rejectUnauthorized: false }, set rejectUnauthorized(value: boolean) {} });',
+    'connect({ ...{ rejectUnauthorized: false }, rejectUnauthorized: undefined });',
+    'connect({ ...{ rejectUnauthorized: false }, rejectUnauthorized: void 0 });',
+    'connect({ ...{ ...{ strictSSL: false }, strictSSL: flag }, strictSSL: true });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [3, 4, 5, 6, 7]);
+});
