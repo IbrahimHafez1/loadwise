@@ -82,6 +82,43 @@ test('a byte order mark stays out of the read text and is written back', (contex
   assert.equal(fs.readFileSync(path.join(root, 'plain.ts'), 'utf8'), 'const b = 1;\n');
 });
 
+test('performance applies a generated first-line fix and keeps the byte order mark before its comment', async (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const file = path.join(root, 'clone.ts');
+  const before = 'export const clone = JSON.parse(JSON.stringify({ value: 1 }));';
+  fs.writeFileSync(file, '\uFEFF' + before + '\n');
+  const finding = {
+    id: 'clone',
+    ruleId: 'json-roundtrip-clone',
+    message: 'test message',
+    checker: 'perf',
+    file,
+    line: 1,
+    column: before.indexOf('JSON.parse') + 2,
+  };
+  const output = context.mock.method(console, 'log', () => {});
+  assert.equal(
+    await performance.applyChosenFixes([finding], ['clone'], { json: true, format: false, project: root }),
+    0,
+    output.mock.calls.map((call) => call.arguments[0]).join('\n'),
+  );
+  const result = fs.readFileSync(file, 'utf8');
+  assert.match(result, /^\uFEFF\/\/ Loadwise json-roundtrip-clone/);
+  assert.match(result, /export const clone = structuredClone\(\{ value: 1 \}\);/);
+  assert.equal(result.lastIndexOf('\uFEFF'), 0);
+  fs.writeFileSync(file, '\uFEFF' + before + '\n');
+  assert.equal(
+    await performance.applyChosenFixes([{ ...finding, fix: undefined }], ['clone'], {
+      json: true,
+      format: false,
+      comments: false,
+      project: root,
+    }),
+    0,
+  );
+  assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFFexport const clone = structuredClone({ value: 1 });\n');
+});
+
 test('writes refuse hard-linked project files and leave both names intact', (context) => {
   const root = folder(context, 'loadwise-file-access-');
   const original = path.join(root, 'original.ts');

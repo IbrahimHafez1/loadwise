@@ -99,9 +99,14 @@ function withoutComments(findings: Finding[], comments = true): void {
 // outside the project, fails this fix only.
 function applyTracked(fix: FindingFix, tracker: WriteTracker, capture: FixCapture, files: FileAccess) {
   try {
+    const changes = fix.changes.map((change) => {
+      if (change.create || change.line !== 1 || !change.before.startsWith('\uFEFF')) return change;
+      // Site hunks include the file's BOM, which the checker accessor handles separately.
+      return { ...change, before: change.before.slice(1), after: change.after.replace(/^\uFEFF/, '') };
+    });
     return applyFixSafely(
       applyFix,
-      tracker.rebase(fix, (file: string) => path.resolve(file)),
+      tracker.rebase({ ...fix, changes }, (file: string) => path.resolve(file)),
       files,
       { capture },
     );
