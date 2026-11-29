@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
@@ -8,6 +7,7 @@ import { parseSecReport } from './helpers.js';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
 import type { SecReport } from '../types/security.js';
+import { tempProject } from '../shared/temp-project.js';
 
 interface BaselineFile {
   pillars: Record<string, { findings: Finding[] }>;
@@ -16,12 +16,15 @@ interface BaselineFile {
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 
 function fixture(context: TestContext) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-sec-round-two-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(directory, 'tsconfig.json'), '{"files":["app.ts"]}');
-  fs.writeFileSync(path.join(directory, 'app.ts'), 'export const app = true;\n');
-  fs.writeFileSync(path.join(directory, 'Dockerfile'), 'FROM node:latest\nUSER node\n');
-  return directory;
+  return tempProject(
+    context,
+    {
+      'tsconfig.json': '{"files":["app.ts"]}',
+      'app.ts': 'export const app = true;\n',
+      Dockerfile: 'FROM node:latest\nUSER node\n',
+    },
+    { isolate: false, prefix: 'loadwise-sec-round-two-' },
+  );
 }
 
 function run(directory: string, ...args: string[]) {

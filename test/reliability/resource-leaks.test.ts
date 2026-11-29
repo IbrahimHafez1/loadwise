@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
@@ -9,6 +8,7 @@ import { checkResourceLeaks } from '../../lib/reliability/resource-leaks.js';
 import { buildFix, createFileCache, loadBuilders } from '../../lib/performance/site-fix.js';
 import { withProgram } from '../performance/helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
+import { tempDirectory } from '../shared/temp-project.js';
 
 const typeormStub = [
   'export declare class QueryRunner {',
@@ -42,8 +42,7 @@ function lines(...rows: string[]): string {
 // Builds the fix for the only finding, the way `loadwise rel --fix` does, and returns the changed text.
 async function fixedHunks(context: TestContext, source: string) {
   await loadBuilders();
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-leak-fix-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-leak-fix-');
   const file = path.join(directory, 'main.ts');
   fs.writeFileSync(file, source);
   const [finding] = scan(source, file);
@@ -328,8 +327,7 @@ test('no fix is offered when a returned promise would outlive the finally block'
 });
 
 test('rel --json reports a leaked file handle with a reviewable fix', (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-leak-cli-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-leak-cli-');
   fs.writeFileSync(
     path.join(directory, 'tsconfig.json'),
     JSON.stringify({

@@ -137,6 +137,37 @@ ${queries.join('\n')}
 `;
 }
 
+function cleanupQueries(queryCount: number, normalCaller: boolean): string {
+  const queries = Array.from({ length: queryCount }, () => '    await repo.findOneBy({ id });');
+  return `async function cleanup() {
+  for (const id of ids) {
+${queries.join('\n')}
+  }
+}
+export async function load() {
+  try {
+    ${normalCaller ? 'await cleanup();' : 'throw new Error();'}
+  } catch {
+    await cleanup();
+  }
+}`;
+}
+
+test('a call outside a failure handler keeps cleanup queries reportable', () => {
+  assert.deepEqual(reportedLines(cleanupQueries(3, true)), [3, 4, 5]);
+  assert.deepEqual(reportedLines(cleanupQueries(3, false)), []);
+});
+
+test(
+  'cleanup queries in one function reuse the caller search',
+  { skip: process.env.PERF_CHECK_TEST_NATIVE === '1' },
+  () => {
+    const small = childWalks(header + cleanupQueries(40, false), files);
+    const large = childWalks(header + cleanupQueries(160, false), files);
+    assert.ok(large / small < 6, `analysis grew ${(large / small).toFixed(1)}x`);
+  },
+);
+
 // The walk count is engine independent, and the counting copies run on the JS compiler.
 test(
   'many queries in one loop body do not rescan the body once per query',
