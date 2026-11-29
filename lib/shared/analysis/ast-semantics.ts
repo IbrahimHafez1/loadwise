@@ -4,8 +4,8 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom, moduleName } from '../../security/bindings.js';
 import type {
-  ClassLikeDeclaration,
   Expression,
+  FunctionLikeDeclaration,
   Identifier,
   Node,
   ObjectLiteralElementLike,
@@ -84,11 +84,10 @@ function isConstVariable(declaration: VariableDeclaration): boolean {
   );
 }
 
-function requiredModule(node: Node): ModuleBinding | undefined {
+function requiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | undefined {
   if (
     !ts.isCallExpression(node) ||
-    !ts.isIdentifier(node.expression) ||
-    node.expression.text !== 'require' ||
+    !isUnshadowedGlobal(node.expression, 'require', checker) ||
     node.arguments.length !== 1
   )
     return;
@@ -111,18 +110,25 @@ function valueBinding(
   if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
     return memberBinding(valueBinding(value.expression, checker, seen), staticMemberName(value));
-  return requiredModule(value);
+  return requiredModule(value, checker);
 }
 
 function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set<Node>): ModuleBinding | undefined {
-  const direct = importedFrom(identifier, checker);
-  if (direct) return direct;
   const declaration = symbolOf(identifier, checker)?.declarations?.[0];
-  if (!declaration || seen.has(declaration) || seen.size >= maxAliasDepth) return;
+  if (!declaration) return;
+  if (
+    ts.isImportSpecifier(declaration) ||
+    ts.isImportClause(declaration) ||
+    ts.isNamespaceImport(declaration) ||
+    ts.isImportEqualsDeclaration(declaration)
+  )
+    return importedFrom(identifier, checker);
+  if (seen.has(declaration) || seen.size >= maxAliasDepth) return;
   seen.add(declaration);
   if (ts.isVariableDeclaration(declaration))
     return isConstVariable(declaration) ? valueBinding(declaration.initializer, checker, seen) : undefined;
-  if (!ts.isBindingElement(declaration) || !ts.isObjectBindingPattern(declaration.parent)) return;
+  if (!ts.isBindingElement(declaration) || declaration.dotDotDotToken || !ts.isObjectBindingPattern(declaration.parent))
+    return;
   const variable = declaration.parent.parent;
   if (!ts.isVariableDeclaration(variable) || !isConstVariable(variable)) return;
   const member = declaration.propertyName
@@ -140,7 +146,7 @@ function resolveImportedBinding(identifier: Node, checker: CheckerAdapter): Modu
   return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set()) : undefined;
 }
 
-function isFunctionWithBody(node: Node): boolean {
+function isFunctionWithBody(node: Node): node is FunctionLikeDeclaration {
   return (
     ts.isFunctionDeclaration(node) ||
     ts.isFunctionExpression(node) ||
@@ -160,26 +166,27 @@ function isImmediatelyInvoked(node: Node): boolean {
   return ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
 }
 
-// The parts of a class that run where it is defined: decorators, name and heritage clauses.
-function classHeaderChildren(node: ClassLikeDeclaration, children: Node[]): Node[] {
-  const members = new Set<Node>(node.members);
-  return children.filter((child) => !members.has(child));
+function isExecutedChild(node: Node, child: Node): boolean {
+  if (isFunctionWithBody(node)) {
+    if (isImmediatelyInvoked(node)) return child !== node.body || !node.asteriskToken;
+    return ts.isComputedPropertyName(child) || ts.isDecorator(child);
+  }
+  if (ts.isPropertyDeclaration(node) && child === node.initializer)
+    return Boolean(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static);
+  return true;
 }
 
 // Visits `body` and its descendants in source order, skipping what runs only when called: the
-// bodies of nested functions (except immediately invoked ones) and class members. A nested
-// function or class node is still visited. An explicit stack keeps deep operator chains off the
-// call stack.
+// bodies and parameters of uncalled functions, generator bodies, and instance field initializers.
+// An explicit stack keeps deep operator chains off the call stack.
 function forEachExecutedNode(body: Node, visit: (node: Node) => void): void {
   const pending = [body];
   for (let node = pending.pop(); node; node = pending.pop()) {
     visit(node);
-    if (node !== body && isFunctionWithBody(node) && !isImmediatelyInvoked(node)) continue;
-    let children: Node[] = [];
+    const children: Node[] = [];
     ts.forEachChild(node, (child) => {
-      children.push(child);
+      if (node === body || isExecutedChild(node, child)) children.push(child);
     });
-    if (node !== body && ts.isClassLike(node)) children = classHeaderChildren(node, children);
     for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
   }
 }
@@ -199,25 +206,33 @@ function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
   return value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword;
 }
 
-// The property that decides `key` at runtime: the last one written, searching spreads of object
-// literals in place. 'unknown' when a spread of anything else or a dynamic computed key comes
-// after every matching property; undefined when nothing sets the key.
+// The property a read of `key` uses, searching spreads of object literals in place. A setter
+// preserves an earlier getter until a data property intervenes. 'unknown' when a dynamic key or
+// spread hides the answer; undefined when nothing sets the key.
 function effectiveProperty(
   object: ObjectLiteralExpression,
   key: string,
 ): ObjectLiteralElementLike | 'unknown' | undefined {
+  let setter: ObjectLiteralElementLike | undefined;
   for (const property of object.properties.toReversed()) {
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapExpression(property.expression);
       if (!ts.isObjectLiteralExpression(spread)) return 'unknown';
       const found = effectiveProperty(spread, key);
-      if (found !== undefined) return found;
+      if (found === 'unknown') return found;
+      if (found !== undefined) return setter ?? found;
       continue;
     }
     const name = staticPropertyName(property.name);
     if (name === undefined && property.name && ts.isComputedPropertyName(property.name)) return 'unknown';
-    if (name === key) return property;
+    if (name !== key) continue;
+    if (ts.isSetAccessorDeclaration(property)) {
+      setter ??= property;
+      continue;
+    }
+    return ts.isGetAccessorDeclaration(property) ? property : (setter ?? property);
   }
+  return setter;
 }
 
 // Whether `key` ends up set to a value that is not statically falsy: `{ timeout: 0 }`,
@@ -226,8 +241,10 @@ function effectiveProperty(
 function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker: CheckerAdapter): boolean | undefined {
   const property = effectiveProperty(object, key);
   if (property === 'unknown') return;
-  if (property === undefined) return false;
-  return !ts.isPropertyAssignment(property) || !staticFalsy(property.initializer, checker);
+  if (property === undefined || ts.isSetAccessorDeclaration(property)) return false;
+  if (ts.isPropertyAssignment(property)) return !staticFalsy(property.initializer, checker);
+  if (ts.isShorthandPropertyAssignment(property)) return !staticFalsy(property.name, checker);
+  return true;
 }
 
 export {

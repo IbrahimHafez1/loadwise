@@ -196,6 +196,12 @@ test('resolveImportedBinding ignores local classes, reassignable aliases and ali
   const unresolved: [string, string][] = [
     ['class Pool {}\nexport const pool = new Pool();', 'Pool'],
     ["import { Pool } from 'pg';\nlet P = Pool;\nexport const pool = new P();", 'P'],
+    ["let pg = require('pg');\npg = {};\nexport const db = pg;", 'pg'],
+    ["let { Pool } = require('pg');\nPool = class {};\nexport const pool = new Pool();", 'Pool'],
+    ["const { ...rest } = require('pg');\nexport const db = rest;", 'rest'],
+    ["const pg = await require('pg');\nexport const db = pg;", 'pg'],
+    ["function require(name: string) { return {}; }\nconst pg = require('pg');\nexport const db = pg;", 'pg'],
+    ["export function outer(require: (name: string) => any) { const Pool = require('pg').Pool; return Pool; }", 'Pool'],
     ['// @ts-nocheck\nconst a = b;\nconst b = a;\nexport const value = a;', 'a'],
     ['// @ts-nocheck\nconst c = c;\nexport const value = c;', 'c'],
     ["import * as pg from 'pg';\nconst key = 'Pool';\nconst P = pg[key];\nexport const pool = new P();", 'P'],
@@ -362,7 +368,7 @@ function executedCalls(source: string, rootName: string): string[] {
   });
 }
 
-test('forEachExecutedNode skips uncalled nested functions and class bodies but enters IIFEs', () => {
+test('forEachExecutedNode walks eager class expressions and nongenerator IIFEs', () => {
   const source = [
     'declare function call(name: string): void;',
     'declare function mixin(base: new () => object): new () => object;',
@@ -375,13 +381,16 @@ test('forEachExecutedNode skips uncalled nested functions and class bodies but e
     '  (function () { insideIife(); })();',
     '  (() => insideArrowIife())();',
     '  ((async () => { await insideAsyncIife(); }))();',
+    '  (function* (parameter = insideGeneratorDefault()) { insideGenerator(); })();',
+    '  (async function* () { insideAsyncGenerator(); })();',
     '  class Local extends mixin(Base) {',
-    '    field = insideField();',
+    '    [fieldName()] = insideField();',
+    '    static field = insideStaticField();',
     '    static { insideStatic(); }',
     '    constructor() { super(); insideConstructor(); }',
-    '    method() { insideMethod(); }',
+    '    [methodName()](parameter = insideDefault()) { insideMethod(); }',
     '  }',
-    '  const object = { method() { insideObjectMethod(); }, get value() { return insideGetter(); } };',
+    '  const object = { [objectMethodName()]() { insideObjectMethod(); }, get value() { return insideGetter(); } };',
     '  after();',
     '}',
   ].join('\n');
@@ -390,7 +399,13 @@ test('forEachExecutedNode skips uncalled nested functions and class bodies but e
     'insideIife',
     'insideArrowIife',
     'insideAsyncIife',
+    'insideGeneratorDefault',
     'mixin',
+    'fieldName',
+    'insideStaticField',
+    'insideStatic',
+    'methodName',
+    'objectMethodName',
     'after',
   ]);
 });
@@ -498,9 +513,22 @@ test('isEffectivelySet lets the last write win across properties and spreads', (
     ['export const value = { [dynamic]: 1, timeout: 0 };', false, 'number'],
     ['const timeout = 0;\nexport const value = { timeout };', true, 'other'],
     ['export const value = { timeout() { return 0; } };', true, 'other'],
+    ['export const value = { set timeout(milliseconds: number) {} };', false, 'other'],
+    ['export const value = { get timeout() { return 1; }, set timeout(milliseconds: number) {} };', true, 'other'],
+    ['export const value = { timeout: 1, set timeout(milliseconds: number) {} };', false, 'other'],
+    [
+      'export const value = { ...{ get timeout() { return 1; } }, set timeout(milliseconds: number) {} };',
+      false,
+      'other',
+    ],
   ];
   for (const [source, expected, deciding] of cases)
     assert.deepEqual(settings(source, 'timeout'), [expected, deciding], source);
+});
+
+test('isEffectivelySet recognizes global undefined in a shorthand property', () => {
+  assert.deepEqual(settings('export const value = { undefined };', 'undefined'), [false, 'other']);
+  assert.deepEqual(settings('const undefined = 1;\nexport const value = { undefined };', 'undefined'), [true, 'other']);
 });
 
 test('isEffectivelySet searches a spread object literal in its own last-wins order', () => {
