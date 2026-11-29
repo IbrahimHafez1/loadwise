@@ -227,3 +227,31 @@ test('child-process-without-error-listener recognizes registration inside a coll
     spawnImport + "const child = spawn('ls');\n[onError].forEach((handler) => child.on('error', handler));",
   ]);
 });
+
+test('child-process-without-error-listener withholds every module binding after an uncertain replacement', () => {
+  const sharedModule =
+    "let cp = require('child_process');\nconst other = require('child_process');\nfunction patch() { cp.spawn = () => {}; }\npatch();\n";
+  assertQuiet([sharedModule + "other['spawn']('ls');\ncp = {};"]);
+  assertFlagged([sharedModule + "other.fork('worker.js');\ncp = {};"]);
+});
+
+test('child-process-without-error-listener orders method replacements against where an alias reads the method', () => {
+  const requireModule = "const cp = require('child_process');\n";
+  const replace = 'cp.spawn = () => {};\n';
+  assertQuiet(
+    [
+      "const run = cp.spawn;\nrun('ls');",
+      "const run = cp['spawn'];\nconst again = run;\nagain('ls');",
+      "const { spawn } = cp;\nspawn('ls');",
+      "let { spawn: run } = require('child_process');\nrun('ls');",
+      "const run = require('child_process').spawn;\nrun('ls');",
+    ].map((source) => requireModule + replace + source),
+  );
+  assertFlagged(
+    [
+      'const run = cp.spawn;\nconst again = run;\n' + replace + "again('ls');",
+      'const { spawn } = cp;\n' + replace + "spawn('ls');",
+    ].map((source) => requireModule + source),
+  );
+  assertFlagged(["import { spawn } from 'child_process';\n" + requireModule + replace + "spawn('ls');"]);
+});
