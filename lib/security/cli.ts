@@ -307,13 +307,14 @@ function runFixMode(
 ) {
   report.assignFindingIds(result.findings, report.findingRoot(project));
   const historyProject = sourceHistoryProject(directory, positionals);
+  const roots = project ? [project] : positionals.length ? positionals : ['.'];
   // Named ids are explicit, so they reach contextual and ignored findings too.
   if (values.onlyIds.length) {
     return applyChosenFixes(result.findings, values.onlyIds, {
       json: format === 'json',
       checker: 'sec',
       project: historyProject,
-      roots: [project ?? '.', ...positionals],
+      roots,
       ...fixPresentation(values),
     });
   }
@@ -326,7 +327,7 @@ function runFixMode(
     all: values.yes,
     checker: 'sec',
     project: historyProject,
-    roots: [project ?? '.', ...positionals],
+    roots,
     withheld,
     ...fixPresentation(values),
   });

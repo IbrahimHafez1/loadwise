@@ -81,6 +81,33 @@ test('a byte order mark stays out of the read text and is written back', (contex
   assert.equal(fs.readFileSync(path.join(root, 'plain.ts'), 'utf8'), 'const b = 1;\n');
 });
 
+test('writes refuse hard-linked project files and leave both names intact', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const original = path.join(root, 'original.ts');
+  const alias = path.join(root, 'alias.ts');
+  fs.writeFileSync(original, 'original text');
+  fs.linkSync(original, alias);
+  const files = projectFileAccess([root]);
+  assert.throws(() => files.readFile('original.ts'), /hard.link/i);
+  assert.throws(() => files.writeFile('original.ts', 'new text'), /hard.link/i);
+  assert.equal(fs.readFileSync(original, 'utf8'), 'original text');
+  assert.equal(fs.readFileSync(alias, 'utf8'), 'original text');
+  assert.equal(fs.statSync(original).nlink, 2);
+});
+
+test('writes preserve a dangling project symlink', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const missing = path.join(root, 'missing.ts');
+  const alias = path.join(root, 'alias.ts');
+  if (!trySymlink(missing, alias, 'file')) {
+    context.skip('symlinks need a privilege this run does not have');
+    return;
+  }
+  assert.throws(() => projectFileAccess([root]).writeFile('alias.ts', 'new text'), /dangling.*symbolic link/i);
+  assert.equal(fs.lstatSync(alias).isSymbolicLink(), true);
+  assert.equal(fs.existsSync(missing), false);
+});
+
 test('a new file is created with its folders, and a replaced file keeps its mode', (context) => {
   const root = folder(context, 'loadwise-file-access-');
   const files = projectFileAccess([root]);
