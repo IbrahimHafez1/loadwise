@@ -14,7 +14,7 @@ A JS/TS function reaches a score of 15.
 
 ## How to review or fix
 
-Start at one and count each conditional, loop, switch, catch or ternary. A flat switch contributes one decision. When most of a function's decisions are plain bail-outs (an `if` with no `else` that only returns, throws, continues or breaks, at the top of the body), up to twelve of them count half toward the 15, so a long run of independent guards is not reported on its own. The reported score is still the plain count.
+Start at one and count each conditional, loop, switch, catch or ternary. A flat switch contributes one decision. When most of a function's decisions are plain bail-outs (an `if` with no `else` that only returns, throws, continues or breaks, at the top of the body), up to twelve of them count half toward the 15 and any further ones count in full, so a function made only of such guards is reported from twenty guards on. The reported score is still the plain count.
 
 ## Inline fix
 
