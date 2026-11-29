@@ -105,6 +105,24 @@ test('child-process-without-error-listener resolves direct requires, bracket acc
   ]);
 });
 
+test('child-process-without-error-listener preserves direct require bindings with a prior var declaration', () => {
+  assertFlagged(["var cp; var cp = require('child_process');\ncp.spawn('ls');"]);
+});
+
+test('child-process-without-error-listener resolves a require created by Node createRequire', () => {
+  assertFlagged([
+    "import { createRequire as makeRequire } from 'node:module';\nconst require = makeRequire(import.meta.url);\nconst { spawn } = require('child_process');\nspawn('ls');",
+  ]);
+});
+
+test('child-process-without-error-listener ignores reassigned module bindings', () => {
+  assertQuiet([
+    "let cp = require('child_process');\ncp = { spawn(command: string) {} };\ncp['spawn']('ls');",
+    "var cp = require('child_process');\n({ cp } = replacement);\ncp.spawn('ls');",
+    "let { spawn } = require('child_process');\nspawn = run;\nspawn('ls');",
+  ]);
+});
+
 test('child-process-without-error-listener reads bracket member calls and wrapped event names', () => {
   assertFlagged(
     [

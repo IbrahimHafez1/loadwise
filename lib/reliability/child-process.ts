@@ -12,27 +12,43 @@ import {
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
 import { moduleName } from '../security/bindings.js';
+import { isReassigned } from '../security/taint/guards.js';
 import type { CallExpression, Expression, Node, SourceFile, VariableDeclaration } from 'typescript';
-import type { CheckerAdapter, Finding, ModuleBinding } from '../shared/types.js';
+import type { CheckerAdapter, Finding, ModuleBinding, SymbolAdapter } from '../shared/types.js';
 
 // exec and execFile report a failed spawn through their callback, so only the callback-free form is a risk.
 const alwaysEmitting = new Set(['spawn', 'fork']);
 const callbackAccepting = new Set(['exec', 'execFile']);
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
 
-// `require('child_process')` with the global `require`.
+type RequireBindings = Map<SymbolAdapter, ModuleBinding | undefined>;
+
+function isNodeRequire(expression: Expression, checker: CheckerAdapter): boolean {
+  if (isUnshadowedGlobal(expression, 'require', checker)) return true;
+  if (!ts.isIdentifier(expression)) return false;
+  const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
+  if (
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    !ts.isVariableDeclarationList(declaration.parent) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const)
+  )
+    return false;
+  const initializer = unwrapExpression(declaration.initializer);
+  if (!initializer || !ts.isCallExpression(initializer)) return false;
+  const factory = resolveImportedBinding(unwrapExpression(initializer.expression), checker);
+  return factory?.module === 'module' && factory.exported === 'createRequire';
+}
+
+// A global CommonJS require or an immutable require created by Node.
 function requiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | undefined {
   if (!ts.isCallExpression(node) || node.arguments.length !== 1) return;
   const [specifier] = node.arguments;
-  if (!isUnshadowedGlobal(unwrapExpression(node.expression), 'require', checker) || !ts.isStringLiteralLike(specifier))
-    return;
+  if (!isNodeRequire(unwrapExpression(node.expression), checker) || !ts.isStringLiteralLike(specifier)) return;
   return { module: moduleName(specifier.text), exported: '*' };
 }
 
-// Preserve direct CommonJS bindings declared with var or let. The shared resolver follows immutable aliases.
-function requiredBinding(expression: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
-  const declaration = checker.getSymbolAtLocation(expression)?.declarations?.[0];
-  if (!declaration) return;
+function requiredDeclaration(declaration: Node, checker: CheckerAdapter): ModuleBinding | undefined {
   if (ts.isVariableDeclaration(declaration)) {
     const initializer = unwrapExpression(declaration.initializer);
     return initializer && requiredModule(initializer, checker);
@@ -47,24 +63,47 @@ function requiredBinding(expression: Expression, checker: CheckerAdapter): Modul
   return owner && ts.isIdentifier(member) ? { module: owner.module, exported: member.text } : undefined;
 }
 
+// A var can have uninitialized redeclarations. A second initializer or an assignment gives it an unknown value.
+function requiredBinding(
+  expression: Expression,
+  checker: CheckerAdapter,
+  bindings: RequireBindings,
+): ModuleBinding | undefined {
+  const symbol = checker.getSymbolAtLocation(expression);
+  if (!symbol) return;
+  if (bindings.has(symbol)) return bindings.get(symbol);
+  const declarations = symbol.declarations?.filter((node) => !ts.isVariableDeclaration(node) || node.initializer);
+  const binding = declarations?.length === 1 ? requiredDeclaration(declarations[0], checker) : undefined;
+  const resolved =
+    binding?.module === 'child_process' && !isReassigned(expression.getSourceFile(), symbol, checker)
+      ? binding
+      : undefined;
+  bindings.set(symbol, resolved);
+  return resolved;
+}
+
 // The module export a callee stands for: `spawn`, `run` (an alias), `cp.spawn`, `cp['spawn']` or
 // `require('child_process').spawn`. The default export of `child_process` is the module object.
-function moduleExport(expression: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
+function moduleExport(
+  expression: Expression,
+  checker: CheckerAdapter,
+  bindings: RequireBindings,
+): ModuleBinding | undefined {
   const node = unwrapExpression(expression);
   if (ts.isIdentifier(node)) {
-    const binding = resolveImportedBinding(node, checker) ?? requiredBinding(node, checker);
+    const binding = resolveImportedBinding(node, checker) ?? requiredBinding(node, checker, bindings);
     return binding?.exported === 'default' ? { module: binding.module, exported: '*' } : binding;
   }
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-    const owner = moduleExport(node.expression, checker);
+    const owner = moduleExport(node.expression, checker, bindings);
     const member = staticMemberName(node);
     return owner?.exported === '*' && member !== undefined ? { module: owner.module, exported: member } : undefined;
   }
   return requiredModule(node, checker);
 }
 
-function spawnedMember(call: CallExpression, checker: CheckerAdapter): string | undefined {
-  const origin = moduleExport(call.expression, checker);
+function spawnedMember(call: CallExpression, checker: CheckerAdapter, bindings: RequireBindings): string | undefined {
+  const origin = moduleExport(call.expression, checker, bindings);
   if (origin?.module !== 'child_process' || origin.exported === undefined) return;
   const member = origin.exported;
   if (alwaysEmitting.has(member)) return member;
@@ -163,9 +202,10 @@ function failureMessage(member: string): string {
 function checkChildProcesses(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   if (!sourceFile.text.includes('child_process') || isIgnoredSource(sourceFile, file)) return [];
   const findings: Finding[] = [];
+  const requireBindings: RequireBindings = new Map();
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isCallExpression(node)) return;
-    const member = spawnedMember(node, checker);
+    const member = spawnedMember(node, checker, requireBindings);
     if (!member || !lacksErrorListener(node, checker)) return;
     findings.push(findingAt(sourceFile, file, node, 'child-process-without-error-listener', failureMessage(member)));
   });
