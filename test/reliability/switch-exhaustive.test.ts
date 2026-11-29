@@ -228,10 +228,13 @@ test('switch-not-exhaustive counts code in immediately invoked functions as runn
   const reported = [
     `${head} let value: number; switch (m) { case 'a': value = 1; break; } return (() => value)(); }`,
     `${head} let value: number; ready && (() => { value = 0; })(); switch (m) { case 'a': value = 1; break; } return value; }`,
+    `${head} let value: number; (() => { if (m === 'b') return; value = 0; })(); switch (m) { case 'a': value = 1; break; } return value; }`,
   ];
   for (const source of reported) assert.equal(scan(source)[0]?.ruleId, 'switch-not-exhaustive', source);
   const quiet = [
     `${head} let value: number; (() => { value = 0; })(); switch (m) { case 'a': value = 1; break; } return value; }`,
+    `${head} let value: number; (() => { value = 0; if (ready) return; })(); switch (m) { case 'a': value = 1; break; } return value; }`,
+    `${head} let value: number; (() => { (() => { if (ready) return; })(); value = 0; })(); switch (m) { case 'a': value = 1; break; } return value; }`,
     `${head} let value: number; switch (m) { case 'a': value = 1; break; } return () => value; }`,
     "type M = 'a' | 'b' | 'c';\nexport function f(m: M) { switch (m) { case 'a': (() => { return 1; })(); break; case 'b': break; } }",
   ];

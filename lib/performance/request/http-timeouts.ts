@@ -244,11 +244,8 @@ function isDefaultTimeoutTarget(target: Expression, context: RuleContext): boole
 function setsAxiosDefaultTimeout(sourceFile: SourceFile, context: RuleContext): boolean {
   const known = defaultTimeoutFiles.get(sourceFile);
   if (known !== undefined) return known;
-  const assignments = [
-    ts.SyntaxKind.EqualsToken,
-    ts.SyntaxKind.BarBarEqualsToken,
-    ts.SyntaxKind.QuestionQuestionEqualsToken,
-  ];
+  // `??=` does not replace Axios's initial timeout of 0.
+  const assignments = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.BarBarEqualsToken];
   let found = false;
   (function visit(node: Node): void {
     if (found) return;

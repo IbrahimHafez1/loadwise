@@ -107,6 +107,7 @@ jobs:
           node --import ./dist/test/manual-session.js --test --test-concurrency=2
           dist/test/performance/*.test.js dist/test/performance/*/*.test.js
           dist/test/shared/analysis/ast-semantics.test.js
+          dist/test/reliability/switch-exhaustive.test.js
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 
@@ -126,6 +127,7 @@ jobs:
           node --import ./dist/test/manual-session.js --test --test-concurrency=2
           dist/test/performance/*.test.js dist/test/performance/*/*.test.js
           dist/test/shared/analysis/ast-semantics.test.js
+          dist/test/reliability/switch-exhaustive.test.js
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 

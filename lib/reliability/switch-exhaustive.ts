@@ -269,9 +269,19 @@ function leavesUnsetValueRead(
   if ((declaredType.flags & undefinedAdmittingFlags) !== 0 || unionAdmitsUndefined(declaredType)) return false;
   let assignedElsewhere = false;
   let readAfter = false;
+  const firstReturnEnds = new Map<Node, number>();
   forEachExecutedNode(body, (node) => {
-    if (isPlainAssignment(node) && !isWithin(node, statement.caseBlock) && runsUnconditionally(node, body)) {
-      assignedElsewhere = assignedElsewhere || assignedDeclarations(node.left, checker).includes(declaration);
+    if (ts.isReturnStatement(node)) {
+      const owner = ts.findAncestor(node, ts.isFunctionLike);
+      if (owner && owner !== body.parent && !firstReturnEnds.has(owner)) firstReturnEnds.set(owner, node.end);
+    }
+    if (!assignedElsewhere && isPlainAssignment(node) && !isWithin(node, statement.caseBlock)) {
+      // A return in an invoked function can skip its write while execution continues after the call.
+      const hasEarlierReturn = ts.findAncestor(node, (parent) => (firstReturnEnds.get(parent) ?? Infinity) <= node.pos);
+      assignedElsewhere =
+        !hasEarlierReturn &&
+        runsUnconditionally(node, body) &&
+        assignedDeclarations(node.left, checker).includes(declaration);
     }
     if (!ts.isIdentifier(node) || node.getStart() < statement.end || isAssignmentTarget(node)) return;
     // `typeof value` in a type position names the variable without reading it.
