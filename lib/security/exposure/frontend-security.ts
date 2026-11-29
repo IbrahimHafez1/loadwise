@@ -432,12 +432,11 @@ function checkDomHtmlMethod(call: CallExpression, member: StaticMemberRead, cont
   });
 }
 
-function checkAngularBypass(call: CallExpression, { access }: StaticMemberRead, context: SecurityRuleContext) {
-  if (!ts.isPropertyAccessExpression(access)) return;
+function checkAngularBypass(call: CallExpression, { name }: StaticMemberRead, context: SecurityRuleContext) {
   if (originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE || !call.arguments[0]) return;
   reportDynamicValue(call, context, {
     ruleId: 'angular-bypass-security-trust',
-    sink: `\`${access.name.text}()\``,
+    sink: `\`${name}()\``,
     value: call.arguments[0],
     advice:
       "This disables Angular's built-in sanitization: sanitize the value with `DOMPurify.sanitize(...)` or avoid bypassing `DomSanitizer`.",

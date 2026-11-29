@@ -222,6 +222,20 @@ test('angular-bypass-security-trust: literals, sanitized values and other classe
   assert.equal(findingsOf('angular-bypass-security-trust', other).length, 0);
 });
 
+test('angular-bypass-security-trust: bracket calls with a literal method name only', () => {
+  const files = { ...stubs.angular, ...stubs.dompurify };
+  const cases: [string, number][] = [
+    ["return this.sanitizer['bypassSecurityTrustHtml'](html);", 1],
+    ['return this.sanitizer[`bypassSecurityTrustResourceUrl`](html);', 1],
+    ["return (this.sanitizer!['bypassSecurityTrustHtml' as const])(html);", 1],
+    ["return this.sanitizer['bypassSecurityTrustHtml']('<b>x</b>');", 0],
+    ["return this.sanitizer['bypassSecurityTrustHtml'](DOMPurify.sanitize(html));", 0],
+    ["const method = 'bypassSecurityTrustHtml' as const; return this.sanitizer[method](html);", 0],
+  ];
+  for (const [body, count] of cases)
+    assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, count, body);
+});
+
 test('vue-v-html-unsanitized: innerHTML in a render function from vue', () => {
   const rendered = "import { h } from 'vue';\nexport const view = () => h('div', { innerHTML: location.hash });";
   assert.equal(defaultFindingsOf('vue-v-html-unsanitized', rendered, stubs.vue).length, 1);
