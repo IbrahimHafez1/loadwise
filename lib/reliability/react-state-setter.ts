@@ -140,16 +140,22 @@ function directCallsOf(callee: Node, checker: CheckerAdapter): Node[] {
 }
 
 // Whether the file shows the function around `node` running again within one run of `owner`, each of which makes new
-// bindings of what it declares: a second call, a call in a loop, or a call from itself. A function the file only hands
+// bindings of what it declares: a second call, a call in a loop, or a recursive chain. A function the file only hands
 // on, such as an event handler, is not counted: its first run may still call the original setter.
 function isShownToRepeat(node: Node, owner: Node | undefined, checker: CheckerAdapter): boolean {
-  const enclosing = ts.findAncestor(node.parent, ts.isFunctionLike);
-  if (!enclosing || enclosing === owner) return false;
-  const [call, ...others] = directCallsOf(enclosing, checker);
-  if (!call) return false;
-  if (others.length > 0 || (enclosing.pos <= call.pos && call.end <= enclosing.end)) return true;
-  if (ts.findAncestor(call, (outer) => (ts.isFunctionLike(outer) ? 'quit' : isLoop(outer)))) return true;
-  return isShownToRepeat(call, owner, checker);
+  const visited = new Set<Node>();
+  let current = node;
+  while (true) {
+    const enclosing = ts.findAncestor(current.parent, ts.isFunctionLike);
+    if (!enclosing || enclosing === owner) return false;
+    if (visited.has(enclosing)) return true;
+    visited.add(enclosing);
+    const [call, ...others] = directCallsOf(enclosing, checker);
+    if (!call) return false;
+    if (others.length > 0 || (enclosing.pos <= call.pos && call.end <= enclosing.end)) return true;
+    if (ts.findAncestor(call, (outer) => (ts.isFunctionLike(outer) ? 'quit' : isLoop(outer)))) return true;
+    current = call;
+  }
 }
 
 // A later write cannot have run before `call` in the same run. An earlier run may have skipped the call and still made

@@ -2516,6 +2516,8 @@ test('react-state-mutated-in-place trusts a later setter write only when no earl
     `${update} update(0); update(1);`,
     `${update} for (const item of [0, 1]) update(item);`,
     `${update} function twice() { update(1); } twice(); twice();`,
+    `function cycle(item: number) { updateCycle(item); }
+      function updateCycle(item: number) { if (item > 0) { ${mutation} } ${replace} cycle(item + 1); }`,
   ])
     assert.deepEqual(setterReports('let', statements), [], statements);
 });
