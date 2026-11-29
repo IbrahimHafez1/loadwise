@@ -1088,15 +1088,18 @@ test('react-state-mutated-in-place resolves symbols in proportion to the number 
 });
 
 test('react-state-mutated-in-place classifies each step of a promise chain once', () => {
-  assertLinearLookups((stepCount) => {
-    const steps = '.then((row) => { items.push(row); return row; })'.repeat(stepCount);
+  const sourceOfSize = (stepCount: number) => {
+    // One step per line: a single very long line reads as minified, and the file would be skipped.
+    const steps = '\n.then((row) => { items.push(row); return row; })'.repeat(stepCount);
     return `${reactImport}declare function load(id: number): Promise<number>;
     export function View() {
       const [items, setItems] = useState<number[]>([]);
       async function update() { await load(0)${steps}; setItems(items); }
       return null;
     }`;
-  });
+  };
+  assert.deepEqual(ruleIds(sourceOfSize(100)), ['react-state-mutated-in-place']);
+  assertLinearLookups(sourceOfSize);
 });
 
 test('react-state-mutated-in-place carries mutations between cases only by falling through', () => {
