@@ -140,7 +140,7 @@ function directCallsOf(callee: Node, checker: CheckerAdapter): Node[] {
 }
 
 // Whether the file shows the function around `node` running again within one run of `owner`, each of which makes new
-// bindings of what it declares: a second call, a call in a loop, or a recursive chain. A function the file only hands
+// bindings of what it declares: a second call, a call in a loop, or a direct self-call. A function the file only hands
 // on, such as an event handler, is not counted: its first run may still call the original setter.
 function isShownToRepeat(node: Node, owner: Node | undefined, checker: CheckerAdapter): boolean {
   const visited = new Set<Node>();
@@ -148,7 +148,8 @@ function isShownToRepeat(node: Node, owner: Node | undefined, checker: CheckerAd
   while (true) {
     const enclosing = ts.findAncestor(current.parent, ts.isFunctionLike);
     if (!enclosing || enclosing === owner) return false;
-    if (visited.has(enclosing)) return true;
+    // A cycle in the call graph can run entirely on paths that bypass the setter replacement.
+    if (visited.has(enclosing)) return false;
     visited.add(enclosing);
     const [call, ...others] = directCallsOf(enclosing, checker);
     if (!call) return false;
