@@ -142,11 +142,8 @@ function declaredInDomInterface(
 ) {
   return declarations.some((declaration) => {
     const ownerName = declaredNameOf(declaration.parent);
-    return (
-      isDefaultLibrary(context.checker, declaration.getSourceFile()) &&
-      ownerName !== undefined &&
-      interfaces.has(ownerName)
-    );
+    if (ownerName === undefined || !interfaces.has(ownerName)) return false;
+    return isDefaultLibrary(context.checker, declaration.getSourceFile());
   });
 }
 
