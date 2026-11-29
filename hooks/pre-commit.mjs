@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -54,9 +54,9 @@ async function readStagedDiff(files) {
           continue;
         }
 
-        const [, mode] = metadata.toString('ascii').split(' ');
+        const [, newMode] = metadata.toString('ascii').split(' ');
         metadata = undefined;
-        if (mode !== '100644' && mode !== '100755') continue;
+        if (newMode !== '100644' && newMode !== '100755') continue;
         const file = field.toString('utf8');
         if (file.startsWith(vendorDirectory) || !(lintable.test(file) || formattable.test(file))) continue;
         // Formatter arguments are strings. A lossy decode could point to a different index entry.
@@ -100,19 +100,116 @@ function runBatches(binary, args, files, cwd) {
   }
 }
 
+async function stageFormattedFiles(snapshot, changed, originalDiff) {
+  const index = fs.realpathSync(
+    git(['rev-parse', '--path-format=absolute', '--git-path', 'index']).replace(/\r?\n$/, ''),
+  );
+  const gitDirectory = fs.realpathSync(git(['rev-parse', '--absolute-git-dir']).replace(/\r?\n$/, ''));
+  // Path-limited commits use a temporary commit index and publish a separate real-index lock.
+  if (path.dirname(index) === gitDirectory && /^next-index-\d+\.lock$/.test(path.basename(index)))
+    throw new Error(
+      'Formatting is required for this path-limited commit. Format the selected files, then retry the same commit.',
+    );
+  const lock = index + '.lock';
+  const indexMode = fs.statSync(index).mode;
+  // Use Git's index lock while checking the original staged state and refreshing the private copy.
+  fs.closeSync(fs.openSync(lock, 'wx', indexMode));
+  let published = false;
+  try {
+    if ((await readStagedDiff()) !== originalDiff)
+      throw new Error('The staged files changed while the hook was checking them. Retry the commit.');
+
+    const privateIndex = path.join(path.dirname(snapshot), 'index');
+    fs.copyFileSync(index, privateIndex);
+    const env = {
+      ...process.env,
+      GIT_DIR: gitDirectory,
+      GIT_INDEX_FILE: privateIndex,
+      GIT_WORK_TREE: snapshot,
+    };
+    const skipped = [];
+    for (const batch of fileBatches(changed)) {
+      const entries = git(['--literal-pathspecs', 'ls-files', '-t', '-z', '--', ...batch]);
+      for (const entry of entries.split('\0')) {
+        if (entry.startsWith('S ')) skipped.push(entry.slice(2));
+      }
+    }
+    const options = { cwd: snapshot, env };
+    if (skipped.length)
+      git(['update-index', '--no-skip-worktree', '-z', '--stdin'], { ...options, input: nullSeparated(skipped) });
+    git(['--literal-pathspecs', 'add', '--sparse', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+      ...options,
+      input: nullSeparated(changed),
+    });
+    if (skipped.length)
+      git(['update-index', '--skip-worktree', '-z', '--stdin'], { ...options, input: nullSeparated(skipped) });
+    fs.copyFileSync(privateIndex, lock);
+    fs.chmodSync(lock, indexMode);
+    fs.renameSync(lock, index);
+    published = true;
+  } finally {
+    if (!published) fs.unlinkSync(lock);
+  }
+}
+
+function syncWorkingFile(file, before, formatted) {
+  const target = path.resolve(file);
+  const parent = path.dirname(target);
+  let replacement;
+  try {
+    if (fs.realpathSync.native(parent) !== parent) return;
+    const initial = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
+    if (!initial?.isFile() || !before.equals(fs.readFileSync(target))) return;
+
+    const temporaryFile = path.join(parent, `.loadwise-format-${randomUUID()}`);
+    const mode = Number(initial.mode & 0o7777n);
+    const descriptor = fs.openSync(temporaryFile, 'wx', mode);
+    replacement = temporaryFile;
+    try {
+      fs.writeFileSync(descriptor, formatted);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    fs.chmodSync(replacement, mode);
+
+    // Recheck before publishing the complete file. An editor can still race the rename.
+    if (fs.realpathSync.native(parent) !== parent) return;
+    const current = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
+    if (
+      !current?.isFile() ||
+      current.ino !== initial.ino ||
+      current.dev !== initial.dev ||
+      current.mode !== initial.mode ||
+      current.size !== initial.size ||
+      current.mtimeNs !== initial.mtimeNs ||
+      current.ctimeNs !== initial.ctimeNs ||
+      !before.equals(fs.readFileSync(target))
+    )
+      return;
+    fs.renameSync(replacement, target);
+    replacement = undefined;
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) throw error;
+  } finally {
+    if (replacement) fs.rmSync(replacement, { force: true });
+  }
+}
+
 async function formatStaged() {
   const files = [];
   const originalDiff = await readStagedDiff(files);
   if (!files.length) return;
 
-  const snapshot = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-pre-commit-'));
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-pre-commit-'));
+  const snapshot = path.join(scratch, 'tree');
   try {
+    fs.mkdirSync(snapshot);
     const settings = git(['ls-files', '-z', '--', ...projectSettings])
       .split('\0')
       .filter(Boolean);
     const input = nullSeparated([...new Set([...files, ...settings])]);
     const prefix = snapshot.split(path.sep).join('/') + '/';
-    git(['checkout-index', `--prefix=${prefix}`, '-z', '--stdin'], { input });
+    git(['checkout-index', '--ignore-skip-worktree-bits', `--prefix=${prefix}`, '-z', '--stdin'], { input });
     const before = new Map(files.map((file) => [file, fs.readFileSync(path.join(snapshot, file))]));
 
     runBatches('prettier/bin/prettier.cjs', ['--write', '--ignore-unknown', '--log-level', 'warn'], files, snapshot);
@@ -125,8 +222,6 @@ async function formatStaged() {
 
     const changed = files.filter((file) => !before.get(file).equals(fs.readFileSync(path.join(snapshot, file))));
     if (!changed.length) return;
-    if ((await readStagedDiff()) !== originalDiff)
-      throw new Error('The staged files changed while the hook was checking them. Retry the commit.');
 
     // Git detects mode-only working changes according to core.filemode before the index is updated.
     const unstaged = new Set();
@@ -135,28 +230,15 @@ async function formatStaged() {
       for (const file of diff.split('\0').filter(Boolean)) unstaged.add(file);
     }
 
-    // Stage only the formatter's output, even if the working file has additional edits.
-    const env = {
-      ...process.env,
-      GIT_DIR: git(['rev-parse', '--absolute-git-dir']).trim(),
-      GIT_INDEX_FILE: git(['rev-parse', '--path-format=absolute', '--git-path', 'index']).trim(),
-      GIT_WORK_TREE: snapshot,
-    };
-    git(['--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
-      cwd: snapshot,
-      env,
-      input: nullSeparated(changed),
-    });
+    await stageFormattedFiles(snapshot, changed, originalDiff);
 
     // Keep fully staged working files in sync. A partial file remains byte-for-byte unchanged.
     for (const file of changed) {
       if (unstaged.has(file)) continue;
-      if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && before.get(file).equals(fs.readFileSync(file))) {
-        fs.writeFileSync(file, fs.readFileSync(path.join(snapshot, file)));
-      }
+      syncWorkingFile(file, before.get(file), fs.readFileSync(path.join(snapshot, file)));
     }
   } finally {
-    fs.rmSync(snapshot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

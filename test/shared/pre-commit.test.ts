@@ -29,7 +29,11 @@ function repository(context: TestContext, files: Record<string, string>): string
   const root = fs.mkdtempSync(path.join(base, 'loadwise-format-hook-'));
   context.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   fs.writeFileSync(path.join(root, 'package.json'), '{ "private": true }\n');
-  for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content);
+  for (const [file, content] of Object.entries(files)) {
+    const target = path.join(root, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content);
+  }
   for (const file of configuration) fs.copyFileSync(packagePath(file), path.join(root, file));
   fs.symlinkSync(packagePath('node_modules'), path.join(root, 'node_modules'), 'junction');
   git(root, 'init', '--quiet');
@@ -119,6 +123,133 @@ test('the pre-commit hook formats a fully staged source file with a space in its
   assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), expected);
 });
 
+test('the pre-commit hook updates an alternate index without changing the repository index', (context) => {
+  const file = 'entry.ts';
+  const original = 'export const first = 1;\n';
+  const root = repository(context, { [file]: original });
+  const alternateIndex = 'alternate index';
+  fs.copyFileSync(path.join(root, '.git', 'index'), path.join(root, alternateIndex));
+  const env = { ...process.env, GIT_INDEX_FILE: alternateIndex };
+  const alternateGit = (...args: string[]) => {
+    const result = spawnSync('git', args, { cwd: root, env, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return result.stdout;
+  };
+  fs.writeFileSync(path.join(root, file), 'export const first={name:"entry"}\n');
+  alternateGit('add', '--', file);
+  const hook = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(hook.status, 0, hook.stderr + hook.stdout);
+  assert.equal(alternateGit('show', `:${file}`), "export const first = { name: 'entry' };\n");
+  assert.equal(git(root, 'show', `:${file}`), original);
+});
+
+test('a path-limited commit requiring formatting leaves both indexes and working files intact', (context) => {
+  const selected = 'entry.ts';
+  const unrelated = 'other.ts';
+  const original = 'export const first = 1;\n';
+  const unformatted = 'export const first={name:"entry"}\n';
+  const unrelatedChange = 'export const second = 3;\n';
+  const root = repository(context, { [selected]: original, [unrelated]: original });
+  const head = git(root, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(root, selected), unformatted);
+  fs.writeFileSync(path.join(root, unrelated), unrelatedChange);
+  git(root, 'add', '--', unrelated);
+
+  const commit = spawnSync('git', ['commit', '--quiet', '-m', 'Only the selected file', '--only', '--', selected], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(commit.status, 1, commit.stderr + commit.stdout);
+  assert.match(commit.stderr, /path-limited commit/);
+  assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(root, 'show', `:${selected}`), original);
+  assert.equal(git(root, 'show', `:${unrelated}`), unrelatedChange);
+  assert.equal(fs.readFileSync(path.join(root, selected), 'utf8'), unformatted);
+
+  const formatted = "export const first = { name: 'entry' };\n";
+  fs.writeFileSync(path.join(root, selected), formatted);
+  git(root, 'commit', '--quiet', '-m', 'Only the formatted selected file', '--only', '--', selected);
+  assert.equal(git(root, 'show', `HEAD:${selected}`), formatted);
+  assert.equal(git(root, 'show', `:${selected}`), formatted);
+  assert.equal(git(root, 'show', `HEAD:${unrelated}`), original);
+  assert.equal(git(root, 'show', `:${unrelated}`), unrelatedChange);
+});
+
+test('the pre-commit hook formats staged skip-worktree entries without creating a working copy', (context) => {
+  const file = 'entry.ts';
+  const root = repository(context, { [file]: 'export const first = 1;\n' });
+  const target = path.join(root, file);
+  fs.writeFileSync(target, 'export const first={name:"entry"}\n');
+  git(root, 'add', '--', file);
+  git(root, 'update-index', '--skip-worktree', '--', file);
+  fs.unlinkSync(target);
+  git(root, 'commit', '--quiet', '-m', 'Format skip-worktree entry');
+  assert.equal(git(root, 'show', `HEAD:${file}`), "export const first = { name: 'entry' };\n");
+  assert.equal(git(root, 'ls-files', '-v', '--', file), `S ${file}\n`);
+  assert.equal(fs.existsSync(target), false);
+});
+
+test(
+  'the pre-commit hook skips synchronization when a working parent becomes a symlink',
+  {
+    skip: process.platform === 'win32',
+  },
+  (context) => {
+    const file = 'source/entry.ts';
+    const staged = 'export const first={name:"entry"}\n';
+    const root = repository(context, { [file]: 'export const first = 1;\n' });
+    const outside = path.join(root, 'other-folder');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'entry.ts'), staged);
+    fs.writeFileSync(path.join(root, file), staged);
+    git(root, 'add', '--', file);
+
+    const lookup = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' });
+    assert.equal(lookup.status, 0, lookup.stderr);
+    const bin = path.join(root, 'test-bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(
+      path.join(bin, 'git'),
+      [
+        '#!/bin/sh',
+        'set -e',
+        '"$REAL_GIT" "$@"',
+        'if [ "$1" = "--literal-pathspecs" ] && [ "$2" = "add" ]; then',
+        '  if env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE "$REAL_GIT" -C "$FIXTURE_ROOT" update-index --assume-unchanged source/entry.ts 2>"$FIXTURE_ROOT/writer-error"; then',
+        '    echo "Concurrent Git writer acquired the index lock" >&2',
+        '    exit 1',
+        '  fi',
+        '  mv "$FIXTURE_ROOT/source" "$FIXTURE_ROOT/old-source"',
+        '  ln -s "$FIXTURE_ROOT/other-folder" "$FIXTURE_ROOT/source"',
+        'fi',
+      ].join('\n') + '\n',
+      { mode: 0o755 },
+    );
+
+    const hook = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+      cwd: root,
+      env: {
+        ...process.env,
+        PATH: bin + path.delimiter + process.env.PATH,
+        REAL_GIT: lookup.stdout.trim(),
+        FIXTURE_ROOT: root,
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(hook.status, 0, hook.stderr + hook.stdout);
+    assert.match(fs.readFileSync(path.join(root, 'writer-error'), 'utf8'), /index\.lock/);
+    assert.equal(git(root, 'show', `:${file}`), "export const first = { name: 'entry' };\n");
+    assert.equal(fs.readFileSync(path.join(outside, 'entry.ts'), 'utf8'), staged);
+    assert.equal(fs.readFileSync(path.join(root, 'old-source', 'entry.ts'), 'utf8'), staged);
+  },
+);
+
 test('the pre-commit hook formats staged source with a large unrelated working diff', (context) => {
   const file = 'entry [draft].ts';
   const root = repository(context, { [file]: 'export const first = 1;\n' });
@@ -179,12 +310,14 @@ for (const { name, trackFileMode } of [
     fs.writeFileSync(target, staged);
     git(root, 'add', '--', file);
     fs.chmodSync(target, 0o755);
+    const beforeInode = fs.statSync(target).ino;
 
     git(root, 'commit', '--quiet', '-m', 'Format source with a working mode change');
 
     assert.match(git(root, 'ls-tree', 'HEAD', '--', file), /^100644 blob /);
     assert.equal(git(root, 'show', `HEAD:${file}`), formatted);
     assert.equal(fs.statSync(target).mode & 0o777, 0o755);
+    if (!trackFileMode) assert.notEqual(fs.statSync(target).ino, beforeInode);
     assert.equal(fs.readFileSync(target, 'utf8'), trackFileMode ? staged : formatted);
   });
 }
