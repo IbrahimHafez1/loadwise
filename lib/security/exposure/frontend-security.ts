@@ -13,7 +13,7 @@ import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
-import { firstPassedValue } from './literals.js';
+import { firstPassedValue, spreadMayPassNothing, unwrapAwaited as unwrap } from './literals.js';
 import type {
   BinaryExpression,
   CallExpression,
@@ -155,16 +155,6 @@ function declaredInitializer(identifier: Identifier, context: SecurityRuleContex
       ? ts.findAncestor(declaration, ts.isVariableDeclaration)
       : declaration;
   return variable && ts.isVariableDeclaration(variable) ? variable.initializer : undefined;
-}
-
-// Parentheses, `as`, `!` and `await` removed. bindings.cjs offers the same, but its type-assertion
-// check is missing from the native syntax, which would skip every file this module reads.
-function unwrap(expression: Expression): Expression;
-function unwrap(expression: Expression | undefined): Expression | undefined;
-function unwrap(expression: Expression | undefined): Expression | undefined {
-  let value = expression && ts.skipOuterExpressions(expression);
-  while (value && ts.isAwaitExpression(value)) value = ts.skipOuterExpressions(value.expression);
-  return value;
 }
 
 function requiredModule(initializer: Expression | undefined): string | undefined {
@@ -391,8 +381,9 @@ function reportDynamicValue(
   node: Node,
   context: SecurityRuleContext,
   { ruleId, sink, value, advice }: DynamicValueReport,
+  knownAssessment?: Assessment,
 ) {
-  const assessment = assess(value, context);
+  const assessment = knownAssessment ?? assess(value, context);
   if (!assessment) return;
   context.report(
     node,
@@ -434,14 +425,16 @@ function checkDomHtmlMethod(call: CallExpression, member: StaticMemberRead, cont
 }
 
 function checkAngularBypass(call: CallExpression, { name }: StaticMemberRead, context: SecurityRuleContext) {
-  if (originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE || !call.arguments[0]) return;
-  reportDynamicValue(call, context, {
+  const value = firstPassedValue(call.arguments);
+  if (!value || originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE) return;
+  const report: DynamicValueReport = {
     ruleId: 'angular-bypass-security-trust',
     sink: `\`${name}()\``,
-    value: firstPassedValue(call.arguments[0]),
+    value,
     advice:
       "This disables Angular's built-in sanitization: sanitize the value with `DOMPurify.sanitize(...)` or avoid bypassing `DomSanitizer`.",
-  });
+  };
+  reportDynamicValue(call, context, report, spreadMayPassNothing(value, context.checker) ? unknownValue : undefined);
 }
 
 function literalKeyText(node: Expression, checker: CheckerAdapter): string | undefined {

@@ -83,15 +83,42 @@ function methodName(call: CallExpression) {
   return ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
 }
 
-// `f(...[value] as const)` passes `value` first. An empty or nested spread, a hole or a spread of
-// anything but an array literal leaves the position unproven, so the argument is returned unchanged.
-function firstPassedValue(argument: Expression): Expression {
-  if (!ts.isSpreadElement(argument)) return argument;
-  let spread = unwrap(argument.expression);
-  while (ts.isAwaitExpression(spread)) spread = unwrap(spread.expression);
-  if (!ts.isArrayLiteralExpression(spread)) return argument;
-  const first = spread.elements[0];
-  return !first || ts.isSpreadElement(first) || ts.isOmittedExpression(first) ? argument : first;
+// Parentheses, `as`, `!` and `await` removed. bindings.cjs offers the same, but its type-assertion
+// check is missing from the native syntax, which would skip every file that reads it.
+function unwrapAwaited(expression: Expression): Expression;
+function unwrapAwaited(expression: Expression | undefined): Expression | undefined;
+function unwrapAwaited(expression: Expression | undefined): Expression | undefined {
+  let value = expression && ts.skipOuterExpressions(expression);
+  while (value && ts.isAwaitExpression(value)) value = ts.skipOuterExpressions(value.expression);
+  return value;
+}
+
+// The first element that may fill a position, looking through spread array literals: an empty one
+// fills none. A spread of anything else is returned as is, and may itself pass nothing.
+function firstFilledPosition(elements: readonly Expression[]): Expression | undefined {
+  for (const element of elements) {
+    if (!ts.isSpreadElement(element)) return element;
+    const spread = unwrapAwaited(element.expression);
+    if (!ts.isArrayLiteralExpression(spread)) return element;
+    const filled = firstFilledPosition(spread.elements);
+    if (filled) return filled;
+  }
+}
+
+// `f(...[], value)` passes `value` first. Undefined when no value is written for that position:
+// nothing is passed, or a hole passes `undefined`.
+function firstPassedValue(callArguments: readonly Expression[]): Expression | undefined {
+  const first = firstFilledPosition(callArguments);
+  return first && ts.isOmittedExpression(first) ? undefined : first;
+}
+
+// A spread's type is its element type, which says nothing about whether an element exists. Only a
+// tuple with a required first element proves that.
+function spreadMayPassNothing(value: Expression, checker: CheckerAdapter) {
+  if (!ts.isSpreadElement(value)) return false;
+  const type = checker.getTypeAtLocation(value.expression);
+  const first = checker.isTupleType?.(type) ? type.getProperty('0') : undefined;
+  return !first || Boolean(first.flags & ts.SymbolFlags.Optional);
 }
 
 const nonProductionWhenTrue = [
@@ -174,6 +201,7 @@ function underNonProductionGuard(node: Node) {
 
 export {
   unwrap,
+  unwrapAwaited,
   nameText,
   objectLiteralOf,
   findProperty,
@@ -183,6 +211,7 @@ export {
   chainRootName,
   methodName,
   firstPassedValue,
+  spreadMayPassNothing,
   enclosingBranches,
   precedingExitGuards,
   underNonProductionGuard,
