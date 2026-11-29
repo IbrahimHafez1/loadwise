@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { applyBaselineOptions } from '../../../lib/shared/reporting/baseline.js';
@@ -10,6 +9,7 @@ import type { BaselineScope } from '../../../lib/shared/types/baseline.js';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../../types/project-files.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { tempProject } from '../temp-project.js';
 
 const cli = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
@@ -28,13 +28,7 @@ const complexFunction = (name: string) =>
   ].join('\n');
 
 function project(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-baseline-scope-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), text);
-  }
-  return root;
+  return tempProject(context, files, { isolate: false, prefix: 'loadwise-baseline-scope-' });
 }
 
 function loadwise(cwd: string, ...args: string[]) {

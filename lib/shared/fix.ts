@@ -13,6 +13,7 @@ import { attachRecipeFixes } from './fix/fix-recipes.js';
 import { recordBulk } from './fix/fix-history.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
 import { hunkRange, writeFixes } from './fix/fix-convergence.js';
+import { printTerminalLine, terminalSafe } from './system/terminal-safe.js';
 
 interface BulkFixOptions {
   includeReview?: boolean;
@@ -114,24 +115,24 @@ function location(finding: Finding): string {
 function printFixed(applied: readonly FixableFinding[]): void {
   const printNote = (finding: FixableFinding, indentation: string): void => {
     if (!finding.fix.note) return;
-    for (const line of labelledLines('Note', finding.fix.note, indentation)) console.log(line);
+    for (const line of labelledLines('Note', finding.fix.note, indentation)) printTerminalLine(line);
   };
   const printWhy = (why: string | undefined): void => {
-    if (why) for (const line of labelledLines('Why', why)) console.log(line);
+    if (why) for (const line of labelledLines('Why', why)) printTerminalLine(line);
   };
   for (const group of groupByReason(applied, (finding) => finding.ruleId)) {
     const [first] = group;
     const why = ruleWhy(first.ruleId);
     if (group.length === 1) {
-      console.log('Fixed: ' + location(first));
+      printTerminalLine('Fixed: ' + location(first));
       printWhy(why);
       printNote(first, '  ');
       continue;
     }
-    console.log(`Fixed ${group.length} [${first.ruleId}]:`);
+    printTerminalLine(`Fixed ${group.length} [${first.ruleId}]:`);
     printWhy(why);
     for (const finding of group) {
-      console.log(`  ${finding.checker} ${finding.file}:${finding.line} #${finding.id}`);
+      printTerminalLine(`  ${finding.checker} ${finding.file}:${finding.line} #${finding.id}`);
       printNote(finding, '    ');
     }
   }
@@ -206,10 +207,10 @@ function fixSummary(includeReview: boolean, { applied, changedFiles, manual, rev
 function printDryRunDiff(updates: readonly FileUpdate[], directory: string): void {
   for (const { file, before, after } of updates) {
     const rel = path.relative(directory, file).split(path.sep).join('/');
-    console.log(`--- a/${rel}`);
-    console.log(`+++ b/${rel}`);
-    for (const line of (before ?? '').split('\n')) console.log(`-${line}`);
-    for (const line of after.split('\n')) console.log(`+${line}`);
+    printTerminalLine(`--- a/${rel}`);
+    printTerminalLine(`+++ b/${rel}`);
+    for (const line of (before ?? '').split('\n')) printTerminalLine(`-${line}`);
+    for (const line of after.split('\n')) printTerminalLine(`+${line}`);
   }
 }
 
@@ -234,7 +235,7 @@ async function runFix(args: string[]): Promise<number> {
   const scannedAll = await scanForFixes(selected);
   const scanned = rules ? scannedAll.filter((finding) => rules.has(finding.ruleId)) : scannedAll;
   if (handoff) {
-    console.log(formatHandoff(scanned, selected));
+    console.log(terminalSafe(formatHandoff(scanned, selected)));
     return 0;
   }
   const withRecipe = await attachRecipe(scanned, recipe);
@@ -267,9 +268,9 @@ async function runFix(args: string[]): Promise<number> {
     return 0;
   }
   if (dryRun && updates.length) printDryRunDiff(updates, process.cwd());
-  if (!includeReview) for (const finding of review) console.log('Review individually: ' + location(finding));
-  for (const finding of manual) console.log('Manual change: ' + location(finding));
-  for (const { finding, reason } of refused) console.log(`Not applied: ${location(finding)}: ${reason}`);
+  if (!includeReview) for (const finding of review) printTerminalLine('Review individually: ' + location(finding));
+  for (const finding of manual) printTerminalLine('Manual change: ' + location(finding));
+  for (const { finding, reason } of refused) printTerminalLine(`Not applied: ${location(finding)}: ${reason}`);
   printFixed(applied);
   console.log(
     fixSummary(includeReview, {

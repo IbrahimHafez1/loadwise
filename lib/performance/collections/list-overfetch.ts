@@ -1,6 +1,7 @@
 // A list query with no projection that drags large columns or deeply nested relations along with
 // every row.
 import { ts } from '../engine/compiler.js';
+import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { prismaModelName } from '../orm/prisma.js';
 import { querySite } from '../schema/query-sites.js';
 import { declaredInPackage, objectProperty } from '../schema/ts-helpers.js';
@@ -10,7 +11,6 @@ import { hasFunctionBody } from '../analysis/function-kinds.js';
 import type {
   BindingName,
   CallExpression,
-  Expression,
   Identifier,
   Node,
   ObjectLiteralExpression,
@@ -36,12 +36,6 @@ const NO_SCHEMA_REASON = 'No schema was found for this model, so the loaded colu
 interface UnreadColumns {
   columns: SchemaColumn[];
   followed?: boolean;
-}
-
-function unwrap(node: Expression): Expression;
-function unwrap(node: Expression | undefined): Expression | undefined;
-function unwrap(node: Expression | undefined): Expression | undefined {
-  return node && ts.skipOuterExpressions(node);
 }
 
 function objectArgument(call: CallExpression): ObjectLiteralExpression | undefined {

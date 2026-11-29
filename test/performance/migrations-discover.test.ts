@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 
 import { collectPaths, discoverMigrations } from '../../lib/performance/migrations/discover.js';
@@ -10,12 +10,11 @@ import type { FileMap } from '../types/project-files.js';
 import type { MigrationFile } from '../../lib/performance/types/migration-files.js';
 
 function project(context: TestContext, files: FileMap) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-migrations-'));
+  const directory = tempDirectory(context, 'loadwise-migrations-');
   for (const [name, contents] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
     fs.writeFileSync(path.join(directory, name), contents);
   }
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
 

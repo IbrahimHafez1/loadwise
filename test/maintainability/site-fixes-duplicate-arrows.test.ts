@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 import { applyFix } from '../../lib/maintainability/cli/apply-fix.js';
 import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
@@ -32,8 +32,7 @@ const moduleSource = [
 ].join('\n');
 
 function project(context: TestContext, text: string) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-duplicate-arrows-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-duplicate-arrows-');
   const file = 'options.ts';
   fs.writeFileSync(path.join(root, file), text);
   const lines = text.split('\n');

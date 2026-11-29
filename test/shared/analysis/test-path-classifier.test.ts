@@ -5,6 +5,8 @@ import test, { type TestContext } from 'node:test';
 import ts from 'typescript';
 import { createFileContext } from '../../../lib/security/file-context.js';
 import { analyzeFile } from '../../../lib/performance/analyze.js';
+import literalAwaitFixes from '../../../lib/performance/site-fixes/literal-awaits.js';
+import type { Finding } from '../../../lib/shared/types.js';
 import { isTestSource } from '../../../lib/performance/analysis/review-context.js';
 import {
   classifyExecutionContext,
@@ -83,6 +85,35 @@ test('a nested TypeScript-only config keeps the source path inside its owning pa
   });
   const file = path.join(root, 'packages/service/src/__tests__/resources/case/fixture.ts');
   assert.equal(testPathKindInProject(file), 'test-directory');
+});
+
+for (const folder of ['test', 'tests', 'spec', 'e2e']) {
+  test(`a TypeScript-only config below ${folder} keeps the outer test ownership`, (context) => {
+    const root = tempProject(context, {
+      'package.json': '{"private":true}',
+      [`${folder}/integration/tsconfig.json`]: '{}',
+    });
+    const kind = folder === 'e2e' ? 'e2e' : 'test-directory';
+    assert.equal(testPathKindInProject(path.join(root, folder, 'integration/case.ts')), kind);
+  });
+}
+
+test('a markerless fixture file keeps its literal awaits serial', (context) => {
+  const text = 'export async function load() { return [await loadFirst(), await loadSecond()]; }';
+  const root = tempProject(context, {});
+  const fixFor = (file: string) => {
+    const sourceFile = ts.createSourceFile(path.join(root, file), text, ts.ScriptTarget.Latest, true);
+    let node: ts.Node | undefined;
+    (function find(current: ts.Node): void {
+      if (ts.isCallExpression(current)) node ??= current;
+      ts.forEachChild(current, find);
+    })(sourceFile);
+    const finding: Finding = { id: 'serial', ruleId: 'serial-awaits-in-literal', file, line: 1, message: '' };
+    return literalAwaitFixes['serial-awaits-in-literal']({ finding, node, sourceFile, load: () => null });
+  };
+
+  assert.ok(fixFor('src/data.ts'));
+  assert.equal(fixFor('fixtures/data.ts'), undefined);
 });
 
 test('a standalone TypeScript config prevents ambient helper folders from setting test context', (context) => {

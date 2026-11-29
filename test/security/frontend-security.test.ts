@@ -125,6 +125,21 @@ test('dom-xss-sink: constants, numbers, escaped and sanitized values are clean',
   }
 });
 
+test('dom-xss-sink: a sanitizer called through a literal member name is clean, a computed one is not', () => {
+  const header =
+    "import DOMPurify from 'dompurify';\nimport _ from 'lodash';\ndeclare const el: HTMLElement; declare const method: 'sanitize';\n";
+  const files = { ...stubs.dompurify, 'node_modules/lodash/index.d.ts': 'declare const _: any; export default _;' };
+  const clean = [
+    "el.innerHTML = DOMPurify['sanitize'](location.hash);",
+    'el.innerHTML = DOMPurify[`sanitize`](location.hash);',
+    "el['innerHTML'] = (DOMPurify['sanitize'] as (html: string) => string)(location.hash);",
+    "el.innerHTML = _['escape'](location.hash);",
+  ];
+  for (const body of clean) assert.equal(findingsOf('dom-xss-sink', header + body, files).length, 0, body);
+  const reported = ['el.innerHTML = DOMPurify[method](location.hash);', "el.innerHTML = _['trim'](location.hash);"];
+  for (const body of reported) assert.equal(findingsOf('dom-xss-sink', header + body, files).length, 1, body);
+});
+
 test('dom-xss-sink: only DOM receivers and the document are sinks', () => {
   const sources = [
     'const model = { innerHTML: "" };\nmodel.innerHTML = location.hash;',
@@ -298,4 +313,67 @@ test('postmessage-missing-origin-check: listeners that check origin or source, o
     "addEventListener('message', (event) => { console.log(event.data); });",
   ];
   for (const source of clean) assert.equal(findingsOf('postmessage-missing-origin-check', source).length, 0, source);
+});
+
+test('DOM HTML sinks resolve static bracket members to their DOM declarations', () => {
+  const findings = defaultFindingsOf(
+    'dom-xss-sink',
+    `
+    declare const element: HTMLElement;
+    declare const member: 'innerHTML';
+    const model = { innerHTML: '', insertAdjacentHTML(_position: string, _html: string) {} };
+    element['innerHTML'] = location.hash;
+    element['insertAdjacentHTML' as const]('beforeend', document.referrer);
+    element[member] = location.hash;
+    model['innerHTML'] = location.hash;
+    model['insertAdjacentHTML']('beforeend', location.hash);
+  `,
+  );
+  assert.equal(findings.length, 2);
+  assert.match(findings[0].message, /innerHTML/);
+  assert.match(findings[1].message, /insertAdjacentHTML/);
+});
+
+test('DOM HTML findings trace static browser source members and built-in calls', () => {
+  const findings = defaultFindingsOf(
+    'dom-xss-sink',
+    `
+    declare const element: HTMLElement;
+    declare const input: HTMLInputElement;
+    declare const message: MessageEvent<string>;
+    element.innerHTML = window['location']['search'][('trim')]();
+    element.outerHTML = input['value'];
+    element.outerHTML = message['data'];
+    element.innerHTML = window['location.hash'];
+    function render(window: { location: { search: string } }) {
+      element.innerHTML = window['location']['search'];
+    }
+  `,
+  );
+  assert.equal(findings.length, 3);
+  assert.match(findings[0].message, /window\.location\.search/);
+  assert.match(findings[1].message, /form field/);
+  assert.match(findings[2].message, /postMessage/);
+});
+
+test('DOM HTML source reads recognize optional DOM receivers and require a browser message member', () => {
+  const findings = defaultFindingsOf(
+    'dom-xss-sink',
+    `
+    declare const element: HTMLElement;
+    declare const input: HTMLInputElement | undefined;
+    declare const message: MessageEvent<string> | undefined;
+    element.innerHTML = input?.['value'] ?? '';
+    element.outerHTML = message?.['data'] ?? '';
+    function render() {
+      interface MessageEvent { data: string }
+      const model: MessageEvent = { data: 'ready' };
+      element.innerHTML = model['data'];
+    }
+  `,
+  );
+  assert.deepEqual(
+    findings.map((finding) => finding.message.split(' reaches ')[0]),
+    ['A form field value', 'The `postMessage` payload'],
+  );
 });

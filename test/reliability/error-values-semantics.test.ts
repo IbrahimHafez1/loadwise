@@ -238,3 +238,11 @@ test('a spread through the error options position can preserve the cause', () =>
     assert.deepEqual(errorRules(source), expected, thrown);
   }
 });
+
+test('throw-non-error distinguishes the global undefined from a local binding', () => {
+  const local = 'export function fail(undefined: Error) { throw undefined; }';
+  const global = 'export function fail() { throw undefined; }';
+  assert.deepEqual(errorRules(local), []);
+  assert.deepEqual(errorRules(global), ['throw-non-error']);
+  assert.deepEqual(errorRules(global, false), ['throw-non-error']);
+});

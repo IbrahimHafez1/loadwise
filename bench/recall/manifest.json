@@ -632,6 +632,15 @@
       "source": "Generic Express cookie auth without CSRF pattern"
     },
     {
+      "id": "rel-inventory-parse-reset",
+      "pillar": "rel",
+      "ruleId": "parse-failure-resets-file",
+      "project": "rel-inventory-parse-reset",
+      "file": "index.js",
+      "line": 11,
+      "source": "An inventory update defaults on any read or parse failure and overwrites a recoverable inventory file."
+    },
+    {
       "id": "loadwise-handler-whitespace-redos",
       "pillar": "sec",
       "ruleId": "regex-catastrophic-backtracking",
