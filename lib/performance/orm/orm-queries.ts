@@ -621,4 +621,4 @@ function checkOrmQuery(call: CallExpression, context: PerformanceRuleContext) {
   }
 }
 
-export { checkOrmQuery, declaredTypeormOwner, isTypeormPackage, typeormImportOf };
+export { checkOrmQuery, declaredTypeormOwner, isTypeormPackage };
