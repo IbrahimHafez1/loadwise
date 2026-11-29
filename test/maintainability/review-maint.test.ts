@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 import { checkSizeLimits } from '../../lib/maintainability/quality/size-limits.js';
 import { scan } from '../../lib/maintainability/scan.js';
@@ -13,7 +13,7 @@ import type { FileMap } from '../types/project-files.js';
 const policy: MaintainabilityPolicy = { exclude: [], boundaries: [], placement: [], limits: defaultLimits };
 
 async function unusedModuleFindings(files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maint-review-'));
+  const root = createTempDirectory('maint-review-');
   try {
     for (const [name, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -25,7 +25,7 @@ async function unusedModuleFindings(files: FileMap) {
       .map((finding) => `${finding.ruleId} ${finding.file}`)
       .sort();
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 

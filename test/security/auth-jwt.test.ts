@@ -141,6 +141,28 @@ test('jwt-verify-without-algorithms is default for asymmetric keys and key callb
   assert.deepEqual(summary(untyped, 'jwt-verify-without-algorithms'), summary(typed, 'jwt-verify-without-algorithms'));
 });
 
+test('jwt-verify-without-algorithms reports a callback in the options position and algorithms set to nothing', () => {
+  const source = [
+    "import jwt from 'jsonwebtoken';",
+    'type Done = (error: unknown, decoded: unknown) => void;',
+    'function onVerified(error: unknown, decoded: unknown) {}',
+    'export function check(token: string, publicKey: string, finish: Done, callback: object) {',
+    '  jwt.verify(token, publicKey, (error, decoded) => {});',
+    '  jwt.verify(token, publicKey, finish);',
+    '  jwt.verify(token, publicKey, onVerified);',
+    '  jwt.verify(token, publicKey, { algorithms: undefined });',
+    '  jwt.verify(token, publicKey, { algorithms: null, audience: "api" });',
+    '  jwt.verify(token, publicKey, callback);',
+    '}',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source, jwtTypes);
+  assert.deepEqual(
+    summary(typed, 'jwt-verify-without-algorithms').map(([line]) => line),
+    [5, 6, 7, 8, 9],
+  );
+  assert.deepEqual(summary(untyped, 'jwt-verify-without-algorithms'), summary(typed, 'jwt-verify-without-algorithms'));
+});
+
 test('jwt-verify-without-algorithms is silent when algorithms are pinned, options are not literal, or the call is another verify', () => {
   const findings = lint(
     [
@@ -270,4 +292,24 @@ test('jwt-sign-without-expiry does not rely on an imported default when a local 
     'declare const localService: TokenService;',
   ].join('\n');
   assert.deepEqual(summary(lint(source, nestJwtTypes), 'jwt-sign-without-expiry'), [[5, true]]);
+});
+
+test('jwt verify only reads options from an isolated const object', () => {
+  const source = [
+    "import jwt from 'jsonwebtoken';",
+    'export function check(value: string, key: string, consume: (options: object) => void) {',
+    '  const isolated = { audience: "api" };',
+    '  jwt.verify(value, key, isolated);',
+    '  const configured = { algorithms: undefined };',
+    '  Object.assign(configured, { algorithms: ["RS256"] });',
+    '  jwt.verify(value, key, configured);',
+    '  const shared = { audience: "api" };',
+    '  consume(shared);',
+    '  jwt.verify(value, key, shared);',
+    '}',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source, jwtTypes);
+  for (const findings of [typed, untyped]) {
+    assert.deepEqual(summary(findings, 'jwt-verify-without-algorithms'), [[4, true]]);
+  }
 });

@@ -2,7 +2,7 @@
 // decides its scheme, so a `javascript:` URL runs script. Only React 18 and older and Preact render
 // these URLs as written; react-version.ts reads which one the project uses.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
-import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import { staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { rendersJavaScriptUrls } from './react-version.js';
 import {
   MAX_DEPTH,
@@ -288,6 +288,29 @@ function calledBinding(callee: Expression, context: SecurityRuleContext) {
   return { name, declarations: receiverType.getProperty(name)?.declarations ?? [] };
 }
 
+function isStandardStringMethod(
+  receiver: Expression,
+  name: string,
+  declarations: readonly Node[],
+  context: SecurityRuleContext,
+) {
+  // A type assertion cannot change which method is called at runtime.
+  const value = unwrapExpression(receiver);
+  const members =
+    value === receiver
+      ? declarations
+      : (context.checker.getTypeAtLocation(value).getProperty(name)?.declarations ?? []);
+  return (
+    members.length > 0 &&
+    members.every(
+      (declaration) =>
+        ts.isInterfaceDeclaration(declaration.parent) &&
+        declaration.parent.name.text === 'String' &&
+        isDefaultLibrary(context.checker, declaration.getSourceFile()),
+    )
+  );
+}
+
 // `decodeURIComponent(x)`, `x.slice(1)`, `new URL(x)`: standard library calls pass their first
 // input through; project functions (a `safeUrl` helper) are opaque.
 function leadOfLibraryCall(
@@ -311,10 +334,14 @@ function leadOfLibraryCall(
   );
   const input = member && isMethod ? member.receiver : call.arguments?.[0];
   if (!input) return;
-  const cutsStart = cutsPrefix(call, name);
+  const keepsWholeString =
+    member &&
+    (name === 'toString' || (name === 'slice' && call.arguments?.length === 0)) &&
+    isStandardStringMethod(member.receiver, name, declarations, context);
+  const cutsStart = !keepsWholeString && cutsPrefix(call, name);
   // `location.hash.slice(0, 80)` still starts with `#`.
   const keepsStart = SUBSTRING_METHODS.has(name) && !cutsStart;
-  const keepsPrefix = escapesColon || keepsStart || PREFIX_PRESERVING_CALLS.has(name);
+  const keepsPrefix = keepsWholeString || escapesColon || keepsStart || PREFIX_PRESERVING_CALLS.has(name);
   return urlLeadSource(input, context, depth + 1, {
     transformed: state.transformed || !keepsPrefix,
     prefixCut: state.prefixCut || cutsStart,

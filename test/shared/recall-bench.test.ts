@@ -3,9 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { securityRules } from '../../lib/security/rule-ids.js';
-import { knownRules } from '../../lib/performance/rule-ids.js';
-import { knownRules as reliabilityRules } from '../../lib/reliability/rule-ids.js';
+import { pillars } from '../../lib/shared/reporting/pillars.js';
 import type { Finding, Pillar } from '../../lib/shared/types.js';
 import { evaluateCase } from '../../bench/recall/runner.js';
 import { packagePath } from '../../lib/shared/package-root.js';
@@ -26,18 +24,14 @@ interface RecallManifest {
 
 const recallDir = packagePath('bench/recall');
 const manifest: RecallManifest = JSON.parse(fs.readFileSync(path.join(recallDir, 'manifest.json'), 'utf8'));
-const knownRuleIdsByPillar: Partial<Record<Pillar, Set<string>>> = {
-  sec: new Set(securityRules),
-  perf: new Set(knownRules),
-  rel: new Set(reliabilityRules),
-};
+const knownRuleIdsByPillar = new Map(pillars.map(({ name, ruleIds }) => [name, ruleIds()]));
 
 // The benchmark itself reports misses; this guards the manifest so a typo is never counted as a
 // rule miss.
 test('every recall case names a real rule id and a target line inside its file', () => {
   for (const entry of manifest.cases) {
     assert.ok(
-      knownRuleIdsByPillar[entry.pillar]?.has(entry.ruleId),
+      knownRuleIdsByPillar.get(entry.pillar)?.has(entry.ruleId),
       `${entry.id}: unknown ${entry.pillar} rule ${entry.ruleId}`,
     );
     const source = fs.readFileSync(path.join(recallDir, 'cases', entry.project, entry.file), 'utf8');
