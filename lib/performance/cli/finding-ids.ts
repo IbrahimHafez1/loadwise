@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createDeclarationPathReader } from '../../shared/analysis/declaration-path.js';
 import type { Finding } from '../../shared/types.js';
 
 const idLength = 12;
@@ -38,18 +39,77 @@ function baseFindingId(finding: Finding, root: string, lineText: LineReader): st
   return hashParts([finding.ruleId, relative, lineText(finding.file, finding.line)]);
 }
 
-// Identical findings on identical lines share a hash; later ones get -2, -3 and so on, in output
-// order.
-function assignFindingIds(findings: Finding[], root: string): Finding[] {
-  const lineText = createLineReader();
-  const seen = new Map<string, number>();
-  for (const finding of findings) {
-    const base = baseFindingId(finding, root, lineText);
-    const count = (seen.get(base) ?? 0) + 1;
-    seen.set(base, count);
-    finding.id = count === 1 ? base : `${base}-${count}`;
+// Identical findings on identical lines share a base hash. When the copies sit in differently named
+// declarations, each id also hashes its declaration names, so it keeps naming the same copy when
+// another copy is added above it. Copies the names cannot tell apart get -2, -3 and so on, in
+// output order. A finding whose base is unique keeps the base as its id.
+function disambiguateFindingIds(
+  findings: Finding[],
+  bases: readonly string[],
+  absoluteFileOf: (finding: Finding) => string | undefined,
+): Finding[] {
+  const copies = new Map<string, number[]>();
+  bases.forEach((base: string, index: number) => {
+    const indexes = copies.get(base);
+    if (indexes) indexes.push(index);
+    else copies.set(base, [index]);
+  });
+  const requestedLines = new Map<string, Set<number>>();
+  const filesByIndex = new Map<number, string>();
+  for (const indexes of copies.values()) {
+    if (indexes.length < 2) continue;
+    for (const index of indexes) {
+      const { line } = findings[index];
+      const file = absoluteFileOf(findings[index]);
+      if (file === undefined || line === undefined) continue;
+      filesByIndex.set(index, file);
+      const lines = requestedLines.get(file) ?? new Set<number>();
+      lines.add(line);
+      requestedLines.set(file, lines);
+    }
   }
+  const declarationPath = createDeclarationPathReader(requestedLines);
+  const keys = [...bases];
+  for (const [base, indexes] of copies) {
+    if (indexes.length < 2) continue;
+    const paths = indexes.map((index: number) => {
+      const file = filesByIndex.get(index);
+      return file === undefined ? [] : declarationPath(file, findings[index].line);
+    });
+    const pathTexts = paths.map((names: readonly string[]) => names.join('\0'));
+    if (new Set(pathTexts).size < 2) continue;
+    indexes.forEach((index: number, copy: number) => {
+      keys[index] = hashParts([base, ...paths[copy]]);
+    });
+  }
+  const seen = new Map<string, number>();
+  findings.forEach((finding: Finding, index: number) => {
+    const count = (seen.get(keys[index]) ?? 0) + 1;
+    seen.set(keys[index], count);
+    finding.id = count === 1 ? keys[index] : `${keys[index]}-${count}`;
+  });
   return findings;
 }
 
-export { assignFindingIds };
+function assignFindingIds(findings: Finding[], root: string): Finding[] {
+  const lineText = createLineReader();
+  const bases = findings.map((finding: Finding) => baseFindingId(finding, root, lineText));
+  return disambiguateFindingIds(findings, bases, ({ file }: Finding) =>
+    typeof file === 'string' ? path.resolve(file) : undefined,
+  );
+}
+
+// The ids without declaration names or collision suffixes, which baselines record.
+function findingBaseIds(
+  findings: readonly Finding[],
+  root: string,
+  normalizedLine?: (file: string, line: number | undefined) => string | undefined,
+): string[] {
+  const rawLine = createLineReader();
+  const lineText: LineReader = normalizedLine
+    ? (file, line) => normalizedLine(file, line) ?? rawLine(file, line)
+    : rawLine;
+  return findings.map((finding: Finding) => baseFindingId(finding, root, lineText));
+}
+
+export { assignFindingIds, disambiguateFindingIds, findingBaseIds };

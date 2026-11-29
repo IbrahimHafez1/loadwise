@@ -216,4 +216,4 @@ function check(call: CallExpression, context: PerformanceRuleContext): void {
   );
 }
 
-export { check, literalAwaiting, directAwaits, skipParentheses };
+export { check, literalAwaiting, directAwaits };
