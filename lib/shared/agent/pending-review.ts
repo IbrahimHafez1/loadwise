@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import type { Stats } from 'node:fs';
+import type { BigIntStats, Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { findProjectRoot } from './agent-init.js';
@@ -34,8 +34,11 @@ async function savePendingReview(directory: string, document: string): Promise<s
   return receipt;
 }
 
-function isPrivate(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && (!process.getuid || (stat.uid === process.getuid() && !(stat.mode & 0o077)));
+function isPrivate(stat: Stats | BigIntStats): boolean {
+  return (
+    !stat.isSymbolicLink() &&
+    (!process.getuid || (Number(stat.uid) === process.getuid() && !(Number(stat.mode) & 0o077)))
+  );
 }
 
 const receiptIdPattern = /^run-\d+-[a-zA-Z0-9]{6}$/;
@@ -76,11 +79,12 @@ async function readReceipt(inbox: HistoryStorage, name: string): Promise<Pending
   const receipt = path.join(envelope, 'report.json');
   const parent = await fs.lstat(envelope);
   if (!parent.isDirectory() || !isPrivate(parent)) return;
-  const stat = await fs.lstat(receipt);
-  if (!stat.isFile() || !isPrivate(stat) || stat.nlink !== 1 || stat.size > maxReportBytes) return;
+  // Bigint stats keep NTFS file ids exact for the identity check below.
+  const stat = await fs.lstat(receipt, { bigint: true });
+  if (!stat.isFile() || !isPrivate(stat) || Number(stat.nlink) !== 1 || stat.size > maxReportBytes) return;
   const handle = await fs.open(receipt, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    const opened = await handle.stat();
+    const opened = await handle.stat({ bigint: true });
     if (stat.ino !== opened.ino || stat.dev !== opened.dev) return;
     const event: unknown = JSON.parse(await handle.readFile('utf8'));
     if (!isPendingEvent(event)) return;
