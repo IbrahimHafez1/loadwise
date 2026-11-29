@@ -8,6 +8,7 @@ import {
   importedName,
   walkSkippingFunctions,
 } from '../performance/frontend/frontend-helpers.js';
+import { resolveImportedBinding, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isAssignmentOperator, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type {
@@ -89,7 +90,12 @@ function functionBodyOf(node: Expression | undefined, checker: CheckerAdapter): 
 
 function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | undefined {
   if (!ts.isCallExpression(node)) return;
-  const hook = importedName(node.expression, checker, REACT_MODULES);
+  const callee = unwrapExpression(node.expression);
+  const member = isAccess(callee) ? callee : undefined;
+  const binding = resolveImportedBinding(member ? unwrapExpression(member.expression) : callee, checker);
+  if (!binding || !REACT_MODULES.includes(binding.module)) return;
+  if (member && binding.exported !== '*' && binding.exported !== 'default') return;
+  const hook = member ? staticMemberName(member) : binding.exported;
   return hook && REACT_EFFECTS.has(hook) ? node : undefined;
 }
 
@@ -134,7 +140,7 @@ function checkAsyncEffects(
   findings: Finding[],
 ) {
   for (const effect of effects) {
-    const callback = functionBodyOf(effect.arguments[0], checker);
+    const callback = functionBodyOf(unwrapExpression(effect.arguments[0]), checker);
     if (!callback || !isAsync(callback)) continue;
     findings.push(
       findingAt(
@@ -199,7 +205,7 @@ function returnsOrThrows(statement: Node): boolean {
 // A setter given the value it already holds bails out of the re-render, so only arguments that are a new object,
 // array or computed number each time keep the loop going.
 function isFreshValue(argument: Expression, checker: CheckerAdapter): boolean {
-  const value = withoutParentheses(argument);
+  const value = unwrapExpression(argument);
   if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value) || ts.isNewExpression(value))
     return true;
   if (ts.isCallExpression(value)) {
@@ -256,7 +262,7 @@ function checkEffectLoops(
 ) {
   for (const effect of effects) {
     if (!hasNoDependencies(effect, checker)) continue;
-    const callback = functionBodyOf(effect.arguments[0], checker);
+    const callback = functionBodyOf(unwrapExpression(effect.arguments[0]), checker);
     const setterCall = callback && unconditionalSetterCall(callback.body, checker);
     if (!setterCall) continue;
     findings.push(

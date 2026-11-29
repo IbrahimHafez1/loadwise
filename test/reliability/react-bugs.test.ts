@@ -75,6 +75,37 @@ test('react-async-effect-callback reports an async effect and accepts an inner a
   );
 });
 
+test('react-async-effect-callback recognizes aliased React hooks and wrapped callbacks', () => {
+  const callback = '(async () => {}) as () => void';
+  for (const binding of [
+    "const { useEffect: effect } = require('react');",
+    "import * as React from 'react'; const effect = React['useEffect'];",
+  ]) {
+    assert.deepEqual(ruleIds(`${binding} effect(${callback}, []);`), ['react-async-effect-callback'], binding);
+  }
+  for (const binding of [
+    "const { useEffect: effect } = require('./hooks');",
+    "import * as React from 'react'; let effect = React['useEffect'];",
+    "function require(module: string) { return { useEffect: (callback: () => void) => callback() }; } const { useEffect: effect } = require('react');",
+  ]) {
+    assert.deepEqual(ruleIds(`${binding} effect(${callback}, []);`), [], binding);
+  }
+});
+
+test('react-effect-sets-state-every-render recognizes a static React member and wrapped setter values', () => {
+  const view = (statement: string) => `import * as React from 'react';
+    export function View() {
+      const [items, setItems] = React.useState<number[]>([]);
+      ${statement}
+      return null;
+    }`;
+  assert.deepEqual(ruleIds(view("React['useEffect'](() => { setItems([1] as number[]); });")), [
+    'react-effect-sets-state-every-render',
+  ]);
+  assert.deepEqual(ruleIds(view("React['useEffect'](() => { setItems(items as number[]); });")), []);
+  assert.deepEqual(ruleIds(view("React['useEffect'](() => { setItems([1] as number[]); }, []);")), []);
+});
+
 test('react-state-mutated-in-place reports a mutation passed to its own setter', () => {
   const source = (statements: string) => `${reactImport}export function View() {
     const [items, setItems] = useState<number[]>([]);
