@@ -79,3 +79,12 @@ test('an uncalled function in a multi-declaration initializer does not run', () 
     `${configure} const reset = (axios.defaults.timeout = 0), other = 1; ${request}`,
   ]);
 });
+
+test('a load-time construction before a constant handler is declared cannot call it', () => {
+  const constant = `export const read = async () => { await ${request} };`;
+  assertCounts(0, [`new Date(); ${configure} ${constant}`]);
+  assertCounts(1, [
+    `new Date(); ${configure} ${handler}`,
+    `${configure} ${constant} axios.defaults.timeout = 0; new Date(); ${configure}`,
+  ]);
+});
