@@ -7,6 +7,7 @@ import {
   testPathKindInProject,
 } from '../../shared/analysis/execution-context.js';
 import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
+import { originalProgram } from '../site-fixes/isolated-program.js';
 import type { Node, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
 
@@ -25,9 +26,8 @@ const WATCHED_DIRECTIVE = /@ts-(?:ignore|expect-error|nocheck)/;
 const RUNNER_MODIFIERS = new Set(['concurrent', 'sequential', 'serial', 'parallel', 'describe']);
 
 // A runner imported under another name (`import { test as nodeTest } from 'node:test'`) is still a runner.
-function runnerNamesOf(sourceFile: SourceFile): { runnerNames: Set<string>; nodeRunnerNames: Set<string> } {
+function runnerNamesOf(sourceFile: SourceFile): Set<string> {
   const runnerNames = new Set(FOCUSABLE_RUNNERS);
-  const nodeRunnerNames = new Set<string>();
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement)) continue;
     const { importClause, moduleSpecifier } = statement;
@@ -35,17 +35,15 @@ function runnerNamesOf(sourceFile: SourceFile): { runnerNames: Set<string>; node
     const importsNodeTest = ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text === 'node:test';
     if (importsNodeTest && importClause.name) {
       runnerNames.add(importClause.name.text);
-      nodeRunnerNames.add(importClause.name.text);
     }
     const bindings = importClause.namedBindings;
     if (!bindings || !ts.isNamedImports(bindings)) continue;
     for (const specifier of bindings.elements) {
       if (specifier.isTypeOnly || !FOCUSABLE_RUNNERS.has((specifier.propertyName ?? specifier.name).text)) continue;
       runnerNames.add(specifier.name.text);
-      if (importsNodeTest) nodeRunnerNames.add(specifier.name.text);
     }
   }
-  return { runnerNames, nodeRunnerNames };
+  return runnerNames;
 }
 
 function isTestExpressionWrapper(
@@ -140,6 +138,16 @@ function readOnlyOption(options: ts.ObjectLiteralExpression): boolean | undefine
   for (const property of options.properties.toReversed()) {
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapTestExpression(property.expression);
+      if (
+        ts.isStringLiteralLike(spread) ||
+        ts.isNumericLiteral(spread) ||
+        ts.isBigIntLiteral(spread) ||
+        spread.kind === ts.SyntaxKind.NullKeyword ||
+        spread.kind === ts.SyntaxKind.TrueKeyword ||
+        spread.kind === ts.SyntaxKind.FalseKeyword
+      ) {
+        continue;
+      }
       if (!ts.isObjectLiteralExpression(spread)) return false;
       const value = readOnlyOption(spread);
       if (value !== undefined) return value;
@@ -160,19 +168,103 @@ function readOnlyOption(options: ts.ObjectLiteralExpression): boolean | undefine
   }
 }
 
-function hasFocusedTestOptions(
-  node: Node,
-  runnerNames: ReadonlySet<string>,
-  nodeRunnerNames: ReadonlySet<string>,
-): boolean {
-  if (!ts.isCallExpression(node) || !isFocusableRunner(node.expression, runnerNames)) return false;
+function requiresNodeTest(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
+  if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const))
+    return false;
+  const initializer = unwrapTestExpression(declaration.initializer);
+  if (!initializer || !ts.isCallExpression(initializer) || initializer.arguments.length !== 1) return false;
+  const {
+    expression,
+    arguments: [module],
+  } = initializer;
+  return (
+    ts.isIdentifier(expression) &&
+    expression.text === 'require' &&
+    !checker.getSymbolAtLocation(expression)?.declarations?.length &&
+    ts.isStringLiteralLike(module) &&
+    module.text === 'node:test'
+  );
+}
+
+function nodeContextRegistration(receiver: Node, checker: ts.TypeChecker): Node | undefined {
+  const identifier = unwrapTestExpression(receiver);
+  if (!ts.isIdentifier(identifier)) return;
+  const parameter = checker.getSymbolAtLocation(identifier)?.valueDeclaration;
+  if (!parameter || !ts.isParameter(parameter)) return;
+  const callback = parameter.parent;
+  if ((!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) || callback.parameters[0] !== parameter)
+    return;
+  const argument = outerTestExpression(callback);
+  const parentCall = argument.parent;
+  if (!ts.isCallExpression(parentCall) || parentCall.arguments.length > 3 || parentCall.arguments.at(-1) !== argument)
+    return;
+  const parentRunner = unwrapTestExpression(parentCall.expression);
+  return isMemberAccess(parentRunner) && focusedMemberName(parentRunner) === 'only'
+    ? parentRunner.expression
+    : parentRunner;
+}
+
+function optionRunnerKind(
+  expression: Node,
+  checker: ts.TypeChecker,
+): 'node-test' | 'node-suite' | 'vitest' | undefined {
+  const callee = unwrapTestExpression(expression);
+  if (isMemberAccess(callee) && ['concurrent', 'sequential'].includes(focusedMemberName(callee) ?? '')) {
+    if (optionRunnerKind(callee.expression, checker) === 'vitest') return 'vitest';
+    return;
+  }
+  if (isMemberAccess(callee) && focusedMemberName(callee) === 'test') {
+    const runner = nodeContextRegistration(callee.expression, checker);
+    if (runner && optionRunnerKind(runner, checker) === 'node-test') return 'node-test';
+    return;
+  }
+  if (!ts.isIdentifier(callee)) return;
+  const declaration = checker.getSymbolAtLocation(callee)?.declarations?.[0];
+  if (!declaration) return;
+  if (ts.isVariableDeclaration(declaration) && requiresNodeTest(declaration, checker)) return 'node-test';
+  const imported = optionRunnerImport(declaration, checker);
+  if (!imported) return;
+  const { moduleName, exportName } = imported;
+  if (moduleName === 'node:test') {
+    if (exportName === 'test' || exportName === 'it' || exportName === 'default') return 'node-test';
+    if (exportName === 'describe' || exportName === 'suite') return 'node-suite';
+  }
+  if (moduleName === 'vitest' && FOCUSABLE_RUNNERS.has(exportName)) return 'vitest';
+}
+
+function optionRunnerImport(
+  declaration: ts.Declaration,
+  checker: ts.TypeChecker,
+): { moduleName: string; exportName: string } | undefined {
+  if (ts.isBindingElement(declaration) && ts.isVariableDeclaration(declaration.parent.parent)) {
+    if (
+      !declaration.initializer &&
+      !declaration.dotDotDotToken &&
+      requiresNodeTest(declaration.parent.parent, checker)
+    ) {
+      const name = declaration.propertyName ?? declaration.name;
+      if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return { moduleName: 'node:test', exportName: name.text };
+    }
+  } else if (ts.isImportSpecifier(declaration) || ts.isImportClause(declaration)) {
+    const importClause = ts.isImportClause(declaration) ? declaration : declaration.parent.parent;
+    if (importClause.isTypeOnly || (ts.isImportSpecifier(declaration) && declaration.isTypeOnly)) return;
+    const module = importClause.parent.moduleSpecifier;
+    if (!ts.isStringLiteral(module)) return;
+    const exportName = ts.isImportSpecifier(declaration)
+      ? (declaration.propertyName ?? declaration.name).text
+      : 'default';
+    return { moduleName: module.text, exportName };
+  }
+}
+
+function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
+  if (!ts.isCallExpression(node)) return false;
   const first = unwrapTestExpression(node.arguments[0]);
   const second = unwrapTestExpression(node.arguments[1]);
-  const callee = unwrapTestExpression(node.expression);
-  const isNodeRunner = ts.isIdentifier(callee) && nodeRunnerNames.has(callee.text);
-  if (!isNodeRunner && (!first || !ts.isStringLiteralLike(first))) return false;
-  const options = isNodeRunner && first && ts.isObjectLiteralExpression(first) ? first : second;
-  return Boolean(options && ts.isObjectLiteralExpression(options) && readOnlyOption(options));
+  const options = first && ts.isObjectLiteralExpression(first) ? first : second;
+  if (!options || !ts.isObjectLiteralExpression(options) || !readOnlyOption(options)) return false;
+  const runnerKind = optionRunnerKind(node.expression, originalProgram(sourceFile).getTypeChecker());
+  return runnerKind === 'vitest' ? options === second : runnerKind === 'node-test' || runnerKind === 'node-suite';
 }
 
 function findingAt(
@@ -205,12 +297,12 @@ function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {
   const kind = testPathKindInProject(sourceFile.fileName, () => file);
   if (kind !== 'test-file' && kind !== 'test-directory' && kind !== 'e2e' && !hasTestCaseFileName(file)) return [];
   const findings: Finding[] = [];
-  const { runnerNames, nodeRunnerNames } = runnerNamesOf(sourceFile);
+  const runnerNames = runnerNamesOf(sourceFile);
   walkNodes(sourceFile, (node) => {
     if (
       !isFocusedMember(node, runnerNames) &&
       !isJasmineFocusedCall(node) &&
-      !hasFocusedTestOptions(node, runnerNames, nodeRunnerNames)
+      !hasFocusedTestOptions(node, sourceFile)
     ) {
       return;
     }

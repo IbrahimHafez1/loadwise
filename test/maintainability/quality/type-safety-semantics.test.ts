@@ -96,7 +96,7 @@ test('double-type-assertion keeps reading the inner assertion through parenthese
 
 test('focused-test-committed reads the effective only option on known runners', () => {
   const source = [
-    "import { test as nodeTest } from 'node:test';",
+    "import { test, test as nodeTest } from 'node:test';",
     "nodeTest('a', { only: true }, () => {});",
     "test('b', { ...options, ['only']: (true as const) }, () => {});",
     "test('c', { only: false, ...{ only: true } }, () => {});",
@@ -136,4 +136,57 @@ test('focused-test-committed recognizes options-first and dynamic titles for nod
     'check({ only: true, ...options }, () => {});',
   ].join('\n');
   assert.deepEqual(focusedLines(source), [2, 3, 4, 7]);
+});
+
+test('focused-test-committed traces Node options to actual bindings, including CommonJS', () => {
+  const source = [
+    "const check = require('node:test');",
+    "const { test: sub } = require('node:test');",
+    'check({ only: true }, () => {});',
+    'sub(title, { only: true }, () => {});',
+    'function inspect(check) { check({ only: true }); }',
+    "function fake(require) { const check = require('node:test'); check({ only: true }); }",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source, 'src/a.test.cjs'), [3, 4]);
+});
+
+test('focused-test-committed checks Node subtests on a proven test context', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('parent', async (context) => {",
+    '  context.runOnly(true);',
+    "  await context.test('child', { only: true }, () => {});",
+    "  function inspect(context) { context.test('fake', { only: true }, () => {}); }",
+    '});',
+    'function inspect(check) { check({ only: true }); }',
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [4]);
+});
+
+test('focused-test-committed checks real runner options and leaves AVA macros alone', () => {
+  const source = [
+    "import test from 'ava';",
+    "import { test as check } from 'vitest';",
+    "test('macro', { only: true, exec(context) { context.pass(); } });",
+    "check('focused', { only: true, ...null, ...false, ...0, ...'literal' }, () => {});",
+    "check('unknown', { only: true, ...options }, () => {});",
+    "test.only('focused AVA', () => {});",
+    "check.concurrent('focused Vitest', { only: true }, () => {});",
+    "function inspect(check) { check('ordinary', { only: true }, () => {}); }",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [4, 6, 7]);
+});
+
+test('focused-test-committed accepts Vitest suite aliases and dynamic test titles', () => {
+  const source = [
+    "import { describe as group, suite as collection, test as check, it as verify } from 'vitest';",
+    'group(title, { only: true }, () => {});',
+    "collection('collection', { only: true }, () => {});",
+    'check(title, { only: true }, () => {});',
+    'verify(() => {}, { only: true }, () => {});',
+    'check({ only: true }, () => {});',
+    'function inspect(group) { group(title, { only: true }, () => {}); }',
+    'function inspectTest(check) { check(title, { only: true }, () => {}); }',
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [2, 3, 4, 5]);
 });
