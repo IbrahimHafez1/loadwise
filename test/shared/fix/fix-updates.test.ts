@@ -168,6 +168,34 @@ for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
   });
 }
 
+test('rollback keeps an editor save made while the new file is locked', (context) => {
+  const root = folder(context);
+  const file = path.join(root, 'created.ts');
+  const existing = path.join(root, 'existing.ts');
+  fs.writeFileSync(existing, 'before');
+  context.mock.method(fs, 'renameSync', () => {
+    throw systemError('EIO');
+  });
+  const unlink = fs.unlinkSync;
+  let attempts = 0;
+  context.mock.method(fs, 'unlinkSync', (target: string) => {
+    if (target !== file) return unlink(target);
+    attempts++;
+    fs.writeFileSync(file, 'editor text');
+    throw systemError('EBUSY');
+  });
+  assert.throws(
+    () =>
+      writeFixUpdates([
+        { file, before: undefined, after: newText },
+        { file: existing, before: 'before', after: 'after' },
+      ]),
+    { message: 'EIO: test failure Review files that could not be restored: ' + file },
+  );
+  assert.equal(attempts, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'editor text');
+});
+
 test('a staged name that cannot be removed after linking rolls the new file back', (context) => {
   const root = folder(context);
   // Only a linked file has its staged name removed by unlinkSync.

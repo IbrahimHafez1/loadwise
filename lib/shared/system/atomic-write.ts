@@ -30,8 +30,14 @@ function renameWithRetry(from: string, to: string): void {
   retryTransientErrors(() => fs.renameSync(from, to));
 }
 
-function unlinkWithRetry(filename: string): void {
-  retryTransientErrors(() => fs.unlinkSync(filename));
+// The file can change during a backoff, so `assertStillRemovable` runs before every retry and throws to keep it.
+function unlinkWithRetry(filename: string, assertStillRemovable?: () => void): void {
+  let retrying = false;
+  retryTransientErrors(() => {
+    if (retrying) assertStillRemovable?.();
+    retrying = true;
+    fs.unlinkSync(filename);
+  });
 }
 
 // `mode` sets the file's permissions; without it a replaced file keeps its own.

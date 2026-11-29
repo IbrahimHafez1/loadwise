@@ -133,9 +133,13 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
   } catch (error) {
     const unrestored: string[] = [];
     for (const { file, before, after, temporary } of written.reverse()) {
+      const hasChanged = (): boolean => realTarget(file) !== file || currentText(file) !== after;
       try {
-        if (realTarget(file) !== file || currentText(file) !== after) unrestored.push(file);
-        else if (before === undefined) unlinkWithRetry(file);
+        if (hasChanged()) unrestored.push(file);
+        else if (before === undefined)
+          unlinkWithRetry(file, () => {
+            if (hasChanged()) throw new Error('File changed during rollback: ' + file);
+          });
         else {
           fs.writeFileSync(temporary, before, { flag: 'wx', mode: fs.statSync(file).mode });
           renameWithRetry(temporary, file);
