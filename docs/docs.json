@@ -266,6 +266,7 @@
                   "rules/stream-pipe-unhandled-error",
                   "rules/swallowed-error",
                   "rules/switch-not-exhaustive",
+                  "rules/test-cleanup-after-await",
                   "rules/throw-non-error",
                   "rules/typeorm-transaction-client-escape",
                   "rules/unbounded-promise-all",

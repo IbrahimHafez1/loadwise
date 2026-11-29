@@ -112,6 +112,11 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: 'switch (status) {\n  case "paid": return 1;\n  case "open": return 2;\n  default: throw new Error(status);\n}',
     note: 'Add the missing cases, or a default that throws so a new member cannot fall through unnoticed.',
   },
+  'test-cleanup-after-await': {
+    before: "const child = spawn('node', ['worker.js']);\nawait once(child.stdout, 'data');\nchild.kill();",
+    code: "const child = spawn('node', ['worker.js']);\nt.after(() => child.kill());\nawait once(child.stdout, 'data');",
+    note: 'Register cleanup before waiting, so a rejection cannot leave the worker running.',
+  },
   'throw-non-error': {
     before: "throw 'order not found';",
     code: "throw new Error('order not found');",
