@@ -201,14 +201,31 @@ function failureMessage(member: string): string {
 
 function checkChildProcesses(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   if (!sourceFile.text.includes('child_process') || isIgnoredSource(sourceFile, file)) return [];
-  const findings: Finding[] = [];
   const requireBindings: RequireBindings = new Map();
+  // Without execution-order proof, a write anywhere in the file makes a module lookup uncertain.
+  const writtenMembers = new Set<string>();
+  const calls: { call: CallExpression; member: string }[] = [];
   walkNodes(sourceFile, (node: Node) => {
-    if (!ts.isCallExpression(node)) return;
-    const member = spawnedMember(node, checker, requireBindings);
-    if (!member || !lacksErrorListener(node, checker)) return;
-    findings.push(findingAt(sourceFile, file, node, 'child-process-without-error-listener', failureMessage(member)));
+    if (ts.isCallExpression(node)) {
+      const member = spawnedMember(node, checker, requireBindings);
+      if (member) calls.push({ call: node, member });
+      return;
+    }
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+    const member = staticMemberName(node);
+    if (!member || (!alwaysEmitting.has(member) && !callbackAccepting.has(member))) return;
+    if (!ts.isAssignmentTarget(node)) return;
+    const owner = moduleExport(node.expression, checker, requireBindings);
+    if (owner?.module === 'child_process' && owner.exported === '*') writtenMembers.add(member);
   });
+  const findings: Finding[] = [];
+  for (const { call, member } of calls) {
+    const callee = unwrapExpression(call.expression);
+    if (writtenMembers.has(member) && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)))
+      continue;
+    if (!lacksErrorListener(call, checker)) continue;
+    findings.push(findingAt(sourceFile, file, call, 'child-process-without-error-listener', failureMessage(member)));
+  }
   return findings;
 }
 

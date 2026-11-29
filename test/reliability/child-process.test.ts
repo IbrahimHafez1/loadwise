@@ -123,6 +123,19 @@ test('child-process-without-error-listener ignores reassigned module bindings', 
   ]);
 });
 
+test('child-process-without-error-listener ignores replaced methods on the module object', () => {
+  const requireModule = "const cp = require('child_process');\n";
+  assertQuiet([
+    requireModule + "cp.spawn = () => {};\ncp['spawn']('ls');",
+    requireModule + "const alias = cp;\nalias['spawn'] = () => {};\ncp.spawn('ls');",
+  ]);
+  assertFlagged([
+    requireModule + "cp['spawn']('ls');",
+    requireModule + "cp.fork = () => {};\ncp['spawn']('ls');",
+    requireModule + "const other = { spawn() {} };\nother.spawn = () => {};\ncp['spawn']('ls');",
+  ]);
+});
+
 test('child-process-without-error-listener reads bracket member calls and wrapped event names', () => {
   assertFlagged(
     [
