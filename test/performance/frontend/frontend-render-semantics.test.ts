@@ -241,3 +241,10 @@ test('react-component-defined-in-component keeps a clearing assignment across in
   assert.deepEqual(names(nested(component('void restore();'))), ['Row']);
   assert.deepEqual(names(nested(component('content = <Row />;'))), ['Row']);
 });
+
+test('angular-ngfor-missing-trackby reads trackBy after a member named as', () => {
+  for (const iterable of ['model.as', 'model?.as']) {
+    assert.equal(untracked(`<li *ngFor="let item of ${iterable} trackBy: byId">x</li>`).length, 0, iterable);
+  }
+  assert.equal(untracked('<li *ngFor="let item of items; index as trackBy byId">x</li>').length, 1);
+});

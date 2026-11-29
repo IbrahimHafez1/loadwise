@@ -39,8 +39,8 @@ const STATIC_ARRAY_SOURCE = new RegExp(
   String.raw`\bof\s+\[\s*(?:${LITERAL_ITEM}\s*(?:,\s*${LITERAL_ITEM}\s*)*)?\](?:\s+as\s+[\w$]+)?\s*(?:;|$)`,
 );
 // A `trackBy` binding in the microsyntax (`trackBy: fn` or `trackBy fn`), not a property or a `let` or `as` local of
-// that name. String literals are blanked before matching.
-const TRACK_BY = /(?<![.\w$])(?<!\b(?:let|as)\s+)trackBy(?:\s*:|\s+[\w$])/;
+// that name, though one after a member named `as` is still a binding. String literals are blanked before matching.
+const TRACK_BY = /(?<![.\w$])(?<!(?<![.\w$])(?:let|as)\s+)trackBy(?:\s*:|\s+[\w$])/;
 const QUOTED_TEXT = /'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`/g;
 // A terminated comment, or an unterminated `<!--` and everything after it, so no `<!--` survives.
 const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
