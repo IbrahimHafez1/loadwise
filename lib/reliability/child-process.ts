@@ -102,6 +102,39 @@ function moduleExport(
   return requiredModule(node, checker);
 }
 
+function memberWriteOwner(
+  expression: Expression,
+  checker: CheckerAdapter,
+  bindings: RequireBindings,
+): ModuleBinding | undefined {
+  const owner = moduleExport(expression, checker, bindings);
+  if (owner) return owner;
+  const alias = unwrapExpression(expression);
+  if (!ts.isIdentifier(alias)) return;
+  const declaration = checker.getSymbolAtLocation(alias)?.valueDeclaration;
+  if (
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    !ts.isVariableDeclarationList(declaration.parent) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const initializer = unwrapExpression(declaration.initializer);
+  const statement = declaration.parent.parent;
+  if (!initializer || !ts.isIdentifier(initializer) || !ts.isVariableStatement(statement)) return;
+  const source = checker.getSymbolAtLocation(initializer)?.valueDeclaration;
+  // A direct alias captures the initialized namespace. Use the cached proof that the source was never reassigned.
+  if (!source || !ts.isVariableDeclaration(source) || !source.initializer) return;
+  const sourceStatement = source.parent.parent;
+  if (
+    ts.isVariableStatement(sourceStatement) &&
+    ts.isSourceFile(statement.parent) &&
+    sourceStatement.parent === statement.parent &&
+    sourceStatement.pos < statement.pos
+  )
+    return requiredBinding(initializer, checker, bindings);
+}
+
 function spawnedMember(call: CallExpression, checker: CheckerAdapter, bindings: RequireBindings): string | undefined {
   const origin = moduleExport(call.expression, checker, bindings);
   if (origin?.module !== 'child_process' || origin.exported === undefined) return;
@@ -251,7 +284,7 @@ function checkChildProcesses(sourceFile: SourceFile, file: string, checker: Chec
     if (!member || (!alwaysEmitting.has(member) && !callbackAccepting.has(member))) return;
     const position = memberWritePosition(node);
     if (position === undefined) return;
-    const owner = moduleExport(node.expression, checker, requireBindings);
+    const owner = memberWriteOwner(node.expression, checker, requireBindings);
     if (owner?.module !== 'child_process' || owner.exported !== '*') return;
     firstMemberWrite.set(member, Math.min(firstMemberWrite.get(member) ?? position, position));
   });

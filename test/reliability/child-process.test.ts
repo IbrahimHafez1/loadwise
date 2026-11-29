@@ -128,6 +128,8 @@ test('child-process-without-error-listener ignores replaced methods on the modul
   assertQuiet([
     requireModule + "cp.spawn = () => {};\ncp['spawn']('ls');",
     requireModule + "const alias = cp;\nalias['spawn'] = () => {};\ncp.spawn('ls');",
+    "var cp = require('child_process');\nconst alias = cp;\nalias.spawn = () => {};\ncp.spawn('ls');",
+    "let cp = require('child_process');\nconst alias = cp;\nalias['spawn'] = () => {};\ncp['spawn']('ls');",
   ]);
   assertFlagged([
     requireModule + "cp['spawn']('ls');",
@@ -135,6 +137,12 @@ test('child-process-without-error-listener ignores replaced methods on the modul
     requireModule + "const child = cp['spawn']('ls');\ncp.spawn = () => {};",
     requireModule + "cp.fork = () => {};\ncp['spawn']('ls');",
     requireModule + "const other = { spawn() {} };\nother.spawn = () => {};\ncp['spawn']('ls');",
+    requireModule +
+      "let other = require('child_process');\nother = { spawn() {} };\nconst alias = other;\nalias.spawn = () => {};\ncp.spawn('ls');",
+    "const alias = other;\nvar other = require('child_process');\n" +
+      requireModule +
+      "if (alias) alias.spawn = () => {};\ncp.spawn('ls');",
+    requireModule + "const run = cp.spawn;\ncp.spawn = () => {};\nrun('ls');",
   ]);
 });
 
