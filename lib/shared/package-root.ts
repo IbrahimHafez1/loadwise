@@ -4,6 +4,7 @@ import path from 'node:path';
 interface LoadwiseManifest {
   name: string;
   version: string;
+  homepage: string;
 }
 
 // The build emits into dist/, but the manifest, polyglot rules, schema and vendored compiler stay at
