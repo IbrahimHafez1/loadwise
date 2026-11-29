@@ -156,3 +156,27 @@ test('license continuation paragraphs without another marker are copied and comp
   fs.writeFileSync(path.join(root, 'update.ts'), notice.replace('granted', 'withheld') + template);
   assert.equal(build(), undefined);
 });
+
+test('detached lint and formatting pragmas stay out of the generated helper', (context) => {
+  const header = '// SPDX-License-Identifier: MIT\n\n';
+  const continuation = '// The word eslint-disable here is part of the notice.\n\n';
+  const detachedPragmas =
+    [
+      '/* eslint-disable no-console */',
+      '// oxlint-disable-next-line no-console',
+      '// prettier-ignore',
+      '/** @format */',
+    ].join('\n\n') + '\n\n';
+  const { build } = fixture(context, header + continuation + detachedPragmas + template);
+  const created = build()?.changes.find((change) => change.create);
+  assert.ok(created);
+  assert.ok(created.after.startsWith(header + continuation));
+  assert.doesNotMatch(created.after, /eslint-disable no-console|oxlint-disable|prettier-ignore|@format/);
+});
+
+test('a continuation paragraph sharing a comment with a lint pragma stays manual', (context) => {
+  const notice = '// SPDX-License-Identifier: MIT\n\n';
+  const mixed = '/* eslint-disable no-console\n * Permission to redistribute is hereby granted.\n */\n\n';
+  const { build } = fixture(context, notice + mixed + template);
+  assert.equal(Boolean(build()), false);
+});

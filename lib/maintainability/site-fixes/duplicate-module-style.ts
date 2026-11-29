@@ -7,6 +7,8 @@ const camelStem = /^[a-z][a-z\d]*[A-Z][A-Za-z\d]*$/;
 const separatedStem = /[-_]/;
 const compilerDirective =
   /@ts-(?:no)?check\b|@ts-(?:ignore|expect-error)\b|@jsx(?:frag|importsource|runtime)?\b|^\/\/\/\s*<(?:reference|amd-)\b/im;
+const toolingDirective =
+  /^(?:(?:eslint|oxlint)-(?:disable(?:-next-line|-line)?|enable)|eslint(?:-env)?|prettier-ignore(?:-start|-end)?|@(?:no)?(?:prettier|format))(?=\s|$)/;
 const licenseMarker = /(?:SPDX-License-Identifier\s*:|@license\b|\bcopyright\b)/i;
 
 function moduleStem(helper: string, neighbors: readonly string[]): string {
@@ -34,6 +36,14 @@ function claimedModuleNames(folder: string, claimedModules?: ReadonlySet<string>
   return names;
 }
 
+function commentLines(comment: string): string[] {
+  return comment
+    .replaceAll(/^(?:\/\/|\/\*+)|\*\/$/g, '')
+    .split('\n')
+    .map((line) => line.trim().replace(/^\*\s*/, ''))
+    .filter(Boolean);
+}
+
 function leadingLicense(source: SourceFile): string | undefined {
   const { text } = source;
   const shebang = /^#![^\r\n]*/.exec(text);
@@ -42,15 +52,19 @@ function leadingLicense(source: SourceFile): string | undefined {
   const groups: string[] = [];
   let group: string[] = [];
   let previousEnd = start;
+  let ambiguousDirective = false;
   for (const comment of comments) {
     if (/\n[^\S\n]*\n/.test(text.slice(previousEnd, comment.pos))) {
       if (group.length) groups.push(group.join('\n'));
       group = [];
     }
     const content = text.slice(comment.pos, comment.end);
-    // A comment that contains both a directive and a license cannot be copied intact.
-    if (compilerDirective.test(content)) {
+    const lines = commentLines(content);
+    const includesToolingDirective = lines.some((line) => toolingDirective.test(line));
+    if (compilerDirective.test(content) || includesToolingDirective) {
+      // Keep extraction manual when ignoring this comment could also discard notice text.
       if (licenseMarker.test(content)) return;
+      if (includesToolingDirective && lines.some((line) => !toolingDirective.test(line))) ambiguousDirective = true;
     } else {
       group.push(content);
     }
@@ -58,8 +72,10 @@ function leadingLicense(source: SourceFile): string | undefined {
   }
   if (group.length) groups.push(group.join('\n'));
   const firstNotice = groups.findIndex((entry) => licenseMarker.test(entry));
+  if (firstNotice < 0) return '';
+  if (ambiguousDirective) return;
   // Later preamble paragraphs may continue the notice without another marker.
-  return firstNotice < 0 ? '' : groups.slice(firstNotice).join('\n\n').replaceAll('\r\n', '\n');
+  return groups.slice(firstNotice).join('\n\n').replaceAll('\r\n', '\n');
 }
 
 // Reuse a file header only when all of the code being moved carries the same notice.
