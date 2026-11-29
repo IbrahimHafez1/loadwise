@@ -4,8 +4,8 @@
 // type-checks before and after, rescans, and throws an assertion error when the sample does not
 // behave.
 import assert from 'node:assert/strict';
+import { createTempDirectory, removeTempDirectory } from './temp-project.js';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import { applyFix } from '../../lib/editor/apply-fix.js';
@@ -217,15 +217,6 @@ function applyFinding(pillar: VerifyFixRequest['pillar'], root: string, finding:
   assert.equal(result.error, undefined, 'the fix should apply to the scanned text');
 }
 
-// The rescan runs on a copy at a new path: the Prisma schema and migration caches are keyed by
-// project root and revalidate only every few seconds, so at the same path they could still answer
-// with the text from before the fix.
-function copyProject(root: string) {
-  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-fix-verification-rescan-'));
-  fs.cpSync(root, copy, { recursive: true });
-  return copy;
-}
-
 // `pillar` is 'security', 'performance', 'reliability', 'accessibility' or 'maintainability'; `files` maps relative names to
 // contents (package stubs under node_modules included); `policy` is the optional query or
 // maintainability policy. `migrations: true` also runs the migration checks of `loadwise perf
@@ -233,7 +224,7 @@ function copyProject(root: string) {
 // check: the rescan is their only check, and it reports SQL it cannot parse.
 async function verifyFix(request: VerifyFixRequest) {
   const { pillar, ruleId, files } = request;
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-fix-verification-'));
+  const root = createTempDirectory('loadwise-fix-verification-');
   let rescanRoot: string | undefined;
   try {
     writeProject(root, files);
@@ -249,7 +240,9 @@ async function verifyFix(request: VerifyFixRequest) {
       diagnosticsBefore,
     );
     assert.deepEqual(newDiagnostics, [], `the fixed ${ruleId} code has new type errors`);
-    rescanRoot = copyProject(root);
+    // A new path keeps the rescan from reusing the schema and migration caches of the original project.
+    rescanRoot = createTempDirectory('loadwise-fix-verification-rescan-');
+    fs.cpSync(root, rescanRoot, { recursive: true });
     const findingsAfter = await scanProject({
       ...request,
       root: rescanRoot,
@@ -266,8 +259,8 @@ async function verifyFix(request: VerifyFixRequest) {
     );
     assert.deepEqual(newEntries(rulesAfter, rulesBefore), [], `the fix of ${ruleId} introduced other findings`);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-    if (rescanRoot) fs.rmSync(rescanRoot, { recursive: true, force: true });
+    removeTempDirectory(root);
+    if (rescanRoot) removeTempDirectory(rescanRoot);
   }
 }
 
