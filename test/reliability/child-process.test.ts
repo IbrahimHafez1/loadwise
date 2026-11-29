@@ -131,6 +131,8 @@ test('child-process-without-error-listener ignores replaced methods on the modul
   ]);
   assertFlagged([
     requireModule + "cp['spawn']('ls');",
+    requireModule + "cp.spawn('ls');\ncp.spawn = () => {};",
+    requireModule + "const child = cp['spawn']('ls');\ncp.spawn = () => {};",
     requireModule + "cp.fork = () => {};\ncp['spawn']('ls');",
     requireModule + "const other = { spawn() {} };\nother.spawn = () => {};\ncp['spawn']('ls');",
   ]);

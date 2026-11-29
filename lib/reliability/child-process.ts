@@ -199,11 +199,20 @@ function failureMessage(member: string): string {
   return `This ${member}() child process has no 'error' listener. If the spawn fails (a missing binary, no permission), Node emits 'error' and, with no listener, the parent process crashes. Add child.on('error', ...) or wait with events.once(child, 'exit').`;
 }
 
+function isTopLevelCall(call: CallExpression): boolean {
+  const expression = outermostWrapper(call);
+  const parent = expression.parent;
+  if (ts.isExpressionStatement(parent)) return ts.isSourceFile(parent.parent);
+  if (!ts.isVariableDeclaration(parent) || parent.initializer !== expression) return false;
+  const statement = parent.parent.parent;
+  return ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent);
+}
+
 function checkChildProcesses(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   if (!sourceFile.text.includes('child_process') || isIgnoredSource(sourceFile, file)) return [];
   const requireBindings: RequireBindings = new Map();
-  // Without execution-order proof, a write anywhere in the file makes a module lookup uncertain.
-  const writtenMembers = new Set<string>();
+  // Only direct top-level statements establish order. Other writes can affect any call.
+  const firstMemberWrite = new Map<string, number>();
   const calls: { call: CallExpression; member: string }[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isCallExpression(node)) {
@@ -216,12 +225,27 @@ function checkChildProcesses(sourceFile: SourceFile, file: string, checker: Chec
     if (!member || (!alwaysEmitting.has(member) && !callbackAccepting.has(member))) return;
     if (!ts.isAssignmentTarget(node)) return;
     const owner = moduleExport(node.expression, checker, requireBindings);
-    if (owner?.module === 'child_process' && owner.exported === '*') writtenMembers.add(member);
+    if (owner?.module !== 'child_process' || owner.exported !== '*') return;
+    const target = outermostWrapper(node);
+    const assignment = target.parent;
+    const position =
+      ts.isBinaryExpression(assignment) &&
+      assignment.left === target &&
+      ts.isExpressionStatement(assignment.parent) &&
+      ts.isSourceFile(assignment.parent.parent)
+        ? assignment.pos
+        : Number.NEGATIVE_INFINITY;
+    firstMemberWrite.set(member, Math.min(firstMemberWrite.get(member) ?? position, position));
   });
   const findings: Finding[] = [];
   for (const { call, member } of calls) {
     const callee = unwrapExpression(call.expression);
-    if (writtenMembers.has(member) && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)))
+    const firstWrite = firstMemberWrite.get(member);
+    if (
+      firstWrite !== undefined &&
+      (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+      (!isTopLevelCall(call) || call.pos >= firstWrite)
+    )
       continue;
     if (!lacksErrorListener(call, checker)) continue;
     findings.push(findingAt(sourceFile, file, call, 'child-process-without-error-listener', failureMessage(member)));
