@@ -20,6 +20,20 @@ import type { CheckerAdapter, Finding, ModuleBinding, SymbolAdapter } from '../s
 const alwaysEmitting = new Set(['spawn', 'fork']);
 const callbackAccepting = new Set(['exec', 'execFile']);
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
+// Array methods that run their callback before returning.
+const synchronousIterators = new Set([
+  'every',
+  'filter',
+  'find',
+  'findIndex',
+  'flatMap',
+  'forEach',
+  'map',
+  'reduce',
+  'some',
+]);
+// How many local helper calls deep a listener registration is followed.
+const maxHelperDepth = 4;
 
 type RequireBindingEvidence = {
   binding: ModuleBinding;
@@ -214,6 +228,83 @@ function memberAccessOn(node: Node): Expression | undefined {
     return access;
 }
 
+// `(() => { ... })()`, also through parentheses, `as` or `!`.
+function isImmediatelyInvoked(fn: Node): boolean {
+  const callee = outermostWrapper(fn);
+  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
+}
+
+// `handlers.forEach((handler) => ...)`: runs once per element before the call returns.
+function isIteratorCallback(fn: Node): boolean {
+  const argument = outermostWrapper(fn);
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== argument) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  return synchronousIterators.has(staticMemberName(callee) ?? '');
+}
+
+// `new Promise((resolve, reject) => { ... })`: the executor runs before the constructor returns.
+function isPromiseExecutor(fn: Node, checker: CheckerAdapter): boolean {
+  const argument = outermostWrapper(fn);
+  const parent = argument.parent;
+  return (
+    ts.isNewExpression(parent) &&
+    parent.arguments?.[0] === argument &&
+    isUnshadowedGlobal(unwrapExpression(parent.expression), 'Promise', checker)
+  );
+}
+
+// The declaration a call names when it calls this function: `function attach() {}` or `const attach = () => {}`.
+function helperDeclaration(fn: Node): Node | undefined {
+  if (ts.isFunctionDeclaration(fn)) return fn.name ? fn : undefined;
+  if (!ts.isFunctionExpression(fn) && !ts.isArrowFunction(fn)) return;
+  const initializer = outermostWrapper(fn);
+  const parent = initializer.parent;
+  return ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && parent.initializer === initializer
+    ? parent
+    : undefined;
+}
+
+function callsTo(declaration: Node, scope: Node, checker: CheckerAdapter): CallExpression[] {
+  const calls: CallExpression[] = [];
+  walkNodes(scope, (node) => {
+    if (!ts.isCallExpression(node)) return;
+    const callee = unwrapExpression(node.expression);
+    if (ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.valueDeclaration === declaration)
+      calls.push(node);
+  });
+  return calls;
+}
+
+// The latest position in `scope` from which a local helper runs, if it is called in time at all. A `const` helper
+// exists only after its declaration: a call written before it counts only when something runs that call afterwards.
+function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, depth: number): number | undefined {
+  const declaration = helperDeclaration(fn);
+  if (!declaration || depth >= maxHelperDepth) return;
+  let latest: number | undefined;
+  for (const call of callsTo(declaration, scope, checker)) {
+    const position = runPosition(call, scope, checker, depth + 1);
+    if (position === undefined) continue;
+    const declared =
+      ts.isFunctionDeclaration(declaration) || call.pos >= declaration.end || position >= declaration.end;
+    if (declared) latest = Math.max(position, latest ?? position);
+  }
+  return latest;
+}
+
+// Where in `scope` the node runs, when that is in the same tick: directly, in an immediately invoked function, an
+// array iteration callback, a Promise executor or a local helper that is called there. A callback handed to other
+// code may run too late or never.
+function runPosition(node: Node, scope: Node, checker: CheckerAdapter, depth = 0): number | undefined {
+  for (let current = node.parent; current !== scope; current = current.parent) {
+    if (!ts.isFunctionLike(current)) continue;
+    if (isImmediatelyInvoked(current) || isIteratorCallback(current) || isPromiseExecutor(current, checker)) continue;
+    return helperRunPosition(current, scope, checker, depth);
+  }
+  return node.pos;
+}
+
 // The ways a spawned process is used without being given an error listener or passed on. Any other use of the
 // value (argument, return, property assignment, destructuring) hands it to code this rule cannot see.
 type Use = 'plain' | 'listener' | 'escapes';
@@ -244,7 +335,11 @@ function useOf(reference: Node): Use {
 function declarationLacksErrorListener(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
   const statement = declaration.parent.parent;
   if (!ts.isVariableStatement(statement) || !ts.isIdentifier(declaration.name)) return false;
-  return referencesTo(declaration, statement.parent, checker).every((reference) => useOf(reference) === 'plain');
+  const scope = statement.parent;
+  return referencesTo(declaration, scope, checker).every((reference) => {
+    const use = useOf(reference);
+    return use === 'plain' || (use === 'listener' && runPosition(reference, scope, checker) === undefined);
+  });
 }
 
 // `spawn(...)` on its own, or `spawn(...).unref()`: nothing can have attached a listener.

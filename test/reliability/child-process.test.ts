@@ -227,3 +227,63 @@ test('child-process-without-error-listener recognizes registration inside a coll
     spawnImport + "const child = spawn('ls');\n[onError].forEach((handler) => child.on('error', handler));",
   ]);
 });
+
+test('child-process-without-error-listener ignores error listeners that only a later call would add', () => {
+  assertFlagged(
+    [
+      "const child = spawn('ls');\nfunction later() { child.on('error', onError); }",
+      "const child = spawn('ls');\nconst later = () => child.on('error', onError);",
+      "const child = spawn('ls');\nchild.on('spawn', () => child.on('error', onError));",
+      "const child = spawn('ls');\nclass Watcher { attach() { child.on('error', onError); } }",
+      "function run() { const child = fork('worker.js'); setTimeout(() => { child.on('error', onError); }); }",
+      "class Deferred { constructor(run: (resolve: () => void, reject: () => void) => void) {} }\nconst child = spawn('ls');\nnew Deferred((resolve, reject) => { child.on('error', reject); });",
+    ].map((source) => spawnImport + source),
+  );
+  assertQuiet(
+    [
+      "const child = spawn('ls');\n(() => { child.on('error', onError); })();",
+      "const child = spawn('ls');\n(function () { child.once('error', onError); })();",
+      "const child = spawn('ls');\nawait new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });",
+      "const child = spawn('ls');\nconst attach = () => child.on('error', onError);\nattach();",
+      "function attach() { child.on('error', onError); }\nconst child = spawn('ls');\nattach();",
+      "const child = spawn('ls');\nsetImmediate(() => register(child));",
+    ].map((source) => spawnImport + source),
+  );
+});
+
+test('child-process-without-error-listener follows local helpers and Promise executors only when they run', () => {
+  assertFlagged(
+    [
+      "const child = spawn('ls');\nconst attach = () => child.on('error', onError);\nfunction later() { attach(); }",
+      "const child = spawn('ls');\nfunction attach() { child.on('error', onError); }\nchild.on('spawn', () => attach());",
+      "class Promise { constructor(run: (resolve: () => void, reject: () => void) => void) {} }\nconst child = spawn('ls');\nnew Promise((resolve, reject) => { child.on('error', reject); });",
+    ].map((source) => spawnImport + source),
+  );
+  assertQuiet(
+    [
+      "const child = spawn('ls');\nconst attach = () => child.on('error', onError);\n(() => attach())();",
+      "const child = spawn('ls');\nfunction attach() { child.on('error', onError); }\nfunction start() { attach(); }\nstart();",
+      "const child = spawn('ls');\nlet attach = function () { child.on('error', onError); };\nattach();",
+      "const child = spawn('ls');\nawait new Promise(((resolve, reject) => { child.on('error', reject); }));",
+      "const child = spawn('ls');\nclass Holder { static { child.on('error', onError); } }",
+    ].map((source) => spawnImport + source),
+  );
+});
+
+test('child-process-without-error-listener reads wrapped immediate calls and calls before a helper declaration', () => {
+  assertFlagged(
+    [
+      "const child = spawn('ls');\nattach();\nconst attach = () => child.on('error', onError);",
+      "const child = spawn('ls');\n(() => attach())();\nconst attach = () => child.on('error', onError);",
+    ].map((source) => spawnImport + source),
+  );
+  assertQuiet(
+    [
+      "const child = spawn('ls');\n((() => { child.on('error', onError); }) as () => void)();",
+      "const child = spawn('ls');\n(() => { child.on('error', onError); })!();",
+      "const child = spawn('ls');\nconst start = () => attach();\nconst attach = () => child.on('error', onError);\nstart();",
+      "const child = spawn('ls');\nattach();\nfunction attach() { child.on('error', onError); }",
+      "const child = spawn('ls');\nfunction setup() { const attach = () => child.on('error', onError); attach(); }\nsetup();",
+    ].map((source) => spawnImport + source),
+  );
+});
