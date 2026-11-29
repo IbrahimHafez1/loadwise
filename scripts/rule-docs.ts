@@ -184,8 +184,8 @@ const groupSlug = (group: string): string =>
     .replaceAll(/[^a-z0-9]+/g, '-')
     .replaceAll(/^-|-$/g, '');
 
-// Backslashes are escaped first: otherwise a description's `\|` becomes `\\|`, where the pipe ends the cell.
-const escapeCell = (text: string): string => text.replaceAll('\\', '\\\\').replaceAll('|', '\\|');
+// GitHub removes the table escape before rendering inline Markdown, so preserve existing backslashes.
+const escapeCell = (text: string): string => text.replaceAll('|', '\\|');
 
 function indexRow(page: RulePage): string {
   const rule = `<a id="${page.id}"></a>[\`${page.id}\`](${RULE_DOCS_DIR}/${page.id}.md)`;

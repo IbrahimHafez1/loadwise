@@ -177,8 +177,9 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   assert.deepEqual(devOutput, [], `npm pack should not include tests, scripts or benchmarks: ${devOutput.join(', ')}`);
 });
 
-test('escapeCell keeps a pipe and a backslash from ending a README table cell', () => {
+test('escapeCell escapes GitHub table delimiters while preserving inline Markdown', () => {
   assert.equal(escapeCell('a | b'), 'a \\| b');
-  assert.equal(escapeCell('a \\| b'), 'a \\\\\\| b');
-  assert.equal(escapeCell('C:\\temp'), 'C:\\\\temp');
+  assert.equal(escapeCell('a \\| b'), 'a \\\\| b');
+  assert.equal(escapeCell('`a \\| b`'), '`a \\\\| b`');
+  assert.equal(escapeCell('`C:\\temp` and \\*literal\\*'), '`C:\\temp` and \\*literal\\*');
 });
