@@ -42,8 +42,8 @@ function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | 
 }
 
 // A variable initializer is evidence for the callback only while its binding remains unchanged.
-function stableEffectCallback(expression: Expression | undefined, checker: CheckerAdapter): Expression | undefined {
-  const callback = unwrapExpression(expression);
+function stableEffectCallback(effect: CallExpression, checker: CheckerAdapter): Expression | undefined {
+  const callback = unwrapExpression(effect.arguments[0]);
   if (!callback || !ts.isIdentifier(callback)) return callback;
   const symbol = checker.getSymbolAtLocation(callback);
   const declaration = symbol?.declarations?.[0];
@@ -51,19 +51,39 @@ function stableEffectCallback(expression: Expression | undefined, checker: Check
     return callback;
   if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const) return callback;
 
+  const callbackName = callback.text;
+  const owner = ts.findAncestor(declaration, ts.isFunctionLike);
+  const scope = owner ?? declaration.getSourceFile();
+  const statementList = owner ? ('body' in owner ? owner.body : undefined) : scope;
+  const registration = effect.parent;
+  // Nested execution can reorder writes relative to registration.
+  const straightLineRegistration =
+    ts.isExpressionStatement(registration) &&
+    registration.parent === statementList &&
+    declaration.parent.parent.parent === statementList &&
+    declaration.end <= registration.pos;
+
   function hasWrite(node: Node): boolean {
     if (
       ts.isIdentifier(node) &&
       node.text === callbackName &&
       ts.isAssignmentTarget(node) &&
       checker.getSymbolAtLocation(node) === symbol
-    )
-      return true;
+    ) {
+      const assignment = node.parent;
+      const statement = assignment.parent;
+      const isLaterDirectWrite =
+        straightLineRegistration &&
+        ts.isBinaryExpression(assignment) &&
+        assignment.left === node &&
+        ts.isExpressionStatement(statement) &&
+        statement.parent === statementList &&
+        statement.pos >= registration.end;
+      return !isLaterDirectWrite;
+    }
     return ts.forEachChild(node, hasWrite) ?? false;
   }
 
-  const callbackName = callback.text;
-  const scope = ts.findAncestor(declaration, ts.isFunctionLike) ?? declaration.getSourceFile();
   return hasWrite(scope) ? undefined : callback;
 }
 

@@ -125,7 +125,7 @@ function checkAsyncEffects(
   findings: Finding[],
 ) {
   for (const effect of effects) {
-    const callback = functionBodyOf(stableEffectCallback(effect.arguments[0], checker), checker);
+    const callback = functionBodyOf(stableEffectCallback(effect, checker), checker);
     if (!callback || !isAsync(callback)) continue;
     findings.push(
       findingAt(
@@ -247,7 +247,7 @@ function checkEffectLoops(
 ) {
   for (const effect of effects) {
     if (!hasNoDependencies(effect, checker)) continue;
-    const callback = functionBodyOf(stableEffectCallback(effect.arguments[0], checker), checker);
+    const callback = functionBodyOf(stableEffectCallback(effect, checker), checker);
     const setterCall = callback && unconditionalSetterCall(callback.body, checker);
     if (!setterCall) continue;
     findings.push(

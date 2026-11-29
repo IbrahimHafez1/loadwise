@@ -456,3 +456,29 @@ test('React effect checks do not use the stale initializer of a reassigned callb
     }`;
   assert.deepEqual(ruleIds(source), ['react-async-effect-callback']);
 });
+
+test('React effect checks preserve the callback supplied before a straight-line reassignment', () => {
+  const source = (placement: 'before' | 'after' | 'nested') => {
+    const register = 'effect(load, []); effect(update);';
+    const replace = 'load = () => {}; update = () => {};';
+    const body =
+      placement === 'before'
+        ? replace + register
+        : placement === 'after'
+          ? register + replace
+          : 'function enter() { ' + register + ' } ' + replace + ' enter();';
+    return `
+      import React, { useState } from 'react';
+      const effect = React.useEffect;
+      export function View() {
+        const [, setItems] = useState<number[]>([]);
+        let load: () => void = async () => {};
+        let update = () => { setItems([1]); };
+        ${body}
+        return null;
+      }`;
+  };
+  assert.deepEqual(ruleIds(source('before')), []);
+  assert.deepEqual(ruleIds(source('after')), ['react-async-effect-callback', 'react-effect-sets-state-every-render']);
+  assert.deepEqual(ruleIds(source('nested')), []);
+});
