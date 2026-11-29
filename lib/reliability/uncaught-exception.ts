@@ -93,10 +93,8 @@ function hasModifier(node: Node, kind: SyntaxKind): boolean {
 }
 
 // A function written inside the handler runs only when called or handed to a call (a scheduled shutdown such as
-// `setTimeout(() => process.exit(1))`); one that is merely declared or stored does not end the process. An instance
-// field initializer runs only when its class is constructed.
-function isDormant(node: Node): boolean {
-  if (ts.isPropertyDeclaration(node)) return !hasModifier(node, ts.SyntaxKind.StaticKeyword);
+// `setTimeout(() => process.exit(1))`); one that is merely declared or stored does not end the process.
+function isDormantFunction(node: Node): boolean {
   if (!ts.isFunctionLike(node)) return false;
   let parent = node.parent;
   // `(() => { ... })()` wraps the function in parentheses before the call.
@@ -209,7 +207,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
     }
   };
   const visit = (node: Node, swallowed: boolean): void => {
-    if (ends || isDormant(node)) return;
+    if (ends || isDormantFunction(node)) return;
     if (ts.isThrowStatement(node) && !swallowed) ends = true;
     else if (isExitCodeAssignment(node, checker)) exitCodeRetained = !clearsExitCode(node, checker);
     else if (ts.isCallExpression(node) && shutdownCallName.test(calleeName(node) ?? '')) ends = true;

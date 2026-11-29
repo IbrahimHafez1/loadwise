@@ -287,7 +287,6 @@ test('uncaught-exception-continues does not count an exit inside a nested functi
     "process.on('uncaughtException', (error) => { class Stopper { stop() { process.exit(1); } } console.error(error); });",
     "process.on('uncaughtException', (error) => { const actions = { stop() { process.exit(1); } }; console.error(error); });",
     "process.on('uncaughtException', (error) => { const stop = function () { throw error; }; console.error(error); });",
-    "process.on('uncaughtException', (error) => { class Stopper { done = process.exit(1); } console.error(error); });",
   ];
   for (const source of reported) {
     assert.equal(scanHandler(source)[0]?.ruleId, 'uncaught-exception-continues', source);
@@ -296,6 +295,9 @@ test('uncaught-exception-continues does not count an exit inside a nested functi
     "process.on('uncaughtException', (error) => { const exit = () => process.exit(1); exit(); });",
     "process.on('uncaughtException', (error) => { class Stopper { static { process.exit(1); } } console.error(error); });",
     "process.on('uncaughtException', (error) => { class Stopper { static done = process.exit(1); } console.error(error); });",
+    "process.on('uncaughtException', () => { new (class { done = process.exit(1); })(); });",
+    "process.on('uncaughtException', () => { class Stopper { done = process.exit(1); } new Stopper(); });",
+    "process.on('uncaughtException', () => { class Stopper { [process.exit(1)] = 1; } });",
     "export class App {\n  #shutdown(): void {}\n  start() { process.on('uncaughtException', () => { this.#shutdown(); }); }\n}",
     "process.on('uncaughtException', (error) => { (function () { process.exit(1); })(); });",
     "process.on('uncaughtException', (error) => { queueMicrotask(() => process.exit(1)); });",

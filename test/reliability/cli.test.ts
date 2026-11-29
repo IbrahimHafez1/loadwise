@@ -141,6 +141,9 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
       'let onCrash = (error: unknown) => { console.error(error); };',
       "process['on']('uncaughtException', onCrash);",
       "process['on']('uncaughtException', (error) => { console.error(error); });",
+      "process['on']('uncaughtException', () => { new (class { done = process.exit(1); })(); });",
+      "process['on']('uncaughtException', () => { class Stopper { done = process.exit(1); } new Stopper(); });",
+      "process['on']('uncaughtException', () => { class Stopper { [process.exit(1)] = 1; } });",
     ].join('\n'),
   );
   const scan = loadwise(directory, 'rel', '--engine', engine, '--json');
