@@ -376,10 +376,16 @@ test('loop-index-past-length fix changes <= to < in a bracket length and parenth
   }
 });
 
+test('loop-index-past-length accepts one read from a fresh nonempty block-local array before break', () => {
+  const source =
+    'function scan() { const items = [1]; for (let i = 0; items.length >= i; i++) { use(items[i]); break; } }';
+  assert.deepEqual(ruleIds(source), []);
+});
+
 test('loop-index-past-length reports when a read can run before or despite a break', () => {
   const sources = [
-    'const items = []; for (let i = 0; items.length >= i; i++) { use(items[i]); break; }',
-    'const items = [1]; for (let i = 0; items.length >= i; i++) { use(items[i]); if (i === 0) continue; break; }',
+    'function scan() { const items = []; for (let i = 0; items.length >= i; i++) { use(items[i]); break; } }',
+    'function scan() { const items = [1]; for (let i = 0; items.length >= i; i++) { use(items[i]); if (i === 0) continue; break; } }',
   ];
   for (const source of sources) assert.deepEqual(ruleIds(source), ['loop-index-past-length'], source);
 });

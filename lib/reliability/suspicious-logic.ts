@@ -396,6 +396,31 @@ function inclusiveUpperBound(condition: BinaryExpression, index: string): Expres
   if (kind === ts.SyntaxKind.GreaterThanEqualsToken && isNamed(right, index)) return left;
 }
 
+// A fresh block-local array cannot escape before the first indexed read. Limit this to
+// a linear body so nothing can mutate the array or skip the break before another pass.
+function readsOnceFromFreshArray(loop: ForStatement, receiver: string, index: string): boolean {
+  if (!ts.isBlock(loop.parent) || !ts.isBlock(loop.statement)) return false;
+  const [declarationStatement, firstLoop] = loop.parent.statements;
+  if (firstLoop !== loop || !declarationStatement || !ts.isVariableStatement(declarationStatement)) return false;
+  const { declarationList } = declarationStatement;
+  const [declaration] = declarationList.declarations;
+  if (!(declarationList.flags & ts.NodeFlags.Const) || declarationList.declarations.length !== 1) return false;
+  if (!ts.isIdentifier(declaration.name) || declaration.name.text !== receiver || !declaration.initializer)
+    return false;
+  const array = declaration.initializer;
+  if (!ts.isArrayLiteralExpression(array) || !array.elements.length || !array.elements.every(ts.isLiteralExpression))
+    return false;
+  const { initializer } = loop;
+  if (!initializer || !ts.isVariableDeclarationList(initializer) || !(initializer.flags & ts.NodeFlags.Let))
+    return false;
+  const [readStatement, exitStatement] = loop.statement.statements;
+  if (loop.statement.statements.length !== 2 || !ts.isExpressionStatement(readStatement)) return false;
+  if (!ts.isBreakStatement(exitStatement) || exitStatement.label) return false;
+  const call = readStatement.expression;
+  if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || call.arguments.length !== 1) return false;
+  return isElementRead(call.arguments[0], receiver, index);
+}
+
 function loopIndexPastLength(node: Node): Hit | undefined {
   if (!ts.isForStatement(node)) return;
   const index = loopIndexName(node);
@@ -405,6 +430,7 @@ function loopIndexPastLength(node: Node): Hit | undefined {
   const lengthOf = bound && lengthReceiver(bound);
   const receiver = lengthOf && plainReceiverText(lengthOf);
   if (!receiver || !stepsByOne(node.incrementor, index) || !readsPastLength(node.statement, receiver, index)) return;
+  if (readsOnceFromFreshArray(node, receiver, index)) return;
   const isReversed = condition.operatorToken.kind === ts.SyntaxKind.GreaterThanEqualsToken;
   const boundText = isReversed ? `${receiver}.length >= ${index}` : `${index} <= ${receiver}.length`;
   const strictOperator = isReversed ? '>' : '<';
