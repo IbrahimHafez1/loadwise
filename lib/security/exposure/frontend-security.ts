@@ -9,6 +9,7 @@
 // untrusted when it traces to the URL, the referrer, cookies, a postMessage payload or a form
 // field; other dynamic values are contextual.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
+import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
@@ -244,18 +245,21 @@ function isMarkupEscapingReplace(call: CallExpression) {
 }
 
 // `window.location.hash` -> { root: <window identifier>, path: 'window.location.hash' }.
-function memberChain(node: Expression) {
+function memberChain(node: Expression, includeBracket = false) {
   const names: string[] = [];
   let current = unwrap(node);
-  while (ts.isPropertyAccessExpression(current)) {
-    names.unshift(current.name.text);
+  while (ts.isPropertyAccessExpression(current) || (includeBracket && ts.isElementAccessExpression(current))) {
+    const name =
+      !includeBracket && ts.isPropertyAccessExpression(current) ? current.name.text : staticMemberName(current);
+    if (name === undefined || name.includes('.')) return;
+    names.unshift(name);
     current = unwrap(current.expression);
   }
   return ts.isIdentifier(current) ? { root: current, path: [current.text, ...names].join('.') } : undefined;
 }
 
-function urlControlledLabel(node: Expression, context: SecurityRuleContext) {
-  const chain = memberChain(node);
+function urlControlledLabel(node: Expression, context: SecurityRuleContext, includeBracket = false) {
+  const chain = memberChain(node, includeBracket);
   if (!chain || !declaredInDefaultLibrary(chain.root, context)) return;
   const matches = URL_CONTROLLED_PATHS.some((source) => chain.path === source || chain.path.startsWith(`${source}.`));
   return matches ? `\`${chain.path}\`` : undefined;
@@ -659,4 +663,5 @@ export {
   originModule,
   untrustedMemberLabel,
   unwrap,
+  urlControlledLabel,
 };

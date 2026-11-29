@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { requireNativeSourceFile } from '../types/native-program.js';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import type { Node, SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../../lib/shared/types.js';
 import { findPrismaSchemaFiles } from '../../lib/performance/schema/prisma-schema.js';
@@ -221,11 +221,11 @@ test('a name the checker resolves is never second-guessed', () => {
 });
 
 function withTemporaryRoot(callback: (root: string) => void) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-prisma-config-'));
+  const root = createTempDirectory('loadwise-prisma-config-');
   try {
     callback(root);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 

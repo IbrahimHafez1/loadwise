@@ -126,7 +126,7 @@ test('security request-forgery fixers: upload-client-filename, open-redirect, pa
 
 test('security injection fixers: regex-from-input, pg, mysql, prisma + no-op', () => {
   const rx = runBuilder(injection['regex-from-input'], 'regex-from-input', 'const re = new RegExp(q);\n', 'new RegExp');
-  assert.ok(rx?.after.includes('String(q).replace('));
+  assert.ok(rx?.requiresReview && rx.after.includes('String(q).replace('));
   assert.equal(
     runBuilder(injection['regex-from-input'], 'regex-from-input', "const re = new RegExp('abc');\n", 'new RegExp'),
     undefined,

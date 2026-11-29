@@ -245,6 +245,100 @@ test('no fix is offered for destructuring assignment targets', (context) => {
   }
 });
 
+test('no fix is offered when the input supplies the key of a write', (context) => {
+  for (const statement of [
+    'store[req.body.params[0]] = req.body.params[1];',
+    'store[req.body.params[0]] = 1;',
+    'store[req.body.user.id].count += 1;',
+    'delete store[req.body.params[0]];',
+    'store[req.body.params[0]]++;',
+  ]) {
+    const { result } = fixed(
+      context,
+      `declare const store: Record<string, any>; export function a(req: Req) { ${statement} }`,
+      true,
+    );
+    assert.equal(result, undefined, statement);
+  }
+});
+
+test('no fix is offered when the JSON message supplies the key of a write', (context) => {
+  const body = [
+    'export class Prefs {',
+    '  private _prefs: Record<string, unknown> = {};',
+    '  handle(message: string) {',
+    '    const parsed = JSON.parse(message);',
+    '    this._prefs[parsed.params[0]] = parsed.params[1];',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.equal(fixed(context, body, true).result, undefined);
+});
+
+test('the grouped fix declines an unparenthesized constructor chain', (context) => {
+  const body = 'export function a(req: Req) { return [req.body.user.email, new req.body.user.Ctor()]; }';
+  assert.equal(fixed(context, body, true).result, undefined);
+});
+
+test('the grouped fix preserves valid parenthesized constructors and constructor arguments', (context) => {
+  const body =
+    'export function a(req: Req) { return [req.body.user.email, new (req.body.user.Ctor)(req.body.user.email)]; }';
+  assert.equal(
+    fixed(context, body, true).output,
+    'export function a(req: Req) { return [req.body.user?.email, new (req.body.user?.Ctor)(req.body.user?.email)]; }',
+  );
+});
+
+test('the fix guards every read of the same value in the statement, and a rescan finds nothing to fix', (context) => {
+  const body =
+    'declare function use(a: unknown, b: unknown): void; export function a(req: Req) { use(req.body.params[0], req.body.params[1]); }';
+  const { output } = fixed(context, body, true);
+  assert.equal(
+    output,
+    'declare function use(a: unknown, b: unknown): void; export function a(req: Req) { use(req.body.params?.[0], req.body.params?.[1]); }',
+  );
+  assert.ok(output);
+  assert.deepEqual(analyze(context, output, true).findings, []);
+});
+
+test('the fix leaves reads of other values and nested statements alone', (context) => {
+  const { output } = fixed(
+    context,
+    'export function a(req: Req) { if (req.body.user.email && req.body.other) { return req.body.user.name; } }',
+    true,
+  );
+  assert.equal(
+    output,
+    'export function a(req: Req) { if (req.body.user?.email && req.body.other) { return req.body.user.name; } }',
+  );
+});
+
+test('the fix leaves reads from shadowed callback parameters alone', (context) => {
+  assert.equal(
+    fixed(
+      context,
+      'export function a(req: Req) { return [req.body.user.email, (req: { body: { user: { email: string } } }) => req.body.user.email]; }',
+      true,
+    ).output,
+    'export function a(req: Req) { return [req.body.user?.email, (req: { body: { user: { email: string } } }) => req.body.user.email]; }',
+  );
+});
+
+test('the fix handles a boundary read inside a concise arrow callback', (context) => {
+  assert.equal(
+    fixed(context, 'export function a(req: Req) { return () => req.body.user.email; }', true).output,
+    'export function a(req: Req) { return () => req.body.user?.email; }',
+  );
+});
+
+test('the fix preserves whitespace in bracket keys when matching receivers', (context) => {
+  assert.equal(
+    fixed(context, 'export function a(req: Req) { return [req.body["a b"].email, req.body["ab"].email]; }', true)
+      .output,
+    'export function a(req: Req) { return [req.body["a b"]?.email, req.body["ab"].email]; }',
+  );
+});
+
 test('a read inside an array or object literal that is not assigned still gets the fix', (context) => {
   assert.equal(
     fixed(context, 'export function a(req: Req) { return [req.body.user.email]; }', true).output,

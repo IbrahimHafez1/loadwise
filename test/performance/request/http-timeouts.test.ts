@@ -57,13 +57,33 @@ test('axios default instance without timeout is reported, with timeout or a crea
   assert.equal(findings(`${axiosHeader}async function run() { await axios({ url: '/x' }); }`).length, 1);
   assert.equal(
     findings(`${axiosHeader}async function run() { await axios.post('/x', {}, { signal: undefined }); }`).length,
-    0,
+    1,
   );
   assert.deepEqual(findings(`${axiosHeader}async function run() { await axios.get('/x', { timeout: 5000 }); }`), []);
   assert.deepEqual(
     findings(
       `${axiosHeader}const client = axios.create({ timeout: 1000 });\nasync function run() { await client.get('/x'); }`,
     ),
+    [],
+  );
+});
+
+test('axios default import aliases and static bracket methods are reported', () => {
+  const source = `import http from 'axios';
+async function run() {
+  await http['get']('/x');
+  await http({ url: '/x' });
+}`;
+  assert.equal(findings(source).length, 2);
+});
+
+test('the effective timeout or signal must supply a value', () => {
+  assert.equal(findings("async function run() { await fetch('https://a.test', { signal: undefined }); }").length, 1);
+  assert.equal(findings(`${axiosHeader}async function run() { await axios.get('/x', { timeout: 0 }); }`).length, 1);
+  assert.deepEqual(
+    findings(`${axiosHeader}async function run() {
+      await axios.get('/x', { timeout: 0, signal: AbortSignal.timeout(5000) });
+    }`),
     [],
   );
 });
@@ -101,6 +121,20 @@ test('axios fix adds a timeout', (context) => {
   const { note } = requireFix(finding);
   assert.ok(note);
   assert.match(note, /placeholder/);
+});
+
+test('fix replaces an ineffective limit without adding a duplicate option', (context) => {
+  const { findings: scanned } = scanWithFixes(context, {
+    ...files,
+    'a.ts': `${axiosHeader}export async function run() {
+      await axios['get']('/x', { timeout: 0 });
+      await fetch('https://a.test', { signal: undefined });
+    }`,
+  });
+  const fixes = scanned.filter((finding) => finding.ruleId === rule).map(requireOnlyChange);
+  assert.equal(fixes.length, 2);
+  assert.match(fixes[0].after, /\{ timeout: 10_000 \}/);
+  assert.match(fixes[1].after, /\{ signal: AbortSignal.timeout\(10_000\) \}/);
 });
 
 test('AWS SDK v3 clients without requestHandler timeouts are reported', () => {
