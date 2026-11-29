@@ -1684,6 +1684,44 @@ test('react-state-mutated-in-place skips ??= only on a literal property the stat
   assert.deepEqual(stateReports('({ count: 1 })', '(items as any).other ??= 1; setItems(items);'), mutationRule);
 });
 
+test('react-state-mutated-in-place keeps a ??= proof only through reads that cannot change the property', () => {
+  // The use runs after the setter, so it is reported only when it ends the proof for the next run's logical assignment.
+  const reports = (state: string, use: string, write = 'items.count ??= 1;') =>
+    stateReports(state, `${write} setItems(items); ${use}`);
+  const data = '<{ count?: number | null }>({ count: 1 })';
+  for (const read of ['const current = items.count;', "const current = items['count'];"])
+    assert.deepEqual(reports(data, read), [], read);
+  assert.deepEqual(stateReports(data, 'const current = items.count; items.count ??= 1; setItems(items);'), []);
+  for (const use of [
+    'items.count = null;',
+    'delete items.count;',
+    '[items.count] = [null];',
+    'const clear = (value: { count?: number | null }) => { value.count = null; }; clear(items);',
+  ])
+    assert.deepEqual(reports(data, use), mutationRule, use);
+  const rest = '[...items.count] = [item];';
+  assert.deepEqual(reports('<{ count: number | number[] }>({ count: 0 })', rest, 'items.count &&= 1;'), mutationRule);
+  const getter = `({
+    stored: 1 as number | null,
+    get count(): number | null { const next = this.stored; this.stored = null; return next; },
+    set count(next: number | null) { this.stored = next; },
+  })`;
+  assert.deepEqual(reports(getter, 'const current = items.count;'), mutationRule);
+
+  const typed =
+    "<{ length: number | null; [index: number]: number; forEach: Uint8Array['forEach'] }>(new Uint8Array(1))";
+  const write = 'items.length ??= 1;';
+  const reads =
+    "const size = items.length; const first = items[0]; const again = items['0']; const far = items[4294967296];";
+  assert.deepEqual(reports(typed, reads, write), []);
+  for (const use of [
+    "Object.defineProperty(items, 'length', { value: null, writable: true });",
+    'Object.setPrototypeOf(items, { length: null });',
+    "items.forEach((value, index, list) => { Object.defineProperty(list, 'length', { value: null, writable: true }); });",
+  ])
+    assert.deepEqual(reports(typed, use, write), mutationRule, use);
+});
+
 test('React state checks keep a setter that a logical assignment cannot replace', () => {
   for (const { use, rule } of setterUses) {
     for (const keyword of ['let', 'var'] as const) {

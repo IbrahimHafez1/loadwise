@@ -112,12 +112,19 @@ function isSetBack(use: Identifier, state: object, checker: CheckerAdapter): boo
   return Boolean(argument && ts.isIdentifier(argument) && checker.getSymbolAtLocation(argument) === state);
 }
 
-// The only uses of the state that cannot change `member`, or let other code do so: `setState(state)` and a logical
-// assignment to `state.member` that its initial value skips.
+// A typed array reads these keys from its own elements, so no getter can run.
+function isElementKey(key: string): boolean {
+  const index = Number(key);
+  return Number.isSafeInteger(index) && index >= 0 && String(index) === key;
+}
+
+// The only uses of the state that cannot change `member`, or let other code do so: `setState(state)`, a logical
+// assignment to `state.member` that its initial value skips, and a read of `state.member` or a typed array element.
 function keepsMember(
   use: Identifier,
   member: string,
   skips: (operator: number) => boolean,
+  hasElements: boolean,
   setter: object,
   checker: CheckerAdapter,
 ): boolean {
@@ -127,10 +134,14 @@ function keepsMember(
     const callee = withoutParentheses(parent.expression);
     return ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee) === setter;
   }
-  if (!isAccess(parent) || parent.expression !== value || staticMemberName(parent) !== member) return false;
+  if (!isAccess(parent) || parent.expression !== value) return false;
+  const key = staticMemberName(parent);
+  if (key !== member && !(hasElements && key !== undefined && isElementKey(key))) return false;
   const target = outermostWrapper(parent);
   const write = target.parent;
-  return ts.isBinaryExpression(write) && write.left === target && skips(write.operatorToken.kind);
+  if (key === member && ts.isBinaryExpression(write) && write.left === target && skips(write.operatorToken.kind))
+    return true;
+  return !ts.isAssignmentTarget(target) && !ts.isDeleteExpression(write);
 }
 
 function provesSkip(binding: Node, member: string, operator: number, checker: CheckerAdapter): boolean {
@@ -161,7 +172,8 @@ function provesSkip(binding: Node, member: string, operator: number, checker: Ch
   if (!usesOf(setterElement.name, checker).every((use) => isSetBack(use, state, checker))) return false;
   // No use of an array can make its own `length` nullish, so only replacing the state matters.
   if (list === 'own') return true;
-  return usesOf(binding.name, checker).every((use) => keepsMember(use, member, skips, setter, checker));
+  const hasElements = list === 'inherited';
+  return usesOf(binding.name, checker).every((use) => keepsMember(use, member, skips, hasElements, setter, checker));
 }
 
 // Whether `state.member` certainly holds a value that the logical assignment `operator` does not replace.
