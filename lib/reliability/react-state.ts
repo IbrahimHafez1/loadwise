@@ -3,18 +3,34 @@ import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
 import { staticFalsy, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
+  awaitsPromiseAll,
   finishesBeforeCallerContinues,
+  fulfilledReceiverOf,
   isAwaitedAsyncInvocation,
   isBuiltInMember,
   isCallbackArgument,
+  isMemberReceiver,
+  mayRunAfterSiblings,
   memberNode,
 } from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { isAlwaysInState } from './react-state-initial.js';
+import { alwaysJumps, endsInJump, literalValue } from './switch-fallthrough.js';
+import type { CaseValue, Subject } from './switch-fallthrough.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
-import type { CallExpression, CaseBlock, Expression, Identifier, Node, SourceFile, TypeNode } from 'typescript';
+import type {
+  AwaitExpression,
+  CallExpression,
+  CaseBlock,
+  Expression,
+  Identifier,
+  Node,
+  SourceFile,
+  TryStatement,
+  TypeNode,
+} from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
 interface StateSetter {
@@ -83,10 +99,25 @@ function assignedIdentifiers(sourceFile: SourceFile): Map<string, Identifier[]> 
   return assigned;
 }
 
+function isLoop(node: Node): boolean {
+  return (
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node) ||
+    ts.isWhileStatement(node) ||
+    ts.isDoStatement(node)
+  );
+}
+
+// In a loop around both, source order does not show which runs first: the next pass starts over.
+function sharesLoop(first: Node, second: Node): boolean {
+  return Boolean(ts.findAncestor(first, (node) => isLoop(node) && node.pos <= second.pos && second.end <= node.end));
+}
+
 // A write cannot have replaced the setter yet when it is a later statement of a block that is running the call.
 function isWrittenAfter(call: CallExpression, target: Identifier): boolean {
   const statement = assignmentStatementOf(target, ts.findAncestor(call, ts.isFunctionLike));
-  if (!statement || !ts.isBlock(statement.parent)) return false;
+  if (!statement || !ts.isBlock(statement.parent) || sharesLoop(call, target)) return false;
   return Boolean(ts.findAncestor(call, (node) => node.parent === statement.parent && node.end <= statement.pos));
 }
 
@@ -114,6 +145,31 @@ function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier
   const writes = assignedIdentifiers(declaration.getSourceFile()).get(setter.text) ?? [];
   return writes.every(
     (target) => writtenSymbol(target, checker) !== symbol || keepsFunctionValue(target) || isWrittenAfter(call, target),
+  );
+}
+
+// A callback that runs later reads whatever the state binding holds by then. Unless every write is finished before the
+// callback is passed on, that may not be the value that was changed.
+function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = checker.getSymbolAtLocation(state);
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration) return false;
+  const writes = (assignedIdentifiers(state.getSourceFile()).get(state.text) ?? []).filter(
+    (target) => writtenSymbol(target, checker) === symbol,
+  );
+  if (writes.length === 0) return false;
+  const deferred = ts.findAncestor(call, (node) => {
+    // Callbacks around the declaration, such as a component passed to `memo`, do not capture it.
+    if (node.pos <= declaration.pos && declaration.end <= node.end) return 'quit';
+    return isCallbackArgument(node) && !finishesBeforeCallerContinues(node, checker);
+  });
+  if (!deferred) return false;
+  const registering = ts.findAncestor(deferred.parent, ts.isFunctionLike);
+  return writes.some(
+    (target) =>
+      target.end > deferred.pos ||
+      ts.findAncestor(target, ts.isFunctionLike) !== registering ||
+      sharesLoop(target, deferred),
   );
 }
 
@@ -398,14 +454,13 @@ function exclusiveBranches(node: Node): { condition: Node; first: Node; second: 
     return { condition: node.condition, first: node.whenTrue, second: node.whenFalse };
 }
 
-// A `case` ending this way never runs on into the next one.
-function endsInJump(statements: readonly Node[]): boolean {
-  const last = statements[statements.length - 1];
-  if (!last) return false;
-  if (ts.isBlock(last)) return endsInJump([...last.statements]);
-  return (
-    ts.isBreakStatement(last) || ts.isContinueStatement(last) || ts.isReturnStatement(last) || ts.isThrowStatement(last)
-  );
+function switchSubject(caseBlock: CaseBlock, checker: CheckerAdapter): Subject | undefined {
+  const expression = unwrapExpression(caseBlock.parent.expression);
+  if (!ts.isIdentifier(expression)) return;
+  const symbol = checker.getSymbolAtLocation(expression);
+  if (!symbol) return;
+  const writes = assignedIdentifiers(expression.getSourceFile()).get(expression.text) ?? [];
+  return { symbol, checker, isReassigned: writes.some((target) => writtenSymbol(target, checker) === symbol) };
 }
 
 interface RunningState {
@@ -425,11 +480,23 @@ function walkRunningCode(
   visit: (node: Node, written: object | undefined) => void,
   writtenBy: (node: Node) => object | undefined,
 ) {
+  // What awaited callbacks change, which the caller sees only once the wait is over.
+  let pending = new Set<object>();
+  // Changes known only because a `Promise.all` succeeded, so a `catch` must not rely on them.
+  let successOnly = new Set<object>();
+  const pendingByReceiver = new Map<Node, Set<object>>();
+
   function walk(node: Node): void {
+    if (ts.isCallExpression(node) && isMemberReceiver(node)) walkReceiver(node);
+    else dispatch(node);
+  }
+
+  function dispatch(node: Node) {
     const isNestedFunction = node !== root && ts.isFunctionLike(node);
     if (isNestedFunction && !isCallbackArgument(node) && !isAwaitedAsyncInvocation(node, checker)) return;
     if (node === root) run(node);
     else if (isCallbackArgument(node) && !finishesBeforeCallerContinues(node, checker)) walkDeferred(node);
+    else if (isNestedFunction && mayRunAfterSiblings(node, checker)) walkLater(node);
     else if (mayBeSkipped(node)) walkSkippable(node);
     else if (ts.isCaseBlock(node)) walkCases(node);
     else run(node);
@@ -440,11 +507,18 @@ function walkRunningCode(
     const before = new Set(mutated);
     const afterCases = new Set(before);
     let fallingThrough = new Set<object>();
+    const subject = switchSubject(caseBlock, checker);
+    let enteringValues: CaseValue[] = [];
     for (const clause of caseBlock.clauses) {
+      enteringValues.push(ts.isCaseClause(clause) ? literalValue(clause.expression) : undefined);
       replaceMembers(mutated, new Set([...before, ...fallingThrough]));
       walk(clause);
       for (const symbol of mutated) afterCases.add(symbol);
-      fallingThrough = endsInJump([...clause.statements]) ? new Set() : new Set(mutated);
+      const leaves =
+        endsInJump([...clause.statements]) ||
+        clause.statements.some((statement) => alwaysJumps(statement, enteringValues, subject));
+      fallingThrough = leaves ? new Set() : new Set(mutated);
+      if (leaves) enteringValues = [];
     }
     replaceMembers(mutated, afterCases);
   }
@@ -455,7 +529,9 @@ function walkRunningCode(
     if (exclusive) {
       walk(exclusive.condition);
       walkBranches(exclusive.first, exclusive.second);
-    } else forEachInRunningOrder(node, walk);
+    } else if (ts.isTryStatement(node)) walkTry(node);
+    else forEachInRunningOrder(node, walk);
+    if (ts.isAwaitExpression(node)) settlePending(node);
     // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
     visit(node, written);
   }
@@ -482,8 +558,59 @@ function walkRunningCode(
 
   function walkDeferred(node: Node) {
     const mutatedBefore = new Set(mutated);
+    const outerPending = pending;
+    pending = new Set();
     tryPath(aliases, () => run(node));
+    pending = outerPending;
     replaceMembers(mutated, mutatedBefore);
+  }
+
+  // The callback sees what the promise it follows has done. What it changes itself stays pending for its siblings.
+  function walkLater(callback: Node) {
+    const before = new Set(mutated);
+    const receiver = fulfilledReceiverOf(callback, checker);
+    for (const symbol of (receiver && pendingByReceiver.get(receiver)) ?? []) mutated.add(symbol);
+    const outerPending = pending;
+    pending = new Set();
+    walkSkippable(callback);
+    for (const symbol of mutated) if (!before.has(symbol)) outerPending.add(symbol);
+    for (const symbol of pending) outerPending.add(symbol);
+    pending = outerPending;
+    replaceMembers(mutated, before);
+  }
+
+  // Keeps what one promise leaves pending apart from its siblings, for the step chained onto it.
+  function walkReceiver(call: CallExpression) {
+    const outerPending = pending;
+    pending = new Set();
+    dispatch(call);
+    pendingByReceiver.set(call, pending);
+    for (const symbol of pending) outerPending.add(symbol);
+    pending = outerPending;
+  }
+
+  function settlePending(node: AwaitExpression) {
+    if (pending.size === 0) return;
+    const mayReject = awaitsPromiseAll(node.expression, checker);
+    for (const symbol of pending) {
+      if (mayReject && !mutated.has(symbol)) successOnly.add(symbol);
+      mutated.add(symbol);
+    }
+    pending.clear();
+  }
+
+  function walkTry({ tryBlock, catchClause, finallyBlock }: TryStatement) {
+    const outerSuccessOnly = successOnly;
+    const inTry = new Set<object>();
+    successOnly = inTry;
+    walk(tryBlock);
+    successOnly = outerSuccessOnly;
+    if (catchClause) {
+      for (const symbol of inTry) mutated.delete(symbol);
+      walk(catchClause);
+      for (const symbol of inTry) mutated.add(symbol);
+    } else for (const symbol of inTry) successOnly.add(symbol);
+    if (finallyBlock) walk(finallyBlock);
   }
 
   walk(root);
@@ -513,7 +640,8 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
         if (checker.getSymbolAtLocation(argument) !== setter.stateSymbol) return;
         // A reassigned state binding hands the setter another value, not the mutated one.
         const stillHoldsState = stateSymbolOfRoot(argument, checker, aliases) === setter.stateSymbol;
-        if (stillHoldsState && mutated.has(setter.stateSymbol)) setterCalls.push({ call: inner, setter });
+        if (!stillHoldsState || !mutated.has(setter.stateSymbol)) return;
+        if (!mayBeReboundBeforeRunning(inner, argument, checker)) setterCalls.push({ call: inner, setter });
       },
       (operation) => mutatedSymbolOf(operation, checker, aliases),
     );

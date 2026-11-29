@@ -1146,7 +1146,7 @@ test('react-state-mutated-in-place carries mutations between cases only by falli
   assertMutationReports(
     [
       inSwitch('case 1: items.push(item); case 2: setItems(items);'),
-      inSwitch('case 1: items.push(item); if (item > 0) break; case 2: setItems(items);'),
+      inSwitch('case 1: items.push(item); if (item > 1) break; case 2: setItems(items);'),
       inSwitch('case 1: items.push(item); setItems(items); break;'),
       `${inSwitch('case 1: items.push(item); break; default: break;')} setItems(items);`,
       `items.push(item); ${inSwitch('case 1: break; case 2: setItems(items);')}`,
@@ -1155,7 +1155,96 @@ test('react-state-mutated-in-place carries mutations between cases only by falli
       inSwitch('case 1: items.push(item); break; case 2: setItems(items);'),
       inSwitch('case 1: { items.push(item); break; } default: setItems(items);'),
       inSwitch('case 1: items.push(item); return; case 2: setItems(items);'),
+      inSwitch('case 1: items.push(item); if (item > 0) break; case 2: setItems(items);'),
     ],
+  );
+});
+
+test('react-state-mutated-in-place carries a conditional fallthrough only when a case label allows it', () => {
+  const inSwitch = (cases: string) => `switch (item) { ${cases} case 9: setItems(items); }`;
+  const push = 'items.push(item);';
+  assertMutationReports(
+    [
+      inSwitch(`case 1: ${push} if (item > 1) break;`),
+      inSwitch(`case 1: case 2: ${push} if (item > 1) break;`),
+      inSwitch(`case 1: ${push} if (item === 1) {} else break;`),
+      inSwitch(`case 1: ${push} if (items.length > 3) break;`),
+    ],
+    [
+      inSwitch(`case 1: ${push} if (item === 1) break;`),
+      inSwitch(`case 1: ${push} if (item !== 1) {} else { break; }`),
+      inSwitch(`case 1: ${push} if (item > 0) { break; } else { return; }`),
+      // No label decides these, so the mutation is not carried.
+      inSwitch(`default: ${push} if (item > 1) break;`),
+      inSwitch(`case 1: ${push} if (item % 2) break;`),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place applies awaited callback changes after the wait', () => {
+  const push = "() => { items['push'](1); }";
+  const later = `Promise.resolve().then(${push})`;
+  for (const statements of [
+    `await Promise.all([${later}]);`,
+    `await load(0).then(${push}).then(() => {});`,
+    `try { await Promise.all([${later}]); } catch {}`,
+  ])
+    assert.deepEqual(asyncMutationReports(statements), mutationRule, statements);
+  // `asyncMutationReports` always ends with a setter call; these must not have that one.
+  const reports = (statements: string) =>
+    ruleIds(`${reactImport}declare function load(id: number): Promise<number>;
+    export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      async function update() { ${statements} }
+      return null;
+    }`);
+  for (const statements of [
+    `await Promise.all([${later}]).then(() => { setItems(items); });`,
+    `try { await Promise.allSettled([${later}]); await load(0); } catch { setItems(items); }`,
+    `items.push(0); try { await Promise.all([Promise.reject(0), ${later}]); } catch { setItems(items); }`,
+    // The setter here runs in the step after the change, and the code after the wait has none.
+    `await load(0).then(() => { items.push(0); }).then(() => { setItems(items); });`,
+  ])
+    assert.deepEqual(reports(statements), mutationRule, statements);
+  for (const statements of [
+    `await Promise.all([${later}, (setItems(items), Promise.resolve())]);`,
+    `await Promise.all([${later}, load(0).then(() => { setItems(items); })]);`,
+    `try { await Promise.all([Promise.reject(0), ${later}]); } catch { setItems(items); }`,
+    `await Promise.all([Promise.reject(0), ${later}]).catch(() => { setItems(items); });`,
+    `await Promise.all([Promise.reject(0), ${later}]).then(() => {}, () => { setItems(items); });`,
+  ])
+    assert.deepEqual(reports(statements), [], statements);
+});
+
+test('react-state-mutated-in-place does not trust a state binding rebound before a deferred read', () => {
+  const reports = (statements: string) =>
+    ruleIds(`${reactImport}export function View() {
+      let [items, setItems] = useState<number[]>([]);
+      function update() { ${statements} }
+      return null;
+    }`);
+  const push = "items['push'](1);";
+  const deferred = 'queueMicrotask(() => setItems(items));';
+  assert.deepEqual(reports(`${push} ${deferred}`), mutationRule);
+  for (const statements of [
+    `${push} ${deferred} items = [];`,
+    `queueMicrotask(() => { ${push} setItems(items); }); items = [];`,
+    `const reset = () => { items = []; }; ${push} ${deferred} reset();`,
+  ])
+    assert.deepEqual(reports(statements), [], statements);
+});
+
+test('React state checks treat a later replacement in a shared loop as possibly earlier', () => {
+  const body = "if (item === 1) { items['push'](1); setItems(items); }";
+  for (const loop of ['for (let i = 0; i < 2; i++)', 'while (item < 2)'])
+    assert.deepEqual(
+      setterReports('let', `function update(item: number) { ${loop} { ${body} setItems = () => {}; } }`),
+      [],
+      loop,
+    );
+  assert.deepEqual(
+    setterReports('let', `function update(item: number) { for (;;) { ${body} break; } setItems = () => {}; }`),
+    mutationRule,
   );
 });
 

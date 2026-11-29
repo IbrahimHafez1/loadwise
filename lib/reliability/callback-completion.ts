@@ -197,6 +197,47 @@ function isInvokedArgument(callback: Node, call: CallExpression): boolean {
   return positions.some((position) => unwrapExpression(call.arguments[position]) === callback);
 }
 
+// `Promise.all` rejects as soon as one input does, while the others may still be waiting to run.
+function awaitsPromiseAll(awaited: Expression, checker: CheckerAdapter): boolean {
+  let current = unwrapExpression(awaited);
+  while (ts.isCallExpression(current)) {
+    const callee = unwrapExpression(current.expression);
+    if (!isAccess(callee)) return false;
+    if (staticMemberName(callee) === 'all' && isPromiseAggregation(current, checker)) return true;
+    current = unwrapExpression(callee.expression);
+  }
+  return false;
+}
+
+// The `.then`, `.catch` or `.finally` call a callback is passed to.
+function promiseStepOf(callback: Node, checker: CheckerAdapter): CallExpression | undefined {
+  const call = callReceivingCallback(callback);
+  if (!call) return;
+  return isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker) ? call : undefined;
+}
+
+// The promise a callback runs after on success. A rejection handler may run before that work has.
+function fulfilledReceiverOf(callback: Node, checker: CheckerAdapter): Expression | undefined {
+  const step = promiseStepOf(callback, checker);
+  if (!step) return;
+  const callee = unwrapExpression(step.expression);
+  if (!isAccess(callee)) return;
+  const method = staticMemberName(callee);
+  if (method === 'catch' || (method === 'then' && unwrapExpression(step.arguments[0]) !== callback)) return;
+  return unwrapExpression(callee.expression);
+}
+
+// A promise reaction or an `async` function may not have run when the code written after it does.
+function mayRunAfterSiblings(callback: Node, checker: CheckerAdapter): boolean {
+  return isAsync(callback) || Boolean(promiseStepOf(callback, checker));
+}
+
+// Whether `node` is what a member is read from, as in `load().then`.
+function isMemberReceiver(node: Node): boolean {
+  const value = outermostWrapper(node);
+  return isAccess(value.parent) && value.parent.expression === value;
+}
+
 // `node` together with the parentheses and type syntax around it.
 function outermostWrapper(node: Node): Node {
   let current = node;
@@ -325,4 +366,14 @@ function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter):
   return [...synchronousCallbackExports].some(([name, modules]) => importedName(callee, checker, modules) === name);
 }
 
-export { finishesBeforeCallerContinues, isAwaitedAsyncInvocation, isBuiltInMember, isCallbackArgument, memberNode };
+export {
+  awaitsPromiseAll,
+  finishesBeforeCallerContinues,
+  fulfilledReceiverOf,
+  isAwaitedAsyncInvocation,
+  isBuiltInMember,
+  isCallbackArgument,
+  isMemberReceiver,
+  mayRunAfterSiblings,
+  memberNode,
+};
