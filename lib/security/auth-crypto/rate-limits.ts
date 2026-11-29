@@ -1,4 +1,6 @@
 // auth-route-without-rate-limit: a credential endpoint is registered with no rate limiter in sight.
+import { workspaceScopedPath } from '../../shared/analysis/execution-context.js';
+import { testRelativePath } from '../../performance/request/node-fs-context.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { unwrap, methodName } from '../exposure/literals.js';
@@ -53,7 +55,7 @@ const nestMethodDecorators = new Set(['Post', 'Put', 'All']);
 const clientReceiver =
   /^(?:axios|https?|\w*client|api|request|agent|fetch|got|ky|superagent|supertest|cy|page|session)$/i;
 const dataArgument = /^(?:body|data|payload|credentials|creds|params|form|user|dto)$/i;
-const testFile = /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|[\\/]__tests__[\\/])/;
+const registeredTestSource = /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\/)/;
 const nestGuardDecorator = /^@(?:Throttle\b|UseGuards\([^)]*(?:Throttl|RateLimit|Limiter))/;
 
 // Files that import each other, by file name.
@@ -393,7 +395,12 @@ function checkNestRoute(call: CallExpression, context: SecurityRuleContext) {
 }
 
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
-  if (testFile.test(call.getSourceFile().fileName)) return;
+  if (
+    registeredTestSource.test(
+      workspaceScopedPath(call.getSourceFile().fileName, testRelativePath).replaceAll('\\', '/'),
+    )
+  )
+    return;
   if (call.parent && ts.isDecorator(call.parent)) checkNestRoute(call, context);
   else checkRoute(call, context);
 }

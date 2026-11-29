@@ -9,6 +9,7 @@ import {
   replaceNode,
   requireReview,
 } from '../../performance/site-fixes/helpers.js';
+import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
 import { nameText } from '../exposure/literals.js';
 import type { CallExpression, Node, PropertyAssignment, SourceFile } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
@@ -94,7 +95,7 @@ function algorithmInSignOptions(call: CallExpression) {
   if (!argument) return defaultSigningAlgorithm;
   const options = ts.skipOuterExpressions(argument);
   if (ts.isArrowFunction(options) || ts.isFunctionExpression(options)) return defaultSigningAlgorithm;
-  if (!ts.isObjectLiteralExpression(options)) return;
+  if (!ts.isObjectLiteralExpression(options) || effectiveProperty(options, 'algorithms') !== undefined) return;
   let algorithm = defaultSigningAlgorithm;
   for (const property of options.properties) {
     if (!ts.isPropertyAssignment(property) || ts.isComputedPropertyName(property.name)) return;
@@ -139,7 +140,7 @@ function jwtVerifyFix({ node, sourceFile, text }: SiteFixInput): FixResult | und
     const end = call.arguments[1].end;
     return { edits: [{ start: end, end, text: `, { ${property} }` }], requiresReview: true, note };
   }
-  if (!ts.isObjectLiteralExpression(options)) return;
+  if (!ts.isObjectLiteralExpression(options) || effectiveProperty(options, 'algorithms') !== undefined) return;
   return { edits: [addProperty(options, property, text)], requiresReview: true, note };
 }
 

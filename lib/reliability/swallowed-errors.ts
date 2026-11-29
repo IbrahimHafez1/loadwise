@@ -1,6 +1,6 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
-import { testSourcePattern } from '../maintainability/analysis/snapshot-context.js';
+import { testPathKind, testPathKindInProject } from '../shared/analysis/execution-context.js';
 import { generatedSource } from '../maintainability/quality/duplicates.js';
 import type {
   Block,
@@ -319,7 +319,8 @@ const advice =
 
 function swallowedErrorApplies(sourceFile: SourceFile, file: string, isGenerated?: boolean): boolean {
   return (
-    !testSourcePattern.test(file) &&
+    !testPathKind(file) &&
+    !testPathKindInProject(sourceFile.fileName) &&
     !vendoredFolder.test(file.replaceAll('\\', '/')) &&
     !(isGenerated ?? generatedSource(sourceFile, file))
   );

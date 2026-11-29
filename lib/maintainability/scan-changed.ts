@@ -66,7 +66,7 @@ async function scanChangedFiles(
     findings.push(finding);
   const snapshots = archivedCopies(inventory);
   for (const finding of findings) {
-    const reason = finding.contextualReason || sourceContext(finding, snapshots, generated);
+    const reason = finding.contextualReason || sourceContext(finding, snapshots, generated, root);
     if (reason) finding.contextualReason = reason;
   }
   return {
