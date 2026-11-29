@@ -4,12 +4,15 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom, moduleName } from '../../security/bindings.js';
 import type {
+  CallExpression,
   Expression,
   FunctionLikeDeclaration,
   Identifier,
   Node,
+  NewExpression,
   ObjectLiteralElementLike,
   ObjectLiteralExpression,
+  ParameterDeclaration,
   PropertyName,
   VariableDeclaration,
 } from 'typescript';
@@ -34,6 +37,22 @@ function numericKey(text: string): string {
 function literalKey(node: Node): string | undefined {
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isNumericLiteral(node)) return numericKey(node.text);
+  if (ts.isBigIntLiteral(node)) {
+    const digits = node.text.replaceAll('_', '').replace(/n$/, '');
+    // The AST can carry a partially typed literal in an editor buffer.
+    if (/^(?:\d+|0x[\da-f]+|0o[0-7]+|0b[01]+)$/i.test(digits)) return String(BigInt(digits));
+  }
+  if (ts.isPrefixUnaryExpression(node)) {
+    const operand = unwrapExpression(node.operand);
+    if (ts.isNumericLiteral(operand)) {
+      if (node.operator === ts.SyntaxKind.PlusToken) return numericKey(operand.text);
+      if (node.operator === ts.SyntaxKind.MinusToken) return String(-Number(numericKey(operand.text)));
+    }
+    if (node.operator === ts.SyntaxKind.MinusToken && ts.isBigIntLiteral(operand)) {
+      const key = literalKey(operand);
+      return key === '0' || key === undefined ? key : '-' + key;
+    }
+  }
 }
 
 // `a`, `'a'`, `1_000`, `['a']` and `[`a`]`; undefined for private names and dynamic computed keys.
@@ -76,12 +95,10 @@ function isUnshadowedGlobal(node: Node, name: string, checker: CheckerAdapter): 
   return declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile);
 }
 
-// `await using` carries the const flag too.
-function isConstVariable(declaration: VariableDeclaration): boolean {
-  return (
-    ts.isVariableDeclarationList(declaration.parent) &&
-    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-  );
+function isImmutableVariable(declaration: VariableDeclaration): boolean {
+  if (!ts.isVariableDeclarationList(declaration.parent)) return false;
+  const flags = declaration.parent.flags & ts.NodeFlags.BlockScoped;
+  return flags === ts.NodeFlags.Const || flags === ts.NodeFlags.Using || flags === ts.NodeFlags.AwaitUsing;
 }
 
 function requiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | undefined {
@@ -126,11 +143,16 @@ function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set
   if (seen.has(declaration) || seen.size >= maxAliasDepth) return;
   seen.add(declaration);
   if (ts.isVariableDeclaration(declaration))
-    return isConstVariable(declaration) ? valueBinding(declaration.initializer, checker, seen) : undefined;
-  if (!ts.isBindingElement(declaration) || declaration.dotDotDotToken || !ts.isObjectBindingPattern(declaration.parent))
+    return isImmutableVariable(declaration) ? valueBinding(declaration.initializer, checker, seen) : undefined;
+  if (
+    !ts.isBindingElement(declaration) ||
+    declaration.dotDotDotToken ||
+    declaration.initializer ||
+    !ts.isObjectBindingPattern(declaration.parent)
+  )
     return;
   const variable = declaration.parent.parent;
-  if (!ts.isVariableDeclaration(variable) || !isConstVariable(variable)) return;
+  if (!ts.isVariableDeclaration(variable) || !isImmutableVariable(variable)) return;
   const member = declaration.propertyName
     ? staticPropertyName(declaration.propertyName)
     : ts.isIdentifier(declaration.name)
@@ -139,7 +161,7 @@ function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set
   return member === undefined ? undefined : memberBinding(valueBinding(variable.initializer, checker, seen), member);
 }
 
-// The module export an identifier stands for, through imports, requires and `const` aliases:
+// The module export an identifier stands for, through imports, requires and immutable aliases:
 // `const P = Pool` and `const { Pool } = pg` (with `pg` a namespace or required module) both give
 // { module: 'pg', exported: 'Pool' }.
 function resolveImportedBinding(identifier: Node, checker: CheckerAdapter): ModuleBinding | undefined {
@@ -158,26 +180,72 @@ function isFunctionWithBody(node: Node): node is FunctionLikeDeclaration {
   );
 }
 
-// `(function () {})()`, `(() => {})()` and `(async () => {})()`.
-function isImmediatelyInvoked(node: Node): boolean {
-  if (!ts.isFunctionExpression(node) && !ts.isArrowFunction(node)) return false;
+// A directly invoked expression can be wrapped in parentheses and erased type syntax.
+function immediateInvocation(node: Node): CallExpression | NewExpression | undefined {
+  if (!ts.isFunctionExpression(node) && !ts.isArrowFunction(node) && !ts.isClassExpression(node)) return;
   let callee: Node = node;
-  while (ts.isParenthesizedExpression(callee.parent)) callee = callee.parent;
-  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
+  while (callee.parent && unwrapExpression(callee.parent) === node) callee = callee.parent;
+  const parent = callee.parent;
+  if (!parent) return;
+  if (ts.isCallExpression(parent) && !ts.isClassExpression(node) && parent.expression === callee) return parent;
+  if (
+    ts.isNewExpression(parent) &&
+    parent.expression === callee &&
+    (ts.isClassExpression(node) ||
+      (ts.isFunctionExpression(node) &&
+        !node.asteriskToken &&
+        !ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)))
+  )
+    return parent;
 }
 
-function isExecutedChild(node: Node, child: Node): boolean {
+function functionInvocation(node: FunctionLikeDeclaration): CallExpression | NewExpression | undefined {
+  return immediateInvocation(ts.isConstructorDeclaration(node) ? node.parent : node);
+}
+
+function hasDefinitelySuppliedArgument(
+  parameter: ParameterDeclaration,
+  parameters: readonly ParameterDeclaration[],
+  invocation: CallExpression | NewExpression,
+): boolean {
+  let index = 0;
+  for (const current of parameters) {
+    if (ts.isIdentifier(current.name) && current.name.text === 'this') continue;
+    const argument = unwrapExpression(invocation.arguments?.[index++]);
+    if (!argument || ts.isSpreadElement(argument)) return false;
+    if (current !== parameter) continue;
+    return (
+      ts.isStringLiteralLike(argument) ||
+      ts.isNumericLiteral(argument) ||
+      ts.isBigIntLiteral(argument) ||
+      ts.isArrayLiteralExpression(argument) ||
+      ts.isObjectLiteralExpression(argument) ||
+      argument.kind === ts.SyntaxKind.TrueKeyword ||
+      argument.kind === ts.SyntaxKind.FalseKeyword ||
+      argument.kind === ts.SyntaxKind.NullKeyword
+    );
+  }
+  return false;
+}
+
+function isExecutedChild(node: Node, child: Node, body: Node): boolean {
   if (isFunctionWithBody(node)) {
-    if (isImmediatelyInvoked(node)) return child !== node.body || !node.asteriskToken;
-    return ts.isComputedPropertyName(child) || ts.isDecorator(child);
+    if (functionInvocation(node)) return child !== node.body || !node.asteriskToken;
+    return ts.isComputedPropertyName(child) || ts.isDecorator(child) || ts.isParameter(child);
+  }
+  if (ts.isParameter(node) && node.parent !== body && isFunctionWithBody(node.parent)) {
+    const invocation = functionInvocation(node.parent);
+    if (invocation && child === node.initializer)
+      return !hasDefinitelySuppliedArgument(node, node.parent.parameters, invocation);
+    if (!invocation && !ts.isDecorator(child)) return false;
   }
   if (ts.isPropertyDeclaration(node) && child === node.initializer)
-    return Boolean(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static);
+    return Boolean(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static || immediateInvocation(node.parent));
   return true;
 }
 
 // Visits `body` and its descendants in source order, skipping what runs only when called: the
-// bodies and parameters of uncalled functions, generator bodies, and instance field initializers.
+// bodies and defaults of uncalled functions, generator bodies, and unconstructed instance field initializers.
 // An explicit stack keeps deep operator chains off the call stack.
 function forEachExecutedNode(body: Node, visit: (node: Node) => void): void {
   const pending = [body];
@@ -185,7 +253,7 @@ function forEachExecutedNode(body: Node, visit: (node: Node) => void): void {
     visit(node);
     const children: Node[] = [];
     ts.forEachChild(node, (child) => {
-      if (node === body || isExecutedChild(node, child)) children.push(child);
+      if (node === body || isExecutedChild(node, child, body)) children.push(child);
     });
     for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
   }
@@ -195,18 +263,29 @@ function isZeroNumber(text: string): boolean {
   return Number(text.replaceAll('_', '')) === 0;
 }
 
-// `undefined` (unless shadowed), `void x`, `0`, `0n`, `false`, `null` and an empty string or template.
+// Unshadowed `undefined` and `NaN`, `void x`, zero, `false`, `null` and empty strings.
 function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
   const value = unwrapExpression(expression);
-  if (ts.isIdentifier(value)) return isUnshadowedGlobal(value, 'undefined', checker);
+  if (ts.isIdentifier(value))
+    return isUnshadowedGlobal(value, 'undefined', checker) || isUnshadowedGlobal(value, 'NaN', checker);
   if (ts.isVoidExpression(value)) return true;
+  if (ts.isPrefixUnaryExpression(value)) {
+    const operand = unwrapExpression(value.operand);
+    if (value.operator === ts.SyntaxKind.PlusToken || value.operator === ts.SyntaxKind.MinusToken)
+      return (
+        (ts.isNumericLiteral(operand) && isZeroNumber(operand.text)) ||
+        (value.operator === ts.SyntaxKind.MinusToken &&
+          ts.isBigIntLiteral(operand) &&
+          isZeroNumber(operand.text.replace(/n$/, '')))
+      );
+  }
   if (ts.isNumericLiteral(value)) return isZeroNumber(value.text);
   if (ts.isBigIntLiteral(value)) return isZeroNumber(value.text.replace(/n$/, ''));
   if (ts.isStringLiteralLike(value)) return value.text === '';
   return value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword;
 }
 
-// The property a read of `key` uses, searching spreads of object literals in place. A setter
+// The own property a read of `key` uses, searching spreads of object literals in place. A setter
 // preserves an earlier getter until a data property intervenes. 'unknown' when a dynamic key or
 // spread hides the answer; undefined when nothing sets the key.
 function effectiveProperty(
@@ -226,6 +305,9 @@ function effectiveProperty(
     const name = staticPropertyName(property.name);
     if (name === undefined && property.name && ts.isComputedPropertyName(property.name)) return 'unknown';
     if (name !== key) continue;
+    // A plain colon assignment to __proto__ sets the prototype instead of creating an own property.
+    if (name === '__proto__' && ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name))
+      continue;
     if (ts.isSetAccessorDeclaration(property)) {
       setter ??= property;
       continue;
@@ -244,6 +326,12 @@ function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker:
   if (property === undefined || ts.isSetAccessorDeclaration(property)) return false;
   if (ts.isPropertyAssignment(property)) return !staticFalsy(property.initializer, checker);
   if (ts.isShorthandPropertyAssignment(property)) return !staticFalsy(property.name, checker);
+  if (ts.isGetAccessorDeclaration(property) && property.body) {
+    const [statement, ...remaining] = property.body.statements;
+    if (!statement) return false;
+    if (remaining.length === 0 && ts.isReturnStatement(statement))
+      return Boolean(statement.expression && !staticFalsy(statement.expression, checker));
+  }
   return true;
 }
 

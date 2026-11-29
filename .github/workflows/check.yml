@@ -103,7 +103,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node --import ./dist/test/manual-session.js --test --test-concurrency=2 dist/test/performance/*.test.js dist/test/performance/*/*.test.js
+      - run: >-
+          node --import ./dist/test/manual-session.js --test --test-concurrency=2
+          dist/test/performance/*.test.js dist/test/performance/*/*.test.js
+          dist/test/shared/analysis/ast-semantics.test.js
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 
@@ -119,7 +122,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node --import ./dist/test/manual-session.js --test --test-concurrency=2 dist/test/performance/*.test.js dist/test/performance/*/*.test.js
+      - run: >-
+          node --import ./dist/test/manual-session.js --test --test-concurrency=2
+          dist/test/performance/*.test.js dist/test/performance/*/*.test.js
+          dist/test/shared/analysis/ast-semantics.test.js
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 

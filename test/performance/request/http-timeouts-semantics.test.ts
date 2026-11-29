@@ -1,0 +1,150 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { lint } from '../helpers.js';
+import { scanWithFixes, requireOnlyChange } from '../site-fix-helpers.js';
+import type { Finding } from '../../../lib/shared/types.js';
+import type { FileMap } from '../../types/project-files.js';
+
+const rule = 'http-call-without-timeout';
+const axiosTypes = `
+  export interface AxiosRequestConfig { timeout?: number; signal?: AbortSignal; url?: string }
+  export interface AxiosStatic {
+    (config: AxiosRequestConfig): Promise<unknown>;
+    get(url: string, config?: AxiosRequestConfig): Promise<unknown>;
+    defaults: { timeout?: number };
+  }
+  declare const axios: AxiosStatic;
+  export default axios;`;
+const typedAxios: FileMap = { 'node_modules/axios/index.d.ts': axiosTypes };
+const awsTypes: FileMap = {
+  'node_modules/@aws-sdk/client-s3/index.d.ts': `
+    export interface S3ClientConfig { region?: string; requestHandler?: unknown }
+    export class S3Client {
+      constructor(config?: S3ClientConfig);
+      send(command: object, options?: { abortSignal?: unknown }): Promise<unknown>;
+    }`,
+};
+const init = 'interface Init { method?: string; mode?: string; signal?: unknown }\n';
+
+function count(source: string, files: FileMap = typedAxios): number {
+  return lint(source, files).filter((finding: Finding) => finding.ruleId === rule).length;
+}
+
+function only(source: string, files: FileMap = typedAxios): Finding {
+  const found = lint(source, files).filter((finding: Finding) => finding.ruleId === rule);
+  assert.equal(found.length, 1, source);
+  return found[0];
+}
+
+test('options behind as, satisfies and non-null assertions are read', () => {
+  for (const source of [
+    `${init}export async function run(url: string) { await fetch(url, { method: 'POST' } as Init); }`,
+    `${init}export async function run(url: string) { const options = { method: 'POST' } satisfies Init; await fetch(url, options); }`,
+    "export async function run() { await fetch('https://a.test' as string); }",
+  ]) {
+    assert.equal(count(source), 1, source);
+  }
+  for (const source of [
+    `${init}export async function run(url: string) { await fetch(url, { signal: AbortSignal.timeout(1) } as Init); }`,
+    "import axios, { type AxiosRequestConfig } from 'axios';\nexport async function run() { await axios({ url: '/x', timeout: 5 } as AxiosRequestConfig); }",
+    "export async function run() { await fetch('/api/x' as string); }",
+  ]) {
+    assert.equal(count(source), 0, source);
+  }
+});
+
+test('the fix adds the limit inside an asserted options literal', (context) => {
+  const { findings } = scanWithFixes(context, {
+    'a.ts': `${init}export async function run(url: string) { await fetch(url, { method: 'POST' } as Init); }`,
+  });
+  const [finding] = findings.filter((entry) => entry.ruleId === rule);
+  assert.match(
+    requireOnlyChange(finding).after,
+    /\{ method: 'POST', signal: AbortSignal\.timeout\(10_000\) \} as Init/,
+  );
+});
+
+test('static computed keys and literal spreads count as option keys; dynamic keys and other spreads stay unknown', () => {
+  for (const source of [
+    "export async function run(url: string) { await fetch(url, { ['method']: 'POST' }); }",
+    "export async function run(url: string) { await fetch(url, { ...{ method: 'POST' } }); }",
+  ]) {
+    assert.equal(count(source), 1, source);
+  }
+  for (const source of [
+    "export async function run(url: string) { await fetch(url, { ['signal']: AbortSignal.timeout(1) }); }",
+    'export async function run(url: string, s: AbortSignal) { await fetch(url, { ...{ signal: s } }); }',
+    "export async function run(url: string, key: string) { await fetch(url, { [key]: 'x' }); }",
+    "export async function run(url: string, o: object) { await fetch(url, { method: 'POST', ...o }); }",
+  ]) {
+    assert.equal(count(source), 0, source);
+  }
+  const browser = only("export async function run(url: string) { await fetch(url, { ['mode']: 'cors' }); }");
+  assert.match(browser.contextualReason ?? '', /browser/);
+  const serverOption = only("export async function run(url: string) { await fetch(url, { ['cache']: 'no-store' }); }");
+  assert.equal(serverOption.contextualReason, undefined);
+});
+
+test('an AWS client whose every send passes an abortSignal, under any static key, is quiet', () => {
+  const client = (options: string) =>
+    [
+      "import { S3Client } from '@aws-sdk/client-s3';",
+      "const client = new S3Client({ region: 'auto' });",
+      `export function run(command: object, key: string) { return client.send(command, ${options}); }`,
+    ].join('\n');
+  assert.equal(count(client('{ abortSignal: AbortSignal.timeout(1000) }'), awsTypes), 0);
+  assert.equal(count(client("{ ['abortSignal']: AbortSignal.timeout(1000) }"), awsTypes), 0);
+  assert.equal(count(client('{ [key]: AbortSignal.timeout(1000) }'), awsTypes), 1);
+});
+
+test('fetch declared only in a project .d.ts is the global; a local fetch is not', () => {
+  const ambient: FileMap = {
+    'types/fetch.d.ts': 'declare function fetch(input: string, init?: { signal?: unknown }): Promise<unknown>;',
+  };
+  assert.equal(count("export async function run() { await fetch('https://a.test'); }", ambient), 1);
+  assert.equal(
+    count("const fetch = (url: string) => url;\nexport async function run() { await fetch('https://a.test'); }"),
+    0,
+  );
+});
+
+test('a module reading an ambient window on load is browser code; a local window is not', () => {
+  const ambient: FileMap = { 'types/window.d.ts': 'declare const window: { location: { href: string } };' };
+  const call = "\nexport async function run() { await fetch('https://a.test'); }";
+  assert.equal(count(`const here = window.location.href;${call}`, ambient), 0);
+  assert.equal(count(`const window = { location: { href: '' } };\nconst here = window.location.href;${call}`), 1);
+});
+
+test('untyped axios is recognised through default-as, destructured require and namespace imports', () => {
+  for (const header of [
+    "import axios from 'axios';",
+    "import { default as axios } from 'axios';",
+    "const { default: axios } = require('axios');",
+    "import * as axios from 'axios';",
+  ]) {
+    assert.equal(count(`${header}\nexport async function run() { await axios.get('/x'); }`, {}), 1, header);
+  }
+  for (const header of ["import { axios } from 'axios';", "import axios from 'not-axios';"]) {
+    assert.equal(count(`${header}\nexport async function run() { await axios.get('/x'); }`, {}), 0, header);
+  }
+});
+
+test('only a non-zero timeout assigned to the default axios instance silences its calls', () => {
+  const call = "\nexport async function run() { await axios.get('/x'); }";
+  const header = "import axios from 'axios';\n";
+  for (const setup of [
+    'axios.defaults.timeout = 5000;',
+    "axios.defaults['timeout'] = 5000;",
+    'export function configure() { axios.defaults.timeout ??= 5000; }',
+  ]) {
+    assert.equal(count(`${header}${setup}${call}`), 0, setup);
+  }
+  for (const setup of [
+    '// axios.defaults.timeout is configured elsewhere',
+    'axios.defaults.timeout = 0;',
+    'console.log(axios.defaults.timeout);',
+    'const other = { defaults: { timeout: 0 } };\nother.defaults.timeout = 5000;',
+  ]) {
+    assert.equal(count(`${header}${setup}${call}`), 1, setup);
+  }
+});

@@ -179,6 +179,8 @@ test('resolveImportedBinding follows require bindings and const alias chains', (
     ["const pg = require('pg');\nexport const pool = new pg.Pool();", 'pg', { module: 'pg', exported: '*' }],
     ["const pg = require('pg');\nconst Pool = pg.Pool;\nexport const pool = new Pool();", 'Pool', pool],
     ["const Pool = require('pg').Pool;\nexport const pool = new Pool();", 'Pool', pool],
+    ["using pg = require('pg');\nexport const db = pg;", 'pg', { module: 'pg', exported: '*' }],
+    ["await using pg = require('pg');\nexport const db = pg;", 'pg', { module: 'pg', exported: '*' }],
     ["import { Pool } from 'pg';\nconst P = Pool;\nconst Q = (P);\nexport const pool = new Q();", 'Q', pool],
     ["import * as pg from 'pg';\nconst { Pool } = pg;\nexport const pool = new Pool();", 'Pool', pool],
     [
@@ -199,6 +201,7 @@ test('resolveImportedBinding ignores local classes, reassignable aliases and ali
     ["let pg = require('pg');\npg = {};\nexport const db = pg;", 'pg'],
     ["let { Pool } = require('pg');\nPool = class {};\nexport const pool = new Pool();", 'Pool'],
     ["const { ...rest } = require('pg');\nexport const db = rest;", 'rest'],
+    ["const { Pool = LocalPool } = require('pg');\nexport const pool = new Pool();", 'Pool'],
     ["const pg = await require('pg');\nexport const db = pg;", 'pg'],
     ["function require(name: string) { return {}; }\nconst pg = require('pg');\nexport const db = pg;", 'pg'],
     ["export function outer(require: (name: string) => any) { const Pool = require('pg').Pool; return Pool; }", 'Pool'],
@@ -301,6 +304,10 @@ test('staticPropertyName reads identifier, quoted, numeric and literal computed 
     '  0x10: 6,',
     '  1e3: 7,',
     '  [42]: 8,',
+    '  [-0]: 8,',
+    '  [-0x10]: 8,',
+    '  [0x20n]: 8,',
+    '  [-0b10n]: 8,',
     "  [('wrapped')]: 9,",
     '  [key]: 10,',
     '};',
@@ -325,6 +332,10 @@ test('staticPropertyName reads identifier, quoted, numeric and literal computed 
     '16',
     '1000',
     '42',
+    '0',
+    '-16',
+    '32',
+    '-2',
     'wrapped',
     undefined,
     undefined,
@@ -385,7 +396,9 @@ test('forEachExecutedNode walks eager class expressions and nongenerator IIFEs',
     '  (async function* () { insideAsyncGenerator(); })();',
     '  class Local extends mixin(Base) {',
     '    [fieldName()] = insideField();',
+    '    accessor instance = insideAccessor();',
     '    static field = insideStaticField();',
+    '    static accessor eager = insideStaticAccessor();',
     '    static { insideStatic(); }',
     '    constructor() { super(); insideConstructor(); }',
     '    [methodName()](parameter = insideDefault()) { insideMethod(); }',
@@ -403,6 +416,7 @@ test('forEachExecutedNode walks eager class expressions and nongenerator IIFEs',
     'mixin',
     'fieldName',
     'insideStaticField',
+    'insideStaticAccessor',
     'insideStatic',
     'methodName',
     'objectMethodName',
@@ -410,9 +424,64 @@ test('forEachExecutedNode walks eager class expressions and nongenerator IIFEs',
   ]);
 });
 
+test('forEachExecutedNode visits legacy parameter decorators without executing uncalled defaults', () => {
+  const source = [
+    'export function outer() {',
+    '  class Local { method(@decorate() parameter = insideDefault()) { insideMethod(); } }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(executedCalls(source, 'outer'), ['decorate']);
+});
+
+test('forEachExecutedNode enters wrapped IIFEs and directly constructed expressions', () => {
+  const source = [
+    'export function outer() {',
+    '  ((() => wrapped()) as () => void)();',
+    '  ((function () { asserted(); })!)();',
+    '  ((() => satisfied()) satisfies () => void)();',
+    '  new (function () { functionConstructor(); });',
+    '  new (class {',
+    '    field = instanceField();',
+    '    accessor value = instanceAccessor();',
+    '    constructor() { classConstructor(); }',
+    '    method() { deferredMethod(); }',
+    '  })();',
+    '}',
+  ].join('\n');
+  assert.deepEqual(executedCalls(source, 'outer'), [
+    'wrapped',
+    'asserted',
+    'satisfied',
+    'functionConstructor',
+    'instanceField',
+    'instanceAccessor',
+    'classConstructor',
+  ]);
+});
+
+test('forEachExecutedNode skips defaults only when arguments are definitely supplied', () => {
+  const source = [
+    'export function outer() {',
+    '  ((parameter = skipped()) => eagerBody())(0);',
+    '  ((parameter = suppliedUndefined()) => {})((void 0));',
+    '  ((parameter = unknownArgument()) => {})(candidate);',
+    '  ((first = spreadFirst(), second = spreadSecond()) => {})(...values, 0);',
+    '  (({ field = nestedDefault() } = skippedObject()) => {})({});',
+    '}',
+  ].join('\n');
+  assert.deepEqual(executedCalls(source, 'outer'), [
+    'eagerBody',
+    'suppliedUndefined',
+    'unknownArgument',
+    'spreadFirst',
+    'spreadSecond',
+    'nestedDefault',
+  ]);
+});
+
 test('forEachExecutedNode visits nested function nodes without their bodies and always enters the root', () => {
   const source = [
-    'export const run = () => {',
+    'export const run = (parameter = rootDefault()) => {',
     '  first();',
     '  const later = () => second();',
     '  return later;',
@@ -429,7 +498,7 @@ test('forEachExecutedNode visits nested function nodes without their bodies and 
     });
     return kinds;
   });
-  assert.deepEqual(visited, ['arrow', 'first', 'arrow']);
+  assert.deepEqual(visited, ['arrow', 'rootDefault', 'first', 'arrow']);
 });
 
 test('forEachExecutedNode walks a 20,000-term operator chain without overflowing', () => {
@@ -450,6 +519,10 @@ test('staticFalsy recognises the falsy literals and an unshadowed undefined', ()
     ['0x0', true],
     ['0.0', true],
     ['0n', true],
+    ['-0n', true],
+    ['-0', true],
+    ['+0', true],
+    ['NaN', true],
     ['undefined', true],
     ['void 0', true],
     ['void call()', true],
@@ -462,6 +535,7 @@ test('staticFalsy recognises the falsy literals and an unshadowed undefined', ()
     ['1', false],
     ["'0'", false],
     ['1n', false],
+    ['-1n', false],
     ['true', false],
     ['`${0}`', false],
     ['call()', false],
@@ -475,6 +549,10 @@ test('staticFalsy recognises the falsy literals and an unshadowed undefined', ()
     staticFalsy(valueExpression(sourceFile), checker),
   );
   assert.equal(shadowed, false);
+  const shadowedNaN = analyze('const NaN = 1;\nexport const value = NaN;', (sourceFile, checker) =>
+    staticFalsy(valueExpression(sourceFile), checker),
+  );
+  assert.equal(shadowedNaN, false);
 });
 
 function settings(source: string, key: string): [boolean | undefined, string | undefined] {
@@ -514,6 +592,9 @@ test('isEffectivelySet lets the last write win across properties and spreads', (
     ['const timeout = 0;\nexport const value = { timeout };', true, 'other'],
     ['export const value = { timeout() { return 0; } };', true, 'other'],
     ['export const value = { set timeout(milliseconds: number) {} };', false, 'other'],
+    ['export const value = { get timeout() { return 0; } };', false, 'other'],
+    ['export const value = { get timeout() {} };', false, 'other'],
+    ['export const value = { get timeout() { return dynamic; } };', true, 'other'],
     ['export const value = { get timeout() { return 1; }, set timeout(milliseconds: number) {} };', true, 'other'],
     ['export const value = { timeout: 1, set timeout(milliseconds: number) {} };', false, 'other'],
     [
@@ -543,4 +624,15 @@ test('isEffectivelySet searches a spread object literal in its own last-wins ord
     );
     assert.equal(actual, expected, source);
   }
+});
+
+test('effectiveProperty treats the prototype setter as a non-property', () => {
+  assert.deepEqual(settings("export const value = { '__proto__': {} };", '__proto__'), [false, undefined]);
+  assert.deepEqual(settings('export const value = { ...{ __proto__: {} } };', '__proto__'), [false, undefined]);
+  assert.deepEqual(settings("export const value = { ...{ ['__proto__']: 1 }, __proto__: null };", '__proto__'), [
+    true,
+    'number',
+  ]);
+  assert.deepEqual(settings('const __proto__ = 1;\nexport const value = { __proto__ };', '__proto__'), [true, 'other']);
+  assert.deepEqual(settings('export const value = { __proto__() {} };', '__proto__'), [true, 'other']);
 });
