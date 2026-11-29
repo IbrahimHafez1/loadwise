@@ -127,6 +127,12 @@ test('perf --fix --only still applies a moved rule, with a note naming rel', (co
 test('rel scans process listeners and pool timeouts with the selected compiler', (context) => {
   const directory = project(context);
   const engine = process.env.PERF_CHECK_TEST_NATIVE === '1' ? 'native' : 'js';
+  const bluebirdDirectory = path.join(directory, 'node_modules', 'bluebird');
+  fs.mkdirSync(bluebirdDirectory, { recursive: true });
+  fs.writeFileSync(
+    path.join(bluebirdDirectory, 'index.d.ts'),
+    'export default class Bluebird { constructor(executor: () => void); }',
+  );
   const pgDirectory = path.join(directory, 'node_modules', 'pg');
   fs.mkdirSync(pgDirectory, { recursive: true });
   fs.writeFileSync(
@@ -144,6 +150,11 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
       "process['on']('uncaughtException', () => { new (class { done = process.exit(1); })(); });",
       "process['on']('uncaughtException', () => { class Stopper { done = process.exit(1); } new Stopper(); });",
       "process['on']('uncaughtException', () => { class Stopper { [process.exit(1)] = 1; } });",
+      'const runner = { then(run: () => void) { run(); } };',
+      "process['on']('uncaughtException', (error) => { runner['then'](() => { throw error; }); });",
+      "process['on']('uncaughtException', (error) => { Promise.resolve()['then'](() => { throw error; }); });",
+      "import PromiseLib from 'bluebird';",
+      "process['on']('uncaughtException', (error) => { new PromiseLib(() => { throw error; }); });",
     ].join('\n'),
   );
   const scan = loadwise(directory, 'rel', '--engine', engine, '--json');
@@ -156,11 +167,13 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
   );
   assert.deepEqual(
     findings
-      .sort((first, second) => first.ruleId.localeCompare(second.ruleId))
+      .sort((first, second) => first.ruleId.localeCompare(second.ruleId) || (first.line ?? 0) - (second.line ?? 0))
       .map(({ ruleId, line }) => [ruleId, line]),
     [
       ['pool-without-connection-timeout', 2],
       ['uncaught-exception-continues', 5],
+      ['uncaught-exception-continues', 11],
+      ['uncaught-exception-continues', 13],
     ],
   );
 });

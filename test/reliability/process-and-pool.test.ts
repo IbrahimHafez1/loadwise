@@ -304,3 +304,30 @@ test('uncaught-exception-continues does not count an exit inside a nested functi
   ];
   for (const source of quiet) assert.deepEqual(scanHandler(source), [], source);
 });
+
+test('uncaught-exception-continues distinguishes bracket Promise reactions from synchronous methods', () => {
+  const source = [
+    'const runner = { then(run: () => void) { run(); } };',
+    "process.on('uncaughtException', (error) => { runner['then'](() => { throw error; }); });",
+    "process.on('uncaughtException', (error) => { Promise.resolve()['then'](() => { throw error; }); });",
+    'function install(thenable: PromiseLike<number>) {',
+    "  process.on('uncaughtException', (error) => { thenable['then'](() => { throw error; }); });",
+    '}',
+    'install({ then(fulfilled) { if (fulfilled) fulfilled(1); return new Promise<never>(() => {}); } });',
+  ].join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    [3],
+  );
+});
+
+test('uncaught-exception-continues treats an imported Bluebird executor as a rejection boundary', () => {
+  const source = [
+    "import Bluebird from 'bluebird';",
+    "process.on('uncaughtException', (error) => { new Bluebird(() => { throw error; }); });",
+  ].join('\n');
+  const files = {
+    'node_modules/bluebird/index.d.ts': 'export default class Bluebird { constructor(executor: () => void); }',
+  };
+  assert.equal(scanHandler(source, files)[0]?.ruleId, 'uncaught-exception-continues');
+});

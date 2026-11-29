@@ -1,6 +1,6 @@
 // `process.on('uncaughtException', handler)` where the handler only logs. Node keeps running after such a handler, but
 // the process is in an unknown state (half-written data, leaked handles), so the handler has to end the process.
-import { ts } from '../performance/engine/compiler.js';
+import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import {
@@ -109,28 +109,34 @@ function callbackArguments(call: CallExpression, name: string): readonly Express
   return call.arguments.slice(0, 1);
 }
 
-function isDeferredCallback(node: Node): boolean {
-  return (
-    ts.isFunctionLike(node) && ts.isCallExpression(node.parent) && deferredCallName.test(calleeName(node.parent) ?? '')
-  );
-}
+// Preserve existing dot-call handling. Newly recognized bracket calls need evidence that the member is a Promise method.
+function deferredCallbackName(call: CallExpression, checker: CheckerAdapter): string | undefined {
+  const name = calleeName(call);
+  if (name === undefined || !deferredCallName.test(name)) return;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isElementAccessExpression(callee) || !promiseReactionName.test(name)) return name;
 
-// Callbacks of `then`, `catch` and `finally` run as promise reactions, so a throw in one rejects the derived promise.
-function isPromiseReaction(node: Node): boolean {
-  return (
-    ts.isFunctionLike(node) &&
-    ts.isCallExpression(node.parent) &&
-    promiseReactionName.test(calleeName(node.parent) ?? '')
-  );
+  const member = checker.getTypeAtLocation(callee.expression).getProperty(name);
+  if (
+    member?.declarations?.some((declaration) => {
+      const owner = declaration.parent;
+      return (
+        ts.isInterfaceDeclaration(owner) &&
+        owner.name.text === 'Promise' &&
+        isDefaultLibrary(checker, declaration.getSourceFile())
+      );
+    })
+  )
+    return name;
 }
 
 // A Promise executor's throw becomes a rejection instead of leaving the handler.
 function isPromiseExecutor(node: Node, checker: CheckerAdapter): boolean {
-  return (
-    ts.isFunctionLike(node) &&
-    ts.isNewExpression(node.parent) &&
-    isUnshadowedGlobal(unwrapExpression(node.parent.expression), 'Promise', checker)
-  );
+  if (!ts.isFunctionLike(node) || !ts.isNewExpression(node.parent)) return false;
+  const constructor = unwrapExpression(node.parent.expression);
+  if (isUnshadowedGlobal(constructor, 'Promise', checker)) return true;
+  const binding = resolveImportedBinding(constructor, checker);
+  return binding?.module === 'bluebird' && (binding.exported === 'default' || binding.exported === '*');
 }
 
 // A `return` in a finally block cancels a throw from the try or catch block.
@@ -180,15 +186,19 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
   let exitCodeRetained = false;
   const visitedHelpers = new Set<Node>();
   const visitChildren = (node: Node, swallowed: boolean): void => {
-    ts.forEachChild(node, (child) =>
+    ts.forEachChild(node, (child) => {
+      const callbackName =
+        ts.isFunctionLike(child) && ts.isCallExpression(child.parent)
+          ? deferredCallbackName(child.parent, checker)
+          : undefined;
       visit(
         child,
         isPromiseExecutor(child, checker) ||
-          isPromiseReaction(child) ||
+          promiseReactionName.test(callbackName ?? '') ||
           isAsyncFunction(child) ||
-          (swallowed && !isDeferredCallback(child)),
-      ),
-    );
+          (swallowed && callbackName === undefined),
+      );
+    });
   };
   const visitHelper = (helper: Node, swallowed: boolean): void => {
     if (visitedHelpers.has(helper)) return;
@@ -196,10 +206,10 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
     visitChildren(helper, swallowed || isAsyncFunction(helper));
   };
   const visitCalledHelpers = (call: CallExpression, swallowed: boolean): void => {
-    const name = calleeName(call) ?? '';
     const callee = localFunction(call.expression, handler, checker);
     if (callee) visitHelper(callee, swallowed);
-    if (!deferredCallName.test(name)) return;
+    const name = deferredCallbackName(call, checker);
+    if (name === undefined) return;
     // A named function handed to a scheduler runs later, like an inline callback.
     for (const argument of callbackArguments(call, name)) {
       const scheduled = localFunction(argument, handler, checker);
