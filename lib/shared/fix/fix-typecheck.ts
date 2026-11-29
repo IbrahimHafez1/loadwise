@@ -1,6 +1,7 @@
 import path from 'node:path';
 import * as ts from 'typescript';
 import { isTempRoot, safeExists } from '../project-root.js';
+import type { FileUpdate } from '../types/fix-run.js';
 
 // Semantic error codes that indicate a fix broke identifier resolution, types, or async context.
 const GATED_ERROR_CODES = new Set([2304, 2322, 2339, 2345, 2554, 1308]);
@@ -165,9 +166,7 @@ function firstNewError(beforeProgram: ts.Program, afterProgram: ts.Program, file
   const beforeCounts = diagnosticCounts(beforeProgram, file);
   const afterCounts = diagnosticCounts(afterProgram, file);
   for (const [key, count] of afterCounts) {
-    if (count > (beforeCounts.get(key) ?? 0)) {
-      return `${file}: the fix would introduce a type error (${key}), so the file was not changed`;
-    }
+    if (count > (beforeCounts.get(key) ?? 0)) return key;
   }
   return undefined;
 }
@@ -181,6 +180,7 @@ export function introducedTypeErrors(
   directory: string,
   originals: ReadonlyMap<string, string | undefined>,
   updates: ReadonlyMap<string, string>,
+  describeRefusal?: (file: string, diagnostic: string) => string | undefined,
 ): Map<string, string> {
   const refusals = new Map<string, string>();
   const tsFiles = [...updates.keys()].filter((file) => TS_FILE_PATTERN.test(file));
@@ -203,9 +203,57 @@ export function introducedTypeErrors(
     const afterProgram = createVirtualProgram(project, updates, beforeProgram);
     if (!afterProgram) continue;
     for (const file of groupFiles) {
-      const refusal = firstNewError(beforeProgram, afterProgram, file);
-      if (refusal) refusals.set(file, refusal);
+      const diagnostic = firstNewError(beforeProgram, afterProgram, file);
+      if (diagnostic) {
+        refusals.set(
+          file,
+          describeRefusal?.(file, diagnostic) ??
+            `${file}: the fix would introduce a type error (${diagnostic}), so the file was not changed`,
+        );
+      }
     }
   }
   return refusals;
+}
+
+// What the run already knows about files beyond the batch being checked.
+export interface StagedHistory {
+  diskOriginals: ReadonlyMap<string, string | undefined>;
+  virtualFiles: ReadonlyMap<string, string>;
+  // Unchanged files to check even when nothing in the batch edits them.
+  watchedFiles: ReadonlyMap<string, string>;
+}
+
+export function checkStagedTypes(
+  directory: string,
+  { updates, refusals }: { updates: readonly FileUpdate[]; refusals: Map<string, string> },
+  { diskOriginals, virtualFiles, watchedFiles }: StagedHistory,
+  ownFiles?: ReadonlySet<string>,
+): string | undefined {
+  const originals = new Map(diskOriginals);
+  const candidates = new Map(virtualFiles);
+  const currentFiles = new Set<string>();
+  for (const [file, text] of watchedFiles) {
+    if (!candidates.has(file)) candidates.set(file, text);
+    if (!originals.has(file)) originals.set(file, text);
+  }
+  for (const { file, before, after } of updates) {
+    if (!originals.has(file)) originals.set(file, before);
+    candidates.set(file, after);
+    currentFiles.add(file);
+  }
+  const errors = introducedTypeErrors(directory, originals, candidates, (file, diagnostic) =>
+    (ownFiles ?? currentFiles).has(file) || watchedFiles.has(file)
+      ? undefined
+      : `${file}: these fixes would introduce a type error in an earlier staged edit (${diagnostic})`,
+  );
+  let earlierError: string | undefined;
+  let sharedError: string | undefined;
+  for (const [file, reason] of errors) {
+    if (currentFiles.has(file)) refusals.set(file, reason);
+    if (!currentFiles.has(file)) earlierError ??= reason;
+    // An earlier pass also edited this file, so refusing every finding that touches it could blame the wrong one.
+    else if (virtualFiles.has(file)) sharedError ??= reason;
+  }
+  return earlierError ?? sharedError;
 }
