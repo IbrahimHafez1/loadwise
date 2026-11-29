@@ -16,7 +16,7 @@ description: "loadwise maint: design advisories and the architecture rules a tea
 - [`double-type-assertion`](/rules/double-type-assertion) (low): A value is cast through unknown or any to a second type, bypassing the type checker.
 - [`duplicate-implementation`](/rules/duplicate-implementation) (medium): Substantial functions share the same implementation.
 - [`file-placement`](/rules/file-placement) (low): A file with a configured suffix sits outside its allowed folders.
-- [`focused-test-committed`](/rules/focused-test-committed) (medium): A committed .only, fit or fdescribe makes the test runner skip every other test.
+- [`focused-test-committed`](/rules/focused-test-committed) (medium): A committed .only, only: true, fit or fdescribe can make the test runner skip other tests.
 - [`folder-boundary`](/rules/folder-boundary) (medium): An import crosses a folder boundary the team declared.
 - [`high-branch-complexity`](/rules/high-branch-complexity) (medium): A function reaches a branch complexity score of 15.
 - [`large-class`](/rules/large-class) (low): A class has more than 30 methods, accessors, constructors or function-valued fields.

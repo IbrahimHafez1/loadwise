@@ -25,63 +25,105 @@ const WATCHED_DIRECTIVE = /@ts-(?:ignore|expect-error|nocheck)/;
 const RUNNER_MODIFIERS = new Set(['concurrent', 'sequential', 'serial', 'parallel', 'describe']);
 
 // A runner imported under another name (`import { test as nodeTest } from 'node:test'`) is still a runner.
-function runnerNamesOf(sourceFile: SourceFile): Set<string> {
-  const names = new Set(FOCUSABLE_RUNNERS);
+function runnerNamesOf(sourceFile: SourceFile): { runnerNames: Set<string>; nodeRunnerNames: Set<string> } {
+  const runnerNames = new Set(FOCUSABLE_RUNNERS);
+  const nodeRunnerNames = new Set<string>();
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement)) continue;
-    const bindings = statement.importClause?.namedBindings;
+    const { importClause, moduleSpecifier } = statement;
+    if (!importClause || importClause.isTypeOnly) continue;
+    const importsNodeTest = ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text === 'node:test';
+    if (importsNodeTest && importClause.name) {
+      runnerNames.add(importClause.name.text);
+      nodeRunnerNames.add(importClause.name.text);
+    }
+    const bindings = importClause.namedBindings;
     if (!bindings || !ts.isNamedImports(bindings)) continue;
     for (const specifier of bindings.elements) {
-      if (specifier.propertyName && FOCUSABLE_RUNNERS.has(specifier.propertyName.text)) {
-        names.add(specifier.name.text);
-      }
+      if (specifier.isTypeOnly || !FOCUSABLE_RUNNERS.has((specifier.propertyName ?? specifier.name).text)) continue;
+      runnerNames.add(specifier.name.text);
+      if (importsNodeTest) nodeRunnerNames.add(specifier.name.text);
     }
   }
-  return names;
+  return { runnerNames, nodeRunnerNames };
 }
 
-function isFocusableRunner(node: Node, runnerNames: ReadonlySet<string>): boolean {
+function isTestExpressionWrapper(
+  node: Node,
+): node is
+  ts.ParenthesizedExpression | ts.AsExpression | ts.TypeAssertion | ts.NonNullExpression | ts.SatisfiesExpression {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isSatisfiesExpression(node)
+  );
+}
+
+function unwrapTestExpression(node: Node): Node;
+function unwrapTestExpression(node: Node | undefined): Node | undefined;
+function unwrapTestExpression(node: Node | undefined): Node | undefined {
+  while (node && isTestExpressionWrapper(node)) {
+    node = node.expression;
+  }
+  return node;
+}
+
+function outerTestExpression(node: Node): Node {
+  while (node.parent && isTestExpressionWrapper(node.parent) && node.parent.expression === node) {
+    node = node.parent;
+  }
+  return node;
+}
+
+function isMemberAccess(node: Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+}
+
+function isFocusableRunner(expression: Node, runnerNames: ReadonlySet<string>): boolean {
+  const node = unwrapTestExpression(expression);
   if (ts.isIdentifier(node)) return runnerNames.has(node.text);
   if (ts.isCallExpression(node)) {
     // `it.each(cases).only(...)`
-    const callee = node.expression;
+    const callee = unwrapTestExpression(node.expression);
     return (
-      ts.isPropertyAccessExpression(callee) &&
-      callee.name.text === 'each' &&
+      isMemberAccess(callee) &&
+      focusedMemberName(callee) === 'each' &&
       isFocusableRunner(callee.expression, runnerNames)
     );
   }
   return (
-    ts.isPropertyAccessExpression(node) &&
-    RUNNER_MODIFIERS.has(node.name.text) &&
+    isMemberAccess(node) &&
+    RUNNER_MODIFIERS.has(focusedMemberName(node) ?? '') &&
     isFocusableRunner(node.expression, runnerNames)
   );
 }
 
-function focusedMemberName(node: Node): string | undefined {
+function focusedMemberName(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-    return node.argumentExpression.text;
-  }
+  const key = unwrapTestExpression(node.argumentExpression);
+  if (ts.isStringLiteralLike(key)) return key.text;
 }
 
-function isInvokedMember(node: Node): boolean {
+function isInvokedExpression(node: Node): boolean {
   const { parent } = node;
   if (ts.isCallExpression(parent)) return parent.expression === node;
   return ts.isTaggedTemplateExpression(parent) && parent.tag === node;
 }
 
 function isFocusedMember(node: Node, runnerNames: ReadonlySet<string>): boolean {
-  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
+  if (!isMemberAccess(node)) return false;
   if (focusedMemberName(node) !== 'only' || !isFocusableRunner(node.expression, runnerNames)) return false;
   // `it.only(...)` and `describe.only.each(table)(...)` run focused; a bare `it.only` or `it.only.each` reference does not.
-  const { parent } = node;
-  if (isInvokedMember(node)) return true;
+  const expression = outerTestExpression(node);
+  const { parent } = expression;
+  if (isInvokedExpression(expression)) return true;
   return (
-    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
-    parent.expression === node &&
+    isMemberAccess(parent) &&
+    parent.expression === expression &&
     focusedMemberName(parent) === 'each' &&
-    isInvokedMember(parent)
+    isInvokedExpression(outerTestExpression(parent))
   );
 }
 
@@ -91,6 +133,46 @@ function isJasmineFocusedCall(node: Node): boolean {
   // `fit` is also a common name outside test runners, so a title string must lead the arguments.
   const [title] = node.arguments;
   return title !== undefined && ts.isStringLiteralLike(title);
+}
+
+function readOnlyOption(options: ts.ObjectLiteralExpression): boolean | undefined {
+  // A later spread or computed property can overwrite an earlier literal value.
+  for (const property of options.properties.toReversed()) {
+    if (ts.isSpreadAssignment(property)) {
+      const spread = unwrapTestExpression(property.expression);
+      if (!ts.isObjectLiteralExpression(spread)) return false;
+      const value = readOnlyOption(spread);
+      if (value !== undefined) return value;
+      continue;
+    }
+    const key = ts.isComputedPropertyName(property.name)
+      ? unwrapTestExpression(property.name.expression)
+      : property.name;
+    if (ts.isComputedPropertyName(property.name) && !ts.isStringLiteralLike(key) && !ts.isNumericLiteral(key)) {
+      return false;
+    }
+    if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === 'only') {
+      return (
+        ts.isPropertyAssignment(property) &&
+        unwrapTestExpression(property.initializer).kind === ts.SyntaxKind.TrueKeyword
+      );
+    }
+  }
+}
+
+function hasFocusedTestOptions(
+  node: Node,
+  runnerNames: ReadonlySet<string>,
+  nodeRunnerNames: ReadonlySet<string>,
+): boolean {
+  if (!ts.isCallExpression(node) || !isFocusableRunner(node.expression, runnerNames)) return false;
+  const first = unwrapTestExpression(node.arguments[0]);
+  const second = unwrapTestExpression(node.arguments[1]);
+  const callee = unwrapTestExpression(node.expression);
+  const isNodeRunner = ts.isIdentifier(callee) && nodeRunnerNames.has(callee.text);
+  if (!isNodeRunner && (!first || !ts.isStringLiteralLike(first))) return false;
+  const options = isNodeRunner && first && ts.isObjectLiteralExpression(first) ? first : second;
+  return Boolean(options && ts.isObjectLiteralExpression(options) && readOnlyOption(options));
 }
 
 function findingAt(
@@ -123,14 +205,20 @@ function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {
   const kind = testPathKindInProject(sourceFile.fileName, () => file);
   if (kind !== 'test-file' && kind !== 'test-directory' && kind !== 'e2e' && !hasTestCaseFileName(file)) return [];
   const findings: Finding[] = [];
-  const runnerNames = runnerNamesOf(sourceFile);
+  const { runnerNames, nodeRunnerNames } = runnerNamesOf(sourceFile);
   walkNodes(sourceFile, (node) => {
-    if (!isFocusedMember(node, runnerNames) && !isJasmineFocusedCall(node)) return;
+    if (
+      !isFocusedMember(node, runnerNames) &&
+      !isJasmineFocusedCall(node) &&
+      !hasFocusedTestOptions(node, runnerNames, nodeRunnerNames)
+    ) {
+      return;
+    }
     findings.push(
       findingAt(sourceFile, file, node.getStart(sourceFile), {
         ruleId: 'focused-test-committed',
         message:
-          'A focused test (`.only`, `fit` or `fdescribe`) makes the runner skip every other test, so CI passes while most of the suite never runs. Remove the focus before committing.',
+          'A focused test (`.only`, `only: true`, `fit` or `fdescribe`) makes the runner skip other tests, so CI can pass without running the whole suite. Remove the focus before committing.',
       }),
     );
   });

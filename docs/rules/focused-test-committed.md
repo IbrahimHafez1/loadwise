@@ -1,7 +1,7 @@
 ---
 id: focused-test-committed
 title: focused-test-committed
-description: "A committed .only, fit or fdescribe makes the test runner skip every other test."
+description: "A committed .only, only: true, fit or fdescribe can make the test runner skip other tests."
 checker: maintainability
 group: "What gets checked"
 impact: medium
@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`.only` on `describe`, `it`, `test` or `suite` (including `test.describe.only` and `.only.each`), and Jasmine `fit` and `fdescribe`, in a test file. The runner skips every other test, so CI stays green while most of the suite never runs. Fixtures, docs, examples and vendored code are skipped.
+`.only` on `describe`, `it`, `test` or `suite` (including chained and computed forms), an effective `only: true` in test options, and Jasmine `fit` and `fdescribe`, in a test file. These forms can make CI pass without running the whole suite. Fixtures, docs, examples and vendored code are skipped.
 
 ## Configuration
 

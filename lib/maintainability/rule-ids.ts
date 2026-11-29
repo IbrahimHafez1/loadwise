@@ -67,7 +67,8 @@ const descriptionByRule: Record<string, string> = {
   'double-type-assertion': 'A value is cast through unknown or any to a second type, bypassing the type checker.',
   'duplicate-implementation': 'Substantial functions share the same implementation.',
   'file-placement': 'A file with a configured suffix sits outside its allowed folders.',
-  'focused-test-committed': 'A committed .only, fit or fdescribe makes the test runner skip every other test.',
+  'focused-test-committed':
+    'A committed .only, only: true, fit or fdescribe can make the test runner skip other tests.',
   'folder-boundary': 'An import crosses a folder boundary the team declared.',
   'high-branch-complexity': 'A function reaches a branch complexity score of 15.',
   'large-class': 'A class has more than 30 methods, accessors, constructors or function-valued fields.',
