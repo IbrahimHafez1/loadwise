@@ -38,6 +38,7 @@ import {
   securityRules,
 } from '../lib/security/rule-ids.js';
 import { packageRoot } from '../lib/shared/package-root.js';
+import { writeFileAtomic } from '../lib/shared/system/atomic-write.js';
 
 const CHECKERS = ['performance', 'reliability', 'maintainability', 'security', 'accessibility'] as const;
 type Checker = (typeof CHECKERS)[number];
@@ -183,6 +184,7 @@ const groupSlug = (group: string): string =>
     .replaceAll(/[^a-z0-9]+/g, '-')
     .replaceAll(/^-|-$/g, '');
 
+// GitHub removes the table escape before rendering inline Markdown, so preserve existing backslashes.
 const escapeCell = (text: string): string => text.replaceAll('|', '\\|');
 
 function indexRow(page: RulePage): string {
@@ -341,7 +343,7 @@ async function main(argv: readonly string[]): Promise<number> {
     console.error(`Rule index is stale in ${stale.map(([file]) => file).join(', ')}. Run: npm run docs:rules`);
     return 1;
   }
-  for (const [file, text] of stale) fs.writeFileSync(path.join(rootDir, file), text);
+  for (const [file, text] of stale) writeFileAtomic(path.join(rootDir, file), text);
   console.log(
     stale.length === 0
       ? 'The rule index is up to date.'
@@ -378,6 +380,7 @@ export {
   renderReadme,
   renderSiteConfig,
   renderSitePages,
+  escapeCell,
   escapeMdx,
   siteGuideFiles,
 };
