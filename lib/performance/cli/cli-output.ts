@@ -12,6 +12,7 @@ import type { PillarName } from '../../shared/types/pillar-name.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
 import type { ChangedScope, ScanSettings } from '../types/source-scan-values.js';
 import { findProjectRoot } from '../schema/context.js';
+import { terminalPrinter } from '../../shared/system/terminal-safe.js';
 import { assignFindingIds as assignFindingIdsFindingIds } from './finding-ids.js';
 import { keepChangedFindings, collectProjectChangedLines, fileKey } from './changed-lines.js';
 import { attachExample } from './finding-text.js';
@@ -136,10 +137,10 @@ function printSourceOutput(
   if (format === 'json') print(JSON.stringify(result, null, values.watch ? 0 : 2));
   else if (format !== 'text') printStructured(format, result, values, print);
   else if (values.changedLines) {
-    printChangedFindings(result.findings, values.fixCommand, print);
+    printChangedFindings(result.findings, values.fixCommand, terminalPrinter(print));
     if (baseline) for (const line of baselineNoteLines(baseline)) print(line);
   } else {
-    printFullReport(result, values, baseline, print);
+    printFullReport(result, values, baseline, terminalPrinter(print));
   }
   const warningNote = values.settings.warningNote(result.findings);
   if (warningNote && format === 'text' && !values.changedLines) print(warningNote);

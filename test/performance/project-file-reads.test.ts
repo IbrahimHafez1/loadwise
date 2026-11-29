@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 import { analyzeSources } from '../../lib/performance/projects.js';
 
 test('a file loaded by several configs is read from disk once per run', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-reads-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-reads-');
   const compilerOptions = { target: 'ES2022', module: 'NodeNext', skipLibCheck: true, types: [] };
   const files = {
     'shared.ts':

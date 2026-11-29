@@ -25,7 +25,7 @@ test('open-redirect: fixed relative paths with tainted query/hash and allowlist/
     '  res.redirect(`/dashboard?next=${encodeURIComponent(next)}`);',
     "  res.redirect('/home#' + next);",
     '  if (ALLOWED.includes(next)) res.redirect(next);',
-    '  const parsed = new URL(next, "https://app.example.com");',
+    '  const parsed = new URL(next);',
     '  if (parsed.origin === "https://app.example.com") res.redirect(next);',
     '});',
   ].join('\n');

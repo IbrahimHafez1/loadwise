@@ -39,7 +39,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const descriptionByRule: Readonly<Record<string, string>> = {
   'a11y-button-missing-type':
-    'A button inside a form has no type, so it submits the form even when it only meant to run a handler.',
+    'A button associated with a form has a click handler but no explicit type, so clicking it can also submit the form.',
   'a11y-clickable-non-interactive':
     'A click handler sits on a non-interactive element without a role and keyboard support, so keyboard users cannot activate it.',
   'a11y-heading-level-skipped': 'A heading jumps more than one level down, which leaves a gap in the page outline.',

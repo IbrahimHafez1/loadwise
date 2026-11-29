@@ -1,0 +1,21 @@
+// Text output quotes scanned code: messages, file names and fix diffs. A control character in it, such as an escape
+// sequence in a pull request's file, would be run by the terminal instead of shown, so text output prints a
+// placeholder for each one. JSON, SARIF and saved reports keep the exact text.
+
+// Every control character except a newline, a tab and the carriage return that ends a CRLF line. A carriage return
+// inside a line would let the rest of the line overwrite what precedes it.
+const controlCharacters = /\r(?!\n|$)|[^\P{Cc}\n\t\r]/gu;
+
+function terminalSafe(text: string): string {
+  return text.replaceAll(controlCharacters, '\uFFFD');
+}
+
+function terminalPrinter(print: (line: string) => void): (line: string) => void {
+  return (line) => print(terminalSafe(line));
+}
+
+function printTerminalLine(line: string): void {
+  console.log(terminalSafe(line));
+}
+
+export { printTerminalLine, terminalPrinter, terminalSafe };

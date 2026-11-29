@@ -4,9 +4,9 @@
 // `!` against `?.`.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 import { applyFix } from '../../lib/editor/apply-fix.js';
 import { attachSiteFixes, buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
@@ -18,8 +18,7 @@ import type { LocatedFinding } from '../../lib/maintainability/types/module-grap
 import type { FileMap } from '../types/project-files.js';
 
 function writeProject(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-review-duplicates-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-review-duplicates-');
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), text);

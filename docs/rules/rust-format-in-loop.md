@@ -1,27 +1,3 @@
----
-id: rust-format-in-loop
-title: rust-format-in-loop
-description: "Calling format! inside a Rust loop allocates a new String on every iteration."
-checker: performance
-group: "Polyglot source checks"
-impact: low
-fixable: manual
----
+<!-- loadwise:rule-alias -->
 
-## What it flags
-
-Calling format! inside a Rust loop allocates a new String on every iteration.
-
-## Example
-
-Calling `format!` inside a Rust loop allocates a new `String` on every iteration.
-
-## Configuration
-
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
-
-```json
-{
-  "rules": { "rust-format-in-loop": "off" }
-}
-```
+[Read the `rust-format-in-loop` rule](performance/rust-format-in-loop.md).

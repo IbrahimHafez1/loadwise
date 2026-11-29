@@ -1,6 +1,6 @@
 // Small syntax helpers shared by the reliability rules that read source files.
 import { ts } from '../performance/engine/compiler.js';
-import { testSourcePattern } from '../maintainability/analysis/snapshot-context.js';
+import { testPathKind, testPathKindInProject } from '../shared/analysis/execution-context.js';
 import { generatedSource } from '../maintainability/quality/duplicates.js';
 import type { ElementAccessExpression, Expression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { Finding } from '../shared/types.js';
@@ -13,7 +13,9 @@ const vendoredFolder = /(?:^|\/)(?:vendors?|third[-_]party|assets)\//i;
 // Test, vendored and generated sources are not the project's own code to fix.
 function isIgnoredSource(sourceFile: SourceFile, file: string): boolean {
   return (
-    testSourcePattern.test(file) || vendoredFolder.test(file.replaceAll('\\', '/')) || generatedSource(sourceFile, file)
+    Boolean(testPathKind(file) ?? testPathKindInProject(sourceFile.fileName)) ||
+    vendoredFolder.test(file.replaceAll('\\', '/')) ||
+    generatedSource(sourceFile, file)
   );
 }
 

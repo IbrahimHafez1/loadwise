@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-A condition uses `=` where `===` was probably meant, so it overwrites the variable and tests the assigned value. Doubled parentheses `if ((match = re.exec(text)))`, ternary conditions, calls and loops that read and assign are accepted.
+A condition uses `=` where `===` was probably meant, so it overwrites the variable and tests the assigned value. This includes ternary conditions such as `(value = expected) ? first : second`. Doubled parentheses, assignments from calls and loop conditions that read and assign are accepted.
 
 ## Configuration
 

@@ -1,5 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { packagePath } from '../../lib/shared/package-root.js';
+import { withProgram } from '../performance/helpers.js';
+import { analyzeFile } from '../../lib/security/analyze.js';
 import { findingsOf } from './exposure-helpers.js';
 import type { LocatedFinding } from '../types/security.js';
 
@@ -12,8 +16,34 @@ function reported(source: string, files: Record<string, string> = {}) {
 }
 
 test('a login route with no limiter anywhere is reported', () => {
-  const { defaults } = reported(`${express}app.post('/login', loginHandler);`);
+  const source = `${express}app.post('/login', loginHandler);`;
+  const { defaults } = reported(source);
   assert.equal(defaults.length, 1);
+  const outside = path.join(path.parse(process.cwd()).root, 'loadwise-unanchored-test-fixture', '__tests__/server.ts');
+  const virtualPath = path.relative(packagePath('test/performance/virtual-project'), outside).replaceAll('\\', '/');
+  const filenames = [
+    'src/specs/server.ts',
+    'src/stories/server.ts',
+    'src/integration-tests/server.ts',
+    'src/__tests__/server.ts',
+    virtualPath,
+  ];
+  withProgram('export {};', Object.fromEntries(filenames.map((file) => [file, source])), (program) => {
+    for (const [index, file] of filenames.entries()) {
+      const sourceFile = program
+        .getSourceFiles?.()
+        .find((candidate) =>
+          file === virtualPath
+            ? path.normalize(candidate.fileName) === outside
+            : candidate.fileName.replaceAll('\\', '/').endsWith(file),
+        );
+      assert.ok(sourceFile);
+      const flags = analyzeFile(program, sourceFile)
+        .filter((finding) => finding.ruleId === ruleId)
+        .map(({ contextualReason }) => Boolean(contextualReason));
+      assert.deepEqual(flags, [[false], [true], [true], [], []][index], file);
+    }
+  });
 });
 
 test('other credential paths and methods are reported', () => {
