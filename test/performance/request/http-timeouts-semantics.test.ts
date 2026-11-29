@@ -1,8 +1,10 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
+import { check } from '../../../lib/performance/request/http-timeouts.js';
 import { lint } from '../helpers.js';
 import { scanWithFixes, requireOnlyChange } from '../site-fix-helpers.js';
-import type { Finding } from '../../../lib/shared/types.js';
+import type { Finding, PerformanceRuleContext } from '../../../lib/shared/types.js';
 import type { FileMap } from '../../types/project-files.js';
 
 const rule = 'http-call-without-timeout';
@@ -617,4 +619,93 @@ test('an untyped lone Axios argument is reported without a fix', (context) => {
     assert.equal(found.length, 1, body);
     assert.equal(found[0].fix, undefined, body);
   }
+});
+
+test('writes made by a called local helper count as writes to the options', () => {
+  const source = (helper: string, call: string) =>
+    `${helper}
+    export async function run(url: string) {
+      const options: RequestInit = {};
+      ${call}
+      await fetch(url, options);
+    }`;
+  const write = 'init.signal = AbortSignal.timeout(1000);';
+  for (const [helper, call] of [
+    [`function configure(init: RequestInit) { ${write} }`, 'configure(options);'],
+    [`const configure = (url: string, init: RequestInit) => { ${write} };`, 'configure(url, options);'],
+    [`const helpers = { configure(init: RequestInit) { ${write} } };`, 'helpers.configure(options);'],
+    [
+      `function inner(init: RequestInit) { ${write} } function outer(init: RequestInit) { inner(init); }`,
+      'outer(options);',
+    ],
+  ]) {
+    assert.equal(count(source(helper, call)), 0, helper);
+  }
+  for (const [helper, call] of [
+    [`function configure(init: RequestInit) { ${write} }`, ''],
+    ['function log(init: RequestInit) { console.log(init.method, init); log(init); }', 'log(options);'],
+  ]) {
+    assert.equal(count(source(helper, call)), 1, helper);
+  }
+});
+
+test('a long chain of root-relative URL consts stays browser-only', () => {
+  const chain = Array.from({ length: 12 }, (_, index) => `const u${index + 1} = flag ? u${index} : '/x';`).join(' ');
+  const source = `export async function run(flag: boolean) { const u0 = '/x'; ${chain} await fetch(u12); }`;
+  assert.equal(count(source), 0);
+});
+
+// Runs the rule over every call and counts symbol lookups, which grow with the work done.
+function symbolLookups(source: string) {
+  const options = { noLib: true, noResolve: true };
+  const sourceFile = ts.createSourceFile('/scaling.ts', source, ts.ScriptTarget.ES2022, true);
+  const host = ts.createCompilerHost(options, true);
+  host.getSourceFile = (name) => (name === sourceFile.fileName ? sourceFile : undefined);
+  const program = ts.createProgram([sourceFile.fileName], options, host);
+  const checker = program.getTypeChecker();
+  const result = { lookups: 0, findings: 0 };
+  const counted = new Proxy(checker, {
+    get(target, property, receiver) {
+      if (property !== 'getSymbolAtLocation') return Reflect.get(target, property, receiver);
+      return (node: ts.Node) => {
+        result.lookups++;
+        return target.getSymbolAtLocation(node);
+      };
+    },
+  });
+  // The rule reads only these three members.
+  const context: PerformanceRuleContext = Object.create(null);
+  Object.assign(context, { checker: counted, program, report: () => result.findings++ });
+  (function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node)) check(node, context);
+    ts.forEachChild(node, visit);
+  })(sourceFile);
+  return result;
+}
+
+test('a branching chain of URL consts is resolved once per const', () => {
+  const links = 16;
+  const consts = Array.from(
+    { length: links },
+    (_, index) => `const u${index}: string = f ? u${index + 1} : u${index + 1};`,
+  ).join(' ');
+  const source = `export async function run(f: boolean) { ${consts} const u${links}: string = '/x'; await fetch(u0); }`;
+  const { lookups, findings } = symbolLookups(source);
+  assert.equal(findings, 0);
+  assert.ok(lookups < links * 10, `${lookups} symbol lookups`);
+});
+
+test('requests that share forwarding helpers do not rescan the file for each helper', () => {
+  const size = 30;
+  const helpers = Array.from({ length: size }, (_, index) => {
+    const next = index + 1 < size ? `h${index + 1}(init);` : 'console.log(init);';
+    return `function h${index}(init: object) { ${next} }`;
+  }).join(' ');
+  const requests = Array.from(
+    { length: size },
+    (_, index) => `export async function run${index}(url: string) { const o = {}; h0(o); await fetch(url, o); }`,
+  ).join(' ');
+  const { lookups, findings } = symbolLookups(`${helpers} ${requests}`);
+  assert.equal(findings, size);
+  assert.ok(lookups < size * size * 5, `${lookups} symbol lookups`);
 });

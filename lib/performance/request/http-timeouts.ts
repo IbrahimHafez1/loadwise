@@ -67,7 +67,7 @@ const reactHooks = new Set([
 const browserGlobals = new Set(['window', 'document']);
 const clientFiles = new WeakMap<SourceFile, boolean>();
 const maxFetchPrototypeDepth = 8;
-const maxUrlDepth = 8;
+const maxUrlTypeDepth = 8;
 
 // The signals beside a call that explain why a missing limit may be fine.
 interface TimeoutEvidence {
@@ -93,7 +93,7 @@ function isUrlSyntax(argument: Expression): boolean {
 // stay reported; the fix builder, which reads syntax only, offers no edit for them.
 function mayBeUrlType(type: TypeAdapter, checker: CheckerAdapter, depth = 0): boolean {
   if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.StringLike)) return true;
-  if (depth >= maxUrlDepth) return false;
+  if (depth >= maxUrlTypeDepth) return false;
   const isMemberUrl = (member: TypeAdapter) => mayBeUrlType(member, checker, depth + 1);
   if (type.isUnion()) {
     const members = (type.types ?? []).filter(
@@ -224,16 +224,25 @@ function startsRootRelative(text: string): boolean {
 }
 
 // Node's fetch rejects a URL without an origin, so `fetch('/api/x')` only ever runs in a browser.
-// The depth bound stops a const that refers to itself.
-function isRootRelativeUrl(argument: Expression, checker: CheckerAdapter, depth = 0): boolean {
+// `known` answers each initializer once; one still being resolved is false, which stops a const that
+// refers to itself.
+function isRootRelativeUrl(
+  argument: Expression,
+  checker: CheckerAdapter,
+  known = new Map<Expression, boolean>(),
+): boolean {
   let url: Expression | undefined = unwrapExpression(argument);
   if (ts.isIdentifier(url)) url = constInitializer(url, checker);
-  if (!url || depth >= maxUrlDepth) return false;
-  if (ts.isConditionalExpression(url)) {
-    return [url.whenTrue, url.whenFalse].every((branch) => isRootRelativeUrl(branch, checker, depth + 1));
-  }
-  if (ts.isStringLiteral(url) || ts.isNoSubstitutionTemplateLiteral(url)) return startsRootRelative(url.text);
-  return ts.isTemplateExpression(url) && startsRootRelative(url.head.text);
+  if (!url) return false;
+  const answer = known.get(url);
+  if (answer !== undefined) return answer;
+  known.set(url, false);
+  const isRelative = ts.isConditionalExpression(url)
+    ? [url.whenTrue, url.whenFalse].every((branch) => isRootRelativeUrl(branch, checker, known))
+    : ((ts.isStringLiteral(url) || ts.isNoSubstitutionTemplateLiteral(url)) && startsRootRelative(url.text)) ||
+      (ts.isTemplateExpression(url) && startsRootRelative(url.head.text));
+  known.set(url, isRelative);
+  return isRelative;
 }
 
 function isRequestObject(argument: Expression, context: RuleContext): boolean {

@@ -1,7 +1,16 @@
 // Whether code may change the time limit of a const options object after its literal.
 import { ts } from '../engine/compiler.js';
 import { effectiveProperty, staticMemberName } from '../../shared/analysis/ast-semantics.js';
-import type { CallExpression, Identifier, Node, ObjectLiteralExpression, VariableDeclaration } from 'typescript';
+import type {
+  CallExpression,
+  Identifier,
+  Node,
+  ObjectLiteralExpression,
+  ParameterDeclaration,
+  SignatureDeclaration,
+  SourceFile,
+  VariableDeclaration,
+} from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
 interface LimitWatch {
@@ -12,21 +21,57 @@ interface LimitWatch {
   mayInheritSignal: boolean;
   // Whether a call that redefines the object can run before the request reads it.
   runsBeforeRequest: (write: Node) => boolean;
+  // Bindings already followed, apart for helpers called too late to redefine the object.
+  visited: { early: Set<Node>; late: Set<Node> };
+  followed: Set<Node>;
 }
 
-// Every use of a variable in its file.
-function bindingUses(declaration: VariableDeclaration, checker: CheckerAdapter): Identifier[] {
-  const uses: Identifier[] = [];
-  if (!ts.isIdentifier(declaration.name)) return uses;
-  const name = declaration.name.text;
-  (function visit(node: Node): void {
-    if (ts.isIdentifier(node) && node.text === name && node !== declaration.name) {
-      const target = checker.getSymbolAtLocation(node)?.declarations?.[0];
-      if (target?.pos === declaration.pos && target.getSourceFile() === declaration.getSourceFile()) uses.push(node);
-    }
-    ts.forEachChild(node, visit);
-  })(declaration.getSourceFile());
-  return uses;
+type Binding = VariableDeclaration | ParameterDeclaration;
+
+// A file's identifiers by name, and the uses of each declaration by name and position. Both are kept
+// because every request that shares a helper asks again.
+const identifierNames = new WeakMap<SourceFile, Map<string, Identifier[]>>();
+const declarationUses = new WeakMap<SourceFile, Map<string, Map<number, Identifier[]>>>();
+
+function addTo<Key>(groups: Map<Key, Identifier[]>, key: Key, identifier: Identifier): void {
+  const group = groups.get(key);
+  if (group) group.push(identifier);
+  else groups.set(key, [identifier]);
+}
+
+function identifiersNamed(sourceFile: SourceFile, name: string): readonly Identifier[] {
+  let names = identifierNames.get(sourceFile);
+  if (!names) {
+    const found = new Map<string, Identifier[]>();
+    (function visit(node: Node): void {
+      if (ts.isIdentifier(node)) addTo(found, node.text, node);
+      ts.forEachChild(node, visit);
+    })(sourceFile);
+    identifierNames.set(sourceFile, (names = found));
+  }
+  return names.get(name) ?? [];
+}
+
+// Resolves every identifier of one name once, grouped by where it is declared.
+function usesByPosition(sourceFile: SourceFile, name: string, checker: CheckerAdapter): Map<number, Identifier[]> {
+  const names = declarationUses.get(sourceFile) ?? new Map<string, Map<number, Identifier[]>>();
+  declarationUses.set(sourceFile, names);
+  const known = names.get(name);
+  if (known) return known;
+  const positions = new Map<number, Identifier[]>();
+  for (const identifier of identifiersNamed(sourceFile, name)) {
+    const target = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+    if (target?.getSourceFile() === sourceFile) addTo(positions, target.pos, identifier);
+  }
+  names.set(name, positions);
+  return positions;
+}
+
+// Every use of a variable or parameter in its file.
+function bindingUses(declaration: Binding, checker: CheckerAdapter): Identifier[] {
+  if (!ts.isIdentifier(declaration.name)) return [];
+  const positions = usesByPosition(declaration.getSourceFile(), declaration.name.text, checker);
+  return (positions.get(declaration.pos) ?? []).filter((use) => use !== declaration.name);
 }
 
 // The expression with the parentheses and type syntax around it.
@@ -105,15 +150,35 @@ function mutatesArgument(call: CallExpression, watch: LimitWatch): boolean {
   }
 }
 
-// Follows the object through `const alias = options`.
-function isWrittenThrough(
-  declaration: VariableDeclaration,
-  watch: LimitWatch,
-  checker: CheckerAdapter,
-  seen = new Set<VariableDeclaration>(),
-): boolean {
-  if (seen.has(declaration)) return false;
-  seen.add(declaration);
+// The function a callee names, when its body is visible here.
+function calledFunction(call: CallExpression, checker: CheckerAdapter): SignatureDeclaration | undefined {
+  const callee = ts.skipOuterExpressions(call.expression);
+  const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+  const declaration = checker.getSymbolAtLocation(name)?.declarations?.[0];
+  if (!declaration) return;
+  if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) return declaration;
+  if (!ts.isVariableDeclaration(declaration) && !ts.isPropertyAssignment(declaration)) return;
+  const value = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
+  if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) return value;
+}
+
+// Whether a local helper writes through the parameter that receives the object.
+function isWrittenByHelper(call: CallExpression, argument: Node, watch: LimitWatch, checker: CheckerAdapter): boolean {
+  const position = call.arguments.findIndex((candidate) => candidate === argument);
+  const parameters = calledFunction(call, checker)?.parameters.filter(
+    (parameter) => !ts.isIdentifier(parameter.name) || parameter.name.text !== 'this',
+  );
+  const parameter = parameters?.[position];
+  if (!parameter) return false;
+  const runsBefore = watch.runsBeforeRequest(call);
+  const followed = runsBefore ? watch.visited.early : watch.visited.late;
+  return isWrittenThrough(parameter, { ...watch, followed, runsBeforeRequest: () => runsBefore }, checker);
+}
+
+// Follows the object through `const alias = options` and into local helpers.
+function isWrittenThrough(declaration: Binding, watch: LimitWatch, checker: CheckerAdapter): boolean {
+  if (watch.followed.has(declaration)) return false;
+  watch.followed.add(declaration);
   return bindingUses(declaration, checker).some((use) => {
     const value = outsideWrappers(use);
     const parent = value.parent;
@@ -123,10 +188,13 @@ function isWrittenThrough(
     ) {
       return writesMember(parent, watch);
     }
-    if (ts.isCallExpression(parent) && parent.arguments[0] === value) return mutatesArgument(parent, watch);
-    return (
-      ts.isVariableDeclaration(parent) && parent.initializer === value && isWrittenThrough(parent, watch, checker, seen)
-    );
+    if (ts.isCallExpression(parent) && parent.expression !== value) {
+      return (
+        (parent.arguments[0] === value && mutatesArgument(parent, watch)) ||
+        isWrittenByHelper(parent, value, watch, checker)
+      );
+    }
+    return ts.isVariableDeclaration(parent) && parent.initializer === value && isWrittenThrough(parent, watch, checker);
   });
 }
 
@@ -139,7 +207,10 @@ function mayWriteLimit(
 ): boolean {
   const declaration = checker.getSymbolAtLocation(request)?.declarations?.[0];
   if (!declaration || !ts.isVariableDeclaration(declaration)) return true;
+  const visited = { early: new Set<Node>(), late: new Set<Node>() };
   const watch: LimitWatch = {
+    visited,
+    followed: visited.early,
     limitKeys,
     truthyKeys,
     mayInheritSignal:
