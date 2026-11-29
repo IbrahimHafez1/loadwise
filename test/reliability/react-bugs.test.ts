@@ -2349,3 +2349,69 @@ test('react-state-mutated-in-place resolves symbols in proportion to the size of
     }`;
   });
 });
+
+test('react-state-mutated-in-place calls a literal string replacement only for a match', () => {
+  const replacing = (subject: string, search: string) =>
+    `${subject}.${search}, () => String(items['push'](1))); setItems(items);`;
+  assertRebindableReports(
+    [
+      replacing("'a'", "replace('a'"),
+      replacing("'abc'", "replaceAll('b'"),
+      replacing("'a'", "replace(''"),
+      replacing("'a'", "replaceAll(''"),
+      replacing("'a'", 'replace(/z/g'),
+      replacing("'a'", 'replace(String(load)'),
+      replacing('String(load)', "replace('z'"),
+    ],
+    [replacing("'a'", "replace('z'"), replacing("'a'", "replaceAll('z'"), replacing('`a`', "replace('z' as const")],
+  );
+});
+
+test('react-state-mutated-in-place reads a binding when a promise reaction runs, not where it is registered', () => {
+  const push = "items['push'](1);";
+  const setter = 'Promise.resolve().then(() => setItems(items))';
+  const replace = '(items = [], Promise.resolve())';
+  assertRebindableReports(
+    [
+      `${push} await Promise.all([${setter}, load(0)]); items = [];`,
+      `${push} await ${setter}; items = [];`,
+      `${push} await ${setter}.then(() => { items = []; });`,
+      `${push} await Promise.all([Promise.resolve().then(() => { setItems(items); items = []; }), load(0)]);`,
+      `${push} await Promise.all([Promise.resolve().then(() => (setItems(items), (items = []))), load(0)]);`,
+    ],
+    [
+      `${push} await Promise.all([${setter}, ${replace}]);`,
+      `${push} await Promise.all([load(0).finally(() => { setItems(items); }), ${replace}]);`,
+      `${push} const tasks = [${setter}, ${replace}]; await Promise.all(tasks);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place follows an alias in a reaction only while it cannot be rebound first', () => {
+  const push = "() => { alias['push'](1); }";
+  const setter = '() => { setItems(items); }';
+  const chain = `load(0).finally(${push}).finally(${setter})`;
+  const replace = '(alias = [], Promise.resolve())';
+  assertRebindableReports(
+    [`let alias = items; await Promise.all([${chain}, load(1)]);`, `let alias = items; await ${chain}; alias = [];`],
+    [
+      `let alias = items; await Promise.all([${chain}, ${replace}]);`,
+      `let alias = items; await Promise.all([load(0).then(${push}), ${replace}]); setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place trusts a later setter write only when no earlier run is shown', () => {
+  const mutation = 'items.push(item); setItems(items);';
+  const replace = 'setItems = () => {};';
+  const update = `function update(item: number) { if (item > 0) { ${mutation} } ${replace} }`;
+  const always = `function update(item: number) { ${mutation} ${replace} }`;
+  for (const statements of [`${update} update(1);`, `${always} update(0); update(1);`])
+    assert.deepEqual(setterReports('let', statements), mutationRule, statements);
+  for (const statements of [
+    `${update} update(0); update(1);`,
+    `${update} for (const item of [0, 1]) update(item);`,
+    `${update} function twice() { update(1); } twice(); twice();`,
+  ])
+    assert.deepEqual(setterReports('let', statements), [], statements);
+});

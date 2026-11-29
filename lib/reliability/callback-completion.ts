@@ -235,14 +235,27 @@ const elementCallbackMethods = new Set(
   [...synchronousCallbackMethods].filter((method) => !['from', 'replace', 'replaceAll'].includes(method)),
 );
 
-// A callback of a method called on a literal `[]` has no element to run for. Any other list may have one.
+const replacementMethods = new Set(['replace', 'replaceAll']);
+const stringOwner = /^String$/;
+
+// A literal search that its literal string does not contain has no match to call a replacement for.
+function searchCannotMatch(call: CallExpression, receiver: Expression, checker: CheckerAdapter): boolean {
+  const search = call.arguments[0] && unwrapExpression(call.arguments[0]);
+  if (!ts.isStringLiteralLike(receiver) || !search || !ts.isStringLiteralLike(search)) return false;
+  if (receiver.text.includes(search.text)) return false;
+  return isBuiltInMethodCall(call, replacementMethods, stringOwner, checker);
+}
+
+// A callback of a method called on a literal `[]` has no element to run for. Any other list may have one. A string
+// replacement runs only for a match.
 function isNeverCalled(callback: Node, checker: CheckerAdapter): boolean {
   const call = callReceivingCallback(callback);
   if (!call || !isInvokedArgument(callback, call)) return false;
   const callee = unwrapExpression(call.expression);
   if (!isAccess(callee)) return false;
   const receiver = unwrapExpression(callee.expression);
-  if (!ts.isArrayLiteralExpression(receiver) || receiver.elements.length > 0) return false;
+  if (!ts.isArrayLiteralExpression(receiver)) return searchCannotMatch(call, receiver, checker);
+  if (receiver.elements.length > 0) return false;
   return isBuiltInMethodCall(call, elementCallbackMethods, synchronousCallbackOwner, checker);
 }
 
@@ -488,6 +501,7 @@ function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter):
 }
 
 export {
+  callReceivingCallback,
   chainedReceiverOf,
   finishesBeforeCallerContinues,
   fulfilledReceiverOf,
@@ -502,6 +516,7 @@ export {
   mayRunAfterSiblings,
   memberSymbol,
   outermostWrapper,
+  promiseStepOf,
   promiseStepSettlement,
   synchronousPrefixEnd,
 };

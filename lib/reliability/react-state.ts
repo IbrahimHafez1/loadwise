@@ -25,6 +25,7 @@ import { isSkippedByInitialValue } from './react-state-initial.js';
 import {
   assignedIdentifiers,
   isLoop,
+  isReboundBeforeReaction,
   isStableBinding,
   mayBeReboundBeforeRunning,
   mayThrow,
@@ -203,23 +204,33 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
   return isCollection(callee, checker) && isBuiltInMember(callee, collectionOwner, checker);
 }
 
+// The state a mutation of `receiver` changes. A promise reaction reads an alias when it runs, which may be after
+// something else has given the alias another value.
+function mutatedStateOf(receiver: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
+  const referent = stateSymbolOfRoot(receiver, checker, aliases);
+  let root = unwrapExpression(receiver);
+  while (isAccess(root)) root = unwrapExpression(root.expression);
+  if (!referent || !ts.isIdentifier(root) || referent === checker.getSymbolAtLocation(root)) return referent;
+  return isReboundBeforeReaction(root, root, checker) ? undefined : referent;
+}
+
 function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases): object | undefined {
   if (ts.isCallExpression(node)) {
     const callee = unwrapExpression(node.expression);
     // A call result in the chain (`items.map(...).sort()`) is a copy, and the root lookup finds no state behind it.
-    return isMutatingCall(callee, checker) ? stateSymbolOfRoot(callee.expression, checker, aliases) : undefined;
+    return isMutatingCall(callee, checker) ? mutatedStateOf(callee.expression, checker, aliases) : undefined;
   }
   if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
     const target = unwrapExpression(node.left);
     // A logical assignment is skipped only when the value that state holds is known; a declared or asserted type does
     // not show it.
     if (!isAccess(target) || isSkippedByInitialValue(node.operatorToken.kind, target, checker)) return;
-    return stateSymbolOfRoot(target.expression, checker, aliases);
+    return mutatedStateOf(target.expression, checker, aliases);
   }
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
     const isStep = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
     const target = unwrapExpression(node.operand);
-    return isStep && isAccess(target) ? stateSymbolOfRoot(target.expression, checker, aliases) : undefined;
+    return isStep && isAccess(target) ? mutatedStateOf(target.expression, checker, aliases) : undefined;
   }
 }
 
