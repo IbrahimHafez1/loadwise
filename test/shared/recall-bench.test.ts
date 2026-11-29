@@ -48,6 +48,10 @@ test('recall case ids are unique', () => {
   assert.equal(new Set(ids).size, ids.length);
 });
 
+test('each checker has a recall case', () => {
+  assert.deepEqual(new Set(manifest.cases.map(({ pillar }) => pillar)), new Set(knownRuleIdsByPillar.keys()));
+});
+
 test('evaluateCase matches the rule within one line of the target and rejects other rules', () => {
   const entry: ManifestCase = {
     id: 'case',
