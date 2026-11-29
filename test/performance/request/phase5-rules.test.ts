@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import ts from 'typescript';
-import { withProgram } from '../helpers.js';
+import { lint, withProgram } from '../helpers.js';
 import { collectPhase5PerfFindings } from '../../../lib/performance/request/phase5-rules.js';
 import { typeFromPackage } from '../../../lib/performance/analysis/package-types.js';
 import type { Node, SourceFile } from 'typescript';
@@ -108,6 +108,71 @@ test('unbounded-promise-all stays quiet for small array literals, p-limit, and c
     }
   }`;
   assert.equal(findingsFor(chunked, 'unbounded-promise-all').length, 0);
+});
+
+test('unbounded-promise-all recognizes a static global member with aliased request data', () => {
+  const source = `export async function loadLabels(
+    request: { body: { labels: string[] } },
+    loadLabel: (label: string) => Promise<string>,
+  ) {
+    const { labels } = request.body;
+    const selected = labels;
+    return (Promise)['all'](selected.map((label) => loadLabel(label)));
+  }`;
+  assert.equal(lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all').length, 1);
+});
+
+test('unbounded-promise-all leaves locally shadowed Promise implementations alone', () => {
+  const source = `export function collect(Promise: { all: (values: string[]) => string[] }, values: string[]) {
+    return Promise.all(values);
+  }`;
+  assert.equal(lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all').length, 0);
+});
+
+test('unbounded-promise-all follows collection receivers and ignores callback captures', () => {
+  const source = `export function collect(
+    request: { body: { labels: string[]; token: string } },
+    loadLabel: (label: string, token: string) => Promise<string>,
+  ) {
+    const { labels, token } = request.body;
+    const fixed = ['one', 'two'];
+    const bounded = Promise.all(fixed.map((label) => loadLabel(label, token)));
+    const dynamic = Promise.all(labels.filter(Boolean)['map']((label) => loadLabel(label, token)));
+    return { bounded, dynamic };
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [8],
+  );
+});
+
+test('unbounded-promise-all follows reordering methods and only open-ended slices', () => {
+  const source = `export function collect(
+    request: { body: { labels: SortableLabels; token: string } },
+    loadLabel: (label: string, token: string) => Promise<string>,
+  ) {
+    const { labels, token } = request.body;
+    const load = (label: string) => loadLabel(label, token);
+    Promise.all(labels.sort().reverse().map(load));
+    Promise.all(labels.toSorted().toReversed().map(load));
+    Promise.all(labels.slice(0, 3).sort().map(load));
+    Promise.all(labels.slice(-3).map(load));
+    Promise.all(labels.slice(1).map(load));
+    Promise.all(['one', 'two'].sort((first, second) => (first + token).localeCompare(second)).map(load));
+    Promise.all(labels.slice(0, -1).map(load));
+    Promise.all(labels.slice(0, undefined).map(load));
+    Promise.all(labels.slice(-3, -1).map(load));
+    Promise.all(labels.slice(0, -0.5).map(load));
+    const withCap = (undefined: number) => Promise.all(labels.slice(0, undefined).map(load));
+    return withCap(3);
+  }
+  type SortableLabels = string[] & { toSorted(): SortableLabels; toReversed(): SortableLabels };`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [7, 8, 11, 13, 14],
+  );
 });
 
 // --- 2. mongoose-missing-lean --------------------------------------------------------------------
@@ -304,10 +369,51 @@ test('json-stringify-in-loop flags JSON.stringify inside statement and array loo
   }`;
   assert.equal(findingsFor(forLoop, 'json-stringify-in-loop').length, 1);
 
-  const mapLoop = `export function serializeAll(items: unknown[]) {
-    return items.map((item) => JSON.stringify(item));
+  const mapLoop = `export function serializeAll(items: unknown[], settings: unknown) {
+    return items.map(() => (JSON)['stringify'](settings));
   }`;
-  assert.equal(findingsFor(mapLoop, 'json-stringify-in-loop').length, 1);
+  assert.equal(lint(mapLoop).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 1);
+});
+
+test('json-stringify-in-loop ignores per-item mapping, push and write output', () => {
+  const source = `export function serializeLabels(
+    items: { label: string }[],
+    writer: { write: (output: string) => void },
+  ) {
+    const lines = items.map(({ label }, index) => JSON.stringify({ label, index }));
+    for (const { label } of items) {
+      lines.push(JSON.stringify(label));
+      writer.write(JSON.stringify(label) + '\\n');
+    }
+    return lines;
+  }`;
+  assert.equal(lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop leaves locally shadowed JSON implementations alone', () => {
+  const source = `export function recordLabels(JSON: { stringify: (value: string) => void }, labels: string[]) {
+    for (const label of labels) JSON.stringify(label);
+  }`;
+  assert.equal(lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop follows immutable item aliases while reporting aliases of invariant values', () => {
+  const source = `export function serialize(items: string[], settings: object) {
+    const lines: string[] = [];
+    for (const item of items) {
+      const itemAlias = item;
+      const output = itemAlias;
+      const shared = settings;
+      lines.push(JSON.stringify({ output }));
+      lines.push(JSON.stringify(shared));
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [8],
+  );
 });
 
 test('json-stringify-in-loop stays quiet outside loops and in test files', () => {
