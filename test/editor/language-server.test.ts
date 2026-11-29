@@ -257,6 +257,7 @@ test('diagnostics carry the checker, rule link, severity and related locations, 
   assert.equal(third.code, 'array-repeated-membership');
   assert.equal(security.source, 'loadwise sec');
   assert.equal(security.code, 'pg-dynamic-query-text');
+  assert.match(String(record(security.codeDescription).href), /\/docs\/rules\/security\/pg-dynamic-query-text\.md$/);
 
   const registration = client.serverRequests.find(({ method }) => method === 'client/registerCapability');
   assert.match(JSON.stringify(registration?.params), /dismissed\.json/);

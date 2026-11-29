@@ -8,6 +8,7 @@ const categorizedCheckers: ReadonlySet<PillarName> = new Set([
   'maintainability',
   'performance',
   'reliability',
+  'security',
 ]);
 
 // syntax-error skips the unparsable file instead of becoming a finding, so it has no page.
