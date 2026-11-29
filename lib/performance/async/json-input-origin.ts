@@ -2,7 +2,7 @@ import { ts } from '../engine/compiler.js';
 import { calleeName } from '../analysis/call-syntax.js';
 import { parameterName } from '../request/request-handlers.js';
 import { chainRoot } from '../request/request-inputs.js';
-import { staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { isUnshadowedGlobal, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type {
   BindingElement,
   CallExpression,
@@ -14,7 +14,7 @@ import type {
   PropertyAccessExpression,
   SignatureDeclaration,
 } from 'typescript';
-import type { CheckerAdapter } from '../../shared/types.js';
+import type { CheckerAdapter, TypeAdapter } from '../../shared/types.js';
 
 /**
  * What kind of outside data a value is: a file next to the code, a read file, a call, the
@@ -174,11 +174,19 @@ export function createJsonInputOrigin({ localInitializer, enclosingFunction }: J
     value: CallExpression,
     checker: CheckerAdapter,
     depth: number,
+    requireImmutableAlias: boolean,
   ): OutsideInputKind | undefined {
     const name = calleeName(value) ?? '';
+    if (name === 'String') {
+      const callee = unwrapExpression(value.expression);
+      const argument = value.arguments[0];
+      if (argument && isUnshadowedGlobal(callee, name, checker))
+        return outsideInput(argument, checker, depth, requireImmutableAlias);
+      return undefined;
+    }
     if (STRING_CONVERSIONS.has(name)) {
       const inner = ts.isPropertyAccessExpression(value.expression) ? value.expression.expression : value.arguments[0];
-      return inner && outsideInput(inner, checker, depth);
+      return inner && outsideInput(inner, checker, depth, requireImmutableAlias);
     }
     if (READ_FILE.test(name) && value.arguments[0] && isBundledPath(value.arguments[0])) return undefined;
     if (READ_FILE.test(name) && value.arguments[0] && isProjectLocalPath(value.arguments[0])) return 'local-file';
@@ -186,21 +194,35 @@ export function createJsonInputOrigin({ localInitializer, enclosingFunction }: J
   }
 
   // Which kind of outside input `value` is, following string conversions and local aliases.
-  function outsideInput(node: Expression, checker: CheckerAdapter, depth = 0): OutsideInputKind | undefined {
+  function outsideInput(
+    node: Expression,
+    checker: CheckerAdapter,
+    depth = 0,
+    requireImmutableAlias = false,
+  ): OutsideInputKind | undefined {
     const value = ts.skipOuterExpressions(node);
-    if (ts.isAwaitExpression(value)) return outsideInput(value.expression, checker, depth);
+    if (ts.isAwaitExpression(value)) return outsideInput(value.expression, checker, depth, requireImmutableAlias);
     if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
-      return outsideInput(value.left, checker, depth);
-    if (ts.isCallExpression(value)) return outsideCallInput(value, checker, depth);
+      return outsideInput(value.left, checker, depth, requireImmutableAlias);
+    if (ts.isCallExpression(value)) return outsideCallInput(value, checker, depth, requireImmutableAlias);
     if (isEnvRead(value)) return 'env';
     if (isRequestRead(value, checker)) return 'request';
     if (isMessagePayload(value)) return 'message';
     if (ts.isIdentifier(value) && depth < MAX_ALIAS_DEPTH) {
       const declaration = checker.getSymbolAtLocation(value)?.declarations?.[0];
-      if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)
-        return outsideInput(declaration.initializer, checker, depth + 1);
+      if (declaration && ts.isVariableDeclaration(declaration)) {
+        if (requireImmutableAlias && !(declaration.parent.flags & ts.NodeFlags.Const)) return;
+        if (declaration.initializer)
+          return outsideInput(declaration.initializer, checker, depth + 1, requireImmutableAlias);
+      }
       if (declaration && ts.isBindingElement(declaration)) return destructuredRequestField(declaration, checker, depth);
     }
+  }
+
+  function hasBuiltInLength(type: TypeAdapter, checker: CheckerAdapter): boolean {
+    return (
+      (type.flags & ts.TypeFlags.StringLike) !== 0 || checker.isArrayType(type) || checker.isTupleType?.(type) === true
+    );
   }
 
   function isNumericLengthField(element: BindingElement, checker: CheckerAdapter): boolean {
@@ -212,8 +234,9 @@ export function createJsonInputOrigin({ localInitializer, enclosingFunction }: J
     const length = checker.getTypeAtLocation(element.name);
     // Fixed-length tuples expose a numeric literal for length on both engines.
     return (
-      (sourceType.flags & ts.TypeFlags.StringLike) !== 0 ||
-      checker.isArrayType(sourceType) ||
+      (sourceType.isUnion()
+        ? sourceType.types?.every((member) => hasBuiltInLength(member, checker)) === true
+        : hasBuiltInLength(sourceType, checker)) ||
       (length.isNumberLiteral() && Number.isSafeInteger(length.value))
     );
   }
@@ -245,7 +268,7 @@ export function createJsonInputOrigin({ localInitializer, enclosingFunction }: J
       if (parameter && REQUEST_OBJECT.test(source.text))
         return field !== undefined && REQUEST_MEMBERS.has(field) ? 'request' : undefined;
     }
-    return outsideInput(source, checker, depth + 1) === 'request' ? 'request' : undefined;
+    return outsideInput(source, checker, depth + 1, true) === 'request' ? 'request' : undefined;
   }
 
   return outsideInput;

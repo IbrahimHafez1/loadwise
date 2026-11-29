@@ -395,3 +395,28 @@ test('ignores proven array and tuple lengths while reporting object length text'
   }
   assert.equal(parse(source.replace('BODY', '{ length: string }')).length, 1);
 });
+
+test('traces built-in String conversions of destructured request text', () => {
+  const source =
+    'export function decode(req: { body: { raw: string } }) { const { raw } = req.body; return JSON.parse(String(raw)); }';
+  assert.equal(parse(source).length, 1);
+  const shadowed = source.replace('const { raw }', 'const String = (_text: string) => "{}"; const { raw }');
+  assert.deepEqual(parse(shadowed), []);
+});
+
+test('requires immutable source aliases for destructured request input', () => {
+  const source =
+    'export function decode(req: { body: { raw: string } }) { const body = req.body; const { raw } = body; return JSON.parse(raw); }';
+  assert.equal(parse(source).length, 1);
+  const reassigned = source.replace('const body = req.body;', 'let body = req.body; body = { raw: "{}" };');
+  assert.deepEqual(parse(reassigned), []);
+});
+
+test('ignores length when every destructured union source has a built-in numeric length', () => {
+  const source =
+    'export function decode(req: { body: BODY }) { const { length } = req.body; return JSON.parse(String(length)); }';
+  for (const body of ['string | string[]', 'string | [string, string]', '[string] | [string, string]']) {
+    assert.deepEqual(parse(source.replace('BODY', body)), [], body);
+  }
+  assert.equal(parse(source.replace('BODY', 'string[] | { length: string }')).length, 1);
+});
