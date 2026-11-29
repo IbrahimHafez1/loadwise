@@ -296,23 +296,46 @@ function trySite(statement: TryStatement, scan: Scan): Site | undefined {
 }
 
 // `readFile(path, 'utf8').then(JSON.parse).catch(() => ({}))`.
+function parsesPromiseValue(handler: Expression | undefined, checker: CheckerAdapter): boolean {
+  const parser = unwrapExpression(handler);
+  if (!parser) return false;
+  if (isParser(parser, checker)) return true;
+  if (!ts.isArrowFunction(parser) && !ts.isFunctionExpression(parser)) return false;
+  const parameter = parser.parameters.at(0);
+  if (!parameter || !ts.isIdentifier(parameter.name) || parameter.dotDotDotToken) return false;
+  const body = parser.body;
+  const statement = ts.isBlock(body) && body.statements.length === 1 ? body.statements[0] : undefined;
+  const result = unwrapExpression(
+    ts.isBlock(body) ? (statement && ts.isReturnStatement(statement) ? statement.expression : undefined) : body,
+  );
+  if (!result || !ts.isCallExpression(result) || !isParser(result.expression, checker)) return false;
+  const text = unwrapExpression(result.arguments.at(0));
+  return (
+    text !== undefined &&
+    ts.isIdentifier(text) &&
+    checker.getSymbolAtLocation(text)?.declarations?.includes(parameter) === true
+  );
+}
+
+function promiseReadPath(chain: Expression, checker: CheckerAdapter): Expression | undefined {
+  const parsed = unwrapExpression(chain);
+  if (!ts.isCallExpression(parsed)) return;
+  if (readKind(parsed, checker) === 'json') return parsed.arguments.at(0);
+  const then = unwrapExpression(parsed.expression);
+  if (!isAccess(then) || staticMemberName(then) !== 'then' || !parsesPromiseValue(parsed.arguments.at(0), checker))
+    return;
+  const read = unwrapExpression(then.expression);
+  if (ts.isCallExpression(read) && readKind(read, checker) === 'text') return read.arguments.at(0);
+}
+
 function chainSite(call: CallExpression, scan: Scan): Site | undefined {
   const callee = unwrapExpression(call.expression);
   if (!isAccess(callee) || staticMemberName(callee) !== 'catch') return;
   const handler = unwrapExpression(call.arguments.at(0));
   if (!handler || (!ts.isArrowFunction(handler) && !ts.isFunctionExpression(handler))) return;
   const chain = callee.expression;
-  let path: Expression | undefined;
-  let parses = false;
-  walkNodes(chain, (node) => {
-    if (ts.isCallExpression(node)) {
-      const kind = readKind(node, scan.checker);
-      if (kind !== undefined && path === undefined) path = node.arguments.at(0);
-      if (kind === 'json') parses = true;
-    }
-    if ((isAccess(node) || ts.isIdentifier(node)) && isParser(node, scan.checker)) parses = true;
-  });
-  if (!path || !parses) return;
+  const path = promiseReadPath(chain, scan.checker);
+  if (!path) return;
   const fallback = fallbackOf(handler.body, handler.parameters.at(0)?.name, scan);
   if (!fallback?.returns || isGuarded(fallback.flags, handler.body, scan)) return;
   const owner = executedOwner(call);
@@ -356,17 +379,28 @@ function hasTransientName(texts: readonly string[]): boolean {
   );
 }
 
-// A call of `fn` runs in a function around `node`, or in one around a call of it: the defaulted value can be what
-// that code writes back.
-function feeds(node: Node, fn: FunctionLikeDeclaration, scan: Scan, depth = 0): boolean {
-  const calls = callSites(fn, scan);
-  if (calls.length === 0) return false;
-  const around = enclosingFunctions(node);
-  if (around.some((enclosing) => calls.some((call) => within(call, enclosing)))) return true;
-  const [innermost] = around;
-  if (!innermost) return calls.some((call) => executedOwner(call) === undefined);
-  if (depth >= maxCallerDepth) return false;
-  return callSites(innermost, scan).some((call) => feeds(call, fn, scan, depth + 1));
+function readBeforeWrite(read: CallExpression, write: CallExpression): boolean {
+  if (executedOwner(read) !== executedOwner(write)) return false;
+  if (write.arguments.some((argument) => within(read, argument))) return true;
+  const statement = ts.findAncestor(read, (node) => ts.isStatement(node));
+  if (!statement || (!ts.isVariableStatement(statement) && !ts.isExpressionStatement(statement))) return false;
+  const block = statement.parent;
+  return (
+    (ts.isBlock(block) || ts.isSourceFile(block) || ts.isModuleBlock(block)) &&
+    statement.end <= write.getStart() &&
+    within(write, block)
+  );
+}
+
+// Follow called write helpers up to a call site where the read ran first.
+function feeds(write: CallExpression, reads: readonly CallExpression[], scan: Scan, depth = 0): boolean {
+  if (reads.some((read) => readBeforeWrite(read, write))) return true;
+  const owner = executedOwner(write);
+  return (
+    owner !== undefined &&
+    depth < maxCallerDepth &&
+    callSites(owner, scan).some((call) => feeds(call, reads, scan, depth + 1))
+  );
 }
 
 function followsFailure(site: Site, write: Write, scan: Scan): boolean {
@@ -378,10 +412,9 @@ function followsFailure(site: Site, write: Write, scan: Scan): boolean {
   if (site.moduleState) return true;
   if (!site.returnsDefault || !site.owner) return false;
   const owner = site.owner;
-  return (
-    feeds(call, owner, scan) ||
-    (isPublic(owner, scan) && enclosingFunctions(call).some((enclosing) => isPublic(enclosing, scan)))
-  );
+  const reads = callSites(owner, scan);
+  if (reads.length > 0) return feeds(call, reads, scan);
+  return isPublic(owner, scan) && enclosingFunctions(call).some((enclosing) => isPublic(enclosing, scan));
 }
 
 function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {

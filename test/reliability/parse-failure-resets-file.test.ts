@@ -92,6 +92,69 @@ test('parse-failure-resets-file follows a write helper imported from another fil
   assert.match(findings[0].message, /line 16 writes the same path/);
 });
 
+test('parse-failure-resets-file requires the caller to read before it writes', () => {
+  const inventory = `${fsImport}
+const filename = 'inventory.json';
+function readInventory(): string[] {
+  try {
+    return JSON.parse(fs.readFileSync(filename, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+function writeInventory(items: string[]): void {
+  fs.writeFileSync(filename, JSON.stringify(items));
+}
+`;
+  assertQuiet([
+    `${inventory}export function saveAndVerify(items: string[]) {
+  writeInventory(items);
+  return readInventory();
+}`,
+    `${inventory}export function updateInventory(replace: boolean, items: string[]) {
+  if (replace) writeInventory(items);
+  else return readInventory();
+}`,
+  ]);
+  assertReported([
+    `${inventory}export function updateInventory(item: string) {
+  writeInventory([...readInventory(), item]);
+}`,
+    `${inventory}export function updateInventory(item: string) {
+  const items = readInventory();
+  writeInventory([...items, item]);
+}`,
+  ]);
+});
+
+test('parse-failure-resets-file leaves uncertain path bindings and unrelated promise parsers quiet', () => {
+  assertQuiet([
+    `${fsImport}export function updateInventory(filename: string) {
+  let items: string[] = [];
+  try {
+    items = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  } catch {}
+  filename = 'inventory-export.json';
+  fs.writeFileSync(filename, JSON.stringify(items));
+}`,
+    `${fsImport}export function updateInventory() {
+  let filename = 'inventory.json';
+  let items: string[] = [];
+  try {
+    items = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  } catch {}
+  filename = 'inventory-export.json';
+  fs.writeFileSync(filename, JSON.stringify(items));
+}`,
+    `${fsImport}export async function updateInventory(filename: string, options: string) {
+  const inventory = await fs.promises.readFile(filename, 'utf8')
+    .then((text) => ({ text, options: JSON.parse(options) }))
+    .catch(() => ({}));
+  await fs.promises.writeFile(filename, JSON.stringify(inventory));
+}`,
+  ]);
+});
+
 test('parse-failure-resets-file stays quiet when the catch tells a missing file from a broken one', () => {
   const tail = "\n  data.x = true;\n  fs.writeFileSync('a.json', JSON.stringify(data));\n}";
   const head = `${fsImport}export function add() {\n  let data: Record<string, boolean> = {};\n  try {\n    data = JSON.parse(fs.readFileSync('a.json', 'utf8'));\n  }`;

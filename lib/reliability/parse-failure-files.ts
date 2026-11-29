@@ -21,6 +21,7 @@ import type {
   FunctionLikeDeclaration,
   Identifier,
   Node,
+  ParameterDeclaration,
   VariableDeclaration,
 } from 'typescript';
 import type { Scan, Write } from './types/parse-failure.js';
@@ -411,8 +412,16 @@ function thisClass(node: Node): ClassLikeDeclaration | undefined {
   }
 }
 
-// Keys naming the file a path expression stands for: the same binding, the same static string or the same property
-// of the same binding (`this.file` within one class). On the read side a parameter also stands for the arguments its
+function stableParameter(parameter: ParameterDeclaration, scan: Scan): boolean {
+  return (
+    ts.isIdentifier(parameter.name) &&
+    !parameter.dotDotDotToken &&
+    !referencesOf(parameter, parameter.name, scan, parameter.getSourceFile()).some((use) => ts.isAssignmentTarget(use))
+  );
+}
+
+// Keys naming the file a path expression stands for: a stable binding, a static string or a readonly property.
+// On the read side a parameter also stands for the arguments its
 // function is called with in this file.
 function pathKeys(expression: Expression | undefined, scan: Scan, mapParameters: boolean, depth = 0): string[] {
   const value = unwrapExpression(expression);
@@ -425,11 +434,24 @@ function pathKeys(expression: Expression | undefined, scan: Scan, mapParameters:
   if (isAccess(value)) {
     const name = staticMemberName(value);
     if (name === undefined) return [];
+    const property = scan.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(value) ? value.name : value)
+      ?.declarations?.[0];
+    if (
+      !property ||
+      (!ts.isPropertyDeclaration(property) && !ts.isParameter(property)) ||
+      !property.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword)
+    )
+      return [];
     return pathKeys(value.expression, scan, mapParameters, depth).map((key) => `${key}.${name}`);
   }
   if (!ts.isIdentifier(value)) return [];
   const declaration = scan.checker.getSymbolAtLocation(value)?.declarations?.[0];
-  if (!declaration) return [];
+  if (
+    !declaration ||
+    (!(ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)) &&
+      !(ts.isParameter(declaration) && stableParameter(declaration, scan)))
+  )
+    return [];
   const keys = [`b:${idOf(declaration, scan)}`];
   if (ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration))
     keys.push(...pathKeys(declaration.initializer, scan, mapParameters, depth + 1));
@@ -468,33 +490,35 @@ function calledFunction(call: CallExpression, checker: CheckerAdapter): Function
 function parameterIndex(
   expression: Expression | undefined,
   fn: FunctionLikeDeclaration,
-  checker: CheckerAdapter,
+  scan: Scan,
   depth = 0,
 ): number | undefined {
   const value = unwrapExpression(expression);
   if (!value || depth > maxDepth) return;
-  if (ts.isAwaitExpression(value)) return parameterIndex(value.expression, fn, checker, depth + 1);
+  if (ts.isAwaitExpression(value)) return parameterIndex(value.expression, fn, scan, depth + 1);
   if (ts.isConditionalExpression(value)) {
-    const chosen = parameterIndex(value.whenTrue, fn, checker, depth + 1);
-    return chosen === parameterIndex(value.whenFalse, fn, checker, depth + 1) ? chosen : undefined;
+    const chosen = parameterIndex(value.whenTrue, fn, scan, depth + 1);
+    return chosen === parameterIndex(value.whenFalse, fn, scan, depth + 1) ? chosen : undefined;
   }
   if (ts.isCallExpression(value)) {
-    const target = exportOf(value.expression, checker);
+    const target = exportOf(value.expression, scan.checker);
     const resolves =
       target !== undefined &&
       ((target.module === 'path' && (target.name === 'resolve' || target.name === 'normalize')) ||
         (isFsModule(target.module) && (target.name === 'realpath' || target.name === 'realpathSync')));
     return resolves && value.arguments.length === 1
-      ? parameterIndex(value.arguments[0], fn, checker, depth + 1)
+      ? parameterIndex(value.arguments[0], fn, scan, depth + 1)
       : undefined;
   }
   if (!ts.isIdentifier(value)) return;
-  const declaration = checker.getSymbolAtLocation(value)?.declarations?.[0];
+  const declaration = scan.checker.getSymbolAtLocation(value)?.declarations?.[0];
   if (!declaration) return;
   if (ts.isParameter(declaration))
-    return declaration.parent === fn && !declaration.dotDotDotToken ? fn.parameters.indexOf(declaration) : undefined;
+    return declaration.parent === fn && stableParameter(declaration, scan)
+      ? fn.parameters.indexOf(declaration)
+      : undefined;
   if (ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration))
-    return parameterIndex(declaration.initializer, fn, checker, depth + 1);
+    return parameterIndex(declaration.initializer, fn, scan, depth + 1);
 }
 
 // The parameters a function in the program replaces the file at, such as a `writeFileAtomic(filename, text)` helper.
@@ -507,7 +531,7 @@ function wrapperIndexes(fn: FunctionLikeDeclaration, scan: Scan): number[] {
     forEachExecutedNode(fn.body, (node) => {
       if (!ts.isCallExpression(node)) return;
       const argument = directWriteIndex(node, scan.checker);
-      const index = argument === undefined ? undefined : parameterIndex(node.arguments.at(argument), fn, scan.checker);
+      const index = argument === undefined ? undefined : parameterIndex(node.arguments.at(argument), fn, scan);
       if (index !== undefined && index >= 0 && !indexes.includes(index)) indexes.push(index);
     });
   return indexes;
