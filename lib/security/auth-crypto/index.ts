@@ -24,6 +24,7 @@ export const checks = {
     rateLimits.checkCall,
   ],
   PropertyAssignment: [checkJwtNone, checkTlsProperty],
+  ShorthandPropertyAssignment: [checkTlsProperty],
   BinaryExpression: [checkSecretComparison, checkTlsAssignment],
   StringLiteral: [checkStringLiteral],
   NoSubstitutionTemplateLiteral: [checkStringLiteral],

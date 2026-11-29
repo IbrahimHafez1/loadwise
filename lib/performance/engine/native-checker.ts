@@ -301,6 +301,11 @@ function adaptProgram(program: NativeProgram, options: CompilerOptions = {}): Pr
       }
       return cached;
     },
+    isTupleType: (type) => {
+      const nativeType = nativeTypeOf(type);
+      if (!(nativeType.objectFlags & ObjectFlags.Reference)) return false;
+      return ((nativeType.getTarget()?.objectFlags ?? 0) & ObjectFlags.Tuple) !== 0;
+    },
     // TypeScript 6 names the value type `type`; the native API calls it `valueType`.
     getIndexInfosOfType: (type) =>
       native.getIndexInfosOfType(nativeTypeOf(type)).map((info) => ({
