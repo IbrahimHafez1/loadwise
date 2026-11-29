@@ -246,6 +246,12 @@ test('switch-not-exhaustive counts a default the immediate call cannot skip', ()
   assert.deepEqual(scan(source), [], source);
   const spread = afterIife('((input = (value = 0)) => input)(...rest)', 'function f(m: M, rest: [number?])');
   assert.equal(scan(spread)[0]?.ruleId, 'switch-not-exhaustive', spread);
+  // An explicit `this` parameter takes no argument.
+  const typedThis = '(function (this: unknown, input = (value = 0)) { return input; })';
+  const unfilled = afterIife(`${typedThis}()`);
+  assert.deepEqual(scan(unfilled), [], unfilled);
+  const filled = afterIife(`${typedThis}(n)`, 'function f(m: M, n: number)');
+  assert.equal(scan(filled)[0]?.ruleId, 'switch-not-exhaustive', filled);
 });
 
 test('switch-not-exhaustive reports writes in conditional defaults and asynchronous functions', () => {

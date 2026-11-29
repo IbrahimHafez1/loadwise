@@ -226,7 +226,10 @@ function alwaysUsesDefault(parameter: ParameterDeclaration, child: Node): boolea
   if (parameter.initializer !== child || (!ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner))) return false;
   const invocation = ts.findAncestor(owner.parent, ts.isCallExpression);
   if (!invocation || inlineFunction(invocation.expression) !== owner) return false;
-  const position = owner.parameters.indexOf(parameter);
+  // An explicit `this` parameter comes first and takes no argument.
+  const [first] = owner.parameters;
+  const hasThisParameter = !!first && ts.isIdentifier(first.name) && first.name.text === 'this';
+  const position = owner.parameters.indexOf(parameter) - (hasThisParameter ? 1 : 0);
   return invocation.arguments.length <= position && !invocation.arguments.some(ts.isSpreadElement);
 }
 
