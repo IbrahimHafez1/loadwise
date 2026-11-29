@@ -81,6 +81,7 @@ export interface FixResult {
   targets?: FileTarget[];
   note?: string;
   requiresReview?: boolean;
+  omitWhyComment?: boolean;
   comment?: string;
   separateEdits?: boolean;
 }

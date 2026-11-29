@@ -15,10 +15,10 @@ function findingLevel(pillar: FormatPillar, finding: Finding): FindingLevel {
 
 // Reports need paths relative to the repository root, while findings are relative to the scanned
 // project.
-function findRepositoryRoot(start: string): string {
+function findRepositoryRoot(start: string, fallback: string = start): string {
   for (let directory = path.resolve(start); ; directory = path.dirname(directory)) {
     if (fs.existsSync(path.join(directory, '.git'))) return directory;
-    if (path.dirname(directory) === directory) return path.resolve(start);
+    if (path.dirname(directory) === directory) return path.resolve(fallback);
   }
 }
 
@@ -34,4 +34,4 @@ function repositoryPathFor(findingRoot: string, repositoryDirectory = findingRoo
       .join('/');
 }
 
-export { findingLevel, repositoryPathFor };
+export { findingLevel, findRepositoryRoot, repositoryPathFor };

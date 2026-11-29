@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parseSecReport } from './helpers.js';
@@ -9,6 +8,7 @@ import { reviewedReason } from '../../lib/security/files/review-directive.js';
 import { listProjectFiles, searchTrackedText } from '../../lib/security/files/project-files.js';
 import type { TestContext } from 'node:test';
 import type { LocatedFinding } from '../types/security.js';
+import { tempDirectory, tempProject } from '../shared/temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const tsconfig = '{"compilerOptions":{"types":[]},"include":["*.ts"]}';
@@ -16,12 +16,7 @@ const rootDockerfile = 'FROM node:22\nCMD ["node"]\n';
 const syntheticToken = 'ghp_' + 'q7Zr3KvX9mBw2LdT5nYc8HfJ4sGa1PeU6oIy';
 
 function repository(context: TestContext, files: Record<string, string>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-scope-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), text);
-  }
+  const root = tempProject(context, files, { isolate: false, prefix: 'loadwise-scope-' });
   spawnSync('git', ['-C', root, 'init', '-q']);
   spawnSync('git', ['-C', root, 'add', '-f', '.']);
   return root;
@@ -237,9 +232,7 @@ test('a tracked source folder named like build output is scanned; build output a
 });
 
 test('a project inside an examples folder keeps its security findings; its own examples stay contextual', (context) => {
-  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-examples-'));
-  context.after(() => fs.rmSync(outer, { recursive: true, force: true }));
-  const root = path.join(outer, 'examples', 'app');
+  const root = path.join(tempDirectory(context, 'loadwise-examples-'), 'examples', 'app');
   const insecure =
     "import https from 'node:https';\nexport const agent = new https.Agent({ rejectUnauthorized: false });\n";
   for (const [name, text] of Object.entries({
