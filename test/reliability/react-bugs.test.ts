@@ -745,6 +745,12 @@ test('react-state-mutated-in-place skips length ??= only when the state is known
     assert.deepEqual(stateReports(state, write), mutationRule, state);
   const replaced = `if (item) setItems(JSON.parse('{}')); ${write}`;
   assert.deepEqual(stateReports('<number[]>([])', replaced), mutationRule);
+  const reprototype = (name: string) => `Object.setPrototypeOf(${name}, { length: null }); ${write}`;
+  for (const statements of [reprototype('items'), `const alias = items; ${reprototype('alias')}`])
+    assert.deepEqual(stateReports('(new Uint8Array(1))', statements), mutationRule, statements);
+  for (const state of ['<number[]>([1])', '(new Array<number>(1))'])
+    assert.deepEqual(stateReports(state, reprototype('items')), [], state);
+  assert.deepEqual(stateReports('(new Uint8Array(1))', `setItems(items); items.length ??= 2; ${write}`), []);
   const shadowed = `${reactImport}declare const Array: new () => number[];
     export function View() {
       const [items, setItems] = useState(new Array());

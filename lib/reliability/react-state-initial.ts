@@ -80,17 +80,20 @@ function initialValue(initial: Expression, member: string): Expression | undefin
 
 const listConstructorName = /^(?:(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?)?Array$/;
 
-// An array literal, or a built-in `Array` or typed array, whose `length` is always a number.
-function createsIndexedList(initial: Expression, checker: CheckerAdapter): boolean {
+// Where the numeric `length` of an array literal, or of a built-in `Array` or typed array, lives. An array owns one
+// that cannot be removed. A typed array inherits it, so changing the prototype changes what is read.
+function listLength(initial: Expression, checker: CheckerAdapter): 'own' | 'inherited' | undefined {
   const value = unwrapExpression(initial);
-  if (ts.isArrayLiteralExpression(value)) return true;
-  if (!ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return false;
-  if (!listConstructorName.test(value.expression.text)) return false;
+  if (ts.isArrayLiteralExpression(value)) return 'own';
+  if (!ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return;
+  const constructorName = value.expression.text;
+  if (!listConstructorName.test(constructorName)) return;
   const declarations = checker.getSymbolAtLocation(value.expression)?.declarations ?? [];
-  return (
+  const isBuiltIn =
     declarations.length > 0 &&
-    declarations.every((declaration: Node) => isDefaultLibrary(checker, declaration.getSourceFile()))
-  );
+    declarations.every((declaration: Node) => isDefaultLibrary(checker, declaration.getSourceFile()));
+  if (!isBuiltIn) return;
+  return constructorName === 'Array' ? 'own' : 'inherited';
 }
 
 // What is called when `name` is the callee, allowing the parentheses that `stateSetterCalledBy` allows.
@@ -114,7 +117,7 @@ function isSetBack(use: Identifier, state: object, checker: CheckerAdapter): boo
 function keepsMember(
   use: Identifier,
   member: string,
-  initial: Expression,
+  skips: (operator: number) => boolean,
   setter: object,
   checker: CheckerAdapter,
 ): boolean {
@@ -127,9 +130,7 @@ function keepsMember(
   if (!isAccess(parent) || parent.expression !== value || staticMemberName(parent) !== member) return false;
   const target = outermostWrapper(parent);
   const write = target.parent;
-  return (
-    ts.isBinaryExpression(write) && write.left === target && skipsAssignment(write.operatorToken.kind, initial, checker)
-  );
+  return ts.isBinaryExpression(write) && write.left === target && skips(write.operatorToken.kind);
 }
 
 function provesSkip(binding: Node, member: string, operator: number, checker: CheckerAdapter): boolean {
@@ -148,19 +149,19 @@ function provesSkip(binding: Node, member: string, operator: number, checker: Ch
   if (importedName(initializer.expression, checker, REACT_MODULES) !== 'useState') return false;
   const [initial] = initializer.arguments;
   if (!initial) return false;
-  // No use of a list can make its `length` nullish, so for `??=` only replacing the state matters.
-  const keepsListLength =
-    operator === ts.SyntaxKind.QuestionQuestionEqualsToken &&
-    member === 'length' &&
-    createsIndexedList(initial, checker);
-  const value = keepsListLength ? undefined : initialValue(initial, member);
-  if (!keepsListLength && (!value || !skipsAssignment(operator, value, checker))) return false;
+  const isNullishAssignment = (kind: number) => kind === ts.SyntaxKind.QuestionQuestionEqualsToken;
+  const list = isNullishAssignment(operator) && member === 'length' ? listLength(initial, checker) : undefined;
+  const value = list ? undefined : initialValue(initial, member);
+  const skips = list ? isNullishAssignment : value && ((kind: number) => skipsAssignment(kind, value, checker));
+  if (!skips?.(operator)) return false;
   const state = checker.getSymbolAtLocation(binding.name);
   const setter = checker.getSymbolAtLocation(setterElement.name);
   if (!state || !setter) return false;
   // Any other setter call, or the setter handed elsewhere, could replace the state with a value that is not known.
   if (!usesOf(setterElement.name, checker).every((use) => isSetBack(use, state, checker))) return false;
-  return !value || usesOf(binding.name, checker).every((use) => keepsMember(use, member, value, setter, checker));
+  // No use of an array can make its own `length` nullish, so only replacing the state matters.
+  if (list === 'own') return true;
+  return usesOf(binding.name, checker).every((use) => keepsMember(use, member, skips, setter, checker));
 }
 
 // Whether `state.member` certainly holds a value that the logical assignment `operator` does not replace.
