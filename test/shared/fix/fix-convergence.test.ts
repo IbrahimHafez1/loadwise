@@ -450,6 +450,45 @@ for (const { safeFirst, localError } of [
   });
 }
 
+test('an error in a file shared with an earlier pass refuses only the fix that causes it', (context) => {
+  const route =
+    "import { read } from './reader.js';\nexport const result = read();\nexport function label() {\n  return 'old';\n}\n";
+  const reader = 'export function read() {\n  return 1;\n}\n';
+  const root = tempProject(context, { 'tsconfig.json': typedProjectConfig, 'route.ts': route, 'reader.ts': reader });
+  const wrapper = convergenceFinding('wrapper', [
+    { file: 'reader.ts', line: 2, before: '  return 1;', after: '  try {\n    return 1;\n  } finally {}' },
+    { file: 'route.ts', line: 4, before: "  return 'old';", after: "  try {\n    return 'old';\n  } finally {}" },
+    {
+      file: 'route.ts',
+      line: 2,
+      before: 'export const result = read();',
+      after: 'export const result: number = read();',
+    },
+  ]);
+  const innocent = convergenceFinding('innocent', [
+    { file: 'route.ts', line: 4, before: "  return 'old';", after: "  return 'new';" },
+  ]);
+  const broken = convergenceFinding('broken', [
+    { file: 'reader.ts', line: 2, before: '  return 1;', after: "  return 'changed';" },
+  ]);
+
+  const result = applyBulkFixes([wrapper, innocent, broken], root);
+
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper', 'innocent'],
+  );
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['broken'],
+  );
+  assert.match(
+    result.refused[0].reason,
+    /route\.ts: these fixes would introduce a type error in an earlier staged edit/,
+  );
+  assert.match(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), /return 'new';/);
+});
+
 test('deferred fixes are type-checked together after an earlier-file error', (context) => {
   const original = "import { first, second } from './reader.js';\nexport const result = 1;\n";
   const reader =

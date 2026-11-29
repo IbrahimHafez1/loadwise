@@ -526,8 +526,10 @@ function splitEarlierTypeError(
     let reason: string | undefined;
     try {
       const staged = stageFixes(candidate, directory, virtualFiles);
+      const ownFiles = new Set(finding.fix.changes.map((change) => realTarget(path.resolve(directory, change.file))));
       reason =
-        checkStagedTypes(directory, staged, diskOriginals, virtualFiles) ?? staged.refusals.values().next().value;
+        checkStagedTypes(directory, staged, diskOriginals, virtualFiles, ownFiles) ??
+        staged.refusals.values().next().value;
     } catch (error) {
       if (errorCode(error)) throw error;
       reason = errorMessage(error);

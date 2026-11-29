@@ -221,6 +221,7 @@ export function checkStagedTypes(
   { updates, refusals }: { updates: readonly FileUpdate[]; refusals: Map<string, string> },
   diskOriginals: ReadonlyMap<string, string | undefined>,
   virtualFiles: ReadonlyMap<string, string>,
+  ownFiles?: ReadonlySet<string>,
 ): string | undefined {
   const originals = new Map(diskOriginals);
   const candidates = new Map(virtualFiles);
@@ -231,14 +232,17 @@ export function checkStagedTypes(
     currentFiles.add(file);
   }
   const errors = introducedTypeErrors(directory, originals, candidates, (file, diagnostic) =>
-    currentFiles.has(file)
+    (ownFiles ?? currentFiles).has(file)
       ? undefined
       : `${file}: these fixes would introduce a type error in an earlier staged edit (${diagnostic})`,
   );
   let earlierError: string | undefined;
+  let sharedError: string | undefined;
   for (const [file, reason] of errors) {
     if (currentFiles.has(file)) refusals.set(file, reason);
-    else earlierError ??= reason;
+    if (!currentFiles.has(file)) earlierError ??= reason;
+    // An earlier pass also edited this file, so refusing every finding that touches it could blame the wrong one.
+    else if (virtualFiles.has(file)) sharedError ??= reason;
   }
-  return earlierError;
+  return earlierError ?? sharedError;
 }
