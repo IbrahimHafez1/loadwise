@@ -110,6 +110,58 @@ test('sec --engine native reports the JS engine findings', { skip: nativeSkip },
   for (const key of expected) assert.ok(keysOf(js.result).includes(key), `JS engine lacks ${key}`);
 });
 
+for (const engine of ['js', 'native']) {
+  test(
+    `VM review uses imported module bindings (${engine})`,
+    { skip: engine === 'native' && nativeSkip },
+    (context) => {
+      const root = makeProject(context, {
+        'tsconfig.json': JSON.stringify({ files: ['runner.ts', 'vm.d.ts'], compilerOptions: { types: [] } }),
+        'vm.d.ts': [
+          "declare module 'node:vm' {",
+          '  export class Script {',
+          '    constructor(code: string);',
+          '    runInNewContext(context: object): unknown;',
+          '  }',
+          '  export function runInNewContext(code: string): unknown;',
+          '}',
+        ].join('\n'),
+        'runner.ts': [
+          "import * as runtime from 'node:vm';",
+          "import { Script as RuntimeScript } from 'node:vm';",
+          "import * as secondary from 'vm2';",
+          "const inertCode = '1 + 1';",
+          "runtime['runInNewContext'](inertCode, {});",
+          'export function inspect(unknownCode: string) {',
+          "  runtime['runInThisContext'](unknownCode);",
+          '  new RuntimeScript(unknownCode);',
+          '}',
+          "new secondary['NodeVM']({});",
+          'const vm = { runInNewContext(value: string, options: object) { return { value, options }; } };',
+          "vm.runInNewContext('1 + 1', {});",
+          'const precompiled: RuntimeScript = new RuntimeScript(inertCode);',
+          'precompiled.runInNewContext({});',
+          'runtime.runInNewContext(inertCode);',
+          "require('node:vm').runInNewContext(opaqueCode);",
+        ].join('\n'),
+      });
+
+      const { result } = runCli(root, engine, ['--include-contextual']);
+      const findings = result.findings.filter((finding) => finding.ruleId === 'vm-sandbox-escape');
+      assert.deepEqual(
+        findings.map((finding) => [finding.line, Boolean(finding.contextualReason)]),
+        [
+          [7, true],
+          [8, true],
+          [10, false],
+          [16, true],
+        ],
+        engine,
+      );
+    },
+  );
+}
+
 // The rules bind to one compiler per process, so the JS engine runs in a child process of its own.
 const jsEngineScript = `
   import { analyzer } from './lib/security/cli.js';
