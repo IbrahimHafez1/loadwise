@@ -14,7 +14,7 @@ A positive tabindex reorders keyboard focus away from the visual order.
 
 ## How to review or fix
 
-Review whether the focus order can come from the markup order, then use `tabIndex` 0 or -1.
+Review whether the focus order can come from the markup order, then use `tabIndex` 0 or remove the attribute to keep the element in the natural Tab order. Use -1 only for an element that script focuses and Tab should skip.
 
 ## Configuration
 
