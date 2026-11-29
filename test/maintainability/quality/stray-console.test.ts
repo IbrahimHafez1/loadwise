@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import ts from 'typescript';
 import { checkStrayConsole } from '../../../lib/maintainability/quality/stray-console.js';
 import { buildFix, createFileCache } from '../../../lib/maintainability/cli/site-fix.js';
@@ -16,9 +16,8 @@ const serverImport = "import http from 'node:http';\n";
 
 // The classifier reads package.json, so each test project gets its own root with one.
 function project(context: TestContext, manifest: object = {}): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stray-console-'));
+  const root = tempDirectory(context, 'stray-console-');
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return root;
 }
 
