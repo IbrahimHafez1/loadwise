@@ -267,22 +267,20 @@ function isAwaited(invocation: Node): boolean {
   return ts.isAwaitExpression(current.parent);
 }
 
-// What an async function evaluates last before it can first suspend: the operand of its earliest `await`, or the
-// iterable of a `for await`.
-function firstSuspensionOperand(asyncBody: Node): Node | undefined {
-  let first: Node | undefined;
+// What an async function evaluates last before each place it can suspend: the operand of every `await` of its own,
+// and the iterable of every `for await`.
+function suspensionOperands(asyncBody: Node): Node[] {
+  const operands: Node[] = [];
   const pending = [asyncBody];
   for (let node = pending.pop(); node; node = pending.pop()) {
     if (ts.isFunctionLike(node)) continue;
-    let operand: Node | undefined;
-    if (ts.isAwaitExpression(node)) operand = node.expression;
-    else if (ts.isForOfStatement(node) && node.awaitModifier) operand = node.expression;
-    if (operand && (!first || operand.end < first.end)) first = operand;
+    if (ts.isAwaitExpression(node)) operands.push(node.expression);
+    else if (ts.isForOfStatement(node) && node.awaitModifier) operands.push(node.expression);
     ts.forEachChild(node, (child) => {
       pending.push(child);
     });
   }
-  return first;
+  return operands;
 }
 
 // The suspension operands that bound what runs immediately inside `node`. An invoked async function adds one unless
@@ -292,14 +290,28 @@ function suspensionsInside(node: Node, outer: readonly Node[]): readonly Node[] 
   if (!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return outer;
   const invocation = functionInvocation(node);
   if (!invocation || (outer.length === 0 && isAwaited(invocation))) return outer;
-  const operand = firstSuspensionOperand(node.body);
-  return operand ? [...outer, operand] : outer;
+  return [...outer, ...suspensionOperands(node.body)];
+}
+
+// An `else` branch never follows what its `then` branch suspended on.
+function isInElseOf(node: Node, operand: Node): boolean {
+  const contains = (container: Node, inner: Node): boolean => inner.pos >= container.pos && inner.end <= container.end;
+  return Boolean(
+    ts.findAncestor(
+      operand,
+      (ancestor) =>
+        ts.isIfStatement(ancestor) &&
+        Boolean(ancestor.elseStatement && contains(ancestor.elseStatement, node)) &&
+        contains(ancestor.thenStatement, operand),
+    ),
+  );
 }
 
 // Whether the node takes effect only after the suspension: it ends no earlier than the operand without being part of
 // it, as the assignment in `value = await load()` does.
 function runsAfter(node: Node, operand: Node): boolean {
-  return node.end >= operand.end && !(node.pos >= operand.pos && node.end <= operand.end);
+  if (node.end < operand.end || (node.pos >= operand.pos && node.end <= operand.end)) return false;
+  return !isInElseOf(node, operand);
 }
 
 // Visits `body` and its descendants in source order, skipping what runs only when called: the

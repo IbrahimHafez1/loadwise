@@ -227,6 +227,8 @@ function runsUnconditionally(node: Node, root: Node): boolean {
     if (ts.isClassLike(parent)) return false;
     // A supplied argument can skip a default.
     if (ts.isParameter(parent)) return false;
+    // `use?.(argument)` evaluates its arguments only when `use` is there.
+    if (ts.isOptionalChain(parent) && parent.expression !== current) return false;
     if (isConditionalFlow(parent) && !isConditionOf(parent, current)) return false;
     if (ts.isBinaryExpression(parent) && parent.right === current && isShortCircuit(parent)) return false;
   }
@@ -332,8 +334,31 @@ function writesDeclaration(node: Node, declaration: Node, executed: Set<Node>, c
   return sequenceOutcome(invoked.body.statements, invoked, assigns) === 'assigns';
 }
 
-// Whether the declaration has no value of its own, no assignment outside the switch can supply one, and the code after
-// the switch reads it.
+// The assignments through which a candidate supplies the value: itself, or those a called function expression runs.
+function suppliedBy(candidate: Node, declaration: Node, executed: Set<Node>, checker: CheckerAdapter): Node[] {
+  if (!writesDeclaration(candidate, declaration, executed, checker)) return [];
+  const invoked = invokedFunction(candidate);
+  if (!invoked) return [candidate];
+  const assignments: Node[] = [];
+  walkNodes(invoked.body, (node) => {
+    if (executed.has(node) && isPlainAssignment(node) && writesDeclaration(node, declaration, executed, checker))
+      assignments.push(node);
+  });
+  return assignments;
+}
+
+// Source order, except that a call evaluates its arguments before the body of the function expression it calls.
+function runsBefore(read: Node, write: Node): boolean {
+  const shared = ts.findAncestor(read, (ancestor) => isWithin(write, ancestor));
+  if (shared && invokedFunction(shared) && ts.isCallExpression(shared)) {
+    const isReadInCallee = isWithin(read, shared.expression);
+    if (isReadInCallee !== isWithin(write, shared.expression)) return !isReadInCallee;
+  }
+  return read.end <= write.pos;
+}
+
+// Whether the declaration has no value of its own and the code after the switch reads it before any assignment outside
+// the switch is sure to supply one.
 function leavesUnsetValueRead(
   declaration: Node,
   statement: SwitchStatement,
@@ -347,7 +372,7 @@ function leavesUnsetValueRead(
   // A type that admits undefined says the code already handles the unset case.
   const declaredType = checker.getTypeAtLocation(declaration.name);
   if ((declaredType.flags & undefinedAdmittingFlags) !== 0 || unionAdmitsUndefined(declaredType)) return false;
-  let readAfter = false;
+  const reads: Node[] = [];
   const executed = new Set<Node>();
   const writeCandidates: Node[] = [];
   const firstExitEnds = new Map<Node, number>();
@@ -365,10 +390,11 @@ function leavesUnsetValueRead(
     if (!ts.isIdentifier(node) || node.getStart() < statement.end || isAssignmentTarget(node)) return;
     // `typeof value` in a type position names the variable without reading it.
     if (ts.findAncestor(node, ts.isTypeQueryNode)) return;
-    readAfter = readAfter || (readDeclaration(node, checker) === declaration && !isSkippable());
+    if (readDeclaration(node, checker) === declaration && !isSkippable()) reads.push(node);
   });
   // Judged after the walk, which has by then collected everything a candidate call runs.
-  return readAfter && !writeCandidates.some((node) => writesDeclaration(node, declaration, executed, checker));
+  const writes = writeCandidates.flatMap((node) => suppliedBy(node, declaration, executed, checker));
+  return reads.some((read) => writes.every((write) => runsBefore(read, write)));
 }
 
 function leavesVariableUnset(statement: SwitchStatement, checker: CheckerAdapter): boolean {

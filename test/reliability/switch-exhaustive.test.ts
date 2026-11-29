@@ -266,6 +266,7 @@ test('switch-not-exhaustive counts what an async invoked function runs before su
   const quiet = [
     afterIife('(async () => { value = 0; await load(); })()'),
     afterIife('(async () => { await load((value = 0)); })()'),
+    afterIife('(async () => { if (ready) { value = 1; await load(); } else { value = 2; } })()'),
     afterIife('await (async () => { await load(); value = 0; })()', 'async function f(m: M)'),
   ];
   for (const source of quiet) assert.deepEqual(scan(source), [], source);
@@ -299,4 +300,29 @@ test('switch-not-exhaustive accepts an invoked function that assigns on every pa
     afterIife('(function* () { if (ready) value = 1; else value = 2; })()'),
   ];
   for (const source of reported) assert.equal(scan(source)[0]?.ruleId, 'switch-not-exhaustive', source);
+});
+
+test('switch-not-exhaustive treats optional call arguments as conditional', () => {
+  const head = `${modeHead}declare const use: ((input?: number) => void) | undefined;\nexport function f(m: M) { let value: number;`;
+  const body = "switch (m) { case 'a': value = 1; break; }";
+  const source = `${head} use?.((value = 0)); ${body} return value; }`;
+  assert.equal(scan(source)[0]?.ruleId, 'switch-not-exhaustive', source);
+  const quiet = `${head} ${body} use?.(value); }`;
+  assert.deepEqual(scan(quiet), [], quiet);
+});
+
+test('switch-not-exhaustive reports a read that runs before every write', () => {
+  const declared = `${modeHead}export function f(m: M) { ${unsetSwitch}`;
+  const reported = [
+    `${declared} ((input: number) => { value = 0; })(value); }`,
+    `${declared} console.log(value); value = 2; }`,
+    `${declared} (() => { console.log(value); value = 0; })(); }`,
+  ];
+  for (const source of reported) assert.equal(scan(source)[0]?.ruleId, 'switch-not-exhaustive', source);
+  const quiet = [
+    `${declared} ((input: number) => { console.log(value); })((value = 0)); }`,
+    `${declared} (() => { value = 0; })(); console.log(value); }`,
+    `${declared} (() => { if (ready) value = 1; else value = 2; console.log(value); })(); }`,
+  ];
+  for (const source of quiet) assert.deepEqual(scan(source), [], source);
 });
