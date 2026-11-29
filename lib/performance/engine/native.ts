@@ -15,6 +15,7 @@ import { requireNative, executable } from './native-runtime.js';
 import { withWorkspaceSources } from './native-workspaces.js';
 import { recordSkippedFile } from '../cli/scan-outcome.js';
 import { withCallNameInventory } from '../../shared/analysis/caller-name-inventory.js';
+import { withPrismaPackageInventory } from '../schema/prisma-owners.js';
 import type { CompilerOptions, SourceFile } from 'typescript';
 import type { Finding, RulePolicy, ScanResult, SkippedFile } from '../../shared/types.js';
 import type { NativeApi, NativeBinding, NativeDiagnostic, NativeProgram } from '../types/native-typescript.js';
@@ -154,10 +155,10 @@ function withoutRemovedOptions(
 // one's
 // `analyzeFile` must load its rules lazily, after the native syntax is selected.
 function analyzeNative(options: NativeAnalysisOptions): NativeOutcome {
-  return withCallNameInventory(() => scanNativeSources(options));
+  return withPrismaPackageInventory(() => withCallNameInventory(() => scanNative(options)));
 }
 
-function scanNativeSources({
+function scanNative({
   project,
   files = [],
   standaloneFiles = [],

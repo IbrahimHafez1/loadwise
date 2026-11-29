@@ -3,9 +3,9 @@
 // apart, inherited indexes and the whole-line Drizzle removal.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { projectFiles } from '../index-rules-fixtures.js';
 import { scanWithFixes, requireFix } from '../site-fix-helpers.js';
 import { applyChangesToText } from '../../../lib/editor/apply-fix.js';
@@ -48,7 +48,7 @@ function withProject<Result>(
   run: (root: string) => Result,
   dependencies: Record<string, string> = { pg: '8.0.0' },
 ): Result {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-redundant-review-'));
+  const root = createTempDirectory('loadwise-redundant-review-');
   try {
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies }));
     for (const [name, contents] of Object.entries(files)) {
@@ -57,7 +57,7 @@ function withProject<Result>(
     }
     return run(root);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 
