@@ -339,6 +339,106 @@ test('a deferred edit that would break an earlier staged file is refused before 
   assert.match(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8'), /try \{\n    return 1;/);
 });
 
+for (const safeFirst of [true, false]) {
+  test(`an earlier-file type error preserves independent deferred fixes (safe first: ${safeFirst})`, (context) => {
+    const route = "import { read } from './reader.js';\nexport const result = read();\n";
+    const reader = "export function read() {\n  const label = 'old';\n  return 1;\n}\n";
+    const helper = "export function helper() {\n  return 'old';\n}\n";
+    const root = tempProject(context, {
+      'tsconfig.json': typedProjectConfig,
+      'route.ts': route,
+      'reader.ts': reader,
+      'helper.ts': helper,
+    });
+    const wrapper = convergenceFinding('wrapper', [
+      {
+        file: 'reader.ts',
+        line: 2,
+        before: "  const label = 'old';\n  return 1;",
+        after: "  try {\n    const label = 'old';\n    return 1;\n  } finally {}",
+      },
+      { file: 'helper.ts', line: 2, before: "  return 'old';", after: "  try {\n    return 'old';\n  } finally {}" },
+      {
+        file: 'route.ts',
+        line: 2,
+        before: 'export const result = read();',
+        after: 'export const result: number = read();',
+      },
+    ]);
+    const broken = convergenceFinding('broken', [
+      { file: 'reader.ts', line: 3, before: '  return 1;', after: "  return 'changed';" },
+    ]);
+    const sameFile = convergenceFinding('same-file', [
+      { file: 'reader.ts', line: 2, before: "  const label = 'old';", after: "  const label = 'new';" },
+    ]);
+    const independent = convergenceFinding('other-file', [
+      { file: 'helper.ts', line: 2, before: "  return 'old';", after: "  return 'new';" },
+    ]);
+
+    const pending = safeFirst ? [sameFile, independent, broken] : [broken, sameFile, independent];
+    const result = applyBulkFixes([wrapper, ...pending], root);
+    assert.deepEqual(
+      result.refused.map(({ finding }) => finding.id),
+      ['broken'],
+    );
+    assert.match(result.refused[0].reason, /earlier staged edit \(TS2322:/);
+    assert.deepEqual(
+      result.applied.map(({ id }) => id),
+      ['wrapper', 'same-file', 'other-file'],
+    );
+    const updatedReader = fs.readFileSync(path.join(root, 'reader.ts'), 'utf8');
+    assert.match(updatedReader, /const label = 'new';/);
+    assert.match(updatedReader, /return 1;/);
+    assert.match(fs.readFileSync(path.join(root, 'helper.ts'), 'utf8'), /return 'new';/);
+  });
+}
+
+test('deferred fixes are type-checked together after an earlier-file error', (context) => {
+  const original = "import { first, second } from './reader.js';\nexport const result = 1;\n";
+  const reader =
+    'export function first() {\n  return 1 as const;\n}\nexport function second() {\n  return 1 as const;\n}\n';
+  const root = tempProject(context, { 'tsconfig.json': typedProjectConfig, 'route.ts': original, 'reader.ts': reader });
+  const wrapper = convergenceFinding('wrapper', [
+    {
+      file: 'reader.ts',
+      line: 2,
+      before: '  return 1 as const;',
+      after: '  try {\n    return 1 as const;\n  } finally {}',
+    },
+    {
+      file: 'reader.ts',
+      line: 5,
+      before: '  return 1 as const;',
+      after: '  try {\n    return 1 as const;\n  } finally {}',
+    },
+    {
+      file: 'route.ts',
+      line: 2,
+      before: 'export const result = 1;',
+      after:
+        'type Result = ReturnType<typeof first> extends 2 ? ReturnType<typeof second> extends 2 ? string : number : number;\nexport const result: Result = 1;',
+    },
+  ]);
+  const first = convergenceFinding('first', [
+    { file: 'reader.ts', line: 2, before: '  return 1 as const;', after: '  return 2 as const;' },
+  ]);
+  const second = convergenceFinding('second', [
+    { file: 'reader.ts', line: 5, before: '  return 1 as const;', after: '  return 2 as const;' },
+  ]);
+
+  const result = applyBulkFixes([wrapper, first, second], root);
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper', 'first'],
+  );
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['second'],
+  );
+  assert.match(result.refused[0].reason, /earlier staged edit \(TS2322:/);
+  assert.equal(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8').match(/return 2 as const;/g)?.length, 1);
+});
+
 test('an overlapping edit that no longer matches is not applied while other fixes still are', (context) => {
   const root = tempProject(context, {
     'route.ts': handler,

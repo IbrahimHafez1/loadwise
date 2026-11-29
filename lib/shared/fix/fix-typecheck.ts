@@ -221,7 +221,7 @@ export function checkStagedTypes(
   { updates, refusals }: { updates: readonly FileUpdate[]; refusals: Map<string, string> },
   diskOriginals: ReadonlyMap<string, string | undefined>,
   virtualFiles: ReadonlyMap<string, string>,
-): void {
+): string | undefined {
   const originals = new Map(diskOriginals);
   const candidates = new Map(virtualFiles);
   const currentFiles = new Set<string>();
@@ -238,8 +238,5 @@ export function checkStagedTypes(
   for (const [file, reason] of errors) {
     if (currentFiles.has(file)) refusals.set(file, reason);
   }
-  if (refusals.size) return;
-  // A diagnostic in an earlier file cannot be linked to a particular current finding. Keep the verified passes.
-  const [earlierReason] = errors.values();
-  if (earlierReason) for (const { file } of updates) refusals.set(file, earlierReason);
+  return refusals.size ? undefined : errors.values().next().value;
 }

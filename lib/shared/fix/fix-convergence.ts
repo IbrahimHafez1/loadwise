@@ -585,12 +585,42 @@ function recordStagedUpdates(
   }
 }
 
-function runSinglePass({ pending, directory, format, verifyTypes, virtualFiles, diskOriginals }: SinglePassInput): {
+// Earlier-file diagnostics have no current file to attribute them to. Check each addition against
+// the accepted subset so independent fixes survive and an unsafe combination cannot pass.
+function splitEarlierTypeError(
+  findings: readonly FixableFinding[],
+  { directory, diskOriginals, virtualFiles }: SinglePassInput,
+  earlierError: string,
+): Split {
+  const kept: FixableFinding[] = [];
+  const refused: RefusedFinding[] = [];
+  for (const finding of findings) {
+    const candidate = [...kept, finding];
+    let reason: string | undefined;
+    try {
+      const staged = stageFixes(candidate, directory, virtualFiles);
+      reason =
+        checkStagedTypes(directory, staged, diskOriginals, virtualFiles) ?? staged.refusals.values().next().value;
+    } catch (error) {
+      if (errorCode(error)) throw error;
+      reason = errorMessage(error);
+    }
+    if (reason) refused.push({ finding, reason });
+    else kept.push(finding);
+  }
+  // Without an attributed refusal, avoid retrying the same failing batch.
+  return refused.length
+    ? { kept, refused }
+    : { kept: [], refused: findings.map((finding) => ({ finding, reason: earlierError })) };
+}
+
+function runSinglePass(input: SinglePassInput): {
   applied: FixableFinding[];
   refused: RefusedFinding[];
   deferred: RefusedFinding[];
   priorEdits: Map<string, AppliedFileEdits | undefined>;
 } {
+  const { pending, directory, format, verifyTypes, virtualFiles, diskOriginals } = input;
   const conflicts = splitCreateConflicts(pending, directory);
   const overlaps = splitOverlapConflicts(conflicts.kept, directory);
   let remaining = overlaps.kept;
@@ -599,9 +629,12 @@ function runSinglePass({ pending, directory, format, verifyTypes, virtualFiles, 
   for (;;) {
     const staged = stageFixes(remaining, directory, virtualFiles);
     const { updates, refusals, hunksByFile } = staged;
-    if (verifyTypes && updates.length) checkStagedTypes(directory, staged, diskOriginals, virtualFiles);
-    if (refusals.size) {
-      const split = splitRefused(remaining, directory, refusals);
+    const earlierError =
+      verifyTypes && updates.length ? checkStagedTypes(directory, staged, diskOriginals, virtualFiles) : undefined;
+    if (refusals.size || earlierError) {
+      const split = earlierError
+        ? splitEarlierTypeError(remaining, input, earlierError)
+        : splitRefused(remaining, directory, refusals);
       refused.push(...split.refused);
       remaining = split.kept;
       continue;
