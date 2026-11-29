@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as ts from 'typescript';
@@ -15,6 +14,8 @@ import type {
 } from 'typescript';
 import type { ModuleResolver } from '../types/module-resolver.js';
 import { coveringConfig, missingPackageBase } from '../../shared/workspaces.js';
+import { listWorkingTree } from './git-inventory.js';
+import type { GitEntrySource } from '../types/git-entry-source.js';
 
 // The compiler settings that apply to one folder, with the caches that make resolving under them
 // cheap.
@@ -62,6 +63,7 @@ function listFiles(
   root: string,
   exclude: readonly string[] = [],
   isIgnored: (file: string) => boolean = () => false,
+  gitEntries?: GitEntrySource,
 ): string[] {
   const directory = path.resolve(root);
   const exclusions = new Set(
@@ -95,8 +97,8 @@ function listFiles(
   function ignoredFile(relative: string): boolean {
     return exclusions.has(relative) || isIgnored(relative) || /(?:\.min\.(?:[cm]?js|css)|\.map)$/i.test(relative);
   }
-  function addGitEntries(relative: string, output: string): void {
-    for (const name of output.split('\0')) {
+  function addGitEntries(relative: string, entries: readonly string[]): void {
+    for (const name of entries) {
       if (!name) continue;
       const file = path.posix.join(relative, name);
       if (ignoredFile(file) || !safeFolder(path.posix.dirname(file))) continue;
@@ -109,12 +111,10 @@ function listFiles(
   function scan(relative: string, probeGit: boolean): void {
     const absolute = path.join(directory, relative);
     if (probeGit) {
-      const result = spawnSync(
-        'git',
-        ['-C', absolute, 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'],
-        { encoding: 'utf8', windowsHide: true, maxBuffer: 128 * 1024 * 1024 },
-      );
-      if (result.status === 0) return addGitEntries(relative, result.stdout);
+      const known = gitEntries?.(absolute);
+      if (known) return addGitEntries(relative, known);
+      const result = listWorkingTree(absolute);
+      if (result.status === 0) return addGitEntries(relative, result.stdout.split('\0'));
       const spawnCode = result.error && 'code' in result.error ? result.error.code : undefined;
       if (spawnCode !== 'ENOENT' && !/not a git repository/i.test(result.stderr || '')) {
         throw result.error || new Error('Cannot inventory Git working tree ' + absolute + ': ' + result.stderr.trim());
