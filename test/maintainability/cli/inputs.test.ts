@@ -8,20 +8,12 @@ import ts from 'typescript';
 import { listFiles, createResolver } from '../../../lib/maintainability/cli/inputs.js';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../../types/project-files.js';
+import { tempProject } from '../../shared/temp-project.js';
 
 function fixture(context: TestContext, files: FileMap) {
   const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'maintainability-inputs-'));
-  context.after(() => {
-    assert.equal(path.dirname(root), path.resolve(base));
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  for (const [file, content] of Object.entries(files)) {
-    const absolute = path.join(root, file);
-    fs.mkdirSync(path.dirname(absolute), { recursive: true });
-    fs.writeFileSync(absolute, content);
-  }
+  const root = tempProject(context, files, { isolate: false, prefix: 'maintainability-inputs-' });
+  context.after(() => assert.equal(path.dirname(root), path.resolve(base)));
   return root;
 }
 

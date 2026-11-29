@@ -86,4 +86,4 @@ function checkDiskStorage(call: CallExpression, context: SecurityRuleContext) {
   })(callback.body);
 }
 
-export { ruleId, checkDiskStorage };
+export { checkDiskStorage };

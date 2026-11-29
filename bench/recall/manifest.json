@@ -641,6 +641,123 @@
       "source": "Loadwise PR #7 review: overlapping whitespace quantifiers around a loop (generic pattern, no single advisory)"
     },
     {
+      "id": "a11y-workshop-button-missing-type",
+      "pillar": "a11y",
+      "ruleId": "a11y-button-missing-type",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 18,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-clickable-non-interactive",
+      "pillar": "a11y",
+      "ruleId": "a11y-clickable-non-interactive",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 13,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-heading-level-skipped",
+      "pillar": "a11y",
+      "ruleId": "a11y-heading-level-skipped",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 9,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-html-missing-lang",
+      "pillar": "a11y",
+      "ruleId": "a11y-html-missing-lang",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 2,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-iframe-missing-title",
+      "pillar": "a11y",
+      "ruleId": "a11y-iframe-missing-title",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 11,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-img-missing-alt",
+      "pillar": "a11y",
+      "ruleId": "a11y-img-missing-alt",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 10,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-input-missing-autocomplete",
+      "pillar": "a11y",
+      "ruleId": "a11y-input-missing-autocomplete",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 20,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-invalid-aria",
+      "pillar": "a11y",
+      "ruleId": "a11y-invalid-aria",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 15,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-link-text-not-descriptive",
+      "pillar": "a11y",
+      "ruleId": "a11y-link-text-not-descriptive",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 12,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-media-autoplay",
+      "pillar": "a11y",
+      "ruleId": "a11y-media-autoplay",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 16,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-missing-form-label",
+      "pillar": "a11y",
+      "ruleId": "a11y-missing-form-label",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 21,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-positive-tabindex",
+      "pillar": "a11y",
+      "ruleId": "a11y-positive-tabindex",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 14,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "a11y-workshop-viewport-zoom-disabled",
+      "pillar": "a11y",
+      "ruleId": "a11y-viewport-zoom-disabled",
+      "project": "accessibility-workshop",
+      "file": "registration.html",
+      "line": 4,
+      "source": "Synthetic workshop registration markup"
+    },
+    {
       "id": "loadwise-rule-docs-escape-cell",
       "pillar": "sec",
       "ruleId": "escape-replace-incomplete",
