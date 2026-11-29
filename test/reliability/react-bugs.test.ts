@@ -587,3 +587,21 @@ test('react-state-mutated-in-place drops an alias once it is reassigned', () => 
   const restored = 'let alias = items; alias = []; alias = items; alias.push(item); setItems(items);';
   assert.deepEqual(mutationReports(restored), ['react-state-mutated-in-place']);
 });
+
+test('react-state-mutated-in-place keeps a reassigned alias inside its branch', () => {
+  const quiet = [
+    'let alias = [...items]; if (item > 0) { alias = items; } else { alias.push(item); setItems(items); }',
+    'let alias = [...items]; if (item > 0) { alias = items; return; } alias.push(item); setItems(items);',
+    'const [others] = useState<number[]>([]); let alias; if (item > 0) { alias = items; } else { alias = others; } alias.push(item); setItems(items);',
+  ];
+  for (const statements of quiet) assert.deepEqual(mutationReports(statements), [], statements);
+  const flagged = [
+    'let alias = [...items]; if (item > 0) { alias = items; alias.push(item); setItems(items); }',
+    'let alias = [...items]; if (item > 0) { alias = items; } alias.push(item); setItems(items);',
+    'let alias = [...items]; for (const step of items) { if (step > 0) { alias = items; } alias.push(item); } setItems(items);',
+    'let alias = [...items]; if (item > 0) { alias = items; } else { alias = items; } alias.push(item); setItems(items);',
+    'const alias = items; if (item > 0) { item += 1; } alias.push(item); setItems(items);',
+  ];
+  for (const statements of flagged)
+    assert.deepEqual(mutationReports(statements), ['react-state-mutated-in-place'], statements);
+});

@@ -375,21 +375,51 @@ interface BranchTracker {
   end(secondLeaves: boolean): void;
 }
 
-// Mutations made before a branch stay visible inside it; after it, a mutation from either branch counts.
-function branchTrackerFor(mutated: Set<object>): BranchTracker {
-  const open: { before: Set<object>; fromBranches: Set<object> }[] = [];
-  const closeBranch = (frame: { fromBranches: Set<object> }, leaves: boolean) => {
+interface BranchFrame {
+  before: Set<object>;
+  fromBranches: Set<object>;
+  aliasesBefore: Map<object, object>;
+  aliasesAfter: Map<object, object>[];
+}
+
+function replaceAliases(aliases: Map<object, object>, next: Map<object, object> | undefined) {
+  aliases.clear();
+  for (const [alias, source] of next ?? []) aliases.set(alias, source);
+}
+
+// An alias held by any branch is kept; one that branches point at different sources is ambiguous and dropped.
+function mergedAliases(branches: Map<object, object>[]): Map<object, object> {
+  const merged = new Map(branches.flatMap((branch) => [...branch]));
+  for (const branch of branches) {
+    for (const [alias, source] of branch) if (merged.get(alias) !== source) merged.delete(alias);
+  }
+  return merged;
+}
+
+// Facts from before a branch stay visible inside it. After it, mutations and aliases from either continuing branch
+// count.
+function branchTrackerFor(mutated: Set<object>, aliases: Map<object, object>): BranchTracker {
+  const open: BranchFrame[] = [];
+  const closeBranch = (frame: BranchFrame, leaves: boolean) => {
     if (leaves) return;
     for (const symbol of mutated) frame.fromBranches.add(symbol);
+    frame.aliasesAfter.push(new Map(aliases));
   };
   return {
-    begin: () => open.push({ before: new Set(mutated), fromBranches: new Set() }),
+    begin: () =>
+      open.push({
+        before: new Set(mutated),
+        fromBranches: new Set(),
+        aliasesBefore: new Map(aliases),
+        aliasesAfter: [],
+      }),
     next(firstLeaves) {
       const frame = open[open.length - 1];
       if (!frame) return;
       closeBranch(frame, firstLeaves);
       mutated.clear();
       for (const symbol of frame.before) mutated.add(symbol);
+      replaceAliases(aliases, frame.aliasesBefore);
     },
     end(secondLeaves) {
       const frame = open.pop();
@@ -397,6 +427,7 @@ function branchTrackerFor(mutated: Set<object>): BranchTracker {
       closeBranch(frame, secondLeaves);
       mutated.clear();
       for (const symbol of frame.fromBranches) mutated.add(symbol);
+      replaceAliases(aliases, mergedAliases(frame.aliasesAfter));
     },
   };
 }
@@ -423,7 +454,7 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
         if (checker.getSymbolAtLocation(argument) === setter.stateSymbol && mutated.has(setter.stateSymbol))
           setterCalls.push({ call: inner, setter });
       },
-      branchTrackerFor(mutated),
+      branchTrackerFor(mutated, aliases),
     );
     for (const { call } of setterCalls) {
       if (reported.has(call)) continue;
