@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
 import { lint, requireContextualReason, withProgram } from '../helpers.js';
 import { scanWithFixes, requireOnlyChange, requireFix } from '../site-fix-helpers.js';
 import type { Finding, ProgramAdapter } from '../../../lib/shared/types.js';
@@ -168,6 +171,34 @@ function pathFindings(fileName: string, source: string) {
 }
 
 const bareFetch = "export async function run() { await fetch('https://a.test/x'); }";
+
+test('markerless absolute files outside the scan directory retain timeout test exemptions', (context) => {
+  const filesystemRoot = path.parse(process.cwd()).root;
+  const root = path.join(filesystemRoot, 'loadwise-markerless-source-fixture');
+  const production = path.join(root, 'src/request.ts');
+  const endToEnd = path.join(root, 'e2e/setup.ts');
+  const markedProduction = path.join(root, 'e2e/service/src/request.ts');
+  const filenames = [production, endToEnd, markedProduction];
+  const options: ts.CompilerOptions = { types: [] };
+  const host = ts.createCompilerHost(options, true);
+  const readSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (filename, languageVersion, ...args) =>
+    filenames.includes(path.normalize(filename))
+      ? ts.createSourceFile(filename, bareFetch, languageVersion, true)
+      : readSourceFile(filename, languageVersion, ...args);
+  const program = ts.createProgram(filenames, options, host);
+  context.mock.method(
+    fs,
+    'existsSync',
+    (filename: fs.PathLike) => filename === path.join(root, 'e2e/service/package.json'),
+  );
+  const reported = filenames.filter((filename) => {
+    const sourceFile = program.getSourceFile(filename);
+    assert.ok(sourceFile);
+    return analyzeFile(program, sourceFile).some(({ ruleId }) => ruleId === rule);
+  });
+  assert.deepEqual(reported, [production, markedProduction]);
+});
 
 test('a fetch raced against its own timer is contextual, a lone fetch in Promise.race is not', () => {
   const raced = (other: string) =>

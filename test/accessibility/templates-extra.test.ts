@@ -11,14 +11,13 @@ import type { MarkupElement } from '../../lib/accessibility/markup.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import { templateDocument } from '../../lib/accessibility/template-elements.js';
 import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
+import { tempDirectory } from '../shared/temp-project.js';
 
 const missingAltRuleId = 'a11y-img-missing-alt';
 const maxExpectedDepth = 502;
 
 function createDirectory(context: TestContext): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-a11y-extra-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return tempDirectory(context, 'loadwise-a11y-extra-');
 }
 
 function missingAltLines(file: string, text: string): (number | undefined)[] {

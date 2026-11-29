@@ -3,6 +3,7 @@ import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { typeAnnotationOf } from '../declarations.js';
 import { unwrap, chainRootName, underNonProductionGuard } from './literals.js';
+import { projectOrWorkspaceDeclares } from './package-manifest.js';
 import type {
   BinaryExpression,
   CallExpression,
@@ -207,6 +208,17 @@ const driverErrorNames = new Set([
 ]);
 const databaseModulePattern =
   /^(?:@prisma\/client|typeorm|sequelize|sequelize-typescript|mongoose|mongodb|pg|mysql2?|mysql2\/promise|knex|drizzle-orm(?:\/.*)?|@mikro-orm\/.*)$/;
+const otherDatabaseDependencies = new Set([
+  '@neondatabase/serverless',
+  '@sequelize/core',
+  '@vercel/postgres',
+  'better-sqlite3',
+  'kysely',
+  'pg-pool',
+  'pg-promise',
+  'postgres',
+  'sqlite3',
+]);
 const databaseNamePattern =
   /^(?:db|database|knex|pool|pg|mysql|mysql2|dataSource|entityManager|em|manager|connection|conn)$|prisma|typeorm|sequelize|knex|mongoose|drizzle|(?:Repository|Repo|Model|Db|Pool)$/i;
 const ormMethods = new Set([
@@ -357,7 +369,13 @@ function databaseErrorConfidence(use: Identifier, context: SecurityRuleContext) 
   if (isCatchVariable(declaration)) {
     return awaitsDatabaseCall(declaration.parent.parent.tryBlock, context) ? 'default' : undefined;
   }
-  return isErrorHandlerParameter(declaration) ? 'contextual' : undefined;
+  if (!isErrorHandlerParameter(declaration)) return;
+  // Workspace packages can use a driver declared at the root even when their own manifest omits it.
+  const usesDatabase = projectOrWorkspaceDeclares(
+    context.sourceFile.fileName,
+    (name) => databaseModulePattern.test(name) || otherDatabaseDependencies.has(name),
+  );
+  return usesDatabase ? 'contextual' : undefined;
 }
 
 // The identifier whose `.message` a node reads, if it reads one.

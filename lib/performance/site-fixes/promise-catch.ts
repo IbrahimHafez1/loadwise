@@ -19,6 +19,30 @@ function isGenerator(owner: SignatureDeclaration): boolean {
   return 'asteriskToken' in owner && Boolean(owner.asteriskToken);
 }
 
+const listenerMethods = new Set([
+  'on',
+  'once',
+  'addListener',
+  'addEventListener',
+  'prependListener',
+  'prependOnceListener',
+]);
+
+// Emitters drop the promise a listener returns, so awaiting inside one still leaves the rejection
+// unhandled.
+function isListenerCallback(owner: Node): boolean {
+  if (!ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner)) return false;
+  let callback: Node = owner;
+  while (ts.isOuterExpression(callback.parent) && callback.parent.expression === callback) callback = callback.parent;
+  const call = callback.parent;
+  if (!ts.isCallExpression(call) || !call.arguments.some((argument) => argument === callback)) return false;
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (ts.isPropertyAccessExpression(callee)) return listenerMethods.has(callee.name.text);
+  if (!ts.isElementAccessExpression(callee)) return false;
+  const key = ts.skipOuterExpressions(callee.argumentExpression);
+  return ts.isStringLiteralLike(key) && listenerMethods.has(key.text);
+}
+
 function returnAwait({ node }: SiteFixInput): FixResult | undefined {
   const statement = node && enclosingStatement(node);
   if (!statement || !ts.isReturnStatement(statement) || !statement.expression) return;
@@ -91,7 +115,7 @@ function forEachToForOf(node: Node | undefined): FixResult | undefined {
   if (callback.parameters.length !== 1 || !ts.isIdentifier(parameter.name) || parameter.initializer) return;
   if (!ts.isExpressionStatement(call.parent)) return;
   const owner = ts.findAncestor(call.parent, ts.isFunctionLike);
-  if (!owner || !isAsync(owner) || isGenerator(owner)) return;
+  if (!owner || !isAsync(owner) || isGenerator(owner) || isListenerCallback(owner)) return;
   const name = parameter.name.text;
   if (changesMeaningInLoop(callback, name)) return;
   const sourceFile = call.getSourceFile();
@@ -123,7 +147,7 @@ function awaitFloatingCall({ finding, node }: SiteFixInput): FixResult | undefin
   // The forEach finding points at the method name; rewriting that loop is a different change.
   if (!node || !ts.isCallExpression(call) || call.getStart() !== node.getStart()) return;
   const owner = ts.findAncestor(statement, ts.isFunctionLike);
-  if (!owner || !isAsync(owner) || isGenerator(owner)) return;
+  if (!owner || !isAsync(owner) || isGenerator(owner) || isListenerCallback(owner)) return;
   const inLoop = enclosingIteration(statement)?.kind === 'loop';
   const looksLikeBackgroundWork = backgroundWorkName.test(calleeName(call) ?? '');
   const requiresReview = inLoop || looksLikeBackgroundWork || Boolean(finding.contextualReason);

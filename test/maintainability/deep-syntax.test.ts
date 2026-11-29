@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { parseReport } from '../types/cli-report.js';
 import { relatedOf } from '../types/finding-related.js';
@@ -15,11 +15,8 @@ const wideOperandCount = 5000;
 const duplicateOperandCount = 2500;
 
 function workspace(context: TestContext, files: FileMap) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'maintainability-deep-'));
+  const directory = tempDirectory(context, 'maintainability-deep-');
   for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), content);
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
 

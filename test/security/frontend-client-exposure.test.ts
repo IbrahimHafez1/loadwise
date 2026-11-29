@@ -1,7 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { withProgram } from '../performance/helpers.js';
@@ -171,7 +171,7 @@ function withDiskProject<Result>(
   callback: (scan: ProjectScan, writeManifest: (next: object) => void) => Result,
   outerManifest: object = { dependencies: { react: 'latest' } },
 ) {
-  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-frontend-'));
+  const outer = createTempDirectory('loadwise-frontend-');
   const directory = path.join(outer, 'app');
   const writeFile = (name: string, content: string) => {
     const file = path.join(directory, name);
@@ -199,7 +199,7 @@ function withDiskProject<Result>(
     };
     return callback(scan, writeManifest);
   } finally {
-    fs.rmSync(outer, { recursive: true, force: true });
+    removeTempDirectory(outer);
   }
 }
 
@@ -330,6 +330,27 @@ test('jsx-javascript-url: bracket reads of URL sources, readers and methods are 
     `${reactHeader}declare const params: Map<string, string>;\nexport const View = () => <a href={params['get']('next') ?? '/'}>Go</a>;`,
   ];
   for (const source of clean) assert.equal(urlFindingsOf(source).length, 0, source);
+});
+
+test('jsx-javascript-url: standard string toString retains the relative URL prefix', () => {
+  const render = (expression: string) => reactHeader + `export const View = () => <a href={${expression}}>Preview</a>;`;
+  for (const expression of ['location.hash.toString()', "location.hash[('toString')]()"])
+    assert.equal(urlFindingsOf(render(expression)).length, 0, expression);
+  assert.equal(urlFindingsOf(render('location.hash.slice(1).toString()')).length, 1);
+  assert.equal(urlFindingsOf(render('(location.hash as unknown as Object).toString()')).length, 0);
+  assert.equal(urlFindingsOf(render("(location.hash as unknown as Object)['toString']()")).length, 0);
+  assert.equal(urlFindingsOf(render('(location.hash.slice(1) as unknown as Object).toString()')).length, 1);
+  assert.equal(urlFindingsOf(render('(location.hash as unknown as String).toString()')).length, 0);
+  const custom = `${reactHeader}const custom = { toString: () => location.hash.slice(1) };\nexport const View = () => <a href={custom['toString']()}>Preview</a>;`;
+  assert.equal(urlFindingsOf(custom).length, 0);
+});
+
+test('jsx-javascript-url: slice without a start retains the relative URL prefix', () => {
+  const render = (expression: string) => reactHeader + `export const View = () => <a href={${expression}}>Preview</a>;`;
+  for (const expression of ['location.hash.slice()', "location.hash['slice']()"])
+    assert.equal(urlFindingsOf(render(expression)).length, 0, expression);
+  assert.equal(urlFindingsOf(render('location.hash.slice(1).slice()')).length, 1);
+  assert.equal(urlFindingsOf(render("location.hash['slice'](1)")).length, 1);
 });
 
 test('jsx-javascript-url: negative substring starts retain the relative URL prefix', () => {
