@@ -20,6 +20,20 @@ import type { CheckerAdapter, Finding, ModuleBinding, SymbolAdapter } from '../s
 const alwaysEmitting = new Set(['spawn', 'fork']);
 const callbackAccepting = new Set(['exec', 'execFile']);
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
+// Array methods that run their callback before returning.
+const synchronousIterators = new Set([
+  'every',
+  'filter',
+  'find',
+  'findIndex',
+  'flatMap',
+  'forEach',
+  'map',
+  'reduce',
+  'some',
+]);
+// How many local helper calls deep a listener registration is followed.
+const maxHelperDepth = 4;
 
 type RequireBindingEvidence = {
   binding: ModuleBinding;
@@ -214,6 +228,144 @@ function memberAccessOn(node: Node): Expression | undefined {
     return access;
 }
 
+// `(() => { ... })()`, also through parentheses, `as` or `!`.
+function isImmediatelyInvoked(fn: Node): boolean {
+  const callee = outermostWrapper(fn);
+  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
+}
+
+// `handlers.forEach(run)`, `Array.from(handlers, run)` or `new Promise(run)`: `run` is called before the call returns.
+function runsDuringCall(argument: Node, checker: CheckerAdapter): boolean {
+  const call = argument.parent;
+  if (ts.isNewExpression(call))
+    return (
+      call.arguments?.[0] === argument && isUnshadowedGlobal(unwrapExpression(call.expression), 'Promise', checker)
+    );
+  if (!ts.isCallExpression(call)) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  const method = staticMemberName(callee) ?? '';
+  if (method === 'from' && isUnshadowedGlobal(unwrapExpression(callee.expression), 'Array', checker))
+    return call.arguments[1] === argument;
+  return call.arguments[0] === argument && synchronousIterators.has(method);
+}
+
+// The method a function is: `{ attach() {} }`, `{ attach: () => {} }` or a class field holding a function.
+function methodMember(fn: Node): Node | undefined {
+  if (ts.isMethodDeclaration(fn)) return fn;
+  const parent = outermostWrapper(fn).parent;
+  if (ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) return parent;
+}
+
+function methodName(member: Node): string | undefined {
+  if (!ts.isMethodDeclaration(member) && !ts.isPropertyAssignment(member) && !ts.isPropertyDeclaration(member)) return;
+  return ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name) ? member.name.text : undefined;
+}
+
+// What a call names when it calls this function: `function attach() {}`, `const attach = () => {}`, a method, or
+// the class of a constructor.
+function helperDeclaration(fn: Node): Node | undefined {
+  // `const Watcher = class {}` is constructed through its variable.
+  if (ts.isConstructorDeclaration(fn)) return ts.isClassDeclaration(fn.parent) ? fn.parent : ownerBinding(fn.parent);
+  const member = methodMember(fn);
+  if (member) return member;
+  if (ts.isFunctionDeclaration(fn)) return fn.name ? fn : undefined;
+  if (!ts.isFunctionExpression(fn) && !ts.isArrowFunction(fn)) return;
+  const initializer = outermostWrapper(fn);
+  const parent = initializer.parent;
+  return ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && parent.initializer === initializer
+    ? parent
+    : undefined;
+}
+
+function isDeclaredBy(node: Node, declaration: Node, checker: CheckerAdapter): boolean {
+  return Boolean(checker.getSymbolAtLocation(node)?.declarations?.includes(declaration));
+}
+
+// The declaration naming a method's object or class: `class Watcher` or `const watcher = { ... }`.
+function ownerBinding(owner: Node): Node | undefined {
+  if (ts.isClassDeclaration(owner)) return owner;
+  const parent = outermostWrapper(owner).parent;
+  if (ts.isVariableDeclaration(parent)) return parent;
+}
+
+// `watcher.attach()` calls the method when `attach` resolves to it. The name alone is trusted only on the owner
+// itself, through `this` inside it or through its binding, so an unrelated `server.start()` is not taken for it.
+function callsMethod(callee: Node, member: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  if (staticMemberName(callee) !== methodName(member)) return false;
+  if (ts.isPropertyAccessExpression(callee) && isDeclaredBy(callee.name, member, checker)) return true;
+  const receiver = unwrapExpression(callee.expression);
+  const owner = member.parent;
+  if (receiver.kind === ts.SyntaxKind.ThisKeyword) return callee.pos >= owner.pos && callee.end <= owner.end;
+  const binding = ownerBinding(owner);
+  return binding !== undefined && isDeclaredBy(receiver, binding, checker);
+}
+
+// The calls that run a helper: those naming it, constructions included, and those that are handed it and call it
+// before returning.
+function callsRunning(declaration: Node, scope: Node, checker: CheckerAdapter): Node[] {
+  const calls: Node[] = [];
+  // An overloaded function has several declarations; the implementation is not the symbol's value declaration.
+  const namesHelper = (node: Node): boolean => ts.isIdentifier(node) && isDeclaredBy(node, declaration, checker);
+  const isMethod = methodName(declaration) !== undefined;
+  walkNodes(scope, (node) => {
+    const callee =
+      ts.isCallExpression(node) || ts.isNewExpression(node) ? unwrapExpression(node.expression) : undefined;
+    if (callee && (isMethod ? callsMethod(callee, declaration, checker) : namesHelper(callee))) calls.push(node);
+    else if (ts.isIdentifier(node)) {
+      const argument = outermostWrapper(node);
+      if (runsDuringCall(argument, checker) && namesHelper(node)) calls.push(argument.parent);
+    }
+  });
+  return calls;
+}
+
+// The function that declares a helper, or `scope` when no function sits between them.
+function declaringScopeOf(declaration: Node, scope: Node): Node {
+  let current = declaration.parent;
+  while (current !== scope && !ts.isFunctionLike(current)) current = current.parent;
+  return current;
+}
+
+// The latest position in `scope` from which a local helper runs, if it is called in time at all. A `const` helper
+// exists only after its declaration: a call written before it counts only when its declaring scope runs that call
+// afterwards, however early that scope is itself called.
+// `trail` holds the helpers already being traced: meeting one again is recursion, which adds no way in from outside.
+function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, trail: Set<Node>): number | undefined {
+  const declaration = helperDeclaration(fn);
+  if (!declaration || trail.has(declaration)) return;
+  // Giving up on a deep chain proves nothing, so count it as in time rather than report a listener as missing.
+  if (trail.size >= maxHelperDepth) return Number.POSITIVE_INFINITY;
+  const deeper = new Set(trail).add(declaration);
+  const declaringScope = declaringScopeOf(declaration, scope);
+  let latest: number | undefined;
+  for (const call of callsRunning(declaration, scope, checker)) {
+    const position = runPosition(call, scope, checker, deeper);
+    if (position === undefined) continue;
+    // Function declarations are hoisted, and a method exists as soon as its object does.
+    const declared =
+      ts.isFunctionDeclaration(declaration) ||
+      methodName(declaration) !== undefined ||
+      call.pos >= declaration.end ||
+      (runPosition(call, declaringScope, checker, deeper) ?? 0) >= declaration.end;
+    if (declared) latest = Math.max(position, latest ?? position);
+  }
+  return latest;
+}
+
+// Where in `scope` the node runs, when that is in the same tick: directly, in an immediately invoked function, an
+// array iteration callback, an `Array.from` mapper, a Promise executor or a local helper that is run there. A
+// callback handed to other code may run too late or never.
+function runPosition(node: Node, scope: Node, checker: CheckerAdapter, trail = new Set<Node>()): number | undefined {
+  for (let current = node.parent; current !== scope; current = current.parent) {
+    if (!ts.isFunctionLike(current)) continue;
+    if (isImmediatelyInvoked(current) || runsDuringCall(outermostWrapper(current), checker)) continue;
+    return helperRunPosition(current, scope, checker, trail);
+  }
+  return node.pos;
+}
+
 // The ways a spawned process is used without being given an error listener or passed on. Any other use of the
 // value (argument, return, property assignment, destructuring) hands it to code this rule cannot see.
 type Use = 'plain' | 'listener' | 'escapes';
@@ -244,7 +396,11 @@ function useOf(reference: Node): Use {
 function declarationLacksErrorListener(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
   const statement = declaration.parent.parent;
   if (!ts.isVariableStatement(statement) || !ts.isIdentifier(declaration.name)) return false;
-  return referencesTo(declaration, statement.parent, checker).every((reference) => useOf(reference) === 'plain');
+  const scope = statement.parent;
+  return referencesTo(declaration, scope, checker).every((reference) => {
+    const use = useOf(reference);
+    return use === 'plain' || (use === 'listener' && runPosition(reference, scope, checker) === undefined);
+  });
 }
 
 // `spawn(...)` on its own, or `spawn(...).unref()`: nothing can have attached a listener.

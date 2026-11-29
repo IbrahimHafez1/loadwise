@@ -1,24 +1,3 @@
----
-id: migration-set-not-null-scan
-title: migration-set-not-null-scan
-description: "SET NOT NULL scans the whole table while holding a lock."
-checker: reliability
-group: "Migration safety"
-impact: high
-fixable: inline
-related: [migration-constraint-not-valid, migration-constraint-without-index]
----
+<!-- loadwise:rule-alias -->
 
-## What it flags
-
-Full-table validation scans, constraints that should be added `NOT VALID` first, and constraints that build an index while blocking writes.
-
-## Configuration
-
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
-
-```json
-{
-  "rules": { "migration-set-not-null-scan": "off" }
-}
-```
+[Read the `migration-set-not-null-scan` rule](reliability/migration-set-not-null-scan.md).

@@ -128,6 +128,7 @@ function freshSelectedProperty(
 }
 
 export {
+  ARRAY_LOOP_METHODS,
   MAX_SOURCE_DEPTH,
   freshSelectedProperty,
   constSource,

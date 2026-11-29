@@ -182,6 +182,10 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
     reliability.tool.driver.rules[0].shortDescription.text,
     reliabilityRules.descriptionByRule['pg-transaction-on-pool'],
   );
+  assert.equal(
+    reliability.tool.driver.rules[0].helpUri,
+    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/reliability/pg-transaction-on-pool.md',
+  );
   assert.equal(reliability.results[0].level, 'error');
   assert.deepEqual(performance.results[0].partialFingerprints, { 'loadwise/findingId/v1': 'aaa111' });
   assert.deepEqual(performance.results[0].locations[0].physicalLocation.region, { startLine: 3, startColumn: 5 });

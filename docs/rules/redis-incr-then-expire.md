@@ -1,27 +1,3 @@
----
-id: redis-incr-then-expire
-title: redis-incr-then-expire
-description: "A Redis counter increment and its expire on the same key are two round trips and not atomic."
-checker: reliability
-group: "Source rules"
-impact: medium
-fixable: inline
----
+<!-- loadwise:rule-alias -->
 
-## What it flags
-
-An `incr`, `incrby` or `hincrby` followed by `expire` or `pexpire` on the same key and client takes two round trips and is not atomic: a crash between them leaves the counter without a TTL.
-
-## How to review or fix
-
-Send both in one `multi()` (with `NX` on Redis 7+) or a Lua script. `NX` keeps the TTL set by the first increment, while a plain `expire` refreshes it on every increment; leave out `NX` if the window should restart on each hit.
-
-## Configuration
-
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
-
-```json
-{
-  "rules": { "redis-incr-then-expire": "off" }
-}
-```
+[Read the `redis-incr-then-expire` rule](reliability/redis-incr-then-expire.md).

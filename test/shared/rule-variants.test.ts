@@ -463,13 +463,10 @@ const table: RuleVariantSpec[] = [
     ],
     transforms: ['T1', 'T4', 'T5'],
     excluded: { T2: noImports, T3: noObjectKeys, T6: noGlobal, T7: noImports },
-    todo: {
-      'baseline negative 1': 'the assignment in an immediately invoked function is not recognized',
-      ...todos(
-        ['T5 positive 0', 'T5 positive 3'],
-        'an uncalled arrow declared after the switch hides the fall-through tail although the function still ends there',
-      ),
-    },
+    todo: todos(
+      ['T5 positive 0', 'T5 positive 3'],
+      'an uncalled arrow declared after the switch hides the fall-through tail although the function still ends there',
+    ),
   },
   {
     rule: 'child-process-without-error-listener',
@@ -489,14 +486,7 @@ const table: RuleVariantSpec[] = [
     ],
     transforms: ['T1', 'T2', 'T4', 'T5', 'T7'],
     excluded: { T3: noObjectKeys, T6: noGlobal },
-    todo: {
-      ...todos(['T1 negative 0', 'T1 negative 4'], 'the parenthesized listener registration is not recognized'),
-      ...todos(
-        ['T4 positive 1', 'T4 positive 2', 'T4 positive 3'],
-        'bracket access on the process module or child obscures the child creation or tracking',
-      ),
-      ...todos(['T5 positive 1', 'T5 positive 3'], 'a listener inside an uncalled function suppresses the finding'),
-    },
+    todo: todos(['T5 positive 1', 'T5 positive 3'], 'a listener inside an uncalled function suppresses the finding'),
   },
   {
     rule: 'error-rethrown-without-cause',
@@ -519,7 +509,6 @@ const table: RuleVariantSpec[] = [
       T6: 'the global it reads is Error, which the shadow table does not cover',
       T7: noImports,
     },
-    todo: { 'T4 positive 1': 'bracket access on globalThis does not resolve to the built-in Error' },
   },
   {
     rule: 'throw-non-error',
@@ -640,6 +629,33 @@ const table: RuleVariantSpec[] = [
     todo: todos(
       ['T4 positive 0', 'T4 positive 1'],
       "`rows['map']((row) => <li>{row}</li>)`: a bracket map call is not read as a list render, so expected 1 finding, got 0",
+    ),
+  },
+  {
+    rule: 'next-server-env-in-client',
+    fileName: 'client.ts',
+    run: reactRunner('client.ts'),
+    positives: [
+      "'use client';\nexport const pageSize = process.env.CATALOG_PAGE_SIZE;",
+      "'use client';\nexport const banner = process.env['SHOW_HOLIDAY_BANNER'];",
+      "'use client';\nconst { CATALOG_THEME } = process.env;\nexport {};",
+    ],
+    negatives: [
+      "'use client';\nexport const title = process.env.NEXT_PUBLIC_CATALOG_TITLE;",
+      "'use client';\nexport const pageSize = typeof window === 'undefined' ? process.env.CATALOG_PAGE_SIZE : undefined;",
+      'export const pageSize = process.env.CATALOG_PAGE_SIZE;',
+    ],
+    transforms: ['T4', 'T5', 'T6'],
+    shadows: ['process'],
+    excluded: {
+      T1: 'the fixtures make no call',
+      T2: noImports,
+      T3: noObjectKeys,
+      T7: noImports,
+    },
+    todo: todos(
+      ['T4 positive 0', 'T4 positive 1', 'T4 positive 2'],
+      "`process['env']` is not read as the environment (only the dot form `process.env` is), so expected 1 finding, got 0",
     ),
   },
 ];

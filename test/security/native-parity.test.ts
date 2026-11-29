@@ -105,6 +105,94 @@ test('sec --engine native reports the JS engine findings', { skip: nativeSkip },
   for (const key of expected) assert.ok(keysOf(js.result).includes(key), `JS engine lacks ${key}`);
 });
 
+for (const engine of ['js', 'native']) {
+  test(
+    `VM review uses imported module bindings (${engine})`,
+    { skip: engine === 'native' && nativeSkip },
+    (context) => {
+      const root = makeProject(context, {
+        'tsconfig.json': JSON.stringify({
+          files: ['runner.cts', 'namespace.mts', 'vm.d.ts'],
+          compilerOptions: { types: [], module: 'nodenext' },
+        }),
+        'vm.d.ts': [
+          "declare module 'node:vm' {",
+          '  export class Script {',
+          '    constructor(code: string);',
+          '    runInNewContext(context: object): unknown;',
+          '  }',
+          '  export function runInNewContext(code: string): unknown;',
+          '}',
+        ].join('\n'),
+        'namespace.mts': [
+          "import * as runtime from 'node:vm';",
+          'runtime.runInNewContext = (value: string) => value;',
+          'runtime.runInNewContext(opaqueCode);',
+        ].join('\n'),
+        'runner.cts': [
+          "import * as runtime from 'node:vm';",
+          "import { Script as RuntimeScript } from 'node:vm';",
+          "import * as secondary from 'vm2';",
+          "const inertCode = '1 + 1';",
+          "runtime['runInNewContext'](inertCode, {});",
+          'export function inspect(unknownCode: string) {',
+          "  runtime['runInThisContext'](unknownCode);",
+          '  new RuntimeScript(unknownCode);',
+          '}',
+          "new secondary['NodeVM']({});",
+          'const vm = { runInNewContext(value: string, options: object) { return { value, options }; } };',
+          "vm.runInNewContext('1 + 1', {});",
+          'const precompiled: RuntimeScript = new RuntimeScript(inertCode);',
+          'precompiled.runInNewContext({});',
+          'runtime.runInNewContext(inertCode);',
+          "require('node:vm').runInNewContext(opaqueCode);",
+          "const commonJsVm = require('node:vm');",
+          'const originalMember = commonJsVm.runInNewContext;',
+          'commonJsVm.runInNewContext(opaqueCode);',
+          "commonJsVm['runInNewContext'] = (value: string) => value;",
+          'commonJsVm.runInNewContext(opaqueCode);',
+          'commonJsVm.runInNewContext = originalMember;',
+          "const deferredVm = require('node:vm');",
+          'function inspectBeforeReplacement(value: string) { return deferredVm.runInNewContext(value); }',
+          'inspectBeforeReplacement(opaqueCode);',
+          'deferredVm.runInNewContext = (value: string) => value;',
+          "const restoredVm = require('node:vm');",
+          'restoredVm.runInNewContext = originalMember;',
+          'restoredVm.runInNewContext = (value: string) => value;',
+          'if (shouldRestore) restoredVm.runInNewContext = originalMember;',
+          'restoredVm.runInNewContext(opaqueCode);',
+          'export function inspectAfterLocalReplacement(value: string) {',
+          "  const localVm = require('node:vm');",
+          '  localVm.runInNewContext = (input: string) => input;',
+          '  return localVm.runInNewContext(value);',
+          '}',
+          "const sourceVm = require('node:vm');",
+          'const aliasedVm = sourceVm;',
+          'aliasedVm.runInNewContext = (value: string) => value;',
+          'aliasedVm.runInNewContext(opaqueCode);',
+        ].join('\n'),
+      });
+
+      const { result } = runCli(root, engine, ['--include-contextual']);
+      const findings = result.findings.filter((finding) => finding.ruleId === 'vm-sandbox-escape');
+      assert.deepEqual(
+        findings.map((finding) => [path.basename(finding.file ?? ''), finding.line, Boolean(finding.contextualReason)]),
+        [
+          ['namespace.mts', 3, true],
+          ['runner.cts', 7, true],
+          ['runner.cts', 8, true],
+          ['runner.cts', 10, false],
+          ['runner.cts', 16, true],
+          ['runner.cts', 19, true],
+          ['runner.cts', 24, true],
+          ['runner.cts', 31, true],
+        ],
+        engine,
+      );
+    },
+  );
+}
+
 // The rules bind to one compiler per process, so the JS engine runs in a child process of its own.
 const jsEngineScript = `
   import { analyzer } from './lib/security/cli.js';

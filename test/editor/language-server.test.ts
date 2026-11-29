@@ -250,6 +250,10 @@ test('diagnostics carry the checker, rule link, severity and related locations, 
   assert.equal(related.message, 'Matching implementation');
   assert.equal(startLine(related.location), 2);
   assert.equal(contract.severity, 1, 'a declared contract is an error by default');
+  assert.match(
+    String(record(contract.codeDescription).href),
+    /\/docs\/rules\/reliability\/pg-transaction-on-pool\.md$/,
+  );
   assert.equal(third.code, 'array-repeated-membership');
   assert.equal(security.source, 'loadwise sec');
   assert.equal(security.code, 'pg-dynamic-query-text');
