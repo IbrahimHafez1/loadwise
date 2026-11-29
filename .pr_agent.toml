@@ -1,7 +1,7 @@
-# CodeRabbit and Sourcery review pull requests automatically (within their own draft and path filters).
-# Qodo and Greptile are standby reviewers that run only when asked, for example when one of the others
-# is down: comment `/agentic_review` for Qodo or mention `@greptileai` for Greptile.
-# Keep the Qodo portal's "Code review trigger" on "Manual only" to match; greptile.json sets Greptile's.
+# CodeRabbit and Greptile review pull requests automatically, subject to their filters.
+# Sourcery's automatic reviews remain enabled where available.
+# Qodo is a manual backup. Comment `/agentic_review` to request a review.
+# Keep the Qodo portal's "Code review trigger" on "Manual only" to match.
 
 [github_app]
 # No review or summary when a pull request opens; CodeRabbit already writes the summary.
