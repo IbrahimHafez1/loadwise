@@ -458,7 +458,11 @@ const buildBranchComplexity: SiteFixBuilder = ({ finding, node, sourceFile }: Si
       extraction = undefined;
   }
   const all = [...edits, ...(extraction?.edits ?? [])];
-  if (!all.length) return repeatedJsonDecode(fn, sourceFile);
+  if (!all.length) {
+    const decode = repeatedJsonDecode(fn, sourceFile);
+    if (!decode?.edits) return decode;
+    return { ...decode, omitWhyComment: measuredEdits(sourceFile, fn, ruleId, decode.edits).after > 0 };
+  }
   const after = simplified - (extraction?.decisions ?? 0);
   const note = Number.isFinite(complexity)
     ? `Lowers the branch complexity from ${complexity} to ${after}.` +
@@ -468,6 +472,7 @@ const buildBranchComplexity: SiteFixBuilder = ({ finding, node, sourceFile }: Si
   return {
     edits: all.map(({ start, end, text }) => ({ start, end, text })),
     note,
+    omitWhyComment: after >= branchLimit,
     ...(extraction && { requiresReview: true }),
   };
 };

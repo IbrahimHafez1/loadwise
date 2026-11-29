@@ -101,6 +101,7 @@ function removeUnusedImport({ node, sourceFile }: SiteFixInput): FixResult | und
     // Dropping a whole import also drops whatever running the module did, unless it only held types.
     return {
       edits: [removal],
+      omitWhyComment: true,
       ...(!clause.isTypeOnly && {
         requiresReview: true,
         note: 'Removes the whole import. If the module is loaded for its side effects, keep it as a bare `import "module"` instead.',
