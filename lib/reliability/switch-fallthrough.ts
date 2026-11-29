@@ -4,7 +4,7 @@ import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { isLoop, isStableBinding } from './react-state-setter.js';
 import { walkNodes } from './walk.js';
 import type { CaseBlock, CaseOrDefaultClause, Expression, IfStatement, Node } from 'typescript';
-import type { CheckerAdapter } from '../shared/types.js';
+import type { CheckerAdapter, SymbolAdapter } from '../shared/types.js';
 
 // The value of a literal `case` label; `undefined` for `default` and anything computed.
 type CaseValue = string | number | undefined;
@@ -26,11 +26,21 @@ function literalValue(expression: Node): CaseValue {
   }
 }
 
+// An imported `const` is a live view of a binding that nothing can write.
+function isImportedConst(symbol: SymbolAdapter, checker: CheckerAdapter): boolean {
+  if (!(symbol.flags & ts.SymbolFlags.Alias)) return false;
+  const declaration = checker.getAliasedSymbol(symbol).valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration)) return false;
+  return (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+}
+
 function switchSubject(caseBlock: CaseBlock, checker: CheckerAdapter): Subject | undefined {
   const expression = unwrapExpression(caseBlock.parent.expression);
   if (!ts.isIdentifier(expression)) return;
   const symbol = checker.getSymbolAtLocation(expression);
-  return symbol && { symbol, checker, isStable: isStableBinding(expression, checker) };
+  if (!symbol) return;
+  const isStable = isStableBinding(expression, checker) || isImportedConst(symbol, checker);
+  return { symbol, checker, isStable };
 }
 
 function isSubject(node: Node, { symbol, checker }: Subject): boolean {
@@ -183,6 +193,10 @@ function enterClause({ values, holders }: Fallthrough, label: CaseValue, held: S
   }
 }
 
+function removeStopped(holding: Set<CaseValue>, surviving: Set<CaseValue>) {
+  for (const value of holding) if (!surviving.has(value)) holding.delete(value);
+}
+
 // `facts` are held at the end of the clause and `written` are those its own statements produced for every value.
 function leaveClause(
   { values, holders }: Fallthrough,
@@ -196,7 +210,7 @@ function leaveClause(
   const next: Fallthrough = { values: surviving, holders: new Map() };
   for (const fact of facts) {
     const holding = (!written.has(fact) && holders.get(fact)) || new Set(values);
-    if (surviving !== values) for (const value of holding) if (!surviving.has(value)) holding.delete(value);
+    if (surviving !== values) removeStopped(holding, surviving);
     if (holding.size > 0) next.holders.set(fact, holding);
   }
   return next;

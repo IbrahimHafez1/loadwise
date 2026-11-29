@@ -496,11 +496,16 @@ function walkRunningCode(
     const selected = new Map<Node, Set<object>>();
     const value = literalValue(caseBlock.parent.expression);
     let matched = false;
+    // The first selector always runs, and so does each one after literals that cannot match a literal subject.
+    let isCertain = true;
     for (const clause of caseBlock.clauses) {
       if (matched || !ts.isCaseClause(clause)) continue;
-      walkSkippable(clause.expression, () => walk(clause.expression));
+      if (isCertain) walk(clause.expression);
+      else walkSkippable(clause.expression, () => walk(clause.expression));
       selected.set(clause, new Set(mutated));
-      matched = value !== undefined && literalValue(clause.expression) === value;
+      const label = literalValue(clause.expression);
+      matched = value !== undefined && label === value;
+      isCertain &&= value !== undefined && label !== undefined;
     }
     return { selected, matched };
   }
