@@ -13,7 +13,7 @@ import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
-import { firstPassedValue, spreadMayPassNothing, unwrapAwaited as unwrap } from './literals.js';
+import { assessFirstArgument, unwrapAwaited as unwrap } from './literals.js';
 import type {
   BinaryExpression,
   CallExpression,
@@ -370,20 +370,18 @@ function assess(expression: Expression, context: SecurityRuleContext, depth = 0)
   return ts.isIdentifier(node) ? assessIdentifier(node, context, depth) : unknownValue;
 }
 
-interface DynamicValueReport {
+interface SinkReport {
   ruleId: string;
   sink: string;
-  value: Expression;
   advice: string;
 }
 
-function reportDynamicValue(
+function reportAssessment(
   node: Node,
   context: SecurityRuleContext,
-  { ruleId, sink, value, advice }: DynamicValueReport,
-  knownAssessment?: Assessment,
+  { ruleId, sink, advice }: SinkReport,
+  assessment: Assessment | undefined,
 ) {
-  const assessment = knownAssessment ?? assess(value, context);
   if (!assessment) return;
   context.report(
     node,
@@ -391,6 +389,10 @@ function reportDynamicValue(
     `${assessment.label} reaches ${sink} unsanitized, which allows XSS if it holds attacker-controlled input. ${advice}`,
     assessment.reason,
   );
+}
+
+function reportDynamicValue(node: Node, context: SecurityRuleContext, report: SinkReport & { value: Expression }) {
+  reportAssessment(node, context, report, assess(report.value, context));
 }
 
 function assignedText(assignment: BinaryExpression) {
@@ -425,16 +427,15 @@ function checkDomHtmlMethod(call: CallExpression, member: StaticMemberRead, cont
 }
 
 function checkAngularBypass(call: CallExpression, { name }: StaticMemberRead, context: SecurityRuleContext) {
-  const value = firstPassedValue(call.arguments);
-  if (!value || originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE) return;
-  const report: DynamicValueReport = {
+  if (originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE) return;
+  const report: SinkReport = {
     ruleId: 'angular-bypass-security-trust',
     sink: `\`${name}()\``,
-    value,
     advice:
       "This disables Angular's built-in sanitization: sanitize the value with `DOMPurify.sanitize(...)` or avoid bypassing `DomSanitizer`.",
   };
-  reportDynamicValue(call, context, report, spreadMayPassNothing(value, context.checker) ? unknownValue : undefined);
+  const assessment = assessFirstArgument(call, context.checker, (value) => assess(value, context), unknownValue);
+  reportAssessment(call, context, report, assessment);
 }
 
 function literalKeyText(node: Expression, checker: CheckerAdapter): string | undefined {

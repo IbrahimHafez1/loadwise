@@ -246,7 +246,7 @@ test('angular-bypass-security-trust: the first value of a literal tuple spread i
     assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, count, body);
 });
 
-test('angular-bypass-security-trust: empty literal spreads are skipped to the first supplied value', () => {
+test('angular-bypass-security-trust: literal spreads resolve to the first supplied value', () => {
   const files = { ...stubs.angular, ...stubs.dompurify };
   const cases: [string, number][] = [
     ["...[], '<b>x</b>'", 0],
@@ -261,6 +261,12 @@ test('angular-bypass-security-trust: empty literal spreads are skipped to the fi
     ['...[...[,]], html', 0],
     ["...html, '<b>x</b>'", 1],
     ["...[...html], '<b>x</b>'", 1],
+    ["...'a', html", 0],
+    ["...'', html", 1],
+    ["...(await ('a' as const)), html", 0],
+    ['...[...``], ...`a`, html', 0],
+    ['...[...``], html', 1],
+    ["...''", 0],
   ];
   for (const [passed, count] of cases) {
     // The async arrow makes `await` parse as an await expression.
@@ -289,6 +295,30 @@ test('angular-bypass-security-trust: a spread that may pass nothing is contextua
   for (const type of ["['a']", "readonly ['a', 'b']"]) {
     const body = bodyOfCall(type, '...tags, html');
     assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, 0, body);
+  }
+});
+
+test('angular-bypass-security-trust: every value that may be passed first is assessed', () => {
+  const files = { ...stubs.angular, ...stubs.dompurify };
+  const bodyOfCall = (passed: string) =>
+    `declare const tags: 'a'[]; declare const more: number[]; return this.sanitizer.bypassSecurityTrustHtml(${passed});`;
+  const safe = [
+    '...tags',
+    "...tags, '<b>x</b>'",
+    "...tags, ...more, '<b>x</b>'",
+    "...[...tags, ...[...more]], '<b>x</b>'",
+    '...tags, ...[,], html',
+  ];
+  for (const passed of safe) {
+    const body = bodyOfCall(passed);
+    assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, 0, body);
+  }
+  const mixed = ['...tags, ...more, html', '...[...tags, ...[...more]], location.hash', "...tags, ...html, '<b>x</b>'"];
+  for (const passed of mixed) {
+    const body = bodyOfCall(passed);
+    const found = findingsOf('angular-bypass-security-trust', angularClass(body), files);
+    assert.equal(found.length, 1, body);
+    assert.ok(found[0].contextualReason, body);
   }
 });
 

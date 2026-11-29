@@ -9,6 +9,7 @@ import type {
   ObjectLiteralExpression,
   PropertyAssignment,
   ShorthandPropertyAssignment,
+  SpreadElement,
   Statement,
 } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
@@ -93,32 +94,57 @@ function unwrapAwaited(expression: Expression | undefined): Expression | undefin
   return value;
 }
 
-// The first element that may fill a position, looking through spread array literals: an empty one
-// fills none. A spread of anything else is returned as is, and may itself pass nothing.
-function firstFilledPosition(elements: readonly Expression[]): Expression | undefined {
-  for (const element of elements) {
-    if (!ts.isSpreadElement(element)) return element;
-    const spread = unwrapAwaited(element.expression);
-    if (!ts.isArrayLiteralExpression(spread)) return element;
-    const filled = firstFilledPosition(spread.elements);
-    if (filled) return filled;
-  }
-}
-
-// `f(...[], value)` passes `value` first. Undefined when no value is written for that position:
-// nothing is passed, or a hole passes `undefined`.
-function firstPassedValue(callArguments: readonly Expression[]): Expression | undefined {
-  const first = firstFilledPosition(callArguments);
-  return first && ts.isOmittedExpression(first) ? undefined : first;
-}
-
 // A spread's type is its element type, which says nothing about whether an element exists. Only a
 // tuple with a required first element proves that.
-function spreadMayPassNothing(value: Expression, checker: CheckerAdapter) {
-  if (!ts.isSpreadElement(value)) return false;
+function spreadMayPassNothing(value: SpreadElement, checker: CheckerAdapter) {
   const type = checker.getTypeAtLocation(value.expression);
   const first = checker.isTupleType?.(type) ? type.getProperty('0') : undefined;
   return !first || Boolean(first.flags & ts.SymbolFlags.Optional);
+}
+
+// Yields, in order, each value that may be passed first: `f(...tags, value)` passes an element of
+// `tags`, or `value` when `tags` is empty. Every candidate after the first is therefore conditional.
+// Spread array and string literals are looked through; a non-empty string stands for its first
+// character. Returns true once a position is certainly filled, including by a hole's `undefined`.
+function* firstArgumentCandidates(
+  elements: readonly Expression[],
+  checker: CheckerAdapter,
+): Generator<Expression, boolean> {
+  for (const element of elements) {
+    if (!ts.isSpreadElement(element)) {
+      if (!ts.isOmittedExpression(element)) yield element;
+      return true;
+    }
+    const spread = unwrapAwaited(element.expression);
+    if (ts.isArrayLiteralExpression(spread)) {
+      if (yield* firstArgumentCandidates(spread.elements, checker)) return true;
+    } else if (ts.isStringLiteralLike(spread)) {
+      if (!spread.text) continue;
+      yield spread;
+      return true;
+    } else {
+      yield element;
+      if (!spreadMayPassNothing(element, checker)) return true;
+    }
+  }
+  return false;
+}
+
+// Assesses what a call passes first, stopping at the first candidate `assess` has a result for. A
+// result for a later candidate becomes `conditionalResult`, as that value is passed only when every
+// spread before it is empty.
+function assessFirstArgument<Result>(
+  call: CallExpression,
+  checker: CheckerAdapter,
+  assess: (value: Expression) => Result | undefined,
+  conditionalResult: Result,
+): Result | undefined {
+  let isFallback = false;
+  for (const candidate of firstArgumentCandidates(call.arguments, checker)) {
+    const result = assess(candidate);
+    if (result) return isFallback ? conditionalResult : result;
+    isFallback = true;
+  }
 }
 
 const nonProductionWhenTrue = [
@@ -210,8 +236,7 @@ export {
   isFalse,
   chainRootName,
   methodName,
-  firstPassedValue,
-  spreadMayPassNothing,
+  assessFirstArgument,
   enclosingBranches,
   precedingExitGuards,
   underNonProductionGuard,
