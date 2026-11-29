@@ -11,7 +11,7 @@ related: [migration-not-null-without-default]
 
 ## What it flags
 
-Adding a PostgreSQL column with a volatile default that can rewrite the table under an exclusive lock.
+Adding a column to an existing PostgreSQL table as `SERIAL` (including `SMALLSERIAL` and `BIGSERIAL`), as an identity or stored generated column, or with a default expression containing a function the checker treats as volatile. These additions can rewrite the table under an exclusive lock. The rule skips tables created earlier in the same migration unit and tables truncated earlier under a transaction in that unit. For default expressions, it skips constants, calls to known non-volatile functions such as `now()` when no other call is considered volatile, and expressions with unresolved placeholders.
 
 ## Configuration
 
