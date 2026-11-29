@@ -144,7 +144,7 @@ function walkRunningCode(
   // What the statements of the running `case` or `finally` write.
   let writes: CaseWrites | undefined;
   let normalFinally: { symbol: object; value: boolean; writes: Set<object> } | undefined;
-  // The last guarded `if` walked, for the one written straight after it.
+  // The latest continuing outcomes of a stable guard in the current statement list.
   let lastGuarded: GuardedFacts | undefined;
   let stableGuards: ReadonlyMap<object, boolean> = new Map();
   const handBacks: HandBack[] = [];
@@ -159,10 +159,12 @@ function walkRunningCode(
     const leaving = jump && currentPath();
     if (!jump || !leaving) return;
     if (jump.kind === 'continue') {
-      leaving.carry = {
-        facts: new Set([...leaving.facts].filter((symbol) => mayReferToItself(symbol, aliases))),
-        guards: stableGuards,
-      };
+      leaving.carry = [
+        {
+          facts: new Set([...leaving.facts].filter((symbol) => mayReferToItself(symbol, aliases))),
+          guards: stableGuards,
+        },
+      ];
     }
     addExit(exits, jump, leaving);
     resume([]);
@@ -214,9 +216,16 @@ function walkRunningCode(
   function noteWrite(symbol: object) {
     if (normalFinally && stableGuards.get(normalFinally.symbol) !== !normalFinally.value)
       normalFinally.writes.add(symbol);
+    forgetGuardedWrite(symbol);
     const reaching = writes?.get(symbol);
     if (reaching) reaching.add(entries);
     else writes?.set(symbol, new Set([entries]));
+  }
+
+  // A later write can add the same fact on the other outcome, even though the guard itself is unchanged.
+  function forgetGuardedWrite(symbol: object) {
+    lastGuarded?.onlyWhen.get(true)?.delete(symbol);
+    lastGuarded?.onlyWhen.get(false)?.delete(symbol);
   }
 
   function collectWrites(walkPart: () => void): CaseWrites {
@@ -379,8 +388,12 @@ function walkRunningCode(
   }
 
   function carriesTo(path: Path, confined: ConfinedContinue | undefined, { call, state, guards, selected }: HandBack) {
-    if (!path.carry?.facts.has(state)) return false;
-    for (const [symbol, value] of path.carry.guards) if (guards.get(symbol) === !value) return false;
+    const compatible = path.carry?.some((carry) => {
+      if (!carry.facts.has(state)) return false;
+      for (const [symbol, value] of carry.guards) if (guards.get(symbol) === !value) return false;
+      return true;
+    });
+    if (!compatible) return false;
     if (!confined) return true;
     if (followsInSameList(call, confined.switchStatement)) return false;
     return (
@@ -458,7 +471,7 @@ function walkRunningCode(
   }
 
   // Two arms of one `if` or `?:` never both run. After them, mutations from either continuing arm count. An `if`
-  // written straight after another on the same stable guard also skips what only the opposite outcome changed.
+  // using the same stable guard also skips facts still confined to the opposite outcome.
   function walkBranches(node: Node, { condition, first, second }: ExclusiveBranches) {
     const before = new Set(mutated);
     const entriesBefore = entries;
@@ -467,9 +480,11 @@ function walkRunningCode(
     const paired =
       lastGuarded?.symbol === guard?.symbol &&
       lastGuarded?.statement.parent === node.parent &&
-      lastGuarded?.statement.end === node.pos
+      lastGuarded?.statement.end <= node.pos
         ? lastGuarded
         : undefined;
+    // Both arms read the same earlier facts, before writes in either arm can invalidate them.
+    if (paired) lastGuarded = undefined;
     // What each continuing outcome holds at its end, inherited changes included.
     const held = new Map<boolean, Set<object>>();
     // The path off the end of each arm, and whether a jump inside one dropped values that the arm started with.
@@ -600,10 +615,14 @@ function walkRunningCode(
 
   // An `await` that is a whole statement also waits for promises an earlier one started, as in `await Promise.all(tasks)`.
   function settleAwait(node: Node, outerPending: Set<object>) {
-    for (const symbol of pending) mutated.add(symbol);
+    const addPending = (symbol: object) => {
+      mutated.add(symbol);
+      forgetGuardedWrite(symbol);
+    };
+    for (const symbol of pending) addPending(symbol);
     pending = outerPending;
     if (!ts.isExpressionStatement(outermostWrapper(node).parent)) return;
-    for (const symbol of pending) mutated.add(symbol);
+    for (const symbol of pending) addPending(symbol);
     pending.clear();
   }
 
@@ -637,14 +656,19 @@ function walkRunningCode(
     const written = collectWrites(() => walk(finallyBlock));
     normalFinally = outerNormal;
     const added = [...written.keys(), ...[...mutated].filter((symbol) => !entering.has(symbol))];
-    const withAdded = (path: Path, additions = added): Path => ({
-      ...path,
-      facts: new Set([...path.facts, ...additions]),
-      carry: path.carry && {
-        ...path.carry,
-        facts: new Set([...path.carry.facts, ...additions.filter((symbol) => mayReferToItself(symbol, aliases))]),
-      },
-    });
+    const withAdded = (path: Path, additions = added): Path => {
+      const continuing = path.carry && additions.filter((symbol) => mayReferToItself(symbol, aliases));
+      return {
+        ...path,
+        facts: new Set([...path.facts, ...additions]),
+        carry: continuing?.length
+          ? path.carry?.map((carry) => ({
+              ...carry,
+              facts: new Set([...carry.facts, ...continuing]),
+            }))
+          : path.carry,
+      };
+    };
     if (isReachable) {
       forwardExits(leaving, exits, withAdded);
       const normalAdded = normal ? added.filter((symbol) => !written.has(symbol) || normal.writes.has(symbol)) : added;

@@ -9,7 +9,7 @@ import type { IterationStatement, Node } from 'typescript';
 interface Path {
   facts: Set<object>;
   entries: ReadonlySet<CaseValue>;
-  carry?: ContinueCarry;
+  carry?: ContinueCarry[];
 }
 
 // The original state values still bound at a `continue` and the stable guards that led to it.
@@ -82,14 +82,9 @@ function addExit(exits: Exits, { kind, target }: Jump, path: Path) {
     return;
   }
   const joined = joinPaths([waiting, arriving]);
-  const nextCarry = arriving.carry;
-  if (waiting.carry && nextCarry) {
-    const { facts, guards } = waiting.carry;
-    joined.carry = {
-      facts: new Set([...facts, ...nextCarry.facts]),
-      guards: new Map([...guards].filter(([symbol, value]) => nextCarry.guards.get(symbol) === value)),
-    };
-  }
+  // Each explicit continue contributes one set of facts and guards, even when the exit facts can be joined.
+  joined.carry = waiting.carry ?? arriving.carry;
+  if (waiting.carry && arriving.carry) for (const carry of arriving.carry) waiting.carry.push(carry);
   exits[kind].set(target, joined);
 }
 
@@ -122,8 +117,9 @@ function jumpOf(node: Node): Jump | undefined {
   return { kind: isBreak ? 'break' : 'continue', target };
 }
 
-// A `for...of` over a literal list of at most one element has no later pass. Any other loop may have one.
 function mayRepeat(loop: IterationStatement): boolean {
+  if (ts.isDoStatement(loop)) return unwrapExpression(loop.expression).kind !== ts.SyntaxKind.FalseKeyword;
+  // A literal list with at most one element has no later pass.
   if (!ts.isForOfStatement(loop)) return true;
   const list = unwrapExpression(loop.expression);
   return !ts.isArrayLiteralExpression(list) || list.elements.length > 1 || list.elements.some(ts.isSpreadElement);

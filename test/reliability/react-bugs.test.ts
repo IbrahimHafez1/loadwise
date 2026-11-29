@@ -1250,8 +1250,9 @@ test('react-state-mutated-in-place follows only the switch and guard paths that 
         guarded(`case 1: ${push} case 2: ${push} if (item === 1) break;`),
         `const flag = item > 0; if (flag) ${push} if (flag) setItems(items);`,
         `let flag = item > 0; if (flag) ${push} flag = false; if (!flag) setItems(items);`,
+        `if (item) ${push} item.toFixed(); ${push} if (!item) setItems(items);`,
+        `if (item) ${push} item.toFixed(); if (item) setItems(items);`,
         `if (item) ${push} if (!method) setItems(items);`,
-        `if (item) ${push} item.toFixed(); if (!item) setItems(items);`,
         `for (const flag of [true, false]) { if (flag) ${push} if (!flag) setItems(items); }`,
       ],
       [
@@ -1261,6 +1262,7 @@ test('react-state-mutated-in-place follows only the switch and guard paths that 
         guarded(`case 1: ${push} case 2: if (item === 1) break;`),
         guarded(`case 1: case 2: ${push} if (item === 1) break; if (item === 2) break;`),
         `if (item) ${push} if (!item) setItems(items);`,
+        `if (item) ${push} item.toFixed(); if (!item) setItems(items);`,
         `if (!item) { ${push} } if (item) { setItems(items); }`,
         `if (item) {} else { ${push} } if (item) setItems(items);`,
       ],
@@ -2520,6 +2522,39 @@ test('react-state-mutated-in-place carries a continue past a switch only when a 
       after(choose(`case 1: case 2: if (kind === 1) { ${push} continue; } break;`)),
       after(choose(`case 1: switch (row) { default: ${push} continue; }`)),
       after(choose(`case 1: try { continue; } finally { ${push} }`)),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place carries a continue only when a do-while can repeat', () => {
+  const setter = 'setItems(items);';
+  const push = "items['push'](1);";
+  assertFlowReports(
+    [
+      `let row = 0; do { ${setter} ${push} continue; } while (++row < 2);`,
+      `do { ${push} ${setter} continue; } while (false);`,
+      `do { ${push} continue; } while (false); ${setter}`,
+    ],
+    [`do { ${setter} ${push} continue; } while (((false as boolean)));`],
+  );
+});
+
+test('react-state-mutated-in-place keeps mutation and stable guards together when continues merge', () => {
+  const loop = (second: string, setter: string) =>
+    `for (const row of [1, 2]) { if (kind) { items['push'](1); continue; } if (row === 1) { ${second} continue; } ${setter} }`;
+  assertFlowReports(
+    [
+      loop("items['push'](1);", 'if (!kind) setItems(items);'),
+      `for (const row of [1, 2]) { if (kind) { setItems(items); } if (kind) { items['push'](1); continue; } continue; }`,
+    ],
+    [
+      loop('', 'if (!kind) setItems(items);'),
+      `for (const row of [1, 2]) {
+        if (kind && row === 1) continue;
+        if (kind) { items['push'](1); continue; }
+        if (other) { items['push'](1); continue; }
+        if (!kind) { if (!other) setItems(items); }
+      }`,
     ],
   );
 });
