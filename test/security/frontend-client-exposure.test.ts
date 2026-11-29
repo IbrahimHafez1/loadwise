@@ -332,6 +332,14 @@ test('jsx-javascript-url: bracket reads of URL sources, readers and methods are 
   for (const source of clean) assert.equal(urlFindingsOf(source).length, 0, source);
 });
 
+test('jsx-javascript-url: negative substring starts retain the relative URL prefix', () => {
+  const render = (expression: string) => reactHeader + `export const View = () => <a href={${expression}}>Preview</a>;`;
+  for (const expression of ['location.hash.substring(-2)', "location.hash['substring']((-2), 4)"])
+    assert.equal(urlFindingsOf(render(expression)).length, 0, expression);
+  for (const expression of ['location.hash.substring(1)', 'location.hash.slice(-2)', 'location.hash.substr(-2)'])
+    assert.equal(urlFindingsOf(render(expression)).length, 1, expression);
+});
+
 test('jsx-javascript-url: bracket protocol equality only guards the matching true branch', () => {
   const conditions = [
     { condition: "new URL(target, location.origin)['protocol'] === 'https:'", whenTrue: true },

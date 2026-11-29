@@ -326,7 +326,17 @@ function leadOfLibraryCall(
 function cutsPrefix(call: CallExpression | NewExpression, name: string) {
   if (!PREFIX_CUTTING_METHODS.has(name) || !memberRead(unwrap(call.expression))) return false;
   const start = call.arguments?.[0];
-  return !(start && ts.isNumericLiteral(start) && Number(start.text) === 0);
+  if (start && ts.isNumericLiteral(start) && Number(start.text) === 0) return false;
+  if (name !== 'substring') return true;
+
+  // substring clamps a negative start to zero. slice and substr count from the end.
+  const offset = unwrap(start);
+  return !(
+    offset &&
+    ts.isPrefixUnaryExpression(offset) &&
+    offset.operator === ts.SyntaxKind.MinusToken &&
+    ts.isNumericLiteral(unwrap(offset.operand))
+  );
 }
 
 function urlAttributeOf(attribute: JsxAttribute) {
