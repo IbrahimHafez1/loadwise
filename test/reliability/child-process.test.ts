@@ -357,3 +357,24 @@ test('child-process-without-error-listener reports recursive helpers that nothin
     spawnImport + "const child = spawn('ls');\nfunction f(n) { if (n) f(n - 1); child.on('error', onError); }\nf(1);",
   ]);
 });
+
+test('child-process-without-error-listener counts Array.from mappers and helpers passed to code that runs them at once', () => {
+  assertQuiet(
+    [
+      "const child = spawn('ls');\nArray.from([onError], (handler) => child.on('error', handler));",
+      "const child = spawn('ls');\nconst attach = () => child.on('error', onError);\n[1].forEach(attach);",
+      "const child = spawn('ls');\n[1].map(attach);\nfunction attach() { child.on('error', onError); }",
+      "const child = spawn('ls');\nconst attach = () => child.on('error', onError);\nArray.from([1], attach);",
+      "const child = spawn('ls');\nconst watch = (resolve, reject) => child.on('error', reject);\nawait new Promise(watch);",
+    ].map((source) => spawnImport + source),
+  );
+  assertFlagged(
+    [
+      "const child = spawn('ls');\nconst attach = () => child.on('error', onError);\nsetTimeout(attach);",
+      "const child = spawn('ls');\n[1].forEach(attach);\nconst attach = () => child.on('error', onError);",
+      "const child = spawn('ls');\nconst attach = () => child.on('error', onError);\nfunction later() { [1].forEach(attach); }",
+      "const child = spawn('ls');\nArray.fromAsync([onError], (handler) => child.on('error', handler));",
+      "const Array = { from: (items, mapper) => mapper };\nconst child = spawn('ls');\nArray.from([onError], (handler) => child.on('error', handler));",
+    ].map((source) => spawnImport + source),
+  );
+});

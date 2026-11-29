@@ -234,25 +234,20 @@ function isImmediatelyInvoked(fn: Node): boolean {
   return ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
 }
 
-// `handlers.forEach((handler) => ...)`: runs once per element before the call returns.
-function isIteratorCallback(fn: Node): boolean {
-  const argument = outermostWrapper(fn);
+// `handlers.forEach(run)`, `Array.from(handlers, run)` or `new Promise(run)`: `run` is called before the call returns.
+function runsDuringCall(argument: Node, checker: CheckerAdapter): boolean {
   const call = argument.parent;
-  if (!ts.isCallExpression(call) || call.arguments[0] !== argument) return false;
+  if (ts.isNewExpression(call))
+    return (
+      call.arguments?.[0] === argument && isUnshadowedGlobal(unwrapExpression(call.expression), 'Promise', checker)
+    );
+  if (!ts.isCallExpression(call)) return false;
   const callee = unwrapExpression(call.expression);
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
-  return synchronousIterators.has(staticMemberName(callee) ?? '');
-}
-
-// `new Promise((resolve, reject) => { ... })`: the executor runs before the constructor returns.
-function isPromiseExecutor(fn: Node, checker: CheckerAdapter): boolean {
-  const argument = outermostWrapper(fn);
-  const parent = argument.parent;
-  return (
-    ts.isNewExpression(parent) &&
-    parent.arguments?.[0] === argument &&
-    isUnshadowedGlobal(unwrapExpression(parent.expression), 'Promise', checker)
-  );
+  const method = staticMemberName(callee) ?? '';
+  if (method === 'from' && isUnshadowedGlobal(unwrapExpression(callee.expression), 'Array', checker))
+    return call.arguments[1] === argument;
+  return call.arguments[0] === argument && synchronousIterators.has(method);
 }
 
 // The declaration a call names when it calls this function: `function attach() {}` or `const attach = () => {}`.
@@ -266,14 +261,18 @@ function helperDeclaration(fn: Node): Node | undefined {
     : undefined;
 }
 
-function callsTo(declaration: Node, scope: Node, checker: CheckerAdapter): CallExpression[] {
-  const calls: CallExpression[] = [];
+// The calls that run a helper: those naming it, and those that are handed it and call it before returning.
+function callsRunning(declaration: Node, scope: Node, checker: CheckerAdapter): Node[] {
+  const calls: Node[] = [];
+  // An overloaded function has several declarations; the implementation is not the symbol's value declaration.
+  const namesHelper = (node: Node): boolean =>
+    ts.isIdentifier(node) && Boolean(checker.getSymbolAtLocation(node)?.declarations?.includes(declaration));
   walkNodes(scope, (node) => {
-    if (!ts.isCallExpression(node)) return;
-    const callee = unwrapExpression(node.expression);
-    // An overloaded function has several declarations; the implementation is not the symbol's value declaration.
-    if (ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.includes(declaration))
-      calls.push(node);
+    if (ts.isCallExpression(node) && namesHelper(unwrapExpression(node.expression))) calls.push(node);
+    else if (ts.isIdentifier(node)) {
+      const argument = outermostWrapper(node);
+      if (runsDuringCall(argument, checker) && namesHelper(node)) calls.push(argument.parent);
+    }
   });
   return calls;
 }
@@ -297,7 +296,7 @@ function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, trail
   const deeper = new Set(trail).add(declaration);
   const declaringScope = declaringScopeOf(declaration, scope);
   let latest: number | undefined;
-  for (const call of callsTo(declaration, scope, checker)) {
+  for (const call of callsRunning(declaration, scope, checker)) {
     const position = runPosition(call, scope, checker, deeper);
     if (position === undefined) continue;
     const declared =
@@ -310,12 +309,12 @@ function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, trail
 }
 
 // Where in `scope` the node runs, when that is in the same tick: directly, in an immediately invoked function, an
-// array iteration callback, a Promise executor or a local helper that is called there. A callback handed to other
-// code may run too late or never.
+// array iteration callback, an `Array.from` mapper, a Promise executor or a local helper that is run there. A
+// callback handed to other code may run too late or never.
 function runPosition(node: Node, scope: Node, checker: CheckerAdapter, trail = new Set<Node>()): number | undefined {
   for (let current = node.parent; current !== scope; current = current.parent) {
     if (!ts.isFunctionLike(current)) continue;
-    if (isImmediatelyInvoked(current) || isIteratorCallback(current) || isPromiseExecutor(current, checker)) continue;
+    if (isImmediatelyInvoked(current) || runsDuringCall(outermostWrapper(current), checker)) continue;
     return helperRunPosition(current, scope, checker, trail);
   }
   return node.pos;
