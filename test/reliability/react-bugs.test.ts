@@ -1929,6 +1929,22 @@ test('react-state-mutated-in-place checks method overrides on the full receiver 
   );
 });
 
+test('react-state-mutated-in-place orders inline receiver replacements around the method override and call', () => {
+  const work = 'const work = { first: { rows: [1] } };';
+  const override = 'work.first.rows.forEach = () => {};';
+  const replace = 'work.first.rows = [1];';
+  const run = 'work.first.rows.forEach(() => items.push(item)); setItems(items);';
+  assertMutationReports(
+    [`${work} ${override} ${replace} ${run}`],
+    [
+      `${work} ${replace} ${override} ${run}`,
+      `${work} ${override} ${run} ${replace}`,
+      `${work} ${override} ${replace} ${override} ${run}`,
+      `${work} ${override} const restore = () => { ${replace} }; ${run}`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place keeps a ??= proof through a parenthesized setter', () => {
   const reports = (statements: string) =>
     stateReports('({ count: 1 })', `items.count ??= 1; ${statements} setItems(items);`);

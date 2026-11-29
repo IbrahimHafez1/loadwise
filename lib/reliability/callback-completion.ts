@@ -15,6 +15,7 @@ import type {
   Block,
   CallExpression,
   Expression,
+  ExpressionStatement,
   Identifier,
   Node,
   SourceFile,
@@ -166,26 +167,29 @@ function memberPath(access: AccessExpression, checker: CheckerAdapter): { root: 
   return { root, path: [...fields, member] };
 }
 
-// For each binding, the member paths a file assigns, such as `queue.forEach = ...`. Kept per checker and file so the
-// file is walked once.
-const assignedMembersByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, Map<object, Set<string>>>>();
+// Preserve each assigned path, with only its standalone assignments kept as ordering evidence.
+type AssignedMembers = Map<string, ExpressionStatement[]>;
+const assignedMembersByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, Map<object, AssignedMembers>>>();
 
-function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<object, Set<string>> {
+function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<object, AssignedMembers> {
   let membersByFile = assignedMembersByChecker.get(checker);
   if (!membersByFile) assignedMembersByChecker.set(checker, (membersByFile = new WeakMap()));
   const cached = membersByFile.get(sourceFile);
   if (cached) return cached;
-  const assigned = new Map<object, Set<string>>();
+  const assigned = new Map<object, AssignedMembers>();
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
     const target = unwrapExpression(node.left);
     if (!isAccess(target)) return;
     const member = memberPath(target, checker);
     if (!member) return;
+    let members = assigned.get(member.root);
+    if (!members) assigned.set(member.root, (members = new Map()));
     const key = JSON.stringify(member.path);
-    const members = assigned.get(member.root);
-    if (members) members.add(key);
-    else assigned.set(member.root, new Set([key]));
+    let writes = members.get(key);
+    if (!writes) members.set(key, (writes = []));
+    const value = outermostWrapper(node);
+    if (ts.isExpressionStatement(value.parent)) writes.push(value.parent);
   });
   membersByFile.set(sourceFile, assigned);
   return assigned;
@@ -196,9 +200,24 @@ function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): bo
   if (!member) return false;
   const { root, path } = member;
   const members = assignedMembers(access.getSourceFile(), checker).get(root);
-  if (!members?.has(JSON.stringify(path))) return false;
-  // Reassigning a receiver field can replace the object whose method was assigned.
-  return !path.some((_, index) => index > 0 && members.has(JSON.stringify(path.slice(0, index))));
+  if (!members) return false;
+  const overrides = members.get(JSON.stringify(path));
+  if (!overrides) return false;
+  const replacements: ExpressionStatement[][] = [];
+  for (let i = 1; i < path.length; i++) {
+    const writes = members.get(JSON.stringify(path.slice(0, i)));
+    if (writes) replacements.push(writes);
+  }
+  if (!replacements.length) return true;
+  // An assignment in a different block or a deferred function does not establish that the receiver was replaced
+  // between this override and the call.
+  const use = ts.findAncestor(access, (node) => (ts.isFunctionLike(node) ? 'quit' : ts.isStatement(node)));
+  if (!use) return false;
+  const override = overrides.findLast((write) => write.parent === use.parent && write.end <= use.pos);
+  if (!override) return false;
+  return !replacements.some((writes) =>
+    writes.some((write) => write.parent === use.parent && write.pos >= override.end && write.end <= use.pos),
+  );
 }
 
 // The checker resolves a bracket key only when the literal itself is the argument, so a wrapped key such as
