@@ -214,6 +214,7 @@
 /rules/stream-pipe-unhandled-error.md
 /rules/swallowed-error.md
 /rules/switch-not-exhaustive.md
+/rules/test-cleanup-after-await.md
 /rules/throw-non-error.md
 /rules/ts-suppression-without-reason.md
 /rules/tsconfig-strict-disabled.md

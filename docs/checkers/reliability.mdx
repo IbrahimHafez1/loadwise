@@ -64,6 +64,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`stream-pipe-unhandled-error`](/rules/reliability/stream-pipe-unhandled-error) (high): A stream is piped with .pipe() and no error handling, so a stream error can crash the process or leak the file.
 - [`swallowed-error`](/rules/reliability/swallowed-error) (medium): A catch block drops the error and the code after the try carries on as if it succeeded.
 - [`switch-not-exhaustive`](/rules/reliability/switch-not-exhaustive) (medium): A switch over a union or enum has no default and misses members, so the missing value leaves the result undefined.
+- [`test-cleanup-after-await`](/rules/reliability/test-cleanup-after-await) (medium): A test waits before cleaning up a local resource, so a rejection can leave it running.
 - [`throw-non-error`](/rules/reliability/throw-non-error) (medium): A string, number or object literal is thrown instead of an Error, so there is no stack trace.
 - [`typeorm-transaction-client-escape`](/rules/reliability/typeorm-transaction-client-escape) (critical): A write inside a TypeORM transaction goes through a repository not bound to it.
 - [`unbounded-promise-all`](/rules/reliability/unbounded-promise-all) (high): Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.

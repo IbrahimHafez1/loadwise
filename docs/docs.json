@@ -267,6 +267,7 @@
                   "rules/reliability/stream-pipe-unhandled-error",
                   "rules/reliability/swallowed-error",
                   "rules/reliability/switch-not-exhaustive",
+                  "rules/reliability/test-cleanup-after-await",
                   "rules/reliability/throw-non-error",
                   "rules/reliability/typeorm-transaction-client-escape",
                   "rules/reliability/unbounded-promise-all",
@@ -1331,6 +1332,10 @@
     {
       "source": "/rules/switch-not-exhaustive",
       "destination": "/rules/reliability/switch-not-exhaustive"
+    },
+    {
+      "source": "/rules/test-cleanup-after-await",
+      "destination": "/rules/reliability/test-cleanup-after-await"
     },
     {
       "source": "/rules/throw-non-error",
