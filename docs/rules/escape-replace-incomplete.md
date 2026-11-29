@@ -13,7 +13,7 @@ fixable: manual
 A `replace` or `replaceAll` call on a string that escapes markup, quote or delimiter characters incompletely:
 
 - `replace` with a one-character string pattern or a regex without the `g` flag, such as `html.replace('<', '&lt;')` or `name.replace('"', '\\"')`. Only the first match is escaped.
-- A backslash escape of a delimiter, such as `cell.replaceAll('|', '\\|')` or `s.replace(/"/g, '\\"')`, where the same chain or an earlier statement in the function does not escape backslashes.
+- A backslash escape of a delimiter, such as `cell.replaceAll('|', '\\|')` or `s.replace(/"/g, '\\"')`, where the receiver does not come from a chain or a local assignment that first escapes backslashes.
 
 The rule resolves the receiver to the built-in string method.
 

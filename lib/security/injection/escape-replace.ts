@@ -1,8 +1,9 @@
 // Detect incomplete literal string replacements used for escaping.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { declarationsOf, declaredInDefaultLibrary, unwrap } from '../exposure/frontend-security.js';
+import { isReassigned } from '../taint/guards.js';
 import type { CallExpression, Expression, Identifier, Node } from 'typescript';
-import type { SecurityRuleContext } from '../../shared/types.js';
+import type { SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
 
 const ruleId = 'escape-replace-incomplete';
 const REPLACE_METHODS = new Set(['replace', 'replaceAll']);
@@ -162,8 +163,6 @@ function escapesBackslash(node: Node, context: SecurityRuleContext) {
 
 interface ChainWalk {
   context: SecurityRuleContext;
-  // The text of each variable or property the value is read from.
-  roots: Set<string>;
   seen: Set<Node>;
 }
 
@@ -178,85 +177,63 @@ function escapedByCall(call: CallExpression, walk: ChainWalk, next: (part: Expre
   return input !== undefined && next(input);
 }
 
-function escapedInInitializer(variable: Identifier, walk: ChainWalk, next: (part: Expression) => boolean): boolean {
-  walk.roots.add(variable.text);
-  const declaration = declarationsOf(variable, walk.context)[0];
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
-  if (walk.seen.has(declaration)) return false;
-  walk.seen.add(declaration);
-  return next(declaration.initializer);
+function priorBindingValue(variable: Identifier, context: SecurityRuleContext): Expression | undefined {
+  const symbol = context.checker.getSymbolAtLocation(variable);
+  const declaration = symbol?.declarations?.[0];
+  if (!symbol || !declaration) return;
+
+  const list = declaration.parent;
+  const isVariable = ts.isVariableDeclaration(declaration) && ts.isVariableDeclarationList(list);
+  if (isVariable && (list.flags & ts.NodeFlags.Const) !== 0) return declaration.initializer;
+
+  let statement: Node = variable;
+  let block = statement.parent;
+  while (block && !ts.isBlock(block) && !ts.isSourceFile(block)) {
+    if (ts.isFunctionLike(block)) return;
+    statement = block;
+    block = block.parent;
+  }
+  if (!block || isReassigned(statement, symbol, context.checker)) return;
+  return previousAssignment(block.statements, statement, context, symbol);
 }
 
-// Whether the value may already have its backslashes escaped: by a call earlier in its chain or in
-// the initializer of a variable it reads.
+function previousAssignment(
+  statements: readonly Node[],
+  use: Node,
+  context: SecurityRuleContext,
+  symbol: SymbolAdapter,
+): Expression | undefined {
+  for (let index = statements.indexOf(use) - 1; index >= 0; index--) {
+    const statement = statements[index];
+    const assignment = ts.isExpressionStatement(statement) ? unwrap(statement.expression) : undefined;
+    if (
+      assignment &&
+      ts.isBinaryExpression(assignment) &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      const target = unwrap(assignment.left);
+      if (ts.isIdentifier(target) && context.checker.getSymbolAtLocation(target) === symbol) return assignment.right;
+    }
+    if (isReassigned(statement, symbol, context.checker)) return;
+
+    const declaration = symbol.declarations?.[0];
+    if (ts.isVariableStatement(statement) && statement.declarationList.declarations.length === 1) {
+      const [binding] = statement.declarationList.declarations;
+      if (binding === declaration) return binding.initializer;
+    }
+  }
+}
+
+// Follow the current string value through its call chain and direct local binding writes.
 function escapedInChain(expression: Expression, walk: ChainWalk, depth: number): boolean {
   const value = unwrap(expression);
-  if (depth > MAX_DEPTH) return true;
+  if (depth > MAX_DEPTH) return false;
   const next = (part: Expression) => escapedInChain(part, walk, depth + 1);
   if (ts.isCallExpression(value)) return escapedByCall(value, walk, next);
-  if (ts.isIdentifier(value)) return escapedInInitializer(value, walk, next);
-  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
-    walk.roots.add(value.getText(walk.context.sourceFile));
-    return false;
-  }
-  if (ts.isTemplateExpression(value)) return value.templateSpans.some((span) => next(span.expression));
-  if (ts.isBinaryExpression(value)) return next(value.left) || next(value.right);
-  if (ts.isConditionalExpression(value)) return next(value.whenTrue) || next(value.whenFalse);
-  return false;
-}
-
-// The variable or property a chain such as `s.trim().replace(...)` starts from.
-function chainRoot(call: CallExpression, context: SecurityRuleContext): string | undefined {
-  let value: Expression = call;
-  while (ts.isCallExpression(value)) {
-    const callee = unwrap(value.expression);
-    const input = ts.isIdentifier(callee) ? value.arguments[0] : methodName(value)?.receiver;
-    if (!input) return;
-    value = unwrap(input);
-  }
-  const isReference =
-    ts.isIdentifier(value) || ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value);
-  return isReference ? value.getText(context.sourceFile) : undefined;
-}
-
-// The variable or property `const x = ...` or `x = ...` stores a chain's result in.
-function assignedTarget(call: CallExpression, context: SecurityRuleContext): string | undefined {
-  let outer: Node = call;
-  while (
-    ts.isParenthesizedExpression(outer.parent) ||
-    (ts.isPropertyAccessExpression(outer.parent) && ts.isCallExpression(outer.parent.parent)) ||
-    (ts.isCallExpression(outer.parent) && outer.parent.expression !== outer)
-  )
-    outer = ts.isPropertyAccessExpression(outer.parent) ? outer.parent.parent : outer.parent;
-  const parent = outer.parent;
-  if (ts.isVariableDeclaration(parent) && parent.initializer === outer && ts.isIdentifier(parent.name))
-    return parent.name.text;
-  const assigns =
-    ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right === outer;
-  return assigns ? parent.left.getText(context.sourceFile) : undefined;
-}
-
-function enclosingBody(node: Node): Node {
-  let current = node.parent;
-  while (current && !ts.isFunctionLike(current) && !ts.isSourceFile(current)) current = current.parent;
-  return current ?? node.getSourceFile();
-}
-
-// `s = s.replace(/\\/g, '\\\\')` or `out = input.replaceAll('\\', '\\\\')` earlier in the function,
-// on a variable or property the escaped value is read from.
-function escapedEarlierInFunction(call: CallExpression, roots: ReadonlySet<string>, context: SecurityRuleContext) {
-  const start = call.getStart(context.sourceFile);
-  let found = false;
-  const visit = (node: Node) => {
-    if (found || node.pos >= start) return;
-    if (ts.isCallExpression(node) && node.end <= start && escapesBackslash(node, context)) {
-      const touched = [chainRoot(node, context), assignedTarget(node, context)];
-      found = touched.some((text) => text !== undefined && roots.has(text));
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(enclosingBody(call));
-  return found;
+  if (!ts.isIdentifier(value) || walk.seen.has(value)) return false;
+  walk.seen.add(value);
+  const previous = priorBindingValue(value, walk.context);
+  return previous !== undefined && next(previous);
 }
 
 function firstOnlyMessage(patternText: string) {
@@ -298,8 +275,8 @@ function checkEscapeReplace(call: CallExpression, context: SecurityRuleContext) 
   }
   const character = backslashEscapedCharacter(pattern, replacement);
   if (character === undefined || !ESCAPE_RELEVANT.has(character)) return;
-  const walk: ChainWalk = { context, roots: new Set(), seen: new Set() };
-  if (escapedInChain(method.receiver, walk, 0) || escapedEarlierInFunction(call, walk.roots, context)) return;
+  const walk: ChainWalk = { context, seen: new Set() };
+  if (escapedInChain(method.receiver, walk, 0)) return;
   context.report(method.nameNode, ruleId, unescapedBackslashMessage(character));
 }
 

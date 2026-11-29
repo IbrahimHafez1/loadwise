@@ -123,3 +123,19 @@ test('escape-replace-incomplete reports each call of a chain at its method name'
     [38, 59],
   );
 });
+test('escape-replace-incomplete only credits assignments that feed the same receiver', () => {
+  assertReported(
+    [
+      String.raw`export function preview(cell: string) { const preview = cell.replaceAll('\\', '\\\\'); return [preview, cell.replaceAll('|', '\\|')]; }`,
+      String.raw`export function discard(cell: string) { cell.replaceAll('\\', '\\\\'); return cell.replaceAll('|', '\\|'); }`,
+      String.raw`export function shadow(cell: string) { { let cell = 'plain'; cell = cell.replaceAll('\\', '\\\\'); } return cell.replaceAll('|', '\\|'); }`,
+      String.raw`export function overwrite(cell: string, plain: string) { cell = cell.replaceAll('\\', '\\\\'); cell = plain; return cell.replaceAll('|', '\\|'); }`,
+      String.raw`export function branch(cell: string, show: boolean) { if (show) cell = cell.replaceAll('\\', '\\\\'); return cell.replaceAll('|', '\\|'); }`,
+    ],
+    'leaves backslashes unescaped',
+  );
+  assertQuiet([
+    String.raw`export function assigned(cell: string) { cell = cell.replaceAll('\\', '\\\\'); return cell.replaceAll('|', '\\|'); }`,
+    String.raw`export function another(cell: string, plain: string) { cell = plain.replaceAll('\\', '\\\\'); return cell.trim().replaceAll('|', '\\|'); }`,
+  ]);
+});
