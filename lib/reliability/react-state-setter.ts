@@ -1,0 +1,136 @@
+// Which calls are `useState` setters, and which bindings a file writes again.
+import { ts } from '../performance/engine/compiler.js';
+import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
+import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { finishesBeforeCallerContinues, isCallbackArgument } from './callback-completion.js';
+import { assignmentStatementOf } from './react-effect-bindings.js';
+import { walkNodes } from './walk.js';
+import { withoutParentheses } from './source-helpers.js';
+import type { CallExpression, Identifier, Node, SourceFile } from 'typescript';
+import type { CheckerAdapter } from '../shared/types.js';
+
+interface StateSetter {
+  setterSymbol: object;
+  stateSymbol: object | undefined;
+}
+
+// `const [items, setItems] = useState(...)` -> the symbols of `items` and `setItems`.
+function stateSetterOf(declaration: Node, checker: CheckerAdapter): StateSetter | undefined {
+  if (!ts.isVariableDeclaration(declaration) || !ts.isArrayBindingPattern(declaration.name)) return;
+  const initializer = declaration.initializer && withoutParentheses(declaration.initializer);
+  if (!initializer || !ts.isCallExpression(initializer)) return;
+  if (importedName(initializer.expression, checker, REACT_MODULES) !== 'useState') return;
+  const [stateElement, setterElement] = declaration.name.elements;
+  if (!setterElement || !ts.isBindingElement(setterElement) || !ts.isIdentifier(setterElement.name)) return;
+  const setterSymbol = checker.getSymbolAtLocation(setterElement.name);
+  if (!setterSymbol) return;
+  const stateName = stateElement && ts.isBindingElement(stateElement) ? stateElement.name : undefined;
+  const stateSymbol = stateName && ts.isIdentifier(stateName) ? checker.getSymbolAtLocation(stateName) : undefined;
+  return { setterSymbol, stateSymbol };
+}
+
+// Identifiers a file assigns to, by name. Kept per file so each call does not walk the whole file again; symbols are
+// resolved on lookup because they belong to one checker.
+const assignedNamesByFile = new WeakMap<SourceFile, Map<string, Identifier[]>>();
+
+function assignedIdentifiers(sourceFile: SourceFile): Map<string, Identifier[]> {
+  const cached = assignedNamesByFile.get(sourceFile);
+  if (cached) return cached;
+  const assigned = new Map<string, Identifier[]>();
+  walkNodes(sourceFile, (node: Node) => {
+    if (!ts.isIdentifier(node) || !ts.isAssignmentTarget(node)) return;
+    const named = assigned.get(node.text);
+    if (named) named.push(node);
+    else assigned.set(node.text, [node]);
+  });
+  assignedNamesByFile.set(sourceFile, assigned);
+  return assigned;
+}
+
+function isLoop(node: Node): boolean {
+  return (
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node) ||
+    ts.isWhileStatement(node) ||
+    ts.isDoStatement(node)
+  );
+}
+
+// In a loop around both, source order does not show which runs first: the next pass starts over.
+function sharesLoop(first: Node, second: Node): boolean {
+  return Boolean(ts.findAncestor(first, (node) => isLoop(node) && node.pos <= second.pos && second.end <= node.end));
+}
+
+// A write cannot have replaced the setter yet when it is a later statement of a block that is running the call.
+function isWrittenAfter(call: CallExpression, target: Identifier): boolean {
+  const statement = assignmentStatementOf(target, ts.findAncestor(call, ts.isFunctionLike));
+  if (!statement || !ts.isBlock(statement.parent) || sharesLoop(call, target)) return false;
+  return Boolean(ts.findAncestor(call, (node) => node.parent === statement.parent && node.end <= statement.pos));
+}
+
+function writtenSymbol(target: Identifier, checker: CheckerAdapter): object | undefined {
+  return ts.isShorthandPropertyAssignment(target.parent) && target.parent.name === target
+    ? checker.getShorthandAssignmentValueSymbol(target.parent)
+    : checker.getSymbolAtLocation(target);
+}
+
+// The `useState` setter is a function, so `||=` and `??=` leave it in place for as long as the binding still holds it.
+// Every other write is checked on its own, so one that already replaced the setter still counts.
+function keepsFunctionValue(target: Identifier): boolean {
+  const assignment = ts.findAncestor(target, ts.isBinaryExpression);
+  if (!assignment || unwrapExpression(assignment.left) !== target) return false;
+  const operator = assignment.operatorToken.kind;
+  return operator === ts.SyntaxKind.BarBarEqualsToken || operator === ts.SyntaxKind.QuestionQuestionEqualsToken;
+}
+
+// A `let` or `var` setter that may be replaced before `call` runs is not trusted to be the `useState` setter.
+// A redeclared `var` has more than one declaration on its symbol.
+function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier, checker: CheckerAdapter): boolean {
+  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const) return true;
+  const symbol = checker.getSymbolAtLocation(setter);
+  if (symbol?.declarations?.length !== 1) return false;
+  const writes = assignedIdentifiers(declaration.getSourceFile()).get(setter.text) ?? [];
+  return writes.every(
+    (target) => writtenSymbol(target, checker) !== symbol || keepsFunctionValue(target) || isWrittenAfter(call, target),
+  );
+}
+
+// A callback that runs later reads whatever the state binding holds by then. Unless every write is finished before the
+// callback is passed on, that may not be the value that was changed.
+function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = checker.getSymbolAtLocation(state);
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration) return false;
+  const writes = (assignedIdentifiers(state.getSourceFile()).get(state.text) ?? []).filter(
+    (target) => writtenSymbol(target, checker) === symbol,
+  );
+  if (writes.length === 0) return false;
+  const deferred = ts.findAncestor(call, (node) => {
+    // Callbacks around the declaration, such as a component passed to `memo`, do not capture it.
+    if (node.pos <= declaration.pos && declaration.end <= node.end) return 'quit';
+    return isCallbackArgument(node) && !finishesBeforeCallerContinues(node, checker);
+  });
+  if (!deferred) return false;
+  const registering = ts.findAncestor(deferred.parent, ts.isFunctionLike);
+  return writes.some(
+    (target) =>
+      target.end > deferred.pos ||
+      ts.findAncestor(target, ts.isFunctionLike) !== registering ||
+      sharesLoop(target, deferred),
+  );
+}
+
+function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): StateSetter | undefined {
+  const callee = withoutParentheses(call.expression);
+  if (!ts.isIdentifier(callee)) return;
+  const symbol = checker.getSymbolAtLocation(callee);
+  // The symbol's declaration is the binding element; the useState call hangs off the declaration two levels up.
+  const declaration = symbol?.declarations?.[0]?.parent?.parent;
+  const setter = declaration && stateSetterOf(declaration, checker);
+  if (!declaration || !setter || setter.setterSymbol !== symbol) return;
+  return keepsSetter(declaration, call, callee, checker) ? setter : undefined;
+}
+
+export { assignedIdentifiers, isLoop, mayBeReboundBeforeRunning, stateSetterCalledBy, writtenSymbol };
+export type { StateSetter };

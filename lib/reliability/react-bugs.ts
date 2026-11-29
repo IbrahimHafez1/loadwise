@@ -5,7 +5,8 @@ import { ts } from '../performance/engine/compiler.js';
 import { walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
 import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { reactEffectCall, stableEffectCallback } from './react-effect-bindings.js';
-import { checkStateMutations, stateSetterCalledBy } from './react-state.js';
+import { checkStateMutations } from './react-state.js';
+import { stateSetterCalledBy } from './react-state-setter.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type {
