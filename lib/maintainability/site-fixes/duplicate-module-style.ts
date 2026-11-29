@@ -9,6 +9,7 @@ const compilerDirective =
   /@ts-(?:no)?check\b|@ts-(?:ignore|expect-error)\b|@jsx(?:frag|importsource|runtime)?\b|^\/\/\/\s*<(?:reference|amd-)\b/im;
 const toolingDirective =
   /^(?:(?:eslint|oxlint)-(?:disable(?:-next-line|-line)?|enable)|eslint(?:-env)?|prettier-ignore(?:-start|-end)?|@(?:no)?(?:prettier|format))(?=\s|$)/;
+const directiveRationale = /\s-{2,}\s+\S/;
 const licenseMarker = /(?:SPDX-License-Identifier\s*:|@license\b|\bcopyright\b)/i;
 
 function moduleStem(helper: string, neighbors: readonly string[]): string {
@@ -64,7 +65,11 @@ function leadingLicense(source: SourceFile): string | undefined {
     if (compilerDirective.test(content) || includesToolingDirective) {
       // Keep extraction manual when ignoring this comment could also discard notice text.
       if (licenseMarker.test(content)) return;
-      if (includesToolingDirective && lines.some((line) => !toolingDirective.test(line))) ambiguousDirective = true;
+      if (
+        includesToolingDirective &&
+        lines.some((line) => !toolingDirective.test(line) || directiveRationale.test(line))
+      )
+        ambiguousDirective = true;
     } else {
       group.push(content);
     }

@@ -180,3 +180,17 @@ test('a continuation paragraph sharing a comment with a lint pragma stays manual
   const { build } = fixture(context, notice + mixed + template);
   assert.equal(Boolean(build()), false);
 });
+
+test('inline lint rationale can contain a license condition, so extraction stays manual', (context) => {
+  const header = '// Copyright Example Corp.\n\n';
+  const plainPragma = '/* eslint-disable no-console */\n\n';
+  const inlineNotice = '/* eslint-disable no-console -- Redistribution requires attribution. */\n\n';
+  const differentNotice = inlineNotice.replace('attribution', 'written permission');
+  const { root, build } = fixture(context, plainPragma + header + template);
+  const created = build()?.changes.find((change) => change.create);
+  assert.ok(created?.after.startsWith(header));
+  for (const file of files) fs.writeFileSync(path.join(root, file), header + inlineNotice + template);
+  assert.equal(Boolean(build()), false);
+  fs.writeFileSync(path.join(root, 'update.ts'), header + differentNotice + template);
+  assert.equal(Boolean(build()), false);
+});
