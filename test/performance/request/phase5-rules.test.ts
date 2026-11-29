@@ -370,6 +370,42 @@ test('json-stringify-in-loop reports invariant classic for initializers and allo
   );
 });
 
+test('json-stringify-in-loop distinguishes one-time initializers from repeated inner and body work', () => {
+  const source = `export function serialize(count: number, settings: object, consume: (value: unknown) => void) {
+    for (let index = JSON['stringify'](settings).length; index < count; index += 1) consume(index);
+    for (let outer = 0; outer < count; outer += 1) {
+      for (let inner = JSON['stringify'](settings).length; inner < count; inner += 1) consume(inner);
+      consume(JSON['stringify'](settings));
+    }
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [4, 5],
+  );
+});
+
+test('json-stringify-in-loop follows assigned items and per-item object aliases', () => {
+  const source = `export function serialize(items: { id: string }[], settings: object) {
+    const lines: string[] = [];
+    let item: { id: string };
+    for (item of items) {
+      const perItem = { id: item.id, fixed: settings, item };
+      const invariant = { settings };
+      lines.push(JSON.stringify(item));
+      lines.push(JSON.stringify(perItem));
+      lines.push(JSON.stringify(invariant));
+      lines.push(JSON.stringify(perItem.fixed));
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [9, 10],
+  );
+});
+
 test('json-stringify-in-loop stays quiet outside loops and in test files', () => {
   const outsideLoop = `export function serializeOnce(items: unknown[]) {
     return JSON.stringify(items);

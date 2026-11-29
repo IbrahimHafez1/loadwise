@@ -1,5 +1,5 @@
 import { ts } from '../engine/compiler.js';
-import { declaredTypeNode } from '../collections/collection-bindings.js';
+import { declaredTypeNode, syncCallback } from '../collections/collection-bindings.js';
 import { hasSmallReadonlyTuple } from '../collections/collection-bounds.js';
 import { standardInterface } from '../collections/repeated.js';
 import {
@@ -174,6 +174,21 @@ function flatMapExpandsRequestCollection(call: CallExpression, checker: CheckerA
     : isUnboundedArray(callback.body);
 }
 
+function flatMapReturnsEmptyArray(call: CallExpression): boolean {
+  const argument = call.arguments[0];
+  const callback = argument && syncCallback(argument);
+  if (!callback?.body) return false;
+  let result: Expression | undefined = undefined;
+  if (ts.isBlock(callback.body)) {
+    const [statement] = callback.body.statements;
+    if (callback.body.statements.length === 1 && ts.isReturnStatement(statement)) result = statement.expression;
+  } else {
+    result = callback.body;
+  }
+  const value = unwrapExpression(result);
+  return value !== undefined && ts.isArrayLiteralExpression(value) && value.elements.length === 0;
+}
+
 function directlyUsesCollection(statement: Node, identifier: Identifier, checker: CheckerAdapter): boolean {
   let expression: Expression | undefined;
   if (ts.isExpressionStatement(statement) || ts.isReturnStatement(statement)) expression = statement.expression;
@@ -316,6 +331,13 @@ function isUnboundedCollectionCall(value: CallExpression, checker: CheckerAdapte
       isUnboundedCollection(callee.expression, checker, depth)
     );
   }
+  // Empty output does not undo work already started by an upstream eager transform.
+  if (
+    method === 'flatMap' &&
+    flatMapReturnsEmptyArray(value) &&
+    isRequestReference(callee.expression, checker, depth, true)
+  )
+    return false;
   // A transform's receiver determines its input size. Callback captures and other arguments do not.
   if (
     (COLLECTION_TRANSFORMS.has(method) || (method === 'slice' && sliceCanPreserveUnboundedSize(value, checker))) &&
@@ -350,6 +372,15 @@ function isDbQueryInMap(arg: Expression): boolean {
   );
 }
 
+function promiseAllInput(expression: Expression): Expression {
+  const value = unwrapExpression(expression);
+  if (!ts.isSpreadElement(value)) return value;
+  const spread = unwrapExpression(value.expression);
+  if (!ts.isArrayLiteralExpression(spread) || spread.elements.length !== 1) return value;
+  const [element] = spread.elements;
+  return ts.isOmittedExpression(element) || ts.isSpreadElement(element) ? value : unwrapExpression(element);
+}
+
 function checkUnboundedPromiseAll(
   call: CallExpression,
   sourceFile: SourceFile,
@@ -357,7 +388,7 @@ function checkUnboundedPromiseAll(
   cliReason?: string,
 ): void {
   if (!isGlobalMethodCall(call, 'Promise', 'all', context.checker) || call.arguments.length === 0) return;
-  const arg = unwrapExpression(call.arguments[0]);
+  const arg = promiseAllInput(call.arguments[0]);
   if (ts.isArrayLiteralExpression(arg)) return;
   if (
     ts.isIdentifier(arg) &&
