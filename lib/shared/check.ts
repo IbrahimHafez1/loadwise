@@ -179,7 +179,7 @@ function printSection(title: string, run: CheckRun, format: OutputFormat): void 
   const noResultNote = `No result: the ${title.toLowerCase()} checker failed (exit code ${run.code}); see the notes below.\n`;
   const output = format === 'text' ? terminalSafe(run.stdout) : run.stdout;
   process.stdout.write(producedNoResult(run, format) ? noResultNote : output || 'Nothing to check.\n');
-  process.stderr.write(run.stderr);
+  process.stderr.write(format === 'text' ? terminalSafe(run.stderr) : run.stderr);
 }
 
 // Structured output has no room for a note, so a checker with a null report is named on stderr.

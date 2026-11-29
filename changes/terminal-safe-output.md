@@ -2,4 +2,4 @@
 section: Security
 ---
 
-Text output (check, the checker reports, `--fix` diffs and `fix --handoff`) prints each control character from scanned code, such as a terminal escape sequence in a pull request, as a placeholder (U+FFFD) instead of passing it to the terminal. A carriage return that ends a CRLF line is kept. JSON, SARIF and saved reports keep the exact text.
+Text reports, combined check diagnostics, API contract warnings, `--fix` diffs and `fix --handoff` display terminal control characters from scanned files as placeholders (U+FFFD). Newlines, tabs and line-ending carriage returns are preserved. Findings and fix details retain their original text in JSON, SARIF and saved reports.
