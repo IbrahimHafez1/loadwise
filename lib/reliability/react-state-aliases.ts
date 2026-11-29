@@ -105,19 +105,29 @@ function returnsOwnData(getter: GetAccessorDeclaration): boolean {
   return ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property);
 }
 
+const arrayIndexLimit = 2 ** 32 - 1;
+
+function isArrayIndexKey(name: string): boolean {
+  const index = Number(name);
+  return Number.isInteger(index) && index >= 0 && index < arrayIndexLimit && String(index) === name;
+}
+
 // A getter may build a new value on every read, so what is read through one is not known to be part of state unless the
 // getter only hands back a stored property. An unresolved computed read might also be a getter.
 function getterRead(access: AccessExpression, checker: CheckerAdapter): boolean | undefined {
   let member;
   if (ts.isElementAccessExpression(access) && staticMemberName(access) === undefined) {
-    const key = unwrapExpression(access.argumentExpression);
-    if (!ts.isIdentifier(key)) return;
-    const initializer = constInitializer(key, checker);
+    let key = unwrapExpression(access.argumentExpression);
+    // Only the final operand supplies the key. The caller still evaluates all operands in order.
+    while (ts.isBinaryExpression(key) && key.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      key = unwrapExpression(key.right);
+    const initializer = ts.isIdentifier(key) ? constInitializer(key, checker) : key;
     const name = initializer && literalKey(initializer);
     if (name === undefined) return;
     const receiver = checker.getNonNullableType(checker.getTypeAtLocation(access.expression));
     member = checker.getPropertyOfType(receiver, name);
-    if (!member?.declarations?.length) return;
+    // Array elements have a numeric index type but usually no symbol for an individual index.
+    if (!member?.declarations?.length && !(isArrayIndexKey(name) && checker.isArrayType(receiver))) return;
   } else {
     member = memberSymbol(access, checker);
   }

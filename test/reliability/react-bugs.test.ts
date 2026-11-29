@@ -1975,6 +1975,9 @@ test('react-state-mutated-in-place resolves a proven computed key before attribu
   assert.deepEqual(stateReports('({ get rows() { return [0]; } })', write), []);
   assert.deepEqual(stateReports('({ rows: [0] })', write), mutationRule);
   assert.deepEqual(stateReports('({ data: [0], get rows() { return this.data; } })', write), mutationRule);
+  const sequence = "items[(String(item), 'rows')].push(item); setItems(items);";
+  assert.deepEqual(stateReports('({ get rows() { return [0]; } })', sequence), []);
+  assert.deepEqual(stateReports('({ rows: [0] })', sequence), mutationRule);
   const choose = "const key = item ? 'rows' : 'data'; items[key].push(item); setItems(items);";
   assert.deepEqual(stateReports('({ data: [0], get rows() { return [0]; } })', choose), []);
 });
