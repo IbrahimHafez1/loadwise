@@ -131,3 +131,13 @@ test('crlf-unsafe-line-split skips test sources', () => {
   );
   assert.deepEqual(findings, []);
 });
+
+test('crlf-unsafe-line-split stays quiet for positioned suffixes, rewritten loop bindings and unrelated calls', () => {
+  const read = "import { readFileSync } from 'fs';\n";
+  assertQuiet([
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.endsWith('A', 1));`,
+    `${read}export function has(path: string) {\n  for (let line of readFileSync(path, 'utf8').split('\\n')) {\n    line = line.trimEnd();\n    if (line === 'A') return true;\n  }\n  return false;\n}`,
+    `${read}function identity(text: string) { return text; }\nexport const raw = identity(readFileSync('a.txt', 'utf8'));\nexport const found = identity('A\\nB').split('\\n').includes('A');`,
+    `${read}function split(text: string) { return text.split('\\n'); }\nexport const raw = split(readFileSync('a.txt', 'utf8'));\nexport const found = split('A\\nB').includes('A');`,
+  ]);
+});

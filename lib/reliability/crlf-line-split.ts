@@ -290,7 +290,9 @@ function nextValues(value: Expression, scan: Scan, seen: Set<Node>): Expression[
   const fn = returningFunction(outer);
   if (!fn || seen.has(fn)) return [];
   seen.add(fn);
-  return callsOf(fn, scan);
+  // With multiple call sites, a returned value may come from a different argument.
+  const calls = callsOf(fn, scan);
+  return calls.length === 1 ? calls : [];
 }
 
 function sameValues(root: Expression, scan: Scan): Expression[] {
@@ -329,7 +331,7 @@ function exactComparison(line: Expression, scan: Scan): Node | undefined {
   if (call) {
     const name = methodName(call);
     const [argument] = call.arguments;
-    if (name === 'endsWith') return lineLiteral(argument, scan) === undefined ? undefined : call;
+    if (name === 'endsWith') return call.arguments.length === 1 && literal(argument) ? call : undefined;
     if (name === 'match') return endAnchoredRegex(argument, scan) ? call : undefined;
     return;
   }
@@ -346,9 +348,9 @@ function forOfLineReferences(outer: Node, scan: Scan): Identifier[] {
   const list = loop.initializer;
   if (!ts.isVariableDeclarationList(list)) return [];
   const [declaration] = list.declarations;
-  return declaration && ts.isIdentifier(declaration.name)
-    ? references(declaration.name, declaration, loop, scan.checker)
-    : [];
+  if (!declaration || !ts.isIdentifier(declaration.name)) return [];
+  const found = references(declaration.name, declaration, loop, scan.checker);
+  return found.some(isWritten) ? [] : found;
 }
 
 function isNumericIndex(access: ElementAccessExpression): boolean {
