@@ -275,6 +275,7 @@ test('child-process-without-error-listener reads wrapped immediate calls and cal
     [
       "const child = spawn('ls');\nattach();\nconst attach = () => child.on('error', onError);",
       "const child = spawn('ls');\n(() => attach())();\nconst attach = () => child.on('error', onError);",
+      "const child = spawn('ls');\nsetup();\nfunction setup() { attach(); const attach = () => child.on('error', onError); }",
     ].map((source) => spawnImport + source),
   );
   assertQuiet(
@@ -284,6 +285,7 @@ test('child-process-without-error-listener reads wrapped immediate calls and cal
       "const child = spawn('ls');\nconst start = () => attach();\nconst attach = () => child.on('error', onError);\nstart();",
       "const child = spawn('ls');\nattach();\nfunction attach() { child.on('error', onError); }",
       "const child = spawn('ls');\nfunction setup() { const attach = () => child.on('error', onError); attach(); }\nsetup();",
+      "const child = spawn('ls');\nsetup();\nfunction setup() { const start = () => attach(); const attach = () => child.on('error', onError); start(); }",
     ].map((source) => spawnImport + source),
   );
 });

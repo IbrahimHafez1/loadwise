@@ -278,17 +278,28 @@ function callsTo(declaration: Node, scope: Node, checker: CheckerAdapter): CallE
   return calls;
 }
 
+// The function that declares a helper, or `scope` when no function sits between them.
+function declaringScopeOf(declaration: Node, scope: Node): Node {
+  let current = declaration.parent;
+  while (current !== scope && !ts.isFunctionLike(current)) current = current.parent;
+  return current;
+}
+
 // The latest position in `scope` from which a local helper runs, if it is called in time at all. A `const` helper
-// exists only after its declaration: a call written before it counts only when something runs that call afterwards.
+// exists only after its declaration: a call written before it counts only when its declaring scope runs that call
+// afterwards, however early that scope is itself called.
 function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, depth: number): number | undefined {
   const declaration = helperDeclaration(fn);
   if (!declaration || depth >= maxHelperDepth) return;
+  const declaringScope = declaringScopeOf(declaration, scope);
   let latest: number | undefined;
   for (const call of callsTo(declaration, scope, checker)) {
     const position = runPosition(call, scope, checker, depth + 1);
     if (position === undefined) continue;
     const declared =
-      ts.isFunctionDeclaration(declaration) || call.pos >= declaration.end || position >= declaration.end;
+      ts.isFunctionDeclaration(declaration) ||
+      call.pos >= declaration.end ||
+      (runPosition(call, declaringScope, checker, depth + 1) ?? 0) >= declaration.end;
     if (declared) latest = Math.max(position, latest ?? position);
   }
   return latest;
