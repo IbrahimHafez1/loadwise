@@ -367,3 +367,53 @@ test('tls-verification-disabled keeps the default diagnostic when caller options
     [9, true],
   ]);
 });
+
+test('tls-verification-disabled reports a constant false once, where it is set', () => {
+  const source = [
+    'declare function connect(options: object): void;',
+    'const DISABLED = false;',
+    'const ENABLED = true;',
+    'const first = { rejectUnauthorized: false };',
+    'connect({ ...first, rejectUnauthorized: DISABLED });',
+    'const second = { rejectUnauthorized: DISABLED };',
+    'connect({ ...second, rejectUnauthorized: true });',
+    'connect({ strictSSL: DISABLED });',
+    'const third = { rejectUnauthorized: false };',
+    'const rejectUnauthorized = ENABLED;',
+    'connect({ ...third, rejectUnauthorized });',
+    'connect({ rejectUnauthorized: ENABLED });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [5, 8]);
+});
+
+test('tls-verification-disabled reports a shorthand that holds a constant false', () => {
+  const source = [
+    'declare const unknown: { rejectUnauthorized: boolean };',
+    'const base = { rejectUnauthorized: false };',
+    'export function disabled() {',
+    '  const rejectUnauthorized = false;',
+    '  return { ...base, rejectUnauthorized };',
+    '}',
+    'export function enabled() {',
+    '  const rejectUnauthorized = true;',
+    '  return { rejectUnauthorized };',
+    '}',
+    'export function runtime() {',
+    '  const { rejectUnauthorized } = unknown;',
+    '  return { rejectUnauthorized };',
+    '}',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [5]);
+});
+
+test('tls-verification-disabled reports one finding for mysql2 with verification off', () => {
+  const source = [
+    "import mysql from 'mysql2';",
+    'const DISABLED = false;',
+    'const rejectUnauthorized = false;',
+    'mysql.createPool({ ssl: { rejectUnauthorized: DISABLED, verifyIdentity: false } });',
+    'mysql.createPool({ ssl: { rejectUnauthorized, verifyIdentity: false } });',
+    'mysql.createPool({ ssl: { rejectUnauthorized: true, verifyIdentity: false } });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [4, 5, 6]);
+});

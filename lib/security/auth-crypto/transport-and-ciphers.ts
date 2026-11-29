@@ -193,6 +193,20 @@ function mysql2OmitsIdentityByDefault(sourceFile: SourceFile): boolean {
   }
 }
 
+// `false`, written here or held by a constant.
+function isConstantFalse(expression: Expression, checker: CheckerAdapter) {
+  return booleanLiteral(resolveConstant(expression, checker)) === false;
+}
+
+// `name: false`, or a shorthand `name` whose constant holds `false`.
+function setsFalse(property: PropertyAssignment | ShorthandPropertyAssignment, checker: CheckerAdapter) {
+  if (ts.isPropertyAssignment(property)) return isConstantFalse(property.initializer, checker);
+  const declaration = checker.getShorthandAssignmentValueSymbol(property)?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
+    return false;
+  return declaration.initializer !== undefined && isConstantFalse(declaration.initializer, checker);
+}
+
 function inlineOptions(node: Node) {
   const object = ts.skipOuterExpressions(node);
   if (!ts.isObjectLiteralExpression(object)) return;
@@ -227,7 +241,10 @@ function checkMysqlTls(call: CallExpression, context: SecurityRuleContext) {
   for (const branch of ts.isConditionalExpression(value) ? [value.whenTrue, value.whenFalse] : [value]) {
     const tls = inlineOptions(branch);
     if (!tls) continue;
-    if (explicitlyFalse(findProperty(tls, 'rejectUnauthorized'))) continue;
+    const verification = findProperty(tls, 'rejectUnauthorized');
+    // `checkTlsProperty` reports disabled verification, which leaves no certificate to match a host
+    // against.
+    if (verification && setsFalse(verification, context.checker)) continue;
     const identity = findProperty(tls, 'verifyIdentity');
     if (identity ? !explicitlyFalse(identity) : !mysql2OmitsIdentityByDefault(context.sourceFile)) continue;
     reportTlsOverride(
@@ -256,7 +273,11 @@ function overridesSpread(reference: Identifier, key: string) {
 
 // `const base = { rejectUnauthorized: false }` whose every use is a spread that sets the option
 // again, so the value never reaches a connection.
-function isOverriddenAtEveryUse(property: PropertyAssignment, key: string, context: SecurityRuleContext) {
+function isOverriddenAtEveryUse(
+  property: PropertyAssignment | ShorthandPropertyAssignment,
+  key: string,
+  context: SecurityRuleContext,
+) {
   const object = property.parent;
   if (effectiveProperty(object, key) !== property) return false;
   let value: Node = object;
@@ -274,10 +295,10 @@ function isOverriddenAtEveryUse(property: PropertyAssignment, key: string, conte
   return references.length > 0 && references.every((reference) => overridesSpread(reference, key));
 }
 
-function checkTlsProperty(property: PropertyAssignment, context: SecurityRuleContext) {
+function checkTlsProperty(property: PropertyAssignment | ShorthandPropertyAssignment, context: SecurityRuleContext) {
   const key = propertyKeyName(property.name);
   if (key === undefined || !verificationOptions.has(key)) return;
-  if (ts.skipOuterExpressions(property.initializer).kind !== ts.SyntaxKind.FalseKeyword) return;
+  if (!setsFalse(property, context.checker)) return;
   if (isOverriddenAtEveryUse(property, key, context)) return;
   reportTlsOverride(property, context);
 }
