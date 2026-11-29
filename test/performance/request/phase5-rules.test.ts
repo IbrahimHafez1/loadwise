@@ -406,6 +406,29 @@ test('json-stringify-in-loop follows assigned items and per-item object aliases'
   );
 });
 
+test('json-stringify-in-loop follows only the selected field of a fresh object alias', () => {
+  const source = `export function serialize(items: { id: string }[], settings: string) {
+    const lines: string[] = [];
+    for (const item of items) {
+      const selected = { id: item.id, fixed: settings };
+      lines.push(JSON.stringify(selected.id));
+      const sibling = { id: item.id, fixed: settings };
+      lines.push(JSON.stringify(sibling['fixed']));
+      const mutated = { id: item.id };
+      mutated.id = settings;
+      lines.push(JSON.stringify(mutated.id));
+      const reordered = { id: item.id };
+      lines.push((reordered.id = settings, JSON.stringify(reordered.id)));
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [7, 10, 12],
+  );
+});
+
 test('json-stringify-in-loop stays quiet outside loops and in test files', () => {
   const outsideLoop = `export function serializeOnce(items: unknown[]) {
     return JSON.stringify(items);

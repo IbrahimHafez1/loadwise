@@ -13,6 +13,7 @@ import { classifyExecutionContext } from '../../shared/analysis/execution-contex
 import { staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import {
   MAX_SOURCE_DEPTH,
+  freshSelectedProperty,
   constSource,
   containsMatchingNode,
   enclosingLoop,
@@ -459,7 +460,12 @@ function iterationBindings(loop: Node): Identifier[] {
   return initializer.declarations.flatMap((declaration) => bindingIdentifiers(declaration.name, []));
 }
 
-function dependsOnIteration(value: Expression, loop: Node, checker: CheckerAdapter): boolean {
+function dependsOnIteration(
+  value: Expression,
+  serialize: CallExpression,
+  loop: Node,
+  checker: CheckerAdapter,
+): boolean {
   const symbols = new Set(iterationBindings(loop).map((name) => checker.getSymbolAtLocation(name)));
   symbols.delete(undefined);
   if (symbols.size === 0) return false;
@@ -482,6 +488,8 @@ function dependsOnIteration(value: Expression, loop: Node, checker: CheckerAdapt
   }
 
   // Whole-object output can depend on any field. A selected member cannot inherit proof from siblings.
+  const selected = freshSelectedProperty(value, serialize, checker);
+  if (selected && resolvesToIteration(selected, 0, true)) return true;
   if (resolvesToIteration(value, 0, true)) return true;
   return containsMatchingNode(value, (node) => ts.isIdentifier(node) && resolvesToIteration(node), false);
 }
@@ -518,7 +526,7 @@ function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRule
     loop = enclosingLoop(loop);
   if (!loop) return;
   const [value] = call.arguments;
-  if (value && isPerItemOutput(call, loop) && dependsOnIteration(value, loop, context.checker)) return;
+  if (value && isPerItemOutput(call, loop) && dependsOnIteration(value, call, loop, context.checker)) return;
   context.report(
     call,
     'json-stringify-in-loop',

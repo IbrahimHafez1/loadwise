@@ -200,7 +200,7 @@ function directlyUsesCollection(statement: Node, identifier: Identifier, checker
   if (!root || !ts.isCallExpression(root) || root.arguments.length !== 1) return false;
   if (!isGlobalMethodCall(root, 'Promise', 'all', checker)) return false;
 
-  const mapping = unwrapExpression(root.arguments[0]);
+  const mapping = promiseAllInput(root.arguments[0]);
   if (mapping === identifier) return true;
   if (!ts.isCallExpression(mapping) || mapping.arguments.length !== 1) return false;
   const callee = unwrapExpression(mapping.expression);

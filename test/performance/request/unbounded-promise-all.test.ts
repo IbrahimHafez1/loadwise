@@ -158,11 +158,18 @@ test('unbounded-promise-all classifies a single argument spread from a literal',
     Promise.all(...([[Promise.resolve(1)]] as const));
     Promise.all(...([request.body.jobs] as const));
     Promise.all(...unknownArgs);
+    const fixed = [Promise.resolve(1)];
+    Promise.all(...([fixed] as const));
+    const capped = request.body.jobs;
+    capped.splice(3);
+    Promise.all(...([capped] as const));
+    const grown = [Promise.resolve(1)];
+    Promise.all(...([(grown.push(...request.body.jobs), grown)] as const));
   }`;
   const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
   assert.deepEqual(
     findings.map((finding) => finding.line),
-    [6, 7],
+    [6, 7, 14],
   );
 });
 
