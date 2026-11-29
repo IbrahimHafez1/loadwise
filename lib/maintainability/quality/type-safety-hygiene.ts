@@ -110,19 +110,53 @@ function isInvokedExpression(node: Node): boolean {
   return ts.isTaggedTemplateExpression(parent) && parent.tag === node;
 }
 
+function referencedSymbol(identifier: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
+  const { parent } = identifier;
+  if (ts.isShorthandPropertyAssignment(parent)) return checker.getShorthandAssignmentValueSymbol(parent);
+  if (ts.isExportSpecifier(parent)) return checker.getExportSpecifierLocalTargetSymbol(parent);
+  return checker.getSymbolAtLocation(identifier);
+}
+
+// Collected once per file: searching the file again for every stored factory is quadratic.
+const referencedDeclarations = new WeakMap<SourceFile, ReadonlySet<ts.Declaration>>();
+
+function referencedDeclarationsOf(sourceFile: SourceFile): ReadonlySet<ts.Declaration> {
+  const cached = referencedDeclarations.get(sourceFile);
+  if (cached) return cached;
+  const checker = originalProgram(sourceFile).getTypeChecker();
+  const referenced = new Set<ts.Declaration>();
+  walkNodes(sourceFile, (node) => {
+    if (!ts.isIdentifier(node)) return;
+    const declaration = referencedSymbol(node, checker)?.valueDeclaration;
+    // The declaration's own name is not a use of it.
+    if (declaration && ts.getNameOfDeclaration(declaration) !== node) referenced.add(declaration);
+  });
+  referencedDeclarations.set(sourceFile, referenced);
+  return referenced;
+}
+
+// Only a factory that provably never runs stays quiet; any other use may call it and register focused tests.
+function isDeadFactory(factory: Node): boolean {
+  const { parent } = factory;
+  if (ts.isExpressionStatement(parent)) return true;
+  if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) return false;
+  if (!(parent.parent.flags & ts.NodeFlags.Const)) return false;
+  if (ts.getCombinedModifierFlags(parent) & ts.ModifierFlags.Export) return false;
+  return !referencedDeclarationsOf(parent.getSourceFile()).has(parent);
+}
+
 function isFocusedMember(node: Node, runnerNames: ReadonlySet<string>): boolean {
   if (!isMemberAccess(node)) return false;
   if (focusedMemberName(node) !== 'only' || !isFocusableRunner(node.expression, runnerNames)) return false;
   // `it.only(...)` and `describe.only.each(table)(...)` run focused; a bare `it.only` or `it.only.each` reference does not.
   const expression = outerTestExpression(node);
   const { parent } = expression;
-  if (isInvokedExpression(expression)) return true;
-  return (
-    isMemberAccess(parent) &&
-    parent.expression === expression &&
-    focusedMemberName(parent) === 'each' &&
-    isInvokedExpression(outerTestExpression(parent))
-  );
+  if (isMemberAccess(parent) && parent.expression === expression && focusedMemberName(parent) === 'each') {
+    // `.each(table)` only builds a function; tests are registered when that function is called.
+    const each = outerTestExpression(parent);
+    return isInvokedExpression(each) && !isDeadFactory(outerTestExpression(each.parent));
+  }
+  return isInvokedExpression(expression);
 }
 
 function isJasmineFocusedCall(node: Node): boolean {
@@ -133,9 +167,9 @@ function isJasmineFocusedCall(node: Node): boolean {
   return title !== undefined && ts.isStringLiteralLike(title);
 }
 
-function readOnlyOption(options: ts.ObjectLiteralExpression): boolean | undefined {
+function readOnlyOption(properties: readonly ts.ObjectLiteralElementLike[]): boolean | undefined {
   // A later spread or computed property can overwrite an earlier literal value.
-  for (const property of options.properties.toReversed()) {
+  for (const property of properties.toReversed()) {
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapTestExpression(property.expression);
       if (
@@ -149,7 +183,12 @@ function readOnlyOption(options: ts.ObjectLiteralExpression): boolean | undefine
         continue;
       }
       if (!ts.isObjectLiteralExpression(spread)) return false;
-      const value = readOnlyOption(spread);
+      const value = readOnlyOption(spread.properties);
+      // Spreading runs getters in key order, so one can change an `only` that is copied after it.
+      const accessorIndex = spread.properties.findIndex(ts.isAccessor);
+      if (value && accessorIndex >= 0 && readOnlyOption(spread.properties.slice(accessorIndex)) !== undefined) {
+        return false;
+      }
       if (value !== undefined) return value;
       continue;
     }
@@ -186,6 +225,15 @@ function requiresNodeTest(declaration: ts.VariableDeclaration, checker: ts.TypeC
   );
 }
 
+function writesTestContext(identifier: ts.Identifier): boolean {
+  const reference = outerTestExpression(identifier);
+  if (ts.isAssignmentTarget(reference)) return true;
+  const { parent } = reference;
+  if (!isMemberAccess(parent) || parent.expression !== reference) return false;
+  // A computed key that cannot be read may name `test`.
+  return (focusedMemberName(parent) ?? 'test') === 'test' && ts.isAssignmentTarget(outerTestExpression(parent));
+}
+
 const reassignedContexts = new WeakMap<ts.ParameterDeclaration, boolean>();
 
 function contextIsReassigned(
@@ -197,7 +245,7 @@ function contextIsReassigned(
   if (cached !== undefined) return cached;
   let reassigned = false;
   walkNodes(callback, (node) => {
-    if (reassigned || !ts.isIdentifier(node) || !ts.isAssignmentTarget(outerTestExpression(node))) return;
+    if (reassigned || !ts.isIdentifier(node) || !writesTestContext(node)) return;
     const reference = ts.isShorthandPropertyAssignment(node.parent)
       ? checker.getShorthandAssignmentValueSymbol(node.parent)
       : checker.getSymbolAtLocation(node);
@@ -304,7 +352,7 @@ function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
   const first = unwrapTestExpression(node.arguments[0]);
   const second = unwrapTestExpression(node.arguments[1]);
   const options = first && ts.isObjectLiteralExpression(first) ? first : second;
-  if (!options || !ts.isObjectLiteralExpression(options) || !readOnlyOption(options)) return false;
+  if (!options || !ts.isObjectLiteralExpression(options) || !readOnlyOption(options.properties)) return false;
   const runnerKind = optionRunnerKind(node.expression, originalProgram(sourceFile).getTypeChecker());
   return runnerKind === 'vitest' ? options === second : runnerKind === 'node-test' || runnerKind === 'node-suite';
 }

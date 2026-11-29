@@ -232,3 +232,103 @@ test('focused-test-committed requires the Node test context parameter to stay bo
   ].join('\n');
   assert.deepEqual(focusedLines(source, 'src/reassignment.test.js'), [12]);
 });
+
+test('focused-test-committed requires the function returned by .only.each to be invoked', () => {
+  const source = [
+    'const register = (it.only).each([1, 2]);',
+    'it.only.each(rows);',
+    'const table = describe.only.each`a`;',
+    '((it.only).each(rows) as Callable);',
+    "(it.only).each(rows)('name', () => {});",
+    "((it.only).each(rows) as Callable)('name', () => {});",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [5, 6]);
+});
+
+test('focused-test-committed treats a spread literal with accessors as unknown options', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('getter', { ...{ get metadata() { this.only = false; return 0; }, only: true } }, () => {});",
+    "check('setter', { only: true, ...{ set only(value) {} } }, () => {});",
+    "check('nested', { ...{ ...{ get metadata() { return 0; }, only: true } } }, () => {});",
+    "check('plain', { ...{ only: true } }, () => {});",
+    "check('explicit', { ...{ get metadata() { return 0; } }, only: true }, () => {});",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [5, 6]);
+});
+
+test('focused-test-committed ignores a test context method replaced by assignment', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('replaced', (context) => {",
+    '  context.test = (_name, options) => options;',
+    "  context.test('metadata', { only: true });",
+    '});',
+    "check('bracketed', (context) => {",
+    "  (context as any)['test'] = helper;",
+    "  context.test('metadata', { only: true });",
+    '});',
+    "check('dynamic', (context) => {",
+    '  context[name] = helper;',
+    "  context.test('metadata', { only: true });",
+    '});',
+    "check('destructured', (context) => {",
+    '  [context.test] = helpers;',
+    "  context.test('metadata', { only: true });",
+    '});',
+    "check('unchanged', (context) => {",
+    '  context.name = context.test;',
+    '  function unrelated(context) { context.test = helper; }',
+    "  context.test('subtest', { only: true });",
+    '});',
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [21]);
+});
+
+test('focused-test-committed flags every .only.each factory that may still run', () => {
+  const source = [
+    'const run = it.only.each(rows);',
+    "run('x', () => {});",
+    'const table = (describe.only.each(rows) as Callable);',
+    "(table as Callable)('y', () => {});",
+    'let reassignable = it.only.each(rows);',
+    "reassignable('x', fn);",
+    'var hoisted = it.only.each(rows);',
+    "hoisted('x', fn);",
+    'const original = it.only.each(rows);',
+    'const alias = original;',
+    "alias('x', fn);",
+    'const called = it.only.each(rows);',
+    "called.call(null, 'x', fn);",
+    'export const shared = it.only.each(rows);',
+    'wrap(it.only.each(rows));',
+    'const cases = { run: it.only.each(rows) };',
+    'const passed = it.only.each(rows);',
+    'consume(passed);',
+    'const shorthand = it.only.each(rows);',
+    'consume({ shorthand });',
+    'const listed = it.only.each(rows);',
+    'export { listed as renamed };',
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [1, 3, 5, 7, 9, 12, 14, 15, 16, 17, 19, 21]);
+});
+
+test('focused-test-committed leaves a provably dead .only.each factory alone', () => {
+  const source = [
+    'it.only.each(rows);',
+    'const unused = it.only.each(rows);',
+    "function inspect(unused) { unused('shadowed', () => {}); }",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), []);
+});
+
+test('focused-test-committed keeps a spread only that is copied before any accessor runs', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('after', { ...{ only: true, get m() { return 0; } } }, () => {});",
+    "check('nested', { ...{ ...{ only: true }, get m() { return 0; } } }, () => {});",
+    "check('before', { ...{ get m() { return 0; }, ...{ only: true } } }, () => {});",
+    "check('between', { ...{ only: false, get m() { return 0; }, only: true } }, () => {});",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [2, 3]);
+});
