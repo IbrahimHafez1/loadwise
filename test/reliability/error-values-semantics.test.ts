@@ -192,3 +192,49 @@ test('error-rethrown-without-cause reads cause only from the built-in error opti
     assert.deepEqual(errorRules(source), expected, expression);
   }
 });
+
+test('a global Error interface extension leaves the built-in constructor visible', () => {
+  const files = { 'global.ts': 'export {}; declare global { interface Error { code?: string } }' };
+  const source =
+    "declare function work(): void; export function run() { try { work(); } catch (failure) { throw new Error('failed'); } }";
+  const findings = withProgram(source, files, (program, sourceFile) =>
+    checkErrorValues(sourceFile, 'main.ts', program.getTypeChecker()).map(({ ruleId }) => ruleId),
+  );
+  assert.deepEqual(findings, rethrown);
+});
+
+test('a CommonJS process property does not stand for the process module', () => {
+  for (const binding of [
+    "const proc = require('node:process').default;",
+    "import nodeProcess = require('node:process'); const proc = nodeProcess.default;",
+    "const { default: proc } = require('node:process');",
+    "const proc = require('node:process').process;",
+  ]) {
+    const source = `${binding} try { work(); } catch (failure) { console.error(failure.message); proc.exit(1); }`;
+    assert.deepEqual(errorRules(source), logged, binding);
+  }
+});
+
+test('a real process import or require remains valid through a constant alias', () => {
+  for (const binding of [
+    "import nodeProcess from 'node:process'; const proc = nodeProcess;",
+    "import * as nodeProcess from 'node:process'; const proc = nodeProcess.default;",
+    "const nodeProcess = require('node:process'); const proc = nodeProcess;",
+    "import nodeProcess = require('node:process'); const proc = nodeProcess;",
+  ]) {
+    const source = `${binding} try { work(); } catch (failure) { console.error(failure.message); proc.exit(1); }`;
+    assert.deepEqual(errorRules(source), [], binding);
+  }
+});
+test('a spread through the error options position can preserve the cause', () => {
+  const prefix = 'declare const previous: Error; declare function work(): void;';
+  for (const [details, thrown, expected] of [
+    ["[[], 'failed']", 'new AggregateError(...details, { cause: previous })', []],
+    ["['failed', { cause: previous }]", 'Error(...details)', []],
+    ['[]', "new Error('failed', {}, ...details)", rethrown],
+  ] as const) {
+    const source = `${prefix} const details = ${details} as const;
+      try { work(); } catch (failure) { throw ${thrown}; }`;
+    assert.deepEqual(errorRules(source), expected, thrown);
+  }
+});

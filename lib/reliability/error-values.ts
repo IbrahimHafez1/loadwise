@@ -48,6 +48,17 @@ function isGlobal(identifier: Identifier, name: string, checker: CheckerAdapter 
   return checker ? isUnshadowedGlobal(identifier, name, checker) : identifier.text === name;
 }
 
+function isGlobalErrorConstructor(identifier: Identifier, checker: CheckerAdapter | undefined): boolean {
+  if (isGlobal(identifier, identifier.text, checker)) return true;
+  // A merged global interface adds types without introducing a different constructor.
+  const declarations = checker?.getSymbolAtLocation(identifier)?.declarations ?? [];
+  const fromDeclarationFile = (declaration: Node) => declaration.getSourceFile().isDeclarationFile;
+  return (
+    declarations.some(fromDeclarationFile) &&
+    declarations.every((declaration) => fromDeclarationFile(declaration) || ts.isInterfaceDeclaration(declaration))
+  );
+}
+
 function referencedSymbol(identifier: Identifier, checker: CheckerAdapter): object | undefined {
   const parent = identifier.parent;
   return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
@@ -82,7 +93,7 @@ function builtInErrorConstructed(thrown: Expression, checker: CheckerAdapter | u
   if (!ts.isNewExpression(expression) && !ts.isCallExpression(expression)) return;
   const callee = unwrapExpression(expression.expression);
   if (ts.isIdentifier(callee))
-    return builtInError.test(callee.text) && isGlobal(callee, callee.text, checker) ? callee.text : undefined;
+    return builtInError.test(callee.text) && isGlobalErrorConstructor(callee, checker) ? callee.text : undefined;
   // Only `globalThis.Error` is certainly the built-in; `domain.Error` is a domain constructor.
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
   const name = staticMemberName(callee);
@@ -93,10 +104,12 @@ function builtInErrorConstructed(thrown: Expression, checker: CheckerAdapter | u
 }
 
 // `new Error('x', { cause: previous })` already keeps a cause, just not the caught one.
-function carriesCause(thrown: Expression, constructorName: string): boolean {
+function mayCarryCause(thrown: Expression, constructorName: string): boolean {
   const expression = unwrapExpression(thrown);
   if (!ts.isNewExpression(expression) && !ts.isCallExpression(expression)) return false;
   const optionsIndex = constructorName === 'AggregateError' ? 2 : 1;
+  // A spread can supply the options or shift a later argument into that position.
+  if (expression.arguments?.slice(0, optionsIndex + 1).some(ts.isSpreadElement)) return true;
   const argument = expression.arguments?.[optionsIndex];
   if (!argument) return false;
   const options = unwrapExpression(argument);
@@ -120,7 +133,7 @@ function checkRethrowWithoutCause(
   const [statement] = clause.block.statements;
   if (clause.block.statements.length !== 1 || !ts.isThrowStatement(statement) || !statement.expression) return;
   const created = builtInErrorConstructed(statement.expression, checker);
-  if (created !== undefined && !carriesCause(statement.expression, created))
+  if (created !== undefined && !mayCarryCause(statement.expression, created))
     findings.push(
       findingAt(
         sourceFile,
@@ -204,7 +217,8 @@ function isProcess(node: Node, checker: CheckerAdapter | undefined): boolean {
   const binding = resolveImportedBinding(node, checker);
   return (
     binding?.module === 'process' &&
-    (binding.exported === '*' || binding.exported === 'default' || binding.exported === 'process')
+    (binding.exported === '*' ||
+      (binding.exported === 'default' && resolveImportedBinding(node, checker, { allowRequire: false }) !== undefined))
   );
 }
 
