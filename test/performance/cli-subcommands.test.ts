@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { pillarOfRule } from '../../lib/shared/rule-registry.js';
@@ -17,8 +17,7 @@ function run(args: string[], nodeOptions: string[] = [], checker = 'perf') {
 }
 
 function snapshotFile(context: TestContext, contents: object) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-subcommands-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-subcommands-');
   const filename = path.join(directory, 'snapshot.json');
   fs.writeFileSync(filename, JSON.stringify(contents));
   return filename;

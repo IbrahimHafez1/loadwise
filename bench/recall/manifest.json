@@ -776,6 +776,15 @@
       "source": "Loadwise commit 247d8265: a literal newline split prevented finding the changelog heading on CRLF checkouts"
     },
     {
+      "id": "loadwise-rule-docs-escape-cell",
+      "pillar": "sec",
+      "ruleId": "escape-replace-incomplete",
+      "project": "loadwise-rule-docs-escape-cell",
+      "file": "rule-docs.ts",
+      "line": 2,
+      "source": "Markdown table cell formatter with a literal delimiter replacement"
+    },
+    {
       "id": "loadwise-watcher-test-cleanup",
       "pillar": "rel",
       "ruleId": "test-cleanup-after-await",

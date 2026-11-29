@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import type { Node } from 'typescript';
 import type { Finding } from '../../../lib/shared/types.js';
@@ -119,9 +119,7 @@ test(
 );
 
 test('native CLI covers clean and flagged files, overlapping configs, and invalid inputs', { skip }, (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-native-test-'));
+  const directory = tempDirectory(context, 'loadwise-native-test-');
   const inputs = {
     'flag.ts':
       'export function check(keys: string[], payload: string) { const ids: string[] = JSON.parse(payload); return keys.map(key => ids.includes(key)); }',
@@ -133,10 +131,6 @@ test('native CLI covers clean and flagged files, overlapping configs, and invali
     'tsconfig.json': '{"files":[],"references":[{"path":"./one.json"},{"path":"./two.json"}]}',
     'removed.json': '{"compilerOptions":{"moduleResolution":"classic"},"files":["flag.ts"]}',
   };
-  context.after(() => {
-    for (const name of Object.keys(inputs)) fs.unlinkSync(path.join(directory, name));
-    fs.rmdirSync(directory);
-  });
   for (const [name, contents] of Object.entries(inputs)) fs.writeFileSync(path.join(directory, name), contents);
   const run = (args: readonly string[]) =>
     spawnSync(process.execPath, [bin, 'perf', ...args, '--json'], { cwd: directory, encoding: 'utf8' });
@@ -158,9 +152,7 @@ test(
   'native CLI attaches the same site fixes as the JS compiler, including builders that reuse rule helpers',
   { skip },
   (context) => {
-    const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-    fs.mkdirSync(base, { recursive: true });
-    const directory = fs.mkdtempSync(path.join(base, 'loadwise-native-fix-'));
+    const directory = tempDirectory(context, 'loadwise-native-fix-');
     const inputs = {
       'serial.ts': [
         'declare function first(): Promise<number>;',
@@ -173,10 +165,6 @@ test(
       ].join('\n'),
       'tsconfig.json': '{"compilerOptions":{"target":"ES2022","lib":["ES2022","DOM"]},"files":["serial.ts"]}',
     };
-    context.after(() => {
-      for (const name of Object.keys(inputs)) fs.unlinkSync(path.join(directory, name));
-      fs.rmdirSync(directory);
-    });
     for (const [name, contents] of Object.entries(inputs)) fs.writeFileSync(path.join(directory, name), contents);
     const run = (checker: string, args: readonly string[]) =>
       spawnSync(process.execPath, [bin, checker, ...args, '--json'], { cwd: directory, encoding: 'utf8' });
@@ -190,8 +178,7 @@ test(
 );
 
 test('a missing `types` entry is noted on stderr instead of aborting the native scan', { skip }, (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-native-types-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-native-types-');
   const compilerOptions = { types: ['vitest/globals'], module: 'commonjs', target: 'es2022' };
   fs.writeFileSync(path.join(directory, 'tsconfig.json'), JSON.stringify({ compilerOptions, include: ['index.ts'] }));
   fs.writeFileSync(path.join(directory, 'index.ts'), 'export const answer = 42;\n');
@@ -208,10 +195,7 @@ test(
   'native CLI reports mutable crash listener files and Angular templates like the JS engine',
   { skip },
   (context) => {
-    const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-    fs.mkdirSync(base, { recursive: true });
-    const directory = fs.mkdtempSync(path.join(base, 'loadwise-native-parity-'));
-    context.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5 }));
+    const directory = tempDirectory(context, 'loadwise-native-parity-');
     const inputs = {
       'tsconfig.json': JSON.stringify({
         compilerOptions: {

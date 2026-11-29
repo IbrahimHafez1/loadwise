@@ -6,10 +6,20 @@ import * as command from './command.js';
 import { checkCode, checkTemplate } from './code.js';
 import { checkCall as checkRegex, checkRegexOperator } from './regex.js';
 import * as redos from './redos.js';
+import { checkEscapeReplace } from './escape-replace.js';
 import type { SecurityCheckModule } from '../types/security-check.js';
 
 export const checks: SecurityCheckModule['checks'] = {
-  CallExpression: [sql.check, nosql.check, command.check, checkCode, checkTemplate, checkRegex, redos.checkCall],
+  CallExpression: [
+    sql.check,
+    nosql.check,
+    command.check,
+    checkCode,
+    checkTemplate,
+    checkRegex,
+    redos.checkCall,
+    checkEscapeReplace,
+  ],
   NewExpression: [checkCode, checkRegex],
   PropertyAssignment: [checkRegexOperator],
 };

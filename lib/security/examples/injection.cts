@@ -15,6 +15,10 @@ const examples: RuleExamples = {
     'const SORT_COLUMNS = { name: users.name, created: users.createdAt };\nconst rows = await db.select().from(users).orderBy(SORT_COLUMNS[sort] ?? users.createdAt);',
     'Use the `sql` tag for values and choose columns from a fixed map; keep `sql.raw` for constant text.',
   ],
+  'escape-replace-incomplete': [
+    "const cell = text.replaceAll('\\\\', '\\\\\\\\').replaceAll('|', '\\\\|');",
+    'Escape every match, and escape backslashes before any delimiter you escape with a backslash.',
+  ],
   'knex-raw-dynamic-text': [
     "const rows = await knex('users').whereRaw('lower(email) = ?', [email]).orderByRaw('?? desc', [column]);",
     'Bind values with `?` and identifiers with `??`; choose identifiers from an allowlist.',

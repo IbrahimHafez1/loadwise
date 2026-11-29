@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { run } from '../../lib/performance/db/cli.js';
 import { DbUsageError } from '../../lib/performance/db/drivers.js';
@@ -63,8 +63,7 @@ class UnusedPgClient implements PgClient {
 const unusedDriver: DbDriver = { Client: UnusedPgClient };
 
 function temporaryDirectory(t: TestContext): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-db-cli-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(t, 'bpc-db-cli-');
   return directory;
 }
 
@@ -389,7 +388,7 @@ test('--measure refuses replicas and production databases reported by the server
 });
 
 test('--measure times the query before and after and reports a measured Impact', async (t) => {
-  const queries = path.join(temporaryDirectory(t), 'queries.sql');
+  const queries = path.join(temporaryDirectory(t), 'queries[orders]+.sql');
   fs.writeFileSync(queries, '-- hot path\nSELECT * FROM orders WHERE customer_id = 7;\nDELETE FROM orders;\n');
   const responses = postgresResponses({ extensions: ['plpgsql'] });
   let indexBuilt = false;
@@ -426,7 +425,7 @@ test('--measure times the query before and after and reports a measured Impact',
   assert.match(
     result.stdout,
     new RegExp(
-      `^${queries.replaceAll(/[\\.]/g, '\\$&')}:2:1 \\[db-missing-index #[0-9a-f]{12}\\] This query plans`,
+      `^${queries.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')}:2:1 \\[db-missing-index #[0-9a-f]{12}\\] This query plans`,
       'm',
     ),
   );
