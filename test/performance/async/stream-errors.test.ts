@@ -179,6 +179,45 @@ test('stays silent inside try/catch and on internal values', () => {
   for (const source of quiet) assert.deepEqual(parse(source), [], source);
 });
 
+test('reports bracket and parenthesized parse calls and fields destructured from request input', () => {
+  const sources = [
+    "export async function h(req: any, res: any) { res.json(JSON['parse'](req.body.payload)); }",
+    'export async function h(req: any, res: any) { res.json((JSON).parse(req.body.payload)); }',
+    'export async function h(req: any, res: any) { const { raw } = req.body; res.json(JSON.parse(raw)); }',
+    'export async function h(req: any, res: any) { const { raw: text = "{}" } = req.query; res.json(JSON.parse(text)); }',
+    'export async function h(req: any, res: any) { const { body } = req; res.json(JSON.parse(body)); }',
+  ];
+  for (const source of sources) assert.equal(parse(source).length, 1, source);
+});
+
+test('stays silent on a shadowed JSON and on fields destructured from internal values', () => {
+  const quiet = [
+    'const JSON = { parse: (text: string) => text };\nexport async function h(req: any, res: any) { res.json(JSON.parse(req.body.payload)); }',
+    'export async function h(req: any, res: any) { const JSON = { parse: (text: string) => text }; res.json(JSON["parse"](req.body.payload)); }',
+    'export async function h(req: any, res: any) { const { raw } = { raw: "{}" }; res.json(JSON.parse(raw)); }',
+    'export async function h(req: any, res: any) { const { ...rest } = req.body; res.json(JSON.parse(rest)); }',
+    'export async function h(req: any, res: any) { const { user } = req; res.json(JSON.parse(user)); }',
+    'declare const fs: any;\nexport function load(p: string) { const { length } = fs.readFileSync(p, "utf8"); return JSON.parse(length); }',
+  ];
+  for (const source of quiet) assert.deepEqual(parse(source), [], source);
+});
+
+test('traces the destructured request binding rather than a same-name binding', () => {
+  const source = [
+    'export function decode(raw: string, req: any) {',
+    '  {',
+    '    const { raw } = req.body;',
+    '    JSON.parse(raw);',
+    '  }',
+    '  return JSON.parse(raw);',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    parse(source).map((finding) => finding.line),
+    [4],
+  );
+});
+
 test('stays silent when every caller of the parsing helper catches', () => {
   const header =
     'declare const fs: any;\nfunction load(p: string) { return JSON.parse(fs.readFileSync(p, "utf8")); }\n';
