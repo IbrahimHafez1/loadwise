@@ -46,13 +46,13 @@ function replaceBufferConstruction(input: SiteFixInput): FixResult | undefined {
 interface UrlBindings {
   modules: Set<string>;
   parsers: Set<string>;
+  allowRequire: boolean;
 }
 
-// Fields both results carry with the same value for an absolute URL. `search`, `hash` and `port`
-// are null in one and '' in the other; `query`, `path`, `auth` and `slashes` exist only on the old one.
-const sharedUrlFields: ReadonlySet<string> = new Set(['href', 'protocol', 'host', 'hostname', 'pathname']);
-
-const absoluteUrlStart = /^[a-z][a-z\d+.-]*:\/\//i;
+// Simple ASCII DNS names ending in a letter-led label exclude IPv6 and alternate IPv4 spellings.
+// The restricted path alphabet avoids legacy escaping, so its value can be inferred from the text.
+const simpleHttpUrl = /^(https?):\/\/((?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*)(:\d+)?(\/[a-zA-Z0-9._~/-]*)?$/;
+const legacyHostnameLimit = 255;
 
 function isUrlModuleRequire(node: Node): boolean {
   if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== 'require')
@@ -71,7 +71,11 @@ function declaredNameNode(node: Node): Node | undefined {
     ts.isParameter(node) ||
     ts.isBindingElement(node) ||
     ts.isFunctionDeclaration(node) ||
-    ts.isClassDeclaration(node)
+    ts.isFunctionExpression(node) ||
+    ts.isClassDeclaration(node) ||
+    ts.isClassExpression(node) ||
+    ts.isEnumDeclaration(node) ||
+    ts.isModuleDeclaration(node)
   )
     return node.name;
   return;
@@ -100,24 +104,53 @@ function addUrlRequire(name: ts.BindingName, bindings: UrlBindings): void {
   }
 }
 
+function outsideParentheses(node: Node): Node {
+  while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
+  return node;
+}
+
+function isWrite(node: Node): boolean {
+  const target = outsideParentheses(node);
+  return ts.isAssignmentTarget(target) || ts.isDeleteExpression(target.parent);
+}
+
+function recordWrittenBinding(node: Node, written: Set<string>): void {
+  if (ts.isIdentifier(node) && isWrite(node)) {
+    written.add(node.text);
+    return;
+  }
+  const access =
+    ts.isElementAccessExpression(node) || (ts.isPropertyAccessExpression(node) && node.name.text === 'parse');
+  if (!access || !isWrite(node)) return;
+  const receiver = node.expression;
+  if (ts.isIdentifier(receiver)) written.add(receiver.text);
+  if (isUrlModuleRequire(receiver)) written.add('require');
+}
+
 // A name declared a second time anywhere (a parameter or local that shadows the binding) is not
 // trusted to mean the module, as there is no type checker to tell the two apart.
-function urlBindingsOf(sourceFile: SourceFile): UrlBindings {
-  const found: UrlBindings = { modules: new Set(), parsers: new Set() };
+function urlBindingsOf(sourceFile: SourceFile): UrlBindings | undefined {
+  const imported: UrlBindings = { modules: new Set(), parsers: new Set(), allowRequire: false };
+  const required: UrlBindings = { modules: new Set(), parsers: new Set(), allowRequire: true };
   const declarationCounts = new Map<string, number>();
+  const written = new Set<string>();
   walkNodes(sourceFile, (node) => {
+    recordWrittenBinding(node, written);
     const name = declaredNameNode(node);
     if (name && ts.isIdentifier(name)) declarationCounts.set(name.text, (declarationCounts.get(name.text) ?? 0) + 1);
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      if (urlModules.includes(node.moduleSpecifier.text)) addUrlImport(node, found);
+      if (urlModules.includes(node.moduleSpecifier.text)) addUrlImport(node, imported);
     } else if (ts.isVariableDeclaration(node) && node.initializer && isUrlModuleRequire(node.initializer)) {
-      addUrlRequire(node.name, found);
+      if (node.parent.flags & ts.NodeFlags.Const) addUrlRequire(node.name, required);
     }
   });
-  const declaredOnce = (name: string): boolean => declarationCounts.get(name) === 1;
+  if (declarationCounts.has('URL') || written.has('URL')) return;
+  const allowRequire = !declarationCounts.has('require') && !written.has('require');
+  const trusted = (name: string): boolean => declarationCounts.get(name) === 1 && !written.has(name);
   return {
-    modules: new Set([...found.modules].filter(declaredOnce)),
-    parsers: new Set([...found.parsers].filter(declaredOnce)),
+    modules: new Set([...imported.modules, ...(allowRequire ? required.modules : [])].filter(trusted)),
+    parsers: new Set([...imported.parsers, ...(allowRequire ? required.parsers : [])].filter(trusted)),
+    allowRequire,
   };
 }
 
@@ -126,37 +159,64 @@ function callsUrlParse(call: ts.CallExpression, bindings: UrlBindings): boolean 
   if (ts.isIdentifier(callee)) return bindings.parsers.has(callee.text);
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'parse') return false;
   const receiver = callee.expression;
-  return ts.isIdentifier(receiver) ? bindings.modules.has(receiver.text) : isUrlModuleRequire(receiver);
+  return ts.isIdentifier(receiver)
+    ? bindings.modules.has(receiver.text)
+    : bindings.allowRequire && isUrlModuleRequire(receiver);
 }
 
-// `new URL()` throws on a relative input, so only a literal that starts with `scheme://` is known to
-// parse the same way.
-function isAbsoluteUrlLiteral(argument: Expression): boolean {
-  if (ts.isStringLiteralLike(argument)) return absoluteUrlStart.test(argument.text);
-  return ts.isTemplateExpression(argument) && absoluteUrlStart.test(argument.head.text);
-}
-
-function readsSharedField(call: ts.CallExpression): boolean {
-  let result: Node = call;
-  while (ts.isParenthesizedExpression(result.parent)) result = result.parent;
+function readField(call: ts.CallExpression): string | undefined {
+  const result = outsideParentheses(call);
   const read = result.parent;
-  return ts.isPropertyAccessExpression(read) && read.expression === result && sharedUrlFields.has(read.name.text);
+  if (!ts.isPropertyAccessExpression(read) || read.expression !== result) return;
+  return isWrite(read) ? undefined : read.name.text;
+}
+
+function preservesReadField(argument: Expression, field: string | undefined): boolean {
+  if (!field || !ts.isStringLiteralLike(argument)) return false;
+  const input = argument.text;
+  const parts = simpleHttpUrl.exec(input);
+  if (!parts || parts[0] !== input) return false;
+  const [, scheme, hostname, port = '', pathname = '/'] = parts;
+  if (hostname.length > legacyHostnameLimit || !URL.canParse(input)) return false;
+  const parsed = new URL(input);
+  switch (field) {
+    case 'href':
+      return parsed.href === `${scheme}://${hostname}${port}${pathname}`;
+    case 'protocol':
+      return parsed.protocol === `${scheme}:`;
+    case 'host':
+      return parsed.host === hostname + port;
+    case 'hostname':
+      return parsed.hostname === hostname;
+    case 'pathname':
+      return parsed.pathname === pathname;
+    default:
+      return false;
+  }
 }
 
 function replaceUrlParse(input: SiteFixInput): FixResult | undefined {
   const { node, sourceFile } = input;
-  if (!node || !sourceFile || declaresName(sourceFile, 'URL', urlModules)) return;
+  if (!node || !sourceFile) return;
   const bindings = urlBindingsOf(sourceFile);
+  if (!bindings) return;
   const call = flaggedCall(
     { ...input, node, sourceFile },
     (candidate): candidate is ts.CallExpression => ts.isCallExpression(candidate) && callsUrlParse(candidate, bindings),
   );
-  if (!call || !ts.isCallExpression(call) || call.arguments.length !== 1) return;
-  if (!isAbsoluteUrlLiteral(call.arguments[0]) || !readsSharedField(call)) return;
+  if (
+    !call ||
+    !ts.isCallExpression(call) ||
+    ts.isOptionalChain(call) ||
+    call.typeArguments ||
+    call.arguments.length !== 1
+  )
+    return;
+  if (!preservesReadField(call.arguments[0], readField(call))) return;
   return {
     edits: [{ start: call.getStart(sourceFile), end: call.expression.end, text: 'new URL' }],
     requiresReview: true,
-    note: 'The input is an absolute URL and only a field both APIs provide is read. `new URL()` can still differ in edge cases such as IPv6 hostnames (kept in brackets) and percent-encoding.',
+    note: 'The simple HTTP(S) URL literal produces the same value for the property being read.',
   };
 }
 

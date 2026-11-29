@@ -84,8 +84,8 @@ test('rewrites url.parse of an absolute literal to new URL for review, and leave
     after: "import url from 'url';\nconst a = new URL('https://x/y').pathname;\n",
     requiresReview: true,
   });
-  assert.deepEqual(fixed("const u = require('url');\nconst a = (u.parse(`http://${host}/`)).host;\n")[0], {
-    after: "const u = require('url');\nconst a = (new URL(`http://${host}/`)).host;\n",
+  assert.deepEqual(fixed("const u = require('url');\nconst a = (u.parse(`http://x/`)).host;\n")[0], {
+    after: "const u = require('url');\nconst a = (new URL(`http://x/`)).host;\n",
     requiresReview: true,
   });
   assert.equal(fixed("import url from 'url';\nurl.parse('https://x/?a=1', true).query;\n")[0], undefined);
@@ -115,11 +115,37 @@ test('url.parse stays a manual finding when new URL would throw or read a missin
     "const url = require('url');\nurl.parse('https://x/y?z').path;\n",
     "const url = require('url');\nurl.parse('https://x/').search;\n",
     "const url = require('url');\nconst parsed = url.parse('https://x/');\n",
+    "require('url').parse(`https://${host}/`).host;\n",
+    "require('url').parse('https://x:443/').host;\n",
+    "require('url').parse('https://x:00444/').href;\n",
+    "require('url').parse('https://x/a/../b').pathname;\n",
+    "require('url').parse('https://[::1]/').hostname;\n",
+    "require('url').parse('https:///path').protocol;\n",
+    "require('url').parse('https://x:99999/').hostname;\n",
+    "require('url').parse?.('https://x/').host;\n",
+    "import url from 'url';\nurl?.parse('https://x/').host;\n",
+    "import * as URL from 'node:url';\nURL.parse('https://x/').host;\n",
+    "import { parse as URL } from 'node:url';\nURL('https://x/').host;\n",
+    "require('url').parse('https://x/').pathname = value;\n",
+    "delete (require('url').parse('https://x/').host);\n",
+    "function use(require) { return require('url').parse('https://x/').host; }\n",
+    "let { parse } = require('url');\nparse = replacement;\nparse('https://x/').host;\n",
+    "const url = require('url');\nurl.parse = replacement;\nurl.parse('https://x/').host;\n",
+    `require('url').parse('https://${'a'.repeat(256)}/').host;\n`,
   ];
   for (const source of sources) {
     assert.equal(scan(source).findings.length, 1, source);
     assert.deepEqual(fixed(source), [undefined], source);
   }
+});
+
+test('normalization is allowed when it preserves the particular field being read', () => {
+  const sources = [
+    "require('url').parse('https://x:443/a/../b').hostname;\n",
+    "require('url').parse('https://x/a/../b').host;\n",
+    "require('url').parse('https://x:443/y').pathname;\n",
+  ];
+  for (const source of sources) assert.ok(fixed(source)[0]?.after.startsWith('new URL('), source);
 });
 
 test('a local parse function unrelated to url gets no fix', () => {
