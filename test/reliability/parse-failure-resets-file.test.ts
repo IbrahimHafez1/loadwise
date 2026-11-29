@@ -239,6 +239,7 @@ export function updateInventory(filename: string) {
   ${after}
 }`;
   assertQuiet([
+    inventory('', "fs.cpSync('inventory-default.json', filename, { force: false });"),
     inventory('', "fs.copyFileSync('inventory-default.json', filename, fs.constants.COPYFILE_EXCL);"),
     inventory(
       '',
@@ -247,6 +248,8 @@ export function updateInventory(filename: string) {
     inventory("fs.renameSync(filename, filename + '.bak');", 'fs.writeFileSync(filename, JSON.stringify(items));'),
   ]);
   assertReported([
+    inventory('', "fs.cpSync('inventory-default.json', filename);"),
+    inventory('', "fs.cpSync('inventory-default.json', filename, { force: true });"),
     inventory('', "fs.copyFileSync('inventory-default.json', filename);"),
     inventory('', "fs.copyFileSync('inventory-default.json', filename, fs.constants.COPYFILE_FICLONE);"),
     inventory("fs.copyFileSync('inventory-default.json', filename);"),
@@ -255,6 +258,66 @@ export function updateInventory(filename: string) {
   catch { fs.copyFileSync('inventory-default.json', filename); }
 }`,
   ]);
+});
+
+test('parse-failure-resets-file honors awaited rejection and backup preservation', () => {
+  const inventory = (fallback: string) => `${fsImport}
+async function load(filename: string) {
+  try { return JSON.parse(await fs.promises.readFile(filename, 'utf8')); }
+  catch { ${fallback} }
+}
+export async function updateInventory(filename: string) {
+  const entries = await load(filename);
+  await fs.promises.writeFile(filename, JSON.stringify(entries));
+}`;
+  assertQuiet([
+    inventory("return await Promise.reject(new Error('Could not read inventory'));"),
+    inventory("await fs.promises.rename(filename, filename + '.bak'); return [];"),
+  ]);
+  assertReported([
+    inventory('return [];'),
+    inventory("await fs.promises.rename('inventory-default.json', filename); return [];"),
+  ]);
+});
+
+test('parse-failure-resets-file leaves writes after an intervening exit quiet', () => {
+  const inventory = (before: string, save: string) => `${fsImport}
+function writeInventory(filename: string, entries: string[]) {
+  ${before}
+  fs.writeFileSync(filename, JSON.stringify(entries));
+}
+export function updateInventory(filename: string) {
+  let entries: string[] = [];
+  try { entries = JSON.parse(fs.readFileSync(filename, 'utf8')); } catch {}
+  ${save}
+}`;
+  assertQuiet([
+    inventory('process.exit(1);', 'writeInventory(filename, entries);'),
+    inventory('', 'if (!entries.length) return; writeInventory(filename, entries);'),
+    inventory('', 'process.exit(1); return fs.writeFileSync(filename, JSON.stringify(entries));'),
+  ]);
+  assertReported([
+    inventory('', 'writeInventory(filename, entries);'),
+    inventory('', 'return fs.writeFileSync(filename, JSON.stringify(entries));'),
+    inventory('', 'throw new Error(String(fs.writeFileSync(filename, JSON.stringify(entries))));'),
+  ]);
+});
+
+test('parse-failure-resets-file does not pair a conditional read with a separate write', () => {
+  const inventory = (read: string, write: string) => `${fsImport}
+async function load(filename: string) {
+  try { return JSON.parse(await fs.promises.readFile(filename, 'utf8')); } catch { return []; }
+}
+export async function updateInventory(filename: string, refresh: boolean) {
+  const entries = ${read};
+  ${write}
+}`;
+  const save = 'await fs.promises.writeFile(filename, JSON.stringify(entries));';
+  assertQuiet([
+    inventory('refresh ? await load(filename) : []', `if (!refresh) { ${save} }`),
+    inventory('refresh && await load(filename)', save),
+  ]);
+  assertReported([inventory('await load(filename)', save)]);
 });
 
 test('parse-failure-resets-file recognizes concise promise handlers that preserve input or terminate', () => {

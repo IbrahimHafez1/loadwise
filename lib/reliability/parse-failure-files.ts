@@ -185,11 +185,9 @@ function isParser(expression: Expression, checker: CheckerAdapter): boolean {
   return target !== undefined && parsers.get(target.module)?.includes(target.name) === true;
 }
 
-// `flag: 'wx'` creates the file only when it is missing and `'a'` or `'r+'` keep what is there, so none of them
-// replaces the contents.
-function canReplaceWithOptions(options: Expression | undefined, stream: boolean, scan: Scan): boolean {
+function resolveOptions(options: Expression, scan: Scan): Expression | undefined {
   let value = unwrapExpression(options);
-  if (value && ts.isIdentifier(value)) {
+  if (ts.isIdentifier(value)) {
     const declaration = scan.checker.getSymbolAtLocation(value)?.declarations?.[0];
     if (
       !declaration ||
@@ -200,10 +198,18 @@ function canReplaceWithOptions(options: Expression | undefined, stream: boolean,
       declaration.end > value.getStart() ||
       referencesOf(declaration, declaration.name, scan, declaration.getSourceFile()).some((use) => use !== value)
     )
-      return false;
+      return;
     value = unwrapExpression(declaration.initializer);
   }
-  if (!value || value.kind === ts.SyntaxKind.NullKeyword || (!stream && ts.isStringLiteralLike(value))) return true;
+  return value;
+}
+
+// `flag: 'wx'` creates the file only when it is missing and `'a'` or `'r+'` keep what is there.
+function canReplaceWithOptions(options: Expression | undefined, stream: boolean, scan: Scan): boolean {
+  if (!options) return true;
+  const value = resolveOptions(options, scan);
+  if (!value) return false;
+  if (value.kind === ts.SyntaxKind.NullKeyword || (!stream && ts.isStringLiteralLike(value))) return true;
   if (!ts.isObjectLiteralExpression(value)) return false;
   const descriptor = stream ? effectiveProperty(value, 'fd') : undefined;
   if (
@@ -218,6 +224,19 @@ function canReplaceWithOptions(options: Expression | undefined, stream: boolean,
   if (property === 'unknown' || !ts.isPropertyAssignment(property)) return false;
   const flag = unwrapExpression(property.initializer);
   return ts.isStringLiteralLike(flag) && !/^[ar]|x/.test(flag.text);
+}
+
+function canReplaceWithCp(options: Expression | undefined, scan: Scan): boolean {
+  if (!options || isUnshadowedGlobal(unwrapExpression(options), 'undefined', scan.checker)) return true;
+  const value = resolveOptions(options, scan);
+  if (!value || !ts.isObjectLiteralExpression(value) || effectiveProperty(value, 'filter')) return false;
+  const force = effectiveProperty(value, 'force');
+  return (
+    !force ||
+    (force !== 'unknown' &&
+      ts.isPropertyAssignment(force) &&
+      unwrapExpression(force.initializer).kind === ts.SyntaxKind.TrueKeyword)
+  );
 }
 
 function copyMode(mode: Expression | undefined, checker: CheckerAdapter): number | undefined {
@@ -254,6 +273,7 @@ function directWriteIndex(call: CallExpression, scan: Scan): number | undefined 
     const mode = copyMode(call.arguments.at(2), scan.checker);
     return mode !== undefined && (mode & constants.COPYFILE_EXCL) === 0 ? 1 : undefined;
   }
+  if (name === 'cp' || name === 'cpSync') return canReplaceWithCp(call.arguments.at(2), scan) ? 1 : undefined;
   if (copyMethods.has(name)) return 1;
   if (module === 'fs-extra' && fsExtraWrite.test(name)) return 0;
 }
@@ -583,7 +603,7 @@ function wrapperIndexes(fn: FunctionLikeDeclaration, scan: Scan): number[] {
   scan.wrappers.set(fn, indexes);
   if (fn.body)
     forEachExecutedNode(fn.body, (node) => {
-      if (!ts.isCallExpression(node) || !directBodyCall(node, fn)) return;
+      if (!ts.isCallExpression(node) || !directBodyCall(node, fn, scan.checker)) return;
       const argument = directWriteIndex(node, scan);
       const index = argument === undefined ? undefined : parameterIndex(node.arguments.at(argument), fn, scan);
       if (index !== undefined && index >= 0 && !indexes.includes(index)) indexes.push(index);
@@ -599,14 +619,43 @@ function writtenPaths(call: CallExpression, scan: Scan): Expression[] {
   return fn ? wrapperIndexes(fn, scan).flatMap((wrapped) => call.arguments.slice(wrapped, wrapped + 1)) : [];
 }
 
-function directBodyCall(call: CallExpression, owner: FunctionLikeDeclaration): boolean {
+function isProcessExit(call: CallExpression, checker: CheckerAdapter): boolean {
+  const callee = unwrapExpression(call.expression);
+  const name = staticMemberName(callee);
+  return (
+    isAccess(callee) &&
+    (name === 'exit' || name === 'abort') &&
+    isUnshadowedGlobal(unwrapExpression(callee.expression), 'process', checker)
+  );
+}
+
+function mayExit(statement: Node, checker: CheckerAdapter, target?: Node): boolean {
+  let exits = false;
+  forEachExecutedNode(statement, (node) => {
+    // An enclosing return, throw, or exit call evaluates its operands before exiting.
+    if (target && (node.pos >= target.pos || within(target, node))) return;
+    if (
+      ts.isReturnStatement(node) ||
+      ts.isThrowStatement(node) ||
+      ts.isBreakStatement(node) ||
+      ts.isContinueStatement(node) ||
+      (ts.isCallExpression(node) && isProcessExit(node, checker))
+    )
+      exits = true;
+  });
+  return exits;
+}
+
+function directBodyCall(call: CallExpression, owner: FunctionLikeDeclaration, checker: CheckerAdapter): boolean {
   if (!owner.body || !ts.isBlock(owner.body)) return false;
   let expression = outermost(call);
   if (ts.isAwaitExpression(expression.parent)) expression = outermost(expression.parent);
   const statement = expression.parent;
   if (!ts.isExpressionStatement(statement) || statement.parent !== owner.body) return false;
   return owner.body.statements.every(
-    (earlier) => earlier.pos >= statement.pos || ts.isVariableStatement(earlier) || ts.isExpressionStatement(earlier),
+    (earlier) =>
+      earlier.pos >= statement.pos ||
+      ((ts.isVariableStatement(earlier) || ts.isExpressionStatement(earlier)) && !mayExit(earlier, checker)),
   );
 }
 
@@ -627,6 +676,8 @@ export {
   maxCallerDepth,
   collectWrites,
   directBodyCall,
+  isProcessExit,
+  mayExit,
   enclosingFunctions,
   executedOwner,
   isConstDeclaration,

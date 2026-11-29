@@ -32,7 +32,9 @@ import {
   isFunctionNode,
   isLive,
   isParser,
+  isProcessExit,
   isPublic,
+  mayExit,
   memberOf,
   namedFunction,
   outermost,
@@ -72,18 +74,13 @@ interface Site {
 }
 const transientWords = new Set(['cache', 'cached', 'caches', 'temp', 'temporary', 'tmp', 'tmpdir']);
 
-function isProcessExit(call: CallExpression, checker: CheckerAdapter): boolean {
-  const callee = unwrapExpression(call.expression);
-  const name = staticMemberName(callee);
-  return (
-    isAccess(callee) &&
-    (name === 'exit' || name === 'abort') &&
-    isUnshadowedGlobal(unwrapExpression(callee.expression), 'process', checker)
-  );
+function unwrapAwait(expression: Expression): Expression {
+  const value = unwrapExpression(expression);
+  return ts.isAwaitExpression(value) ? unwrapExpression(value.expression) : value;
 }
 
 function isPromiseRejection(expression: Expression, checker: CheckerAdapter): boolean {
-  const value = unwrapExpression(expression);
+  const value = unwrapAwait(expression);
   if (!ts.isCallExpression(value)) return false;
   const callee = unwrapExpression(value.expression);
   return (
@@ -159,7 +156,8 @@ function fallbackOf(
   if (!ts.isBlock(body)) {
     const value = unwrapExpression(body);
     if (staticFalsy(value, scan.checker) || isPromiseRejection(value, scan.checker)) return;
-    if (ts.isCallExpression(value) && (isProcessExit(value, scan.checker) || preservesInput(value, path, scan))) return;
+    const call = unwrapAwait(value);
+    if (ts.isCallExpression(call) && (isProcessExit(call, scan.checker) || preservesInput(call, path, scan))) return;
     return { returns: true, assigned: [], clears: false };
   }
   let swallows = true;
@@ -167,11 +165,16 @@ function fallbackOf(
   let defaulted = false;
   let clears = false;
   const assigned: Expression[] = [];
+  const first = body.statements.at(0);
   forEachExecutedNode(body, (node) => {
     if (ts.isThrowStatement(node) || ts.isBreakStatement(node) || ts.isContinueStatement(node)) swallows = false;
     else if (
       ts.isCallExpression(node) &&
-      (isProcessExit(node, scan.checker) || (node.parent === body.statements[0] && preservesInput(node, path, scan)))
+      (isProcessExit(node, scan.checker) ||
+        (first &&
+          ts.isExpressionStatement(first) &&
+          unwrapAwait(first.expression) === node &&
+          preservesInput(node, path, scan)))
     )
       swallows = false;
     else if (ts.isReturnStatement(node)) {
@@ -509,26 +512,69 @@ function hasTransientName(texts: readonly string[]): boolean {
   );
 }
 
-function readBeforeWrite(read: CallExpression, write: CallExpression): boolean {
+function runsUnconditionally(read: CallExpression, boundary: Node): boolean {
+  for (let node: Node = read; node !== boundary; node = node.parent) {
+    const parent = node.parent;
+    if (!parent || ts.isOptionalChain(node)) return false;
+    if (ts.isConditionalExpression(parent) && parent.condition !== node) return false;
+    if (
+      ts.isBinaryExpression(parent) &&
+      parent.right === node &&
+      (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.BarBarEqualsToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken)
+    )
+      return false;
+  }
+  return true;
+}
+
+function hasContinuation(start: Node, write: CallExpression, checker: CheckerAdapter): boolean {
+  for (let node = start; node.parent && !isFunctionNode(node); node = node.parent) {
+    if (ts.isTryStatement(node) && node.finallyBlock && !within(write, node) && mayExit(node.finallyBlock, checker))
+      return false;
+    const container = node.parent;
+    if (
+      !ts.isStatement(node) ||
+      (!ts.isBlock(container) && !ts.isSourceFile(container) && !ts.isModuleBlock(container))
+    )
+      continue;
+    const next = container.statements.find((statement) => within(write, statement));
+    if (next === node) continue;
+    if (next && next.pos < node.end) return false;
+    for (const sibling of container.statements) {
+      if (sibling.pos >= node.end && (!next || sibling.end <= next.pos) && mayExit(sibling, checker)) return false;
+    }
+    if (next) return !mayExit(next, checker, write);
+  }
+  return false;
+}
+
+function readBeforeWrite(read: CallExpression, write: CallExpression, checker: CheckerAdapter): boolean {
   if (executedOwner(read) !== executedOwner(write)) return false;
-  if (write.arguments.some((argument) => within(read, argument))) return true;
+  if (write.arguments.some((argument) => within(read, argument))) return runsUnconditionally(read, write);
   const statement = ts.findAncestor(read, (node) => ts.isStatement(node));
   if (!statement || (!ts.isVariableStatement(statement) && !ts.isExpressionStatement(statement))) return false;
   const block = statement.parent;
   return (
     (ts.isBlock(block) || ts.isSourceFile(block) || ts.isModuleBlock(block)) &&
     statement.end <= write.getStart() &&
-    within(write, block)
+    within(write, block) &&
+    runsUnconditionally(read, statement) &&
+    hasContinuation(statement, write, checker)
   );
 }
 
 // Follow called write helpers up to a call site where the read ran first.
 function feeds(write: CallExpression, reads: readonly CallExpression[], scan: Scan, depth = 0): boolean {
-  if (reads.some((read) => readBeforeWrite(read, write))) return true;
+  if (reads.some((read) => readBeforeWrite(read, write, scan.checker))) return true;
   const owner = executedOwner(write);
   return (
     owner !== undefined &&
-    directBodyCall(write, owner) &&
+    directBodyCall(write, owner, scan.checker) &&
     depth < maxCallerDepth &&
     callSites(owner, scan).some((call) => feeds(call, reads, scan, depth + 1))
   );
@@ -551,12 +597,13 @@ function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan,
     return (
       call.getStart() >= site.fallback.end &&
       !opposedBranches(site.report, call) &&
+      hasContinuation(ts.isCatchClause(site.fallback.parent) ? site.fallback : site.report, call, scan.checker) &&
       !guardedWrite(site, call, scan.checker)
     );
   const owner = executedOwner(call);
   return (
     owner !== undefined &&
-    directBodyCall(call, owner) &&
+    directBodyCall(call, owner, scan.checker) &&
     depth < maxCallerDepth &&
     callSites(owner, scan).some((caller) => followsContinuingFallback(site, caller, scan, depth + 1))
   );

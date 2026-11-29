@@ -16,7 +16,7 @@ The rule looks for writes after the fallback in the same function or a reader ca
 
 A parse failure can leave a recoverable file on disk, for example after a typo in a hand edit or an interrupted save. The next write can replace those contents with data computed from the fallback or with an independent payload. The rule recognizes imported aliases, `require('fs')` and namespace imports by their bindings.
 
-The rule skips rethrows, exit handlers, error checks such as `ENOENT` or `instanceof SyntaxError`, and handlers that first preserve the broken file with a recognizable move or copy. It skips cache and temporary paths, writes in branches that cannot run after the failure, and options that preserve existing contents such as `flag: 'wx'` or `'a'`. It checks common unconditional write wrappers and direct awaited async reader calls. The finding is contextual because the program may intend to rebuild the file.
+The rule skips rethrows, exit handlers, error checks such as `ENOENT` or `instanceof SyntaxError`, and handlers that first preserve the broken file with a recognizable move or copy. It skips cache and temporary paths and options that preserve existing contents such as `flag: 'wx'`, `'a'`, or `force: false` on `cp`. It checks common unconditional write wrappers and direct awaited async reader calls. An intervening branch that may exit or a conditional reader call can prevent the rule from establishing that the write follows recovery. The finding is contextual because the program may intend to rebuild the file.
 
 ## How to review or fix
 
