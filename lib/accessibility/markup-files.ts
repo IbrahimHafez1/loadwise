@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
-import { recordSkippedFile } from '../performance/cli/scan-outcome.js';
+import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
 import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
 import { checkTemplateFile } from './template-file.js';

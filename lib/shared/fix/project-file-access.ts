@@ -141,7 +141,15 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
             if (hasChanged()) throw new Error('File changed during rollback: ' + file);
           });
         else {
-          fs.writeFileSync(temporary, before, { flag: 'wx', mode: fs.statSync(file).mode });
+          const mode = fs.statSync(file).mode;
+          const descriptor = fs.openSync(temporary, 'wx', mode);
+          try {
+            fs.writeFileSync(descriptor, before);
+            // The umask narrows the creation mode, so set the exact bits again before the rename.
+            fs.fchmodSync(descriptor, mode);
+          } finally {
+            fs.closeSync(descriptor);
+          }
           renameWithRetry(temporary, file);
         }
       } catch {

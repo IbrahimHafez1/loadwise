@@ -13,7 +13,13 @@ import type { BaselineFlagOptions } from './types/baseline.js';
 import type { ChildRun, CheckerReport, PillarDefinition, PillarRunOptions } from './types/checker-run.js';
 import type { OutputFormat, ReportEntry } from './types/report-formats.js';
 import type { LoadwiseSettings } from './types/settings.js';
-import { discoverWorkspaces, projectConfig, uncheckedWorkspaces } from './workspaces.js';
+import {
+  discoverWorkspaces,
+  projectConfig,
+  requireCompleteConfiglessSources,
+  requireCompleteWorkspaceSources,
+  uncheckedWorkspaces,
+} from './workspaces.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
 import { terminalSafe } from './system/terminal-safe.js';
 
@@ -262,14 +268,8 @@ async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
   const options = parseCheckArgs(checkers ? ['--json', '--only', checkers.join(',')] : ['--json']);
   if (options.selected.some(({ name }) => name !== 'maint') && !projectConfig(options.directory)) {
     // A package the scan skips could hold callers a fix breaks.
-    const unchecked = uncheckedWorkspaces(discoverWorkspaces(options.directory).withoutConfig);
-    if (unchecked.length) {
-      throw new Error(
-        'Workspace packages are missing a source config: ' +
-          unchecked.map(({ name }) => name).join(', ') +
-          '. No fixes applied.',
-      );
-    }
+    requireCompleteWorkspaceSources(uncheckedWorkspaces(discoverWorkspaces(options.directory)));
+    requireCompleteConfiglessSources(options.directory);
   }
   const runs = await scanCheck(options);
   for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));

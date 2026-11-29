@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import ts from 'typescript';
@@ -23,14 +23,8 @@ function run(args: string[], cwd = root) {
 }
 
 function fixture(context: TestContext, files: FileMap) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-cli-'));
+  const directory = tempDirectory(context, 'loadwise-cli-');
   for (const [name, contents] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), contents);
-  context.after(() => {
-    for (const name of Object.keys(files)) fs.unlinkSync(path.join(directory, name));
-    fs.rmdirSync(directory);
-  });
   return directory;
 }
 
@@ -106,6 +100,54 @@ test('bad code, missing files, invalid configs and unknown rules fail with exit 
     const result = run(args, directory);
     assert.equal(result.status, 2, result.stdout);
     assert.ok(result.stderr.trim());
+  }
+});
+
+test('absent configured root files are noted while existing roots are checked', (context) => {
+  const directory = fixture(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022' }, files: ['app.ts', 'uninstalled.d.ts'] }),
+    'app.ts': 'export const app = 1;\n',
+  });
+  for (const engine of ['js', 'native']) {
+    const result = run(['--engine', engine, '--json'], directory);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(parseReport(result.stdout).scannedFiles, 1);
+    assert.equal(result.stderr.match(/uninstalled\.d\.ts/g)?.length, 1);
+    assert.match(result.stderr, /checked the project without it/);
+  }
+});
+
+test('Flow syntax skips share a note while ordinary syntax errors keep their own diagnostic', (context) => {
+  const directory = fixture(context, {
+    'jsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022' } }),
+    'first.js': '// @flow\nopaque type First = string;\n',
+    'second.js': '/* @flow */\nopaque type Second = string;\n',
+    'imports.js': "// @flow\nimport typeof App from './app';\n",
+    'exact.js': '// @flow\ntype Exact = {| name: string |};\n',
+    'bad.js': 'const = ;\n',
+    'broken.js': '// @flow\nconst = ;\n',
+    'regex.js': '// @flow\nconst brace = /{|/; run(brace;\n',
+    'string.js': "// @flow\nrun('|}';\n",
+    'mixed.js': '// @flow\nconst count: number = 1;\nrun(count;\n',
+    'opaque-mixed.js': '// @flow\nopaque type Id = string;\nrun(1;\n',
+    'app.js': 'export const app = 1;\n',
+  });
+  const flowFiles = ['exact.js', 'first.js', 'imports.js', 'second.js'];
+  const ordinaryErrors = { 'broken.js': 2, 'regex.js': 2, 'string.js': 2, 'mixed.js': 3, 'opaque-mixed.js': 3 };
+  for (const engine of ['js', 'native']) {
+    const result = run(['--engine', engine, '--json'], directory);
+    assert.equal(result.status, 2, result.stderr);
+    const report: { scannedFiles: number; skippedFiles: { file: string }[] } = JSON.parse(result.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(
+      report.skippedFiles.map(({ file }) => file).sort(),
+      ['bad.js', ...Object.keys(ordinaryErrors), ...flowFiles].sort(),
+    );
+    assert.equal(result.stderr.match(/4 Flow-typed files were skipped/g)?.length, 1);
+    assert.match(result.stderr, /bad\.js/);
+    for (const [file, line] of Object.entries(ordinaryErrors))
+      assert.match(result.stderr, new RegExp(`${file}\\(${line},\\d+\\).*expected.*Skipped that file`));
+    for (const file of flowFiles) assert.ok(!result.stderr.includes(file), result.stderr);
   }
 });
 
@@ -310,9 +352,8 @@ test('a companion jsconfig decides which JavaScript is checked on both engines',
 
 test("a workspace package's companion jsconfig decides which JavaScript is checked on both engines", (context) => {
   const syncRead = 'const { readFileSync } = require("node:fs");\nmodule.exports = async () => readFileSync("demo");\n';
-  // The fixture helper writes flat folders, so this monorepo cleans up its own package folders.
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-cli-workspace-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  // Build nested workspace packages separately from the flat fixture helper.
+  const directory = tempDirectory(context, 'loadwise-cli-workspace-');
   fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ private: true, workspaces: ['packages/*'] }));
   const packageDirectory = path.join(directory, 'packages', 'api');
   fs.mkdirSync(packageDirectory, { recursive: true });

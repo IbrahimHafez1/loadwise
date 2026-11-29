@@ -6,11 +6,15 @@ import type { ScanSettings } from '../types/source-scan-values.js';
 import { resolveConfig } from '../analysis/source-inputs.js';
 import { validateQueryPolicy, loadQueryPolicy } from '../query-loops/query-policy.js';
 import {
-  configlessSources,
+  workspacePackageCoverage,
   discoverWorkspaces,
   projectConfig,
+  requireCompleteConfiglessSources,
+  requireCompleteWorkspaceSources,
   selectWorkspaces,
-  uncheckedWorkspaces,
+  type WorkspaceDirectory,
+  type WorkspacePackage,
+  workspaceRootSources,
 } from '../../shared/workspaces.js';
 import { errorMessage } from './cli-arguments.js';
 import type { PolicySource, WorkspaceTarget } from './cli-types.js';
@@ -53,18 +57,26 @@ export function sourcePolicy(explicit: string | undefined, settings: ScanSetting
   };
 }
 
-function noteUncheckedWorkspaces(withoutConfig: Parameters<typeof uncheckedWorkspaces>[0]): void {
-  for (const { name } of uncheckedWorkspaces(withoutConfig)) {
-    console.error(
-      `Note: workspace ${name} has no tsconfig.json or jsconfig.json, and a sub-folder's own tsconfig.json or jsconfig.json holds its sources; skipped it. Add a tsconfig.json to the package to check it.`,
-    );
+function noteUncheckedWorkspaces(workspaces: readonly (WorkspaceDirectory & { container: boolean })[]): void {
+  for (const { name, container } of workspaces) {
+    const explanation = container
+      ? 'it contains sources outside the outer workspace scan; skipped those sources. Check the nested workspace separately.'
+      : "a sub-folder's own tsconfig.json or jsconfig.json holds some sources; skipped those sources. Add a tsconfig.json to the package to check them.";
+    console.error(`Note: workspace ${name} has no tsconfig.json or jsconfig.json, and ${explanation}`);
   }
+}
+
+export function noteConfiglessCoverage(directory: string, skippedSources: readonly string[]): void {
+  if (!skippedSources.length) return;
+  console.error(
+    `Note: ${directory} has no tsconfig.json or jsconfig.json, and a sub-folder's own tsconfig.json or jsconfig.json holds some sources; skipped those sources. Check the nested project separately.`,
+  );
 }
 
 // A directory without its own config, or an explicit --workspace, means a monorepo: one config per
 // package, and the sources of each package without one, checked with the standalone defaults.
 export function workspaceTarget(
-  values: Pick<SourceCheckValues, 'project' | 'workspace'>,
+  values: Pick<SourceCheckValues, 'project' | 'workspace' | 'fix'>,
   positionals: readonly string[],
 ): WorkspaceTarget | undefined {
   const directory = path.resolve(values.project ?? '.');
@@ -75,20 +87,40 @@ export function workspaceTarget(
   }
   if (!values.workspace.length && projectConfig(directory)) return undefined;
   const { packages, withoutConfig } = discoverWorkspaces(directory);
-  const configless = withoutConfig.flatMap((workspace) => {
-    const sources = configlessSources(workspace.directory);
-    return sources ? [{ ...workspace, sources }] : [];
-  });
-  noteUncheckedWorkspaces(withoutConfig);
-  if (!packages.length && !configless.length) {
+  const selectedPackages = selectWorkspaces<WorkspacePackage | WorkspaceDirectory>(
+    [...packages, ...withoutConfig],
+    directory,
+    values.workspace,
+  );
+  const selectedDirectories = selectedPackages.map(({ directory }) => directory);
+  const selected = selectedPackages.map((workspace) =>
+    'config' in workspace
+      ? workspace
+      : { ...workspace, ...workspacePackageCoverage(workspace.directory, selectedDirectories) },
+  );
+  const unchecked = selected.flatMap((workspace) =>
+    'skippedSources' in workspace && workspace.skippedSources.length ? [workspace] : [],
+  );
+  if (values.fix) requireCompleteWorkspaceSources(unchecked);
+  noteUncheckedWorkspaces(unchecked);
+
+  const chosen = selected.filter((workspace) => 'config' in workspace || workspace.sources.length);
+  if (!chosen.length) {
     if (values.workspace.length)
       throw new Error('--workspace found no workspace package with JavaScript or TypeScript.');
     return undefined;
   }
-  const chosen = selectWorkspaces([...packages, ...configless], directory, values.workspace);
+  // A publishing root joins the scan when no --workspace selector narrows it.
+  const root = values.workspace.length ? undefined : workspaceRootSources(directory);
+  if (root) {
+    if (values.fix) requireCompleteConfiglessSources(directory, root.skippedSources);
+    noteConfiglessCoverage(directory, root.skippedSources);
+    if (root.sources.length) chosen.unshift({ ...root, container: false });
+  }
   return {
     directory,
     configs: chosen.flatMap((workspace) => ('config' in workspace ? [workspace.config] : [])),
+    skippedSources: [...unchecked.flatMap(({ skippedSources }) => skippedSources), ...(root?.skippedSources ?? [])],
     standaloneFiles: chosen.flatMap((workspace) => ('sources' in workspace ? workspace.sources : [])),
     packages: chosen.map(({ name, directory: packageDirectory }) => ({
       name,

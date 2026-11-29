@@ -1,8 +1,8 @@
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { FixtureTsconfig } from '../types/site-fixes.js';
@@ -11,8 +11,7 @@ const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 
 // A project as cloned: sources and config only, no node_modules.
 function uninstalledProject(context: TestContext, tsconfig: FixtureTsconfig) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-uninstalled-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-uninstalled-');
   fs.writeFileSync(path.join(directory, 'tsconfig.json'), JSON.stringify(tsconfig));
   fs.writeFileSync(
     path.join(directory, 'index.ts'),
