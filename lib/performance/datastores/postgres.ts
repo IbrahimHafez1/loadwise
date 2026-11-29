@@ -33,6 +33,14 @@ const nonBatchableCommand =
   /^\s*(?:set|reset|begin|start|commit|end|abort|rollback|savepoint|release|create|drop|alter|truncate|explain|listen|unlisten|notify)\b/i;
 const rowObjectOptions = new Set(['text', 'values', 'name']);
 
+function queryMember(call: CallExpression) {
+  const access = ts.skipOuterExpressions(call.expression);
+  if (ts.isPropertyAccessExpression(access) && access.name.text === 'query') return access;
+  if (!ts.isElementAccessExpression(access)) return;
+  const key = ts.skipOuterExpressions(access.argumentExpression);
+  if (ts.isStringLiteralLike(key) && key.text === 'query') return access;
+}
+
 function literalQueryText(argument: Expression) {
   if (ts.isStringLiteralLike(argument)) return argument.text;
   if (!ts.isObjectLiteralExpression(argument)) return undefined;
@@ -99,13 +107,7 @@ function scansOrderedStatements(owner: RepeatOwner, checker: CheckerAdapter) {
   if (!scope) return false;
   return !!(function visit(node: Node): boolean | undefined {
     if (ts.isFunctionLike(node)) return false;
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'query' &&
-      node.arguments.length &&
-      runsLoopItemAsSql(node, checker)
-    )
+    if (ts.isCallExpression(node) && queryMember(node) && node.arguments.length && runsLoopItemAsSql(node, checker))
       return true;
     return ts.forEachChild(node, visit);
   })(scope);
@@ -160,8 +162,8 @@ function readsProjectedField(queryArgument: Expression, projectionText: string, 
 }
 
 function checkPostgresCall(call: CallExpression, context: PerformanceRuleContext) {
-  const method = call.expression;
-  if (!ts.isPropertyAccessExpression(method) || method.name.text !== 'query' || !call.arguments.length) return;
+  const method = queryMember(call);
+  if (!method || !call.arguments.length) return;
 
   const repeated = context.isRepeated(call);
   const awaited = awaitedResult(call);
@@ -182,7 +184,7 @@ function checkPostgresCall(call: CallExpression, context: PerformanceRuleContext
     shouldReportLoopQuery(call, context.checker)
   ) {
     context.report(
-      method.name,
+      ts.isPropertyAccessExpression(method) ? method.name : method.argumentExpression,
       'pg-query-in-loop',
       'This pg query can run once per iteration, adding a round trip per item. Batch independent reads into one query such as `WHERE id = ANY($1)` and map rows by key; keep scope predicates and the transaction client.',
     );

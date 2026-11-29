@@ -81,6 +81,43 @@ async function load(ids: number[], fake: { query(id: number): { rows: number[] }
   assert.deepEqual(findings, []);
 });
 
+test('pg recognizes static bracket queries in callbacks and leaves dynamic keys alone', () => {
+  const findings = lint(
+    `import { Pool } from 'pg';
+const pool = new Pool();
+const queryOne = (id: number) => pool.query('SELECT id FROM items WHERE id = $1', [id]);
+async function load(ids: number[], method: 'query') {
+  ids.forEach(async (id) => { await pool['query']('SELECT id FROM items WHERE id = $1', [id]); });
+  for (const id of ids) await (pool[('query' as const)])('SELECT id FROM items WHERE id = $1', [id]);
+  for (const id of ids) await pool[method]('SELECT id FROM items WHERE id = $1', [id]);
+  for (const id of ids) await queryOne(id);
+}`,
+    pgFiles,
+  ).filter(({ ruleId }) => ruleId === 'pg-query-in-loop' || ruleId === 'service-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [
+      ['pg-query-in-loop', 5],
+      ['pg-query-in-loop', 6],
+      ['service-query-in-loop', 8],
+    ],
+  );
+});
+
+test('pg leaves ordered SQL application alone when the nested query uses bracket access', () => {
+  const findings = lint(
+    `import type { PoolClient } from 'pg';
+async function apply(client: PoolClient, batches: { statements: string[]; label: string }[]) {
+  for (const batch of batches) {
+    for (const statement of batch.statements) await client['query'](statement);
+    await client.query('INSERT INTO journal(label) VALUES ($1)', [batch.label]);
+  }
+}`,
+    pgFiles,
+  );
+  assert.deepEqual(findings, []);
+});
+
 test('pg suggests counting in SQL for a simple literal SELECT used only for its length', () => {
   const findings = lint(
     `import { Pool } from 'pg';
