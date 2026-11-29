@@ -221,6 +221,14 @@ function isGlobalFetch(callee: Identifier, context: RuleContext): boolean {
   return isUnshadowedGlobal(callee, 'fetch', context.checker);
 }
 
+// A project may declare its own global `fetch`, such as a cache lookup by id. No Fetch call takes these as its URL.
+function isNonUrlPrimitive(argument: Expression, checker: CheckerAdapter): boolean {
+  const nonUrlFlags = ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike;
+  const type = checker.getTypeAtLocation(argument);
+  const members = type.isUnion() && type.types ? type.types : [type];
+  return members.every((member) => (member.flags & nonUrlFlags) !== 0);
+}
+
 function startsRootRelative(text: string): boolean {
   return text.startsWith('/') && !text.startsWith('//');
 }
@@ -412,6 +420,7 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
   if (target.library === 'fetch') {
     if (!isGlobalFetch(target.receiver, context) || isRequestObject(node.arguments[0], context)) return;
     if (isRootRelativeUrl(node.arguments[0], context.checker)) return;
+    if (isNonUrlPrimitive(node.arguments[0], context.checker)) return;
     if (hasEnclosingAbortTimeout(node)) return;
     evidence.raced = isRacedAgainstTimer(node, context.checker);
   } else if (
