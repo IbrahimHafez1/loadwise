@@ -2,9 +2,9 @@
 // read an accumulator's index signature analyse the file instead of skipping it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import type { SourceFile, Statement, VariableStatement } from 'typescript';
 import type { CheckerAdapter, ProgramAdapter } from '../../../lib/shared/types.js';
 import type { SourceAnalyzer } from '../../../lib/performance/types/source-analyzer.js';
@@ -36,8 +36,7 @@ test('a typed reduce spread file is analysed on the native engine', { skip }, ()
 });
 
 test('getIndexInfosOfType returns key type, value type and readonly flag', { skip }, (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-native-index-infos-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-native-index-infos-');
   const file = path.join(directory, 'index.ts');
   fs.writeFileSync(file, 'export declare const byId: { readonly [id: string]: number };\n');
   const capturedInfos: ReturnType<CheckerAdapter['getIndexInfosOfType']>[] = [];

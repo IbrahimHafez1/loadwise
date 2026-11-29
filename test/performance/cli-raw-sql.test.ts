@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import { parseReport } from '../types/cli-report.js';
 
 const bin = path.join(import.meta.dirname, '../../bin/loadwise.js');
 
 test('a one-shot scan loads the SQL parser, so raw SQL index rules report', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-raw-sql-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-raw-sql-');
   const files = {
     'node_modules/pg/package.json': '{ "name": "pg", "types": "index.d.ts" }',
     'node_modules/pg/index.d.ts':

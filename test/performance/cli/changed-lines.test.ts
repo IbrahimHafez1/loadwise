@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { keepChangedFindings, parseChangedLines, fileKey } from '../../../lib/performance/cli/changed-lines.js';
 import { parseReport } from '../../types/cli-report.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
@@ -71,10 +71,7 @@ test('diff headers for names with spaces exclude the Git tab separator', () => {
 });
 
 function gitRepository(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-changed-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-changed-');
   const git = (...args: string[]) =>
     spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: root, encoding: 'utf8' });
   git('init', '-q');
