@@ -203,6 +203,7 @@ function previousAssignment(
   context: SecurityRuleContext,
   symbol: SymbolAdapter,
 ): Expression | undefined {
+  const declaration = symbol.declarations?.[0];
   for (let index = statements.indexOf(use) - 1; index >= 0; index--) {
     const statement = statements[index];
     const assignment = ts.isExpressionStatement(statement) ? unwrap(statement.expression) : undefined;
@@ -214,13 +215,16 @@ function previousAssignment(
       const target = unwrap(assignment.left);
       if (ts.isIdentifier(target) && context.checker.getSymbolAtLocation(target) === symbol) return assignment.right;
     }
-    if (isReassigned(statement, symbol, context.checker)) return;
-
-    const declaration = symbol.declarations?.[0];
-    if (ts.isVariableStatement(statement) && statement.declarationList.declarations.length === 1) {
-      const [binding] = statement.declarationList.declarations;
-      if (binding === declaration) return binding.initializer;
+    const bindings = ts.isVariableStatement(statement) ? statement.declarationList.declarations : undefined;
+    const bindingIndex = bindings?.findIndex((binding) => binding === declaration) ?? -1;
+    if (bindings && bindingIndex !== -1) {
+      // Declarators run left to right, so a later one can replace the initializer's result.
+      const laterWrite = bindings
+        .slice(bindingIndex + 1)
+        .some((binding) => isReassigned(binding, symbol, context.checker));
+      return laterWrite ? undefined : bindings[bindingIndex].initializer;
     }
+    if (isReassigned(statement, symbol, context.checker)) return;
   }
 }
 

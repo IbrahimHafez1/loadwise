@@ -139,3 +139,15 @@ test('escape-replace-incomplete only credits assignments that feed the same rece
     String.raw`export function another(cell: string, plain: string) { cell = plain.replaceAll('\\', '\\\\'); return cell.trim().replaceAll('|', '\\|'); }`,
   ]);
 });
+
+test('escape-replace-incomplete tracks the matching initializer in a declaration list', () => {
+  assertQuiet([
+    String.raw`export function formatCell(cell: string) { let escaped = cell.replaceAll('\\', '\\\\'), label = 'row'; return [label, escaped.replaceAll('|', '\\|')]; }`,
+  ]);
+  assertReported(
+    [
+      String.raw`export function formatCell(cell: string) { let escaped = cell.replaceAll('\\', '\\\\'), label = (escaped = cell); return [label, escaped.replaceAll('|', '\\|')]; }`,
+    ],
+    'leaves backslashes unescaped',
+  );
+});

@@ -25,3 +25,15 @@ export function formatAfterAssignment(cell: string) {
   cell = cell.replaceAll('\\', '\\\\');
   return cell.replaceAll('|', '\\|');
 }
+
+export function formatFromDeclarationList(cell: string) {
+  let escaped = cell.replaceAll('\\', '\\\\'),
+    label = 'row';
+  return [label, escaped.replaceAll('|', '\\|')];
+}
+
+export function formatFromOverwrittenDeclaration(cell: string) {
+  let escaped = cell.replaceAll('\\', '\\\\'),
+    label = (escaped = cell);
+  return [label, escaped.replaceAll('|', '\\|')];
+}
