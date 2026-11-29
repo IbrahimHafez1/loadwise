@@ -204,16 +204,41 @@ function nodeContextRegistration(receiver: Node, checker: ts.TypeChecker): Node 
     : parentRunner;
 }
 
-function optionRunnerKind(
-  expression: Node,
-  checker: ts.TypeChecker,
-): 'node-test' | 'node-suite' | 'vitest' | undefined {
-  const callee = unwrapTestExpression(expression);
-  if (isMemberAccess(callee) && ['concurrent', 'sequential'].includes(focusedMemberName(callee) ?? '')) {
-    if (optionRunnerKind(callee.expression, checker) === 'vitest') return 'vitest';
-    return;
+type OptionRunnerKind = 'node-test' | 'node-suite' | 'vitest';
+
+function optionRunnerExport(moduleName: string, exportName: string): OptionRunnerKind | undefined {
+  if (moduleName === 'node:test') {
+    if (exportName === 'test' || exportName === 'it' || exportName === 'default') return 'node-test';
+    if (exportName === 'describe' || exportName === 'suite') return 'node-suite';
   }
-  if (isMemberAccess(callee) && focusedMemberName(callee) === 'test') {
+  if (moduleName === 'vitest' && FOCUSABLE_RUNNERS.has(exportName)) return 'vitest';
+}
+
+function namespaceOptionRunner(
+  receiver: Node,
+  exportName: string,
+  checker: ts.TypeChecker,
+): OptionRunnerKind | undefined {
+  const identifier = unwrapTestExpression(receiver);
+  if (!ts.isIdentifier(identifier)) return;
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (!declaration || !ts.isNamespaceImport(declaration) || declaration.parent.isTypeOnly) return;
+  const module = declaration.parent.parent.moduleSpecifier;
+  if (ts.isStringLiteral(module)) return optionRunnerExport(module.text, exportName);
+}
+
+function optionRunnerKind(expression: Node, checker: ts.TypeChecker): OptionRunnerKind | undefined {
+  const callee = unwrapTestExpression(expression);
+  if (isMemberAccess(callee)) {
+    const member = focusedMemberName(callee);
+    if (!member) return;
+    if (member === 'concurrent' || member === 'sequential') {
+      if (optionRunnerKind(callee.expression, checker) === 'vitest') return 'vitest';
+      return;
+    }
+    const namespaceRunner = namespaceOptionRunner(callee.expression, member, checker);
+    if (namespaceRunner) return namespaceRunner;
+    if (member !== 'test') return;
     const runner = nodeContextRegistration(callee.expression, checker);
     if (runner && optionRunnerKind(runner, checker) === 'node-test') return 'node-test';
     return;
@@ -223,13 +248,7 @@ function optionRunnerKind(
   if (!declaration) return;
   if (ts.isVariableDeclaration(declaration) && requiresNodeTest(declaration, checker)) return 'node-test';
   const imported = optionRunnerImport(declaration, checker);
-  if (!imported) return;
-  const { moduleName, exportName } = imported;
-  if (moduleName === 'node:test') {
-    if (exportName === 'test' || exportName === 'it' || exportName === 'default') return 'node-test';
-    if (exportName === 'describe' || exportName === 'suite') return 'node-suite';
-  }
-  if (moduleName === 'vitest' && FOCUSABLE_RUNNERS.has(exportName)) return 'vitest';
+  if (imported) return optionRunnerExport(imported.moduleName, imported.exportName);
 }
 
 function optionRunnerImport(

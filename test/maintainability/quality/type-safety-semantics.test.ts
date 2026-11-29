@@ -190,3 +190,26 @@ test('focused-test-committed accepts Vitest suite aliases and dynamic test title
   ].join('\n');
   assert.deepEqual(focusedLines(source), [2, 3, 4, 5]);
 });
+
+test('focused-test-committed resolves Node and Vitest namespace runner options', () => {
+  const source = [
+    "import * as nodeTest from 'node:test';",
+    "import * as vitest from 'vitest';",
+    "import * as ava from 'ava';",
+    'nodeTest.test({ only: true }, () => {});',
+    "nodeTest['it'](title, { only: true }, () => {});",
+    'nodeTest.describe(title, { only: true }, () => {});',
+    'vitest.test(title, { only: true }, () => {});',
+    "vitest['suite'].concurrent(title, { only: true }, () => {});",
+    "nodeTest.test('parent', async (context) => {",
+    '  context.runOnly(true);',
+    "  await context.test('child', { only: true }, () => {});",
+    '});',
+    'vitest.test({ only: true }, () => {});',
+    'nodeTest.mock.test(title, { only: true }, () => {});',
+    'ava.test(title, { only: true }, () => {});',
+    'function inspect(vitest) { vitest.test(title, { only: true }, () => {}); }',
+    'function inspectNode(nodeTest) { nodeTest.test({ only: true }, () => {}); }',
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [4, 5, 6, 7, 8, 11]);
+});
