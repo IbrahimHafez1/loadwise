@@ -3,6 +3,7 @@
 // `Number.isInteger(value)`, or a `switch` case over literals. Every guard is recognised from
 // project syntax, so it applies the same with or without types.
 import { ts } from '../../performance/engine/compiler.js';
+import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isValidation } from '../pg-identifier-guards.js';
 import { filenameValidation, containsSeparator, lacksSeparator } from './filename-guard.js';
 import type {
@@ -35,12 +36,8 @@ interface Guard {
   filename?: boolean;
 }
 
-function stripParentheses(node: Expression): Expression {
-  return ts.skipOuterExpressions(node);
-}
-
 function isLiteral(node: Expression) {
-  const value = stripParentheses(node);
+  const value = unwrapExpression(node);
   return (
     ts.isStringLiteralLike(value) ||
     ts.isNumericLiteral(value) ||
@@ -62,7 +59,7 @@ function equalityKind(operator: SyntaxKind): 'equal' | 'unequal' | undefined {
 // The guarded value is `name` and nothing else.
 function createSubject(symbol: SymbolAdapter, checker: CheckerAdapter): SubjectTest {
   return (node) => {
-    const value = stripParentheses(node);
+    const value = unwrapExpression(node);
     return ts.isIdentifier(value) && checker.getSymbolAtLocation(value) === symbol;
   };
 }
@@ -78,8 +75,8 @@ function pinningComparison(condition: Expression, isSubject: SubjectTest): 'equa
     [condition.right, condition.left],
   ]) {
     if (isSubject(operand) && isLiteral(other)) return kind;
-    const typeOf = stripParentheses(operand);
-    const result = stripParentheses(other);
+    const typeOf = unwrapExpression(operand);
+    const result = unwrapExpression(other);
     if (
       ts.isTypeOfExpression(typeOf) &&
       isSubject(typeOf.expression) &&
@@ -100,7 +97,7 @@ function isBuiltinReference(identifier: Identifier, checker: CheckerAdapter) {
 function isNumberCheck(condition: Expression, isSubject: SubjectTest, checker: CheckerAdapter) {
   if (!ts.isCallExpression(condition) || condition.arguments.length !== 1 || !isSubject(condition.arguments[0]))
     return false;
-  const callee = stripParentheses(condition.expression);
+  const callee = unwrapExpression(condition.expression);
   return (
     ts.isPropertyAccessExpression(callee) &&
     ts.isIdentifier(callee.expression) &&
@@ -119,7 +116,7 @@ function checksSubject(condition: Expression, isSubject: SubjectTest) {
 
 // When `condition` is true, the value is safe.
 function confirms(node: Expression, guard: Guard): boolean {
-  const condition = stripParentheses(node);
+  const condition = unwrapExpression(node);
   if (ts.isBinaryExpression(condition)) {
     const operator = condition.operatorToken.kind;
     if (operator === ts.SyntaxKind.AmpersandAmpersandToken)
@@ -145,7 +142,7 @@ function confirms(node: Expression, guard: Guard): boolean {
 
 // When `condition` is false, the value is safe.
 function rejects(node: Expression, guard: Guard): boolean {
-  const condition = stripParentheses(node);
+  const condition = unwrapExpression(node);
   if (ts.isBinaryExpression(condition)) {
     const operator = condition.operatorToken.kind;
     if (operator === ts.SyntaxKind.BarBarToken)
@@ -224,9 +221,9 @@ function guardedBy(child: Node, parent: Node, accepted: ConditionTest, rejected:
 
 function isReassigned(scope: Node, symbol: SymbolAdapter, checker: CheckerAdapter, properties = false): boolean {
   function isSubject(node: Expression) {
-    let value = stripParentheses(node);
+    let value = unwrapExpression(node);
     while (properties && (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))) {
-      value = stripParentheses(value.expression);
+      value = unwrapExpression(value.expression);
     }
     return ts.isIdentifier(value) && checker.getSymbolAtLocation(value) === symbol;
   }
@@ -390,7 +387,7 @@ function isGuardedUse(identifier: Identifier, use: Node, checker: CheckerAdapter
 }
 
 function impliesEvidence(node: Expression, truth: boolean, evidence: EvidenceTest): boolean {
-  const condition = stripParentheses(node);
+  const condition = unwrapExpression(node);
   if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken)
     return impliesEvidence(condition.operand, !truth, evidence);
   if (ts.isBinaryExpression(condition)) {

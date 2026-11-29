@@ -1,20 +1,19 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { isolateHistory } from '../history-test-state.js';
+import { tempDirectory } from '../temp-project.js';
+import { collidingFileIds, withFileId } from '../file-id-stats.js';
+import { initAgent as runInit } from '../../../lib/shared/agent/agent-init.js';
 
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 isolateHistory();
 
 function tempRoot(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-agent-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-agent-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   return root;
 }
@@ -122,4 +121,19 @@ test('perf agent init and maint agent init write the same single block', (contex
   }
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   assert.equal(text.match(/agent:start/g)?.length, 1);
+});
+
+test('agent init imports AGENTS.md when distinct file ids round to the same number', (context) => {
+  const root = tempRoot(context);
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), '# Claude notes\n');
+  const [agentsId, claudeId] = collidingFileIds;
+  const realStat = fs.statSync;
+  context.mock.method(fs, 'statSync', (filename: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const stats = realStat(filename, options);
+    const name = path.basename(String(filename));
+    if (!stats || (name !== 'AGENTS.md' && name !== 'CLAUDE.md')) return stats;
+    return withFileId(stats, name === 'AGENTS.md' ? agentsId : claudeId);
+  });
+  runInit(root);
+  assert.equal(fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8'), '# Claude notes\n\n@AGENTS.md\n');
 });

@@ -4,8 +4,21 @@ import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import { findingAt, insideNestedFunction, outermostWrapper } from './resource-leaks.js';
+import {
+  isUnshadowedGlobal,
+  resolveImportedBinding,
+  staticMemberName,
+  staticPropertyName,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
 import type { Block, CatchClause, Expression, Identifier, Node, SourceFile, ThrowStatement } from 'typescript';
-import type { Finding } from '../shared/types.js';
+import type { CheckerAdapter, Finding } from '../shared/types.js';
+
+interface CaughtError {
+  name: string;
+  // Undefined without a checker, when references are matched by name.
+  symbol: object | undefined;
+}
 
 // Only the built-in error classes: a domain or HTTP error (AppError, NotFoundException) usually translates a failure on
 // purpose, while a plain Error thrown from a catch block is just a worse copy of the original.
@@ -25,52 +38,102 @@ function ownNodes(block: Block, visit: (node: Node) => void): void {
   });
 }
 
-function caughtName(clause: CatchClause): string | undefined {
+function caughtError(clause: CatchClause, checker: CheckerAdapter | undefined): CaughtError | undefined {
   const binding = clause.variableDeclaration?.name;
-  return binding && ts.isIdentifier(binding) ? binding.text : undefined;
+  if (!binding || !ts.isIdentifier(binding)) return;
+  return { name: binding.text, symbol: checker?.getSymbolAtLocation(binding) };
 }
 
-function mentions(root: Node, name: string): boolean {
+function isGlobal(identifier: Identifier, name: string, checker: CheckerAdapter | undefined): boolean {
+  return checker ? isUnshadowedGlobal(identifier, name, checker) : identifier.text === name;
+}
+
+function isGlobalErrorConstructor(identifier: Identifier, checker: CheckerAdapter | undefined): boolean {
+  if (isGlobal(identifier, identifier.text, checker)) return true;
+  // A merged global interface adds types without introducing a different constructor.
+  const declarations = checker?.getSymbolAtLocation(identifier)?.declarations ?? [];
+  const fromDeclarationFile = (declaration: Node) => declaration.getSourceFile().isDeclarationFile;
+  return (
+    declarations.some(fromDeclarationFile) &&
+    declarations.every((declaration) => fromDeclarationFile(declaration) || ts.isInterfaceDeclaration(declaration))
+  );
+}
+
+function referencedSymbol(identifier: Identifier, checker: CheckerAdapter): object | undefined {
+  const parent = identifier.parent;
+  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
+    ? checker.getShorthandAssignmentValueSymbol(parent)
+    : checker.getSymbolAtLocation(identifier);
+}
+
+// With a checker the binding decides, so a parameter, variable or nested catch that reuses the name is another value.
+function readsCaughtError(
+  node: Node,
+  caught: CaughtError,
+  clause: CatchClause,
+  checker: CheckerAdapter | undefined,
+): node is Identifier {
+  if (!ts.isIdentifier(node) || node.text !== caught.name) return false;
+  if (checker && caught.symbol) return referencedSymbol(node, checker) === caught.symbol;
+  const isPropertyName = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
+  return !isPropertyName && !isShadowedByNestedCatch(node, caught.name, clause);
+}
+
+function mentions(clause: CatchClause, caught: CaughtError, checker: CheckerAdapter | undefined): boolean {
   let found = false;
-  walkNodes(root, (node: Node) => {
-    const isPropertyName = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
-    if (ts.isIdentifier(node) && node.text === name && !isPropertyName) found = true;
+  walkNodes(clause.block, (node: Node) => {
+    if (readsCaughtError(node, caught, clause, checker)) found = true;
   });
   return found;
 }
 
-function constructedName(thrown: Expression): string | undefined {
-  // `throw Error('x')` constructs the same error as `throw new Error('x')`; parentheses change nothing.
-  const expression = ts.skipOuterExpressions(thrown);
+// The built-in error class `thrown` constructs. `throw Error('x')` constructs the same error as `throw new Error('x')`.
+function builtInErrorConstructed(thrown: Expression, checker: CheckerAdapter | undefined): string | undefined {
+  const expression = unwrapExpression(thrown);
   if (!ts.isNewExpression(expression) && !ts.isCallExpression(expression)) return;
-  const callee = ts.skipOuterExpressions(expression.expression);
-  if (ts.isIdentifier(callee)) return callee.text;
+  const callee = unwrapExpression(expression.expression);
+  if (ts.isIdentifier(callee))
+    return builtInError.test(callee.text) && isGlobalErrorConstructor(callee, checker) ? callee.text : undefined;
   // Only `globalThis.Error` is certainly the built-in; `domain.Error` is a domain constructor.
-  if (!ts.isPropertyAccessExpression(callee)) return;
-  const owner = ts.skipOuterExpressions(callee.expression);
-  return ts.isIdentifier(owner) && globalObjectName.test(owner.text) ? callee.name.text : undefined;
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  const name = staticMemberName(callee);
+  const owner = unwrapExpression(callee.expression);
+  const isGlobalObject =
+    ts.isIdentifier(owner) && globalObjectName.test(owner.text) && isGlobal(owner, owner.text, checker);
+  return name !== undefined && builtInError.test(name) && isGlobalObject ? name : undefined;
 }
 
 // `new Error('x', { cause: previous })` already keeps a cause, just not the caught one.
-function carriesCause(thrown: Expression): boolean {
-  const expression = ts.skipOuterExpressions(thrown);
+function mayCarryCause(thrown: Expression, constructorName: string): boolean {
+  const expression = unwrapExpression(thrown);
   if (!ts.isNewExpression(expression) && !ts.isCallExpression(expression)) return false;
-  return (expression.arguments ?? []).some(
-    (argument) =>
-      ts.isObjectLiteralExpression(argument) &&
-      argument.properties.some((property) => property.name?.getText() === 'cause'),
+  const optionsIndex = constructorName === 'AggregateError' ? 2 : 1;
+  // A spread can supply the options or shift a later argument into that position.
+  if (expression.arguments?.slice(0, optionsIndex + 1).some(ts.isSpreadElement)) return true;
+  const argument = expression.arguments?.[optionsIndex];
+  if (!argument) return false;
+  const options = unwrapExpression(argument);
+  return (
+    ts.isObjectLiteralExpression(options) &&
+    options.properties.some((property) => staticPropertyName(property.name) === 'cause')
   );
 }
-
-function checkRethrowWithoutCause(clause: CatchClause, sourceFile: SourceFile, file: string, findings: Finding[]) {
-  const name = caughtName(clause);
+function checkRethrowWithoutCause(
+  clause: CatchClause,
+  sourceFile: SourceFile,
+  file: string,
+  checker: CheckerAdapter | undefined,
+  findings: Finding[],
+) {
+  const caught = caughtError(clause, checker);
   // An underscore name says the value is unused on purpose; any other use in the block means the code looked at it.
-  if (name === undefined || name.startsWith('_') || mentions(clause.block, name)) return;
+  if (caught === undefined || caught.name.startsWith('_') || mentions(clause, caught, checker)) return;
+  const { name } = caught;
   // A block that does anything besides throw (reports to the user, cleans up) is translating the failure on purpose.
   const [statement] = clause.block.statements;
   if (clause.block.statements.length !== 1 || !ts.isThrowStatement(statement) || !statement.expression) return;
-  const created = constructedName(statement.expression);
-  if (created !== undefined && builtInError.test(created) && !carriesCause(statement.expression))
+  const created = builtInErrorConstructed(statement.expression, checker);
+  if (created !== undefined && !mayCarryCause(statement.expression, created))
     findings.push(
       findingAt(
         sourceFile,
@@ -82,23 +145,32 @@ function checkRethrowWithoutCause(clause: CatchClause, sourceFile: SourceFile, f
     );
 }
 
-function isErrorValue(expression: Expression): string | undefined {
-  const value = ts.skipOuterExpressions(expression);
+function nonErrorValueKind(expression: Expression, checker: CheckerAdapter | undefined): string | undefined {
+  const value = unwrapExpression(expression);
   if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return 'a string';
   if (ts.isNumericLiteral(value) || ts.isBigIntLiteral(value)) return 'a number';
-  if (ts.isPrefixUnaryExpression(value) && isErrorValue(value.operand) === 'a number') return 'a number';
-  if (ts.isIdentifier(value) && value.text === 'undefined') return 'undefined';
+  if (ts.isPrefixUnaryExpression(value) && nonErrorValueKind(value.operand, checker) === 'a number') return 'a number';
+  if (ts.isIdentifier(value) && isGlobal(value, 'undefined', checker)) return 'undefined';
   if (ts.isObjectLiteralExpression(value)) return 'an object literal';
   if (ts.isArrayLiteralExpression(value)) return 'an array';
   if (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword) return 'a boolean';
   if (value.kind === ts.SyntaxKind.NullKeyword) return 'null';
   if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken)
-    return isErrorValue(value.left) === 'a string' || isErrorValue(value.right) === 'a string' ? 'a string' : undefined;
+    return nonErrorValueKind(value.left, checker) === 'a string' ||
+      nonErrorValueKind(value.right, checker) === 'a string'
+      ? 'a string'
+      : undefined;
   return undefined;
 }
 
-function checkThrowNonError(node: ThrowStatement, sourceFile: SourceFile, file: string, findings: Finding[]) {
-  const kind = node.expression && isErrorValue(node.expression);
+function checkThrowNonError(
+  node: ThrowStatement,
+  sourceFile: SourceFile,
+  file: string,
+  checker: CheckerAdapter | undefined,
+  findings: Finding[],
+) {
+  const kind = node.expression && nonErrorValueKind(node.expression, checker);
   if (!kind) return;
   findings.push(
     findingAt(
@@ -114,10 +186,10 @@ function checkThrowNonError(node: ThrowStatement, sourceFile: SourceFile, file: 
 function isFailureLog(node: Node): boolean {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
   if (!failureLogMethods.has(node.expression.name.text)) return false;
-  let receiver = ts.skipOuterExpressions(node.expression.expression);
+  let receiver = unwrapExpression(node.expression.expression);
   while (ts.isPropertyAccessExpression(receiver)) {
     if (loggerName.test(receiver.name.text)) return true;
-    receiver = ts.skipOuterExpressions(receiver.expression);
+    receiver = unwrapExpression(receiver.expression);
   }
   return ts.isIdentifier(receiver) && loggerName.test(receiver.text);
 }
@@ -134,7 +206,11 @@ function isTypeGuard(reference: Identifier): boolean {
 function isMessageRead(reference: Identifier): boolean {
   const value = outermostWrapper(reference);
   const access = value.parent;
-  return ts.isPropertyAccessExpression(access) && access.expression === value && access.name.text === 'message';
+  return (
+    (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) &&
+    access.expression === value &&
+    staticMemberName(access) === 'message'
+  );
 }
 
 function enclosingFailureLog(reference: Node, block: Block): Node | undefined {
@@ -142,11 +218,33 @@ function enclosingFailureLog(reference: Node, block: Block): Node | undefined {
     if (isFailureLog(current)) return current;
 }
 
-function exitsOrThrows(block: Block): boolean {
+// The global `process` or the `process` module (`import proc from 'node:process'`); a local `process` is another object.
+function isProcess(node: Node, checker: CheckerAdapter | undefined): boolean {
+  if (!ts.isIdentifier(node)) return false;
+  if (!checker) return node.text === 'process';
+  if (isUnshadowedGlobal(node, 'process', checker)) return true;
+  const binding = resolveImportedBinding(node, checker);
+  return (
+    binding?.module === 'process' &&
+    (binding.exported === '*' ||
+      (binding.exported === 'default' && resolveImportedBinding(node, checker, { allowRequire: false }) !== undefined))
+  );
+}
+
+function isProcessExit(node: Node, checker: CheckerAdapter | undefined): boolean {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = unwrapExpression(node.expression);
+  return (
+    (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+    staticMemberName(callee) === 'exit' &&
+    isProcess(unwrapExpression(callee.expression), checker)
+  );
+}
+
+function exitsOrThrows(block: Block, checker: CheckerAdapter | undefined): boolean {
   let exits = false;
   ownNodes(block, (node: Node) => {
-    if (ts.isThrowStatement(node)) exits = true;
-    if (ts.isCallExpression(node) && node.expression.getText() === 'process.exit') exits = true;
+    if (ts.isThrowStatement(node) || isProcessExit(node, checker)) exits = true;
   });
   return exits;
 }
@@ -154,18 +252,23 @@ function exitsOrThrows(block: Block): boolean {
 // A nested catch that reuses the name declares its own binding, so its references are not the outer error.
 function isShadowedByNestedCatch(node: Node, name: string, outer: CatchClause): boolean {
   for (let current: Node | undefined = node; current && current !== outer.block; current = current.parent)
-    if (ts.isCatchClause(current) && caughtName(current) === name) return true;
+    if (ts.isCatchClause(current) && caughtError(current, undefined)?.name === name) return true;
   return false;
 }
 
-function checkLoggedWithoutStack(clause: CatchClause, sourceFile: SourceFile, file: string, findings: Finding[]) {
-  const name = caughtName(clause);
-  if (name === undefined || exitsOrThrows(clause.block)) return;
+function checkLoggedWithoutStack(
+  clause: CatchClause,
+  sourceFile: SourceFile,
+  file: string,
+  checker: CheckerAdapter | undefined,
+  findings: Finding[],
+) {
+  const caught = caughtError(clause, checker);
+  if (caught === undefined || exitsOrThrows(clause.block, checker)) return;
+  const { name } = caught;
   const references: Identifier[] = [];
   walkNodes(clause.block, (node: Node) => {
-    const isPropertyName = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
-    if (ts.isIdentifier(node) && node.text === name && !isPropertyName && !isShadowedByNestedCatch(node, name, clause))
-      references.push(node);
+    if (readsCaughtError(node, caught, clause, checker)) references.push(node);
   });
   const logReads = references.filter((reference) => !isTypeGuard(reference));
   if (!logReads.length || !logReads.every(isMessageRead)) return;
@@ -182,14 +285,15 @@ function checkLoggedWithoutStack(clause: CatchClause, sourceFile: SourceFile, fi
   );
 }
 
-function checkErrorValues(sourceFile: SourceFile, file: string): Finding[] {
+// Without a checker, names stand for their globals and catch-variable references are matched by name.
+function checkErrorValues(sourceFile: SourceFile, file: string, checker?: CheckerAdapter): Finding[] {
   if (isIgnoredSource(sourceFile, file) || looseFolder.test(file.replaceAll('\\', '/'))) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isCatchClause(node)) {
-      checkRethrowWithoutCause(node, sourceFile, file, findings);
-      checkLoggedWithoutStack(node, sourceFile, file, findings);
-    } else if (ts.isThrowStatement(node)) checkThrowNonError(node, sourceFile, file, findings);
+      checkRethrowWithoutCause(node, sourceFile, file, checker, findings);
+      checkLoggedWithoutStack(node, sourceFile, file, checker, findings);
+    } else if (ts.isThrowStatement(node)) checkThrowNonError(node, sourceFile, file, checker, findings);
   });
   return findings;
 }

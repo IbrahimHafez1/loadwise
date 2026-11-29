@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -19,6 +17,7 @@ import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
 
 import type { ReportEntry } from '../../lib/shared/types/report-formats.js';
+import { tempProject } from './temp-project.js';
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const bytesPerGigabyte = 1024 ** 3;
 const tinyHeapOption = '--max-old-space-size=8';
@@ -26,10 +25,7 @@ const findingSource =
   'export function check(keys: string[], raw: string) { const ids: string[] = JSON.parse(raw); return keys.map(key => ids.includes(key)); }';
 
 function project(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-check-failures-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
-  return root;
+  return tempProject(context, files, { isolate: false, prefix: 'loadwise-check-failures-' });
 }
 
 function quietProject(context: TestContext) {

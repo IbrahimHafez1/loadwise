@@ -190,3 +190,66 @@ test('a missing `types` entry is noted on stderr instead of aborting the native 
   assert.match(result.stderr, /Note: type libraries not installed \(vitest\/globals\)/);
   assert.equal(JSON.parse(result.stdout).scannedFiles, 1);
 });
+
+test(
+  'native CLI reports mutable crash listener files and Angular templates like the JS engine',
+  { skip },
+  (context) => {
+    const directory = tempDirectory(context, 'loadwise-native-parity-');
+    const inputs = {
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          target: 'es2022',
+          module: 'commonjs',
+          strict: true,
+          experimentalDecorators: true,
+          types: [],
+        },
+        include: ['src'],
+      }),
+      'node_modules/@angular/core/index.d.ts': 'export declare function Component(metadata: object): ClassDecorator;',
+      'src/node.d.ts': 'declare const process: { on(event: string, listener: (error: unknown) => void): void };',
+      'src/handler.ts': [
+        'let onCrash = (error: unknown) => { console.error(error); };',
+        "process.on('uncaughtException', onCrash);",
+        'export async function run(work: () => Promise<void>) { try { await work(); } catch {} }',
+      ].join('\n'),
+      'src/widget.ts': [
+        "import { Component } from '@angular/core';",
+        "@Component({ selector: 'app-widget', templateUrl: './widget.html' })",
+        'export class Widget {}',
+      ].join('\n'),
+      'src/widget.html': '<li *ngFor="let item of items">{{ item }}</li>',
+    };
+    for (const [name, contents] of Object.entries(inputs)) {
+      const file = path.join(directory, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, contents);
+    }
+
+    function scan(checker: string, engine: string) {
+      const result = spawnSync(process.execPath, [bin, checker, '-p', '.', '--engine', engine, '--json'], {
+        cwd: directory,
+        encoding: 'utf8',
+      });
+      assert.equal(result.status, 1, result.stderr);
+      const report: { findings: Finding[]; skippedFiles?: unknown[] } = JSON.parse(result.stdout);
+      assert.deepEqual(report.skippedFiles ?? [], [], checker);
+      return report.findings.map(({ ruleId, file, line }) => ({ ruleId, file: file && path.basename(file), line }));
+    }
+
+    for (const [checker, expected] of [
+      ['rel', { ruleId: 'swallowed-error', file: 'handler.ts', line: 3 }],
+      ['perf', { ruleId: 'angular-ngfor-missing-trackby', file: 'widget.ts', line: 2 }],
+    ] as const) {
+      const native = scan(checker, 'native');
+      assert.deepEqual(native, scan(checker, 'js'), checker);
+      assert.ok(
+        native.some(
+          ({ ruleId, file, line }) => ruleId === expected.ruleId && file === expected.file && line === expected.line,
+        ),
+        JSON.stringify(native),
+      );
+    }
+  },
+);

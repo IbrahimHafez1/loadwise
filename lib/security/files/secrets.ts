@@ -1,5 +1,6 @@
 // committed-secret: credentials in tracked files. Messages name the key and a four-character
 // prefix, never the value.
+import { testPathKind } from '../../shared/analysis/execution-context.js';
 import {
   isDefaultPassword,
   isSecretKey,
@@ -13,7 +14,8 @@ import type { FileFinding, FileFindingBody } from '../types/file-finding.js';
 
 const ruleId = 'committed-secret';
 const templateEnvSuffix = /\.(?:example|sample|template|dist)$/i;
-const testFileName = /(?:^|[._-])(?:test|tests|mock|fake|e2e|emulated)(?:[._-]|$)/i;
+// Non-source environment filenames, mocks and fakes also use these markers.
+const testEnvironmentName = /(?:^|[._-])(?:test|tests|mock|fake|e2e|emulated)(?:[._-]|$)/i;
 // A file that declares itself a local or test environment holds that environment's values.
 const developmentEnvironment =
   /^\s*(?:export\s+)?NODE_ENV\s*=\s*["']?(?:local|development|dev|test)["']?\s*(?:#.*)?$/im;
@@ -111,7 +113,7 @@ function envEntryFinding(
 }
 
 function fileContextReason(baseName: string, text: string, readsEntries: boolean) {
-  if (testFileName.test(baseName)) return testEnvReason;
+  if (testPathKind(baseName) || testEnvironmentName.test(baseName)) return testEnvReason;
   return readsEntries && developmentEnvironment.test(text) ? developmentEnvReason : undefined;
 }
 
