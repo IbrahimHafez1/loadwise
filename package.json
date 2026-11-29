@@ -1,6 +1,6 @@
 {
   "name": "loadwise",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "description": "Pre-ship checks for TypeScript and JavaScript: N+1 queries and missing indexes, unsafe migrations, unhandled errors, React, Vue and Angular render bugs, security and accessibility, with reviewable fixes.",
   "license": "Apache-2.0",
@@ -12,7 +12,11 @@
   "bugs": {
     "url": "https://github.com/IbrahimHafez1/loadwise/issues"
   },
-  "homepage": "https://github.com/IbrahimHafez1/loadwise#readme",
+  "homepage": "https://loadwise.mintlify.app/",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/IbrahimHafez1"
+  },
   "keywords": [
     "loadwise",
     "performance",

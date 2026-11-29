@@ -1,9 +1,9 @@
 {
   "name": "loadwise",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Runs the project's local loadwise checkers on each file Claude edits and sends findings back with their fix commands.",
   "author": { "name": "Ibrahim Hafez" },
-  "homepage": "https://github.com/IbrahimHafez1/loadwise#readme",
+  "homepage": "https://loadwise.mintlify.app/",
   "repository": "https://github.com/IbrahimHafez1/loadwise",
   "keywords": ["performance", "reliability", "maintainability", "security", "accessibility", "static-analysis"]
 }

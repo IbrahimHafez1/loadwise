@@ -641,6 +641,15 @@
       "source": "An inventory update defaults on any read or parse failure and overwrites a recoverable inventory file."
     },
     {
+      "id": "loadwise-dismissals-parse-reset",
+      "pillar": "rel",
+      "ruleId": "parse-failure-resets-file",
+      "project": "loadwise-dismissals-parse-reset",
+      "file": "index.js",
+      "line": 14,
+      "source": "Sourcery on Loadwise #36: lib/editor/dismissals.ts treated a .loadwise/dismissed.json that did not parse as empty, then wrote the empty state back over the user's recoverable data"
+    },
+    {
       "id": "loadwise-handler-whitespace-redos",
       "pillar": "sec",
       "ruleId": "regex-catastrophic-backtracking",
