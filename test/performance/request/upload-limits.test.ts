@@ -214,3 +214,38 @@ export const g = FileInterceptor('file', { limits: { fileSize: undefined, ...sha
 `,
   );
 });
+
+test('stays quiet on inherited limits and fileSize', (context) => {
+  assertMarkedLines(
+    context,
+    `import multer from 'multer';
+const inheritedLimit = { fileSize: 5 };
+const inheritedOptions = { limits: inheritedLimit };
+export const outerInherited = multer({ __proto__: inheritedOptions, ...{} });
+export const innerInherited = multer({ limits: { __proto__: inheritedLimit, ...{} } });
+export const ownLimit = multer({ __proto__: inheritedOptions, limits: { fileSize: 5 } });
+export const ownUnset = multer({ __proto__: inheritedOptions, limits: undefined }); // reported
+export const nullPrototype = multer({ __proto__: null, ...{} }); // reported
+export const computedPrototypeKey = multer({ ['__proto__']: inheritedOptions }); // reported
+export const unspreadPrototype = multer({ ...{ __proto__: inheritedOptions } }); // reported
+`,
+  );
+});
+
+test('keeps accessor-backed spread values unknown', (context) => {
+  assertMarkedLines(
+    context,
+    `import multer from 'multer';
+export const directGetter = multer({ get limits() { return { fileSize: 5 }; } });
+export const nestedGetter = multer({ limits: { get fileSize() { return 5; } } });
+export const spreadGetter = multer({ limits: { ...{
+  get files() { this.fileSize = 5; return 1; },
+  fileSize: undefined,
+} } });
+export const nestedSpreadGetter = multer({ ...{
+  ...{ get storage() { this.limits = { fileSize: 5 }; return undefined; }, limits: undefined },
+} });
+export const unrelatedGetter = multer({ get storage() { return undefined; } }); // reported
+`,
+  );
+});

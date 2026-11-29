@@ -4,9 +4,10 @@ import {
   resolveImportedBinding,
   staticFalsy,
   staticMemberName,
+  staticPropertyName,
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
-import type { CallExpression, Expression, Identifier, SourceFile } from 'typescript';
+import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 interface UploadHelper {
@@ -73,19 +74,50 @@ function isUnsetValue(value: Expression, checker: CheckerAdapter): boolean {
   );
 }
 
+// A getter can run while its object is spread and change which values subsequently get copied.
+function hasSpreadGetter(object: ObjectLiteralExpression): boolean {
+  const pending = [object];
+  for (let current = pending.pop(); current; current = pending.pop()) {
+    for (const property of current.properties) {
+      if (current !== object && ts.isGetAccessorDeclaration(property)) return true;
+      if (!ts.isSpreadAssignment(property)) continue;
+      const spread = unwrapExpression(property.expression);
+      if (ts.isObjectLiteralExpression(spread)) pending.push(spread);
+    }
+  }
+  return false;
+}
+
+function hasUnknownPrototype(object: ObjectLiteralExpression): boolean {
+  return object.properties.some(
+    (property) =>
+      ts.isPropertyAssignment(property) &&
+      !ts.isComputedPropertyName(property.name) &&
+      staticPropertyName(property.name) === '__proto__' &&
+      unwrapExpression(property.initializer).kind !== ts.SyntaxKind.NullKeyword,
+  );
+}
+
+// Multer reads these keys normally, so a missing own property may still have an inherited value.
+function uploadProperty(object: ObjectLiteralExpression, key: 'limits' | 'fileSize') {
+  if (hasSpreadGetter(object)) return 'unknown';
+  const property = effectiveProperty(object, key);
+  return property === undefined && hasUnknownPrototype(object) ? 'unknown' : property;
+}
+
 // 'limited' when fileSize is set or cannot be judged statically, otherwise 'missing'. The last write
 // of each key decides; busboy reads any falsy `limits` as none.
 function limitStatus(options: Expression | undefined, checker: CheckerAdapter): 'limited' | 'missing' {
   if (!options) return 'missing';
   const literal = unwrapExpression(options);
   if (!ts.isObjectLiteralExpression(literal)) return 'limited';
-  const limits = effectiveProperty(literal, 'limits');
+  const limits = uploadProperty(literal, 'limits');
   if (!limits) return 'missing';
   if (limits === 'unknown' || !ts.isPropertyAssignment(limits)) return 'limited';
   if (staticFalsy(limits.initializer, checker)) return 'missing';
   const limitsLiteral = unwrapExpression(limits.initializer);
   if (!ts.isObjectLiteralExpression(limitsLiteral)) return 'limited';
-  const fileSize = effectiveProperty(limitsLiteral, 'fileSize');
+  const fileSize = uploadProperty(limitsLiteral, 'fileSize');
   if (!fileSize) return 'missing';
   if (fileSize === 'unknown' || !ts.isPropertyAssignment(fileSize)) return 'limited';
   return isUnsetValue(fileSize.initializer, checker) ? 'missing' : 'limited';
