@@ -219,12 +219,38 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
   let ends = false;
   let exitCodeRetained = false;
   const visitedHelpers = new Set<Node>();
+  const pendingMicrotasks: { callback: Node; callSites: readonly CallExpression[]; inExitCodeValue: boolean }[] = [];
+  // Keep recursively scheduled callbacks bounded without deduplicating separate queue entries.
+  const maxNestedMicrotasks = 32;
+  let nestedMicrotasks = 0;
+  let microtaskCallSites: readonly CallExpression[] = [];
+  const queuesMicrotask = (call: CallExpression) =>
+    isUnshadowedGlobal(unwrapExpression(call.expression), 'queueMicrotask', checker);
+  const enqueueMicrotask = (call: CallExpression, inExitCodeValue: boolean): void => {
+    const argument = unwrapExpression(call.arguments[0]);
+    if (argument === undefined || microtaskCallSites.includes(call)) return;
+    const callback = ts.isFunctionLike(argument) ? argument : localFunction(argument, handler, checker);
+    if (callback === undefined) return;
+    if (microtaskCallSites.length > 0) {
+      if (nestedMicrotasks >= maxNestedMicrotasks) return;
+      nestedMicrotasks++;
+    }
+    pendingMicrotasks.push({ callback, callSites: [...microtaskCallSites, call], inExitCodeValue });
+  };
   const visitChildren = (node: Node, swallowed: boolean, inExitCodeValue = false): void => {
     ts.forEachChild(node, (child) => {
       const callbackName =
         ts.isFunctionLike(child) && ts.isCallExpression(child.parent)
           ? deferredCallbackName(child.parent, checker)
           : undefined;
+      // The registered inline function is evaluated now but its body only runs from the queue.
+      if (
+        ts.isCallExpression(node) &&
+        node.arguments[0] === child &&
+        queuesMicrotask(node) &&
+        ts.isFunctionLike(unwrapExpression(node.arguments[0]))
+      )
+        return;
       visit(
         child,
         isPromiseExecutor(child, checker) ||
@@ -235,12 +261,16 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
       );
     });
   };
-  const visitHelper = (helper: Node, swallowed: boolean): void => {
+  const visitHelper = (helper: Node, swallowed: boolean, inExitCodeValue = false): void => {
     if (visitedHelpers.has(helper)) return;
     visitedHelpers.add(helper);
-    visitChildren(helper, swallowed || isAsyncFunction(helper));
+    visitChildren(helper, swallowed || isAsyncFunction(helper), inExitCodeValue);
   };
-  const visitCalledHelpers = (call: CallExpression, swallowed: boolean): void => {
+  const visitCalledHelpers = (call: CallExpression, swallowed: boolean, inExitCodeValue: boolean): void => {
+    if (queuesMicrotask(call)) {
+      enqueueMicrotask(call, inExitCodeValue);
+      return;
+    }
     const callee = localFunction(call.expression, handler, checker);
     if (callee) visitHelper(callee, swallowed);
     const name = deferredCallbackName(call, checker);
@@ -264,11 +294,18 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
       if (node.catchClause) visit(node.catchClause, swallowed || cancelsThrow, inExitCodeValue);
       if (node.finallyBlock) visit(node.finallyBlock, swallowed, inExitCodeValue);
     } else {
-      if (ts.isCallExpression(node)) visitCalledHelpers(node, swallowed);
+      if (ts.isCallExpression(node)) visitCalledHelpers(node, swallowed, inExitCodeValue);
       visitChildren(node, swallowed, inExitCodeValue);
     }
   };
   visitChildren(handler, isAsyncFunction(handler));
+  // Queued microtasks run after the handler's synchronous writes, in the order they were queued.
+  for (const { callback, callSites, inExitCodeValue } of pendingMicrotasks) {
+    if (ends) break;
+    microtaskCallSites = callSites;
+    visitedHelpers.clear();
+    visitHelper(callback, false, inExitCodeValue);
+  }
   return ends || exitCodeRetained;
 }
 

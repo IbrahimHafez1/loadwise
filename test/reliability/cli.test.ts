@@ -162,6 +162,10 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
       "process['on']('uncaughtException', () => { process.exitCode = void (1 || process.exit(1)); });",
       "process['on']('uncaughtException', () => { process.exitCode = void (1 ? 0 : process.exit(1)); });",
       "process['on']('uncaughtException', () => { process.exitCode = void (false ?? process.exit(1)); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void queueMicrotask(() => { process.exitCode = 1; }); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (() => { process.exitCode = 1; })(); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void queueMicrotask((() => { process.exitCode = 1; })); });",
+      "process['on']('uncaughtException', () => { const mark = () => { process.exitCode = 1; }; queueMicrotask(mark); queueMicrotask(() => { process.exitCode = undefined; }); queueMicrotask(mark); });",
     ].join('\n'),
   );
   const scan = loadwise(directory, 'rel', '--engine', engine, '--json');
@@ -186,6 +190,7 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
       ['uncaught-exception-continues', 18],
       ['uncaught-exception-continues', 19],
       ['uncaught-exception-continues', 20],
+      ['uncaught-exception-continues', 22],
     ],
   );
 });

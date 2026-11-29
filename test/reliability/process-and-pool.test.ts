@@ -361,3 +361,22 @@ test('uncaught-exception-continues ignores short-circuited exit-code operands', 
     [1, 2, 3, 4, 5, 6],
   );
 });
+
+test('uncaught-exception-continues orders exit-code writes from eager and queued right-hand sides', () => {
+  const source = [
+    "process.on('uncaughtException', () => { process.exitCode = void queueMicrotask(() => { process.exitCode = 1; }); });",
+    "process.on('uncaughtException', () => { const mark = () => { process.exitCode = 1; }; process.exitCode = void queueMicrotask(mark); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (() => { process.exitCode = 1; })(); });",
+    "process.on('uncaughtException', () => { process.exitCode = void 0; });",
+    "process.on('uncaughtException', () => { process.exitCode = void queueMicrotask(() => { process.exitCode = undefined; }); process.exitCode = 1; });",
+    "process.on('uncaughtException', () => { process.exitCode = void queueMicrotask(() => { process.exitCode = 1; }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+    "process.on('uncaughtException', () => { const queueMicrotask = (run: () => void) => run(); process.exitCode = void queueMicrotask(() => { process.exitCode = 1; }); });",
+    "process.on('uncaughtException', () => { process.exitCode = void queueMicrotask((() => { process.exitCode = 1; })); });",
+    "process.on('uncaughtException', () => { const mark = () => { process.exitCode = 1; }; queueMicrotask(mark); queueMicrotask(() => { process.exitCode = undefined; }); queueMicrotask(mark); });",
+    "process.on('uncaughtException', () => { const repeat = () => { queueMicrotask(repeat); }; queueMicrotask(repeat); });",
+  ].join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    [3, 4, 5, 6, 7, 10],
+  );
+});
