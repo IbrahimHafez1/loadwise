@@ -202,6 +202,22 @@ test('stays silent on a shadowed JSON and on fields destructured from internal v
   for (const source of quiet) assert.deepEqual(parse(source), [], source);
 });
 
+test('recognizes a field of a decorated body parameter named req', () => {
+  const source = [
+    'declare function Post(): any; declare function Body(): any;',
+    'export class Decoder {',
+    '  @Post() decode(@Body() req: { raw: string }) {',
+    '    const { raw } = req;',
+    '    return JSON.parse(raw);',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    parse(source).map((finding) => finding.line),
+    [5],
+  );
+});
+
 test('traces the destructured request binding rather than a same-name binding', () => {
   const source = [
     'export function decode(raw: string, req: any) {',

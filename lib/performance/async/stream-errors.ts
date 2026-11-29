@@ -523,12 +523,12 @@ function destructuredRequestField(
   if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer) return;
   const source = unwrapExpression(variable.initializer);
   const field = element.propertyName ? staticPropertyName(element.propertyName) : element.name.text;
-  if (
-    ts.isIdentifier(source) &&
-    REQUEST_OBJECT.test(source.text) &&
-    checker.getSymbolAtLocation(source)?.declarations?.some(ts.isParameter)
-  )
-    return field !== undefined && REQUEST_MEMBERS.has(field) ? 'request' : undefined;
+  if (ts.isIdentifier(source)) {
+    const parameter = checker.getSymbolAtLocation(source)?.declarations?.find(ts.isParameter);
+    if (parameter && hasRequestDecorator(parameter)) return 'request';
+    if (parameter && REQUEST_OBJECT.test(source.text))
+      return field !== undefined && REQUEST_MEMBERS.has(field) ? 'request' : undefined;
+  }
   return outsideInput(source, checker, depth + 1) === 'request' ? 'request' : undefined;
 }
 

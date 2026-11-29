@@ -53,7 +53,7 @@ function isTwoStepStringify(argument: Expression, parse: CallExpression, checker
   if (
     repeatOwner
       ? findRepeatOwner(declaration.initializer, checker) !== repeatOwner
-      : enclosingRequestHandler(declaration.initializer) !== enclosingRequestHandler(parse)
+      : ts.findAncestor(declaration, ts.isFunctionLike) !== ts.findAncestor(parse, ts.isFunctionLike)
   )
     return false;
   const scope = ts.findAncestor(declaration, (node) => ts.isBlock(node) || ts.isSourceFile(node));

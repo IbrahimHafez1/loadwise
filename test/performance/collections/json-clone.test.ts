@@ -96,3 +96,21 @@ test('ignores a stringified value hoisted outside the parse loop', () => {
   );
   assert.deepEqual(findings, []);
 });
+
+test('reports a two-step clone in the handler but skips parsing in a deferred callback', () => {
+  const findings = check(
+    [
+      'declare function defer(callback: () => unknown): void;',
+      'export function run(req: any, res: any) {',
+      '  const snapshot = JSON.stringify(req.body);',
+      '  defer(() => JSON.parse(snapshot));',
+      '  const text = JSON.stringify(req.body);',
+      '  return res.json(JSON.parse(text));',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [6],
+  );
+});
