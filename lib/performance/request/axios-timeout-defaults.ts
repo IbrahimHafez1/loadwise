@@ -47,6 +47,7 @@ const defaultTimeoutScopes = new WeakMap<Block | SourceFile, AxiosTimeoutScope>(
 const conciseBodyMutations = new WeakMap<Expression, boolean>();
 type AxiosCallMutation = 'none' | 'timeout' | 'defaults' | 'limited';
 const localHelperMutations = new WeakMap<Block | Expression, AxiosCallMutation>();
+const detachedHelperMutations = new WeakMap<Block | Expression, AxiosCallMutation>();
 const reassignedBindings = new WeakMap<SourceFile, WeakSet<Node>>();
 const defaultsBindings = new WeakMap<Node, DefaultsIdentity>();
 
@@ -147,12 +148,7 @@ function objectAssignMutation(
   if (!mayWrite) return 'none';
   if (replacesDefaults) return 'defaults';
   const source = sources.length === 1 ? unwrapExpression(sources[0]) : undefined;
-  if (
-    isAxiosDefaultsMember(receiver, checker) &&
-    source &&
-    ts.isObjectLiteralExpression(source) &&
-    source.properties.length === 1
-  ) {
+  if (source && ts.isObjectLiteralExpression(source) && source.properties.length === 1) {
     const [property] = source.properties;
     if (
       ts.isPropertyAssignment(property) &&
@@ -190,13 +186,13 @@ function isReassigned(declaration: Node, checker: CheckerAdapter): boolean {
   return bindings.has(declaration);
 }
 
-function localHelperMutation(call: CallExpression, checker: CheckerAdapter): AxiosCallMutation {
+function resolveLocalHelper(call: CallExpression, checker: CheckerAdapter) {
   const callee = unwrapExpression(call.expression);
-  if (!ts.isIdentifier(callee)) return 'none';
+  if (!ts.isIdentifier(callee)) return;
   const declarations = checker.getSymbolAtLocation(callee)?.declarations;
-  if (!declarations || declarations.length !== 1) return 'none';
+  if (!declarations || declarations.length !== 1) return;
   const [declaration] = declarations;
-  if (declaration.getSourceFile() !== call.getSourceFile()) return 'none';
+  if (declaration.getSourceFile() !== call.getSourceFile()) return;
 
   const helper = ts.isFunctionDeclaration(declaration)
     ? declaration
@@ -209,13 +205,43 @@ function localHelperMutation(call: CallExpression, checker: CheckerAdapter): Axi
     !helper.body ||
     helper.asteriskToken
   )
-    return 'none';
+    return;
+  return { helper, body: helper.body };
+}
 
-  const cached = localHelperMutations.get(helper.body);
+// A helper that runs nothing cannot send a request or reach a handler during module load.
+function isInertHelperCall(call: CallExpression, checker: CheckerAdapter): boolean {
+  const resolved = resolveLocalHelper(call, checker);
+  if (!resolved) return false;
+  const { helper, body } = resolved;
+  return (
+    helper.parameters.length === 0 &&
+    ts.isBlock(body) &&
+    body.statements.every((statement) => {
+      if (!ts.isExpressionStatement(statement)) return false;
+      const expression = unwrapExpression(statement.expression);
+      return ts.isCallExpression(expression) && isPrimitiveConsoleLog(expression, checker);
+    }) &&
+    (!ts.isFunctionDeclaration(helper) || !isReassigned(helper, checker))
+  );
+}
+
+function localHelperMutation(
+  call: CallExpression,
+  identity: DefaultsIdentity,
+  checker: CheckerAdapter,
+): AxiosCallMutation {
+  const resolved = resolveLocalHelper(call, checker);
+  if (!resolved) return 'none';
+  const { helper, body } = resolved;
+
+  // After a replacement, writes through the public property no longer reach the live defaults.
+  const detached = identity === 'replaced';
+  const cache = detached ? detachedHelperMutations : localHelperMutations;
+  const cached = cache.get(body);
   if (cached !== undefined) return cached;
   // Inspect one resolved helper body. Do not follow a chain of helper calls.
-  const statement =
-    ts.isBlock(helper.body) && helper.body.statements.length === 1 ? helper.body.statements[0] : undefined;
+  const statement = ts.isBlock(body) && body.statements.length === 1 ? body.statements[0] : undefined;
   const write = statement && ts.isExpressionStatement(statement) ? unwrapExpression(statement.expression) : undefined;
   if (
     helper.parameters.length === 0 &&
@@ -228,14 +254,17 @@ function localHelperMutation(call: CallExpression, checker: CheckerAdapter): Axi
     axiosTimeoutValue(write.right, checker) === 'limited' &&
     (!ts.isFunctionDeclaration(helper) || !isReassigned(helper, checker))
   ) {
-    localHelperMutations.set(helper.body, 'limited');
+    cache.set(body, 'limited');
     return 'limited';
   }
-  const result = axiosTimeoutAfterNode(helper.body, { timeout: 'unknown', identity: 'original' }, checker, false);
+  const start: AxiosDefaultsState = detached
+    ? { timeout: 'limited', identity: 'replaced' }
+    : { timeout: 'unknown', identity: 'original' };
+  const result = axiosTimeoutAfterNode(body, start, checker, false);
   let mutation: AxiosCallMutation = 'none';
-  if (result.identity !== 'original') mutation = 'defaults';
-  else if (result.mutates) mutation = 'timeout';
-  localHelperMutations.set(helper.body, mutation);
+  if (result.identity !== start.identity) mutation = 'defaults';
+  else if (detached ? result.timeout !== start.timeout : result.mutates) mutation = 'timeout';
+  cache.set(body, mutation);
   return mutation;
 }
 
@@ -257,17 +286,23 @@ function applyCallEffect(
   inspectLocalHelpers: boolean,
 ): void {
   const assignment = objectAssignMutation(node, effect.identity, checker);
-  const mutation = assignment === 'none' && inspectLocalHelpers ? localHelperMutation(node, checker) : assignment;
+  const mutation =
+    assignment === 'none' && inspectLocalHelpers ? localHelperMutation(node, effect.identity, checker) : assignment;
   const definitelySetsTimeout =
     mutation === 'limited' &&
     direct &&
     !node.questionDotToken &&
     (assignment === 'limited' || node.arguments.length === 0);
-  effect.calls ||= !definitelySetsTimeout && !isPrimitiveConsoleLog(node, checker);
+  effect.calls ||= !definitelySetsTimeout && !isPrimitiveConsoleLog(node, checker) && !isInertHelperCall(node, checker);
   if (mutation === 'none') return;
 
   if (mutation === 'defaults') effect.identity = 'maybe';
-  if (definitelySetsTimeout && effect.identity === 'original') effect.timeout = 'limited';
+  // Object.assign may write through an alias captured before or after a replacement.
+  const written =
+    assignment === 'limited'
+      ? timeoutTargetIdentity(unwrapExpression(node.arguments[0]), effect.identity, checker)
+      : effect.identity;
+  if (definitelySetsTimeout && written === 'original') effect.timeout = 'limited';
   else if (!definitelySetsTimeout && assignment !== 'defaults') effect.timeout = 'unknown';
   effect.mutates = true;
 }
@@ -476,9 +511,11 @@ function moduleDefaultsForHandler(handler: Node, checker: CheckerAdapter): Axios
 
   const module = axiosTimeoutScope(scope, checker);
   const before = module.before.get(statement);
-  // A handler may also be called while the module is still loading.
+  // A handler may also be called while the module is still loading. A function declaration is hoisted, so setup
+  // written below it still applies unless something may call it first.
+  const limited = module.stableOnLoad && (ts.isFunctionDeclaration(handler) || before?.timeout === 'limited');
   const identity = before?.identity === module.identity ? module.identity : 'maybe';
-  return { timeout: before?.timeout === 'limited' && module.stableOnLoad ? 'limited' : 'unknown', identity };
+  return { timeout: limited ? 'limited' : 'unknown', identity };
 }
 
 function recordDefaultsBinding(
@@ -525,10 +562,10 @@ function trackDeclarationList(
   let state = initial;
   let calledWithoutLimit = false;
   for (const declaration of declarations) {
-    const initializer = declaration.initializer;
-    if (!initializer) continue;
+    if (!declaration.initializer) continue;
     recordDefaultsBinding(declaration, state.identity, checker);
-    const next = axiosTimeoutAfterNode(ts.isIdentifier(declaration.name) ? initializer : declaration, state, checker);
+    // Walking from the declaration keeps an uncalled function initializer from counting as executed.
+    const next = axiosTimeoutAfterNode(declaration, state, checker);
     initializerLimits.set(declaration, state.timeout === 'limited' && !next.mutates);
     calledWithoutLimit ||= mayCallWithoutLimit(next, state);
     state = next;
