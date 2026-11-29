@@ -50,6 +50,23 @@ test('parse-failure-resets-file resolves fs and the parser through aliases, requ
   ]);
 });
 
+test('parse-failure-resets-file follows a const alias of the default filesystem import promises', () => {
+  const inventory = (setup: string) => `${setup}
+export async function updateInventory(filename: string) {
+  let entries: string[] = [];
+  try { entries = JSON.parse(await fileIO.readFile(filename, 'utf8')); } catch {}
+  await fileIO.writeFile(filename, JSON.stringify(entries));
+}`;
+  assertReported([inventory(`${fsImport}const fileIO = fs.promises;`)]);
+  assertQuiet([
+    inventory(`${fsImport}let fileIO = fs.promises;`),
+    inventory(`const fs = { promises: {
+      readFile: async (filename: string, encoding: string) => '[]',
+      writeFile: async (filename: string, entries: string) => {}
+    } }; const fileIO = fs.promises;`),
+  ]);
+});
+
 test('parse-failure-resets-file follows the path through helpers, wrappers, classes and promise chains', () => {
   assertReported([
     `${fsImport}function readEntries(filename: string): string[] {\n  try {\n    return JSON.parse(fs.readFileSync(filename, 'utf8'));\n  } catch {\n    return [];\n  }\n}\nexport function createStore(root: string) {\n  const filename = root + '/dismissed.json';\n  return {\n    add(entry: string) {\n      const entries = readEntries(filename);\n      fs.writeFileSync(filename, JSON.stringify([...entries, entry]));\n    },\n  };\n}`,

@@ -124,12 +124,31 @@ function enclosingFunctions(node: Node): FunctionLikeDeclaration[] {
   return found;
 }
 
+function aliasesDefaultFsPromises(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const alias = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (!alias || !ts.isVariableDeclaration(alias) || !isConstDeclaration(alias) || !alias.initializer) return false;
+  const initializer = unwrapExpression(alias.initializer);
+  if (!isAccess(initializer) || staticMemberName(initializer) !== 'promises') return false;
+  const receiver = unwrapExpression(initializer.expression);
+  if (!ts.isIdentifier(receiver)) return false;
+  const declaration = checker.getSymbolAtLocation(receiver)?.declarations?.[0];
+  if (
+    !declaration ||
+    !ts.isImportClause(declaration) ||
+    declaration.isTypeOnly ||
+    !ts.isImportDeclaration(declaration.parent)
+  )
+    return false;
+  const specifier = declaration.parent.moduleSpecifier;
+  return ts.isStringLiteralLike(specifier) && (specifier.text === 'node:fs' || specifier.text === 'fs');
+}
+
 // `fs`, `fs/promises`, `fs.promises` and other whole modules, as an import, a require or a `const` alias of one.
 function moduleOf(expression: Expression, checker: CheckerAdapter): string | undefined {
   const value = unwrapExpression(expression);
   if (ts.isIdentifier(value)) {
     const binding = resolveImportedBinding(value, checker);
-    if (!binding) return;
+    if (!binding) return aliasesDefaultFsPromises(value, checker) ? 'fs/promises' : undefined;
     if (binding.exported === 'promises' && fsModules.has(binding.module)) return 'fs/promises';
     return binding.exported === '*' || binding.exported === 'default' ? binding.module : undefined;
   }
