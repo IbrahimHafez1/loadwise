@@ -38,6 +38,7 @@ function declaresName(sourceFile: SourceFile, name: string): boolean {
         ts.isClassDeclaration(node) ||
         ts.isClassExpression(node) ||
         ts.isEnumDeclaration(node) ||
+        ts.isModuleDeclaration(node) ||
         ts.isImportClause(node) ||
         ts.isImportSpecifier(node) ||
         ts.isNamespaceImport(node) ||

@@ -709,3 +709,47 @@ test('requests that share forwarding helpers do not rescan the file for each hel
   assert.equal(findings, size);
   assert.ok(lookups < size * size * 5, `${lookups} symbol lookups`);
 });
+
+test('Object.defineProperties that sets a limit before the request counts as a write', () => {
+  const source = (descriptors: string) =>
+    `export async function run(url: string, extra: PropertyDescriptorMap) {
+      const options: RequestInit = {};
+      Object.defineProperties(options, ${descriptors});
+      await fetch(url, options);
+    }`;
+  assert.equal(count(source('{ signal: { value: AbortSignal.timeout(1000) } }')), 0);
+  assert.equal(count(source('extra')), 0);
+  assert.equal(count(source("{ method: { value: 'GET' } }")), 1);
+});
+
+test('a member of the options that runs code using this counts as a write', () => {
+  const source = (member: string, use: string) =>
+    `export async function run(url: string) {
+      const options = { method: 'GET', ${member} };
+      ${use}
+      await fetch(url, options);
+    }`;
+  const write = 'Object.assign(this, { signal: AbortSignal.timeout(1000) });';
+  for (const [member, use] of [
+    [`configure() { ${write} }`, "options['configure']();"],
+    [`configure() { ${write} }`, 'options.configure();'],
+    [`configure: function () { ${write} }`, 'options.configure();'],
+    [`get ready() { ${write} return true; }`, 'console.log(options.ready);'],
+    [`set mode(value: string) { ${write} }`, "options.mode = 'x';"],
+  ]) {
+    assert.equal(count(source(member, use)), 0, `${member} ${use}`);
+  }
+  for (const [member, use] of [
+    [`configure() { ${write} }`, ''],
+    [`configure() { ${write} }`, 'console.log(options.method);'],
+    ["describe() { return 'request'; }", 'options.describe();'],
+  ]) {
+    assert.equal(count(source(member, use)), 1, `${member} ${use}`);
+  }
+});
+
+test('the fix is withheld when a namespace replaces AbortSignal', (context) => {
+  const source = `namespace AbortSignal { export const any = 1; }
+    export async function run(url: string) { await fetch(url); }`;
+  assert.equal(fixed(context, source), undefined);
+});

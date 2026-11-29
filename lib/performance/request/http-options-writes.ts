@@ -1,10 +1,11 @@
 // Whether code may change the time limit of a const options object after its literal.
 import { ts } from '../engine/compiler.js';
-import { effectiveProperty, staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import { effectiveProperty, staticMemberName, staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { outsideWrappers } from '../query-loops/query-results.js';
 import type {
   CallExpression,
   ElementAccessExpression,
+  Expression,
   Identifier,
   Node,
   ObjectLiteralExpression,
@@ -17,6 +18,7 @@ import type {
 import type { CheckerAdapter } from '../../shared/types.js';
 
 interface LimitWatch {
+  literal: ObjectLiteralExpression;
   limitKeys: readonly string[];
   // `&&=` only writes over a truthy value.
   truthyKeys: readonly string[];
@@ -116,6 +118,30 @@ function writesMember(access: PropertyAccessExpression | ElementAccessExpression
   return !isLogicalAnd || watch.truthyKeys.includes(key);
 }
 
+function readsThis(node: Node): boolean {
+  return node.kind === ts.SyntaxKind.ThisKeyword || (ts.forEachChild(node, readsThis) ?? false);
+}
+
+// A method or accessor of the literal runs with the object as `this`, so it can set a limit.
+function runsOwnCode(access: PropertyAccessExpression | ElementAccessExpression, literal: ObjectLiteralExpression) {
+  const key = staticMemberName(access);
+  const target = outsideWrappers(access);
+  const isCalled = ts.isCallExpression(target.parent) && target.parent.expression === target;
+  return literal.properties.some((member) => {
+    if (key !== undefined && staticPropertyName(member.name) !== key) return false;
+    if (ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) return readsThis(member);
+    const method = ts.isPropertyAssignment(member) ? ts.skipOuterExpressions(member.initializer) : member;
+    return isCalled && (ts.isMethodDeclaration(method) || ts.isFunctionExpression(method)) && readsThis(method);
+  });
+}
+
+// `Object.defineProperties(options, descriptors)`, unless every descriptor is known to miss the limits.
+function definesLimit(descriptors: Expression | undefined, limitKeys: readonly string[]): boolean {
+  const literal = descriptors && ts.skipOuterExpressions(descriptors);
+  if (!literal || !ts.isObjectLiteralExpression(literal)) return true;
+  return limitKeys.some((key) => effectiveProperty(literal, key) !== undefined);
+}
+
 // `Object.assign(options, ...)`, `Reflect.set(options, ...)` and the like.
 function mutatesArgument(call: CallExpression, watch: LimitWatch): boolean {
   const callee = ts.skipOuterExpressions(call.expression);
@@ -132,6 +158,8 @@ function mutatesArgument(call: CallExpression, watch: LimitWatch): boolean {
       return owner.text === 'Reflect' && touchesLimit();
     case 'defineProperty':
       return watch.runsBeforeRequest(call) && touchesLimit();
+    case 'defineProperties':
+      return watch.runsBeforeRequest(call) && definesLimit(key, watch.limitKeys);
     case 'setPrototypeOf':
       return watch.mayInheritSignal && watch.runsBeforeRequest(call);
     default:
@@ -175,7 +203,7 @@ function isWrittenThrough(declaration: Binding, watch: LimitWatch, checker: Chec
       (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
       parent.expression === value
     ) {
-      return writesMember(parent, watch);
+      return writesMember(parent, watch) || runsOwnCode(parent, watch.literal);
     }
     if (ts.isCallExpression(parent) && parent.expression !== value) {
       return (
@@ -200,6 +228,7 @@ function mayWriteLimit(
   const watch: LimitWatch = {
     visited,
     followed: visited.early,
+    literal,
     limitKeys,
     truthyKeys,
     mayInheritSignal:
