@@ -91,6 +91,7 @@ interface GuardedFacts {
   statement: Node;
   symbol: object;
   onlyWhen: Map<boolean, Set<object>>;
+  continuing?: boolean;
 }
 
 interface RunningState {
@@ -141,6 +142,7 @@ function walkRunningCode(
   let changedInPrefix = new Set<object>();
   // What the statements of the running `case` or `finally` write.
   let writes: CaseWrites | undefined;
+  let normalFinally: { symbol: object; value: boolean; writes: Set<object> } | undefined;
   // The last guarded `if` walked, for the one written straight after it.
   let lastGuarded: GuardedFacts | undefined;
   let stableGuards: ReadonlyMap<object, boolean> = new Map();
@@ -206,6 +208,8 @@ function walkRunningCode(
   }
 
   function noteWrite(symbol: object) {
+    if (normalFinally && stableGuards.get(normalFinally.symbol) !== !normalFinally.value)
+      normalFinally.writes.add(symbol);
     const reaching = writes?.get(symbol);
     if (reaching) reaching.add(entries);
     else writes?.set(symbol, new Set([entries]));
@@ -487,7 +491,12 @@ function walkRunningCode(
     const onlyWhen = new Map<boolean, Set<object>>();
     for (const [isTruthy, facts] of held)
       onlyWhen.set(isTruthy, new Set([...facts].filter((symbol) => !held.get(!isTruthy)?.has(symbol))));
-    lastGuarded = { statement: node, symbol: guard.symbol, onlyWhen };
+    lastGuarded = {
+      statement: node,
+      symbol: guard.symbol,
+      onlyWhen,
+      continuing: held.size === 1 ? held.has(true) : undefined,
+    };
   }
 
   function walkDeferred(node: Node) {
@@ -595,26 +604,42 @@ function walkRunningCode(
     }
     const leaving = walkEnclosed(walkProtected);
     const completed = currentPath();
+    // Only the last guarded statement of a try without catch can supply this normal-completion fact.
+    const guard = !catchClause && lastGuarded?.statement === tryBlock.statements.at(-1) ? lastGuarded : undefined;
+    const outerNormal = normalFinally;
+    const normal =
+      guard?.continuing === undefined
+        ? undefined
+        : {
+            symbol: guard.symbol,
+            value: guard.continuing,
+            writes: new Set<object>(),
+          };
     resume([completed, ...exitPaths(leaving)]);
     const entering = new Set(mutated);
+    normalFinally = normal;
     const written = collectWrites(() => walk(finallyBlock));
+    normalFinally = outerNormal;
     const added = [...written.keys(), ...[...mutated].filter((symbol) => !entering.has(symbol))];
-    const withAdded = (path: Path): Path => ({
+    const withAdded = (path: Path, additions = added): Path => ({
       ...path,
-      facts: new Set([...path.facts, ...added]),
+      facts: new Set([...path.facts, ...additions]),
       carry: path.carry && {
         ...path.carry,
-        facts: new Set([...path.carry.facts, ...added.filter((symbol) => mayReferToItself(symbol, aliases))]),
+        facts: new Set([...path.carry.facts, ...additions.filter((symbol) => mayReferToItself(symbol, aliases))]),
       },
     });
     if (isReachable) {
       forwardExits(leaving, exits, withAdded);
-      resume([completed && withAdded(completed)]);
+      const normalAdded = normal ? added.filter((symbol) => !written.has(symbol) || normal.writes.has(symbol)) : added;
+      resume([completed && withAdded(completed, normalAdded)]);
     }
     for (const symbol of written.keys()) noteWrite(symbol);
   }
 
   function walkTryCatch(tryBlock: Block, catchClause: CatchClause) {
+    // The general throw model is incomplete, but an empty statement cannot produce an exceptional completion.
+    if (tryBlock.statements.every(ts.isEmptyStatement)) return;
     const before = new Set(mutated);
     const entriesBefore = entries;
     const outerThrown = thrown;

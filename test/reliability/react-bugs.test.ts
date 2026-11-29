@@ -2371,6 +2371,37 @@ test('react-state-mutated-in-place carries a finally write on the throw consumed
   );
 });
 
+test('react-state-mutated-in-place sends a guarded finally write only to compatible normal completion', () => {
+  const push = "items['push'](1);";
+  const after = (guard: string) => `try { if (kind) return; } finally { if (${guard}) ${push} } setItems(items);`;
+  assertFlowReports(
+    [after('!kind'), after('other'), `try { if (kind) return; } finally { ${push} } setItems(items);`],
+    [after('kind'), `try { if (!kind) return; } finally { if (!kind) ${push} } setItems(items);`],
+  );
+});
+
+test('react-state-mutated-in-place only carries catch writes if the try might throw', () => {
+  const after = (body: string) => `try { ${body} } catch { items['push'](1); } setItems(items);`;
+  assertFlowReports(
+    [after('throw 0;'), after('kind.toFixed();'), after('(null as any).missing;')],
+    [after(''), after(';')],
+  );
+});
+
+test('react-state-mutated-in-place sees an earlier synchronous local reset of the state binding', () => {
+  const push = "items['push'](1);";
+  const reset = 'function reset() { items = []; }';
+  assertRebindableReports(
+    [
+      `${reset} ${push} setItems(items); reset();`,
+      `${reset} ${push} if (load(0)) reset(); setItems(items);`,
+      `${reset} ${push} load(0).then(reset); setItems(items);`,
+      `function reset() { items = items; } ${push} reset(); setItems(items);`,
+    ],
+    [`${reset} ${push} reset(); setItems(items);`],
+  );
+});
+
 test('react-state-mutated-in-place carries a throwing callback change through its rejection handler', () => {
   const loop = "for (const row of [1]) { items['push'](row); throw 0; }";
   const choice = "switch (kind) { case 1: items['push'](1); throw 0; }";
