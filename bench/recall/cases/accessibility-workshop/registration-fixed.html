@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Woodworking workshop</title>
+  </head>
+  <body>
+    <h1>Woodworking workshop</h1>
+    <h2>Getting there</h2>
+    <img src="/workshop.png" alt="Workbenches in the workshop" />
+    <iframe src="/room-map" title="Workshop room map"></iframe>
+    <a href="/details">Read the workshop details</a>
+    <button type="button" onclick="toggleDetails()">Show workshop schedule</button>
+    <p tabindex="0">Workshop room: 104</p>
+    <p aria-label="Entrance">Meet by the main entrance.</p>
+    <audio src="/tour.ogg" controls></audio>
+    <form>
+      <button type="button" onclick="preview()">Preview</button>
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="email" />
+      <label for="party-size">Number of guests</label>
+      <input id="party-size" type="number" />
+    </form>
+  </body>
+</html>

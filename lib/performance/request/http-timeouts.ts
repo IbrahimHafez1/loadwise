@@ -1,19 +1,18 @@
 import { ts } from '../engine/compiler.js';
+import { hasPriorAxiosTimeout, importsDefaultAxios, isDefaultAxios } from './axios-timeout-defaults.js';
 import { rootRelativePath } from './node-fs-context.js';
 import { classifyExecutionContext, hasUseClientDirective } from '../../shared/analysis/execution-context.js';
 import {
+  constInitializer,
   effectiveProperty,
-  forEachExecutedNode,
   isEffectivelySet,
   isUnshadowedGlobal,
-  resolveImportedBinding,
   staticFalsy,
   staticMemberName,
   staticPropertyName,
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
 import type {
-  Block,
   CallExpression,
   ClassLikeDeclaration,
   Expression,
@@ -24,7 +23,6 @@ import type {
   PropertyAccessExpression,
   PropertyDeclaration,
   SourceFile,
-  Statement,
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, RuleContext } from '../../shared/types.js';
@@ -67,27 +65,6 @@ const reactHooks = new Set([
 ]);
 const browserGlobals = new Set(['window', 'document']);
 const clientFiles = new WeakMap<SourceFile, boolean>();
-type AxiosTimeoutState = 'limited' | 'nullish' | 'falsy' | 'unknown';
-type DefaultsIdentity = 'original' | 'replaced' | 'maybe';
-
-interface AxiosDefaultsState {
-  timeout: AxiosTimeoutState;
-  identity: DefaultsIdentity;
-}
-
-interface AxiosTimeoutScope {
-  before: Map<Statement, AxiosDefaultsState>;
-  initializerLimits: Map<VariableDeclaration, boolean>;
-  stableOnLoad: boolean;
-  identity: DefaultsIdentity;
-}
-
-const defaultTimeoutScopes = new WeakMap<Block | SourceFile, AxiosTimeoutScope>();
-const conciseBodyMutations = new WeakMap<Expression, boolean>();
-type AxiosCallMutation = 'none' | 'timeout' | 'defaults' | 'limited';
-const localHelperMutations = new WeakMap<Block | Expression, AxiosCallMutation>();
-const reassignedBindings = new WeakMap<SourceFile, WeakSet<Node>>();
-const defaultsBindings = new WeakMap<Node, DefaultsIdentity>();
 const maxFetchPrototypeDepth = 8;
 
 // The signals beside a call that explain why a missing limit may be fine.
@@ -212,17 +189,6 @@ function startsRootRelative(text: string): boolean {
   return text.startsWith('/') && !text.startsWith('//');
 }
 
-function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
-  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
-  if (
-    declaration &&
-    ts.isVariableDeclaration(declaration) &&
-    declaration.parent.flags & ts.NodeFlags.Const &&
-    declaration.initializer
-  )
-    return unwrapExpression(declaration.initializer);
-}
-
 // Node's fetch rejects a URL without an origin, so `fetch('/api/x')` only ever runs in a browser.
 function isRootRelativeUrl(argument: Expression, checker: CheckerAdapter): boolean {
   let url: Expression | undefined = unwrapExpression(argument);
@@ -233,461 +199,6 @@ function isRootRelativeUrl(argument: Expression, checker: CheckerAdapter): boole
   }
   if (ts.isStringLiteral(url) || ts.isNoSubstitutionTemplateLiteral(url)) return startsRootRelative(url.text);
   return ts.isTemplateExpression(url) && startsRootRelative(url.head.text);
-}
-
-// `import axios from 'axios'`, `const axios = require('axios')` or an alias of either, for projects
-// whose axios types do not resolve.
-function importsDefaultAxios(receiver: Identifier, checker: CheckerAdapter): boolean {
-  const binding = resolveImportedBinding(receiver, checker);
-  return binding?.module === 'axios' && (binding.exported === 'default' || binding.exported === '*');
-}
-
-function isDefaultAxios(receiver: Identifier, context: RuleContext): boolean {
-  if (context.isPackageType(receiver, ['axios'], ['AxiosStatic'])) return true;
-  const unresolved = context.checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.Any;
-  return !!unresolved && importsDefaultAxios(receiver, context.checker);
-}
-
-function isAxiosDefaultsMember(value: Expression, checker: CheckerAdapter): boolean {
-  if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return false;
-  const receiver = unwrapExpression(value.expression);
-  return staticMemberName(value) === 'defaults' && ts.isIdentifier(receiver) && importsDefaultAxios(receiver, checker);
-}
-
-function isAxiosDefaults(value: Expression, checker: CheckerAdapter): boolean {
-  if (!ts.isIdentifier(value)) return isAxiosDefaultsMember(value, checker);
-  const initializer = constInitializer(value, checker);
-  if (initializer) return isAxiosDefaultsMember(initializer, checker);
-  const binding = checker.getSymbolAtLocation(value)?.declarations?.[0];
-  if (
-    !binding ||
-    !ts.isBindingElement(binding) ||
-    binding.initializer ||
-    binding.dotDotDotToken ||
-    !ts.isIdentifier(binding.name) ||
-    !ts.isObjectBindingPattern(binding.parent) ||
-    staticPropertyName(binding.propertyName ?? binding.name) !== 'defaults'
-  )
-    return false;
-
-  const declaration = binding.parent.parent;
-  if (!ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return false;
-  const receiver = unwrapExpression(declaration.initializer);
-  return !!receiver && ts.isIdentifier(receiver) && importsDefaultAxios(receiver, checker);
-}
-
-function isAxiosTimeoutMutationTarget(target: Expression, checker: CheckerAdapter): boolean {
-  const value = unwrapExpression(target);
-  if (isAxiosDefaultsMember(value, checker)) return true;
-  if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return false;
-  const key = staticMemberName(value);
-  return (key === 'timeout' || key === undefined) && isAxiosDefaults(unwrapExpression(value.expression), checker);
-}
-
-function axiosTimeoutValue(expression: Expression, checker: CheckerAdapter): AxiosTimeoutState {
-  let value = unwrapExpression(expression);
-  if (ts.isIdentifier(value)) {
-    const initializer = constInitializer(value, checker);
-    if (initializer?.getSourceFile() === value.getSourceFile() && initializer.end < value.pos) value = initializer;
-  }
-  if (
-    value.kind === ts.SyntaxKind.NullKeyword ||
-    ts.isVoidExpression(value) ||
-    isUnshadowedGlobal(value, 'undefined', checker)
-  )
-    return 'nullish';
-  if (staticFalsy(value, checker)) return 'falsy';
-  if (ts.isNumericLiteral(value) && Number.isFinite(Number(value.text)) && Number(value.text) > 0) return 'limited';
-  return 'unknown';
-}
-
-function objectAssignMutation(call: CallExpression, checker: CheckerAdapter): AxiosCallMutation {
-  const callee = unwrapExpression(call.expression);
-  if (
-    !(ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) ||
-    staticMemberName(callee) !== 'assign' ||
-    !isUnshadowedGlobal(unwrapExpression(callee.expression), 'Object', checker)
-  )
-    return 'none';
-
-  const [target, ...sources] = call.arguments;
-  if (!target || sources.length === 0) return 'none';
-  const receiver = unwrapExpression(target);
-  const replacesDefaults = ts.isIdentifier(receiver) && importsDefaultAxios(receiver, checker);
-  if (!replacesDefaults && !isAxiosDefaults(receiver, checker)) return 'none';
-
-  const key = replacesDefaults ? 'defaults' : 'timeout';
-  const mayWrite = sources.some((source) => {
-    const value = unwrapExpression(source);
-    return !ts.isObjectLiteralExpression(value) || effectiveProperty(value, key) !== undefined;
-  });
-  if (!mayWrite) return 'none';
-  if (replacesDefaults) return 'defaults';
-  const source = sources.length === 1 ? unwrapExpression(sources[0]) : undefined;
-  if (
-    isAxiosDefaultsMember(receiver, checker) &&
-    source &&
-    ts.isObjectLiteralExpression(source) &&
-    source.properties.length === 1
-  ) {
-    const [property] = source.properties;
-    if (
-      ts.isPropertyAssignment(property) &&
-      staticPropertyName(property.name) === 'timeout' &&
-      axiosTimeoutValue(property.initializer, checker) === 'limited'
-    )
-      return 'limited';
-  }
-  return 'timeout';
-}
-
-function isReassigned(declaration: Node, checker: CheckerAdapter): boolean {
-  const source = declaration.getSourceFile();
-  let bindings = reassignedBindings.get(source);
-  if (!bindings) {
-    bindings = new WeakSet<Node>();
-    const pending: Node[] = [source];
-    for (let node = pending.pop(); node; node = pending.pop()) {
-      if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
-        const symbol = ts.isShorthandPropertyAssignment(node.parent)
-          ? checker.getShorthandAssignmentValueSymbol(node.parent)
-          : checker.getSymbolAtLocation(node);
-        for (const declaration of symbol?.declarations ?? []) bindings.add(declaration);
-      }
-      ts.forEachChild(node, (child) => {
-        pending.push(child);
-      });
-    }
-    reassignedBindings.set(source, bindings);
-  }
-  return bindings.has(declaration);
-}
-
-function localHelperMutation(call: CallExpression, checker: CheckerAdapter): AxiosCallMutation {
-  const callee = unwrapExpression(call.expression);
-  if (!ts.isIdentifier(callee)) return 'none';
-  const declarations = checker.getSymbolAtLocation(callee)?.declarations;
-  if (!declarations || declarations.length !== 1) return 'none';
-  const [declaration] = declarations;
-  if (declaration.getSourceFile() !== call.getSourceFile()) return 'none';
-
-  const helper = ts.isFunctionDeclaration(declaration)
-    ? declaration
-    : ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const
-      ? unwrapExpression(declaration.initializer)
-      : undefined;
-  if (
-    !helper ||
-    (!ts.isFunctionDeclaration(helper) && !ts.isFunctionExpression(helper) && !ts.isArrowFunction(helper)) ||
-    !helper.body ||
-    helper.asteriskToken
-  )
-    return 'none';
-
-  const cached = localHelperMutations.get(helper.body);
-  if (cached !== undefined) return cached;
-  // Inspect one resolved helper body. Do not follow a chain of helper calls.
-  const statement =
-    ts.isBlock(helper.body) && helper.body.statements.length === 1 ? helper.body.statements[0] : undefined;
-  const write = statement && ts.isExpressionStatement(statement) ? unwrapExpression(statement.expression) : undefined;
-  if (
-    helper.parameters.length === 0 &&
-    write &&
-    ts.isBinaryExpression(write) &&
-    write.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isPropertyAccessExpression(write.left) &&
-    staticMemberName(write.left) === 'timeout' &&
-    isAxiosDefaultsMember(unwrapExpression(write.left.expression), checker) &&
-    axiosTimeoutValue(write.right, checker) === 'limited' &&
-    (!ts.isFunctionDeclaration(helper) || !isReassigned(helper, checker))
-  ) {
-    localHelperMutations.set(helper.body, 'limited');
-    return 'limited';
-  }
-  const result = axiosTimeoutAfterNode(helper.body, { timeout: 'unknown', identity: 'original' }, checker, false);
-  let mutation: AxiosCallMutation = 'none';
-  if (result.identity !== 'original') mutation = 'defaults';
-  else if (result.mutates) mutation = 'timeout';
-  localHelperMutations.set(helper.body, mutation);
-  return mutation;
-}
-
-function isPrimitiveConsoleLog(call: CallExpression, checker: CheckerAdapter): boolean {
-  const callee = unwrapExpression(call.expression);
-  return (
-    ts.isPropertyAccessExpression(callee) &&
-    callee.name.text === 'log' &&
-    isUnshadowedGlobal(unwrapExpression(callee.expression), 'console', checker) &&
-    call.arguments.every((argument) => ts.isStringLiteralLike(unwrapExpression(argument)))
-  );
-}
-
-function axiosTimeoutAfterNode(
-  body: Statement | Expression | VariableDeclaration,
-  previous: AxiosDefaultsState,
-  checker: CheckerAdapter,
-  inspectLocalHelpers = true,
-): { timeout: AxiosTimeoutState; identity: DefaultsIdentity; mutates: boolean; calls: boolean } {
-  const direct = ts.isExpressionStatement(body) ? unwrapExpression(body.expression) : undefined;
-  let timeout = previous.timeout;
-  let identity = previous.identity;
-  let mutates = false;
-  let calls = false;
-  forEachExecutedNode(body, (node) => {
-    if (ts.isCallExpression(node)) {
-      const assignment = objectAssignMutation(node, checker);
-      const mutation = assignment === 'none' && inspectLocalHelpers ? localHelperMutation(node, checker) : assignment;
-      const definitelySetsTimeout =
-        mutation === 'limited' &&
-        node === direct &&
-        !node.questionDotToken &&
-        (assignment === 'limited' || node.arguments.length === 0);
-      calls ||= !definitelySetsTimeout && !isPrimitiveConsoleLog(node, checker);
-      if (mutation !== 'none') {
-        if (mutation === 'defaults') identity = 'maybe';
-        if (definitelySetsTimeout) {
-          if (identity === 'original') timeout = 'limited';
-        } else if (assignment !== 'defaults') {
-          timeout = 'unknown';
-        }
-        mutates = true;
-      }
-    } else if (ts.isNewExpression(node)) {
-      calls = true;
-    }
-    if (
-      (ts.isDeleteExpression(node) ||
-        ts.isPostfixUnaryExpression(node) ||
-        (ts.isPrefixUnaryExpression(node) &&
-          (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))) &&
-      isAxiosTimeoutMutationTarget(ts.isDeleteExpression(node) ? node.expression : node.operand, checker)
-    ) {
-      const target = ts.isDeleteExpression(node) ? node.expression : node.operand;
-      if (isAxiosDefaultsMember(unwrapExpression(target), checker)) {
-        identity = node === direct && ts.isDeleteExpression(node) ? 'replaced' : 'maybe';
-      } else {
-        timeout = 'unknown';
-      }
-      mutates = true;
-    }
-    if (
-      !ts.isBinaryExpression(node) ||
-      node.operatorToken.kind < ts.SyntaxKind.FirstAssignment ||
-      node.operatorToken.kind > ts.SyntaxKind.LastAssignment ||
-      !isAxiosTimeoutMutationTarget(node.left, checker)
-    )
-      return;
-
-    mutates = true;
-    const target = unwrapExpression(node.left);
-    if (isAxiosDefaultsMember(target, checker)) {
-      // The exported property is a copy; bound Axios methods still use the original object.
-      identity = 'maybe';
-      if (node === direct && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-        const replacement = unwrapExpression(node.right);
-        if (ts.isObjectLiteralExpression(replacement)) identity = 'replaced';
-        else if (ts.isIdentifier(replacement)) {
-          const binding = checker.getSymbolAtLocation(replacement)?.declarations?.[0];
-          if (binding) identity = defaultsBindings.get(binding) ?? 'maybe';
-        }
-      }
-      return;
-    }
-    if (
-      node !== direct ||
-      (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) ||
-      staticMemberName(target) !== 'timeout'
-    ) {
-      timeout = 'unknown';
-      return;
-    }
-
-    const receiver = unwrapExpression(target.expression);
-    let targetIdentity = identity;
-    if (ts.isIdentifier(receiver)) {
-      const binding = checker.getSymbolAtLocation(receiver)?.declarations?.[0];
-      targetIdentity = (binding && defaultsBindings.get(binding)) ?? (identity === 'original' ? 'original' : 'maybe');
-    }
-    if (targetIdentity === 'replaced') return;
-
-    const value = axiosTimeoutValue(node.right, checker);
-    if (targetIdentity === 'maybe') {
-      // The write could hit the live defaults or the copied public property.
-      if (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken || value !== 'limited') timeout = 'unknown';
-      return;
-    }
-    switch (node.operatorToken.kind) {
-      case ts.SyntaxKind.EqualsToken:
-        timeout = value;
-        break;
-      case ts.SyntaxKind.BarBarEqualsToken:
-        if (timeout === 'nullish' || timeout === 'falsy') timeout = value;
-        break;
-      case ts.SyntaxKind.QuestionQuestionEqualsToken:
-        if (timeout === 'nullish') timeout = value;
-        break;
-      default:
-        timeout = 'unknown';
-    }
-  });
-  return { timeout, identity, mutates, calls };
-}
-
-function containingStatement(node: Node): { statement: Statement; scope: Block | SourceFile } | undefined {
-  for (let ancestor = node; ancestor.parent; ancestor = ancestor.parent) {
-    const scope = ancestor.parent;
-    if (ts.isStatement(ancestor) && (ts.isBlock(scope) || ts.isSourceFile(scope)))
-      return { statement: ancestor, scope };
-  }
-}
-
-function moduleDefaultsForHandler(handler: Node, checker: CheckerAdapter): AxiosDefaultsState | undefined {
-  const enclosing = containingStatement(handler);
-  if (!enclosing || !ts.isSourceFile(enclosing.scope)) return;
-  const { scope, statement } = enclosing;
-  if (handler !== statement) {
-    if (!ts.isArrowFunction(handler) && !ts.isFunctionExpression(handler)) return;
-    let initializer: Node = handler;
-    while (unwrapExpression(initializer.parent) === handler) initializer = initializer.parent;
-    const declaration = initializer.parent;
-    const directlyExported =
-      ts.isExportAssignment(statement) && !statement.isExportEquals && statement.expression === initializer;
-    const constantHandler =
-      ts.isVariableDeclaration(declaration) &&
-      declaration.initializer === initializer &&
-      ts.isVariableDeclarationList(declaration.parent) &&
-      Boolean(declaration.parent.flags & ts.NodeFlags.Const) &&
-      declaration.parent.parent === statement;
-    if (!directlyExported && !constantHandler) return;
-  } else if (!ts.isFunctionDeclaration(handler)) {
-    return;
-  }
-
-  const module = axiosTimeoutScope(scope, checker);
-  const before = module.before.get(statement);
-  // A handler may also be called while the module is still loading.
-  const identity = before?.identity === module.identity ? module.identity : 'maybe';
-  return { timeout: before?.timeout === 'limited' && module.stableOnLoad ? 'limited' : 'unknown', identity };
-}
-
-function recordDefaultsBinding(
-  declaration: VariableDeclaration,
-  identity: DefaultsIdentity,
-  checker: CheckerAdapter,
-): void {
-  const initializer = unwrapExpression(declaration.initializer);
-  if (!initializer || !(declaration.parent.flags & ts.NodeFlags.Const)) return;
-  if (ts.isIdentifier(declaration.name) && isAxiosDefaultsMember(initializer, checker)) {
-    defaultsBindings.set(declaration, identity);
-  } else if (
-    ts.isObjectBindingPattern(declaration.name) &&
-    declaration.name.elements.length === 1 &&
-    ts.isIdentifier(initializer) &&
-    importsDefaultAxios(initializer, checker)
-  ) {
-    for (const binding of declaration.name.elements) {
-      if (
-        ts.isIdentifier(binding.name) &&
-        !binding.initializer &&
-        !binding.dotDotDotToken &&
-        staticPropertyName(binding.propertyName ?? binding.name) === 'defaults'
-      )
-        defaultsBindings.set(binding, identity);
-    }
-  }
-}
-
-function axiosTimeoutScope(scope: Block | SourceFile, checker: CheckerAdapter): AxiosTimeoutScope {
-  const cached = defaultTimeoutScopes.get(scope);
-  if (cached) return cached;
-
-  let state: AxiosDefaultsState = { timeout: 'unknown', identity: 'original' };
-  if (ts.isSourceFile(scope)) {
-    state = { timeout: 'falsy', identity: 'original' };
-  } else if (ts.isFunctionLike(scope.parent)) {
-    state = moduleDefaultsForHandler(scope.parent, checker) ?? state;
-  } else {
-    const outer = containingStatement(scope);
-    if (outer) state = axiosTimeoutScope(outer.scope, checker).before.get(outer.statement) ?? state;
-  }
-
-  const before = new Map<Statement, AxiosDefaultsState>();
-  const initializerLimits = new Map<VariableDeclaration, boolean>();
-  let calledWithoutLimit = false;
-  for (const statement of scope.statements) {
-    if (ts.isFunctionDeclaration(statement)) {
-      before.set(statement, state);
-      continue;
-    }
-    if (ts.isVariableStatement(statement) && statement.declarationList.declarations.length > 1) {
-      before.set(statement, state);
-      for (const declaration of statement.declarationList.declarations) {
-        const initializer = declaration.initializer;
-        if (!initializer) continue;
-        recordDefaultsBinding(declaration, state.identity, checker);
-        const next = axiosTimeoutAfterNode(
-          ts.isIdentifier(declaration.name) ? initializer : declaration,
-          state,
-          checker,
-        );
-        initializerLimits.set(declaration, state.timeout === 'limited' && !next.mutates);
-        if (next.calls && (next.mutates || state.timeout !== 'limited')) calledWithoutLimit = true;
-        state = next;
-      }
-      continue;
-    }
-    if (ts.isVariableStatement(statement) && statement.declarationList.declarations.length === 1)
-      recordDefaultsBinding(statement.declarationList.declarations[0], state.identity, checker);
-    const next = axiosTimeoutAfterNode(statement, state, checker);
-    before.set(
-      statement,
-      next.mutates && !ts.isBlock(statement) ? { timeout: 'unknown', identity: next.identity } : state,
-    );
-    if (next.calls && (next.mutates || state.timeout !== 'limited')) calledWithoutLimit = true;
-    state = next;
-  }
-  const evidence = {
-    before,
-    initializerLimits,
-    stableOnLoad: state.timeout === 'limited' && !calledWithoutLimit,
-    identity: state.identity,
-  };
-  defaultTimeoutScopes.set(scope, evidence);
-  return evidence;
-}
-
-function hasPriorAxiosTimeout(call: CallExpression, receiver: Identifier, checker: CheckerAdapter): boolean {
-  if (!importsDefaultAxios(receiver, checker)) return false;
-  const enclosing = containingStatement(call);
-  if (!enclosing) return false;
-  const { scope, statement } = enclosing;
-  for (
-    let child: Node = call, ancestor = call.parent;
-    ancestor !== statement;
-    child = ancestor, ancestor = ancestor.parent
-  ) {
-    if (ts.isArrowFunction(ancestor) && ancestor.body === child && !ts.isBlock(ancestor.body)) {
-      const defaults = moduleDefaultsForHandler(ancestor, checker);
-      if (defaults?.timeout !== 'limited') return false;
-      // A concise body has no statement boundary to prove whether a write precedes the call.
-      let mutates = conciseBodyMutations.get(ancestor.body);
-      if (mutates === undefined) {
-        mutates = axiosTimeoutAfterNode(ancestor.body, defaults, checker).mutates;
-        conciseBodyMutations.set(ancestor.body, mutates);
-      }
-      return !mutates;
-    }
-    if (ts.isFunctionLike(ancestor)) return false;
-    if (
-      ts.isVariableDeclaration(ancestor) &&
-      ts.isVariableStatement(statement) &&
-      ancestor.parent === statement.declarationList
-    ) {
-      const limited = axiosTimeoutScope(scope, checker).initializerLimits.get(ancestor);
-      if (limited !== undefined) return limited;
-    }
-  }
-  return axiosTimeoutScope(scope, checker).before.get(statement)?.timeout === 'limited';
 }
 
 function isRequestObject(argument: Expression, context: RuleContext): boolean {
@@ -750,7 +261,15 @@ function unchangedOptionsLiteral(
     `Object\\s*\\.\\s*defineProperty\\s*\\(\\s*${name}\\s*,\\s*(['"])(?:${keys})\\1`,
   );
   const source = identifier.getSourceFile().text;
-  if (!mutation.test(source) && !propertyDefinition.test(source.slice(literal.end, identifier.pos))) return literal;
+  const sameExecutionBody =
+    ts.findAncestor(literal, ts.isFunctionLike) === ts.findAncestor(identifier, ts.isFunctionLike);
+  const candidateWrites = source.slice(literal.end, sameExecutionBody ? identifier.pos : undefined);
+  const prototypeChange =
+    limitKeys.length === 1 &&
+    limitKeys[0] === 'signal' &&
+    effectiveProperty(literal, 'signal') === undefined &&
+    new RegExp(`Object\\s*\\.\\s*setPrototypeOf\\s*\\(\\s*${name}\\s*,`).test(candidateWrites);
+  if (!mutation.test(source) && !propertyDefinition.test(candidateWrites) && !prototypeChange) return literal;
 }
 
 function hasBrowserOnlyOption(literal: ObjectLiteralExpression): boolean {

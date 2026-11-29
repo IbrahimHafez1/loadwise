@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import type { TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { buildDiagnostics } from '../../lib/editor/diagnostics.js';
 import { createDismissals, dismissalsPath } from '../../lib/editor/dismissals.js';
 import { readDiskDocument } from '../../lib/editor/editor-document.js';
@@ -11,12 +10,6 @@ import { fixAllEdit, fixEdit, missingFolders } from '../../lib/editor/fix-edits.
 import { classifyChange, watchedGlobs } from '../../lib/editor/workspace-files.js';
 import type { FixWorkspace } from '../../lib/editor/fix-edits.js';
 import type { WorkspaceFix } from '../../lib/editor/diagnostics.js';
-
-function temporaryFolder(context: TestContext): string {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-writes-'));
-  context.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-  return folder;
-}
 
 // A junction needs no administrator rights on Windows; elsewhere it is an ordinary directory link.
 function linkFolder(target: string, link: string): void {
@@ -38,7 +31,7 @@ const problems: string[] = [];
 const options = { onProblem: (message: string) => problems.push(message) };
 
 test('a dismissal file that does not parse is reported and never overwritten', async (context) => {
-  const root = temporaryFolder(context);
+  const root = tempDirectory(context, 'loadwise-writes-');
   const stored = path.join(root, dismissalsPath);
   fs.mkdirSync(path.dirname(stored));
   fs.writeFileSync(stored, '[{"file": "a.ts", "ruleId": "x"},');
@@ -51,7 +44,7 @@ test('a dismissal file that does not parse is reported and never overwritten', a
 });
 
 test('a reload of a broken dismissal file keeps the dismissals already shown', async (context) => {
-  const root = temporaryFolder(context);
+  const root = tempDirectory(context, 'loadwise-writes-');
   const dismissals = createDismissals(root, options);
   const entry = { file: path.join(root, 'a.ts'), ruleId: 'x', lineText: 'a();' };
   await dismissals.add(entry);
@@ -61,7 +54,7 @@ test('a reload of a broken dismissal file keeps the dismissals already shown', a
 });
 
 test('a failed dismissal write leaves the shown dismissals unchanged', async (context) => {
-  const root = temporaryFolder(context);
+  const root = tempDirectory(context, 'loadwise-writes-');
   // A file where the .loadwise folder should be makes the write fail.
   fs.writeFileSync(path.join(root, '.loadwise'), '');
   const dismissals = createDismissals(root, options);
@@ -72,7 +65,7 @@ test('a failed dismissal write leaves the shown dismissals unchanged', async (co
 });
 
 test('a dismissal file larger than the limit is not parsed', (context) => {
-  const root = temporaryFolder(context);
+  const root = tempDirectory(context, 'loadwise-writes-');
   const stored = path.join(root, dismissalsPath);
   fs.mkdirSync(path.dirname(stored));
   const entry = JSON.stringify({ file: 'a.ts', ruleId: 'x', lineText: 'a'.repeat(1000) });
@@ -84,7 +77,7 @@ test('a dismissal file larger than the limit is not parsed', (context) => {
 });
 
 test('a .loadwise link that leaves the workspace folder is never written through', async (context) => {
-  const base = temporaryFolder(context);
+  const base = tempDirectory(context, 'loadwise-writes-');
   const root = path.join(base, 'shop');
   const outside = path.join(base, 'outside');
   fs.mkdirSync(root);
@@ -96,7 +89,7 @@ test('a .loadwise link that leaves the workspace folder is never written through
 });
 
 test('a fix that writes through a link out of the workspace folder is dropped', (context) => {
-  const base = temporaryFolder(context);
+  const base = tempDirectory(context, 'loadwise-writes-');
   const root = path.join(base, 'shop');
   const outside = path.join(base, 'outside');
   fs.mkdirSync(root);
@@ -124,7 +117,7 @@ test('a fix that writes through a link out of the workspace folder is dropped', 
 });
 
 test('a fix whose own changes touch the same lines is refused', (context) => {
-  const root = temporaryFolder(context);
+  const root = tempDirectory(context, 'loadwise-writes-');
   const filename = path.join(root, 'orders.ts');
   fs.writeFileSync(filename, 'one();\ntwo();\n');
   const change = (after: string) => ({ file: 'orders.ts', filename, line: 1, before: 'one();', after });
@@ -134,7 +127,7 @@ test('a fix whose own changes touch the same lines is refused', (context) => {
 });
 
 test('new files come before the edits of existing ones, and their missing folders are listed', (context) => {
-  const root = temporaryFolder(context);
+  const root = tempDirectory(context, 'loadwise-writes-');
   const filename = path.join(root, 'orders.ts');
   fs.writeFileSync(filename, 'one();\n');
   const created = path.join(root, 'migrations', 'v1', '001.sql');
