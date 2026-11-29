@@ -1,7 +1,7 @@
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { lint } from './helpers.js';
@@ -26,8 +26,7 @@ model TeamMember {
 // A cloned monorepo without node_modules: the schema lives in a database package named by
 // prisma.config.ts.
 function ungeneratedMonorepo(context: TestContext, source: string) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-ungenerated-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-ungenerated-');
   const write = (relative: string, content: string) => {
     fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
     fs.writeFileSync(path.join(root, relative), content);

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
 import { reasonOf } from '../types/finding-reason.js';
@@ -32,9 +32,7 @@ function scanFixture(
   context: TestContext,
   { main = launcher, tool = generator, extra = {}, privatePackage = true, explicit = false, engine = 'js' } = {},
 ) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-fs-tooling-test-'));
+  const root = tempDirectory(context, 'loadwise-fs-tooling-test-');
   const manifest = { private: privatePackage, scripts: { schema: 'cross-env GENERATE_GQL_SCHEMA=true node main.js' } };
   const files = {
     'package.json': JSON.stringify(manifest),
@@ -46,10 +44,6 @@ function scanFixture(
     'schema.ts': tool,
     ...extra,
   };
-  context.after(() => {
-    for (const name of Object.keys(files)) fs.rmSync(path.join(root, name), { force: true });
-    fs.rmdirSync(root);
-  });
   for (const [name, contents] of Object.entries(files)) fs.writeFileSync(path.join(root, name), contents);
   const input = explicit ? ['main.ts', 'schema.ts'] : ['-p', 'tsconfig.json'];
   const run = spawnSync(
