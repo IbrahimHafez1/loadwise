@@ -47,6 +47,35 @@ function repository(context: TestContext, files: Record<string, string>): string
   return root;
 }
 
+function hookWithLateWorkingChange(root: string, ...commands: string[]) {
+  const lookup = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' });
+  assert.equal(lookup.status, 0, lookup.stderr);
+  const bin = path.join(root, 'test-bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(
+    path.join(bin, 'git'),
+    [
+      '#!/bin/sh',
+      'set -e',
+      '"$REAL_GIT" "$@"',
+      'if [ "$1" = "--literal-pathspecs" ] && [ "$2" = "add" ]; then',
+      ...commands,
+      'fi',
+    ].join('\n') + '\n',
+    { mode: 0o755 },
+  );
+  return spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PATH: bin + path.delimiter + process.env.PATH,
+      REAL_GIT: lookup.stdout.trim(),
+      FIXTURE_ROOT: root,
+    },
+    encoding: 'utf8',
+  });
+}
+
 test('the pre-commit hook formats source with over 1 MiB of staged paths', (context) => {
   const file = 'entry.ts';
   const root = repository(context, { [file]: 'export const first = 1;\n' });
@@ -210,43 +239,49 @@ test(
     fs.writeFileSync(path.join(root, file), staged);
     git(root, 'add', '--', file);
 
-    const lookup = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' });
-    assert.equal(lookup.status, 0, lookup.stderr);
-    const bin = path.join(root, 'test-bin');
-    fs.mkdirSync(bin);
-    fs.writeFileSync(
-      path.join(bin, 'git'),
-      [
-        '#!/bin/sh',
-        'set -e',
-        '"$REAL_GIT" "$@"',
-        'if [ "$1" = "--literal-pathspecs" ] && [ "$2" = "add" ]; then',
-        '  if env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE "$REAL_GIT" -C "$FIXTURE_ROOT" update-index --assume-unchanged source/entry.ts 2>"$FIXTURE_ROOT/writer-error"; then',
-        '    echo "Concurrent Git writer acquired the index lock" >&2',
-        '    exit 1',
-        '  fi',
-        '  mv "$FIXTURE_ROOT/source" "$FIXTURE_ROOT/old-source"',
-        '  ln -s "$FIXTURE_ROOT/other-folder" "$FIXTURE_ROOT/source"',
-        'fi',
-      ].join('\n') + '\n',
-      { mode: 0o755 },
+    const hook = hookWithLateWorkingChange(
+      root,
+      '  if env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE "$REAL_GIT" -C "$FIXTURE_ROOT" update-index --assume-unchanged source/entry.ts 2>"$FIXTURE_ROOT/writer-error"; then',
+      '    echo "Concurrent Git writer acquired the index lock" >&2',
+      '    exit 1',
+      '  fi',
+      '  mv "$FIXTURE_ROOT/source" "$FIXTURE_ROOT/old-source"',
+      '  ln -s "$FIXTURE_ROOT/other-folder" "$FIXTURE_ROOT/source"',
     );
-
-    const hook = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
-      cwd: root,
-      env: {
-        ...process.env,
-        PATH: bin + path.delimiter + process.env.PATH,
-        REAL_GIT: lookup.stdout.trim(),
-        FIXTURE_ROOT: root,
-      },
-      encoding: 'utf8',
-    });
     assert.equal(hook.status, 0, hook.stderr + hook.stdout);
     assert.match(fs.readFileSync(path.join(root, 'writer-error'), 'utf8'), /index\.lock/);
     assert.equal(git(root, 'show', `:${file}`), "export const first = { name: 'entry' };\n");
     assert.equal(fs.readFileSync(path.join(outside, 'entry.ts'), 'utf8'), staged);
     assert.equal(fs.readFileSync(path.join(root, 'old-source', 'entry.ts'), 'utf8'), staged);
+  },
+);
+
+test(
+  'a working directory that denies formatter sync does not block other files',
+  {
+    skip: process.platform === 'win32' || process.getuid?.() === 0,
+  },
+  (context) => {
+    const restrictedFile = 'blocked/entry.ts';
+    const otherFile = 'other.ts';
+    const original = 'export const first = 1;\n';
+    const staged = 'export const first={name:"entry"}\n';
+    const formatted = "export const first = { name: 'entry' };\n";
+    const root = repository(context, { [restrictedFile]: original, [otherFile]: original });
+    for (const file of [restrictedFile, otherFile]) fs.writeFileSync(path.join(root, file), staged);
+    git(root, 'add', '--', restrictedFile, otherFile);
+
+    try {
+      const hook = hookWithLateWorkingChange(root, '  chmod 555 "$FIXTURE_ROOT/blocked"');
+      assert.equal(hook.status, 0, hook.stderr + hook.stdout);
+      assert.match(hook.stderr, /working copy of "blocked\/entry\.ts"/);
+      assert.equal(git(root, 'show', `:${restrictedFile}`), formatted);
+      assert.equal(git(root, 'show', `:${otherFile}`), formatted);
+      assert.equal(fs.readFileSync(path.join(root, restrictedFile), 'utf8'), staged);
+      assert.equal(fs.readFileSync(path.join(root, otherFile), 'utf8'), formatted);
+    } finally {
+      fs.chmodSync(path.join(root, 'blocked'), 0o755);
+    }
   },
 );
 
@@ -320,6 +355,28 @@ for (const { name, trackFileMode } of [
     if (!trackFileMode) assert.notEqual(fs.statSync(target).ino, beforeInode);
     assert.equal(fs.readFileSync(target, 'utf8'), trackFileMode ? staged : formatted);
   });
+
+  test(
+    `the pre-commit hook ${name} after a late working mode change`,
+    { skip: process.platform === 'win32' },
+    (context) => {
+      const file = 'entry.ts';
+      const root = repository(context, { [file]: 'export const first = 1;\n' });
+      const target = path.join(root, file);
+      const staged = 'export const first={name:"entry"}\n';
+      const formatted = "export const first = { name: 'entry' };\n";
+      git(root, 'config', 'core.filemode', String(trackFileMode));
+      fs.writeFileSync(target, staged);
+      git(root, 'add', '--', file);
+
+      const hook = hookWithLateWorkingChange(root, '  chmod 755 "$FIXTURE_ROOT/entry.ts"');
+      assert.equal(hook.status, 0, hook.stderr + hook.stdout);
+      assert.match(git(root, 'ls-files', '--stage', '--', file), /^100644 /);
+      assert.equal(git(root, 'show', `:${file}`), formatted);
+      assert.equal(fs.statSync(target).mode & 0o777, 0o755);
+      assert.equal(fs.readFileSync(target, 'utf8'), trackFileMode ? staged : formatted);
+    },
+  );
 }
 
 test('a lint error in the staged snapshot leaves both copies untouched', (context) => {

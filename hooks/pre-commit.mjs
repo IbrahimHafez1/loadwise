@@ -32,7 +32,7 @@ function nullSeparated(files) {
   return files.map((file) => file + '\0').join('');
 }
 
-async function readStagedDiff(files) {
+async function readStagedDiff(stagedModes) {
   const child = spawn('git', stagedDiff, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
   const closed = once(child, 'close');
   const hash = createHash('sha256');
@@ -42,7 +42,7 @@ async function readStagedDiff(files) {
     let metadata;
     for await (const chunk of child.stdout) {
       hash.update(chunk);
-      if (!files) continue;
+      if (!stagedModes) continue;
 
       const data = remainder.length ? Buffer.concat([remainder, chunk]) : chunk;
       let start = 0;
@@ -60,7 +60,7 @@ async function readStagedDiff(files) {
         const file = field.toString('utf8');
         if (file.startsWith(vendorDirectory) || !(lintable.test(file) || formattable.test(file))) continue;
         // Formatter arguments are strings. A lossy decode could point to a different index entry.
-        if (Buffer.from(file).equals(field)) files.push(file);
+        if (Buffer.from(file).equals(field)) stagedModes.set(file, newMode);
       }
       remainder = data.subarray(start);
     }
@@ -152,14 +152,16 @@ async function stageFormattedFiles(snapshot, changed, originalDiff) {
   }
 }
 
-function syncWorkingFile(file, before, formatted) {
+function syncWorkingFile(file, before, formatted, stagedExecutable) {
   const target = path.resolve(file);
   const parent = path.dirname(target);
   let replacement;
   try {
     if (fs.realpathSync.native(parent) !== parent) return;
     const initial = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
-    if (!initial?.isFile() || !before.equals(fs.readFileSync(target))) return;
+    if (!initial?.isFile()) return;
+    if (stagedExecutable !== undefined && Boolean(initial.mode & 0o100n) !== stagedExecutable) return;
+    if (!before.equals(fs.readFileSync(target))) return;
 
     const temporaryFile = path.join(parent, `.loadwise-format-${randomUUID()}`);
     const mode = Number(initial.mode & 0o7777n);
@@ -196,9 +198,10 @@ function syncWorkingFile(file, before, formatted) {
 }
 
 async function formatStaged() {
-  const files = [];
-  const originalDiff = await readStagedDiff(files);
-  if (!files.length) return;
+  const stagedModes = new Map();
+  const originalDiff = await readStagedDiff(stagedModes);
+  if (!stagedModes.size) return;
+  const files = [...stagedModes.keys()];
 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-pre-commit-'));
   const snapshot = path.join(scratch, 'tree');
@@ -222,6 +225,7 @@ async function formatStaged() {
 
     const changed = files.filter((file) => !before.get(file).equals(fs.readFileSync(path.join(snapshot, file))));
     if (!changed.length) return;
+    const trackFileMode = git(['config', '--type=bool', '--default=true', '--get', 'core.filemode']).trim() === 'true';
 
     // Git detects mode-only working changes according to core.filemode before the index is updated.
     const unstaged = new Set();
@@ -235,7 +239,14 @@ async function formatStaged() {
     // Keep fully staged working files in sync. A partial file remains byte-for-byte unchanged.
     for (const file of changed) {
       if (unstaged.has(file)) continue;
-      syncWorkingFile(file, before.get(file), fs.readFileSync(path.join(snapshot, file)));
+      const formatted = fs.readFileSync(path.join(snapshot, file));
+      const stagedExecutable = trackFileMode ? stagedModes.get(file) === '100755' : undefined;
+      try {
+        syncWorkingFile(file, before.get(file), formatted, stagedExecutable);
+      } catch (error) {
+        if (!['EACCES', 'EPERM', 'EROFS'].includes(error.code)) throw error;
+        console.warn(`Could not synchronize the working copy of ${JSON.stringify(file)} (${error.code}).`);
+      }
     }
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
