@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { lint } from '../helpers.js';
 import { loadQueryPolicy } from '../../../lib/performance/query-loops/query-policy.js';
 import { scanWithFixes } from '../site-fix-helpers.js';
@@ -123,6 +123,46 @@ test('forEach with an async callback that awaits is reported', () => {
   assert.match(finding.message, /^`forEach` ignores the promises its async callback returns/);
 });
 
+test('forEach with an async callback that awaits is reported on an untyped receiver', () => {
+  const sources = [
+    'export async function run(xs: any) {\n  xs.forEach(async (x: string) => { await sendEmail(x); });\n}',
+    'export function run(xs: any) {\n  xs.forEach(async (x: string) => { await sendEmail(x); });\n}',
+  ];
+  for (const source of sources) assert.equal(reported(source).length, 1, source);
+});
+
+test('JavaScript forEach on an untyped receiver reports without suggesting a loop conversion', (context) => {
+  const source = `export async function process(items) {
+  items.forEach(async (item) => { await item.save(); });
+}`;
+  const { findings } = scanWithFixes(context, { 'service.js': source });
+  const findingsForRule = findings.filter((finding) => finding.ruleId === rule);
+  assert.equal(findingsForRule.length, 1);
+  assert.match(findingsForRule[0].message, /untyped receiver/);
+  assert.equal(findingsForRule[0].fix, undefined);
+});
+
+test('forEach on an untyped receiver stays quiet without an awaiting async callback or when awaited', () => {
+  const quiet = [
+    'export async function run(xs: any) {\n  xs.forEach((x: string) => { sendEmail(x).catch(() => 0); });\n}',
+    'export async function run(xs: any) {\n  xs.forEach(async (x: string) => syncValue());\n}',
+    'export async function run(xs: any) {\n  await xs.forEach(async (x: string) => { await sendEmail(x); });\n}',
+    'export async function run(xs: any) {\n  const done = xs.forEach(async (x: string) => { await sendEmail(x); });\n  return done;\n}',
+  ];
+  for (const source of quiet) assert.deepEqual(reported(source), [], source);
+});
+
+test('a project helper named PromisePrototypeThen can still float a promise', () => {
+  const source = `function PromisePrototypeThen(promise: Promise<void>, ..._values: unknown[]) {
+  return promise;
+}
+export async function run() {
+  PromisePrototypeThen(sendEmail('a'), () => 1, () => 2);
+  PromisePrototypeThen(sendEmail('b'), undefined, 'unused value');
+}`;
+  assert.equal(reported(source).length, 2);
+});
+
 test('forEach with a synchronous callback, an async callback without await, or a for-of loop is quiet', () => {
   assert.deepEqual(reported('export async function run() {\n  items.forEach((item) => syncValue());\n}'), []);
   assert.deepEqual(reported('export async function run() {\n  items.forEach(async (item) => syncValue());\n}'), []);
@@ -139,8 +179,7 @@ test('forEach with a synchronous callback, an async callback without await, or a
 });
 
 test('the policy loader accepts a list of helper names and rejects anything else', (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-policy-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-policy-');
   const load = (policy: unknown) => {
     const filename = path.join(directory, 'policy.json');
     fs.writeFileSync(filename, JSON.stringify(policy));

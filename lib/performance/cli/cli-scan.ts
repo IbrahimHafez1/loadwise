@@ -6,6 +6,7 @@ import { annotateImpact, filterMinImpact } from '../../shared/reporting/impact-l
 import { loadSettings } from '../../shared/config.js';
 import { baselineForScan } from '../../shared/reporting/baseline.js';
 import { resolveFormat } from '../../shared/formats/index.js';
+import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
 import type { Finding, ScanResult } from '../../shared/types.js';
@@ -298,7 +299,8 @@ function resolveScanInputs(
 async function watchSource(values: ScanValues, policySource: PolicySource): Promise<number> {
   const { watchProject } = await import('./watch.js');
   const logError = (error: unknown) => {
-    console.error(typeof error === 'object' && error !== null && 'message' in error ? error.message : error);
+    const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : error;
+    console.error(typeof message === 'string' ? terminalSafe(message) : message);
   };
   const watcher = watchProject(values.project ?? '.', {
     policySource,
@@ -367,6 +369,7 @@ function applySourceFixes(
   const pillar = commandOfPillar(values.sourcePillar);
   assignFindingIds(result.findings, findingRoot(project));
   const historyProject = sourceHistoryProject(values.projectDirectory, files);
+  const roots = project ? [project] : files.length ? files : ['.'];
   const moved = pillar.command === 'perf' ? movedReliabilityIds(result.findings, onlyIds) : [];
   if (moved.length) {
     const ids = moved.map(({ id }) => id).join(', ');
@@ -381,6 +384,7 @@ function applySourceFixes(
       json: resolveFormat(values) === 'json',
       checker: pillar.command,
       project: historyProject,
+      roots,
       ...fixPresentation(values),
     });
   }
@@ -394,6 +398,7 @@ function applySourceFixes(
     all: values.yes,
     checker: pillar.command,
     project: historyProject,
+    roots,
     ...fixPresentation(values),
   });
 }
@@ -463,7 +468,7 @@ async function checkWithPillars({
     const jsonKey = jsonKeyByCommand[command];
     const isSecurity = command === 'sec';
     if (isSecurity && dependencyError) {
-      console.error(errorMessage(dependencyError));
+      console.error(terminalSafe(errorMessage(dependencyError)));
       return { code: 2, stdout: '' };
     }
     const findings = takePillar(result.findings, jsonKey);
@@ -555,7 +560,9 @@ async function analyzeSourceCode(options: SourceCodeOptions, engine: string): Pr
   const fallbackResult = analyzeSources({ ...options, preRead });
   if (result.reason) {
     console.error(
-      `Note: TypeScript 7 cannot load this project (${firstReason(result.reason)}); used TypeScript ${tsVersion}.`,
+      terminalSafe(
+        `Note: TypeScript 7 cannot load this project (${firstReason(result.reason)}); used TypeScript ${tsVersion}.`,
+      ),
     );
   } else {
     console.error('Note: the TypeScript 7 native compiler is not available; used the JS engine.');

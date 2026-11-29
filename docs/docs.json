@@ -220,6 +220,7 @@
                   "rules/reliability/browser-not-closed",
                   "rules/reliability/check-then-update-race",
                   "rules/reliability/child-process-without-error-listener",
+                  "rules/reliability/crlf-unsafe-line-split",
                   "rules/reliability/csharp-async-void",
                   "rules/reliability/csharp-disposable-without-using",
                   "rules/reliability/discarded-error-result",
@@ -241,6 +242,7 @@
                   "rules/reliability/mongoose-aggregate-uncast-id",
                   "rules/reliability/nan-comparison",
                   "rules/reliability/next-server-env-in-client",
+                  "rules/reliability/parse-failure-resets-file",
                   "rules/reliability/payment-missing-idempotency-key",
                   "rules/reliability/pg-transaction-on-pool",
                   "rules/reliability/pool-without-connection-timeout",
@@ -265,6 +267,7 @@
                   "rules/reliability/stream-pipe-unhandled-error",
                   "rules/reliability/swallowed-error",
                   "rules/reliability/switch-not-exhaustive",
+                  "rules/reliability/test-cleanup-after-await",
                   "rules/reliability/throw-non-error",
                   "rules/reliability/typeorm-transaction-client-escape",
                   "rules/reliability/unbounded-promise-all",
@@ -637,6 +640,10 @@
     {
       "source": "/rules/count-then-page-serial",
       "destination": "/rules/performance/count-then-page-serial"
+    },
+    {
+      "source": "/rules/crlf-unsafe-line-split",
+      "destination": "/rules/reliability/crlf-unsafe-line-split"
     },
     {
       "source": "/rules/csharp-async-void",
@@ -1215,6 +1222,10 @@
       "destination": "/rules/performance/orm-query-in-loop"
     },
     {
+      "source": "/rules/parse-failure-resets-file",
+      "destination": "/rules/reliability/parse-failure-resets-file"
+    },
+    {
       "source": "/rules/password-hash-in-response",
       "destination": "/rules/security/password-hash-in-response"
     },
@@ -1625,6 +1636,10 @@
     {
       "source": "/rules/template-injection",
       "destination": "/rules/security/template-injection"
+    },
+    {
+      "source": "/rules/test-cleanup-after-await",
+      "destination": "/rules/reliability/test-cleanup-after-await"
     },
     {
       "source": "/rules/throw-non-error",

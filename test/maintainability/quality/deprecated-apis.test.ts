@@ -4,14 +4,14 @@ import ts from 'typescript';
 import { checkDeprecatedApis } from '../../../lib/maintainability/quality/deprecated-apis.js';
 import { buildFix } from '../../../lib/maintainability/cli/site-fix.js';
 import { applyFix } from '../../../lib/maintainability/cli/apply-fix.js';
+import type { Finding } from '../../../lib/shared/types.js';
 
 function scan(text: string, file = 'sample.ts') {
   const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   return { sourceFile, findings: checkDeprecatedApis(sourceFile, file) };
 }
 
-function fixed(text: string) {
-  const { sourceFile, findings } = scan(text);
+function fixedAt(text: string, finding: Finding, sourceFile = scan(text).sourceFile) {
   const entry = {
     text,
     sourceFile,
@@ -20,13 +20,16 @@ function fixed(text: string) {
     lineStarts: [...sourceFile.getLineStarts()],
     scriptKind: sourceFile.scriptKind,
   };
-  return findings.map((finding) => {
-    const fix = buildFix(finding, () => entry, { comments: false });
-    if (!fix) return undefined;
-    let after = text;
-    applyFix(fix, { readFile: () => text, writeFile: (_file, value) => (after = value) });
-    return { after, requiresReview: Boolean(fix.requiresReview) };
-  });
+  const fix = buildFix(finding, () => entry, { comments: false });
+  if (!fix) return undefined;
+  let after = text;
+  applyFix(fix, { readFile: () => text, writeFile: (_file, value) => (after = value) });
+  return { after, requiresReview: Boolean(fix.requiresReview) };
+}
+
+function fixed(text: string) {
+  const { sourceFile, findings } = scan(text);
+  return findings.map((finding) => fixedAt(text, finding, sourceFile));
 }
 
 test('flags new Buffer and Buffer calls', () => {
@@ -76,13 +79,89 @@ test('rewrites new Buffer only when a literal shows alloc or from', () => {
   assert.equal(fixed('const a = new Buffer(size);\n')[0], undefined);
 });
 
-test('rewrites url.parse to new URL for review, and leaves fs.exists alone', () => {
-  assert.deepEqual(fixed("import url from 'url';\nconst a = url.parse(input).host;\n")[0], {
-    after: "import url from 'url';\nconst a = new URL(input).host;\n",
+test('rewrites url.parse of an absolute literal to new URL for review, and leaves fs.exists alone', () => {
+  assert.deepEqual(fixed("import url from 'url';\nconst a = url.parse('https://x/y').pathname;\n")[0], {
+    after: "import url from 'url';\nconst a = new URL('https://x/y').pathname;\n",
     requiresReview: true,
   });
-  assert.equal(fixed("import url from 'url';\nurl.parse(input, true);\n")[0], undefined);
+  assert.deepEqual(fixed("const u = require('url');\nconst a = (u.parse(`http://x/`)).host;\n")[0], {
+    after: "const u = require('url');\nconst a = (new URL(`http://x/`)).host;\n",
+    requiresReview: true,
+  });
+  assert.equal(fixed("import url from 'url';\nurl.parse('https://x/?a=1', true).query;\n")[0], undefined);
   assert.equal(fixed("import fs from 'fs';\nfs.exists(p, cb);\n")[0], undefined);
+});
+
+test('url.parse through an alias, a destructured require or an inline require replaces the whole callee', () => {
+  const cases = [
+    ["import { parse as p } from 'node:url';\np('https://x/y').hostname;\n", "\nnew URL('https://x/y').hostname;\n"],
+    ["const { parse } = require('url');\nparse('https://x/y').protocol;\n", "\nnew URL('https://x/y').protocol;\n"],
+    ["require('node:url').parse('https://x/y').pathname;\n", "new URL('https://x/y').pathname;\n"],
+  ];
+  for (const [source, expected] of cases) {
+    const [result] = fixed(source);
+    assert.ok(result?.after.endsWith(expected), `${source} -> ${result?.after}`);
+  }
+});
+
+test('url.parse stays a manual finding when new URL would throw or read a missing field', () => {
+  const sources = [
+    "exports.a = (s) => require('node:url').parse(s).query;\n",
+    "const url = require('url');\nexports.b = (s) => url.parse(s).query;\n",
+    "const url = require('url');\nexports.e = (req) => url.parse(req.url).pathname;\n",
+    "const url = require('url');\nexports.d = (s) => url.parse(s).pathname;\n",
+    "const url = require('url');\nurl.parse('/relative/path').pathname;\n",
+    "const url = require('url');\nurl.parse('https://u:p@x/').auth;\n",
+    "const url = require('url');\nurl.parse('https://x/y?z').path;\n",
+    "const url = require('url');\nurl.parse('https://x/').search;\n",
+    "const url = require('url');\nconst parsed = url.parse('https://x/');\n",
+    "require('url').parse(`https://${host}/`).host;\n",
+    "require('url').parse('https://x:443/').host;\n",
+    "require('url').parse('https://x:00444/').href;\n",
+    "require('url').parse('https://x/a/../b').pathname;\n",
+    "require('url').parse('https://[::1]/').hostname;\n",
+    "require('url').parse('https:///path').protocol;\n",
+    "require('url').parse('https://x:99999/').hostname;\n",
+    "require('url').parse?.('https://x/').host;\n",
+    "import url from 'url';\nurl?.parse('https://x/').host;\n",
+    "import * as URL from 'node:url';\nURL.parse('https://x/').host;\n",
+    "import { parse as URL } from 'node:url';\nURL('https://x/').host;\n",
+    "require('url').parse('https://x/').pathname = value;\n",
+    "delete (require('url').parse('https://x/').host);\n",
+    "function use(require) { return require('url').parse('https://x/').host; }\n",
+    "let { parse } = require('url');\nparse = replacement;\nparse('https://x/').host;\n",
+    "const url = require('url');\nurl.parse = replacement;\nurl.parse('https://x/').host;\n",
+    "const url = require('url');\n(url).parse = replacement;\nurl.parse('https://x/').host;\n",
+    "const first = require('url');\nconst second = require('node:url');\nfirst.parse = replacement;\nsecond.parse('https://x/').host;\n",
+    "const url = require('url');\nurl['parse'] = replacement;\nrequire('node:url').parse('https://x/').host;\n",
+    "const url = require('url');\n(require('node:url')).parse = replacement;\nurl.parse('https://x/').host;\n",
+    `require('url').parse('https://${'a'.repeat(256)}/').host;\n`,
+  ];
+  for (const source of sources) {
+    assert.equal(scan(source).findings.length, 1, source);
+    assert.deepEqual(fixed(source), [undefined], source);
+  }
+});
+
+test('normalization is allowed when it preserves the particular field being read', () => {
+  const sources = [
+    "require('url').parse('https://x:443/a/../b').hostname;\n",
+    "require('url').parse('https://x/a/../b').host;\n",
+    "require('url').parse('https://x:443/y').pathname;\n",
+  ];
+  for (const source of sources) assert.ok(fixed(source)[0]?.after.startsWith('new URL('), source);
+});
+
+test('a local parse function unrelated to url gets no fix', () => {
+  const source =
+    "require('url').parse('https://x/').host;\nfunction parse(s) { return s; }\nparse('https://x/').host;\n";
+  assert.deepEqual(
+    fixed(source).map((result) => result?.after),
+    ["new URL('https://x/').host;\nfunction parse(s) { return s; }\nparse('https://x/').host;\n"],
+  );
+  const [finding] = scan("import url from 'url';\nurl.parse('https://x/');\n").findings;
+  const local = "import url from 'url';\nfunction parse(s) { return s; }\nparse('https://x/').host;\n";
+  assert.equal(fixedAt(local, { ...finding, line: 3, column: 1 }), undefined);
 });
 
 test('a parameter or local that shadows the imported name is not the deprecated API', () => {

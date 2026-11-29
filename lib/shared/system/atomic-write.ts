@@ -37,16 +37,27 @@ function writeFileAtomic(filename: string, text: string, mode?: number) {
     if (mode !== undefined) fs.chmodSync(target, mode);
     return;
   }
+  replaceFileAtomic(target, text, mode ?? existing?.mode);
+}
+
+// Fix targets have already been resolved and authorized. An in-place write would update each name.
+function writeResolvedFileAtomic(target: string, text: string): void {
+  const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (existing?.isSymbolicLink()) throw new Error('Refusing to replace a symbolic link: ' + target);
+  if (existing && existing.nlink > 1) throw new Error('Refusing to write a hard-linked file: ' + target);
+  replaceFileAtomic(target, text, existing?.mode);
+}
+
+function replaceFileAtomic(target: string, text: string, mode: number | undefined): void {
   const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temporary, text, { flag: 'wx' });
     // Set after creation: the umask would narrow a mode passed to the write.
-    const finalMode = mode ?? existing?.mode;
-    if (finalMode !== undefined) fs.chmodSync(temporary, finalMode & 0o7777);
+    if (mode !== undefined) fs.chmodSync(temporary, mode & 0o7777);
     renameWithRetry(temporary, target);
   } finally {
     fs.rmSync(temporary, { force: true });
   }
 }
 
-export { renameWithRetry, writeFileAtomic };
+export { renameWithRetry, writeFileAtomic, writeResolvedFileAtomic };

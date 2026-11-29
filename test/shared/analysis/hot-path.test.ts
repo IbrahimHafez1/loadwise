@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { lint, withProgram } from '../../performance/helpers.js';
@@ -8,6 +9,7 @@ import { hotPathLabel, hotPathOrder } from '../../../lib/shared/analysis/hot-pat
 import { analyzeFile } from '../../../lib/performance/analyze.js';
 import type { Finding, ProgramAdapter } from '../../../lib/shared/types.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { tempProject } from '../temp-project.js';
 
 const isNative = process.env.PERF_CHECK_TEST_NATIVE === '1';
 const lookupRule = 'array-repeated-find';
@@ -37,6 +39,42 @@ test('a project function called from a request handler ranks as request, and an 
     { rank: 'request', reason: 'called from a request handler' },
   ]);
   assert.equal(rankOf(lint(service, {}))[0]?.rank, 'unknown');
+});
+
+test('overlapping projects match caller names once per scan and rerank edited callers', async (context) => {
+  const service = `export function link(rows: {id: string}[], items: {id: string}[]) { return ${findLoop}; }`;
+  const caller = 'export function list(req, res) { res.json(link([], [])); }';
+  const source = `${service}\n${caller}`;
+  const config = JSON.stringify({
+    compilerOptions: { target: 'ES2022', module: 'NodeNext', types: [] },
+    files: ['main.ts'],
+  });
+  const root = tempProject(context, { 'main.ts': source, 'first.json': config, 'second.json': config });
+  const scan = isNative
+    ? (await import('../../../lib/performance/engine/native.js')).analyzeNative
+    : (await import('../../../lib/performance/projects.js')).analyzeSources;
+  const project = ['first.json', 'second.json'].map((file) => path.join(root, file));
+  const matches = context.mock.method(RegExp.prototype, Symbol.match);
+  const scanFindings = () => {
+    const result = scan({ project, files: [] });
+    assert.ok('findings' in result);
+    return result.findings;
+  };
+  const original = scanFindings();
+  assert.deepEqual(rankOf(original), [{ rank: 'request', reason: 'called from a request handler' }]);
+  assert.equal(matches.mock.calls.filter(({ arguments: [text] }) => text === source).length, 1);
+
+  assert.deepEqual(scanFindings(), original);
+  assert.equal(matches.mock.calls.filter(({ arguments: [text] }) => text === source).length, 2);
+
+  fs.writeFileSync(path.join(root, 'main.ts'), service);
+  const edited = scanFindings();
+  assert.equal(rankOf(edited)[0]?.rank, 'unknown');
+  assert.equal(matches.mock.calls.filter(({ arguments: [text] }) => text === service).length, 1);
+  const lookupId = (findings: Finding[]) =>
+    assignFindingIds(findings, root).find((finding) => finding.ruleId === lookupRule)?.id;
+  assert.ok(lookupId(original));
+  assert.equal(lookupId(edited), lookupId(original));
 });
 
 test('a decorated scheduled method ranks as background', () => {

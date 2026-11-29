@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { analyzePolyglot } from '../../lib/maintainability/polyglot.js';
@@ -18,12 +18,8 @@ try {
 const nativeOnly = { skip: !nativeAvailable && 'Optional parser is unavailable' };
 
 function fixture(context: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-polyglot-'));
+  const root = tempDirectory(context, 'maintainability-polyglot-');
   const files: string[] = [];
-  context.after(() => {
-    for (const file of files) fs.unlinkSync(path.join(root, file));
-    fs.rmdirSync(root);
-  });
   return {
     root,
     files,

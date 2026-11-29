@@ -1,12 +1,13 @@
-import { ts, calleeCall, addProperty, addOptionsArgument } from './helpers.js';
+import { ts, calleeCall, addProperty, addOptionsArgument, replaceNode } from './helpers.js';
 import { describeCall, skipParentheses } from '../request/http-timeouts.js';
-import type { CallExpression, ObjectLiteralExpression } from 'typescript';
+import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
+import type { CallExpression, Node, ObjectLiteralExpression, SourceFile } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 import type { HttpCallDescription } from '../types/http-call.js';
 
 const limitSource: Record<string, string> = {
-  signal: 'signal: AbortSignal.timeout(10_000)',
-  timeout: 'timeout: 10_000',
+  signal: 'AbortSignal.timeout(10_000)',
+  timeout: '10_000',
 };
 const placeholderNote = 'The 10 s limit is a placeholder; tune it to the slowest response this API should ever take.';
 const slowWorkNote =
@@ -15,19 +16,44 @@ const slowWorkNote =
 const longRunningUrl = /upload|predict|infer|export|import|download|backup|transcod|render|stream/i;
 const bodyArgumentIndex = 1;
 
-function hasProperty(literal: ObjectLiteralExpression, names: readonly string[]): boolean {
-  return literal.properties.some(
-    (property) =>
-      property.name &&
-      (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
-      names.includes(property.name.text),
-  );
+// Also true when a spread or computed key may supply one of the names.
+function mayHaveProperty(literal: ObjectLiteralExpression, names: readonly string[]): boolean {
+  return names.some((name) => effectiveProperty(literal, name) !== undefined);
+}
+
+// Adding or changing a property under `satisfies` can fail the type check.
+function isUnderSatisfies(node: Node, call: CallExpression): boolean {
+  return !!ts.findAncestor(node, (ancestor) => (ancestor === call ? 'quit' : ts.isSatisfiesExpression(ancestor)));
+}
+
+// A local binding, parameter or import of this name would replace the global the edit relies on.
+function declaresName(sourceFile: SourceFile, name: string): boolean {
+  return (function visit(node: Node): boolean {
+    const declares =
+      (ts.isVariableDeclaration(node) ||
+        ts.isParameter(node) ||
+        ts.isBindingElement(node) ||
+        ts.isFunctionDeclaration(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isClassDeclaration(node) ||
+        ts.isClassExpression(node) ||
+        ts.isEnumDeclaration(node) ||
+        ts.isModuleDeclaration(node) ||
+        ts.isImportClause(node) ||
+        ts.isImportSpecifier(node) ||
+        ts.isNamespaceImport(node) ||
+        ts.isImportEqualsDeclaration(node)) &&
+      !!node.name &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === name;
+    return declares || (ts.forEachChild(node, visit) ?? false);
+  })(sourceFile);
 }
 
 // Uploads, inference, exports and other writes can legitimately take longer than the placeholder
 // limit.
 function mayRunLong(call: CallExpression, target: HttpCallDescription, literal?: ObjectLiteralExpression): boolean {
-  if (literal && hasProperty(literal, ['body', 'data'])) return true;
+  if (literal && mayHaveProperty(literal, ['body', 'data'])) return true;
   if (
     target.library === 'axios' &&
     target.optionsIndex > bodyArgumentIndex &&
@@ -53,14 +79,23 @@ function timeoutFix({ node, text }: SiteFixInput): FixResult | undefined {
   if (!node || text === undefined) return;
   const call = calleeCall(node);
   if (!call) return;
-  const target = describeCall(call);
+  // The checker has already verified the receiver for this finding.
+  const target = describeCall(call, () => true);
   if (!target) return;
-  const property = limitSource[target.limitProperty];
+  if (target.limitProperty === 'signal' && declaresName(call.getSourceFile(), 'AbortSignal')) return;
+  const value = limitSource[target.limitProperty];
+  const property = `${target.limitProperty}: ${value}`;
   const options = call.arguments[target.optionsIndex];
   if (options) {
     const literal = skipParentheses(options);
     if (!ts.isObjectLiteralExpression(literal)) return;
-    return withReview(addProperty(literal, property, text), call, target, literal);
+    const existing = effectiveProperty(literal, target.limitProperty);
+    if (existing === 'unknown' || isUnderSatisfies(existing ?? literal, call)) return;
+    if (existing === undefined) return withReview(addProperty(literal, property, text), call, target, literal);
+    if (!ts.isPropertyAssignment(existing)) return;
+    // A void expression may still run code to compute the ineffective value.
+    if (ts.isVoidExpression(skipParentheses(existing.initializer))) return;
+    return withReview(replaceNode(existing.initializer, value), call, target, literal);
   }
   if (call.arguments.length !== target.optionsIndex) return;
   return withReview(addOptionsArgument(call, property, text), call, target);

@@ -17,6 +17,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`browser-not-closed`](/rules/reliability/browser-not-closed) (high): A Playwright or Puppeteer browser is not closed in a finally block, so an error leaves the process running.
 - [`check-then-update-race`](/rules/reliability/check-then-update-race) (high): A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates.
 - [`child-process-without-error-listener`](/rules/reliability/child-process-without-error-listener) (high): A spawned child process has no 'error' listener, so a failed spawn crashes the parent process.
+- [`crlf-unsafe-line-split`](/rules/reliability/crlf-unsafe-line-split) (medium): Splitting file text on a bare newline leaves carriage returns on CRLF lines and can change exact comparisons.
 - [`csharp-async-void`](/rules/reliability/csharp-async-void) (high): An async void method cannot be awaited and can crash the process on unhandled exceptions.
 - [`csharp-disposable-without-using`](/rules/reliability/csharp-disposable-without-using) (medium): A C# stream, connection or other IDisposable is created without using, so an exception leaks it.
 - [`discarded-error-result`](/rules/reliability/discarded-error-result) (high): A call discards a typed Either or Result that can carry a failure as a value.
@@ -38,6 +39,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`mongoose-aggregate-uncast-id`](/rules/reliability/mongoose-aggregate-uncast-id) (high): A Mongoose aggregate $match compares \_id to an uncast string instead of an ObjectId.
 - [`nan-comparison`](/rules/reliability/nan-comparison) (high): A value is compared to NaN with an equality operator, which is never true.
 - [`next-server-env-in-client`](/rules/reliability/next-server-env-in-client) (high): A 'use client' file reads a process.env variable without the NEXT_PUBLIC\_ prefix, so it is unavailable in the browser by default.
+- [`parse-failure-resets-file`](/rules/reliability/parse-failure-resets-file) (high): A write after a read or parse failure can replace unreadable contents at the same path.
 - [`payment-missing-idempotency-key`](/rules/reliability/payment-missing-idempotency-key) (high): A Stripe call that moves money has no idempotency key, so a retry can charge or pay out twice.
 - [`pg-transaction-on-pool`](/rules/reliability/pg-transaction-on-pool) (critical): A transaction statement is sent to a pool, so its statements can run on different connections.
 - [`pool-without-connection-timeout`](/rules/reliability/pool-without-connection-timeout) (medium): A pg Pool or Client sets no connectionTimeoutMillis, so its default of 0 waits for a connection forever.
@@ -62,6 +64,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`stream-pipe-unhandled-error`](/rules/reliability/stream-pipe-unhandled-error) (high): A stream is piped with .pipe() and no error handling, so a stream error can crash the process or leak the file.
 - [`swallowed-error`](/rules/reliability/swallowed-error) (medium): A catch block drops the error and the code after the try carries on as if it succeeded.
 - [`switch-not-exhaustive`](/rules/reliability/switch-not-exhaustive) (medium): A switch over a union or enum has no default and misses members, so the missing value leaves the result undefined.
+- [`test-cleanup-after-await`](/rules/reliability/test-cleanup-after-await) (medium): A test waits before cleaning up a local resource, so a rejection can leave it running.
 - [`throw-non-error`](/rules/reliability/throw-non-error) (medium): A string, number or object literal is thrown instead of an Error, so there is no stack trace.
 - [`typeorm-transaction-client-escape`](/rules/reliability/typeorm-transaction-client-escape) (critical): A write inside a TypeORM transaction goes through a repository not bound to it.
 - [`unbounded-promise-all`](/rules/reliability/unbounded-promise-all) (high): Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.

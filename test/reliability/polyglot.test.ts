@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { checkPolyglot } from '../../lib/performance/polyglot.js';
 import { polyglotRules } from '../../lib/reliability/rule-ids.js';
 import type { FileMap } from '../types/project-files.js';
+import { tempProject } from '../shared/temp-project.js';
 import { resolveBinaryPath } from '@ast-grep/cli/postinstall.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
@@ -19,16 +19,7 @@ try {
 const nativeOnly = { skip: nativeAvailable ? false : 'optional ast-grep native binary is absent' };
 
 function fixture(context: TestContext, files: FileMap): string {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise rel polyglot '));
-  for (const [name, content] of Object.entries(files)) {
-    const target = path.join(directory, name);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, content);
-  }
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return tempProject(context, files, { isolate: false, prefix: 'loadwise rel polyglot ' });
 }
 
 async function reliabilityIds(directory: string): Promise<string[]> {

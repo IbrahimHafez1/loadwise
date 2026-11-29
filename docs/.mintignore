@@ -41,6 +41,7 @@
 /rules/cors-credentials-any-origin.md
 /rules/cors-origin-regex-unanchored.md
 /rules/count-then-page-serial.md
+/rules/crlf-unsafe-line-split.md
 /rules/csharp-async-void.md
 /rules/csharp-disposable-without-using.md
 /rules/csharp-ef-from-sql-raw.md
@@ -185,6 +186,7 @@
 /rules/orm-count-materialization.md
 /rules/orm-deep-offset.md
 /rules/orm-query-in-loop.md
+/rules/parse-failure-resets-file.md
 /rules/password-hash-in-response.md
 /rules/password-hash-pure-js.md
 /rules/password-hash-sync-in-async.md
@@ -288,6 +290,7 @@
 /rules/switch-not-exhaustive.md
 /rules/template-autoescape-disabled.md
 /rules/template-injection.md
+/rules/test-cleanup-after-await.md
 /rules/throw-non-error.md
 /rules/tls-verification-disabled.md
 /rules/ts-suppression-without-reason.md

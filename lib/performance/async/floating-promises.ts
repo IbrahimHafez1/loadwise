@@ -104,6 +104,16 @@ function asyncCallback(call: CallExpression): ArrowFunction | FunctionExpression
     return callback;
 }
 
+// An untyped receiver, such as a JavaScript parameter, is taken for an array: a `forEach` that waits
+// for the promises its callback returns is rare.
+function isUntypedForEach(call: CallExpression, checker: CheckerAdapter): boolean {
+  const callee = skipParentheses(call.expression);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    Boolean(checker.getTypeAtLocation(callee.expression).flags & ts.TypeFlags.Any)
+  );
+}
+
 function isPrismaModelCall(call: CallExpression, checker: CheckerAdapter): boolean {
   const callee = skipParentheses(call.expression);
   return ts.isPropertyAccessExpression(callee) && Boolean(prismaModelName(callee.name, checker));
@@ -244,9 +254,19 @@ function resolvesWithoutRejection(call: CallExpression, checker: CheckerAdapter)
 function check(call: CallExpression, context: PerformanceRuleContext): void {
   if (isTestSource(call.getSourceFile().fileName)) return;
   const name = calleeName(call, skipParentheses);
-  if (name === 'forEach' && isStandardArrayCall(call, context.checker)) {
+  const standardArrayForEach = name === 'forEach' && isStandardArrayCall(call, context.checker);
+  if (name === 'forEach' && (standardArrayForEach || isUntypedForEach(call, context.checker))) {
     const callback = asyncCallback(call);
     if (!callback || !awaitsInside(callback) || !isStatement(call)) return;
+    if (!standardArrayForEach) {
+      // The fixer anchors to the method name only when the checker can establish array semantics.
+      context.report(
+        callback,
+        rule,
+        'An async callback passed to `forEach` on an untyped receiver may return a promise the method ignores. Check whether the method waits for callbacks and handles rejections.',
+      );
+      return;
+    }
     context.report(
       ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call,
       rule,

@@ -1,15 +1,19 @@
 // `--fix`: shows each available site fix as a diff and applies the ones the user accepts.
-import fs from 'node:fs';
 import path from 'node:path';
 import { askChoice, labelledLines } from '../../shared/fix/fix-terminal.js';
 import { applyFix } from '../../editor/apply-fix.js';
 import { diffLines, findingLabel } from './finding-text.js';
 import { applyFixSafely } from '../../shared/fix/fix-safety.js';
+import { projectFileAccess } from '../../shared/fix/project-file-access.js';
+import { errorMessage } from '../../shared/system/error-code.js';
+import { findRepositoryRoot } from '../../shared/formats/finding-location.js';
+import { findProjectRoot } from '../schema/context.js';
 import type { checkerHistory } from '../../shared/fix/fix-history.js';
 import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-presentation.js';
 import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
 import { checkerHistory as checkerHistoryFixHistory } from '../../shared/fix/fix-history.js';
 import { attachSiteFixes, loadBuilders } from '../site-fix.js';
+import { printTerminalLine } from '../../shared/system/terminal-safe.js';
 
 type WriteTracker = ReturnType<typeof createWriteTracker>;
 type FixHistory = ReturnType<typeof checkerHistory>;
@@ -24,6 +28,8 @@ type FixFailure = {
 
 interface FixRunOptions {
   project?: string | null;
+  // The scanned project and named paths; fixes may write inside their repositories. Defaults to `project`.
+  roots?: readonly string[];
   checker?: string;
   comments?: boolean;
   format?: boolean;
@@ -41,30 +47,30 @@ interface AllFixOptions extends FixRunOptions {
 // applyFix's error when every change of a fix is already in the file.
 const alreadyAppliedError = 'already applied';
 
-const fileAccess = {
-  readFile: (file: string) => fs.readFileSync(path.resolve(file), 'utf8'),
-  writeFile: (file: string, text: string) => {
-    // A fix can create a file, such as a migration, in a folder that does not exist yet.
-    fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-    fs.writeFileSync(path.resolve(file), text);
-  },
-};
+type FileAccess = ReturnType<typeof projectFileAccess>;
+
+// Finding paths are relative to the working directory. A fix can write beside its project, such as
+// to a schema at a monorepo's root, so writes are limited to the repository that holds each project.
+function fileAccessFor(roots: readonly string[]): FileAccess {
+  const repositories = roots.map((root) => findRepositoryRoot(findProjectRoot(path.resolve(root))));
+  return projectFileAccess(repositories, process.cwd());
+}
 
 function printFix(finding: FixableFinding, index: number, total: number): void {
   // Live-database findings name a table instead of a source position.
   const site = finding.file ? `${finding.file}:${finding.line}:${finding.column}` : finding.target;
-  console.log(`\n[${index}/${total}] ${site} ${findingLabel(finding)}`);
-  console.log('  ' + finding.message);
+  printTerminalLine(`\n[${index}/${total}] ${site} ${findingLabel(finding)}`);
+  printTerminalLine('  ' + finding.message);
   for (const change of finding.fix.changes) {
     if (change.create) {
-      console.log(`  ${change.file} (new file)`);
-      for (const line of change.after.split('\n')) console.log('    + ' + line);
+      printTerminalLine(`  ${change.file} (new file)`);
+      for (const line of change.after.split('\n')) printTerminalLine('    + ' + line);
       continue;
     }
-    console.log(`  ${change.file}:${change.line}`);
-    for (const line of diffLines(change.before, change.after)) console.log(line);
+    printTerminalLine(`  ${change.file}:${change.line}`);
+    for (const line of diffLines(change.before, change.after)) printTerminalLine(line);
   }
-  if (finding.fix.note) for (const line of labelledLines('Note', finding.fix.note)) console.log(line);
+  if (finding.fix.note) for (const line of labelledLines('Note', finding.fix.note)) printTerminalLine(line);
 }
 
 // Records each written change for the fix history, and for the write tracker once `commit` confirms
@@ -90,14 +96,24 @@ function withoutComments(findings: Finding[], comments = true): void {
   for (const finding of findings) if (finding.fix) finding.fix = withoutWhyComment(finding.fix, finding.ruleId);
 }
 
-// Applies a fix where earlier fixes of this run have moved its lines.
-function applyTracked(fix: FindingFix, tracker: WriteTracker, capture: FixCapture) {
-  return applyFixSafely(
-    applyFix,
-    tracker.rebase(fix, (file: string) => path.resolve(file)),
-    fileAccess,
-    { capture },
-  );
+// Applies a fix where earlier fixes of this run have moved its lines. A refused path, such as one
+// outside the project, fails this fix only.
+function applyTracked(fix: FindingFix, tracker: WriteTracker, capture: FixCapture, files: FileAccess) {
+  try {
+    const changes = fix.changes.map((change) => {
+      if (change.create || change.line !== 1 || !change.before.startsWith('\uFEFF')) return change;
+      // Site hunks include the file's BOM, which the checker accessor handles separately.
+      return { ...change, before: change.before.slice(1), after: change.after.replace(/^\uFEFF/, '') };
+    });
+    return applyFixSafely(
+      applyFix,
+      tracker.rebase({ ...fix, changes }, (file: string) => path.resolve(file)),
+      files,
+      { capture },
+    );
+  } catch (error) {
+    return { error: errorMessage(error) };
+  }
 }
 
 // Applies the finding's fix and returns why it could not be applied, or undefined once it is. Two
@@ -109,12 +125,13 @@ function chosenFixFailure(
   appliedChanges: Set<string>,
   tracker: WriteTracker,
   capture: FixCapture,
+  files: FileAccess,
 ): string | undefined {
   if (!finding) return 'unknown id';
   if (!finding.fix) return 'no automatic fix; this finding needs a manual change';
   const changes = JSON.stringify(finding.fix.changes);
   if (appliedChanges.has(changes)) return alreadyAppliedError;
-  const { error } = applyTracked(finding.fix, tracker, capture);
+  const { error } = applyTracked(finding.fix, tracker, capture, files);
   if (!error) {
     appliedChanges.add(changes);
     capture.commit();
@@ -133,7 +150,14 @@ async function attachLoadedSiteFixes(findings: Finding[]): Promise<void> {
 async function applyChosenFixes(
   findings: Finding[],
   ids: readonly string[],
-  { json = false, checker = 'perf', project = process.cwd(), comments, format }: ChosenFixOptions = {},
+  {
+    json = false,
+    checker = 'perf',
+    project = process.cwd(),
+    roots = [project ?? '.'],
+    comments,
+    format,
+  }: ChosenFixOptions = {},
 ): Promise<number> {
   const history = checkerHistoryFixHistory(project, process.cwd(), checker);
   const findingsById = new Map(findings.map((finding): [string | undefined, Finding] => [finding.id, finding]));
@@ -145,9 +169,10 @@ async function applyChosenFixes(
   const alreadyApplied: { id: string; status: string }[] = [];
   const failed: FixFailure[] = [];
   const appliedChanges = new Set<string>();
+  const files = fileAccessFor(roots);
   for (const [index, id] of ids.entries()) {
     const finding = findingsById.get(id);
-    const reason = chosenFixFailure(finding, appliedChanges, tracker, captureFor(tracker, history));
+    const reason = chosenFixFailure(finding, appliedChanges, tracker, captureFor(tracker, history), files);
     if (!json && finding && hasFix(finding)) printFix(finding, index + 1, ids.length);
     // Only a change made earlier in this run counts as done; one already in the file before the run
     // is stale.
@@ -156,7 +181,7 @@ async function applyChosenFixes(
       if (!json) console.log('  Already applied by an earlier fix in this run.');
     } else if (reason) {
       failed.push({ id, reason });
-      if (!json) console.log(`  ${id}: not applied, ${reason}.`);
+      if (!json) printTerminalLine(`  ${id}: not applied, ${reason}.`);
     } else {
       applied.push(id);
       if (finding) history?.accept(finding);
@@ -197,7 +222,15 @@ function printAutomaticSummary({ applied, failed, fixable, findings, all }: Auto
 
 async function applyFixes(
   findings: Finding[],
-  { all = false, project = process.cwd(), checker = 'perf', withheld = [], comments, format }: AllFixOptions = {},
+  {
+    all = false,
+    project = process.cwd(),
+    roots = [project ?? '.'],
+    checker = 'perf',
+    withheld = [],
+    comments,
+    format,
+  }: AllFixOptions = {},
 ): Promise<number> {
   if (findings.length || withheld.length) await loadBuilders();
   attachSiteFixes(findings);
@@ -211,6 +244,7 @@ async function applyFixes(
   const history = checkerHistoryFixHistory(project, process.cwd(), checker);
   if (history && withheld.length) attachSiteFixes(withheld);
   let applyRest = all;
+  const files = fileAccessFor(roots);
   const applied: Finding[] = [];
   const failed: FixFailure[] = [];
   for (const [index, finding] of fixable.entries()) {
@@ -222,10 +256,10 @@ async function applyFixes(
       if (choice === 'a') applyRest = true;
     }
     const capture = captureFor(tracker, history);
-    const result = applyTracked(finding.fix, tracker, capture);
+    const result = applyTracked(finding.fix, tracker, capture, files);
     if (result.error) {
       failed.push({ id: finding.id, reason: result.error });
-      console.log('  Skipped: ' + result.error + '.');
+      printTerminalLine('  Skipped: ' + result.error + '.');
     } else {
       applied.push(finding);
       capture.commit();

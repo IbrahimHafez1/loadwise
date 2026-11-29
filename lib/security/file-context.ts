@@ -1,19 +1,20 @@
 import path from 'node:path';
 import { ts } from '../performance/engine/compiler.js';
+import { isSeedSource, relativeToProject } from '../performance/analysis/review-context.js';
 import {
-  isTestSource as isPerformanceTestSource,
-  isSeedSource,
-  relativeToProject,
-} from '../performance/analysis/review-context.js';
-import { classifyExecutionContext, workspaceScopedPath } from '../shared/analysis/execution-context.js';
+  classifyExecutionContext,
+  testPathKind,
+  testPathKindInProject,
+  workspaceScopedPath,
+} from '../shared/analysis/execution-context.js';
 import type { Expression, Node, SourceFile } from 'typescript';
 
 // Fixtures, mocks, examples and stories hold sample values on purpose, so security findings there
 // are contextual.
-const sampleSourcePattern = /(?:^|[/\\])(?:fixtures?|__fixtures__|mocks?|__mocks__|examples?|stories)[/\\]/i;
+const sampleSourcePattern = /(?:^|[/\\])(?:mocks?|examples?)[/\\]/i;
+const ambiguousTestDirectory = /(?:^|\/)(?:specs?|cypress)(?=\/)/gi;
+const cypressSupportDirectory = /(?:^|\/)cypress\/(?:support|component|integration)\//i;
 const storySourcePattern = /\.stories\.[cm]?[jt]sx?$/i;
-// Shared test code named after its role: `jwt-test.helper.ts`, `test-utils.ts`, `testSetup.ts`.
-const testHelperSourcePattern = /(?:^|[/\\._-])test[-_.]?(?:helpers?|utils?|setup|fixtures?)\.[cm]?[jt]sx?$/i;
 const testSourceReason = 'Test or example source.';
 
 // Relative to the folder Loadwise runs in, so a project that itself sits in an `examples/` folder
@@ -25,14 +26,24 @@ function relativeToCheckedFolder(file: string) {
 }
 
 function isTestSource(file: string) {
+  const kind = testPathKindInProject(file);
   return (
-    isPerformanceTestSource(file) ||
+    (kind !== undefined && !directoryLabelOnly(file, kind)) ||
     isSeedSource(file) ||
+    testPathKind(relativeToCheckedFolder(file)) === 'fixture' ||
     sampleSourcePattern.test(relativeToCheckedFolder(file)) ||
     sampleSourcePattern.test(workspaceScopedPath(file)) ||
-    storySourcePattern.test(file) ||
-    testHelperSourcePattern.test(file)
+    storySourcePattern.test(file)
   );
+}
+
+// Specs and Cypress can be application directory names. Preserve contextual reporting when
+// the path contains other test evidence or a conventional Cypress support directory.
+function directoryLabelOnly(file: string, kind = testPathKindInProject(file)): boolean {
+  if (kind !== 'test-directory' && kind !== 'e2e') return false;
+  const scoped = workspaceScopedPath(file);
+  const withoutLabel = scoped.replaceAll(ambiguousTestDirectory, '');
+  return withoutLabel !== scoped && !testPathKind(withoutLabel) && !cypressSupportDirectory.test(scoped);
 }
 
 const nonProductionNames = /^(?:isDev|isDevelopment|isTest|isLocal|debug|DEBUG)$/;
@@ -79,7 +90,9 @@ function createFileContext(sourceFile: SourceFile) {
   let testSource: boolean | undefined;
   const resolveTestSource = (): boolean =>
     (testSource ??=
-      isTestSource(sourceFile.fileName) || classifyExecutionContext(sourceFile).runtime === 'test-fixture');
+      isTestSource(sourceFile.fileName) ||
+      (classifyExecutionContext(sourceFile).runtime === 'test-fixture' &&
+        !directoryLabelOnly(path.resolve(sourceFile.fileName))));
   return {
     get isTestSource() {
       return resolveTestSource();
@@ -91,4 +104,4 @@ function createFileContext(sourceFile: SourceFile) {
   };
 }
 
-export { createFileContext, isTestSource, underNonProductionGuard, testSourceReason };
+export { createFileContext, isTestSource, testSourceReason };

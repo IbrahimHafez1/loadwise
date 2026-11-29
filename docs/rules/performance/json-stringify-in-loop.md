@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`JSON.stringify()` is called inside a `for`, `while`, `do`, `.forEach`, `.map`, or `.reduce` loop.
+`JSON.stringify()` runs on repeated loop paths, such as a loop body or a `.map` callback. The rule skips recognized per-item output that depends on the current item or index, such as a mapped return value or a value pushed to an array or written to a stream.
 
 ## Configuration
 

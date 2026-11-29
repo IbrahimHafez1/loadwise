@@ -15,6 +15,7 @@ import type { OutputFormat, ReportEntry } from './types/report-formats.js';
 import type { LoadwiseSettings } from './types/settings.js';
 import { discoverWorkspaces, projectConfig, uncheckedWorkspaces } from './workspaces.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
+import { terminalSafe } from './system/terminal-safe.js';
 
 /** The values `loadwise check` reads from its command line. */
 interface CheckValues {
@@ -40,6 +41,8 @@ type CheckRun = ChildRun | undefined;
 
 const invalidInputCode = 2;
 const thresholdMetCode = 1;
+const missingBaseNote =
+  /^Note: (?:[^\r\n]+\(\d+,\d+\) )?(File '[^\r\n]+' not found\. Checked with this config's own settings until it is installed\.)\r?(?:\n|$)/gm;
 
 function parseCheckArgs(args: readonly string[]) {
   // Each checker takes --fix, so `loadwise --fix` is a natural guess; point it to the fix command instead of a parser error.
@@ -97,7 +100,9 @@ function parseCheckArgs(args: readonly string[]) {
     return { values, format, directory, selected: selectPillars(choice), settings, baselineOptions };
   }
   console.error(
-    `Note: "checkers" in ${settings.filename} lists perf but not rel; floating promises, races, timeouts and other reliability rules now run under rel. Add "rel" to keep them.`,
+    terminalSafe(
+      `Note: "checkers" in ${settings.filename} lists perf but not rel; floating promises, races, timeouts and other reliability rules now run under rel. Add "rel" to keep them.`,
+    ),
   );
   return { values, format, directory, selected: selectPillars(choice), settings, baselineOptions };
 }
@@ -176,8 +181,9 @@ function printSection(title: string, run: CheckRun, format: OutputFormat): void 
   if (!run) return;
   console.log(`== ${title} ==`);
   const noResultNote = `No result: the ${title.toLowerCase()} checker failed (exit code ${run.code}); see the notes below.\n`;
-  process.stdout.write(producedNoResult(run, format) ? noResultNote : run.stdout || 'Nothing to check.\n');
-  process.stderr.write(run.stderr);
+  const output = format === 'text' ? terminalSafe(run.stdout) : run.stdout;
+  process.stdout.write(producedNoResult(run, format) ? noResultNote : output || 'Nothing to check.\n');
+  process.stderr.write(format === 'text' ? terminalSafe(run.stderr) : run.stderr);
 }
 
 // Structured output has no room for a note, so a checker with a null report is named on stderr.
@@ -209,6 +215,20 @@ async function runInSequence(
   return runs;
 }
 
+// The source and maintainability checks can warn about the same base, with different locations.
+function dedupeMissingBaseNotes(runs: readonly CheckRun[]): CheckRun[] {
+  const reported = new Set<string>();
+  return runs.map((run) => {
+    if (!run?.stderr) return run;
+    const stderr = run.stderr.replaceAll(missingBaseNote, (note: string, message: string) => {
+      if (reported.has(message)) return '';
+      reported.add(message);
+      return note;
+    });
+    return stderr === run.stderr ? run : { ...run, stderr };
+  });
+}
+
 async function scanCheck({
   values,
   format,
@@ -232,9 +252,10 @@ async function scanCheck({
     workspaces: values.workspace,
     relative,
   });
-  return baselineOptions.writeBaseline
+  const runs = baselineOptions.writeBaseline
     ? await runInSequence(selected, optionsFor)
     : await runPillars(selected, optionsFor);
+  return dedupeMissingBaseNotes(runs);
 }
 
 async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
@@ -251,7 +272,7 @@ async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
     }
   }
   const runs = await scanCheck(options);
-  for (const run of runs) process.stderr.write(run?.stderr ?? '');
+  for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
   return options.selected.flatMap((pillar, index) => {
     if (!runs[index] && pillar.optional) return [];
     if (!runs[index] && !projectConfig(options.directory)) {
@@ -288,7 +309,7 @@ async function runCheck(
   if (format === 'text') {
     selected.forEach((pillar, index) => printSection(pillar.title, runs[index], format));
   } else {
-    for (const run of runs) process.stderr.write(run?.stderr ?? '');
+    for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
     noteMissingResults(selected, runs, format);
     if (format === 'json') {
       console.log(JSON.stringify(report, null, 2));

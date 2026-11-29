@@ -292,3 +292,13 @@ test('the timing-safe fix leaves loose equality, unproven operands, and runtime 
   assert.ok(comparisons.every(({ fixable }) => !fixable));
   assert.equal(fs.readFileSync(path.join(root, 'app.mts'), 'utf8'), source);
 });
+
+test('jwt verification preview does not add a duplicate algorithms property', (context) => {
+  const source = [
+    "import jwt from 'jsonwebtoken';",
+    'export const issue = (secret: string) => jwt.sign({}, secret, { expiresIn: 60 });',
+    'export const check = (value: string, secret: string) => jwt.verify(value, secret, { ["algorithms"]: undefined });',
+    '',
+  ].join('\n');
+  assertNoFix(context, 'jwt-verify-without-algorithms', source);
+});
