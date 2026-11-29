@@ -288,18 +288,22 @@ function declaringScopeOf(declaration: Node, scope: Node): Node {
 // The latest position in `scope` from which a local helper runs, if it is called in time at all. A `const` helper
 // exists only after its declaration: a call written before it counts only when its declaring scope runs that call
 // afterwards, however early that scope is itself called.
-function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, depth: number): number | undefined {
+// `trail` holds the helpers already being traced: meeting one again is recursion, which adds no way in from outside.
+function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, trail: Set<Node>): number | undefined {
   const declaration = helperDeclaration(fn);
-  if (!declaration || depth >= maxHelperDepth) return;
+  if (!declaration || trail.has(declaration)) return;
+  // Giving up on a deep chain proves nothing, so count it as in time rather than report a listener as missing.
+  if (trail.size >= maxHelperDepth) return Number.POSITIVE_INFINITY;
+  const deeper = new Set(trail).add(declaration);
   const declaringScope = declaringScopeOf(declaration, scope);
   let latest: number | undefined;
   for (const call of callsTo(declaration, scope, checker)) {
-    const position = runPosition(call, scope, checker, depth + 1);
+    const position = runPosition(call, scope, checker, deeper);
     if (position === undefined) continue;
     const declared =
       ts.isFunctionDeclaration(declaration) ||
       call.pos >= declaration.end ||
-      (runPosition(call, declaringScope, checker, depth + 1) ?? 0) >= declaration.end;
+      (runPosition(call, declaringScope, checker, deeper) ?? 0) >= declaration.end;
     if (declared) latest = Math.max(position, latest ?? position);
   }
   return latest;
@@ -308,11 +312,11 @@ function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, depth
 // Where in `scope` the node runs, when that is in the same tick: directly, in an immediately invoked function, an
 // array iteration callback, a Promise executor or a local helper that is called there. A callback handed to other
 // code may run too late or never.
-function runPosition(node: Node, scope: Node, checker: CheckerAdapter, depth = 0): number | undefined {
+function runPosition(node: Node, scope: Node, checker: CheckerAdapter, trail = new Set<Node>()): number | undefined {
   for (let current = node.parent; current !== scope; current = current.parent) {
     if (!ts.isFunctionLike(current)) continue;
     if (isImmediatelyInvoked(current) || isIteratorCallback(current) || isPromiseExecutor(current, checker)) continue;
-    return helperRunPosition(current, scope, checker, depth);
+    return helperRunPosition(current, scope, checker, trail);
   }
   return node.pos;
 }

@@ -302,3 +302,30 @@ test('child-process-without-error-listener follows an overloaded local helper', 
       ].join('\n'),
   ]);
 });
+
+test('child-process-without-error-listener stays quiet when a helper chain is too deep to trace', () => {
+  assertQuiet([
+    spawnImport +
+      [
+        "const child = spawn('ls');",
+        'function a() { b(); }',
+        'function b() { c(); }',
+        'function c() { d(); }',
+        'function d() { e(); }',
+        "function e() { child.on('error', onError); }",
+        'a();',
+      ].join('\n'),
+  ]);
+});
+
+test('child-process-without-error-listener reports recursive helpers that nothing else calls', () => {
+  assertFlagged(
+    [
+      "const child = spawn('ls');\nfunction f(n) { if (n) f(n - 1); child.on('error', onError); }",
+      "const child = spawn('ls');\nfunction f() { g(); child.on('error', onError); }\nfunction g() { f(); }",
+    ].map((source) => spawnImport + source),
+  );
+  assertQuiet([
+    spawnImport + "const child = spawn('ls');\nfunction f(n) { if (n) f(n - 1); child.on('error', onError); }\nf(1);",
+  ]);
+});
