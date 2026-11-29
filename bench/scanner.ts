@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import type { ProgramAdapter } from '../lib/shared/types.js';
-import type { CliFinding } from '../lib/shared/types/cli-finding.js';
+import type { CliFinding } from './types/cli-finding.js';
 import * as typescript from 'typescript';
 import fs from 'node:fs';
 import os from 'node:os';
