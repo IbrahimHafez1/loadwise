@@ -202,3 +202,25 @@ test('angular-ngfor-missing-trackby distinguishes iterable calls from parenthesi
   }
   assert.equal(untracked('<li *ngFor="let item of items, trackBy (byId)">x</li>').length, 0);
 });
+
+test('react-component-defined-in-component follows local helpers only from reachable references', () => {
+  const helpers = `
+    const Row = () => <li />;
+    function renderRow() { return <Row />; }
+    function renderList() { return renderRow(); }
+    function unused() { return renderList(); }
+  `;
+  assert.deepEqual(names(nested(`export function List() { ${helpers} return <ul />; }`)), []);
+  assert.deepEqual(names(nested(`export function List() { ${helpers} return <ul>{renderList()}</ul>; }`)), ['Row']);
+
+  const unusedCycle = `
+    export function List(flag: boolean) {
+      const Row = () => <li />;
+      function renderRow() { return flag ? renderList() : <Row />; }
+      function renderList() { return renderRow(); }
+      return <ul />;
+    }
+  `;
+  assert.deepEqual(names(nested(unusedCycle)), []);
+  assert.deepEqual(names(nested(unusedCycle.replace('return <ul />;', 'return <ul>{renderList()}</ul>;'))), ['Row']);
+});

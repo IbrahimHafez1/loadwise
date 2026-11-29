@@ -231,45 +231,42 @@ function collectRenderedComponents(outer: FunctionNode, checker: CheckerAdapter)
   const rendered = new Set<Node>();
   if (!isComponent(outer, checker) || !returnsJsx(outer, checker)) return rendered;
 
-  const localFunctions = new Map<FunctionNode, Node>();
-  const bindingNames = new Map<Node, Identifier>();
+  const localsByDeclaration = new Map<Node, { fn: FunctionNode; name: Identifier }>();
+  const namedFunctions = new Set<FunctionNode>();
   const localNames = new Set<string>();
   walkAll(outer, (node: Node) => {
     if (node === outer || !isFunctionNode(node)) return;
     const declaration = declarationOf(node, checker);
     const name = declaredIdentifier(declaration);
     if (!declaration || !name) return;
-    localFunctions.set(node, declaration);
-    bindingNames.set(declaration, name);
+    localsByDeclaration.set(declaration, { fn: node, name });
+    namedFunctions.add(node);
     localNames.add(name.text);
   });
 
-  const referenced = new Set<Node>();
-  walkAll(outer, (node: Node) => {
-    if (!ts.isIdentifier(node) || !localNames.has(node.text)) return;
-    for (const declaration of referencedDeclarations(node, checker)) {
-      const name = bindingNames.get(declaration);
-      if (name?.text === node.text && name !== node) referenced.add(declaration);
-    }
-  });
-
-  // Prune unused named locals while retaining anonymous callbacks such as `items.map(() => <Row />)`.
-  (function visit(node: Node): void {
-    if (isFunctionNode(node)) {
-      const local = localFunctions.get(node);
-      if (local && !referenced.has(local)) return;
-    }
-    if (
-      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-      ts.isIdentifier(node.tagName) &&
-      localNames.has(node.tagName.text)
-    ) {
-      for (const declaration of referencedDeclarations(node.tagName, checker)) {
-        if (bindingNames.get(declaration)?.text === node.tagName.text) rendered.add(declaration);
+  // Start at the outer scope and visit named locals only when a reached node references their binding.
+  // Anonymous callbacks remain part of their containing render or call expression.
+  const pending = [outer];
+  const queued = new Set<FunctionNode>(pending);
+  function visit(node: Node): void {
+    if (isFunctionNode(node) && namedFunctions.has(node)) return;
+    if (ts.isIdentifier(node) && localNames.has(node.text)) {
+      const parent = node.parent;
+      const rendersTag =
+        (ts.isJsxOpeningElement(parent) || ts.isJsxSelfClosingElement(parent)) && parent.tagName === node;
+      for (const declaration of referencedDeclarations(node, checker)) {
+        const binding = localsByDeclaration.get(declaration);
+        if (binding?.name.text !== node.text || binding.name === node) continue;
+        if (rendersTag) rendered.add(declaration);
+        if (!queued.has(binding.fn)) {
+          queued.add(binding.fn);
+          pending.push(binding.fn);
+        }
       }
     }
     ts.forEachChild(node, visit);
-  })(outer);
+  }
+  for (let scope = pending.pop(); scope; scope = pending.pop()) ts.forEachChild(scope, visit);
   return rendered;
 }
 
