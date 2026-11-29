@@ -530,7 +530,7 @@ function recordStagedUpdates(
 // the accepted subset so independent fixes survive and an unsafe combination cannot pass.
 function splitEarlierTypeError(
   findings: readonly FixableFinding[],
-  { directory, diskOriginals, virtualFiles }: SinglePassInput,
+  { directory, virtualFiles }: SinglePassInput,
   earlierError: string,
   watchedFiles: ReadonlyMap<string, string>,
 ): Split {
@@ -543,7 +543,7 @@ function splitEarlierTypeError(
       const staged = stageFixes(candidate, directory, virtualFiles);
       const ownFiles = new Set(finding.fix.changes.map((change) => realTarget(path.resolve(directory, change.file))));
       reason =
-        checkStagedTypes(directory, staged, { diskOriginals, virtualFiles, watchedFiles }, ownFiles) ??
+        checkStagedTypes(directory, staged, { virtualFiles, watchedFiles }, ownFiles) ??
         staged.refusals.values().next().value;
     } catch (error) {
       if (errorCode(error)) throw error;
@@ -582,7 +582,7 @@ function runSinglePass(input: SinglePassInput): {
   // The unchanged text of the files a rejected batch first edited, so that splitting it cannot lose sight of an
   // error one fix causes in a file only another fix edits.
   const watchedFiles = new Map<string, string>();
-  const history = { diskOriginals, virtualFiles, watchedFiles };
+  const history = { virtualFiles, watchedFiles };
 
   for (;;) {
     const staged = stageFixes(remaining, directory, virtualFiles);

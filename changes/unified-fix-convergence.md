@@ -2,4 +2,4 @@
 section: Fixed
 ---
 
-Unified fixes preserve UTF-8 byte order marks and retry overlapping edits only when they can locate the original code inside an earlier edit. Type checks account for changes staged in earlier passes.
+Unified fixes preserve UTF-8 byte order marks and retry an overlapping edit only when it still applies where it was or its original code can be located after the earlier edits. Type checks account for changes staged in earlier passes.

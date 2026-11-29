@@ -5,8 +5,9 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
+import { isEffectivelySet, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
-import type { Expression, NewExpression, ObjectLiteralElementLike, SourceFile } from 'typescript';
+import type { NewExpression, SourceFile } from 'typescript';
 
 const pgPackage = /[\\/]node_modules[\\/](?:@types[\\/])?pg(?:-pool)?[\\/]/;
 const pgClassNames = new Set(['Pool', 'Client']);
@@ -21,49 +22,24 @@ function isPgConstruction(node: NewExpression, checker: CheckerAdapter): boolean
   return ts.isClassLike(owner) && owner.name !== undefined && pgClassNames.has(owner.name.text);
 }
 
-function propertyName(property: ObjectLiteralElementLike): string | undefined {
-  const name = property.name;
-  if (name === undefined) return;
-  if (ts.isComputedPropertyName(name))
-    return ts.isStringLiteralLike(name.expression) ? name.expression.text : undefined;
-  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
-}
-
-// `connectionTimeoutMillis: 0` and `undefined` are the default, so they do not bound the wait.
-function disablesTimeout(value: Expression): boolean {
-  const expression = ts.skipOuterExpressions(value);
-  if (ts.isIdentifier(expression)) return expression.text === 'undefined';
-  return ts.isNumericLiteral(expression) && Number(expression.text) === 0;
-}
-
-// A later property overrides an earlier one, so the last spread or `connectionTimeoutMillis` property decides. A spread
-// may supply the timeout, so it counts as setting it.
-function setsTimeout(properties: readonly ObjectLiteralElementLike[]): boolean {
-  for (const property of properties.toReversed()) {
-    if (ts.isSpreadAssignment(property)) return true;
-    if (propertyName(property) !== timeoutOption) continue;
-    return !ts.isPropertyAssignment(property) || !disablesTimeout(property.initializer);
-  }
-  return false;
-}
-
-// Whether the configuration visibly lacks the option. A configuration held elsewhere (a variable, a spread) may set it.
-// A connection string never sets it: pg reads the timer from the `connectionTimeoutMillis` property of the argument, so
-// a query parameter in the URL does not enable it.
-function lacksTimeout(node: NewExpression): boolean {
+// Whether the configuration visibly lacks the option. The last write decides, and a falsy value such as `0` or
+// `undefined` is pg's default, so it does not bound the wait. A configuration held elsewhere (a variable, a spread of
+// one, a dynamic key) may set it. A connection string never sets it: pg reads the timer from the
+// `connectionTimeoutMillis` property of the argument, so a query parameter in the URL does not enable it.
+function lacksTimeout(node: NewExpression, checker: CheckerAdapter): boolean {
   const [config] = node.arguments ?? [];
   if (config === undefined) return true;
-  const expression = ts.skipOuterExpressions(config);
+  const expression = unwrapExpression(config);
   if (ts.isStringLiteralLike(expression)) return true;
   if (!ts.isObjectLiteralExpression(expression)) return false;
-  return !setsTimeout(expression.properties);
+  return isEffectivelySet(expression, timeoutOption, checker) === false;
 }
 
 function checkPoolTimeout(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   if (!sourceFile.text.includes('new ') || isIgnoredSource(sourceFile, file)) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
-    if (!ts.isNewExpression(node) || !isPgConstruction(node, checker) || !lacksTimeout(node)) return;
+    if (!ts.isNewExpression(node) || !isPgConstruction(node, checker) || !lacksTimeout(node, checker)) return;
     const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
     findings.push({
       file,

@@ -123,3 +123,90 @@ test('perf --fix --only still applies a moved rule, with a note naming rel', (co
   assert.notEqual(fs.readFileSync(path.join(directory, 'service.ts'), 'utf8'), handlerSource);
   assert.deepEqual(ruleIds(JSON.parse(loadwise(directory, 'rel', '--json').stdout)), []);
 });
+
+test('rel scans process listeners and pool timeouts with the selected compiler', (context) => {
+  const directory = project(context);
+  const engine = process.env.PERF_CHECK_TEST_NATIVE === '1' ? 'native' : 'js';
+  const bluebirdDirectory = path.join(directory, 'node_modules', 'bluebird');
+  fs.mkdirSync(bluebirdDirectory, { recursive: true });
+  fs.writeFileSync(
+    path.join(bluebirdDirectory, 'index.d.ts'),
+    'export default class Bluebird { constructor(executor: () => void); }',
+  );
+  const pgDirectory = path.join(directory, 'node_modules', 'pg');
+  fs.mkdirSync(pgDirectory, { recursive: true });
+  fs.writeFileSync(
+    path.join(pgDirectory, 'index.d.ts'),
+    'export declare class Pool { constructor(config: { connectionTimeoutMillis?: number }); }',
+  );
+  fs.writeFileSync(
+    path.join(directory, 'listener.ts'),
+    [
+      "import { Pool } from 'pg';",
+      'const pool = new Pool({ ...{ connectionTimeoutMillis: 0 } });',
+      'let onCrash = (error: unknown) => { console.error(error); };',
+      "process['on']('uncaughtException', onCrash);",
+      "process['on']('uncaughtException', (error) => { console.error(error); });",
+      "process['on']('uncaughtException', () => { new (class { done = process.exit(1); })(); });",
+      "process['on']('uncaughtException', () => { class Stopper { done = process.exit(1); } new Stopper(); });",
+      "process['on']('uncaughtException', () => { class Stopper { [process.exit(1)] = 1; } });",
+      'const runner = { then(run: () => void) { run(); } };',
+      "process['on']('uncaughtException', (error) => { runner['then'](() => { throw error; }); });",
+      "process['on']('uncaughtException', (error) => { Promise.resolve()['then'](() => { throw error; }); });",
+      "import PromiseLib from 'bluebird';",
+      "process['on']('uncaughtException', (error) => { new PromiseLib(() => { throw error; }); });",
+      "process['on']('uncaughtException', (error) => { process.exitCode = void (() => { throw error; })(); });",
+      "process['on']('uncaughtException', () => { process['exitCode'] = void process.exit(1); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void 0; });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (false && process.exit(1)); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (1 || process.exit(1)); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (1 ? 0 : process.exit(1)); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (false ?? process.exit(1)); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void queueMicrotask(() => { process.exitCode = 1; }); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (() => { process.exitCode = 1; })(); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void queueMicrotask((() => { process.exitCode = 1; })); });",
+      "process['on']('uncaughtException', () => { const mark = () => { process.exitCode = 1; }; queueMicrotask(mark); queueMicrotask(() => { process.exitCode = undefined; }); queueMicrotask(mark); });",
+      "process['on']('uncaughtException', () => { queueMicrotask(() => { Promise.resolve().then(() => { process.exitCode = 1; }); }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+      "process['on']('uncaughtException', () => { queueMicrotask(() => { (Promise['resolve'](1))['then']((() => { process.exitCode = 1; })); }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+      "process['on']('uncaughtException', () => { queueMicrotask(() => { Promise.resolve(unknownValue).then(() => { process.exitCode = 1; }); }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+      "process['on']('uncaughtException', () => { const mark = (_ignored: unknown) => { queueMicrotask(() => { process.exitCode = 1; }); }; mark(queueMicrotask(() => { process.exitCode = undefined; })); process.exitCode = 1; });",
+      "process['on']('uncaughtException', () => { Promise.resolve().then(() => { queueMicrotask(() => { process.exitCode = 1; }); }); queueMicrotask(() => { process.exitCode = undefined; }); });",
+      "process['on']('uncaughtException', () => { const clearCode = (_ignored: unknown) => { process.exitCode = undefined; }; clearCode(process.exitCode = 1); });",
+      "process['on']('uncaughtException', (error) => { const fail = () => { throw error; }; const handle = (_ignored: unknown) => { fail(); }; handle((() => { try { fail(); } catch {} })()); });",
+      "process['on']('uncaughtException', (error) => { const fail = () => { throw error; }; const handle = (_ignored: unknown) => { try { fail(); } catch {} }; handle((() => { try { fail(); } catch {} })()); });",
+      "process['on']('uncaughtException', () => {",
+      '  queueMicrotask(() => {',
+      ...Array.from({ length: 32 }, () => '    queueMicrotask(() => {});'),
+      '    queueMicrotask(() => { process.exit(1); });',
+      '  });',
+      '});',
+    ].join('\n'),
+  );
+  const scan = loadwise(directory, 'rel', '--engine', engine, '--json');
+  assert.equal(scan.code, 1, scan.stderr);
+  const report: SourceReport & { skippedFiles?: unknown[] } = JSON.parse(scan.stdout);
+  assert.deepEqual(report.skippedFiles ?? [], []);
+  const findings = report.findings.filter(
+    (finding) =>
+      finding.ruleId === 'pool-without-connection-timeout' || finding.ruleId === 'uncaught-exception-continues',
+  );
+  assert.deepEqual(
+    findings
+      .sort((first, second) => first.ruleId.localeCompare(second.ruleId) || (first.line ?? 0) - (second.line ?? 0))
+      .map(({ ruleId, line }) => [ruleId, line]),
+    [
+      ['pool-without-connection-timeout', 2],
+      ['uncaught-exception-continues', 5],
+      ['uncaught-exception-continues', 11],
+      ['uncaught-exception-continues', 13],
+      ['uncaught-exception-continues', 16],
+      ['uncaught-exception-continues', 17],
+      ['uncaught-exception-continues', 18],
+      ['uncaught-exception-continues', 19],
+      ['uncaught-exception-continues', 20],
+      ['uncaught-exception-continues', 22],
+      ['uncaught-exception-continues', 30],
+      ['uncaught-exception-continues', 32],
+    ],
+  );
+});

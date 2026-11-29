@@ -7,6 +7,14 @@ import { libraryCall } from './bindings.js';
 import { createFileContext } from './file-context.js';
 import { createTaint } from './taint/index.js';
 import { hotPathOf } from '../shared/analysis/hot-path-graph.js';
+import {
+  resolveImportedBinding,
+  resolveRequiredModule,
+  staticMemberName,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
+import { constantDeclaration } from './request-forgery/shared.js';
+import { hasVmMemberReplacement } from './vm-module-members.js';
 import type {
   ArrowFunction,
   CallExpression,
@@ -286,39 +294,65 @@ function checkSsrfRedirectCall(call: CallExpression, context: SecurityRuleContex
   );
 }
 
-function checkVmCall(node: CallExpression | NewExpression, context: SecurityRuleContext): void {
-  const calleeName = getCalleeName(node);
-  const objName = getCalleeObjectName(node);
-  if (!calleeName) return;
+function resolveVmBinding(node: CallExpression | NewExpression, context: SecurityRuleContext) {
+  const callee = unwrapExpression(node.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) {
+    return resolveImportedBinding(callee, context.checker);
+  }
+  const member = staticMemberName(callee);
+  if (!member || !(member === 'Script' || VM2_CLASSES.has(member) || VM_UNSAFE_METHODS.has(member))) return;
+  const receiverExpression = unwrapExpression(callee.expression);
+  const receiver =
+    resolveImportedBinding(receiverExpression, context.checker) ??
+    resolveRequiredModule(receiverExpression, context.checker);
+  if (receiver?.exported !== 'default' && receiver?.exported !== '*') return;
+  if (
+    (receiver.module === 'vm' || receiver.module === 'vm2') &&
+    hasVmMemberReplacement(node, receiverExpression, member, context.checker)
+  ) {
+    return;
+  }
+  return { module: receiver.module, exported: member };
+}
 
-  if (ts.isNewExpression(node) && VM2_CLASSES.has(calleeName)) {
-    const usesVm2 = context.sourceFile.text.includes('vm2') || calleeName === 'NodeVM';
-    if (usesVm2) {
-      context.report(
-        node,
-        'vm-sandbox-escape',
-        '`vm2` (`NodeVM`/`VM`) has known critical sandbox escape vulnerabilities. Remove `vm2` and use an OS-level sandbox or `isolated-vm`.',
-      );
-    }
+function checkVmCall(node: CallExpression | NewExpression, context: SecurityRuleContext): void {
+  // Avoid resolving bindings in files that cannot reference a VM module.
+  if (!context.sourceFile.text.includes('vm')) return;
+  const binding = resolveVmBinding(node, context);
+  // Instance methods take context or options where module functions take code.
+  if (!binding?.exported) return;
+  const { exported: calleeName } = binding;
+
+  if (ts.isNewExpression(node) && binding.module === 'vm2' && VM2_CLASSES.has(calleeName)) {
+    context.report(
+      node,
+      'vm-sandbox-escape',
+      '`vm2` (`NodeVM`/`VM`) has known critical sandbox escape vulnerabilities. Remove `vm2` and use an OS-level sandbox or `isolated-vm`.',
+    );
     return;
   }
 
-  const isVmScript = ts.isNewExpression(node) && calleeName === 'Script' && (objName === 'vm' || !objName);
-  const isVmRun = ts.isCallExpression(node) && VM_UNSAFE_METHODS.has(calleeName) && (objName === 'vm' || !objName);
-  if (!isVmScript && !isVmRun) return;
-  if (objName !== 'vm' && !context.sourceFile.text.includes('vm')) return;
+  if (binding.module !== 'vm') return;
+  if (ts.isNewExpression(node) ? calleeName !== 'Script' : !VM_UNSAFE_METHODS.has(calleeName)) return;
 
   const codeArg = node.arguments?.[0];
   const contextArg =
     calleeName === 'runInNewContext' || calleeName === 'runInContext' ? node.arguments?.[1] : undefined;
-  const dynamicCode = !codeArg || !isStaticStringLike(codeArg);
-  const hasContextArg = Boolean(contextArg && unwrapExpr(contextArg));
-  if (!dynamicCode && !hasContextArg) return;
+  const code = unwrapExpr(codeArg);
+  const initializer =
+    code && ts.isIdentifier(code) ? constantDeclaration(code, context.checker)?.initializer : undefined;
+  const trace =
+    (codeArg && context.taint.trace(codeArg, 'code')) ?? (contextArg && context.taint.trace(contextArg, 'code'));
+  if (!trace && (isStaticStringLike(code) || isStaticStringLike(initializer))) return;
 
   context.report(
     node,
     'vm-sandbox-escape',
     'Node `vm` is not a security sandbox: executing dynamic code or untrusted context objects allows sandbox escape and host RCE.',
+    trace
+      ? undefined
+      : 'The analysis could not trace the code or context to an untrusted source. Verify who supplies it.',
+    trace ? { taint: trace } : undefined,
   );
 }
 
