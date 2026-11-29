@@ -118,6 +118,23 @@ async function apply(client: PoolClient, batches: { statements: string[]; label:
   assert.deepEqual(findings, []);
 });
 
+test('pg keeps reporting queries when an unrelated receiver handles ordered input', () => {
+  const findings = lint(
+    `import type { PoolClient } from 'pg';
+async function record(client: PoolClient, lookup: { query(value: string): Promise<void> }, batches: { labels: string[]; id: number }[]) {
+  for (const batch of batches) {
+    for (const label of batch.labels) await lookup['query'](label);
+    await client.query('INSERT INTO journal(id) VALUES ($1)', [batch.id]);
+  }
+}`,
+    pgFiles,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [['pg-query-in-loop', 5]],
+  );
+});
+
 test('pg suggests counting in SQL for a simple literal SELECT used only for its length', () => {
   const findings = lint(
     `import { Pool } from 'pg';

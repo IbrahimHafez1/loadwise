@@ -93,22 +93,31 @@ function runsLoopItemAsSql(call: CallExpression, checker: CheckerAdapter) {
 // that order. Memoized per loop so many queries in one loop body do not each rescan it.
 const orderedStatementOwners = new WeakMap<RepeatOwner, boolean>();
 
-function appliesOrderedStatements(owner: RepeatOwner, checker: CheckerAdapter) {
+function appliesOrderedStatements(owner: RepeatOwner, context: PerformanceRuleContext) {
   let result = orderedStatementOwners.get(owner);
   if (result === undefined) {
-    result = scansOrderedStatements(owner, checker);
+    result = scansOrderedStatements(owner, context);
     orderedStatementOwners.set(owner, result);
   }
   return result;
 }
 
-function scansOrderedStatements(owner: RepeatOwner, checker: CheckerAdapter) {
+function scansOrderedStatements(owner: RepeatOwner, context: PerformanceRuleContext) {
   const scope = ts.isFunctionLike(owner) ? owner.body : owner.statement;
   if (!scope) return false;
   return !!(function visit(node: Node): boolean | undefined {
     if (ts.isFunctionLike(node)) return false;
-    if (ts.isCallExpression(node) && queryMember(node) && node.arguments.length && runsLoopItemAsSql(node, checker))
-      return true;
+    if (ts.isCallExpression(node) && node.arguments.length) {
+      const method = queryMember(node);
+      // Preserve the existing dot-call heuristic and require pg type evidence for new call shapes.
+      if (
+        method &&
+        runsLoopItemAsSql(node, context.checker) &&
+        ((method === node.expression && ts.isPropertyAccessExpression(method)) ||
+          context.isPackageType(method.expression, PG_PACKAGES, PG_RECEIVERS))
+      )
+        return true;
+    }
     return ts.forEachChild(node, visit);
   })(scope);
 }
@@ -179,7 +188,7 @@ function checkPostgresCall(call: CallExpression, context: PerformanceRuleContext
     repeated &&
     !runsNonBatchableCommand(call.arguments[0]) &&
     !runsLoopItemAsSql(call, context.checker) &&
-    !(owner && appliesOrderedStatements(owner, context.checker)) &&
+    !(owner && appliesOrderedStatements(owner, context)) &&
     !isSequentialByDesign(call, owner) &&
     shouldReportLoopQuery(call, context.checker)
   ) {
