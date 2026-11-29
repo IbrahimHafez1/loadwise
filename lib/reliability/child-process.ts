@@ -4,34 +4,94 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
-import { findingAt, importedReference, outermostWrapper, referencesTo } from './resource-leaks.js';
-import type { CallExpression, Node, SourceFile, VariableDeclaration } from 'typescript';
-import type { CheckerAdapter, Finding } from '../shared/types.js';
+import { findingAt, outermostWrapper, referencesTo } from './resource-leaks.js';
+import {
+  isUnshadowedGlobal,
+  resolveImportedBinding,
+  staticMemberName,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
+import { moduleName } from '../security/bindings.js';
+import type { CallExpression, Expression, Node, SourceFile, VariableDeclaration } from 'typescript';
+import type { CheckerAdapter, Finding, ModuleBinding } from '../shared/types.js';
 
 // exec and execFile report a failed spawn through their callback, so only the callback-free form is a risk.
 const alwaysEmitting = new Set(['spawn', 'fork']);
 const callbackAccepting = new Set(['exec', 'execFile']);
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
 
+// `require('child_process')` with the global `require`.
+function requiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | undefined {
+  if (!ts.isCallExpression(node) || node.arguments.length !== 1) return;
+  const [specifier] = node.arguments;
+  if (!isUnshadowedGlobal(unwrapExpression(node.expression), 'require', checker) || !ts.isStringLiteralLike(specifier))
+    return;
+  return { module: moduleName(specifier.text), exported: '*' };
+}
+
+// Preserve direct CommonJS bindings declared with var or let. The shared resolver follows immutable aliases.
+function requiredBinding(expression: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
+  const declaration = checker.getSymbolAtLocation(expression)?.declarations?.[0];
+  if (!declaration) return;
+  if (ts.isVariableDeclaration(declaration)) {
+    const initializer = unwrapExpression(declaration.initializer);
+    return initializer && requiredModule(initializer, checker);
+  }
+  if (!ts.isBindingElement(declaration) || declaration.dotDotDotToken || !ts.isObjectBindingPattern(declaration.parent))
+    return;
+  const variable = declaration.parent.parent;
+  if (!ts.isVariableDeclaration(variable)) return;
+  const initializer = unwrapExpression(variable.initializer);
+  const member = declaration.propertyName ?? declaration.name;
+  const owner = initializer && requiredModule(initializer, checker);
+  return owner && ts.isIdentifier(member) ? { module: owner.module, exported: member.text } : undefined;
+}
+
+// The module export a callee stands for: `spawn`, `run` (an alias), `cp.spawn`, `cp['spawn']` or
+// `require('child_process').spawn`. The default export of `child_process` is the module object.
+function moduleExport(expression: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
+  const node = unwrapExpression(expression);
+  if (ts.isIdentifier(node)) {
+    const binding = resolveImportedBinding(node, checker) ?? requiredBinding(node, checker);
+    return binding?.exported === 'default' ? { module: binding.module, exported: '*' } : binding;
+  }
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const owner = moduleExport(node.expression, checker);
+    const member = staticMemberName(node);
+    return owner?.exported === '*' && member !== undefined ? { module: owner.module, exported: member } : undefined;
+  }
+  return requiredModule(node, checker);
+}
+
 function spawnedMember(call: CallExpression, checker: CheckerAdapter): string | undefined {
-  const origin = importedReference(call.expression, checker);
-  if (origin?.moduleName !== 'child_process' || origin.members.length !== 1) return;
-  const [member] = origin.members;
+  const origin = moduleExport(call.expression, checker);
+  if (origin?.module !== 'child_process' || origin.exported === undefined) return;
+  const member = origin.exported;
   if (alwaysEmitting.has(member)) return member;
-  // The first argument is the command or file, never the callback; a later identifier or property (`handlers.done`) may be the callback.
-  const hasCallback = call.arguments.some(
-    (argument, index) =>
-      ts.isFunctionLike(argument) ||
-      (index > 0 && (ts.isIdentifier(argument) || ts.isPropertyAccessExpression(argument))),
-  );
+  // The first argument is the command or file, never the callback; a later identifier or member (`handlers.done`) may be the callback.
+  const hasCallback = call.arguments.some((argument, index) => {
+    const value = unwrapExpression(argument);
+    return (
+      ts.isFunctionLike(value) ||
+      (index > 0 &&
+        (ts.isIdentifier(value) || ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)))
+    );
+  });
   return callbackAccepting.has(member) && !hasCallback ? member : undefined;
 }
 
 // `child.on('error', ...)`, or any listener call whose event name is not a literal, which could be this one.
 function registersErrorListener(call: CallExpression): boolean {
-  const [eventName] = call.arguments;
+  const eventName = unwrapExpression(call.arguments.at(0));
   if (!eventName) return false;
   return !ts.isStringLiteralLike(eventName) || eventName.text === 'error';
+}
+
+// `child.on`, `child['on']` or `child[key]` with `node` as the receiver; undefined otherwise.
+function memberAccessOn(node: Node): Expression | undefined {
+  const access = node.parent;
+  if ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && access.expression === node)
+    return access;
 }
 
 // The ways a spawned process is used without being given an error listener or passed on. Any other use of the
@@ -40,15 +100,17 @@ type Use = 'plain' | 'listener' | 'escapes';
 
 function useOf(reference: Node): Use {
   const node = outermostWrapper(reference);
-  const access = node.parent;
-  if (!ts.isPropertyAccessExpression(access) || access.expression !== node) return 'escapes';
-  const call = access.parent;
-  if (!listenerMethods.has(access.name.text)) return 'plain';
-  if (!ts.isCallExpression(call) || call.expression !== access) return 'plain';
+  const access = memberAccessOn(node);
+  if (!access) return 'escapes';
+  const method = staticMemberName(access);
+  if (method === undefined) return 'escapes';
+  const call = outermostWrapper(access).parent;
+  if (!listenerMethods.has(method)) return 'plain';
+  if (!ts.isCallExpression(call) || call.expression !== outermostWrapper(access)) return 'plain';
   if (registersErrorListener(call)) return 'listener';
   // Listener methods return the emitter, so `child.on('close', f).on('error', g)` still registers one.
   const chained = outermostWrapper(call).parent;
-  if (ts.isPropertyAccessExpression(chained)) return useOf(call);
+  if (ts.isPropertyAccessExpression(chained) || ts.isElementAccessExpression(chained)) return useOf(call);
   // The chain's value is the process itself: passed to a call, returned or stored in an alias, it has been handed on.
   return ts.isCallExpression(chained) ||
     ts.isNewExpression(chained) ||
@@ -71,11 +133,13 @@ function resultIsUnheld(call: CallExpression): boolean {
   const parent = node.parent;
   if (ts.isExpressionStatement(parent) || (ts.isVoidExpression(parent) && ts.isExpressionStatement(parent.parent)))
     return true;
-  if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node) return false;
-  const outer = parent.parent;
-  if (!ts.isCallExpression(outer) || outer.expression !== parent) return false;
-  if (listenerMethods.has(parent.name.text)) return !registersErrorListener(outer) && resultIsUnheld(outer);
-  return parent.name.text === 'unref' && isStatement(outer);
+  const access = memberAccessOn(node);
+  const method = access && staticMemberName(access);
+  if (!access || method === undefined) return false;
+  const outer = outermostWrapper(access).parent;
+  if (!ts.isCallExpression(outer) || outer.expression !== outermostWrapper(access)) return false;
+  if (listenerMethods.has(method)) return !registersErrorListener(outer) && resultIsUnheld(outer);
+  return method === 'unref' && isStatement(outer);
 }
 
 function isStatement(call: CallExpression): boolean {
