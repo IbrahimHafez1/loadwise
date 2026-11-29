@@ -1,4 +1,5 @@
 import { ts } from '../engine/compiler.js';
+import { hasPromiseType } from '../async/awaits.js';
 import { declaredTypeNode, smallLiteralLimit, syncCallback } from '../collections/collection-bindings.js';
 import { hasSmallReadonlyTuple } from '../collections/collection-bounds.js';
 import { standardInterface } from '../collections/repeated.js';
@@ -19,7 +20,7 @@ import {
   valueSymbol,
 } from './phase5-ast.js';
 import type { ArrayLiteralExpression, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
-import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
 
 const COLLECTION_TRANSFORMS = new Set(['map', 'flatMap', 'filter', 'sort', 'toSorted', 'reverse', 'toReversed']);
 const COLLECTION_SOURCES = new Set(['findMany', 'find', 'readdir']);
@@ -200,6 +201,34 @@ function flatMapLiteralResult(call: CallExpression): ArrayLiteralExpression | un
 function flatMapReturnsSmallLiteral(call: CallExpression): boolean {
   const elements = flatMapLiteralResult(call)?.elements;
   return elements !== undefined && elements.length <= smallLiteralLimit && !elements.some(ts.isSpreadElement);
+}
+
+const SCALAR_TYPE_FLAGS =
+  ts.TypeFlags.StringLike |
+  ts.TypeFlags.NumberLike |
+  ts.TypeFlags.BigIntLike |
+  ts.TypeFlags.BooleanLike |
+  ts.TypeFlags.ESSymbolLike |
+  ts.TypeFlags.Undefined |
+  ts.TypeFlags.Null;
+
+// An allowlist: `any`, `unknown`, type parameters and object types can all stand for an array.
+function isNeverFlattened(type: TypeAdapter, checker: CheckerAdapter): boolean {
+  if (type.isUnion()) return (type.types ?? []).every((member) => isNeverFlattened(member, checker));
+  if ((type.flags & SCALAR_TYPE_FLAGS) !== 0) return true;
+  // PromiseLike is structural, so an array with a `then` method satisfies it and is still flattened.
+  return type.getSymbol()?.name === 'Promise' && hasPromiseType(type, checker);
+}
+
+// flatMap flattens arrays only, so a scalar or a Promise adds exactly one item per input.
+function flatMapReturnsNonArrays(call: CallExpression, checker: CheckerAdapter): boolean {
+  const [callback] = call.arguments;
+  if (!callback) return false;
+  const signatures = checker.getTypeAtLocation(callback).getCallSignatures();
+  return (
+    signatures.length > 0 &&
+    signatures.every((signature) => isNeverFlattened(checker.getReturnTypeOfSignature(signature), checker))
+  );
 }
 
 function directlyUsesCollection(statement: Node, identifier: Identifier, checker: CheckerAdapter): boolean {
@@ -385,7 +414,11 @@ function isUnboundedCollectionCall(
     return false;
   // With fixed output per input, flatMap keeps its receiver's bound. Not on paths that already
   // stopped trusting tuples, such as a later flatMap that expands what these literals hold.
-  if (method === 'flatMap' && trustTupleBound && flatMapReturnsSmallLiteral(value))
+  if (
+    method === 'flatMap' &&
+    trustTupleBound &&
+    (flatMapReturnsSmallLiteral(value) || flatMapReturnsNonArrays(value, checker))
+  )
     return isUnboundedCollection(callee.expression, checker, depth, trustTupleBound);
   // A transform's receiver determines its input size. Callback captures and other arguments do not.
   // Any other flatMap is the exception: a fixed number of callbacks can each return any number of items.

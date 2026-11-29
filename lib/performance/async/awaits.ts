@@ -14,7 +14,7 @@ function simpleArgument(node: Node): boolean {
   );
 }
 
-function hasPromiseType(type: TypeAdapter, checker: CheckerAdapter): boolean {
+export function hasPromiseType(type: TypeAdapter, checker: CheckerAdapter): boolean {
   if (type.isUnion()) return (type.types ?? []).every((member) => hasPromiseType(member, checker));
   const symbol = type.getSymbol();
   return (
