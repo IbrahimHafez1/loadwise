@@ -20,6 +20,12 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: "const child = spawn('convert', [input, output]);\nchild.on('error', (error) => {\n  logger.error({ err: error }, 'convert failed to start');\n});",
     note: "Without an 'error' listener a failed spawn throws an uncaught exception and crashes the process.",
   },
+  'crlf-unsafe-line-split': {
+    before:
+      "const lines = fs.readFileSync(path, 'utf8').split('\\n');\nconst start = lines.indexOf('## [Unreleased]');",
+    code: "const lines = fs.readFileSync(path, 'utf8').split(/\\r?\\n/);\nconst start = lines.indexOf('## [Unreleased]');",
+    note: "With CRLF line endings terminated lines keep a trailing '\\r', so the exact match never finds the heading.",
+  },
   'error-logged-without-stack': {
     before: 'try {\n  await sync();\n} catch (error) {\n  logger.error(error.message);\n}',
     code: "try {\n  await sync();\n} catch (error) {\n  logger.error({ err: error }, 'sync failed');\n}",

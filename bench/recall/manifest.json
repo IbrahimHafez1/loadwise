@@ -756,6 +756,15 @@
       "file": "registration.html",
       "line": 4,
       "source": "Synthetic workshop registration markup"
+    },
+    {
+      "id": "loadwise-changelog-crlf-split",
+      "pillar": "rel",
+      "ruleId": "crlf-unsafe-line-split",
+      "project": "loadwise-changelog-crlf-split",
+      "file": "index.js",
+      "line": 14,
+      "source": "Loadwise commit 247d8265: a literal newline split prevented finding the changelog heading on CRLF checkouts"
     }
   ]
 }
