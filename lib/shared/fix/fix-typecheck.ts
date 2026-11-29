@@ -219,11 +219,11 @@ export function introducedTypeErrors(
 export function checkStagedTypes(
   directory: string,
   { updates, refusals }: { updates: readonly FileUpdate[]; refusals: Map<string, string> },
-  diskOriginals: ReadonlyMap<string, string | undefined>,
   virtualFiles: ReadonlyMap<string, string>,
   ownFiles?: ReadonlySet<string>,
 ): string | undefined {
-  const originals = new Map(diskOriginals);
+  // Compare with what earlier passes accepted, so an error they removed cannot return unnoticed.
+  const originals = new Map<string, string | undefined>(virtualFiles);
   const candidates = new Map(virtualFiles);
   const currentFiles = new Set<string>();
   for (const { file, before, after } of updates) {

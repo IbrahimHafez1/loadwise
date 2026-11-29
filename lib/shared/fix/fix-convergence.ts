@@ -516,7 +516,7 @@ function recordStagedUpdates(
 // the accepted subset so independent fixes survive and an unsafe combination cannot pass.
 function splitEarlierTypeError(
   findings: readonly FixableFinding[],
-  { directory, diskOriginals, virtualFiles }: SinglePassInput,
+  { directory, virtualFiles }: SinglePassInput,
   earlierError: string,
 ): Split {
   const kept: FixableFinding[] = [];
@@ -527,9 +527,7 @@ function splitEarlierTypeError(
     try {
       const staged = stageFixes(candidate, directory, virtualFiles);
       const ownFiles = new Set(finding.fix.changes.map((change) => realTarget(path.resolve(directory, change.file))));
-      reason =
-        checkStagedTypes(directory, staged, diskOriginals, virtualFiles, ownFiles) ??
-        staged.refusals.values().next().value;
+      reason = checkStagedTypes(directory, staged, virtualFiles, ownFiles) ?? staged.refusals.values().next().value;
     } catch (error) {
       if (errorCode(error)) throw error;
       reason = errorMessage(error);
@@ -558,8 +556,7 @@ function runSinglePass(input: SinglePassInput): {
   for (;;) {
     const staged = stageFixes(remaining, directory, virtualFiles);
     const { updates, refusals, hunksByFile } = staged;
-    const earlierError =
-      verifyTypes && updates.length ? checkStagedTypes(directory, staged, diskOriginals, virtualFiles) : undefined;
+    const earlierError = verifyTypes && updates.length ? checkStagedTypes(directory, staged, virtualFiles) : undefined;
     if (refusals.size || earlierError) {
       const split = earlierError
         ? splitEarlierTypeError(remaining, input, earlierError)

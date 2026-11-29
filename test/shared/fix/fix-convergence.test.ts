@@ -539,6 +539,28 @@ test('deferred fixes are type-checked together after an earlier-file error', (co
   assert.equal(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8').match(/return 2 as const;/g)?.length, 1);
 });
 
+test('a deferred edit cannot bring back a type error that an earlier pass removed', (context) => {
+  const route = "export const old: number = 'bad';\nexport function label() {\n  return 'old';\n}\n";
+  const root = tempProject(context, { 'tsconfig.json': typedProjectConfig, 'route.ts': route });
+  const wrapper = convergenceFinding('wrapper', [
+    { file: 'route.ts', line: 1, before: "export const old: number = 'bad';", after: 'export const old: number = 1;' },
+    { file: 'route.ts', line: 3, before: "  return 'old';", after: "  try {\n    return 'old';\n  } finally {}" },
+  ]);
+  const deferred = convergenceFinding('deferred', [
+    // Not carrying the original line keeps scan order, so this edit waits for the second pass.
+    { file: 'route.ts', line: 3, before: "  return 'old';", after: "  const fresh: number = 'new';\n  return 'new';" },
+  ]);
+
+  const result = applyBulkFixes([wrapper, deferred], root);
+
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['deferred'],
+  );
+  assert.match(result.refused[0].reason, /TS2322:/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), /fresh/);
+});
+
 test('an overlapping edit that no longer matches is not applied while other fixes still are', (context) => {
   const root = tempProject(context, {
     'route.ts': handler,
