@@ -257,20 +257,48 @@ test('unbounded-promise-all keeps a truncation proof only when the mapped array 
   );
 });
 
+test('unbounded-promise-all follows array copies without treating fixed entries or mapper captures as sources', () => {
+  const source = `export function collect(
+    request: { body: { labels: string[]; token: string } },
+    loadLabel: (label: string) => Promise<string>,
+  ) {
+    Promise.all(Array.from(request.body.labels, loadLabel));
+    Promise.all([...request.body.labels].map(loadLabel));
+    Promise.all(Array.from(['one'], () => loadLabel(request.body.token)));
+    Promise.all([request.body.token].map(loadLabel));
+    Promise.all([...['one'], request.body.token].map(loadLabel));
+    const scoped = (Array: { from: (input: string[]) => Promise<string>[] }) =>
+      Promise.all(Array.from(request.body.labels));
+    return scoped;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 6],
+  );
+});
+
 test('unbounded-promise-all distinguishes standard Array.find from a database collection source', () => {
   const source = `export async function collect(
     table: { find(): Promise<string[]> },
     loadLabel: (label: string) => Promise<string>,
+    request: { body: { batches: string[][] } },
   ) {
     const group = [['one', 'two']].find((batch) => batch.length === 2);
     if (group) await Promise.all(group.map(loadLabel));
     const stored = await table.find();
     await Promise.all(stored.map(loadLabel));
+    const batches = request.body.batches;
+    const batch = batches.find((candidate) => candidate.length > 0);
+    if (batch) await Promise.all(batch.map(loadLabel));
+    const fixedBatches = batches.map(() => ['one', 'two']);
+    const fixedBatch = fixedBatches.find((candidate) => candidate.length > 0);
+    if (fixedBatch) await Promise.all(fixedBatch.map(loadLabel));
   }`;
   const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
   assert.deepEqual(
     findings.map((finding) => finding.line),
-    [8],
+    [9, 12],
   );
 });
 

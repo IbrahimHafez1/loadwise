@@ -246,12 +246,19 @@ function sliceCanPreserveUnboundedSize(call: CallExpression, checker: CheckerAda
   return endIndex !== undefined && endIndex < 0;
 }
 
-function isRequestReference(expression: Expression, checker: CheckerAdapter, depth: number): boolean {
+function isRequestReference(
+  expression: Expression,
+  checker: CheckerAdapter,
+  depth: number,
+  allowProperties = false,
+): boolean {
   const value = unwrapExpression(expression);
+  if (allowProperties && (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)))
+    return isRequestReference(value.expression, checker, depth, allowProperties);
   if (!ts.isIdentifier(value)) return false;
   const source = constSource(value, checker);
   return source
-    ? depth < MAX_SOURCE_DEPTH && isRequestReference(source, checker, depth + 1)
+    ? depth < MAX_SOURCE_DEPTH && isRequestReference(source, checker, depth + 1, allowProperties)
     : /^(?:req|request)$/.test(value.text);
 }
 
@@ -319,6 +326,10 @@ function isUnboundedCollection(expression: Expression, checker: CheckerAdapter, 
           isUnboundedCollection(source, checker, depth + 1)
       : /^(?:req|request)$/.test(value.text);
   }
+  if (ts.isArrayLiteralExpression(value))
+    return value.elements.some(
+      (element) => ts.isSpreadElement(element) && isUnboundedCollection(element.expression, checker, depth),
+    );
   if (ts.isAwaitExpression(value)) return isUnboundedCollection(value.expression, checker, depth);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
     return isUnboundedCollection(value.expression, checker, depth);
@@ -327,9 +338,17 @@ function isUnboundedCollection(expression: Expression, checker: CheckerAdapter, 
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
   const method = staticMemberName(callee);
   if (method === undefined) return false;
+  if (method === 'from' && isUnshadowedGlobal(unwrapExpression(callee.expression), 'Array', checker)) {
+    const [input] = value.arguments;
+    return input !== undefined && isUnboundedCollection(input, checker, depth);
+  }
   if (COLLECTION_SOURCES.has(method)) {
     const owner = method === 'find' ? standardInterface(value, checker) : undefined;
-    return owner !== 'Array' && owner !== 'ReadonlyArray';
+    if (owner !== 'Array' && owner !== 'ReadonlyArray') return true;
+    // A request batch can itself be unbounded. The size of an outer transformed list says nothing
+    // about the size of each element it produces.
+    const selectedType = checker.getNonNullableType(checker.getTypeAtLocation(value));
+    return checker.isArrayType(selectedType) && isRequestReference(callee.expression, checker, depth, true);
   }
   if (method === 'json' && value.arguments.length === 0) return isRequestReference(callee.expression, checker, depth);
   if (method === 'split') {
