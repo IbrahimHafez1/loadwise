@@ -88,14 +88,34 @@ function functionBodyOf(node: Expression | undefined, checker: CheckerAdapter): 
     : undefined;
 }
 
-function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | undefined {
-  if (!ts.isCallExpression(node)) return;
-  const callee = unwrapExpression(node.expression);
+function defaultReactMemberAlias(callee: Expression, checker: CheckerAdapter): string | undefined {
+  if (!ts.isIdentifier(callee)) return;
+  const declaration = checker.getSymbolAtLocation(callee)?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isVariableDeclarationList(declaration.parent))
+    return;
+  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
+  const initializer = unwrapExpression(declaration.initializer);
+  if (!initializer || !isAccess(initializer)) return;
+  const owner = unwrapExpression(initializer.expression);
+  if (!ts.isIdentifier(owner)) return;
+  const ownerDeclaration = checker.getSymbolAtLocation(owner)?.declarations?.[0];
+  if (!ownerDeclaration || (!ts.isImportClause(ownerDeclaration) && !ts.isImportSpecifier(ownerDeclaration))) return;
+  const binding = resolveImportedBinding(owner, checker);
+  if (binding?.exported === 'default' && REACT_MODULES.includes(binding.module)) return staticMemberName(initializer);
+}
+
+function reactEffectName(callee: Expression, checker: CheckerAdapter): string | undefined {
   const member = isAccess(callee) ? callee : undefined;
   const binding = resolveImportedBinding(member ? unwrapExpression(member.expression) : callee, checker);
-  if (!binding || !REACT_MODULES.includes(binding.module)) return;
+  if (!binding) return defaultReactMemberAlias(callee, checker);
+  if (!REACT_MODULES.includes(binding.module)) return;
   if (member && binding.exported !== '*' && binding.exported !== 'default') return;
-  const hook = member ? staticMemberName(member) : binding.exported;
+  return member ? staticMemberName(member) : binding.exported;
+}
+
+function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | undefined {
+  if (!ts.isCallExpression(node)) return;
+  const hook = reactEffectName(unwrapExpression(node.expression), checker);
   return hook && REACT_EFFECTS.has(hook) ? node : undefined;
 }
 

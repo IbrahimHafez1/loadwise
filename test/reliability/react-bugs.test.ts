@@ -8,7 +8,10 @@ const packages = {
   'node_modules/react/index.d.ts': `
     export declare function useEffect(effect: () => void | (() => void), deps?: unknown[]): void;
     export declare function useState<T>(initial: T): [T, (value: T | ((previous: T) => T)) => void];
+    declare const React: { useEffect: typeof useEffect };
+    export default React;
   `,
+  'hooks.ts': 'export default { useEffect(callback: () => void) { callback(); } };',
 };
 const options = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'], jsx: ts.JsxEmit.Preserve };
 
@@ -80,12 +83,14 @@ test('react-async-effect-callback recognizes aliased React hooks and wrapped cal
   for (const binding of [
     "const { useEffect: effect } = require('react');",
     "import * as React from 'react'; const effect = React['useEffect'];",
+    "import React from 'react'; const effect = React['useEffect'];",
   ]) {
     assert.deepEqual(ruleIds(`${binding} effect(${callback}, []);`), ['react-async-effect-callback'], binding);
   }
   for (const binding of [
     "const { useEffect: effect } = require('./hooks');",
     "import * as React from 'react'; let effect = React['useEffect'];",
+    "import React from './hooks'; const effect = React['useEffect'];",
     "function require(module: string) { return { useEffect: (callback: () => void) => callback() }; } const { useEffect: effect } = require('react');",
   ]) {
     assert.deepEqual(ruleIds(`${binding} effect(${callback}, []);`), [], binding);
@@ -104,6 +109,20 @@ test('react-effect-sets-state-every-render recognizes a static React member and 
   ]);
   assert.deepEqual(ruleIds(view("React['useEffect'](() => { setItems(items as number[]); });")), []);
   assert.deepEqual(ruleIds(view("React['useEffect'](() => { setItems([1] as number[]); }, []);")), []);
+});
+
+test('react-effect-sets-state-every-render follows a default React member through a const alias', () => {
+  const source = (module: string) => `
+    import React from '${module}';
+    import { useState } from 'react';
+    const effect = React['useEffect'];
+    export function View() {
+      const [, setItems] = useState<number[]>([]);
+      effect(() => { setItems([1]); });
+      return null;
+    }`;
+  assert.deepEqual(ruleIds(source('react')), ['react-effect-sets-state-every-render']);
+  assert.deepEqual(ruleIds(source('./hooks')), []);
 });
 
 test('react-state-mutated-in-place reports a mutation passed to its own setter', () => {
