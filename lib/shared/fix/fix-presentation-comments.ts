@@ -36,8 +36,9 @@ function formatComment(ruleId: string, text: string): string {
 // the comment's lines is removed, so a project comment that matches one wrapped line stays.
 function withoutComment(text: string, comment: string | undefined): string {
   if (!comment) return text;
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const commentLines = comment.split('\n');
-  const lines = text.split('\n');
+  const lines = text.slice(bom.length).split('\n');
   const kept: string[] = [];
   for (let index = 0; index < lines.length; index++) {
     const isComment = commentLines.every(
@@ -46,7 +47,7 @@ function withoutComment(text: string, comment: string | undefined): string {
     if (isComment) index += commentLines.length - 1;
     else kept.push(lines[index]);
   }
-  return kept.join('\n');
+  return bom + kept.join('\n');
 }
 
 const templateOrJsx = (ts: TypeScript, node: Node): boolean =>
@@ -149,7 +150,7 @@ function commentedEdits(
   const { text, lineStarts } = entry;
   const start = statement.getStart(entry.sourceFile);
   const row = findLineIndex(lineStarts, start);
-  const indentation = text.slice(lineStarts[row], start);
+  const indentation = text.slice(row === 0 && text.startsWith('\uFEFF') ? 1 : lineStarts[row], start);
   // Code before the statement on its line, such as `} else {`, leaves no line of its own to
   // comment.
   if (/\S/.test(indentation)) return;
