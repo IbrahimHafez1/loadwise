@@ -2,7 +2,13 @@
 import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
 import { immediateInvocation, unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { finishesBeforeCallerContinues, isAsync, isCallbackArgument } from './callback-completion.js';
+import {
+  finishesBeforeCallerContinues,
+  isAsync,
+  isCallbackArgument,
+  isPromiseAggregation,
+  outermostWrapper,
+} from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { withoutParentheses } from './source-helpers.js';
@@ -119,9 +125,36 @@ function followsSuspension(call: CallExpression, callback: Node): boolean {
   return Boolean(ts.forEachChild(callback, suspendsFirst));
 }
 
+// The built-in `Promise.all([...])` or `allSettled` call that lists `value` in a literal array.
+function aggregationListing(value: Node, checker: CheckerAdapter): Node | undefined {
+  const list = value.parent;
+  if (!ts.isArrayLiteralExpression(list)) return;
+  const argument = outermostWrapper(list);
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== argument) return;
+  return isPromiseAggregation(call, checker) ? call : undefined;
+}
+
+function isInTry(node: Node): boolean {
+  return Boolean(ts.findAncestor(node, (outer) => (ts.isFunctionLike(outer) ? 'quit' : ts.isTryStatement(outer))));
+}
+
+// Where the caller has finished waiting for an invoked function, as in `await (async () => {})()` or
+// `await Promise.all([(async () => {})()])`. A list can reject while the function is still suspended, so it counts only
+// outside a `try`, where a rejection leaves the caller before anything written after the `await` runs.
+function endOfAwait(callback: Node, checker: CheckerAdapter): number | undefined {
+  const invocation = immediateInvocation(callback);
+  if (!invocation) return;
+  const value = outermostWrapper(invocation);
+  const aggregation = aggregationListing(value, checker);
+  const waiting = aggregation ? outermostWrapper(aggregation).parent : value.parent;
+  if (!ts.isAwaitExpression(waiting) || (aggregation && isInTry(waiting))) return;
+  return waiting.end;
+}
+
 // A callback that runs later, or an `async` invocation that has suspended, reads whatever the state binding holds by
-// then. Unless every write is finished before the function starts, or comes after the setter in the same run, that may
-// not be the value that was changed.
+// then. Unless every write is finished before the function starts, comes after the setter in the same run, or comes
+// after the caller has awaited the function, that may not be the value that was changed.
 function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, checker: CheckerAdapter): boolean {
   const symbol = checker.getSymbolAtLocation(state);
   const declaration = symbol?.declarations?.[0];
@@ -138,10 +171,11 @@ function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, chec
   });
   if (!deferred) return false;
   const registering = ts.findAncestor(deferred.parent, ts.isFunctionLike);
+  const finished = endOfAwait(deferred, checker) ?? Infinity;
   return writes.some(
     (target) =>
       !isWrittenAfter(call, target) &&
-      (target.end > deferred.pos ||
+      ((target.end > deferred.pos && target.pos < finished) ||
         ts.findAncestor(target, ts.isFunctionLike) !== registering ||
         sharesLoop(target, deferred)),
   );

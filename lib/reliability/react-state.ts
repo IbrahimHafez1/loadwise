@@ -2,6 +2,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { effectiveProperty, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
+  chainedReceiverOf,
   finishesBeforeCallerContinues,
   fulfilledReceiverOf,
   isAwaitedAsyncInvocation,
@@ -12,6 +13,7 @@ import {
   mayRunAfterSiblings,
   memberSymbol,
   outermostWrapper,
+  promiseStepSettlement,
   synchronousPrefixEnd,
 } from './callback-completion.js';
 import { isSkippedByInitialValue } from './react-state-initial.js';
@@ -361,6 +363,15 @@ function mayThrow(node: Node): boolean {
   );
 }
 
+// Whether anything evaluated inside `node`, before `node` itself takes effect, may throw.
+function operandsMayThrow(node: Node): boolean {
+  const reaches = (child: Node): true | undefined => {
+    if (ts.isFunctionLike(child)) return;
+    return mayThrow(child) || ts.forEachChild(child, reaches);
+  };
+  return Boolean(ts.forEachChild(node, reaches));
+}
+
 function exclusiveBranches(node: Node): { condition: Node; first: Node; second: Node | undefined } | undefined {
   if (ts.isIfStatement(node))
     return { condition: node.expression, first: node.thenStatement, second: node.elseStatement };
@@ -419,6 +430,7 @@ function walkRunningCode(
   // What the `try` being walked has changed wherever it can throw, which is all its `catch` can rely on.
   let thrown: Set<object> | undefined;
   const pendingByReceiver = new Map<Node, Set<object>>();
+  const changedByStep = new Map<Node, Set<object>>();
   // Where the running `async` callback's synchronous prefix ends, and what had changed by then.
   let prefixEnd: Node | undefined;
   let changedInPrefix = new Set<object>();
@@ -564,12 +576,33 @@ function walkRunningCode(
     replaceMembers(mutated, mutatedBefore);
   }
 
-  // The callback sees what the promise it follows has done. What it changes itself stays pending for its siblings,
-  // except what an `async` function does before it can first suspend.
+  // What a promise chain has surely changed by the time it settles, either way. Each step is worked out once.
+  function changedOnceSettled(promise: Node): Set<object> | undefined {
+    const known = changedByStep.get(promise);
+    if (known) return known;
+    const step = promiseStepSettlement(promise, checker);
+    if (!step) return;
+    const changed = new Set(changedOnceSettled(step.receiver));
+    // A throw also settles the promise, so nothing after a call that may throw is sure to have run.
+    for (const expression of step.evaluated) {
+      const operation = unwrapExpression(expression);
+      if (operandsMayThrow(operation)) break;
+      const symbol = mutatedSymbolOf(operation, checker, aliases);
+      if (symbol) changed.add(symbol);
+      else if (mayThrow(operation)) break;
+    }
+    changedByStep.set(promise, changed);
+    return changed;
+  }
+
+  // The callback sees what the promise it follows has surely done. What it changes itself stays pending for its
+  // siblings, except what an `async` function does before it can first suspend.
   function walkLater(callback: Node) {
     const before = new Set(mutated);
     const receiver = fulfilledReceiverOf(callback, checker);
     for (const symbol of (receiver && pendingByReceiver.get(receiver)) ?? []) mutated.add(symbol);
+    const chained = chainedReceiverOf(callback, checker);
+    for (const symbol of (chained && changedOnceSettled(chained)) ?? []) mutated.add(symbol);
     const outerPending = pending;
     const outerPrefixEnd = prefixEnd;
     const outerChangedInPrefix = changedInPrefix;

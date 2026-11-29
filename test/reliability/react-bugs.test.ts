@@ -1947,3 +1947,78 @@ test('react-state-mutated-in-place checks the reference the first setter argumen
     [`${swap} setItems(items, ...((items = original), [] as const));`],
   );
 });
+
+test('react-state-mutated-in-place keeps what a promise chain surely ran however it settles', () => {
+  const push = '() => { items.push(1); }';
+  const setter = '() => { setItems(items); }';
+  const afterFinally = (callback: string) => `await load(0).finally(${callback}).finally(${setter});`;
+  assertRebindableReports(
+    [
+      afterFinally(push),
+      afterFinally('() => items.push(1)'),
+      afterFinally('() => { items.push(1); load(1); }'),
+      afterFinally('() => { const next = 1; items.push(next); }'),
+      afterFinally('() => { items.push(0); items.push(1); }'),
+      afterFinally('async () => { items.push(1); await 0; }'),
+      `await load(0).finally(${push}).then(() => {}).finally(${setter});`,
+      `await load(0).finally(${push}).catch(${setter});`,
+      `await Promise.resolve().then(${push}).finally(${setter});`,
+    ],
+    [
+      afterFinally('() => { if (load) items.push(1); }'),
+      afterFinally('() => load && items.push(1)'),
+      afterFinally('() => { throw 1; items.push(1); }'),
+      afterFinally('() => { load(1); items.push(1); }'),
+      afterFinally('() => { const next = load(1); items.push(1); }'),
+      afterFinally('() => items.push(load(1))'),
+      `const fail = (): never => { throw 1; }; await load(0).finally(() => { fail(); items.push(1); }).catch(${setter});`,
+      afterFinally('async () => { await 0; items.push(1); }'),
+      afterFinally('function* () { items.push(1); }'),
+      `await Promise.resolve(load(0)).then(${push}).finally(${setter});`,
+      `await Promise.resolve().then(() => load(1)).then(${push}).finally(${setter});`,
+      `await Promise.all([load(0).finally(${push}), new Promise<void>(() => {})]).finally(${setter});`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place ignores what a caller rebinds after awaiting an async invocation', () => {
+  const push = 'items.push(1);';
+  const suspended = '(async () => { await 0; setItems(items); })()';
+  assertRebindableReports(
+    [
+      `${push} await ${suspended}; items = [];`,
+      `${push} await (${suspended} as Promise<void>); items = [];`,
+      `${push} await (async () => { await ${suspended}; items = []; })();`,
+    ],
+    [
+      `await ${suspended}; items = [];`,
+      `${push} ${suspended}; items = [];`,
+      `${push} await (${suspended}, (items = []));`,
+      `${push} await Promise.all([${suspended}, (items = [])]);`,
+      `${push} await Promise.all([(async () => { await ${suspended}; })(), (items = [])]);`,
+      `${push} for (const id of [1, 2]) { items = [id]; await ${suspended}; }`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place orders rebindings around a suspended invocation the caller awaits', () => {
+  const push = 'items.push(1);';
+  const later = '(async () => { await 0; setItems(items); })()';
+  const all = `await Promise.all([load(0), ${later}])`;
+  assertRebindableReports(
+    [
+      `${push} await (async () => { setItems(items); await 0; })(); items = [];`,
+      `${push} await Promise.all([(async () => { setItems(items); await 0; })(), (items = [])]);`,
+      `await (async () => { ${push} await 0; setItems(items); items = []; })();`,
+      `${push} ${all}; items = [];`,
+      `${push} await Promise.allSettled([${later}] as const); items = [];`,
+    ],
+    [
+      `${push} await Promise.all([(items = []), (async () => { setItems(items); await 0; })()]);`,
+      `${push} await (async () => { await 0; items = []; setItems(items); })();`,
+      `${push} try { ${all}; } catch {} items = [];`,
+      `${push} ${all}.catch(() => {}); items = [];`,
+      `${push} await Promise.race([${later}]); items = [];`,
+    ],
+  );
+});

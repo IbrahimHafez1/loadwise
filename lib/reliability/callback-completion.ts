@@ -10,7 +10,7 @@ import {
 import { walkNodes } from './walk.js';
 import { isAccess } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
-import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type { Block, CallExpression, Expression, Identifier, Node, SourceFile, Statement } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
 // Built-in methods that run a callback before they return, and the default library interfaces that declare them that
@@ -242,23 +242,74 @@ function suspends(node: Node): boolean {
   return !ts.isFunctionLike(node) && Boolean(ts.forEachChild(node, (child) => suspends(child) || undefined));
 }
 
-// The end of what an `async` function surely runs before its caller continues: a concise body, or the leading
-// expression, variable and `return` statements before the first `await`. A branch, loop or block ends this prefix
-// instead of being interpreted. A promise reaction runs nothing before its caller continues.
+// The leading expression, variable and `return` statements that run before anything can suspend. A branch, loop, block
+// or `throw` ends this prefix instead of being interpreted.
+function plainPrefix(body: Block): Statement[] {
+  const prefix: Statement[] = [];
+  for (const statement of body.statements) {
+    const isPlain =
+      ts.isExpressionStatement(statement) || ts.isVariableStatement(statement) || ts.isReturnStatement(statement);
+    if (!isPlain || suspends(statement)) break;
+    prefix.push(statement);
+    if (ts.isReturnStatement(statement)) break;
+  }
+  return prefix;
+}
+
+// The end of what an `async` function surely runs before its caller continues: a concise body, or its plain prefix.
+// A promise reaction runs nothing before its caller continues.
 function synchronousPrefixEnd(callback: Node, checker: CheckerAdapter): Node | undefined {
   if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return;
   if (!isAsync(callback) || promiseStepOf(callback, checker)) return;
   const { body } = callback;
   if (!ts.isBlock(body)) return suspends(body) ? undefined : body;
-  let end: Node | undefined;
-  for (const statement of body.statements) {
-    const isPlain =
-      ts.isExpressionStatement(statement) || ts.isVariableStatement(statement) || ts.isReturnStatement(statement);
-    if (!isPlain || suspends(statement)) break;
-    end = statement;
-    if (ts.isReturnStatement(statement)) break;
-  }
-  return end;
+  return plainPrefix(body).at(-1);
+}
+
+// The expressions an inline callback evaluates, in order, for as long as none of them throws.
+function leadingExpressions(argument: Expression | undefined): Expression[] {
+  const callback = argument && unwrapExpression(argument);
+  if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return [];
+  if (isGenerator(callback)) return [];
+  const { body } = callback;
+  if (!ts.isBlock(body)) return suspends(body) ? [] : [body];
+  return plainPrefix(body).flatMap((statement) => {
+    if (ts.isVariableStatement(statement))
+      return statement.declarationList.declarations.flatMap(({ initializer }) => (initializer ? [initializer] : []));
+    if (!ts.isExpressionStatement(statement) && !ts.isReturnStatement(statement)) return [];
+    return statement.expression ? [statement.expression] : [];
+  });
+}
+
+function isEmptyResolve(promise: Expression, checker: CheckerAdapter): boolean {
+  if (!ts.isCallExpression(promise) || promise.arguments.length > 0) return false;
+  const callee = unwrapExpression(promise.expression);
+  if (!isAccess(callee)) return false;
+  const receiver = unwrapExpression(callee.expression);
+  if (!ts.isIdentifier(receiver) || receiver.text !== 'Promise') return false;
+  return isBuiltInMethodCall(promise, new Set(['resolve']), promiseAggregationOwner, checker);
+}
+
+// The promise a `.then`, `.catch` or `.finally` call is chained on, and what it surely evaluates before it settles:
+// a `finally` callback, or a `then` callback straight after `Promise.resolve()`. Any other callback may be skipped.
+function promiseStepSettlement(
+  promise: Node,
+  checker: CheckerAdapter,
+): { receiver: Expression; evaluated: Expression[] } | undefined {
+  if (!ts.isCallExpression(promise) || !isBuiltInMethodCall(promise, promiseStepMethods, promiseOwner, checker)) return;
+  const callee = unwrapExpression(promise.expression);
+  if (!isAccess(callee)) return;
+  const method = staticMemberName(callee);
+  const receiver = unwrapExpression(callee.expression);
+  const alwaysRuns = method === 'finally' || (method === 'then' && isEmptyResolve(receiver, checker));
+  return { receiver, evaluated: alwaysRuns ? leadingExpressions(promise.arguments[0]) : [] };
+}
+
+// The promise a `.then`, `.catch` or `.finally` callback is chained on.
+function chainedReceiverOf(callback: Node, checker: CheckerAdapter): Expression | undefined {
+  const step = promiseStepOf(callback, checker);
+  const callee = step && unwrapExpression(step.expression);
+  return callee && isAccess(callee) ? unwrapExpression(callee.expression) : undefined;
 }
 
 // Whether `node` is what a member is read from, as in `load().then`.
@@ -396,6 +447,7 @@ function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter):
 }
 
 export {
+  chainedReceiverOf,
   finishesBeforeCallerContinues,
   fulfilledReceiverOf,
   isAsync,
@@ -404,8 +456,10 @@ export {
   isCallbackArgument,
   isMemberReceiver,
   isNeverCalled,
+  isPromiseAggregation,
   mayRunAfterSiblings,
   memberSymbol,
   outermostWrapper,
+  promiseStepSettlement,
   synchronousPrefixEnd,
 };
