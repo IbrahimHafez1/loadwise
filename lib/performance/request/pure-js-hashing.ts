@@ -1,4 +1,5 @@
 import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
+import { testRelativePath } from './node-fs-context.js';
 import { ts } from '../engine/compiler.js';
 import type { CallExpression, Expression, MemberName, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
@@ -87,7 +88,7 @@ function isFirstBcryptjsCall(node: Node, checker: CheckerAdapter) {
 
 function check(node: CallExpression, context: PerformanceRuleContext) {
   if (!includesBcryptjs(context.program)) return;
-  if (testPathKindInProject(node.getSourceFile().fileName)) return;
+  if (testPathKindInProject(node.getSourceFile().fileName, testRelativePath)) return;
   if (!isBcryptjsCall(node, context.checker) || !isFirstBcryptjsCall(node, context.checker)) return;
   const name = calledName(ts.skipOuterExpressions(node.expression));
   if (!name) return;

@@ -2,6 +2,7 @@
 // project. heavy-media-in-request-handler: CPU-heavy image (sharp) or PDF rendering inside an HTTP
 // request handler.
 import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
+import { testRelativePath } from './node-fs-context.js';
 import { ts } from '../engine/compiler.js';
 import { declaredInPackage } from '../schema/ts-helpers.js';
 import { enclosingRequestHandler } from './request-handlers.js';
@@ -80,7 +81,8 @@ function isExpressAppListen(call: CallExpression, context: PerformanceRuleContex
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'listen') return false;
   const sourceFile = call.getSourceFile();
-  if (!importsModule(sourceFile, 'express') || testPathKindInProject(sourceFile.fileName)) return false;
+  if (!importsModule(sourceFile, 'express') || testPathKindInProject(sourceFile.fileName, testRelativePath))
+    return false;
   return (
     declaredInPackage(callee, context.checker, EXPRESS_PACKAGES) ||
     initializedByExpressCall(ts.skipOuterExpressions(callee.expression), context.checker)
