@@ -97,6 +97,17 @@ function isUnshadowedGlobal(node: Node, name: string, checker: CheckerAdapter): 
   return declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile);
 }
 
+function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (
+    declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.parent.flags & ts.NodeFlags.Const &&
+    declaration.initializer
+  )
+    return unwrapExpression(declaration.initializer);
+}
+
 function isImmutableVariable(declaration: VariableDeclaration): boolean {
   if (!ts.isVariableDeclarationList(declaration.parent)) return false;
   const flags = declaration.parent.flags & ts.NodeFlags.BlockScoped;
@@ -380,6 +391,7 @@ function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker:
 }
 
 export {
+  constInitializer,
   effectiveProperty,
   forEachExecutedNode,
   isEffectivelySet,
