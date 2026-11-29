@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { projectFileAccess } from '../../../lib/shared/fix/project-file-access.js';
+import * as maintainability from '../../../lib/maintainability/cli/fix-cli.js';
 import * as performance from '../../../lib/performance/cli/fix-cli.js';
 import type { TestContext } from 'node:test';
 import type { FixableFinding } from '../../types/findings.js';
@@ -121,8 +122,47 @@ test('a new file is created with its folders, and a replaced file keeps its mode
   fs.chmodSync(script, 0o755);
   const mode = fs.statSync(script).mode & 0o777;
   files.writeFile('run.ts', 'const a = 2;\n');
+  assert.equal(fs.readFileSync(script, 'utf8'), 'const a = 2;\n');
   assert.equal(fs.statSync(script).mode & 0o777, mode);
   assert.deepEqual(fs.readdirSync(root).sort(), ['migrations', 'run.ts']);
+});
+
+test('maintainability refuses hard-linked targets and continues to the next chosen fix', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const original = path.join(root, 'original.txt');
+  const plain = path.join(root, 'plain.txt');
+  fs.writeFileSync(original, 'before\n');
+  fs.linkSync(original, path.join(root, 'alias.txt'));
+  fs.writeFileSync(plain, 'before\n');
+  const finding = (id: string, file: string): FixableFinding => ({
+    id,
+    ruleId: 'test-rule',
+    message: 'test message',
+    checker: 'test',
+    file,
+    line: 1,
+    fix: { changes: [{ file, line: 1, before: 'before', after: 'after' }] },
+  });
+  const extraction = finding('extraction', 'original.txt');
+  extraction.fix.changes.push({ file: 'new.txt', line: 1, before: '', after: 'new\n', create: true });
+  const output = context.mock.method(console, 'log', () => {});
+  const findings = [finding('linked', 'original.txt'), extraction, finding('plain', 'plain.txt')];
+  assert.equal(
+    maintainability.applyChosenFixes(findings, ['linked', 'extraction', 'plain'], root, {
+      json: true,
+      format: false,
+    }),
+    2,
+  );
+  const report = JSON.parse(output.mock.calls[0].arguments[0]);
+  assert.deepEqual(report.applied, ['plain']);
+  assert.deepEqual(
+    report.failed.map(({ id }: { id: string }) => id),
+    ['linked', 'extraction'],
+  );
+  assert.equal(fs.readFileSync(original, 'utf8'), 'before\n');
+  assert.equal(fs.readFileSync(plain, 'utf8'), 'after\n');
+  assert.equal(fs.existsSync(path.join(root, 'new.txt')), false);
 });
 
 test('paths resolve against the given base and stay limited to the root', (context) => {
@@ -134,6 +174,20 @@ test('paths resolve against the given base and stay limited to the root', (conte
   files.writeFile('../b.ts', 'const b = 1;\n');
   assert.equal(fs.readFileSync(path.join(root, 'b.ts'), 'utf8'), 'const b = 1;\n');
   assert.throws(() => files.writeFile('../../c.ts', 'x'), /outside project root/);
+});
+
+test('a canonical working directory can write inside an aliased project root', (context) => {
+  const parent = folder(context, 'loadwise-file-access-');
+  const root = path.join(parent, 'project');
+  const alias = path.join(parent, 'alias');
+  fs.mkdirSync(root);
+  if (!trySymlink(root, alias, 'dir')) {
+    context.skip('directory links are unavailable');
+    return;
+  }
+  const files = projectFileAccess([alias], fs.realpathSync.native(root));
+  files.writeFile('created.txt', 'fixture\n');
+  assert.equal(fs.readFileSync(path.join(root, 'created.txt'), 'utf8'), 'fixture\n');
 });
 
 test('a run that names files in two projects may write in both and nowhere else', (context) => {

@@ -8,7 +8,7 @@ import { projectFileAccess } from '../../shared/fix/project-file-access.js';
 import { diffLines } from './fix-text.js';
 import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-presentation.js';
 import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
-import type { ChangeCapture, FileAccessors, FixRunOptions } from '../types/fix-files.js';
+import type { ChangeCapture, FixRunOptions } from '../types/fix-files.js';
 import { applyBulkFixes } from '../../shared/fix.js';
 import { checkerHistory } from '../../shared/fix/fix-history.js';
 import type * as FixHistory from '../../shared/fix/fix-history.js';
@@ -57,7 +57,7 @@ function withoutComments(findings: Finding[], comments = true): void {
 // What applying one fix needs besides the fix itself.
 interface ApplyContext {
   readonly root: string;
-  readonly files: FileAccessors;
+  readonly files: ReturnType<typeof projectFileAccess>;
   readonly tracker: WriteTracker;
   readonly capture: ChangeCapture;
   // Changes this run already wrote, so a fix sharing one rewrite reports "already applied".
@@ -68,10 +68,11 @@ interface ApplyContext {
 function applyFinding(finding: Finding, findingFix: FindingFix, context: ApplyContext): { error?: string } {
   const { root, files, tracker, capture, written } = context;
   const fix = tracker.rebase(findingFix, (file) => path.resolve(root, file));
-  if (!fix.changes.some((change: FixChange) => change.create))
-    return applyFixSafely(applyFix, fix, files, capture, written);
-  // An extraction must publish the new module and rewrite its consumers together.
   try {
+    if (!fix.changes.some((change: FixChange) => change.create))
+      return applyFixSafely(applyFix, fix, files, capture, written);
+    // An extraction must publish the new module and rewrite its consumers together.
+    for (const change of fix.changes) files.assertCanFix(change.file);
     const { refused } = applyBulkFixes([{ ...finding, fix }], root, {
       includeReview: true,
     });

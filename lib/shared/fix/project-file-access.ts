@@ -9,6 +9,7 @@ import { realTarget } from '../system/real-target.js';
 const byteOrderMark = '\uFEFF';
 
 interface ProjectFileAccess {
+  assertCanFix(file: string): void;
   readFile(file: string): string;
   writeFile(file: string, text: string): void;
 }
@@ -28,7 +29,11 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
     const absolute = path.resolve(base, file);
     // A file that does not exist yet resolves through its nearest existing folder.
     const real = realTarget(absolute);
-    if (!limits.some(({ root, realRoot }) => isInside(root, absolute) && isInside(realRoot, real))) {
+    // The working directory can use the canonical spelling of a root supplied through an alias.
+    const allowed = limits.some(
+      ({ root, realRoot }) => (isInside(root, absolute) || isInside(realRoot, absolute)) && isInside(realRoot, real),
+    );
+    if (!allowed) {
       throw new Error('Refusing to access file outside project root: ' + file);
     }
     // Fixes read their files before writing. Check the entire fix before any writes begin.
@@ -40,6 +45,7 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
     return { absolute, real };
   }
   return {
+    assertCanFix: resolveSafe,
     readFile(file) {
       const { absolute, real } = resolveSafe(file);
       const text = fs.readFileSync(real, 'utf8');
