@@ -83,6 +83,17 @@ function methodName(call: CallExpression) {
   return ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
 }
 
+// `f(...[value] as const)` passes `value` first. An empty or nested spread, a hole or a spread of
+// anything but an array literal leaves the position unproven, so the argument is returned unchanged.
+function firstPassedValue(argument: Expression): Expression {
+  if (!ts.isSpreadElement(argument)) return argument;
+  let spread = unwrap(argument.expression);
+  while (ts.isAwaitExpression(spread)) spread = unwrap(spread.expression);
+  if (!ts.isArrayLiteralExpression(spread)) return argument;
+  const first = spread.elements[0];
+  return !first || ts.isSpreadElement(first) || ts.isOmittedExpression(first) ? argument : first;
+}
+
 const nonProductionWhenTrue = [
   /NODE_ENV\s*(?:!==|!=)\s*['"]production['"]/,
   /NODE_ENV\s*(?:===|==)\s*['"](?:development|dev|local|test)['"]/,
@@ -171,6 +182,7 @@ export {
   isFalse,
   chainRootName,
   methodName,
+  firstPassedValue,
   enclosingBranches,
   precedingExitGuards,
   underNonProductionGuard,

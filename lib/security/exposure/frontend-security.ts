@@ -13,6 +13,7 @@ import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
+import { firstPassedValue } from './literals.js';
 import type {
   BinaryExpression,
   CallExpression,
@@ -430,16 +431,6 @@ function checkDomHtmlMethod(call: CallExpression, member: StaticMemberRead, cont
     value: html,
     advice: 'Build DOM nodes safely or sanitize with `DOMPurify.sanitize(...)` first.',
   });
-}
-
-// `f(...[value] as const)` passes `value` first. An empty or nested spread, a hole or a spread of
-// anything but an array literal leaves the position unproven, so the argument is returned unchanged.
-function firstPassedValue(argument: Expression): Expression {
-  if (!ts.isSpreadElement(argument)) return argument;
-  const spread = unwrap(argument.expression);
-  if (!ts.isArrayLiteralExpression(spread)) return argument;
-  const first = spread.elements[0];
-  return !first || ts.isSpreadElement(first) || ts.isOmittedExpression(first) ? argument : first;
 }
 
 function checkAngularBypass(call: CallExpression, { name }: StaticMemberRead, context: SecurityRuleContext) {
