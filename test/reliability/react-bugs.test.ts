@@ -2155,6 +2155,49 @@ test('react-state-mutated-in-place ends what a finally callback surely ran at de
   );
 });
 
+test('react-state-mutated-in-place keeps mutations before a destructuring declaration reads its pattern', () => {
+  const chain = (body: string) => `await load(0).finally(async () => { ${body} }).finally(() => { setItems(items); });`;
+  assertRebindableReports(
+    [
+      chain('const { length } = (items.push(1), items);'),
+      chain('const [first] = (items.push(1), null as any);'),
+      chain('const { length } = (items.push(1), await load(1) as any);'),
+    ],
+    [
+      chain('const [first] = (load(1), items.push(1), items);'),
+      chain('const [first] = (await load(1), items.push(1), items);'),
+      chain('const [first = items.push(1)] = [0];'),
+      chain('const [first] = null as any, size = items.push(1);'),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place distinguishes finally setter writes from getter reads', () => {
+  const initial = `({
+    stored: 0,
+    get count(): number { throw 0; },
+    set count(value: number) { this.stored = value; },
+    get nested(): { count: number } { throw 0; },
+    get key(): 'count' { throw 0; },
+  })`;
+  const reports = (write: string) =>
+    stateReports(
+      initial,
+      `async function write() {
+      await Promise.resolve().finally(() => { ${write} }).finally(() => { setItems(items); });
+    }`,
+    );
+  for (const write of ['items.count = 1;', "(items['count']) = 1;"])
+    assert.deepEqual(reports(write), mutationRule, write);
+  for (const write of [
+    'items.count += 1;',
+    'items.count = items.count;',
+    'items.nested.count = 1;',
+    'items[items.key] = 1;',
+  ])
+    assert.deepEqual(reports(write), [], write);
+});
+
 test('react-state-mutated-in-place ignores what a caller rebinds after awaiting an async invocation', () => {
   const push = 'items.push(1);';
   const suspended = '(async () => { await 0; setItems(items); })()';

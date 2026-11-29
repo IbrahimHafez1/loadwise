@@ -327,12 +327,17 @@ function statementsUntilWaiting(body: Block): Statement[] {
   return next && !returned && suspends(next) ? [...prefix, next] : prefix;
 }
 
-// Declarations in order. One that waits is not assigned yet, so only what it evaluated before waiting is kept.
-function declaredUntilWaiting(declarations: readonly VariableDeclaration[]): Evaluation[] {
-  const waiting = declarations.findIndex((declaration) => suspends(declaration));
-  if (waiting === -1) return [...declarations];
-  const initializer = declarations[waiting]?.initializer;
-  return [...declarations.slice(0, waiting), ...(initializer ? evaluatedBeforeWaiting(initializer) : [])];
+// Keep initializer operands up to the first wait or binding pattern.
+function declarationPrefix(declarations: readonly VariableDeclaration[]): Evaluation[] {
+  const boundary = declarations.findIndex((declaration) => !ts.isIdentifier(declaration.name) || suspends(declaration));
+  const declaration = declarations[boundary];
+  if (!declaration) return [...declarations];
+  const { initializer, name } = declaration;
+  const prefix: Evaluation[] = declarations.slice(0, boundary);
+  if (initializer) prefix.push(...evaluatedBeforeWaiting(initializer));
+  // The pattern remains a barrier to later declarations and statements.
+  if (!ts.isIdentifier(name)) prefix.push(declaration);
+  return prefix;
 }
 
 // The expressions and declarations an inline callback evaluates, in order, for as long as none of them throws.
@@ -345,7 +350,7 @@ function leadingEvaluations(argument: Expression | undefined): Evaluation[] {
   const { body } = callback;
   if (!ts.isBlock(body)) return evaluatedBeforeWaiting(body);
   return statementsUntilWaiting(body).flatMap((statement): Evaluation[] => {
-    if (ts.isVariableStatement(statement)) return declaredUntilWaiting(statement.declarationList.declarations);
+    if (ts.isVariableStatement(statement)) return declarationPrefix(statement.declarationList.declarations);
     if (!ts.isExpressionStatement(statement) && !ts.isReturnStatement(statement)) return [];
     return statement.expression ? evaluatedBeforeWaiting(statement.expression) : [];
   });
