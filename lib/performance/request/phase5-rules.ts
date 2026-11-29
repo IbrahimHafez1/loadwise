@@ -217,6 +217,17 @@ function valueSymbol(identifier: Identifier, checker: CheckerAdapter) {
     : checker.getSymbolAtLocation(identifier);
 }
 
+function isUndefinedSeparator(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
+  const value = unwrapExpression(expression);
+  if (!ts.isIdentifier(value)) return false;
+  if (value.text === 'undefined') return isUnshadowedGlobal(value, 'undefined', checker);
+  if (depth >= MAX_SOURCE_DEPTH) return false;
+  const declaration = valueSymbol(value, checker)?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  const source = constSource(value, checker);
+  return source !== undefined && isUndefinedSeparator(source, checker, depth + 1);
+}
+
 function literalSliceIndex(expression: Expression): number | undefined {
   const value = unwrapExpression(expression);
   if (ts.isNumericLiteral(value)) {
@@ -275,7 +286,7 @@ function flatMapExpandsRequestCollection(call: CallExpression, checker: CheckerA
     : isUnboundedArray(callback.body);
 }
 
-function directlyMapsCollection(statement: Node, identifier: Identifier, checker: CheckerAdapter): boolean {
+function directlyUsesCollection(statement: Node, identifier: Identifier, checker: CheckerAdapter): boolean {
   let expression: Expression | undefined;
   if (ts.isExpressionStatement(statement) || ts.isReturnStatement(statement)) expression = statement.expression;
   if (ts.isVariableStatement(statement) && statement.declarationList.declarations.length === 1)
@@ -287,6 +298,7 @@ function directlyMapsCollection(statement: Node, identifier: Identifier, checker
   if (!isGlobalMethodCall(root, 'Promise', 'all', checker)) return false;
 
   const mapping = unwrapExpression(root.arguments[0]);
+  if (mapping === identifier) return true;
   if (!ts.isCallExpression(mapping) || mapping.arguments.length !== 1) return false;
   const callee = unwrapExpression(mapping.expression);
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
@@ -296,12 +308,29 @@ function directlyMapsCollection(statement: Node, identifier: Identifier, checker
   return ts.isIdentifier(callback) || ts.isArrowFunction(callback) || ts.isFunctionExpression(callback);
 }
 
-function directlyTruncatedBeforeUse(identifier: Identifier, checker: CheckerAdapter): boolean {
+function precedingCollectionStatement(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
   const statement = ts.findAncestor(identifier, (node) => node.parent && ts.isBlock(node.parent));
-  if (!statement || !ts.isBlock(statement.parent) || !directlyMapsCollection(statement, identifier, checker))
-    return false;
+  if (!statement || !ts.isBlock(statement.parent) || !directlyUsesCollection(statement, identifier, checker)) return;
   const statements = statement.parent.statements;
-  const previous = statements.find((candidate, index) => statements[index + 1] === statement);
+  return statements.find((candidate, index) => statements[index + 1] === statement);
+}
+
+function isFreshLiteralAlias(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const previous = precedingCollectionStatement(identifier, checker);
+  if (!previous || !ts.isVariableStatement(previous) || previous.declarationList.declarations.length !== 1)
+    return false;
+  const [declaration] = previous.declarationList.declarations;
+  if (valueSymbol(identifier, checker)?.declarations?.[0] !== declaration) return false;
+  const source = constSource(identifier, checker);
+  return (
+    source !== undefined &&
+    ts.isArrayLiteralExpression(source) &&
+    source.elements.every((element) => !ts.isSpreadElement(element))
+  );
+}
+
+function directlyTruncatedBeforeUse(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const previous = precedingCollectionStatement(identifier, checker);
   if (!previous || !ts.isExpressionStatement(previous)) return false;
   const call = unwrapExpression(previous.expression);
   if (!ts.isCallExpression(call) || call.arguments.length !== 1) return false;
@@ -355,7 +384,7 @@ function isUnboundedCollection(expression: Expression, checker: CheckerAdapter, 
     const [separator, limit] = value.arguments;
     if (!separator || ts.isSpreadElement(separator)) return false;
     return (
-      !isUnshadowedGlobal(unwrapExpression(separator), 'undefined', checker) &&
+      !isUndefinedSeparator(separator, checker) &&
       (!limit || isUnshadowedGlobal(unwrapExpression(limit), 'undefined', checker)) &&
       isUnboundedCollection(callee.expression, checker, depth)
     );
@@ -403,6 +432,11 @@ function checkUnboundedPromiseAll(
   if (!isGlobalMethodCall(call, 'Promise', 'all', context.checker) || call.arguments.length === 0) return;
   const arg = unwrapExpression(call.arguments[0]);
   if (ts.isArrayLiteralExpression(arg)) return;
+  if (
+    ts.isIdentifier(arg) &&
+    (isFreshLiteralAlias(arg, context.checker) || directlyTruncatedBeforeUse(arg, context.checker))
+  )
+    return;
   const loop = enclosingLoop(call);
   if (loop && isChunkingLoop(loop)) return;
   if (usesConcurrencyLimiter(arg, sourceFile)) return;

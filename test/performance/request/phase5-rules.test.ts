@@ -194,6 +194,50 @@ test('unbounded-promise-all tracks split and parsed request collections', () => 
   );
 });
 
+test('unbounded-promise-all follows a constant alias of the actual undefined split separator', () => {
+  const source = `export function collect(
+    request: { query: { labels: string } },
+    loadLabel: (label: string) => Promise<string>,
+  ) {
+    const missing = undefined;
+    const separator = missing;
+    Promise.all(request.query.labels.split(separator!).map(loadLabel));
+    const collectWithSeparator = (undefined: string) => {
+      const localSeparator = undefined;
+      return Promise.all(request.query.labels.split(localSeparator).map(loadLabel));
+    };
+    return collectWithSeparator(',');
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [10],
+  );
+});
+
+test('unbounded-promise-all leaves a fresh literal alias quiet and reports an alias that can grow', () => {
+  const source = `export function collect(request: { body: { jobs: Promise<number>[] } }) {
+    const fixed = [Promise.resolve(1)];
+    Promise['all'](fixed);
+    const dynamic = request.body.jobs;
+    Promise['all'](dynamic);
+    const grown = [Promise.resolve(1)];
+    grown.push(...request.body.jobs);
+    Promise['all'](grown);
+    const earlier = [Promise.resolve(1)];
+    const wrapped = (earlier.push(...request.body.jobs), Promise['all'](earlier));
+    const capped = request.body.jobs;
+    capped.splice(3);
+    Promise.all(capped);
+    return wrapped;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 8, 10],
+  );
+});
+
 test('unbounded-promise-all tracks flatMap expansion without treating every callback use as expansion', () => {
   const source = `export function collect(
     request: { body: { labels: string[]; token: string } },
