@@ -43,9 +43,10 @@ import {
   noExits,
   takeExit,
 } from './react-state-paths.js';
-import type { Exits, Path } from './react-state-paths.js';
+import type { ConfinedContinue, Exits, Path, SwitchBoundary } from './react-state-paths.js';
 import {
   caseGuardOf,
+  choosesAlikeOnEveryPass,
   enterClause,
   leaveClause,
   literalValue,
@@ -430,6 +431,13 @@ interface GuardedFacts {
   onlyWhen: Map<boolean, Set<object>>;
 }
 
+// Whether `node` is written after `statement` in the same list, so that it runs only once `statement` has completed.
+function followsInSameList(node: Node, statement: Node): boolean {
+  const list = statement.parent;
+  const isList = ts.isBlock(list) || ts.isCaseClause(list) || ts.isDefaultClause(list);
+  return isList && statement.end <= node.pos && node.end <= list.end;
+}
+
 interface RunningState {
   checker: CheckerAdapter;
   aliases: Aliases;
@@ -456,6 +464,8 @@ function walkRunningCode(
   let entries: ReadonlySet<CaseValue> = new Set();
   // What the paths that have jumped hold, until they arrive.
   let exits = noExits();
+  // For each loop, its `continue`s that wait apart until the loop takes them.
+  const confinedContinues = new Map<Node, ConfinedContinue[]>();
   // What awaited callbacks change, which the caller sees only once the wait is over.
   let pending = new Set<object>();
   // What the `try` being walked has changed wherever it can throw, which is all its `catch` can rely on.
@@ -515,9 +525,9 @@ function walkRunningCode(
   }
 
   // Keeps the jumps made inside apart, for a construct that all of them pass through.
-  function walkEnclosed(walkPart: () => void): Exits {
+  function walkEnclosed(walkPart: () => void, boundary?: SwitchBoundary): Exits {
     const outerExits = exits;
-    const enclosed = noExits();
+    const enclosed = noExits(boundary);
     exits = enclosed;
     walkPart();
     exits = outerExits;
@@ -579,7 +589,8 @@ function walkRunningCode(
       matched || caseBlock.clauses.some(ts.isDefaultClause) ? undefined : { facts: afterSelectors, entries };
     const written = new Set<object>();
     let fallthrough: Fallthrough | undefined;
-    const enclosed = walkEnclosed(() => {
+    const boundary: SwitchBoundary = { statement: caseBlock.parent, outerEntries, valuesLeaving: new Map() };
+    const walkClauses = () => {
       for (const clause of caseBlock.clauses) {
         // `default` is chosen only after every selector has run.
         const isDefault = ts.isDefaultClause(clause);
@@ -593,15 +604,42 @@ function walkRunningCode(
         for (const symbol of clauseWrites.keys()) written.add(symbol);
         fallthrough = isReachable ? leaveClause(entering, mutated, entries, clauseWrites) : undefined;
       }
-    });
+    };
+    const enclosed = walkEnclosed(walkClauses, boundary);
     const ranOffEnd = fallthrough ? currentPath() : undefined;
     const broke = takeExit(enclosed, { kind: 'break', target: caseBlock.parent });
     resume([unmatched, ranOffEnd, broke]);
+    confineContinues(caseBlock, enclosed, boundary, ranOffEnd);
     subject = outerSubject;
     entries = outerEntries;
-    // Jumps that go further out leave the values of this `switch` behind.
-    forwardExits(enclosed, exits, ({ facts }) => ({ facts, entries: outerEntries }));
+    forwardExits(enclosed, exits, (path) => path);
     for (const symbol of written) noteWrite(symbol);
+  }
+
+  // A `continue` is confined when the `switch` chooses alike on every pass of its loop, and no value that takes it can
+  // also break out of the `switch` or run off its end. A value that matches nothing is never one of its literal labels.
+  function confineContinues(
+    caseBlock: CaseBlock,
+    enclosed: Exits,
+    { statement, valuesLeaving }: SwitchBoundary,
+    ranOffEnd: Path | undefined,
+  ) {
+    const completing = [...(valuesLeaving.get(statement) ?? [])];
+    if (ranOffEnd) completing.push(ranOffEnd.entries);
+    let valuesPast: Set<CaseValue> | undefined;
+    for (const [loop, leaving] of valuesLeaving) {
+      if (!loop || 'switchStatement' in loop || !isLoop(loop)) continue;
+      if (!choosesAlikeOnEveryPass(caseBlock, subject, loop)) continue;
+      const past = (valuesPast ??= new Set(completing.flatMap((values) => [...values])));
+      if ([...leaving].some((values) => [...values].some((value) => past.has(value)))) continue;
+      const path = takeExit(enclosed, { kind: 'continue', target: loop });
+      if (!path) continue;
+      const confined = { loop, switchStatement: statement };
+      enclosed.continue.set(confined, path);
+      const others = confinedContinues.get(loop);
+      if (others) others.push(confined);
+      else confinedContinues.set(loop, [confined]);
+    }
   }
 
   // What has changed when each selector matches. A literal that matches a literal subject ends the search, and one that
@@ -626,24 +664,37 @@ function walkRunningCode(
   }
 
   // Any pass may be the last, and there may be none. A `continue` also leads to the next pass, where the setter calls
-  // in the loop see what had changed when the rest of the earlier pass was skipped.
+  // in the loop see what had changed when the rest of the earlier pass was skipped. After a confined one, no pass gets
+  // past its `switch`.
   function walkLoop(loop: IterationStatement) {
     const firstHandBack = handBacks.length;
-    let continued: Path | undefined;
+    let continued: { path: Path; barrier: Node | undefined }[] = [];
     const walkPart = (part: Node) => {
       if (part !== loop.statement) {
         walk(part);
         return;
       }
       walkSkippable(part, () => walk(part));
-      continued = takeExit(exits, { kind: 'continue', target: loop });
-      arrive(continued);
+      continued = takeContinues(loop);
+      for (const { path } of continued) arrive(path);
     };
     forEachInRunningOrder(loop, walkPart, checker);
     arrive(takeExit(exits, { kind: 'break', target: loop }));
-    if (!continued || !mayRepeat(loop)) return;
-    for (const { call, state } of handBacks.slice(firstHandBack))
-      if (continued.facts.has(state)) changedHandBacks.add(call);
+    if (continued.length === 0 || !mayRepeat(loop)) return;
+    for (const { call, state } of handBacks.slice(firstHandBack)) {
+      const isCarried = continued.some(
+        ({ path, barrier }) => path.facts.has(state) && !(barrier && followsInSameList(call, barrier)),
+      );
+      if (isCarried) changedHandBacks.add(call);
+    }
+  }
+
+  // The waiting `continue`s of `loop`, each with the `switch` that no later pass gets past, if there is one.
+  function takeContinues(loop: IterationStatement) {
+    return [undefined, ...(confinedContinues.get(loop) ?? [])].flatMap((confined) => {
+      const path = takeExit(exits, { kind: 'continue', target: confined ?? loop });
+      return path ? [{ path, barrier: confined?.switchStatement }] : [];
+    });
   }
 
   function walkLabeled(labeled: LabeledStatement) {

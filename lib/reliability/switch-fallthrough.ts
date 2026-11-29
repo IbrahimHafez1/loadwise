@@ -15,6 +15,7 @@ type CaseGuard = (value: CaseValue) => boolean | undefined;
 // A switched binding. Its value inside a `case` is its label only while nothing reassigns it.
 interface Subject {
   symbol: object;
+  declaration: Node | undefined;
   isStable: boolean;
   checker: CheckerAdapter;
 }
@@ -43,7 +44,19 @@ function switchSubject(caseBlock: CaseBlock, checker: CheckerAdapter): Subject |
   const symbol = checker.getSymbolAtLocation(expression);
   if (!symbol) return;
   const isStable = isStableBinding(expression, checker) || isImportedConst(symbol, checker);
-  return { symbol, checker, isStable };
+  return { symbol, declaration: symbol.declarations?.[0], checker, isStable };
+}
+
+// Whether every pass of `loop` takes the `switch` the same way: it compares one value, never written and declared outside
+// the loop, with literals only.
+function choosesAlikeOnEveryPass(caseBlock: CaseBlock, subject: Subject | undefined, loop: Node): boolean {
+  if (!subject?.isStable || !subject.declaration) return false;
+  const { pos, end } = subject.declaration;
+  // A binding declared inside the loop is a new one on each pass.
+  if (loop.pos <= pos && end <= loop.end) return false;
+  return caseBlock.clauses.every(
+    (clause) => ts.isDefaultClause(clause) || literalValue(clause.expression) !== undefined,
+  );
 }
 
 function isSubject(node: Node, { symbol, checker }: Subject): boolean {
@@ -168,6 +181,7 @@ function leaveClause(
 
 export {
   caseGuardOf,
+  choosesAlikeOnEveryPass,
   enterClause,
   leaveClause,
   literalValue,

@@ -2289,11 +2289,10 @@ test('react-state-mutated-in-place takes a loop jump to the next pass or past th
       loop('[1]', 'break;'),
       `${loop('[1]', 'continue;', '')} setItems(items);`,
       `${loop('[1]', 'continue;')} setItems(items);`,
-      loop('[1, 2]', 'continue;'),
       "for (const row of [1, 2]) { switch (row) { case 1: items['push'](1); continue; } setItems(items); }",
       "let row = 0; while (row++ < kind) { if (row === 1) { items['push'](row); continue; } setItems(items); }",
       "let row = 0; do { if (row) { setItems(items); } else { items['push'](row); continue; } } while (row++ < 2);",
-      `rows: ${loop('[1, 2]', 'continue rows;')}`,
+      "rows: for (const row of [1, 2]) { switch (row) { case 1: items['push'](1); continue rows; } setItems(items); }",
       nested('continue outer;'),
       `${nested('break outer;')} setItems(items);`,
       "for (const row of [1]) { try { items['push'](row); continue; } finally { kind.toFixed(); } } setItems(items);",
@@ -2309,6 +2308,36 @@ test('react-state-mutated-in-place takes a loop jump to the next pass or past th
   );
 });
 
+test('react-state-mutated-in-place carries a continue past a switch only when a later pass can get past it', () => {
+  const loop = (body: string) => `for (const row of [1, 2]) { ${body} }`;
+  const push = "items['push'](1);";
+  const choose = (clauses: string) => `switch (kind) { ${clauses} }`;
+  const skipping = choose(`case 1: ${push} continue;`);
+  const after = (statements: string) => loop(`${statements} setItems(items);`);
+  assertFlowReports(
+    [
+      loop(`setItems(items); ${skipping}`),
+      loop(choose(`case 1: setItems(items); ${push} continue;`)),
+      `${after(skipping)} setItems(items);`,
+      after(choose(`case 1: ${push} if (other) continue; break;`)),
+      after(choose(`case 1: if (row) { ${push} continue; }`)),
+      after(`if (row) { ${skipping} }`),
+      after(`${skipping} if (other) { ${push} continue; }`),
+      after(`switch (kind) { case row: ${push} continue; }`),
+      after(`const choice = row; switch (choice) { case 1: ${push} continue; }`),
+    ],
+    [
+      after(skipping),
+      `rows: ${after(choose(`case 1: ${push} continue rows;`))}`,
+      after(choose(`case 1: ${push} continue; case 2: break;`)),
+      after(choose(`default: ${push} continue; case 2: break;`)),
+      after(choose(`case 1: case 2: if (kind === 1) { ${push} continue; } break;`)),
+      after(choose(`case 1: switch (row) { default: ${push} continue; }`)),
+      after(choose(`case 1: try { continue; } finally { ${push} }`)),
+    ],
+  );
+});
+
 test('react-state-mutated-in-place ties a conditional case write to the values that reach it', () => {
   const grouped = (body: string) => `switch (kind) { case 1: case 2: ${body} case 3: setItems(items); }`;
   const push = "items['push'](1);";
@@ -2316,6 +2345,9 @@ test('react-state-mutated-in-place ties a conditional case write to the values t
   assertFlowReports(
     [
       grouped(`${write} if (kind === 2) break;`),
+      // A jump that stays inside the `switch` keeps its values.
+      grouped(`inner: { break inner; } ${push} if (kind === 2) break;`),
+      grouped(`for (;;) { break; } ${push} if (kind === 2) break;`),
       grouped(`if (kind === 2) ${push} if (kind === 1) break;`),
       grouped(`if (kind === 1) {} else { ${push} } if (kind === 1) break;`),
       grouped(`if (other) { ${write} } if (kind === 2) break;`),
