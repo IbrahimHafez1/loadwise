@@ -236,6 +236,16 @@ test('angular-bypass-security-trust: bracket calls with a literal method name on
     assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, count, body);
 });
 
+test('angular-bypass-security-trust: the first value of a literal tuple spread is assessed', () => {
+  const files = { ...stubs.angular, ...stubs.dompurify };
+  const cases: [string, number][] = [
+    ["return this.sanitizer['bypassSecurityTrustHtml'](...([DOMPurify.sanitize(html)] as const));", 0],
+    ["return this.sanitizer['bypassSecurityTrustHtml'](...([html] as const));", 1],
+  ];
+  for (const [body, count] of cases)
+    assert.equal(findingsOf('angular-bypass-security-trust', angularClass(body), files).length, count, body);
+});
+
 test('vue-v-html-unsanitized: innerHTML in a render function from vue', () => {
   const rendered = "import { h } from 'vue';\nexport const view = () => h('div', { innerHTML: location.hash });";
   assert.equal(defaultFindingsOf('vue-v-html-unsanitized', rendered, stubs.vue).length, 1);

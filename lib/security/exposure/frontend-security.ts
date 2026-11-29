@@ -432,12 +432,22 @@ function checkDomHtmlMethod(call: CallExpression, member: StaticMemberRead, cont
   });
 }
 
+// `f(...[value] as const)` passes `value` first. An empty or nested spread, a hole or a spread of
+// anything but an array literal leaves the position unproven, so the argument is returned unchanged.
+function firstPassedValue(argument: Expression): Expression {
+  if (!ts.isSpreadElement(argument)) return argument;
+  const spread = unwrap(argument.expression);
+  if (!ts.isArrayLiteralExpression(spread)) return argument;
+  const first = spread.elements[0];
+  return !first || ts.isSpreadElement(first) || ts.isOmittedExpression(first) ? argument : first;
+}
+
 function checkAngularBypass(call: CallExpression, { name }: StaticMemberRead, context: SecurityRuleContext) {
   if (originModule(call.expression, context) !== ANGULAR_SANITIZER_MODULE || !call.arguments[0]) return;
   reportDynamicValue(call, context, {
     ruleId: 'angular-bypass-security-trust',
     sink: `\`${name}()\``,
-    value: call.arguments[0],
+    value: firstPassedValue(call.arguments[0]),
     advice:
       "This disables Angular's built-in sanitization: sanitize the value with `DOMPurify.sanitize(...)` or avoid bypassing `DomSanitizer`.",
   });
