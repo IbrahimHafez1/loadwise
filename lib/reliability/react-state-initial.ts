@@ -78,14 +78,14 @@ function initialValue(initial: Expression, member: string): Expression | undefin
   return ts.isPropertyAssignment(property) ? property.initializer : undefined;
 }
 
-const typedArrayName = /^(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array$/;
+const listConstructorName = /^(?:(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?)?Array$/;
 
-// An array literal or a built-in typed array, whose `length` is always a number.
+// An array literal, or a built-in `Array` or typed array, whose `length` is always a number.
 function createsIndexedList(initial: Expression, checker: CheckerAdapter): boolean {
   const value = unwrapExpression(initial);
   if (ts.isArrayLiteralExpression(value)) return true;
   if (!ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return false;
-  if (!typedArrayName.test(value.expression.text)) return false;
+  if (!listConstructorName.test(value.expression.text)) return false;
   const declarations = checker.getSymbolAtLocation(value.expression)?.declarations ?? [];
   return (
     declarations.length > 0 &&

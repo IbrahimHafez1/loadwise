@@ -739,12 +739,19 @@ test('react-state-mutated-in-place skips a logical assignment that cannot write'
 
 test('react-state-mutated-in-place skips length ??= only when the state is known to start as a list', () => {
   const write = 'items.length ??= 1; setItems(items);';
-  for (const state of ['<number[]>([])', '([1] as number[])', '(new Uint8Array(1))'])
+  for (const state of ['<number[]>([])', '([1] as number[])', '(new Uint8Array(1))', '(new Array<number>())'])
     assert.deepEqual(stateReports(state, write), [], state);
   for (const state of ["(JSON.parse('{}') as number[])", '(window.stream as unknown as number[])'])
     assert.deepEqual(stateReports(state, write), mutationRule, state);
   const replaced = `if (item) setItems(JSON.parse('{}')); ${write}`;
   assert.deepEqual(stateReports('<number[]>([])', replaced), mutationRule);
+  const shadowed = `${reactImport}declare const Array: new () => number[];
+    export function View() {
+      const [items, setItems] = useState(new Array());
+      function update() { ${write} }
+      return <button onClick={update} />;
+    }`;
+  assert.deepEqual(ruleIds(shadowed), mutationRule);
 });
 
 test('react-state-mutated-in-place keeps deferred callback mutations out of the caller', () => {
