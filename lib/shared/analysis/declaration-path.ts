@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import type * as TypeScript from 'typescript';
 import type { Node, SourceFile } from 'typescript';
 
-type DeclarationPathReader = (absoluteFile: string, line: number | undefined) => string[];
+type DeclarationPathReader = (absoluteFile: string, line: number | undefined) => readonly string[];
 type Compiler = typeof TypeScript;
 
 const scriptFile = /\.[cm]?[jt]sx?$/i;
@@ -33,42 +33,68 @@ function declarationName(bundled: Compiler, node: Node, sourceFile: SourceFile):
   return undefined;
 }
 
-function namesAt(bundled: Compiler, sourceFile: SourceFile, line: number): string[] {
+function indexDeclarationPaths(
+  bundled: Compiler,
+  sourceFile: SourceFile,
+  lines: ReadonlySet<number>,
+): Map<number, readonly string[]> {
   const lineStarts = sourceFile.getLineStarts();
-  if (!Number.isInteger(line) || line < 1 || line > lineStarts.length) return [];
-  let position = lineStarts[line - 1];
-  while (sourceFile.text[position] === ' ' || sourceFile.text[position] === '\t') position++;
-  const names: string[] = [];
-  let node: Node | undefined = sourceFile;
-  while (node) {
-    node = bundled.forEachChild(node, (child: Node) =>
-      child.getStart(sourceFile) <= position && position < child.end ? child : undefined,
-    );
-    const name = node && declarationName(bundled, node, sourceFile);
-    if (name) names.push(name);
+  const requests = [...lines]
+    .filter((line) => Number.isInteger(line) && line >= 1 && line <= lineStarts.length)
+    .sort((left, right) => left - right)
+    .map((line) => {
+      let position = lineStarts[line - 1];
+      while (sourceFile.text[position] === ' ' || sourceFile.text[position] === '\t') position++;
+      return { line, position };
+    });
+  const paths = new Map<number, readonly string[]>();
+  let next = 0;
+
+  function recordBefore(end: number, names: readonly string[]): void {
+    while (next < requests.length && requests[next].position < end) {
+      paths.set(requests[next].line, names);
+      next++;
+    }
   }
-  return names;
+
+  // The compiler visits children in source order. Consume each requested position in the
+  // first child that contains it, keeping the parent path for positions between children.
+  function visit(node: Node, names: readonly string[]): void {
+    bundled.forEachChild(node, (child: Node) => {
+      if (next === requests.length || requests[next].position >= node.end) return true;
+      if (requests[next].position >= child.end) return;
+      const start = child.getStart(sourceFile);
+      if (start >= child.end) return;
+      recordBefore(start, names);
+      if (next === requests.length || requests[next].position >= child.end) return;
+      const name = declarationName(bundled, child, sourceFile);
+      visit(child, name ? [...names, name] : names);
+    });
+    recordBefore(node.end, names);
+  }
+
+  visit(sourceFile, []);
+  return paths;
 }
 
-function createDeclarationPathReader(): DeclarationPathReader {
-  const sources = new Map<string, SourceFile | undefined>();
+function createDeclarationPathReader(requestedLines: ReadonlyMap<string, ReadonlySet<number>>): DeclarationPathReader {
+  const paths = new Map<string, Map<number, readonly string[]>>();
   let bundled: Compiler | undefined;
-  return function declarationPath(absoluteFile, line) {
-    if (!scriptFile.test(absoluteFile) || line === undefined) return [];
-    if (!sources.has(absoluteFile)) {
-      let sourceFile: SourceFile | undefined;
-      try {
-        const text = fs.readFileSync(absoluteFile, 'utf8');
-        const compiler: Compiler = (bundled ??= requireModule('typescript'));
-        sourceFile = compiler.createSourceFile(absoluteFile, text, compiler.ScriptTarget.Latest, false);
-      } catch {
-        // An unreadable file has no names; its identical lines keep their ordinal suffixes.
-      }
-      sources.set(absoluteFile, sourceFile);
+  for (const [absoluteFile, lines] of requestedLines) {
+    if (!scriptFile.test(absoluteFile)) continue;
+    let sourceFile: SourceFile;
+    let compiler: Compiler;
+    try {
+      const text = fs.readFileSync(absoluteFile, 'utf8');
+      compiler = bundled ??= requireModule('typescript');
+      sourceFile = compiler.createSourceFile(absoluteFile, text, compiler.ScriptTarget.Latest, false);
+    } catch {
+      // An unreadable file has no names; its identical lines keep their ordinal suffixes.
+      continue;
     }
-    const sourceFile = sources.get(absoluteFile);
-    return sourceFile && bundled ? namesAt(bundled, sourceFile, line) : [];
-  };
+    paths.set(absoluteFile, indexDeclarationPaths(compiler, sourceFile, lines));
+  }
+  return (absoluteFile, line) => (line === undefined ? undefined : paths.get(absoluteFile)?.get(line)) ?? [];
 }
 
 export { createDeclarationPathReader };

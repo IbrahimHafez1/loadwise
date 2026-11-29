@@ -54,15 +54,29 @@ function disambiguateFindingIds(
     if (indexes) indexes.push(index);
     else copies.set(base, [index]);
   });
-  const declarationPath = createDeclarationPathReader();
+  const requestedLines = new Map<string, Set<number>>();
+  const filesByIndex = new Map<number, string>();
+  for (const indexes of copies.values()) {
+    if (indexes.length < 2) continue;
+    for (const index of indexes) {
+      const { line } = findings[index];
+      const file = absoluteFileOf(findings[index]);
+      if (file === undefined || line === undefined) continue;
+      filesByIndex.set(index, file);
+      const lines = requestedLines.get(file) ?? new Set<number>();
+      lines.add(line);
+      requestedLines.set(file, lines);
+    }
+  }
+  const declarationPath = createDeclarationPathReader(requestedLines);
   const keys = [...bases];
   for (const [base, indexes] of copies) {
     if (indexes.length < 2) continue;
     const paths = indexes.map((index: number) => {
-      const file = absoluteFileOf(findings[index]);
+      const file = filesByIndex.get(index);
       return file === undefined ? [] : declarationPath(file, findings[index].line);
     });
-    const pathTexts = paths.map((names: string[]) => names.join('\0'));
+    const pathTexts = paths.map((names: readonly string[]) => names.join('\0'));
     if (new Set(pathTexts).size < 2) continue;
     indexes.forEach((index: number, copy: number) => {
       keys[index] = hashParts([base, ...paths[copy]]);
