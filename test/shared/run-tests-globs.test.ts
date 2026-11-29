@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { testFiles } from '../../scripts/run-tests.js';
+import { testFiles } from '../../scripts/test-files.js';
 import { globExpression } from '../../lib/shared/system/glob.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
@@ -52,4 +54,29 @@ test('every runner glob matches an existing test file', () => {
     .filter(({ expression }) => !compiledTests.some(({ compiled }) => expression.test(compiled)))
     .map(({ glob }) => glob);
   assert.deepEqual(stale, []);
+});
+
+test('the runner executes tests when invoked through a directory link', (context) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-test-runner-'));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const compiledScripts = path.join(packageRoot, 'dist', 'scripts');
+  const linkedScripts = path.join(directory, 'linked-scripts');
+  fs.symlinkSync(compiledScripts, linkedScripts, process.platform === 'win32' ? 'junction' : 'dir');
+  const fixtureTests = path.join(directory, 'dist', 'test');
+  fs.mkdirSync(path.join(fixtureTests, 'shared'), { recursive: true });
+  fs.writeFileSync(path.join(fixtureTests, 'manual-session.js'), '');
+  fs.writeFileSync(
+    path.join(fixtureTests, 'shared', 'runner-fixture.test.js'),
+    "require('node:test')('linked runner fixture', () => {});",
+  );
+
+  const run = spawnSync(process.execPath, [path.join(linkedScripts, 'run-tests.js'), '--test-reporter=tap'], {
+    cwd: directory,
+    encoding: 'utf8',
+    env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+    timeout: 10_000,
+  });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /ok 1 - linked runner fixture/);
 });
