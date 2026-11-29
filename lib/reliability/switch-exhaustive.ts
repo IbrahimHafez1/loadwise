@@ -258,10 +258,14 @@ function readDeclaration(identifier: Identifier, checker: CheckerAdapter): Node 
   return checker.getSymbolAtLocation(identifier)?.valueDeclaration;
 }
 
+// The arrow or non-generator function expression a callee spells out.
+function inlineFunction(callee: Expression): ArrowFunction | FunctionExpression | undefined {
+  const target = unwrapExpression(callee);
+  if (ts.isArrowFunction(target) || (ts.isFunctionExpression(target) && !target.asteriskToken)) return target;
+}
+
 function invokedFunction(node: Node): ArrowFunction | FunctionExpression | undefined {
-  if (!ts.isCallExpression(node)) return;
-  const callee = unwrapExpression(node.expression);
-  if (ts.isArrowFunction(callee) || (ts.isFunctionExpression(callee) && !callee.asteriskToken)) return callee;
+  return ts.isCallExpression(node) ? inlineFunction(node.expression) : undefined;
 }
 
 // A return leaves an invoked function; so does a throw from an async one, which only rejects its promise.
@@ -347,10 +351,10 @@ function suppliedBy(candidate: Node, declaration: Node, executed: Set<Node>, che
   return assignments;
 }
 
-// Source order, except that a call evaluates its arguments before the body of the function expression it calls.
+// Source order, except that a call or `new` evaluates its arguments before the body of the function expression it runs.
 function runsBefore(read: Node, write: Node): boolean {
   const shared = ts.findAncestor(read, (ancestor) => isWithin(write, ancestor));
-  if (shared && invokedFunction(shared) && ts.isCallExpression(shared)) {
+  if (shared && (ts.isCallExpression(shared) || ts.isNewExpression(shared)) && inlineFunction(shared.expression)) {
     const isReadInCallee = isWithin(read, shared.expression);
     if (isReadInCallee !== isWithin(write, shared.expression)) return !isReadInCallee;
   }

@@ -322,6 +322,7 @@ test('switch-not-exhaustive reports a read that runs before every write', () => 
   const quiet = [
     `${declared} ((input: number) => { console.log(value); })((value = 0)); }`,
     `${declared} (() => { value = 0; })(); console.log(value); }`,
+    `${declared} new (function (input: number) { console.log(value); })((value = 0)); }`,
     `${declared} (() => { if (ready) value = 1; else value = 2; console.log(value); })(); }`,
   ];
   for (const source of quiet) assert.deepEqual(scan(source), [], source);
