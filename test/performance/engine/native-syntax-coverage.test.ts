@@ -48,7 +48,8 @@ function missingMembers(sourceFile: ts.SourceFile, adapter: object): { line: num
       const tolerated = (nested ?? optionalCall)?.questionDotToken !== undefined;
       let absent: string | undefined;
       if (value === undefined && !tolerated) absent = member;
-      else if (nested && isRecord(value) && !(nested.name.text in value)) absent = `${member}.${nested.name.text}`;
+      else if (nested && !tolerated && isRecord(value) && !(nested.name.text in value))
+        absent = `${member}.${nested.name.text}`;
       if (absent) {
         const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
         missing.push({ line, member: `ts.${absent}` });
@@ -64,6 +65,12 @@ test('a missing member is tolerated behind an optional call, not a direct one', 
   const source = 'ts.createProgram?.([], {});\nts.createProgram([], {});';
   const sourceFile = ts.createSourceFile('sample.ts', source, ts.ScriptTarget.Latest, true);
   assert.deepEqual(missingMembers(sourceFile, {}), [{ line: 2, member: 'ts.createProgram' }]);
+});
+
+test('an absent enum member is tolerated behind `?.`, not a plain access', () => {
+  const source = 'ts.SyntaxKind?.Missing ?? 0;\nts.SyntaxKind.Missing;';
+  const sourceFile = ts.createSourceFile('sample.ts', source, ts.ScriptTarget.Latest, true);
+  assert.deepEqual(missingMembers(sourceFile, { SyntaxKind: {} }), [{ line: 2, member: 'ts.SyntaxKind.Missing' }]);
 });
 
 test('every ts member a rule reads exists on the native syntax adapter', { skip }, async () => {
