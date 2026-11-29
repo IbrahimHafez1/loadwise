@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { tempDirectory } from '../temp-project.js';
 
 interface CliRun {
   status: number | string;
@@ -25,9 +25,7 @@ const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 
 function terminalFixture(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-delivery-'));
+  const root = tempDirectory(context, 'loadwise-delivery-');
   const state = path.join(root, 'state');
   fs.mkdirSync(state, { mode: 0o700 });
   const env = Object.fromEntries(
@@ -36,7 +34,6 @@ function terminalFixture(context: TestContext) {
     ),
   );
   Object.assign(env, { LOCALAPPDATA: state, XDG_STATE_HOME: state, XDG_RUNTIME_DIR: state });
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
   function project(name: string, source: string) {
     const directory = path.join(root, name);
