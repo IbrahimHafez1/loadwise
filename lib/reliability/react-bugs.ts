@@ -88,20 +88,25 @@ function functionBodyOf(node: Expression | undefined, checker: CheckerAdapter): 
     : undefined;
 }
 
+const maxEffectAliasDepth = 8;
+
+// Shared module binding treats a default export as a value, not a namespace. React's default
+// value also exposes its hooks as members.
 function defaultReactMemberAlias(callee: Expression, checker: CheckerAdapter): string | undefined {
-  if (!ts.isIdentifier(callee)) return;
-  const declaration = checker.getSymbolAtLocation(callee)?.declarations?.[0];
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isVariableDeclarationList(declaration.parent))
+  let value: Expression | undefined = callee;
+  const seen = new Set<Node>();
+  while (value && ts.isIdentifier(value) && seen.size < maxEffectAliasDepth) {
+    const declaration: Node | undefined = checker.getSymbolAtLocation(value)?.declarations?.[0];
+    if (!declaration || seen.has(declaration) || !ts.isVariableDeclaration(declaration)) return;
+    if (!ts.isVariableDeclarationList(declaration.parent)) return;
+    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
+    seen.add(declaration);
+    value = unwrapExpression(declaration.initializer);
+    if (!value || !isAccess(value)) continue;
+    const binding = resolveImportedBinding(unwrapExpression(value.expression), checker);
+    if (binding?.exported === 'default' && REACT_MODULES.includes(binding.module)) return staticMemberName(value);
     return;
-  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
-  const initializer = unwrapExpression(declaration.initializer);
-  if (!initializer || !isAccess(initializer)) return;
-  const owner = unwrapExpression(initializer.expression);
-  if (!ts.isIdentifier(owner)) return;
-  const ownerDeclaration = checker.getSymbolAtLocation(owner)?.declarations?.[0];
-  if (!ownerDeclaration || (!ts.isImportClause(ownerDeclaration) && !ts.isImportSpecifier(ownerDeclaration))) return;
-  const binding = resolveImportedBinding(owner, checker);
-  if (binding?.exported === 'default' && REACT_MODULES.includes(binding.module)) return staticMemberName(initializer);
+  }
 }
 
 function reactEffectName(callee: Expression, checker: CheckerAdapter): string | undefined {

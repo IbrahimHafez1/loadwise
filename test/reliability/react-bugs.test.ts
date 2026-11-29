@@ -84,6 +84,7 @@ test('react-async-effect-callback recognizes aliased React hooks and wrapped cal
     "const { useEffect: effect } = require('react');",
     "import * as React from 'react'; const effect = React['useEffect'];",
     "import React from 'react'; const effect = React['useEffect'];",
+    "import React from 'react'; const owner = React; const hook = owner['useEffect']; const effect = (hook as typeof hook);",
   ]) {
     assert.deepEqual(ruleIds(`${binding} effect(${callback}, []);`), ['react-async-effect-callback'], binding);
   }
@@ -91,6 +92,9 @@ test('react-async-effect-callback recognizes aliased React hooks and wrapped cal
     "const { useEffect: effect } = require('./hooks');",
     "import * as React from 'react'; let effect = React['useEffect'];",
     "import React from './hooks'; const effect = React['useEffect'];",
+    "import React from './hooks'; const owner = React; const hook = owner.useEffect; const effect = hook;",
+    "import React from 'react'; const hook = React.useEffect; let effect = hook;",
+    "import React from 'react'; const first = second; const second = first; const effect = first;",
     "function require(module: string) { return { useEffect: (callback: () => void) => callback() }; } const { useEffect: effect } = require('react');",
   ]) {
     assert.deepEqual(ruleIds(`${binding} effect(${callback}, []);`), [], binding);
@@ -115,7 +119,8 @@ test('react-effect-sets-state-every-render follows a default React member throug
   const source = (module: string) => `
     import React from '${module}';
     import { useState } from 'react';
-    const effect = React['useEffect'];
+    const first = React['useEffect'];
+    const effect = first;
     export function View() {
       const [, setItems] = useState<number[]>([]);
       effect(() => { setItems([1]); });
