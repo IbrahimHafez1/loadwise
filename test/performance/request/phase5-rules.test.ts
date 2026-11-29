@@ -470,6 +470,47 @@ test('json-stringify-in-loop follows only the selected field of a fresh object a
   );
 });
 
+test('json-stringify-in-loop treats a const saved only for output as per-item output', () => {
+  const source = `export function serialize(items: string[], settings: object, log: (text: string) => void) {
+    const lines: string[] = [];
+    for (const item of items) {
+      const line = JSON.stringify(item);
+      lines.push(line + '\\n');
+      const shared = JSON.stringify(settings);
+      lines.push(shared);
+      const reused = JSON.stringify(item);
+      lines.push(reused);
+      log(reused);
+      const logged = JSON.stringify(item);
+      log(logged);
+      let mutable = JSON.stringify(item);
+      lines.push(mutable);
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [6, 8, 11, 13],
+  );
+});
+
+test('json-stringify-in-loop ignores a for-of iterable but reports its body and repeated iterables', () => {
+  const source = `export function serialize(groups: string[], settings: object, consume: (value: unknown) => void) {
+    for (const part of JSON.stringify(settings).split(',')) consume(part);
+    for (const part of JSON['stringify'](settings)) consume(part);
+    for (const group of groups) {
+      for (const part of JSON.stringify(settings)) consume(part + group);
+    }
+    for (const group of groups) consume(JSON['stringify'](settings) + group);
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 7],
+  );
+});
+
 test('json-stringify-in-loop stays quiet outside loops and in test files', () => {
   const outsideLoop = `export function serializeOnce(items: unknown[]) {
     return JSON.stringify(items);

@@ -277,6 +277,90 @@ test('unbounded-promise-all preserves declared finite readonly tuple bounds when
   );
 });
 
+test('unbounded-promise-all keeps readonly tuple bounds through aliases and destructuring', () => {
+  const source = `export function collect(
+    request: { body: { pair: readonly [number, number]; jobs: readonly [Promise<number>]; labels: number[] } },
+    lookup: (value: number) => Promise<string>,
+  ) {
+    const alias = request.body.pair;
+    const again = alias;
+    const { pair, jobs: renamed, labels } = request.body;
+    Promise.all(again.map(lookup));
+    Promise.all(pair.map(lookup));
+    Promise.all(Array.from(alias, lookup));
+    Promise.all([...pair].map(lookup));
+    Promise.all(renamed);
+    Promise.all(labels.map(lookup));
+    const asserted = request.body.labels as unknown as readonly [number, number];
+    Promise.all(asserted.map(lookup));
+    Promise.all([...pair, ...labels].map(lookup));
+    Promise.all(request.body.jobs);
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [13, 15, 16],
+  );
+});
+
+test('unbounded-promise-all does not apply a tuple length to values read out of the tuple', () => {
+  const source = `export function collect(
+    request: { body: { batches: readonly [number[], number[]]; texts: readonly [string, string] } },
+    load: (value: unknown) => Promise<unknown>,
+  ) {
+    Promise.all(request.body.batches[0].map(load));
+    const first = request.body.batches[0];
+    Promise.all(first.map(load));
+    const { 0: head } = request.body.batches;
+    Promise.all(head.map(load));
+    Promise.all(request.body.texts[0].split(',').map(load));
+    const { batches } = request.body;
+    Promise.all(batches[0].map(load));
+    Promise.all([...request.body.batches[0]].map(load));
+    Promise.all(Array.from(head, load));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 7, 9, 10, 12, 13, 14],
+  );
+});
+
+test('unbounded-promise-all does not treat a tuple receiver as bounded flatMap output', () => {
+  const source = `export function collect(
+    request: { body: { batches: readonly [number[], number[]]; pair: readonly [number, number]; groups: number[][] } },
+    load: (value: unknown) => Promise<unknown>,
+  ) {
+    Promise.all(request.body.batches.flatMap((batch) => batch));
+    Promise.all(request.body.batches.flatMap((batch) => batch.map(load)));
+    Promise.all(request.body.pair.map((index) => request.body.groups[index]).flatMap((group) => group));
+    const mapped = request.body.pair.map((index) => request.body.groups[index]);
+    Promise.all(mapped.flatMap((group) => group));
+    const flattened = request.body.batches.flatMap((batch) => batch);
+    Promise.all(flattened.map(load));
+    Promise.all(request.body.pair.flatMap(() => []));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 6, 7, 9, 11],
+  );
+});
+
+test('unbounded-promise-all trusts a tuple declaration selected by a type guard', () => {
+  const source = `type Mixed = { values: readonly [number, number] } | { values: number[] };
+  declare function isPair(mixed: Mixed): mixed is { values: readonly [number, number] };
+  export function collect(request: { body: { mixed: Mixed } }, lookup: (value: number) => Promise<string>) {
+    if (isPair(request.body.mixed)) Promise.all(request.body.mixed.values.map(lookup));
+    Promise.all(request.body.mixed.values.map(lookup));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5],
+  );
+});
+
 test('unbounded-promise-all follows object enumeration and effective array-like lengths only', () => {
   const source = `export function collect(
     request: { body: Record<string, number> },

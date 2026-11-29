@@ -161,11 +161,17 @@ function hasRequestArrayLikeLength(input: Expression, checker: CheckerAdapter, d
   );
 }
 
-function flatMapExpandsRequestCollection(call: CallExpression, checker: CheckerAdapter, depth: number): boolean {
+function flatMapExpandsRequestCollection(
+  call: CallExpression,
+  checker: CheckerAdapter,
+  depth: number,
+  trustTupleBound: boolean,
+): boolean {
   const callback = unwrapExpression(call.arguments[0]);
   if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return false;
   const isUnboundedArray = (result: Expression): boolean =>
-    isUnboundedCollection(result, checker, depth) && checker.isArrayType(checker.getTypeAtLocation(result));
+    isUnboundedCollection(result, checker, depth, trustTupleBound) &&
+    checker.isArrayType(checker.getTypeAtLocation(result));
   return ts.isBlock(callback.body)
     ? containsMatchingNode(
         callback.body,
@@ -248,9 +254,12 @@ function directlyTruncatedBeforeUse(identifier: Identifier, checker: CheckerAdap
   return start !== undefined && start >= 0 && standardInterface(call, checker) === 'Array';
 }
 
-function hasDeclaredReadonlyTupleBound(value: Expression, checker: CheckerAdapter): boolean {
-  if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return false;
-  let receiver: Expression = value.expression;
+function isDeclaredReadonlyTupleMember(
+  owner: Expression,
+  member: string | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  let receiver = owner;
   while (
     ts.isParenthesizedExpression(receiver) ||
     ts.isPropertyAccessExpression(receiver) ||
@@ -261,40 +270,68 @@ function hasDeclaredReadonlyTupleBound(value: Expression, checker: CheckerAdapte
   // Trust the declared property of a direct parameter, not a tuple asserted on an input or receiver.
   if (!ts.isIdentifier(receiver)) return false;
   const root = valueSymbol(receiver, checker)?.declarations?.[0];
-  const member = staticMemberName(value);
   if (!root || !ts.isParameter(root) || member === undefined) return false;
-  const receiverType = checker.getTypeAtLocation(value.expression);
+  const receiverType = checker.getTypeAtLocation(owner);
   if (receiverType.isUnion()) return false;
   const declarations = receiverType.getProperty(member)?.declarations;
   return declarations?.length === 1 && hasSmallReadonlyTuple(declaredTypeNode(declarations[0]));
 }
 
-function copiesUnboundedCollection(expression: Expression, checker: CheckerAdapter, depth: number): boolean {
+// A tuple property read directly, or through `const` aliases and object destructuring.
+function hasDeclaredReadonlyTupleBound(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
   const value = unwrapExpression(expression);
-  return !hasDeclaredReadonlyTupleBound(value, checker) && isUnboundedCollection(value, checker, depth);
+  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
+    return isDeclaredReadonlyTupleMember(value.expression, staticMemberName(value), checker);
+  if (!ts.isIdentifier(value) || depth >= MAX_SOURCE_DEPTH) return false;
+  const source = constSource(value, checker);
+  if (!source) return false;
+  const declaration = valueSymbol(value, checker)?.declarations?.[0];
+  if (!declaration || !ts.isBindingElement(declaration))
+    return hasDeclaredReadonlyTupleBound(source, checker, depth + 1);
+  // A destructuring default can supply a value the tuple type says nothing about.
+  if (declaration.initializer) return false;
+  const member = declaration.propertyName ? staticPropertyName(declaration.propertyName) : value.text;
+  return isDeclaredReadonlyTupleMember(source, member, checker);
 }
 
-function isUnboundedCollection(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
+// A tuple's length says nothing about what is read out of it or flattened from it, so those paths
+// stop trusting tuple bounds.
+function isUnboundedCollection(
+  expression: Expression,
+  checker: CheckerAdapter,
+  depth = 0,
+  trustTupleBound = true,
+): boolean {
   const value = unwrapExpression(expression);
+  if (trustTupleBound && hasDeclaredReadonlyTupleBound(value, checker)) return false;
   if (ts.isIdentifier(value)) {
     const source = constSource(value, checker);
-    return source
-      ? depth < MAX_SOURCE_DEPTH &&
-          !directlyTruncatedBeforeUse(value, checker) &&
-          isUnboundedCollection(source, checker, depth + 1)
-      : /^(?:req|request)$/.test(value.text);
+    if (!source) return /^(?:req|request)$/.test(value.text);
+    const declaration = valueSymbol(value, checker)?.declarations?.[0];
+    const isDestructured = declaration !== undefined && ts.isBindingElement(declaration);
+    return (
+      depth < MAX_SOURCE_DEPTH &&
+      !directlyTruncatedBeforeUse(value, checker) &&
+      isUnboundedCollection(source, checker, depth + 1, trustTupleBound && !isDestructured)
+    );
   }
   if (ts.isArrayLiteralExpression(value))
     return value.elements.some(
-      (element) => ts.isSpreadElement(element) && copiesUnboundedCollection(element.expression, checker, depth),
+      (element) =>
+        ts.isSpreadElement(element) && isUnboundedCollection(element.expression, checker, depth, trustTupleBound),
     );
-  if (ts.isAwaitExpression(value)) return isUnboundedCollection(value.expression, checker, depth);
+  if (ts.isAwaitExpression(value)) return isUnboundedCollection(value.expression, checker, depth, trustTupleBound);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
-    return isUnboundedCollection(value.expression, checker, depth);
-  return ts.isCallExpression(value) && isUnboundedCollectionCall(value, checker, depth);
+    return isUnboundedCollection(value.expression, checker, depth, false);
+  return ts.isCallExpression(value) && isUnboundedCollectionCall(value, checker, depth, trustTupleBound);
 }
 
-function isUnboundedCollectionCall(value: CallExpression, checker: CheckerAdapter, depth: number): boolean {
+function isUnboundedCollectionCall(
+  value: CallExpression,
+  checker: CheckerAdapter,
+  depth: number,
+  trustTupleBound: boolean,
+): boolean {
   const callee = unwrapExpression(value.expression);
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
   const method = staticMemberName(callee);
@@ -303,7 +340,8 @@ function isUnboundedCollectionCall(value: CallExpression, checker: CheckerAdapte
     const [input] = value.arguments;
     return (
       input !== undefined &&
-      (copiesUnboundedCollection(input, checker, depth) || hasRequestArrayLikeLength(input, checker, depth))
+      (isUnboundedCollection(input, checker, depth, trustTupleBound) ||
+        hasRequestArrayLikeLength(input, checker, depth))
     );
   }
   if (
@@ -328,7 +366,7 @@ function isUnboundedCollectionCall(value: CallExpression, checker: CheckerAdapte
     return (
       !isUndefinedSeparator(separator, checker) &&
       (!limit || isUnshadowedGlobal(unwrapExpression(limit), 'undefined', checker)) &&
-      isUnboundedCollection(callee.expression, checker, depth)
+      isUnboundedCollection(callee.expression, checker, depth, trustTupleBound)
     );
   }
   // Empty output does not undo work already started by an upstream eager transform.
@@ -339,12 +377,13 @@ function isUnboundedCollectionCall(value: CallExpression, checker: CheckerAdapte
   )
     return false;
   // A transform's receiver determines its input size. Callback captures and other arguments do not.
+  // flatMap is the exception: a fixed number of callbacks can each return any number of items.
   if (
     (COLLECTION_TRANSFORMS.has(method) || (method === 'slice' && sliceCanPreserveUnboundedSize(value, checker))) &&
-    isUnboundedCollection(callee.expression, checker, depth)
+    isUnboundedCollection(callee.expression, checker, depth, trustTupleBound && method !== 'flatMap')
   )
     return true;
-  return method === 'flatMap' && flatMapExpandsRequestCollection(value, checker, depth);
+  return method === 'flatMap' && flatMapExpandsRequestCollection(value, checker, depth, trustTupleBound);
 }
 
 const DB_QUERY_METHODS = new Set([
@@ -389,7 +428,7 @@ function checkUnboundedPromiseAll(
 ): void {
   if (!isGlobalMethodCall(call, 'Promise', 'all', context.checker) || call.arguments.length === 0) return;
   const arg = promiseAllInput(call.arguments[0]);
-  if (ts.isArrayLiteralExpression(arg)) return;
+  if (ts.isArrayLiteralExpression(arg) || hasDeclaredReadonlyTupleBound(arg, context.checker)) return;
   if (
     ts.isIdentifier(arg) &&
     (isFreshLiteralAlias(arg, context.checker) || directlyTruncatedBeforeUse(arg, context.checker))
