@@ -205,14 +205,14 @@ function promiseStepOf(callback: Node, checker: CheckerAdapter): CallExpression 
   return isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker) ? call : undefined;
 }
 
-// The promise a callback runs after on success. A rejection handler may run before that work has.
+// The promise a callback runs after on success. A rejection handler, or `finally`, may run before that work has.
 function fulfilledReceiverOf(callback: Node, checker: CheckerAdapter): Expression | undefined {
   const step = promiseStepOf(callback, checker);
   if (!step) return;
   const callee = unwrapExpression(step.expression);
   if (!isAccess(callee)) return;
   const method = staticMemberName(callee);
-  if (method === 'catch' || (method === 'then' && unwrapExpression(step.arguments[0]) !== callback)) return;
+  if (method !== 'then' || unwrapExpression(step.arguments[0]) !== callback) return;
   return unwrapExpression(callee.expression);
 }
 
@@ -398,6 +398,7 @@ function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter):
 export {
   finishesBeforeCallerContinues,
   fulfilledReceiverOf,
+  isAsync,
   isAwaitedAsyncInvocation,
   isBuiltInMember,
   isCallbackArgument,
@@ -405,5 +406,6 @@ export {
   isNeverCalled,
   mayRunAfterSiblings,
   memberSymbol,
+  outermostWrapper,
   synchronousPrefixEnd,
 };

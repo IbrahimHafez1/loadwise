@@ -1,8 +1,8 @@
 // Which calls are `useState` setters, and which bindings a file writes again.
 import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
-import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { finishesBeforeCallerContinues, isCallbackArgument } from './callback-completion.js';
+import { immediateInvocation, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { finishesBeforeCallerContinues, isAsync, isCallbackArgument } from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { withoutParentheses } from './source-helpers.js';
@@ -96,8 +96,20 @@ function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier
   );
 }
 
-// A callback that runs later reads whatever the state binding holds by then. Unless every write is finished before the
-// callback is passed on, or comes after the setter in the same run, that may not be the value that was changed.
+// Whether `callback` may have suspended before `call`: an `await` comes first, or a loop leads from one back to it.
+function followsSuspension(call: CallExpression, callback: Node): boolean {
+  const suspendsFirst = (node: Node): true | undefined => {
+    if (ts.isFunctionLike(node)) return;
+    const isSuspension = ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && Boolean(node.awaitModifier));
+    if (isSuspension && (node.end <= call.pos || sharesLoop(node, call))) return true;
+    return ts.forEachChild(node, suspendsFirst);
+  };
+  return Boolean(ts.forEachChild(callback, suspendsFirst));
+}
+
+// A callback that runs later, or an `async` invocation that has suspended, reads whatever the state binding holds by
+// then. Unless every write is finished before the function starts, or comes after the setter in the same run, that may
+// not be the value that was changed.
 function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, checker: CheckerAdapter): boolean {
   const symbol = checker.getSymbolAtLocation(state);
   const declaration = symbol?.declarations?.[0];
@@ -109,7 +121,8 @@ function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, chec
   const deferred = ts.findAncestor(call, (node) => {
     // Callbacks around the declaration, such as a component passed to `memo`, do not capture it.
     if (node.pos <= declaration.pos && declaration.end <= node.end) return 'quit';
-    return isCallbackArgument(node) && !finishesBeforeCallerContinues(node, checker);
+    if (isCallbackArgument(node)) return !finishesBeforeCallerContinues(node, checker);
+    return isAsync(node) && immediateInvocation(node) !== undefined && followsSuspension(call, node);
   });
   if (!deferred) return false;
   const registering = ts.findAncestor(deferred.parent, ts.isFunctionLike);

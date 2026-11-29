@@ -11,6 +11,7 @@ import {
   isNeverCalled,
   mayRunAfterSiblings,
   memberSymbol,
+  outermostWrapper,
   synchronousPrefixEnd,
 } from './callback-completion.js';
 import { isAlwaysInState } from './react-state-initial.js';
@@ -312,8 +313,20 @@ function mayBeSkipped(node: Node): boolean {
   return node !== parent.expression;
 }
 
+// A function written in a call runs only once the callee and every argument have been evaluated.
+function forEachOperand(call: CallExpression, walk: (child: Node) => void) {
+  const operands = [call.expression, ...call.arguments];
+  const isFunction = (operand: Expression) => ts.isFunctionLike(unwrapExpression(operand));
+  for (const operand of operands) if (!isFunction(operand)) walk(operand);
+  for (const operand of operands) if (isFunction(operand)) walk(operand);
+}
+
 // A `for` increment runs after the body, although it is written before it.
 function forEachInRunningOrder(node: Node, walk: (child: Node) => void) {
+  if (ts.isCallExpression(node)) {
+    forEachOperand(node, walk);
+    return;
+  }
   if (!ts.isForStatement(node)) {
     ts.forEachChild(node, walk);
     return;
@@ -458,6 +471,9 @@ function walkRunningCode(
 
   function run(node: Node) {
     const written = writtenBy(node);
+    // An `await` waits for what its own operand starts, not for what a sibling expression has left pending.
+    const outerPending = pending;
+    if (ts.isAwaitExpression(node)) pending = new Set();
     const exclusive = exclusiveBranches(node);
     if (exclusive) {
       walk(exclusive.condition);
@@ -466,7 +482,7 @@ function walkRunningCode(
     else forEachInRunningOrder(node, walk);
     // Before an `await` settles: when it rejects, what it was waiting for may not have run.
     if (thrown && mayThrow(node)) for (const symbol of mutated) thrown.add(symbol);
-    if (ts.isAwaitExpression(node)) settlePending();
+    if (ts.isAwaitExpression(node)) settleAwait(node, outerPending);
     // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
     visit(node, written);
   }
@@ -535,7 +551,11 @@ function walkRunningCode(
     pending = outerPending;
   }
 
-  function settlePending() {
+  // An `await` that is a whole statement also waits for promises an earlier one started, as in `await Promise.all(tasks)`.
+  function settleAwait(node: Node, outerPending: Set<object>) {
+    for (const symbol of pending) mutated.add(symbol);
+    pending = outerPending;
+    if (!ts.isExpressionStatement(outermostWrapper(node).parent)) return;
     for (const symbol of pending) mutated.add(symbol);
     pending.clear();
   }
@@ -575,6 +595,8 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
     const mutated = new Set<object>();
     const aliases: Aliases = { referents: new Map(), changes: undefined };
     const setterCalls: { call: CallExpression; setter: StateSetter }[] = [];
+    // What each call's first argument referred to when read, before later arguments could rebind the name.
+    const passed = new Map<Node, object | undefined>();
     // Source order puts the mutation before the setter call it feeds; a mutation after the call is another update.
     walkRunningCode(
       node.body,
@@ -589,11 +611,15 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
         if (!setter?.stateSymbol || !argument || !ts.isIdentifier(argument)) return;
         if (checker.getSymbolAtLocation(argument) !== setter.stateSymbol) return;
         // A reassigned state binding hands the setter another value, not the mutated one.
-        const stillHoldsState = stateSymbolOfRoot(argument, checker, aliases) === setter.stateSymbol;
-        if (!stillHoldsState || !mutated.has(setter.stateSymbol)) return;
+        const passesState = passed.get(inner) === setter.stateSymbol;
+        if (!passesState || !mutated.has(setter.stateSymbol)) return;
         if (!mayBeReboundBeforeRunning(inner, argument, checker)) setterCalls.push({ call: inner, setter });
       },
-      (operation) => mutatedSymbolOf(operation, checker, aliases),
+      (operation) => {
+        const first = ts.isCallExpression(operation) ? operation.arguments[0] : undefined;
+        if (first) passed.set(operation, stateSymbolOfRoot(first, checker, aliases));
+        return mutatedSymbolOf(operation, checker, aliases);
+      },
     );
     for (const { call } of setterCalls) {
       if (reported.has(call)) continue;

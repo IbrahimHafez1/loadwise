@@ -1797,3 +1797,87 @@ test('react-state-mutated-in-place reads a wrapped literal key in a logical assi
   // Asserting the key to another name does not change which property is read.
   assert.deepEqual(reports('{ flag: true; other: boolean }', "'other' as 'flag'"), mutationRule);
 });
+
+// A `let` state binding, so statements can rebind it; they hold the only setter calls.
+function rebindableReports(statements: string): string[] {
+  return ruleIds(`${reactImport}declare function load(id: number): Promise<number>;
+  export function View() {
+    let [items, setItems] = useState<number[]>([]);
+    async function update() { ${statements} }
+    return null;
+  }`);
+}
+
+function assertRebindableReports(flagged: string[], quiet: string[]) {
+  for (const statements of flagged) assert.deepEqual(rebindableReports(statements), mutationRule, statements);
+  for (const statements of quiet) assert.deepEqual(rebindableReports(statements), [], statements);
+}
+
+test('react-state-mutated-in-place gives finally only what holds however its promise settles', () => {
+  const push = "() => { items['push'](1); }";
+  const setter = '() => { setItems(items); }';
+  const all = `Promise.all([load(0).then(${push}), new Promise<void>(() => {})])`;
+  assertRebindableReports(
+    [
+      `items['push'](1); await load(0).finally(${setter});`,
+      `await (async () => { items['push'](1); await load(0); })().finally(${setter});`,
+      `await load(0).then(${push}).then(${setter});`,
+      `await load(0).finally(${push}); setItems(items);`,
+    ],
+    [`await ${all}.finally(${setter});`, `await load(0).then(${push}).finally(${setter});`],
+  );
+});
+
+test('react-state-mutated-in-place reads a captured binding after an async invocation suspends', () => {
+  const push = "items['push'](1);";
+  const replace = '(items = [], Promise.resolve())';
+  const inAll = (body: string) => `${push} await Promise.all([(async () => { ${body} })(), ${replace}]);`;
+  assertRebindableReports(
+    [
+      inAll('setItems(items); await 0;'),
+      inAll('if (load) setItems(items); await 0;'),
+      inAll('await setItems(items);'),
+      `${push} await (async () => { await 0; setItems(items); })();`,
+    ],
+    [
+      inAll('await 0; setItems(items);'),
+      inAll('for (const id of [1, 2]) { setItems(items); await load(id); }'),
+      inAll(`await 0; await (async () => { setItems(items); })();`),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place evaluates every call operand before an invoked callback', () => {
+  const push = "() => items['push'](1)";
+  assertRebindableReports(
+    [
+      `[1].forEach(${push}); setItems(items);`,
+      `[1].forEach(${push}, items); setItems(items);`,
+      `[1].forEach(() => { setItems(items); }, items['push'](1));`,
+      `await (async (_: void) => { setItems(items); })(void items['push'](1));`,
+    ],
+    [`[1].forEach(${push}, setItems(items));`, `await (async (_: void) => { items['push'](1); })(setItems(items));`],
+  );
+});
+
+test('react-state-mutated-in-place lets an await settle only what it waits for', () => {
+  const stuck = "new Promise<void>(() => {}).then(() => { items['push'](1); })";
+  const done = "load(0).then(() => { items['push'](1); })";
+  const waiting = '(await 0, setItems(items), Promise.resolve())';
+  assertRebindableReports(
+    [
+      `await Promise.all([${done}, ${waiting}]); setItems(items);`,
+      `await Promise.all([(await ${done}, setItems(items), 1)]);`,
+      `const tasks = [${done}]; await Promise.all(tasks); setItems(items);`,
+    ],
+    [`await Promise.all([${stuck}, ${waiting}]);`, `await Promise.all([${stuck}, (await load(1), setItems(items))]);`],
+  );
+});
+
+test('react-state-mutated-in-place checks the reference the first setter argument held', () => {
+  const swap = "items['push'](1); const original = items; items = [];";
+  assertRebindableReports(
+    ["items['push'](1); setItems(items, ...((items = []), [] as const));", "setItems(items, items['push'](1));"],
+    [`${swap} setItems(items, ...((items = original), [] as const));`],
+  );
+});
