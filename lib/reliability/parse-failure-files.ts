@@ -220,6 +220,17 @@ function resolveOptions(options: Expression, scan: Scan): Expression | undefined
       return;
     value = unwrapExpression(declaration.initializer);
   }
+  if (
+    ts.isObjectLiteralExpression(value) &&
+    value.properties.some(
+      (property) =>
+        ts.isPropertyAssignment(property) &&
+        !ts.isComputedPropertyName(property.name) &&
+        staticPropertyName(property.name) === '__proto__' &&
+        unwrapExpression(property.initializer).kind !== ts.SyntaxKind.NullKeyword,
+    )
+  )
+    return;
   return value;
 }
 

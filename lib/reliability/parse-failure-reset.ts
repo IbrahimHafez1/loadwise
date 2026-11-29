@@ -568,8 +568,14 @@ function readBeforeWrite(read: CallExpression, write: CallExpression, checker: C
   );
 }
 
+function argumentsMayExit(call: CallExpression, checker: CheckerAdapter): boolean {
+  // Argument evaluation can stop execution before the callee is invoked.
+  return call.arguments.some((argument) => mayExit(argument, checker));
+}
+
 // Follow called write helpers up to a call site where the read ran first.
 function feeds(write: CallExpression, reads: readonly CallExpression[], scan: Scan, depth = 0): boolean {
+  if (argumentsMayExit(write, scan.checker)) return false;
   if (reads.some((read) => readBeforeWrite(read, write, scan.checker))) return true;
   const owner = executedOwner(write);
   return (
@@ -593,6 +599,7 @@ function opposedBranches(read: Node, write: Node): boolean {
 }
 
 function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan, depth = 0): boolean {
+  if (argumentsMayExit(call, scan.checker)) return false;
   if (executedOwner(call) === site.owner)
     return (
       call.getStart() >= site.fallback.end &&
@@ -612,7 +619,7 @@ function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan,
 function followsFailure(site: Site, write: Write, scan: Scan): boolean {
   const { call } = write;
   if (within(call, site.region) || !isLive(call, scan)) return false;
-  if (within(call, site.fallback)) return true;
+  if (within(call, site.fallback)) return !argumentsMayExit(call, scan.checker);
   if (executedOwner(call) === site.owner || (site.owner && within(call, site.owner)))
     return site.continues && followsContinuingFallback(site, call, scan);
   if ((!site.returnsDefault && !site.moduleState) || !site.owner) return false;
@@ -627,6 +634,7 @@ function followsFailure(site: Site, write: Write, scan: Scan): boolean {
   return (
     site.returnsDefault &&
     !site.asyncFallback &&
+    !argumentsMayExit(call, scan.checker) &&
     isPublic(owner, scan) &&
     enclosingFunctions(call).some((enclosing) => isPublic(enclosing, scan))
   );

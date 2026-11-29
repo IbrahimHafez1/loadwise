@@ -172,6 +172,22 @@ test('parse-failure-resets-file leaves uncertain path bindings and unrelated pro
   ]);
 });
 
+test('parse-failure-resets-file requires argument evaluation to reach an inline write', () => {
+  const inventory = (save: string) => `${fsImport}
+const filename = 'inventory.json';
+function readInventory() {
+  try { return JSON.parse(fs.readFileSync(filename, 'utf8')); } catch { return []; }
+}
+export function updateInventory() {
+  ${save}
+}`;
+  assertQuiet([
+    inventory("fs.writeFileSync(filename, (readInventory(), process.exit(1), '[]'));"),
+    inventory('fs.writeFileSync(filename, (process.exit(1), JSON.stringify(readInventory())));'),
+  ]);
+  assertReported([inventory('fs.writeFileSync(filename, JSON.stringify(readInventory()));')]);
+});
+
 test('parse-failure-resets-file keeps caller ordering and path evidence tied to one read', () => {
   assertQuiet([
     `${fsImport}function readInventory(filename: string) {
@@ -373,6 +389,9 @@ test('parse-failure-resets-file requires an actual overwrite of the opened path'
 }`;
   assertQuiet([
     update("const options = { flag: 'wx' }; fs.writeFileSync(filename, JSON.stringify(entries), options);"),
+    update(
+      "const options = { __proto__: { flag: 'wx' }, mode: 0o600 }; fs.writeFileSync(filename, JSON.stringify(entries), options);",
+    ),
     update('fs.createWriteStream(filename, { fd: backupFd }).end(JSON.stringify(entries));'),
     `${fsImport}export class Inventory {
   readonly file = 'inventory.json';
@@ -383,7 +402,10 @@ test('parse-failure-resets-file requires an actual overwrite of the opened path'
   static save(entries: unknown) { fs.writeFileSync(this.file, JSON.stringify(entries)); }
 }`,
   ]);
-  assertReported([update("fs.createWriteStream(filename, { flags: 'w' }).end(JSON.stringify(entries));")]);
+  assertReported([
+    update("fs.createWriteStream(filename, { flags: 'w' }).end(JSON.stringify(entries));"),
+    update('fs.writeFileSync(filename, JSON.stringify(entries), { mode: 0o600 });'),
+  ]);
 });
 
 test('parse-failure-resets-file leaves ambiguous caller execution quiet', () => {
