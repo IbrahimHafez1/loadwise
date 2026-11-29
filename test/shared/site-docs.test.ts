@@ -20,8 +20,8 @@ const siteDir = path.join(root, SITE_DIR);
 const configPath = path.join(root, SITE_CONFIG);
 const configText = fs.readFileSync(configPath, 'utf8').replaceAll('\r\n', '\n');
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
-const rulePages = readPages(root).map(({ page }) => page);
-const ruleIds = new Set(rulePages.map((page) => page.id));
+const ruleFiles = readPages(root);
+const rulePages = ruleFiles.map(({ page }) => page);
 const guideFiles = siteGuideFiles(root);
 const readSitePage = (name: string): string =>
   fs.readFileSync(path.join(siteDir, name), 'utf8').replaceAll('\r\n', '\n');
@@ -56,7 +56,7 @@ test('every page in the docs site navigation exists', () => {
 
 test('the Rules tab lists every rule page exactly once and nothing else', () => {
   const listed = navigationPages(rulesTab);
-  const expected = [...ruleIds].map((ruleId) => `rules/${ruleId}`);
+  const expected = ruleFiles.map(({ file }) => `rules/${file.slice(0, -3)}`);
   assert.deepEqual(
     expected.filter((page) => !listed.includes(page)),
     [],
@@ -68,6 +68,24 @@ test('the Rules tab lists every rule page exactly once and nothing else', () => 
     'Rules tab entries without a rule page',
   );
   assert.equal(new Set(listed).size, listed.length, 'a rule page is listed twice');
+});
+
+test('categorized rule pages have redirects from their former flat routes', () => {
+  assert.ok(isRecord(config) && Array.isArray(config.redirects));
+  const expected = ruleFiles
+    .filter(({ file }) => file.includes('/'))
+    .map(({ file, page }) => ({
+      source: `/rules/${page.id}`,
+      destination: `/rules/${file.slice(0, -3)}`,
+    }));
+  assert.ok(expected.length > 0);
+  for (const redirect of expected) {
+    assert.deepEqual(
+      config.redirects.filter((entry: unknown) => isRecord(entry) && entry.source === redirect.source),
+      [redirect],
+    );
+    assert.ok(pageExists(redirect.destination.slice(1)));
+  }
 });
 
 test('every guide page is in the navigation', () => {
@@ -131,7 +149,7 @@ const prose = (text: string): string =>
     .replaceAll(/\\[<{}]/g, '');
 
 test('every site page has frontmatter with a title and a description and closes its code fences', () => {
-  const pageFiles = [...guideFiles, ...rulePages.map((page) => `rules/${page.id}.md`)];
+  const pageFiles = [...guideFiles, ...ruleFiles.map(({ file }) => `rules/${file}`)];
   const problems = pageFiles.flatMap((name) => {
     const text = readSitePage(name);
     const frontmatter = FRONTMATTER_PATTERN.exec(text)?.[1] ?? '';
