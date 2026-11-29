@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parseSecReport } from './helpers.js';
@@ -10,6 +9,7 @@ import { checkCompose } from '../../lib/security/files/compose.js';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
 import type { LocatedFinding } from '../types/security.js';
+import { tempProject } from '../shared/temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 // Built at run time so this file holds no token-shaped literal.
@@ -163,14 +163,12 @@ interface ScannedProject {
 }
 
 function scanProject(context: TestContext, { files, track = [], ignore = '' }: ScannedProject) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-secrets-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
   files = {
     'tsconfig.json': '{"compilerOptions":{"types":[]},"include":["*.ts"]}',
     'a.ts': 'export const a = 1;\n',
     ...files,
   };
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
+  const root = tempProject(context, files, { isolate: false, prefix: 'loadwise-secrets-' });
   if (ignore) fs.writeFileSync(path.join(root, '.gitignore'), ignore);
   if (track) {
     git(root, 'init', '-q');

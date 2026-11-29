@@ -437,3 +437,34 @@ test('Fetch sees possible options mutations outside the handler or in the protot
   assert.equal(count(prototype('Object.setPrototypeOf(options, { signal: AbortSignal.timeout(1000) });')), 0);
   assert.equal(count(prototype('')), 1);
 });
+
+test('a conditional timeout write preserves the limit only on detached Axios defaults', () => {
+  const source = (replacement: string) => `import axios from 'axios';
+axios.defaults.timeout = 5000;
+${replacement}
+if (Date.now()) axios.defaults.timeout = 0;
+axios.get('/x');`;
+  assert.equal(count(source('axios.defaults = {};')), 0);
+  assert.equal(count(source('')), 1);
+  assert.equal(count(source('if (Date.now()) axios.defaults = {};')), 1);
+});
+
+test('a static computed defaults binding preserves the identity captured by destructuring', () => {
+  const source = (property: string, replacementBeforeCapture: boolean) => `import axios from 'axios';
+axios.defaults.timeout = 5000;
+${replacementBeforeCapture ? 'axios.defaults = {};' : ''}
+const { ${property}: current } = axios;
+${replacementBeforeCapture ? '' : 'axios.defaults = {};'}
+current.timeout = 0;
+axios.get('/x');`;
+  assert.equal(count(source("['defaults']", true)), 0);
+  assert.equal(count(source('defaults', true)), 0);
+  assert.equal(count(source("['defaults']", false)), 1);
+  assert.equal(
+    count(`import axios from 'axios';
+const { [(axios.defaults = {}, 'other')]: ignored, defaults: current } = axios;
+current.timeout = 5000;
+axios.get('/x');`),
+    1,
+  );
+});

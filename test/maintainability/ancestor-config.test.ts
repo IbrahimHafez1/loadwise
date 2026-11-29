@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import { scan } from '../../lib/maintainability/scan.js';
 import { defaultLimits } from '../../lib/maintainability/quality/limits.js';
 import type { MaintainabilityPolicy } from '../../lib/maintainability/types/policy.js';
@@ -13,7 +13,7 @@ const policy: MaintainabilityPolicy = { exclude: [], boundaries: [], placement: 
 
 // Writes `files` below a fresh folder and scans `scanned` inside it.
 async function scanFindings(files: FileMap, scanned = '.') {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maint-ancestor-'));
+  const root = createTempDirectory('maint-ancestor-');
   try {
     for (const [name, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -22,7 +22,7 @@ async function scanFindings(files: FileMap, scanned = '.') {
     const report = await scan(path.join(root, scanned), policy);
     return report.findings.filter((finding) => /^unused-export$|^unreferenced-file$/.test(finding.ruleId));
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 

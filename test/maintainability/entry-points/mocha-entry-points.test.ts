@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { scan } from '../../../lib/maintainability/scan.js';
 import { defaultLimits } from '../../../lib/maintainability/quality/limits.js';
 import type { MaintainabilityPolicy } from '../../../lib/maintainability/types/policy.js';
@@ -11,7 +11,7 @@ import type { FileMap } from '../../types/project-files.js';
 const policy: MaintainabilityPolicy = { exclude: [], boundaries: [], placement: [], limits: defaultLimits };
 
 async function scanFindings(files: FileMap, scanned = '.') {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maint-mocha-'));
+  const root = createTempDirectory('maint-mocha-');
   try {
     for (const [name, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -23,7 +23,7 @@ async function scanFindings(files: FileMap, scanned = '.') {
       .map((finding) => `${finding.ruleId} ${finding.file}`)
       .sort();
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 

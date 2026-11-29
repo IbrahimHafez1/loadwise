@@ -1,5 +1,5 @@
 import { requireReview, ts, ancestor, hasMultilineTemplate, lineStart, indentationAt } from './helpers.js';
-import type { ArrowFunction, FunctionExpression, Node, SourceFile } from 'typescript';
+import type { ArrowFunction, FunctionExpression, Node, SourceFile, Statement } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const DEFAULT_INDENT_UNIT = '  ';
@@ -82,10 +82,23 @@ function usesLogger(sourceFile: SourceFile): boolean {
   return found;
 }
 
+function containsOwnAwait(statement: Statement): boolean {
+  let found = false;
+  (function visit(node: Node): void {
+    if (found || ts.isFunctionLike(node)) return;
+    if (ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier)) found = true;
+    else ts.forEachChild(node, visit);
+  })(statement);
+  return found;
+}
+
 function callbackTryCatch({ node }: SiteFixInput): FixResult | undefined {
   if (!node) return;
   const fn = flaggedFunction(node);
-  if (!fn) return;
+  if (!fn || !ts.isBlock(fn.body)) return;
+  // Trailing work can be success-only or cleanup. Leave that failure policy to the author.
+  const last = fn.body.statements[fn.body.statements.length - 1];
+  if (!last || !containsOwnAwait(last)) return;
   const log = usesLogger(fn.getSourceFile()) ? 'logger.error(error);' : 'console.error(error);';
   const wrap = wrapBodyEdit(fn, log);
   if (!wrap) return;

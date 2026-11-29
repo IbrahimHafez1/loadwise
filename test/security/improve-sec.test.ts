@@ -1,8 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { findVulnerabilities } from '../../lib/security/deps/osv.js';
 import { asResponse } from '../types/osv-fake.js';
 import { withContext, sinkArgument, lintBothWays, stubs } from './helpers.js';
@@ -10,11 +7,10 @@ import type { SourceFile } from 'typescript';
 import type { TestContext } from 'node:test';
 import type { SecurityRuleContext } from '../../lib/shared/types.js';
 import type { OsvBatchQuery } from '../types/osv-fake.js';
+import { tempDirectory } from '../shared/temp-project.js';
 
 function cacheDirectory(context: TestContext) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-improve-cache-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return tempDirectory(context, 'loadwise-improve-cache-');
 }
 
 const record = (id: string) => ({ id, summary: id, affected: [] });
