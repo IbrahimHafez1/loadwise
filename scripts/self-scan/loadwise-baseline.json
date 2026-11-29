@@ -140,12 +140,6 @@
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/security/file-context.ts",
-          "fingerprint": "8030e7c54042",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
           "file": "../../lib/security/files/review-directive.ts",
           "fingerprint": "6c83c1b9721a",
           "count": 1

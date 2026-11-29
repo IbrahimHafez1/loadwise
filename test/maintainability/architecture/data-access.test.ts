@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { tempDirectory, createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
+import {
+  tempDirectory,
+  createTempDirectory,
+  removeTempDirectory,
+  boundaryManifest,
+} from '../../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import ts from 'typescript';
 import { createResolver } from '../../../lib/maintainability/cli/inputs.js';
@@ -25,7 +30,7 @@ function findings(
 ) {
   const root = createTempDirectory('maintainability-access-');
   try {
-    const files = { 'main.ts': source, ...extraFiles };
+    const files = { 'package.json': boundaryManifest, 'main.ts': source, ...extraFiles };
     for (const [name, contents] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
       fs.writeFileSync(path.join(root, name), contents);

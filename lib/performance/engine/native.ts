@@ -18,6 +18,7 @@ import { noteFlowSkips, recordUnparsedFile } from '../../shared/reporting/flow-s
 import { existingRootFiles } from '../../shared/config-root-files.js';
 import { withCallNameInventory } from '../../shared/analysis/caller-name-inventory.js';
 import { withPrismaPackageInventory } from '../schema/prisma-owners.js';
+import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import type { CompilerOptions, SourceFile } from 'typescript';
 import type { Finding, RulePolicy, ScanResult, SkippedFile } from '../../shared/types.js';
 import type { NativeApi, NativeBinding, NativeDiagnostic, NativeProgram } from '../types/native-typescript.js';
@@ -208,7 +209,9 @@ function scanNative({
       .filter((name): name is string => !!name && !reportedTypeLibraries.has(name));
     if (names.length) {
       names.forEach((name) => reportedTypeLibraries.add(name));
-      console.error(`Note: type libraries not installed (${names.join(', ')}); analysis continued without them.`);
+      console.error(
+        terminalSafe(`Note: type libraries not installed (${names.join(', ')}); analysis continued without them.`),
+      );
     }
     return diagnostics.filter((diagnostic) => diagnostic.code !== missingTypeLibraryCode);
   }
@@ -233,7 +236,9 @@ function scanNative({
       const { line, character } = diagnostic.startPosition;
       const location = `${path.resolve(diagnostic.fileName)}(${line + 1},${character + 1})`;
       console.error(
-        `Note: ${location} ${diagnostic.text} Checked with this config's own settings until it is installed.`,
+        terminalSafe(
+          `Note: ${location} ${diagnostic.text} Checked with this config's own settings until it is installed.`,
+        ),
       );
     }
     return diagnostics.filter((diagnostic) => !isMissingBase(diagnostic));

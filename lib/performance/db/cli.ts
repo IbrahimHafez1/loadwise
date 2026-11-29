@@ -11,6 +11,7 @@ import * as snapshot from './snapshot.js';
 import { formatImpact } from '../cli/impact.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
+import { terminalPrinter, terminalSafe } from '../../shared/system/terminal-safe.js';
 import type { Finding } from '../../shared/types.js';
 import type {
   DbAdapter,
@@ -439,7 +440,7 @@ async function inspect(
     queries,
     notes: [],
     redact: connection.redact,
-    stderr: (line: string) => dependencies.stderr(connection.redact(line)),
+    stderr: (line: string) => dependencies.stderr(terminalSafe(connection.redact(line))),
     measuredIndexNames: [],
     nextIndexName: measure.createIndexNamer(),
   };
@@ -523,7 +524,7 @@ async function executeWithConnection(
     notes: [...loaded.notes, ...inspected.notes].map(connection.redact),
   };
   if (options.json) dependencies.stdout(JSON.stringify(result, null, 2));
-  else printText(dependencies.stdout, result, options);
+  else printText(terminalPrinter(dependencies.stdout), result, options);
   return shown.some((finding: Finding) => !finding.contextualReason) ? 1 : 0;
 }
 
@@ -550,7 +551,9 @@ async function run(argv: string[], overrides: Partial<DbDependencies> = {}): Pro
     return await execute(argv, dependencies);
   } catch (error) {
     const redact = hasRedactor(error) ? error.redact : createRedactor();
-    dependencies.stderr(redact(isKnownFailure(error) ? error.message : `db failed: ${describeError(error, redact)}`));
+    dependencies.stderr(
+      terminalSafe(redact(isKnownFailure(error) ? error.message : `db failed: ${describeError(error, redact)}`)),
+    );
     return 2;
   }
 }

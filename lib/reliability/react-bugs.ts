@@ -2,12 +2,9 @@
 // async effect callback, state mutated in place, list items without a key, and server-only environment variables read
 // in a client component. Hooks are recognised by their import from react, never by name alone.
 import { ts } from '../performance/engine/compiler.js';
-import {
-  REACT_EFFECTS,
-  REACT_MODULES,
-  importedName,
-  walkSkippingFunctions,
-} from '../performance/frontend/frontend-helpers.js';
+import { REACT_MODULES, importedName, walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
+import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { reactEffectCall, stableEffectCallback } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isAssignmentOperator, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type {
@@ -87,12 +84,6 @@ function functionBodyOf(node: Expression | undefined, checker: CheckerAdapter): 
     : undefined;
 }
 
-function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | undefined {
-  if (!ts.isCallExpression(node)) return;
-  const hook = importedName(node.expression, checker, REACT_MODULES);
-  return hook && REACT_EFFECTS.has(hook) ? node : undefined;
-}
-
 // --- state setters ---
 
 // `const [items, setItems] = useState(...)` -> the symbols of `items` and `setItems`.
@@ -134,7 +125,7 @@ function checkAsyncEffects(
   findings: Finding[],
 ) {
   for (const effect of effects) {
-    const callback = functionBodyOf(effect.arguments[0], checker);
+    const callback = functionBodyOf(stableEffectCallback(effect, checker), checker);
     if (!callback || !isAsync(callback)) continue;
     findings.push(
       findingAt(
@@ -199,7 +190,7 @@ function returnsOrThrows(statement: Node): boolean {
 // A setter given the value it already holds bails out of the re-render, so only arguments that are a new object,
 // array or computed number each time keep the loop going.
 function isFreshValue(argument: Expression, checker: CheckerAdapter): boolean {
-  const value = withoutParentheses(argument);
+  const value = unwrapExpression(argument);
   if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value) || ts.isNewExpression(value))
     return true;
   if (ts.isCallExpression(value)) {
@@ -256,7 +247,7 @@ function checkEffectLoops(
 ) {
   for (const effect of effects) {
     if (!hasNoDependencies(effect, checker)) continue;
-    const callback = functionBodyOf(effect.arguments[0], checker);
+    const callback = functionBodyOf(stableEffectCallback(effect, checker), checker);
     const setterCall = callback && unconditionalSetterCall(callback.body, checker);
     if (!setterCall) continue;
     findings.push(

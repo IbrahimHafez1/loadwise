@@ -1,0 +1,781 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { applyBulkFixes } from '../../../lib/shared/fix.js';
+import type { Finding, FixChange } from '../../../lib/shared/types.js';
+
+const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
+
+function tempProject(context: { after(cleanup: () => void): void }, files: Readonly<Record<string, string>>): string {
+  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const root = fs.mkdtempSync(path.join(base, 'loadwise-convergence-test-'));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  for (const [name, content] of Object.entries({ 'package.json': '{ "private": true }\n', ...files })) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), content);
+  }
+  return root;
+}
+
+// A project-local `prettier` that loads the one Loadwise is developed with.
+function linkLoadwisePrettier(root: string): void {
+  const prettier = path.join(root, 'node_modules', 'prettier');
+  const loadwisePrettier = path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json')));
+  fs.mkdirSync(prettier, { recursive: true });
+  fs.writeFileSync(path.join(prettier, 'package.json'), '{"name":"prettier","main":"index.js"}');
+  fs.writeFileSync(path.join(prettier, 'index.js'), `module.exports = require(${JSON.stringify(loadwisePrettier)});`);
+}
+
+function unusedImportFix(file: string): Finding {
+  return {
+    id: 'u1',
+    ruleId: 'unused-import',
+    checker: 'maint',
+    file: 'a.ts',
+    line: 1,
+    message: 'join is unused',
+    fix: {
+      changes: [
+        {
+          file,
+          line: 1,
+          before: "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';",
+          after: "import { readFileSync } from 'node:fs';",
+        },
+      ],
+    },
+  };
+}
+
+for (const newline of ['\n', '\r\n']) {
+  const label = newline === '\n' ? 'LF' : 'CRLF';
+  test(`a line-1 fix applies to a ${label} file with a byte order mark and keeps both`, (context) => {
+    const lines = [
+      "import { join } from 'node:path';",
+      "import { readFileSync } from 'node:fs';",
+      'export const x = 1;',
+      '',
+    ];
+    const root = tempProject(context, { 'a.ts': '\uFEFF' + lines.join(newline) });
+    const file = path.join(root, 'a.ts');
+    const result = applyBulkFixes([unusedImportFix(file)], root, { verifyTypes: false });
+    assert.deepEqual(
+      result.applied.map((finding) => finding.id),
+      ['u1'],
+    );
+    assert.deepEqual(result.refused, []);
+    assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFF' + lines.slice(1).join(newline));
+  });
+}
+
+test('checker hunks with a byte order mark keep it in the preview and the written file', (context) => {
+  const original = "\uFEFFimport { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\n";
+  const expected = "\uFEFFimport { readFileSync } from 'node:fs';\n";
+  const root = tempProject(context, { 'a.ts': original });
+  const file = path.join(root, 'a.ts');
+  const finding = unusedImportFix(file);
+  assert.ok(finding.fix);
+  const [change] = finding.fix.changes;
+  change.before = '\uFEFF' + change.before;
+  change.after = '\uFEFF' + change.after;
+
+  const preview = applyBulkFixes([finding], root, { verifyTypes: false, dryRun: true });
+  assert.equal(preview.updates.length, 1);
+  assert.equal(preview.updates[0].before, original);
+  assert.equal(preview.updates[0].after, expected);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+
+  const written = applyBulkFixes([finding], root, { verifyTypes: false });
+  assert.equal(written.changedFiles, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), expected);
+});
+
+for (const originalMark of ['', '\uFEFF']) {
+  const label = originalMark ? 'marked' : 'unmarked';
+  test(`a header fix with a mark only in its replacement preserves the BOM state of the ${label} file`, (context) => {
+    const original = originalMark + "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\n";
+    const expected = originalMark + "import { readFileSync } from 'node:fs';\n";
+    const root = tempProject(context, { 'a.ts': original });
+    const file = path.join(root, 'a.ts');
+    const finding = unusedImportFix(file);
+    assert.ok(finding.fix);
+    const [change] = finding.fix.changes;
+    change.after = '\uFEFF' + change.after;
+
+    const preview = applyBulkFixes([finding], root, { verifyTypes: false, dryRun: true });
+    assert.equal(preview.updates[0].after, expected);
+    assert.deepEqual(fs.readFileSync(file), Buffer.from(original));
+
+    const written = applyBulkFixes([finding], root, { verifyTypes: false });
+    assert.deepEqual(written.refused, []);
+    assert.deepEqual(fs.readFileSync(file), Buffer.from(expected));
+  });
+}
+
+test('a marked first-line wrapper and deferred edit only write one BOM', (context) => {
+  const body = 'export function run() {\n  return 1;\n}';
+  const original = '\uFEFF' + body + '\n';
+  const root = tempProject(context, { 'route.ts': original });
+  const file = path.join(root, 'route.ts');
+  const wrapper = convergenceFinding('wrapper', [
+    {
+      file,
+      line: 1,
+      before: body,
+      after: '\uFEFFexport function run() {\n  try {\n    return 1;\n  } finally {}\n}',
+    },
+  ]);
+  const inner = convergenceFinding('inner', [{ file, line: 2, before: '  return 1;', after: '  return 2;' }]);
+  const result = applyBulkFixes([inner, wrapper], root, { verifyTypes: false });
+  assert.deepEqual(result.refused, []);
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper', 'inner'],
+  );
+  assert.deepEqual(
+    fs.readFileSync(file),
+    Buffer.from('\uFEFFexport function run() {\n  try {\n    return 2;\n  } finally {}\n}\n'),
+  );
+});
+
+function handlerFindings(file: string): { wrapper: Finding; inner: Finding } {
+  return {
+    wrapper: {
+      id: 'wrap',
+      ruleId: 'async-route-unhandled-rejection',
+      checker: 'rel',
+      file: 'route.ts',
+      line: 2,
+      message: 'wrap in try',
+      fix: {
+        changes: [
+          {
+            file,
+            line: 2,
+            before: "app.get('/x', async (req, res) => {\n  await read(req.params.name);\n  res.send('ok');",
+            after: [
+              "app.get('/x', async (req, res, next) => {",
+              '  try {',
+              '    await read(req.params.name);',
+              "    res.send('ok');",
+              '  } catch (error) {',
+              '    next(error);',
+              '  }',
+            ].join('\n'),
+          },
+        ],
+      },
+    },
+    inner: {
+      id: 'inner',
+      ruleId: 'path-traversal',
+      checker: 'sec',
+      file: 'route.ts',
+      line: 3,
+      message: 'contain the path',
+      fix: {
+        changes: [
+          {
+            file,
+            line: 3,
+            before: '  await read(req.params.name);',
+            after: '  // contained\n  await read(basename(req.params.name));',
+          },
+        ],
+      },
+    },
+  };
+}
+
+const handler = [
+  'declare const app: any, read: any, basename: any;',
+  "app.get('/x', async (req, res) => {",
+  '  await read(req.params.name);',
+  "  res.send('ok');",
+  '});',
+  '',
+].join('\n');
+
+for (const scenario of [
+  { order: 'wrapper first', newline: '\n' },
+  { order: 'inner first', newline: '\n' },
+  { order: 'inner first with CRLF', newline: '\r\n' },
+]) {
+  const { order, newline } = scenario;
+  test(`an edit inside a wrapping edit applies after it in the next pass (${order})`, (context) => {
+    const root = tempProject(context, { 'route.ts': handler.replaceAll('\n', newline) });
+    const file = path.join(root, 'route.ts');
+    const { wrapper, inner } = handlerFindings(file);
+    for (const finding of [wrapper, inner]) {
+      assert.ok(finding.fix);
+      for (const change of finding.fix.changes) {
+        change.before = change.before.replaceAll('\n', newline);
+        change.after = change.after.replaceAll('\n', newline);
+      }
+    }
+    const findings = order === 'wrapper first' ? [wrapper, inner] : [inner, wrapper];
+    const result = applyBulkFixes(findings, root, { verifyTypes: false });
+    assert.deepEqual(result.applied.map((finding) => finding.id).sort(), ['inner', 'wrap']);
+    assert.deepEqual(result.refused, []);
+    assert.equal(
+      fs.readFileSync(file, 'utf8'),
+      [
+        'declare const app: any, read: any, basename: any;',
+        "app.get('/x', async (req, res, next) => {",
+        '  try {',
+        '    // contained',
+        '    await read(basename(req.params.name));',
+        "    res.send('ok');",
+        '  } catch (error) {',
+        '    next(error);',
+        '  }',
+        '});',
+        '',
+      ].join(newline),
+    );
+  });
+}
+
+test('a deferred edit still applies when Prettier wraps a different line in the earlier hunk', (context) => {
+  const root = tempProject(context, {
+    'route.ts': handler,
+    '.prettierrc': '{"singleQuote":true,"printWidth":70}',
+  });
+  linkLoadwisePrettier(root);
+
+  const file = path.join(root, 'route.ts');
+  const { wrapper, inner } = handlerFindings(file);
+  assert.ok(wrapper.fix);
+  const [wrapperChange] = wrapper.fix.changes;
+  wrapperChange.after = wrapperChange.after.replace(
+    "    res.send('ok');",
+    "    res.send('a long first argument for the response', 'a long second argument for the response');",
+  );
+
+  const result = applyBulkFixes([wrapper, inner], root, { verifyTypes: false, format: true });
+  const written = fs.readFileSync(file, 'utf8');
+  assert.match(written, /res\.send\(\r?\n/);
+  assert.deepEqual(result.refused, []);
+  assert.deepEqual(
+    result.applied.map((finding) => finding.id),
+    ['wrap', 'inner'],
+  );
+  assert.match(written, /^ {4}await read\(basename\(req\.params\.name\)\);$/m);
+});
+
+test('a deferred fix stays in its rewritten handler when another handler has the same line', (context) => {
+  const otherHandler = handler.slice(handler.indexOf('app.get')).replace("'/x'", "'/other'");
+  const root = tempProject(context, { 'route.ts': handler + otherHandler });
+  const file = path.join(root, 'route.ts');
+  const { wrapper, inner } = handlerFindings(file);
+  const result = applyBulkFixes([wrapper, inner], root, { verifyTypes: false });
+  assert.deepEqual(result.refused, []);
+  const updated = fs.readFileSync(file, 'utf8');
+  assert.match(updated, /^ {4}await read\(basename\(req\.params\.name\)\);$/m);
+  assert.ok(updated.endsWith(otherHandler));
+});
+
+function convergenceFinding(id: string, changes: FixChange[]): Finding {
+  return {
+    id,
+    ruleId: id,
+    checker: 'rel',
+    file: changes[0].file,
+    line: changes[0].line,
+    message: id,
+    fix: { changes },
+  };
+}
+
+const typedProjectConfig = JSON.stringify({
+  compilerOptions: { types: [], target: 'es2022', module: 'nodenext', strict: true },
+});
+
+for (const resultType of ['number', 'string']) {
+  test(`a deferred ${resultType} assignment is checked against an earlier sibling edit`, (context) => {
+    const route = [
+      "import { read } from './reader.js';",
+      "const existing: number = 'baseline';",
+      'export function handler() {',
+      '  read();',
+      '}',
+      '',
+    ].join('\n');
+    const reader = 'export declare function read(): number;';
+    const updatedReader = 'export declare function read(): string;';
+    const root = tempProject(context, { 'tsconfig.json': typedProjectConfig, 'route.ts': route, 'reader.ts': reader });
+    const wrapper = convergenceFinding('wrapper', [
+      {
+        file: 'route.ts',
+        line: 4,
+        before: '  read();',
+        after: '  try {\n    read();\n  } finally {}',
+      },
+      { file: 'reader.ts', line: 1, before: reader, after: updatedReader },
+    ]);
+    const deferred = convergenceFinding('deferred', [
+      {
+        file: 'route.ts',
+        line: 4,
+        before: '  read();',
+        after: `  const result: ${resultType} = read();\n  return result;`,
+      },
+    ]);
+
+    const result = applyBulkFixes([wrapper, deferred], root, { dryRun: true });
+
+    assert.equal(result.updates.find(({ file }) => path.basename(file) === 'reader.ts')?.after, updatedReader);
+    const updatedRoute = result.updates.find(({ file }) => path.basename(file) === 'route.ts')?.after ?? '';
+    assert.match(updatedRoute, /const existing: number = 'baseline';/);
+    if (resultType === 'number') {
+      assert.deepEqual(
+        result.applied.map(({ id }) => id),
+        ['wrapper'],
+      );
+      assert.deepEqual(
+        result.refused.map(({ finding }) => finding.id),
+        ['deferred'],
+      );
+      assert.match(result.refused[0].reason, /route\.ts: the fix would introduce a type error \(TS2322:/);
+      assert.doesNotMatch(updatedRoute, /const result/);
+    } else {
+      assert.deepEqual(
+        result.applied.map(({ id }) => id),
+        ['wrapper', 'deferred'],
+      );
+      assert.deepEqual(result.refused, []);
+      assert.match(updatedRoute, /const result: string = read\(\)/);
+    }
+    assert.equal(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), route);
+    assert.equal(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8'), reader);
+  });
+}
+
+test('a deferred edit that would break an earlier staged file is refused before writing', (context) => {
+  const route = "import { read } from './reader.js';\nexport const result = read();\n";
+  const reader = 'export function read() {\n  return 1;\n}\n';
+  const root = tempProject(context, { 'tsconfig.json': typedProjectConfig, 'route.ts': route, 'reader.ts': reader });
+  const wrapper = convergenceFinding('wrapper', [
+    {
+      file: 'reader.ts',
+      line: 2,
+      before: '  return 1;',
+      after: '  try {\n    return 1;\n  } finally {}',
+    },
+    {
+      file: 'route.ts',
+      line: 2,
+      before: 'export const result = read();',
+      after: 'export const result: number = read();',
+    },
+  ]);
+  const deferred = convergenceFinding('deferred', [
+    { file: 'reader.ts', line: 2, before: '  return 1;', after: "  return 'changed';" },
+  ]);
+
+  const result = applyBulkFixes([wrapper, deferred], root);
+
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper'],
+  );
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['deferred'],
+  );
+  assert.match(
+    result.refused[0].reason,
+    /route\.ts: these fixes would introduce a type error in an earlier staged edit \(TS2322:/,
+  );
+  assert.match(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), /export const result: number = read\(\)/);
+  assert.match(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8'), /try \{\n    return 1;/);
+});
+
+for (const { safeFirst, localError } of [
+  { safeFirst: true, localError: false },
+  { safeFirst: false, localError: false },
+  { safeFirst: true, localError: true },
+]) {
+  test(`an earlier-file type error preserves independent deferred fixes (safe first: ${safeFirst}, local error: ${localError})`, (context) => {
+    const route = "import { read } from './reader.js';\nexport const result = read();\n";
+    const reader = "export function read() {\n  const label = 'old';\n  return 1;\n}\n";
+    const helper = "export function helper() {\n  return 'old';\n}\n";
+    const root = tempProject(context, {
+      'tsconfig.json': typedProjectConfig,
+      'route.ts': route,
+      'reader.ts': reader,
+      'helper.ts': helper,
+    });
+    const wrapper = convergenceFinding('wrapper', [
+      {
+        file: 'reader.ts',
+        line: 2,
+        before: "  const label = 'old';\n  return 1;",
+        after: "  try {\n    const label = 'old';\n    return 1;\n  } finally {}",
+      },
+      { file: 'helper.ts', line: 2, before: "  return 'old';", after: "  try {\n    return 'old';\n  } finally {}" },
+      {
+        file: 'route.ts',
+        line: 2,
+        before: 'export const result = read();',
+        after: 'export const result: number = read();',
+      },
+    ]);
+    const broken = convergenceFinding('broken', [
+      {
+        file: 'reader.ts',
+        line: 3,
+        before: '  return 1;',
+        after: localError ? "  const local: number = 'wrong';\n  return 'changed';" : "  return 'changed';",
+      },
+    ]);
+    const sameFile = convergenceFinding('same-file', [
+      { file: 'reader.ts', line: 2, before: "  const label = 'old';", after: "  const label = 'new';" },
+    ]);
+    const independent = convergenceFinding('other-file', [
+      { file: 'helper.ts', line: 2, before: "  return 'old';", after: "  return 'new';" },
+    ]);
+
+    const pending = safeFirst ? [sameFile, independent, broken] : [broken, sameFile, independent];
+    const result = applyBulkFixes([wrapper, ...pending], root);
+    assert.deepEqual(
+      result.refused.map(({ finding }) => finding.id),
+      ['broken'],
+    );
+    assert.match(result.refused[0].reason, /earlier staged edit \(TS2322:/);
+    assert.deepEqual(
+      result.applied.map(({ id }) => id),
+      ['wrapper', 'same-file', 'other-file'],
+    );
+    const updatedReader = fs.readFileSync(path.join(root, 'reader.ts'), 'utf8');
+    assert.match(updatedReader, /const label = 'new';/);
+    assert.match(updatedReader, /return 1;/);
+    assert.match(fs.readFileSync(path.join(root, 'helper.ts'), 'utf8'), /return 'new';/);
+  });
+}
+
+test('an error in a file shared with an earlier pass refuses only the fix that causes it', (context) => {
+  const route =
+    "import { read } from './reader.js';\nexport const result = read();\nexport function label() {\n  return 'old';\n}\n";
+  const reader = 'export function read() {\n  return 1;\n}\n';
+  const root = tempProject(context, { 'tsconfig.json': typedProjectConfig, 'route.ts': route, 'reader.ts': reader });
+  const wrapper = convergenceFinding('wrapper', [
+    { file: 'reader.ts', line: 2, before: '  return 1;', after: '  try {\n    return 1;\n  } finally {}' },
+    { file: 'route.ts', line: 4, before: "  return 'old';", after: "  try {\n    return 'old';\n  } finally {}" },
+    {
+      file: 'route.ts',
+      line: 2,
+      before: 'export const result = read();',
+      after: 'export const result: number = read();',
+    },
+  ]);
+  const innocent = convergenceFinding('innocent', [
+    { file: 'route.ts', line: 4, before: "  return 'old';", after: "  return 'new';" },
+  ]);
+  const broken = convergenceFinding('broken', [
+    { file: 'reader.ts', line: 2, before: '  return 1;', after: "  return 'changed';" },
+  ]);
+
+  const result = applyBulkFixes([wrapper, innocent, broken], root);
+
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper', 'innocent'],
+  );
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['broken'],
+  );
+  assert.match(
+    result.refused[0].reason,
+    /route\.ts: these fixes would introduce a type error in an earlier staged edit/,
+  );
+  assert.match(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), /return 'new';/);
+});
+
+test('deferred fixes are type-checked together after an earlier-file error', (context) => {
+  const original = "import { first, second } from './reader.js';\nexport const result = 1;\n";
+  const reader =
+    'export function first() {\n  return 1 as const;\n}\nexport function second() {\n  return 1 as const;\n}\n';
+  const root = tempProject(context, { 'tsconfig.json': typedProjectConfig, 'route.ts': original, 'reader.ts': reader });
+  const wrapper = convergenceFinding('wrapper', [
+    {
+      file: 'reader.ts',
+      line: 2,
+      before: '  return 1 as const;',
+      after: '  try {\n    return 1 as const;\n  } finally {}',
+    },
+    {
+      file: 'reader.ts',
+      line: 5,
+      before: '  return 1 as const;',
+      after: '  try {\n    return 1 as const;\n  } finally {}',
+    },
+    {
+      file: 'route.ts',
+      line: 2,
+      before: 'export const result = 1;',
+      after:
+        'type Result = ReturnType<typeof first> extends 2 ? ReturnType<typeof second> extends 2 ? string : number : number;\nexport const result: Result = 1;',
+    },
+  ]);
+  const first = convergenceFinding('first', [
+    { file: 'reader.ts', line: 2, before: '  return 1 as const;', after: '  return 2 as const;' },
+  ]);
+  const second = convergenceFinding('second', [
+    { file: 'reader.ts', line: 5, before: '  return 1 as const;', after: '  return 2 as const;' },
+  ]);
+
+  const result = applyBulkFixes([wrapper, first, second], root);
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper', 'first'],
+  );
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['second'],
+  );
+  assert.match(result.refused[0].reason, /earlier staged edit \(TS2322:/);
+  assert.equal(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8').match(/return 2 as const;/g)?.length, 1);
+});
+
+test('a deferred edit cannot bring back a type error that an earlier pass removed', (context) => {
+  const route = "export const old: number = 'bad';\nexport function label() {\n  return 'old';\n}\n";
+  const root = tempProject(context, { 'tsconfig.json': typedProjectConfig, 'route.ts': route });
+  const wrapper = convergenceFinding('wrapper', [
+    { file: 'route.ts', line: 1, before: "export const old: number = 'bad';", after: 'export const old: number = 1;' },
+    { file: 'route.ts', line: 3, before: "  return 'old';", after: "  try {\n    return 'old';\n  } finally {}" },
+  ]);
+  const deferred = convergenceFinding('deferred', [
+    // Not carrying the original line keeps scan order, so this edit waits for the second pass.
+    { file: 'route.ts', line: 3, before: "  return 'old';", after: "  const fresh: number = 'new';\n  return 'new';" },
+  ]);
+
+  const result = applyBulkFixes([wrapper, deferred], root);
+
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['deferred'],
+  );
+  assert.match(result.refused[0].reason, /TS2322:/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), /fresh/);
+});
+
+test('an overlapping edit that no longer matches is not applied while other fixes still are', (context) => {
+  const root = tempProject(context, {
+    'route.ts': handler,
+    'a.ts': "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\n",
+  });
+  const file = path.join(root, 'route.ts');
+  const { wrapper } = handlerFindings(file);
+  const rewrite: Finding = {
+    id: 'rewrite',
+    ruleId: 'r-rewrite',
+    checker: 'perf',
+    file: 'route.ts',
+    line: 3,
+    message: 'rewrite the read',
+    fix: {
+      changes: [{ file, line: 3, before: '  await read(req.params.name);', after: '  void read(req.params.name);' }],
+    },
+  };
+  const tight: Finding = {
+    id: 'tight',
+    ruleId: 'r-tight',
+    checker: 'perf',
+    file: 'route.ts',
+    line: 3,
+    message: 'partially overlaps the wrapper',
+    fix: {
+      changes: [
+        {
+          file,
+          line: 3,
+          before: "  await read(req.params.name);\n  res.send('ok');\n});",
+          after: "  await read(req.params.name);\n  res.send('done');\n});",
+        },
+      ],
+    },
+  };
+  const result = applyBulkFixes([wrapper, tight, rewrite, unusedImportFix(path.join(root, 'a.ts'))], root, {
+    verifyTypes: false,
+  });
+  assert.deepEqual(result.applied.map((finding) => finding.id).sort(), ['rewrite', 'u1', 'wrap']);
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['tight'],
+  );
+  assert.match(result.refused[0].reason, /^#wrap changes .*route\.ts:3 in this run; run the fix again after it$/);
+  const updated = fs.readFileSync(file, 'utf8');
+  assert.match(updated, /^ {4}void read\(req\.params\.name\);$/m);
+  assert.doesNotMatch(updated, /done/);
+  assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), "import { readFileSync } from 'node:fs';\n");
+});
+
+test('fix --all applies a path-traversal fix inside an async Express handler it also wraps', (context) => {
+  const root = tempProject(context, {
+    'package.json': JSON.stringify({ name: 'probe', private: true, type: 'module', dependencies: { express: '4' } }),
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { target: 'es2022', module: 'nodenext', moduleResolution: 'nodenext', noEmit: true },
+      include: ['src'],
+    }),
+    'node_modules/express/package.json': JSON.stringify({ name: 'express', version: '0.0.0', types: 'index.d.ts' }),
+    'node_modules/express/index.d.ts': 'declare function express(): any;\nexport default express;\n',
+    'src/promises.ts': [
+      "import { readFile } from 'node:fs/promises';",
+      "import path from 'node:path';",
+      "import express from 'express';",
+      'const app = express();',
+      "app.get('/x', async (req, res) => {",
+      "  await readFile(path.resolve('/data', req.params.name));",
+      "  res.send('ok');",
+      '});',
+      '',
+    ].join('\n'),
+    'src/other.ts':
+      "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\nexport const x = readFileSync;\n",
+  });
+  const fix = (): ReturnType<typeof spawnSync> =>
+    spawnSync(process.execPath, [bin, 'fix', '--all', '--json', '--no-format'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 120_000,
+      env: { ...process.env, NO_COLOR: '1' },
+    });
+  const first = fix();
+  assert.equal(first.status, 0, String(first.stderr));
+  const report = JSON.parse(String(first.stdout));
+  const applied = new Set(report.applied.map((finding: Finding) => finding.ruleId));
+  for (const ruleId of ['async-route-unhandled-rejection', 'path-traversal', 'unused-import'])
+    assert.ok(applied.has(ruleId), ruleId);
+  assert.deepEqual(report.notApplied, []);
+  const handlerText = fs.readFileSync(path.join(root, 'src/promises.ts'), 'utf8');
+  assert.match(handlerText, /^ {2}try \{$/m);
+  assert.match(handlerText, /^ {4}await readFile\(path\.resolve\('\/data', path\.basename\(req\.params\.name\)\)\);$/m);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'src/other.ts'), 'utf8'), /join/);
+
+  const second = fix();
+  assert.equal(second.status, 0, String(second.stderr));
+  const rerun = JSON.parse(String(second.stdout));
+  assert.equal(rerun.changedFiles, 0);
+  assert.equal(fs.readFileSync(path.join(root, 'src/promises.ts'), 'utf8'), handlerText);
+});
+
+test('syntax-refused deferred fixes do not use up the passes a valid fix needs', (context) => {
+  const original = 'export const value = 1;\n';
+  const root = tempProject(context, { 'route.ts': original });
+  const rewrite = (id: string, after: string) =>
+    convergenceFinding(id, [{ file: 'route.ts', line: 1, before: 'export const value = 1;', after }]);
+  const invalid = ['first', 'second', 'third', 'fourth'].map((id) => rewrite(id, `export const ${id} = (;`));
+  const valid = rewrite('valid', 'export const value = 2;');
+
+  const result = applyBulkFixes([...invalid, valid], root, { verifyTypes: false });
+
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['valid'],
+  );
+  assert.equal(result.refused.length, invalid.length);
+  for (const { reason } of result.refused) assert.match(reason, /would introduce a syntax error/);
+  assert.equal(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), 'export const value = 2;\n');
+});
+
+test('a type error seen in the rejected batch is still checked while that batch is split', (context) => {
+  const route = "import { readC } from './reader.js';\nexport const result = readC();\n";
+  const reader = 'export function readA() {\n  return 1;\n}\nexport function readC() {\n  return 1;\n}\n';
+  const helper = "export function helper() {\n  return 'old';\n}\n";
+  const consumer =
+    "import { readA } from './reader.js';\nexport const fromA: number = readA();\nexport const label = 'old';\n";
+  const root = tempProject(context, {
+    'tsconfig.json': typedProjectConfig,
+    'route.ts': route,
+    'reader.ts': reader,
+    'helper.ts': helper,
+    'consumer.ts': consumer,
+  });
+  const wrap = (file: string, line: number, statement: string) => ({
+    file,
+    line,
+    before: statement,
+    after: `  try {
+  ${statement}
+  } finally {}`,
+  });
+  const wrapper = convergenceFinding('wrapper', [
+    wrap('reader.ts', 2, '  return 1;'),
+    wrap('reader.ts', 5, '  return 1;'),
+    wrap('helper.ts', 2, "  return 'old';"),
+    {
+      file: 'route.ts',
+      line: 2,
+      before: 'export const result = readC();',
+      after: 'export const result: number = readC();',
+    },
+  ]);
+  const breaksConsumer = convergenceFinding('breaks-consumer', [
+    { file: 'reader.ts', line: 2, before: '  return 1;', after: "  return 'changed';" },
+  ]);
+  const independent = convergenceFinding('independent', [
+    { file: 'helper.ts', line: 2, before: "  return 'old';", after: "  return 'new';" },
+    { file: 'consumer.ts', line: 3, before: "export const label = 'old';", after: "export const label = 'new';" },
+  ]);
+  const breaksRoute = convergenceFinding('breaks-route', [
+    { file: 'reader.ts', line: 5, before: '  return 1;', after: "  return 'changed';" },
+  ]);
+
+  const result = applyBulkFixes([wrapper, breaksConsumer, independent, breaksRoute], root);
+
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper', 'independent'],
+  );
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['breaks-consumer', 'breaks-route'],
+  );
+  assert.match(result.refused[0].reason, /consumer[.]ts: the fix would introduce a type error [(]TS2322:/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8'), /changed/);
+});
+
+test('formatting that would introduce a type error is not written', (context) => {
+  const original = [
+    'declare function takesNumber(value: number): void;',
+    'export function run() {',
+    '  // @ts-expect-error',
+    "  takesNumber('old');",
+    '}',
+    '',
+  ].join('\n');
+  const root = tempProject(context, {
+    'tsconfig.json': typedProjectConfig,
+    'route.ts': original,
+    '.prettierrc': '{"singleQuote":true,"printWidth":70}',
+  });
+  linkLoadwisePrettier(root);
+  const replacement = "  takesNumber('a string literal long enough to push the argument past the print width');";
+  const finding = convergenceFinding('long-argument', [
+    { file: 'route.ts', line: 4, before: "  takesNumber('old');", after: replacement },
+  ]);
+
+  const result = applyBulkFixes([finding], root, { format: true });
+
+  assert.deepEqual(result.refused, []);
+  assert.equal(
+    fs.readFileSync(path.join(root, 'route.ts'), 'utf8'),
+    original.replace("  takesNumber('old');", replacement),
+  );
+});
+
+test('a file without a byte order mark does not gain one', (context) => {
+  const root = tempProject(context, {
+    'a.ts': "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\n",
+  });
+  const file = path.join(root, 'a.ts');
+  applyBulkFixes([unusedImportFix(file)], root, { verifyTypes: false });
+  assert.equal(fs.readFileSync(file, 'utf8'), "import { readFileSync } from 'node:fs';\n");
+});

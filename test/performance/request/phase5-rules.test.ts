@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import ts from 'typescript';
-import { withProgram } from '../helpers.js';
+import { lint, withProgram } from '../helpers.js';
 import { collectPhase5PerfFindings } from '../../../lib/performance/request/phase5-rules.js';
 import { typeFromPackage } from '../../../lib/performance/analysis/package-types.js';
 import type { Node, SourceFile } from 'typescript';
@@ -294,6 +294,47 @@ test('node-event-listener-leak stays quiet for req/res listeners, cleanup, or { 
   assert.equal(findingsFor(withOnce, 'node-event-listener-leak').length, 0);
 });
 
+test('node-event-listener-leak distinguishes fixed registration lists from repeated or mutable lists', () => {
+  const setup = `export {};
+    declare const emitter: { on(event: string, listener: () => void): void };
+    const signals = ['start', 'stop'];`;
+  const register = `signals.forEach(signal => emitter.on(signal, () => {}));`;
+  const listenerFindings = (source: string, files: FileMap = {}) =>
+    lint(source, files).filter((finding) => finding.ruleId === 'node-event-listener-leak');
+  assert.equal(listenerFindings(`${setup}\n${register}`).length, 0);
+  assert.equal(listenerFindings(`${setup}\nfor (const signal of signals) { emitter.on(signal, () => {}); }`).length, 0);
+  assert.equal(listenerFindings(`${setup}\nfor (const task of getTasks()) { ${register} }`).length, 1);
+  assert.equal(
+    listenerFindings(`${setup}\nexport function addSignal(name: string) { signals.push(name); }\n${register}`).length,
+    1,
+  );
+  assert.equal(listenerFindings(`${setup}\nexport { signals };\n${register}`).length, 1);
+
+  assert.equal(
+    listenerFindings(`${setup}\nexport function handler(req: unknown, res: unknown) { ${register} }`).length,
+    1,
+  );
+  assert.equal(listenerFindings(`${setup}\n['ready'].forEach(signal => emitter.on(signal, () => {}));`).length, 0);
+
+  const exposed = `${setup}
+    signals.forEach((signal, index, list) => {
+      list.push(signal);
+      emitter.on(signal, () => {});
+    });`;
+  assert.equal(listenerFindings(exposed).length, 1);
+});
+
+test('node-event-listener-leak keeps findings when a sibling script can mutate a global list', () => {
+  const setup = `declare const emitter: { on(event: string, listener: () => void): void };`;
+  const list = `const signals = ['start', 'stop'];`;
+  const register = `signals.forEach(signal => emitter.on(signal, () => {}));`;
+  const scripts = { 'package.json': '{"type":"commonjs"}', 'add-signal.ts': 'signals.push("ready");' };
+  const listenerFindings = (source: string) =>
+    lint(source, scripts).filter((finding) => finding.ruleId === 'node-event-listener-leak');
+  assert.equal(listenerFindings(`${setup} ${list} ${register}`).length, 1);
+  assert.equal(listenerFindings(`${setup} { ${list} ${register} }`).length, 0);
+});
+
 // --- 6. json-stringify-in-loop -------------------------------------------------------------------
 
 test('json-stringify-in-loop flags JSON.stringify inside statement and array loops', () => {
@@ -304,10 +345,129 @@ test('json-stringify-in-loop flags JSON.stringify inside statement and array loo
   }`;
   assert.equal(findingsFor(forLoop, 'json-stringify-in-loop').length, 1);
 
-  const mapLoop = `export function serializeAll(items: unknown[]) {
-    return items.map((item) => JSON.stringify(item));
+  const mapLoop = `export function serializeAll(items: unknown[], settings: unknown) {
+    return items.map(() => (JSON)['stringify'](settings));
   }`;
-  assert.equal(findingsFor(mapLoop, 'json-stringify-in-loop').length, 1);
+  assert.equal(lint(mapLoop).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 1);
+});
+
+test('json-stringify-in-loop ignores per-item mapping, push and write output', () => {
+  const source = `export function serializeLabels(
+    items: { label: string }[],
+    writer: { write: (output: string) => void },
+  ) {
+    const lines = items.map(({ label }, index) => JSON.stringify({ label, index }));
+    for (const { label } of items) {
+      lines.push(JSON.stringify(label));
+      writer.write(JSON.stringify(label) + '\\n');
+    }
+    return lines;
+  }`;
+  assert.equal(lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop leaves locally shadowed JSON implementations alone', () => {
+  const source = `export function recordLabels(JSON: { stringify: (value: string) => void }, labels: string[]) {
+    for (const label of labels) JSON.stringify(label);
+  }`;
+  assert.equal(lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop follows immutable item aliases while reporting aliases of invariant values', () => {
+  const source = `export function serialize(items: string[], settings: object) {
+    const lines: string[] = [];
+    for (const item of items) {
+      const itemAlias = item;
+      const output = itemAlias;
+      const shared = settings;
+      lines.push(JSON.stringify({ output }));
+      lines.push(JSON.stringify(shared));
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [8],
+  );
+});
+
+test('json-stringify-in-loop reports invariant classic for initializers and allows mutable counters', () => {
+  const source = `export function serialize(length: number, settings: object) {
+    const lines: string[] = [];
+    let index = 0;
+    for (const shared = settings; index < length; index += 1) {
+      lines.push(JSON.stringify(shared));
+    }
+    for (let counter = 0; counter < length; counter += 1) {
+      lines.push(JSON.stringify(counter));
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5],
+  );
+});
+
+test('json-stringify-in-loop distinguishes one-time initializers from repeated inner and body work', () => {
+  const source = `export function serialize(count: number, settings: object, consume: (value: unknown) => void) {
+    for (let index = JSON['stringify'](settings).length; index < count; index += 1) consume(index);
+    for (let outer = 0; outer < count; outer += 1) {
+      for (let inner = JSON['stringify'](settings).length; inner < count; inner += 1) consume(inner);
+      consume(JSON['stringify'](settings));
+    }
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [4, 5],
+  );
+});
+
+test('json-stringify-in-loop follows assigned items and per-item object aliases', () => {
+  const source = `export function serialize(items: { id: string }[], settings: object) {
+    const lines: string[] = [];
+    let item: { id: string };
+    for (item of items) {
+      const perItem = { id: item.id, fixed: settings, item };
+      const invariant = { settings };
+      lines.push(JSON.stringify(item));
+      lines.push(JSON.stringify(perItem));
+      lines.push(JSON.stringify(invariant));
+      lines.push(JSON.stringify(perItem.fixed));
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [9, 10],
+  );
+});
+
+test('json-stringify-in-loop follows only the selected field of a fresh object alias', () => {
+  const source = `export function serialize(items: { id: string }[], settings: string) {
+    const lines: string[] = [];
+    for (const item of items) {
+      const selected = { id: item.id, fixed: settings };
+      lines.push(JSON.stringify(selected.id));
+      const sibling = { id: item.id, fixed: settings };
+      lines.push(JSON.stringify(sibling['fixed']));
+      const mutated = { id: item.id };
+      mutated.id = settings;
+      lines.push(JSON.stringify(mutated.id));
+      const reordered = { id: item.id };
+      lines.push((reordered.id = settings, JSON.stringify(reordered.id)));
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [7, 10, 12],
+  );
 });
 
 test('json-stringify-in-loop stays quiet outside loops and in test files', () => {

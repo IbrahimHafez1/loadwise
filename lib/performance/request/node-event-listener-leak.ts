@@ -1,0 +1,189 @@
+import { ts } from '../engine/compiler.js';
+import { enclosingRequestHandler } from './request-handlers.js';
+import { propertyName } from '../schema/ts-helpers.js';
+import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { ARRAY_LOOP_METHODS, containsMatchingNode, enclosingLoop, valueSymbol } from './phase5-ast.js';
+import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
+
+const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
+const EVENT_REMOVE_METHODS = new Set(['off', 'removeListener', 'removeEventListener']);
+const LIFECYCLE_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'onMounted', 'onBeforeMount']);
+const REQUEST_SCOPED_EMITTERS = new Set([
+  'req',
+  '_req',
+  'request',
+  '_request',
+  'res',
+  '_res',
+  'response',
+  '_response',
+  'reply',
+  '_reply',
+  'socket',
+  'stream',
+]);
+
+function hasOnceOrSignalOption(call: CallExpression): boolean {
+  const options = call.arguments[2];
+  if (!options) return false;
+  const expr = ts.skipOuterExpressions(options);
+  if (!ts.isObjectLiteralExpression(expr)) return false;
+  return expr.properties.some((prop) => {
+    const name = propertyName(prop);
+    if (name === 'signal') return true;
+    return name === 'once' && ts.isPropertyAssignment(prop) && prop.initializer.kind === ts.SyntaxKind.TrueKeyword;
+  });
+}
+
+function enclosingHookCallback(node: Node): Node | undefined {
+  let current: Node | undefined = node.parent;
+  while (current) {
+    if (
+      (ts.isArrowFunction(current) || ts.isFunctionExpression(current)) &&
+      current.parent &&
+      ts.isCallExpression(current.parent)
+    ) {
+      const hookCallee = ts.skipOuterExpressions(current.parent.expression);
+      if (ts.isIdentifier(hookCallee) && LIFECYCLE_HOOKS.has(hookCallee.text)) {
+        return current;
+      }
+    }
+    current = current.parent;
+  }
+  return undefined;
+}
+
+function hasListenerCleanup(scope: Node): boolean {
+  return containsMatchingNode(
+    scope,
+    (node) =>
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      EVENT_REMOVE_METHODS.has(node.expression.name.text),
+    false,
+  );
+}
+
+function isLiteralList(node: Expression | undefined): boolean {
+  const value = unwrapExpression(node);
+  return (
+    value !== undefined &&
+    ts.isArrayLiteralExpression(value) &&
+    value.elements.every((element) => ts.isStringLiteralLike(element) || ts.isNumericLiteral(element))
+  );
+}
+
+// Array callbacks can receive the collection itself. Keep the finding if we cannot rule out that escape.
+function readsListByIteration(call: CallExpression): boolean {
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !ARRAY_LOOP_METHODS.has(callee.name.text)) return false;
+  const [callback] = call.arguments;
+  if (!callback || !ts.isArrowFunction(callback)) return false;
+  const listParameterIndex = callee.name.text === 'reduce' ? 3 : 2;
+  return (
+    callback.parameters.length <= listParameterIndex &&
+    !callback.parameters.some((parameter) => parameter.dotDotDotToken)
+  );
+}
+
+function isIterationUse(reference: Identifier): boolean {
+  const parent = reference.parent;
+  if (ts.isForOfStatement(parent)) return parent.expression === reference;
+  return (
+    ts.isPropertyAccessExpression(parent) &&
+    parent.expression === reference &&
+    ts.isCallExpression(parent.parent) &&
+    parent.parent.expression === parent &&
+    readsListByIteration(parent.parent)
+  );
+}
+
+// Require an explicit module marker before treating a top-level binding as file-local.
+function hasModuleSyntax(sourceFile: SourceFile): boolean {
+  return sourceFile.statements.some(
+    (statement) =>
+      ts.isImportDeclaration(statement) ||
+      (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) ||
+      ts.isExportDeclaration(statement) ||
+      ts.isExportAssignment(statement) ||
+      (ts.canHaveModifiers(statement) &&
+        ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)),
+  );
+}
+
+function isConstantList(expression: Expression, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(expression);
+  if (isLiteralList(value)) return true;
+  if (!ts.isIdentifier(value)) return false;
+  const symbol = valueSymbol(value, checker);
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  const list = declaration.parent;
+  if ((list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
+  const sourceFile = value.getSourceFile();
+  if (list.parent.parent === sourceFile && !hasModuleSyntax(sourceFile)) return false;
+  if (declaration.getSourceFile() !== sourceFile || !isLiteralList(declaration.initializer)) return false;
+  if (
+    ts.isVariableStatement(list.parent) &&
+    list.parent.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  ) {
+    return false;
+  }
+
+  const declaredName = declaration.name;
+  return !containsMatchingNode(
+    sourceFile,
+    (node) =>
+      ts.isIdentifier(node) &&
+      node.text === declaredName.text &&
+      node !== declaredName &&
+      (valueSymbol(node, checker) === symbol || ts.isExportSpecifier(node.parent)) &&
+      !isIterationUse(node),
+    false,
+  );
+}
+
+function iteratesConstantList(loop: Node, checker: CheckerAdapter): boolean {
+  if (ts.isForOfStatement(loop)) return isConstantList(loop.expression, checker);
+  return (
+    ts.isCallExpression(loop) &&
+    ts.isPropertyAccessExpression(loop.expression) &&
+    readsListByIteration(loop) &&
+    isConstantList(loop.expression.expression, checker)
+  );
+}
+
+function repeatingLoop(node: Node, checker: CheckerAdapter): Node | undefined {
+  let loop = enclosingLoop(node);
+  while (loop && iteratesConstantList(loop, checker)) loop = enclosingLoop(loop);
+  return loop;
+}
+
+function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRuleContext): void {
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !EVENT_ADD_METHODS.has(callee.name.text)) return;
+  if (callee.name.text === 'addEventListener' && hasOnceOrSignalOption(call)) return;
+  const hook = enclosingHookCallback(call);
+  const loop = repeatingLoop(call, context.checker);
+  const handler = enclosingRequestHandler(call);
+  if (!hook && !loop && !handler) return;
+  if (
+    handler &&
+    !loop &&
+    !hook &&
+    ts.isIdentifier(callee.expression) &&
+    REQUEST_SCOPED_EMITTERS.has(callee.expression.text)
+  ) {
+    return;
+  }
+  const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);
+  if (cleanupScope && hasListenerCleanup(cleanupScope)) return;
+  context.report(
+    call,
+    'node-event-listener-leak',
+    'Event listener registered inside a repeated or per-request context without matching cleanup leaks listeners over time.',
+  );
+}
+
+export { checkNodeEventListenerLeak };

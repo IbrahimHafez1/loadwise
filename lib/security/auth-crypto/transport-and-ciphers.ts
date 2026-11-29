@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
-import { effectiveProperty, staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import { effectiveProperty, isUnshadowedGlobal, staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import {
   fileMentions,
   libraryFunction,
@@ -20,6 +20,7 @@ import type {
   Expression,
   Identifier,
   Node,
+  ObjectLiteralElementLike,
   PropertyAssignment,
   ShorthandPropertyAssignment,
   SourceFile,
@@ -214,6 +215,38 @@ function isSetTrueLater(
   return settingValue(effective, checker) === true;
 }
 
+// Whether a replacement leaves this setting nothing to report: true, a false one that is reported where
+// it is written (which a computed key is not), or no value, which keeps verification on.
+function isSafeReplacement(replacement: ObjectLiteralElementLike, checker: CheckerAdapter) {
+  if (ts.isSetAccessorDeclaration(replacement)) return true;
+  if (ts.isShorthandPropertyAssignment(replacement)) return settingValue(replacement, checker) !== undefined;
+  if (!ts.isPropertyAssignment(replacement)) return false;
+  const value = ts.skipOuterExpressions(replacement.initializer);
+  if (ts.isVoidExpression(value) || (ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker)))
+    return true;
+  const known = settingValue(replacement, checker);
+  return known === true || (known === false && propertyKeyName(replacement.name) !== undefined);
+}
+
+// `{ ...{ rejectUnauthorized: false }, rejectUnauthorized: true }`: an object the literal is spread
+// into replaces the setting, so this property never takes effect.
+function isReplacedByEnclosingObject(
+  property: PropertyAssignment | ShorthandPropertyAssignment,
+  key: string,
+  checker: CheckerAdapter,
+) {
+  let value: Node = property.parent;
+  for (;;) {
+    while (ts.isOuterExpression(value.parent)) value = value.parent;
+    if (!ts.isSpreadAssignment(value.parent)) return false;
+    const enclosing = value.parent.parent;
+    const effective = effectiveProperty(enclosing, key);
+    if (effective && effective !== 'unknown' && effective !== property && isSafeReplacement(effective, checker))
+      return true;
+    value = enclosing;
+  }
+}
+
 function inlineOptions(node: Node) {
   const object = ts.skipOuterExpressions(node);
   if (!ts.isObjectLiteralExpression(object)) return;
@@ -306,7 +339,8 @@ function checkTlsProperty(property: PropertyAssignment | ShorthandPropertyAssign
   const key = propertyKeyName(property.name);
   if (key === undefined || !verificationOptions.has(key)) return;
   if (settingValue(property, context.checker) !== false || isSetTrueLater(property, key, context.checker)) return;
-  if (isOverriddenAtEveryUse(property, key, context)) return;
+  if (isReplacedByEnclosingObject(property, key, context.checker) || isOverriddenAtEveryUse(property, key, context))
+    return;
   reportTlsOverride(property, context);
 }
 
