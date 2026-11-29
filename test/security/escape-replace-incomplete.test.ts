@@ -156,6 +156,7 @@ test('escape-replace-incomplete preserves reads before a containing assignment w
   assertQuiet([
     String.raw`export function formatCell(cell: string) { cell = cell.replaceAll('\\', '\\\\'); cell = cell.replaceAll('|', '\\|'); return cell; }`,
     String.raw`export function formatCell(cell: string) { cell = cell.replaceAll('\\', '\\\\'); cell = cell.trim(); return cell.replaceAll('|', '\\|'); }`,
+    String.raw`export function formatCell(cell: string, plain: string) { cell = cell.replaceAll('\\', '\\\\'); cell = (cell.replaceAll('|', '\\|'), cell = plain); return cell; }`,
   ]);
   assertReported(
     [

@@ -202,8 +202,24 @@ function priorBindingValue(variable: Identifier, context: SecurityRuleContext): 
   if (!block) return;
   const ownAssignment = simpleAssignment(statement);
   const reads = ownAssignment && ts.isIdentifier(unwrap(ownAssignment.left)) ? ownAssignment.right : statement;
-  if (isReassigned(reads, symbol, context.checker)) return;
+  if (hasWriteBeforeRead(reads, variable, symbol, context)) return;
   return enclosingBindingValue(block, statement, symbol, context);
+}
+
+// Comma operands evaluate in order. Other expression shapes retain the conservative write check.
+function hasWriteBeforeRead(reads: Node, variable: Identifier, symbol: SymbolAdapter, context: SecurityRuleContext) {
+  let operand = reads;
+  while (ts.isExpression(operand)) {
+    const expression = unwrap(operand);
+    if (!ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.CommaToken) break;
+    if (variable.end <= expression.left.end) {
+      operand = expression.left;
+      continue;
+    }
+    if (isReassigned(expression.left, symbol, context.checker)) return true;
+    operand = expression.right;
+  }
+  return isReassigned(operand, symbol, context.checker);
 }
 
 function simpleAssignment(statement: Node) {

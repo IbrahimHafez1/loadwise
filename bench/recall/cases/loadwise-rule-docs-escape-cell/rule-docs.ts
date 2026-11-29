@@ -73,3 +73,15 @@ export function formatAfterLongChain(cell: string) {
     .trim()
     .replaceAll('|', '\\|');
 }
+
+export function formatBeforeCommaWrite(cell: string, plain: string) {
+  cell = cell.replaceAll('\\', '\\\\');
+  cell = (cell.replaceAll('|', '\\|'), (cell = plain));
+  return cell;
+}
+
+export function formatAfterCommaWrite(cell: string, plain: string) {
+  cell = cell.replaceAll('\\', '\\\\');
+  cell = ((cell = plain), cell.replaceAll('|', '\\|'));
+  return cell;
+}
