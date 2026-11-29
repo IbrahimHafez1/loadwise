@@ -232,6 +232,17 @@ function forgetWritten(target: Node, checker: CheckerAdapter, aliases: Aliases) 
   });
 }
 
+// Whether evaluating `node` takes a value apart, as in `const { size } = value` or `[first] = list`.
+function destructures(node: Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  if (ts.isVariableDeclaration(node) && !ts.isIdentifier(node.name)) return true;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    const target = node.left;
+    if (ts.isObjectLiteralExpression(target) || ts.isArrayLiteralExpression(target)) return true;
+  }
+  return Boolean(ts.forEachChild(node, (child) => destructures(child) || undefined));
+}
+
 // Writes other than `name = value`, such as `[alias] = [[]]`, `alias &&= copy` or `for (alias of lists)`.
 function forgetOverwritten(node: Node, checker: CheckerAdapter, aliases: Aliases) {
   const parent = node.parent;
@@ -735,6 +746,8 @@ function walkRunningCode(
     // What the callback assigns to its aliases is followed while it is read, then undone.
     tryPath(aliases, () => {
       for (const evaluation of step.evaluated) {
+        // A pattern's reads, keys and defaults can write or throw, and are not followed.
+        if (destructures(evaluation)) break;
         const value = ts.isVariableDeclaration(evaluation) ? evaluation.initializer : evaluation;
         if (!value) continue;
         const operation = unwrapExpression(value);
