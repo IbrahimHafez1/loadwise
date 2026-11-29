@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { scanDependencies } from '../../lib/security/deps/scan.js';
@@ -15,6 +13,7 @@ import type { TestContext } from 'node:test';
 import type { OsvRecord, VulnerabilityLookupOptions } from '../../lib/security/types/osv-vulnerability.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { FakeOsvCall } from '../types/osv-fake.js';
+import { tempDirectory, tempProject } from '../shared/temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const dayMs = 24 * 60 * 60 * 1000;
@@ -138,13 +137,7 @@ const yarnBerryLock = `__metadata:
 `;
 
 function project(context: TestContext, files: Record<string, string>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-deps-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries({ 'package.json': manifest, ...files })) {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), text);
-  }
-  return root;
+  return tempProject(context, { 'package.json': manifest, ...files }, { prefix: 'loadwise-deps-' });
 }
 
 // The finding of a dependency scan for one package; `package` is detail the scan attaches to its
@@ -208,9 +201,7 @@ function fakeOsv(vulnerabilitiesByPackage: Record<string, OsvRecord[]>) {
 }
 
 function cacheDirectory(context: TestContext) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-deps-cache-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return directory;
+  return tempDirectory(context, 'loadwise-deps-cache-');
 }
 
 function scanOptionsFor(

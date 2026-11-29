@@ -45,7 +45,7 @@ The CLI and checkers are TypeScript (`.ts`) compiled by `npm run build` to ES mo
 
 - Add checker code to the existing topic under `lib/<checker>/`, such as `lib/performance/request/` or `lib/security/exposure/`. Keep each rule and its implementation helpers in the topic that owns the behavior.
 - Keep a helper next to its callers. Use `lib/shared/` when multiple checkers share the same behavior, and place the helper in the existing topic, such as `analysis/`, `fix/`, or `reporting/`. Keep checker-specific policy in the checker.
-- Put tests under `test/<checker>/` in the closest matching topic. If a regular test falls outside the patterns in `scripts/run-tests.ts`, update the runner.
+- Put tests under `test/<checker>/` in the closest matching topic. If a regular test falls outside the existing patterns, update `scripts/test-files.ts`.
 
 ## Benchmarks
 
