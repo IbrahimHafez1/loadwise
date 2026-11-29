@@ -24,7 +24,7 @@ const oneOffTaskPath =
   /(?:^|\/)(?:[\w.-]*(?:release|generator|scaffold)[\w.-]*|create-[\w-]+)\/|(?:^|\/)(?:export|generate|make|backup|migrate|seed|release)[A-Z_.-][^/]*$/;
 const applicationType = /^(?:Nest\w*Application|INestApplication\w*)$/;
 const projectRootMarkers = ['package.json', 'tsconfig.json', 'jsconfig.json'];
-const rootRelativePaths = new Map<string, string>();
+const rootRelativePaths = new Map<string, string | null>();
 const unitRunners = new Set(['node:test', 'vitest', '@jest/globals', 'mocha']);
 const serialRegistrations = new Set(['it', 'test', 'before', 'after', 'beforeAll', 'afterAll']);
 const promiseCombinators = new Set(['all', 'allSettled', 'any', 'race']);
@@ -308,7 +308,7 @@ function tempProjectRoot(directory: string): string | undefined {
   }
 }
 
-function computeRootRelativePath(fileName: string): string {
+function computeRootRelativePath(fileName: string): string | null {
   const absolute = path.resolve(fileName);
   const directory = path.dirname(absolute);
   const repositoryRoot = ancestorWith(directory, ['.git']);
@@ -318,17 +318,26 @@ function computeRootRelativePath(fileName: string): string {
     return toForwardSlashes(fromWorkingDirectory);
   }
   const root = ancestorWith(directory, projectRootMarkers) ?? tempProjectRoot(directory);
-  return root ? toForwardSlashes(path.relative(root, absolute)) : path.basename(absolute);
+  return root ? toForwardSlashes(path.relative(root, absolute)) : null;
 }
 
 // The file's path inside its repository (or the directory being scanned), so the folders above the
 // project never count.
-function rootRelativePath(fileName: string): string {
+function scopedRelativePath(fileName: string): string | null {
   const known = rootRelativePaths.get(fileName);
   if (known !== undefined) return known;
   const computed = computeRootRelativePath(fileName);
   rootRelativePaths.set(fileName, computed);
   return computed;
+}
+
+function rootRelativePath(fileName: string): string {
+  return scopedRelativePath(fileName) ?? path.basename(fileName);
+}
+
+// Explicit files can have no project or scan directory. Preserve their directory test exemptions.
+function testRelativePath(fileName: string): string {
+  return scopedRelativePath(fileName) ?? fileName;
 }
 
 function pathContext(call: CallExpression, isRepeated: (node: Node) => boolean): string | undefined {
@@ -455,4 +464,4 @@ function contextualReason(
   return owner ? ownerContext(call, context, moduleName, owner) : undefined;
 }
 
-export { contextualReason, privateProcessEntries, requiredModule, rootRelativePath };
+export { contextualReason, privateProcessEntries, requiredModule, rootRelativePath, testRelativePath };

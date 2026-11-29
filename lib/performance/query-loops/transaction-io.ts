@@ -1,7 +1,7 @@
 import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import { ts } from '../engine/compiler.js';
 import { modulePathOf } from '../analysis/call-syntax.js';
-import { rootRelativePath } from '../request/node-fs-context.js';
+import { testRelativePath } from '../request/node-fs-context.js';
 import { isFunctionLikeDeclaration } from '../request/request-handlers.js';
 import type {
   CallExpression,
@@ -463,7 +463,7 @@ function message(work: FoundWork, call: CallExpression, manager: string | undefi
 }
 
 function check(node: CallExpression, context: PerformanceRuleContext): void {
-  if (!isAwaited(node) || testPathKindInProject(node.getSourceFile().fileName, rootRelativePath)) return;
+  if (!isAwaited(node) || testPathKindInProject(node.getSourceFile().fileName, testRelativePath)) return;
   const transaction = enclosingTransaction(node, context.checker);
   if (!transaction || receivesClient(node, transaction.client)) return;
   const work =

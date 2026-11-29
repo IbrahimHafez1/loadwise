@@ -1,5 +1,5 @@
 import { ts } from '../engine/compiler.js';
-import { rootRelativePath } from './node-fs-context.js';
+import { rootRelativePath, testRelativePath } from './node-fs-context.js';
 import {
   classifyExecutionContext,
   hasUseClientDirective,
@@ -163,7 +163,7 @@ function readsBrowserGlobalOnLoad(sourceFile: SourceFile, checker: CheckerAdapte
 // Browser code and test files talk to their own servers; a missing timeout there is not a server
 // hazard.
 function isClientFile(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
-  if (testPathKindInProject(sourceFile.fileName, rootRelativePath) !== undefined) return true;
+  if (testPathKindInProject(sourceFile.fileName, testRelativePath) !== undefined) return true;
   const known = clientFiles.get(sourceFile);
   if (known !== undefined) return known;
   const fileName = sourceFile.fileName.replaceAll('\\', '/');
