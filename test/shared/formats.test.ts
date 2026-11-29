@@ -111,7 +111,7 @@ test('SARIF registers every security rule and formats security findings at warni
   for (const { id, shortDescription, helpUri } of run.tool.driver.rules) {
     assert.match(shortDescription.text, /^[^\n]{10,140}\.$/);
     assert.equal(shortDescription.text, descriptionBySecurityRule[id]);
-    assert.equal(helpUri, `https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/${id}.md`);
+    assert.equal(helpUri, `https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/security/${id}.md`);
   }
   assert.deepEqual(
     run.tool.driver.rules.map(({ id }: SarifRule) => id),

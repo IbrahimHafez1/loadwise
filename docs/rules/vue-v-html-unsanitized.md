@@ -1,23 +1,3 @@
----
-id: vue-v-html-unsanitized
-title: vue-v-html-unsanitized
-description: "A Vue render function binds unsanitized dynamic HTML to innerHTML."
-checker: security
-group: "Rules"
-impact: high
-fixable: manual
----
+<!-- loadwise:rule-alias -->
 
-## What it flags
-
-A Vue render function binds unsanitized dynamic HTML to innerHTML.
-
-## Configuration
-
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
-
-```json
-{
-  "rules": { "vue-v-html-unsanitized": "off" }
-}
-```
+[Read the `vue-v-html-unsanitized` rule](security/vue-v-html-unsanitized.md).

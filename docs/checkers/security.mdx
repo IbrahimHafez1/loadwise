@@ -20,78 +20,78 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 {/* loadwise:rules:start checker=security group=rules */}
 
-- [`angular-bypass-security-trust`](/rules/angular-bypass-security-trust) (high): DomSanitizer.bypassSecurityTrust\* is called on a dynamic value, which turns off Angular's built-in sanitization.
-- [`auth-route-without-rate-limit`](/rules/auth-route-without-rate-limit) (medium): A login, signup or password-reset route has no rate limiter.
-- [`bcrypt-low-cost`](/rules/bcrypt-low-cost) (medium): A bcrypt password hash uses a work factor below the recommended minimum.
-- [`client-env-secret-exposed`](/rules/client-env-secret-exposed) (critical): A secret-named env variable is read under a browser prefix (NEXT_PUBLIC\_, VITE\_, REACT_APP\_...), so the build ships it to every visitor.
-- [`code-injection`](/rules/code-injection) (critical): Request-controlled input becomes source code evaluated by the application.
-- [`command-injection`](/rules/command-injection) (critical): Request-controlled input reaches a shell command string.
-- [`committed-secret`](/rules/committed-secret) (critical): A tracked file contains a value that appears to be a credential.
-- [`compose-hardcoded-secret`](/rules/compose-hardcoded-secret) (high): A Docker Compose service supplies a secret as a literal environment value.
-- [`cookie-missing-security-flags`](/rules/cookie-missing-security-flags) (high): A sensitive cookie is set without the expected security attributes.
-- [`cors-credentials-any-origin`](/rules/cors-credentials-any-origin) (high): A credentialed CORS response allows arbitrary origins.
-- [`cors-origin-regex-unanchored`](/rules/cors-origin-regex-unanchored) (medium): A CORS origin regex also accepts look-alike hosts.
-- [`database-error-in-response`](/rules/database-error-in-response) (medium): An HTTP response includes a raw database error message.
-- [`dockerfile-add-remote-url`](/rules/dockerfile-add-remote-url) (medium): A Dockerfile ADD instruction retrieves a resource from a remote URL.
-- [`dockerfile-runs-as-root`](/rules/dockerfile-runs-as-root) (medium): The final image selects root or inherits an unverified base-image user.
-- [`dockerfile-secret-in-build`](/rules/dockerfile-secret-in-build) (high): A Dockerfile exposes a secret through a build argument or environment variable.
-- [`dockerfile-unpinned-base-image`](/rules/dockerfile-unpinned-base-image) (low): A Dockerfile uses a base image reference that can change between builds.
-- [`dom-xss-sink`](/rules/dom-xss-sink) (high): Untrusted or dynamic HTML reaches innerHTML, outerHTML, insertAdjacentHTML, document.write or createContextualFragment (DOM XSS).
-- [`drizzle-scope-unverified`](/rules/drizzle-scope-unverified) (high): A Drizzle operation lacks the row scope required by the declared policy.
-- [`drizzle-sql-raw-dynamic`](/rules/drizzle-sql-raw-dynamic) (critical): A dynamic SQL fragment reaches Drizzle without parameter binding.
-- [`error-stack-in-response`](/rules/error-stack-in-response) (medium): An HTTP response includes an internal error stack.
-- [`express-cookie-auth-missing-csrf`](/rules/express-cookie-auth-missing-csrf) (high): Cookie-based session or auth is paired with state-changing routes without CSRF protection or `sameSite: "strict"`.
-- [`express-missing-helmet`](/rules/express-missing-helmet) (low): The Express or NestJS server starts without helmet security headers middleware (contextual: a proxy may set them).
-- [`frontend-storage-secret-token`](/rules/frontend-storage-secret-token) (medium): A token, JWT, password or API key is stored in localStorage or sessionStorage, readable by any script on the page.
-- [`graphql-batching-unbounded`](/rules/graphql-batching-unbounded) (medium): GraphQL query batching is enabled without a batch size, query depth, or cost/complexity limit.
-- [`graphql-introspection-enabled`](/rules/graphql-introspection-enabled) (medium): A GraphQL server explicitly enables schema introspection.
-- [`graphql-query-depth-unbounded`](/rules/graphql-query-depth-unbounded) (medium): A GraphQL server accepts queries of any depth.
-- [`hardcoded-secret`](/rules/hardcoded-secret) (critical): The source supplies a literal credential or cryptographic secret.
-- [`insecure-cipher`](/rules/insecure-cipher) (medium): A cryptographic operation selects an insecure cipher or mode.
-- [`insecure-random-for-secret`](/rules/insecure-random-for-secret) (high): A sensitive token or secret uses a non-cryptographic random source.
-- [`jsx-javascript-url`](/rules/jsx-javascript-url) (high): In React 18 and older or Preact, a URL search parameter or location hash starts a JSX href, action or iframe src (javascript: XSS).
-- [`jwt-decode-for-auth`](/rules/jwt-decode-for-auth) (high): Authentication uses decoded JWT claims without verifying the token signature.
-- [`jwt-none-algorithm`](/rules/jwt-none-algorithm) (critical): JWT signing or verification allows an unsigned token.
-- [`jwt-sign-without-expiry`](/rules/jwt-sign-without-expiry) (medium): A signed JWT has no explicit expiration.
-- [`jwt-verify-without-algorithms`](/rules/jwt-verify-without-algorithms) (high): JWT verification does not restrict the accepted signing algorithms.
-- [`jwt-weak-secret-literal`](/rules/jwt-weak-secret-literal) (high): JWT signing or verification uses a short (\< 32 chars) or weak literal secret susceptible to brute-force forgery.
-- [`knex-raw-dynamic-text`](/rules/knex-raw-dynamic-text) (critical): A dynamic SQL fragment reaches Knex without parameter binding.
-- [`mass-assignment`](/rules/mass-assignment) (high): An unfiltered request body reaches a persistence operation.
-- [`mysql-dynamic-query-text`](/rules/mysql-dynamic-query-text) (critical): Dynamic SQL text reaches a MySQL client without parameter binding.
-- [`nest-validation-without-whitelist`](/rules/nest-validation-without-whitelist) (medium): A NestJS ValidationPipe permits properties outside the validated DTO.
-- [`next-image-any-remote-host`](/rules/next-image-any-remote-host) (medium): A Next.js images.remotePatterns entry sets hostname '\*\*', so the image optimizer fetches and serves any host (open proxy).
-- [`nosql-operator-injection`](/rules/nosql-operator-injection) (high): Request data can introduce query operators into a NoSQL filter.
-- [`open-redirect`](/rules/open-redirect) (medium): An HTTP redirect destination is controlled by request data.
-- [`password-hash-in-response`](/rules/password-hash-in-response) (high): A response returns a user record that still holds its password hash.
-- [`path-traversal`](/rules/path-traversal) (high): Request data controls a filesystem path without a recognized containment check.
-- [`pg-dynamic-query-text`](/rules/pg-dynamic-query-text) (medium): Dynamic SQL text reaches the PostgreSQL client without parameter binding.
-- [`plaintext-password-storage`](/rules/plaintext-password-storage) (critical): A password is stored or written without being hashed.
-- [`postmessage-missing-origin-check`](/rules/postmessage-missing-origin-check) (medium): postMessage targets '\*', or a window message listener reads event.data without checking origin or source.
-- [`prisma-raw-unsafe-dynamic`](/rules/prisma-raw-unsafe-dynamic) (critical): Dynamic SQL text reaches an unsafe Prisma raw-query method.
-- [`prisma-scope-unverified`](/rules/prisma-scope-unverified) (high): A Prisma operation lacks the row scope required by the declared policy.
-- [`prototype-pollution`](/rules/prototype-pollution) (high): Request data can supply keys to a write or merge that can modify an object prototype.
-- [`react-dangerously-set-inner-html`](/rules/react-dangerously-set-inner-html) (high): dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.
-- [`reflected-xss-response`](/rules/reflected-xss-response) (low): An HTML response reflects request data without recognized escaping.
-- [`regex-catastrophic-backtracking`](/rules/regex-catastrophic-backtracking) (high): A regular expression that can backtrack exponentially or in polynomial time runs on request input.
-- [`regex-from-input`](/rules/regex-from-input) (medium): Request input supplies a regular expression pattern without recognized escaping.
-- [`secret-compared-non-constant-time`](/rules/secret-compared-non-constant-time) (medium): A secret is compared with an operation that can vary in timing with its contents.
-- [`secret-in-log`](/rules/secret-in-log) (high): A log statement can expose a credential, token, or other secret.
-- [`secret-in-url-query`](/rules/secret-in-url-query) (medium): A password, token or API key is passed in a URL query string.
-- [`sequelize-dynamic-query-text`](/rules/sequelize-dynamic-query-text) (critical): Dynamic SQL text reaches Sequelize without parameter binding.
-- [`server-action-missing-auth`](/rules/server-action-missing-auth) (high): An exported Next.js Server Action performs work without verifying authentication or session state.
-- [`ssrf-redirect-bypass`](/rules/ssrf-redirect-bypass) (high): An outbound HTTP request with a dynamic URL does not disable redirects, allowing SSRF allowlist bypasses.
-- [`ssrf-request-url`](/rules/ssrf-request-url) (high): Request data controls the destination of a server-side network request.
-- [`storage-object-public-acl`](/rules/storage-object-public-acl) (high): A storage upload makes the object publicly readable.
-- [`template-autoescape-disabled`](/rules/template-autoescape-disabled) (medium): A template engine is configured to render values without HTML escaping.
-- [`template-injection`](/rules/template-injection) (critical): Request data is interpreted as template source rather than a template value.
-- [`tls-verification-disabled`](/rules/tls-verification-disabled) (high): A TLS client skips certificate or server hostname verification.
-- [`typeorm-dynamic-query-text`](/rules/typeorm-dynamic-query-text) (critical): A dynamic SQL fragment reaches TypeORM without parameter binding.
-- [`upload-client-filename`](/rules/upload-client-filename) (medium): A file upload is stored under the original name supplied by the client.
-- [`vm-sandbox-escape`](/rules/vm-sandbox-escape) (critical): Node `vm` or `vm2` executes dynamic code or an untrusted context, risking sandbox escape and host RCE.
-- [`vue-v-html-unsanitized`](/rules/vue-v-html-unsanitized) (high): A Vue render function binds unsanitized dynamic HTML to innerHTML.
-- [`weak-password-hash`](/rules/weak-password-hash) (high): A password is hashed with an algorithm unsuitable for password storage.
-- [`xml-external-entities`](/rules/xml-external-entities) (medium): An XML parser allows processing of external entities.
-- [`zip-slip-extraction`](/rules/zip-slip-extraction) (high): An archive entry controls an extraction path without a recognized containment check.
+- [`angular-bypass-security-trust`](/rules/security/angular-bypass-security-trust) (high): DomSanitizer.bypassSecurityTrust\* is called on a dynamic value, which turns off Angular's built-in sanitization.
+- [`auth-route-without-rate-limit`](/rules/security/auth-route-without-rate-limit) (medium): A login, signup or password-reset route has no rate limiter.
+- [`bcrypt-low-cost`](/rules/security/bcrypt-low-cost) (medium): A bcrypt password hash uses a work factor below the recommended minimum.
+- [`client-env-secret-exposed`](/rules/security/client-env-secret-exposed) (critical): A secret-named env variable is read under a browser prefix (NEXT_PUBLIC\_, VITE\_, REACT_APP\_...), so the build ships it to every visitor.
+- [`code-injection`](/rules/security/code-injection) (critical): Request-controlled input becomes source code evaluated by the application.
+- [`command-injection`](/rules/security/command-injection) (critical): Request-controlled input reaches a shell command string.
+- [`committed-secret`](/rules/security/committed-secret) (critical): A tracked file contains a value that appears to be a credential.
+- [`compose-hardcoded-secret`](/rules/security/compose-hardcoded-secret) (high): A Docker Compose service supplies a secret as a literal environment value.
+- [`cookie-missing-security-flags`](/rules/security/cookie-missing-security-flags) (high): A sensitive cookie is set without the expected security attributes.
+- [`cors-credentials-any-origin`](/rules/security/cors-credentials-any-origin) (high): A credentialed CORS response allows arbitrary origins.
+- [`cors-origin-regex-unanchored`](/rules/security/cors-origin-regex-unanchored) (medium): A CORS origin regex also accepts look-alike hosts.
+- [`database-error-in-response`](/rules/security/database-error-in-response) (medium): An HTTP response includes a raw database error message.
+- [`dockerfile-add-remote-url`](/rules/security/dockerfile-add-remote-url) (medium): A Dockerfile ADD instruction retrieves a resource from a remote URL.
+- [`dockerfile-runs-as-root`](/rules/security/dockerfile-runs-as-root) (medium): The final image selects root or inherits an unverified base-image user.
+- [`dockerfile-secret-in-build`](/rules/security/dockerfile-secret-in-build) (high): A Dockerfile exposes a secret through a build argument or environment variable.
+- [`dockerfile-unpinned-base-image`](/rules/security/dockerfile-unpinned-base-image) (low): A Dockerfile uses a base image reference that can change between builds.
+- [`dom-xss-sink`](/rules/security/dom-xss-sink) (high): Untrusted or dynamic HTML reaches innerHTML, outerHTML, insertAdjacentHTML, document.write or createContextualFragment (DOM XSS).
+- [`drizzle-scope-unverified`](/rules/security/drizzle-scope-unverified) (high): A Drizzle operation lacks the row scope required by the declared policy.
+- [`drizzle-sql-raw-dynamic`](/rules/security/drizzle-sql-raw-dynamic) (critical): A dynamic SQL fragment reaches Drizzle without parameter binding.
+- [`error-stack-in-response`](/rules/security/error-stack-in-response) (medium): An HTTP response includes an internal error stack.
+- [`express-cookie-auth-missing-csrf`](/rules/security/express-cookie-auth-missing-csrf) (high): Cookie-based session or auth is paired with state-changing routes without CSRF protection or `sameSite: "strict"`.
+- [`express-missing-helmet`](/rules/security/express-missing-helmet) (low): The Express or NestJS server starts without helmet security headers middleware (contextual: a proxy may set them).
+- [`frontend-storage-secret-token`](/rules/security/frontend-storage-secret-token) (medium): A token, JWT, password or API key is stored in localStorage or sessionStorage, readable by any script on the page.
+- [`graphql-batching-unbounded`](/rules/security/graphql-batching-unbounded) (medium): GraphQL query batching is enabled without a batch size, query depth, or cost/complexity limit.
+- [`graphql-introspection-enabled`](/rules/security/graphql-introspection-enabled) (medium): A GraphQL server explicitly enables schema introspection.
+- [`graphql-query-depth-unbounded`](/rules/security/graphql-query-depth-unbounded) (medium): A GraphQL server accepts queries of any depth.
+- [`hardcoded-secret`](/rules/security/hardcoded-secret) (critical): The source supplies a literal credential or cryptographic secret.
+- [`insecure-cipher`](/rules/security/insecure-cipher) (medium): A cryptographic operation selects an insecure cipher or mode.
+- [`insecure-random-for-secret`](/rules/security/insecure-random-for-secret) (high): A sensitive token or secret uses a non-cryptographic random source.
+- [`jsx-javascript-url`](/rules/security/jsx-javascript-url) (high): In React 18 and older or Preact, a URL search parameter or location hash starts a JSX href, action or iframe src (javascript: XSS).
+- [`jwt-decode-for-auth`](/rules/security/jwt-decode-for-auth) (high): Authentication uses decoded JWT claims without verifying the token signature.
+- [`jwt-none-algorithm`](/rules/security/jwt-none-algorithm) (critical): JWT signing or verification allows an unsigned token.
+- [`jwt-sign-without-expiry`](/rules/security/jwt-sign-without-expiry) (medium): A signed JWT has no explicit expiration.
+- [`jwt-verify-without-algorithms`](/rules/security/jwt-verify-without-algorithms) (high): JWT verification does not restrict the accepted signing algorithms.
+- [`jwt-weak-secret-literal`](/rules/security/jwt-weak-secret-literal) (high): JWT signing or verification uses a short (\< 32 chars) or weak literal secret susceptible to brute-force forgery.
+- [`knex-raw-dynamic-text`](/rules/security/knex-raw-dynamic-text) (critical): A dynamic SQL fragment reaches Knex without parameter binding.
+- [`mass-assignment`](/rules/security/mass-assignment) (high): An unfiltered request body reaches a persistence operation.
+- [`mysql-dynamic-query-text`](/rules/security/mysql-dynamic-query-text) (critical): Dynamic SQL text reaches a MySQL client without parameter binding.
+- [`nest-validation-without-whitelist`](/rules/security/nest-validation-without-whitelist) (medium): A NestJS ValidationPipe permits properties outside the validated DTO.
+- [`next-image-any-remote-host`](/rules/security/next-image-any-remote-host) (medium): A Next.js images.remotePatterns entry sets hostname '\*\*', so the image optimizer fetches and serves any host (open proxy).
+- [`nosql-operator-injection`](/rules/security/nosql-operator-injection) (high): Request data can introduce query operators into a NoSQL filter.
+- [`open-redirect`](/rules/security/open-redirect) (medium): An HTTP redirect destination is controlled by request data.
+- [`password-hash-in-response`](/rules/security/password-hash-in-response) (high): A response returns a user record that still holds its password hash.
+- [`path-traversal`](/rules/security/path-traversal) (high): Request data controls a filesystem path without a recognized containment check.
+- [`pg-dynamic-query-text`](/rules/security/pg-dynamic-query-text) (medium): Dynamic SQL text reaches the PostgreSQL client without parameter binding.
+- [`plaintext-password-storage`](/rules/security/plaintext-password-storage) (critical): A password is stored or written without being hashed.
+- [`postmessage-missing-origin-check`](/rules/security/postmessage-missing-origin-check) (medium): postMessage targets '\*', or a window message listener reads event.data without checking origin or source.
+- [`prisma-raw-unsafe-dynamic`](/rules/security/prisma-raw-unsafe-dynamic) (critical): Dynamic SQL text reaches an unsafe Prisma raw-query method.
+- [`prisma-scope-unverified`](/rules/security/prisma-scope-unverified) (high): A Prisma operation lacks the row scope required by the declared policy.
+- [`prototype-pollution`](/rules/security/prototype-pollution) (high): Request data can supply keys to a write or merge that can modify an object prototype.
+- [`react-dangerously-set-inner-html`](/rules/security/react-dangerously-set-inner-html) (high): dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.
+- [`reflected-xss-response`](/rules/security/reflected-xss-response) (low): An HTML response reflects request data without recognized escaping.
+- [`regex-catastrophic-backtracking`](/rules/security/regex-catastrophic-backtracking) (high): A regular expression that can backtrack exponentially or in polynomial time runs on request input.
+- [`regex-from-input`](/rules/security/regex-from-input) (medium): Request input supplies a regular expression pattern without recognized escaping.
+- [`secret-compared-non-constant-time`](/rules/security/secret-compared-non-constant-time) (medium): A secret is compared with an operation that can vary in timing with its contents.
+- [`secret-in-log`](/rules/security/secret-in-log) (high): A log statement can expose a credential, token, or other secret.
+- [`secret-in-url-query`](/rules/security/secret-in-url-query) (medium): A password, token or API key is passed in a URL query string.
+- [`sequelize-dynamic-query-text`](/rules/security/sequelize-dynamic-query-text) (critical): Dynamic SQL text reaches Sequelize without parameter binding.
+- [`server-action-missing-auth`](/rules/security/server-action-missing-auth) (high): An exported Next.js Server Action performs work without verifying authentication or session state.
+- [`ssrf-redirect-bypass`](/rules/security/ssrf-redirect-bypass) (high): An outbound HTTP request with a dynamic URL does not disable redirects, allowing SSRF allowlist bypasses.
+- [`ssrf-request-url`](/rules/security/ssrf-request-url) (high): Request data controls the destination of a server-side network request.
+- [`storage-object-public-acl`](/rules/security/storage-object-public-acl) (high): A storage upload makes the object publicly readable.
+- [`template-autoescape-disabled`](/rules/security/template-autoescape-disabled) (medium): A template engine is configured to render values without HTML escaping.
+- [`template-injection`](/rules/security/template-injection) (critical): Request data is interpreted as template source rather than a template value.
+- [`tls-verification-disabled`](/rules/security/tls-verification-disabled) (high): A TLS client skips certificate or server hostname verification.
+- [`typeorm-dynamic-query-text`](/rules/security/typeorm-dynamic-query-text) (critical): A dynamic SQL fragment reaches TypeORM without parameter binding.
+- [`upload-client-filename`](/rules/security/upload-client-filename) (medium): A file upload is stored under the original name supplied by the client.
+- [`vm-sandbox-escape`](/rules/security/vm-sandbox-escape) (critical): Node `vm` or `vm2` executes dynamic code or an untrusted context, risking sandbox escape and host RCE.
+- [`vue-v-html-unsanitized`](/rules/security/vue-v-html-unsanitized) (high): A Vue render function binds unsanitized dynamic HTML to innerHTML.
+- [`weak-password-hash`](/rules/security/weak-password-hash) (high): A password is hashed with an algorithm unsuitable for password storage.
+- [`xml-external-entities`](/rules/security/xml-external-entities) (medium): An XML parser allows processing of external entities.
+- [`zip-slip-extraction`](/rules/security/zip-slip-extraction) (high): An archive entry controls an extraction path without a recognized containment check.
 
 {/* loadwise:rules:end */}
 
@@ -103,17 +103,17 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 {/* loadwise:rules:start checker=security group=polyglot-source-checks */}
 
-- [`csharp-ef-from-sql-raw`](/rules/csharp-ef-from-sql-raw) (high): FromSqlRaw or ExecuteSqlRaw receives a concatenated or interpolated string, risking SQL injection.
-- [`csharp-process-start`](/rules/csharp-process-start) (medium): Process.Start launches an external process and risks command injection with untrusted arguments.
-- [`go-exec-command-shell`](/rules/go-exec-command-shell) (high): exec.Command invokes a shell, which risks command injection.
-- [`go-sql-sprintf-injection`](/rules/go-sql-sprintf-injection) (high): SQL text formatted with fmt.Sprintf risks SQL injection.
-- [`java-runtime-exec`](/rules/java-runtime-exec) (medium): Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.
-- [`java-sql-string-concat`](/rules/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.
-- [`python-insecure-deserialization`](/rules/python-insecure-deserialization) (high): pickle or marshal deserialization of untrusted data can execute arbitrary code.
-- [`python-subprocess-shell-true`](/rules/python-subprocess-shell-true) (high): subprocess with shell=True or os.system passes input through a shell, risking command injection.
-- [`python-unsafe-yaml-load`](/rules/python-unsafe-yaml-load) (high): yaml.load without SafeLoader can construct arbitrary Python objects.
-- [`rust-command-shell`](/rules/rust-command-shell) (high): Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.
-- [`rust-unsafe-raw-pointer-deref`](/rules/rust-unsafe-raw-pointer-deref) (medium): A raw pointer dereference in an unsafe block bypasses Rust memory safety guarantees.
+- [`csharp-ef-from-sql-raw`](/rules/security/csharp-ef-from-sql-raw) (high): FromSqlRaw or ExecuteSqlRaw receives a concatenated or interpolated string, risking SQL injection.
+- [`csharp-process-start`](/rules/security/csharp-process-start) (medium): Process.Start launches an external process and risks command injection with untrusted arguments.
+- [`go-exec-command-shell`](/rules/security/go-exec-command-shell) (high): exec.Command invokes a shell, which risks command injection.
+- [`go-sql-sprintf-injection`](/rules/security/go-sql-sprintf-injection) (high): SQL text formatted with fmt.Sprintf risks SQL injection.
+- [`java-runtime-exec`](/rules/security/java-runtime-exec) (medium): Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.
+- [`java-sql-string-concat`](/rules/security/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.
+- [`python-insecure-deserialization`](/rules/security/python-insecure-deserialization) (high): pickle or marshal deserialization of untrusted data can execute arbitrary code.
+- [`python-subprocess-shell-true`](/rules/security/python-subprocess-shell-true) (high): subprocess with shell=True or os.system passes input through a shell, risking command injection.
+- [`python-unsafe-yaml-load`](/rules/security/python-unsafe-yaml-load) (high): yaml.load without SafeLoader can construct arbitrary Python objects.
+- [`rust-command-shell`](/rules/security/rust-command-shell) (high): Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.
+- [`rust-unsafe-raw-pointer-deref`](/rules/security/rust-unsafe-raw-pointer-deref) (medium): A raw pointer dereference in an unsafe block bypasses Rust memory safety guarantees.
 
 {/* loadwise:rules:end */}
 
@@ -123,7 +123,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 {/* loadwise:rules:start checker=security group=dependency-checks */}
 
-- [`dependency-known-vulnerability`](/rules/dependency-known-vulnerability) (medium): A resolved dependency version is listed in a published vulnerability advisory.
+- [`dependency-known-vulnerability`](/rules/security/dependency-known-vulnerability) (medium): A resolved dependency version is listed in a published vulnerability advisory.
 
 {/* loadwise:rules:end */}
 
