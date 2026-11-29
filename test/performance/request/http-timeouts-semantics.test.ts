@@ -150,6 +150,11 @@ test('a project-declared fetch called with a non-URL primitive is not an HTTP re
   const keyed: FileMap = { 'types/cache.d.ts': 'declare function fetch(key: bigint | boolean): Promise<string>;' };
   assert.equal(count('export async function run(key: bigint) { await fetch(key); }', keyed), 0);
   assert.equal(count('export async function run(key: boolean) { await fetch(key); }', keyed), 0);
+  assert.equal(count('export async function run(key: bigint | boolean) { await fetch(key); }', keyed), 0);
+  const numeric: FileMap = { 'types/cache.d.ts': 'declare function fetch(key: number | bigint): Promise<string>;' };
+  assert.equal(count('export async function run(key: number | bigint) { await fetch(key); }', numeric), 0);
+  const mixed: FileMap = { 'types/cache.d.ts': 'declare function fetch(key: string | number): Promise<string>;' };
+  assert.equal(count('export async function run(key: string | number) { await fetch(key); }', mixed), 1);
 });
 
 test('a module reading an ambient window on load is browser code; a local window is not', () => {
