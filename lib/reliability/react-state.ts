@@ -34,6 +34,8 @@ const mutatingArrayMethods = new Set([
   'fill',
   'copyWithin',
 ]);
+// The default library interfaces that declare the array methods of arrays, tuples and typed arrays.
+const indexedListOwner = /^(?:(?:Readonly)?Array|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array)$/;
 // Map and Set methods that change the collection they are called on.
 const mutatingCollectionMethods = new Set(['set', 'add', 'delete', 'clear']);
 const collectionTypeNames = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
@@ -186,8 +188,9 @@ function isCollection(receiver: Expression, checker: CheckerAdapter): boolean {
   return name !== undefined && collectionTypeNames.has(name);
 }
 
-// Arrays, tuples and typed arrays have numeric indexes. An unresolved or generic type is trusted, and so is `never`,
-// which is what state initialized with only `null` or `undefined` narrows to.
+// Arrays, tuples and typed arrays have numeric indexes, but so may a custom object, whose methods the caller checks
+// separately. An unresolved or generic type is trusted, and so is `never`, which is what state initialized with only
+// `null` or `undefined` narrows to.
 function mayBeIndexedList(receiver: Expression, checker: CheckerAdapter): boolean {
   const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
   const members = type.isUnion() && type.types ? type.types : [type];
@@ -204,12 +207,38 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
   if (!isAccess(callee)) return false;
   const method = staticMemberName(callee);
   if (method === undefined) return false;
-  if (mutatingArrayMethods.has(method)) return mayBeIndexedList(callee.expression, checker);
+  if (mutatingArrayMethods.has(method))
+    return mayBeIndexedList(callee.expression, checker) && isBuiltInMember(callee, indexedListOwner, checker);
   return mutatingCollectionMethods.has(method) && isCollection(callee.expression, checker);
 }
 
-// An array's `length` is always a number, so `??=` never assigns it.
+// A property declared as exactly `true` or `false`, and never optional. The type of the access is checked too, because
+// a mapped type keeps the declaration of the property it was made from while changing its type. Like any declared
+// type, this trusts an assertion such as `as { flag: true }`.
+function isDeclaredBoolean(target: AccessExpression, value: boolean, checker: CheckerAdapter): boolean {
+  const symbol = checker.getSymbolAtLocation(memberNode(target));
+  if (!symbol || symbol.flags & ts.SymbolFlags.Optional) return false;
+  const literal = value ? ts.SyntaxKind.TrueKeyword : ts.SyntaxKind.FalseKeyword;
+  const declarations = symbol.declarations ?? [];
+  return (
+    declarations.length > 0 &&
+    declarations.every(
+      (declaration: Node) =>
+        ts.isPropertySignature(declaration) &&
+        !declaration.questionToken &&
+        declaration.type !== undefined &&
+        ts.isLiteralTypeNode(declaration.type) &&
+        declaration.type.literal.kind === literal,
+    ) &&
+    checker.typeToString(checker.getTypeAtLocation(target)) === String(value)
+  );
+}
+
+// An array's `length` is always a number, so `??=` never assigns it. A property that is always `true` is never
+// assigned by `||=`, and one that is always `false` never by `&&=`.
 function isSkippedWrite(operator: number, target: AccessExpression, checker: CheckerAdapter): boolean {
+  if (operator === ts.SyntaxKind.BarBarEqualsToken) return isDeclaredBoolean(target, true, checker);
+  if (operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) return isDeclaredBoolean(target, false, checker);
   if (operator !== ts.SyntaxKind.QuestionQuestionEqualsToken || staticMemberName(target) !== 'length') return false;
   return checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(target.expression)));
 }
@@ -326,8 +355,58 @@ function isAsync(callback: Node): boolean {
   return Boolean(callback.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword));
 }
 
-// A call of one of `methods` that the default library declares on `owner`. Untyped code gives a member no declaration,
-// so its name is trusted; a method declared anywhere else is not.
+function memberNode(access: AccessExpression): Node {
+  return ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression;
+}
+
+// For each binding, the members a file assigns on it, such as `queue.forEach = ...`. Kept per checker and file so the
+// file is walked once.
+const assignedMembersByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, Map<object, Set<string>>>>();
+
+function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<object, Set<string>> {
+  let membersByFile = assignedMembersByChecker.get(checker);
+  if (!membersByFile) assignedMembersByChecker.set(checker, (membersByFile = new WeakMap()));
+  const cached = membersByFile.get(sourceFile);
+  if (cached) return cached;
+  const assigned = new Map<object, Set<string>>();
+  walkNodes(sourceFile, (node: Node) => {
+    if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+    const target = unwrapExpression(node.left);
+    if (!isAccess(target)) return;
+    const receiver = unwrapExpression(target.expression);
+    const member = staticMemberName(target);
+    const symbol = ts.isIdentifier(receiver) ? checker.getSymbolAtLocation(receiver) : undefined;
+    if (!symbol || member === undefined) return;
+    const members = assigned.get(symbol);
+    if (members) members.add(member);
+    else assigned.set(symbol, new Set([member]));
+  });
+  membersByFile.set(sourceFile, assigned);
+  return assigned;
+}
+
+function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): boolean {
+  const receiver = unwrapExpression(access.expression);
+  const symbol = ts.isIdentifier(receiver) ? checker.getSymbolAtLocation(receiver) : undefined;
+  if (!symbol) return false;
+  const members = assignedMembers(access.getSourceFile(), checker).get(symbol);
+  return Boolean(members?.has(staticMemberName(access) ?? ''));
+}
+
+// A member that the default library declares on `owner`. Untyped code gives a member no declaration, so its name is
+// trusted unless the file assigns that member itself; a member declared anywhere else is not.
+function isBuiltInMember(access: AccessExpression, owner: RegExp, checker: CheckerAdapter): boolean {
+  const declarations = checker.getSymbolAtLocation(memberNode(access))?.declarations ?? [];
+  if (declarations.length === 0) return !isAssignedMember(access, checker);
+  return declarations.every(
+    (declaration: Node) =>
+      ts.isInterfaceDeclaration(declaration.parent) &&
+      owner.test(declaration.parent.name.text) &&
+      isDefaultLibrary(checker, declaration.getSourceFile()),
+  );
+}
+
+// A call of one of `methods` that is a built-in member of `owner`.
 function isBuiltInMethodCall(
   call: CallExpression,
   methods: Set<string>,
@@ -336,14 +415,7 @@ function isBuiltInMethodCall(
 ): boolean {
   const callee = unwrapExpression(call.expression);
   if (!isAccess(callee) || !methods.has(staticMemberName(callee) ?? '')) return false;
-  const member = ts.isPropertyAccessExpression(callee) ? callee.name : callee.argumentExpression;
-  const declarations = checker.getSymbolAtLocation(member)?.declarations ?? [];
-  return declarations.every(
-    (declaration: Node) =>
-      ts.isInterfaceDeclaration(declaration.parent) &&
-      owner.test(declaration.parent.name.text) &&
-      isDefaultLibrary(checker, declaration.getSourceFile()),
-  );
+  return isBuiltInMember(callee, owner, checker);
 }
 
 function isPromiseAggregation(call: CallExpression, checker: CheckerAdapter): boolean {

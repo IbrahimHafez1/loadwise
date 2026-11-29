@@ -1178,3 +1178,54 @@ test('React effect checks skip a mutable callback declared in another script fil
   assert.deepEqual(reports('var load: () => Promise<void> = async () => {};'), []);
   assert.deepEqual(reports('const load = async () => {};'), ['react-async-effect-callback']);
 });
+
+test('react-state-mutated-in-place needs a built-in array method on a numerically indexed receiver', () => {
+  const custom = '<{ [index: number]: number; push: (value: number) => number }>({ push: (value) => value })';
+  for (const statements of ['items.push(item); setItems(items);', "items['push'](item); setItems(items);"]) {
+    assert.deepEqual(stateReports(custom, statements), [], statements);
+    for (const state of ['<readonly number[] | number[]>([])', '<[number] | number[]>([1])', '<any>([])'])
+      assert.deepEqual(stateReports(state, statements), mutationRule, `${state}: ${statements}`);
+  }
+  const mixedLists = '(Math.random() ? new Uint8Array(1) : [1])';
+  assert.deepEqual(stateReports(mixedLists, 'items.sort(); setItems(items);'), mutationRule);
+});
+
+test('react-state-mutated-in-place skips a logical assignment to a property of one boolean value', () => {
+  const reports = (type: string, statement: string) =>
+    stateReports(`<${type}>(null!)`, `${statement} setItems(items);`);
+  for (const statement of ['items.flag ||= true;', "items['flag'] ||= true;"]) {
+    assert.deepEqual(reports('{ flag: true }', statement), [], statement);
+    for (const type of ['{ flag: false }', '{ flag: boolean }', '{ flag?: true }', '{ flag: true } | { flag: false }'])
+      assert.deepEqual(reports(type, statement), mutationRule, `${type}: ${statement}`);
+  }
+  assert.deepEqual(reports('{ flag: false }', 'items.flag &&= false;'), []);
+  assert.deepEqual(reports('{ flag: boolean }', '(items as { flag: false }).flag &&= false;'), []);
+  assert.deepEqual(reports('{ flag: boolean }', '(items as { flag: true }).flag ||= true;'), []);
+  for (const type of ['{ flag: true }', '{ flag: boolean }', '{ flag?: false }'])
+    assert.deepEqual(reports(type, 'items.flag &&= false;'), mutationRule, type);
+  // Narrowing can be stale by the time of the write, so only the declared type counts.
+  assert.deepEqual(reports('{ flag: boolean }', 'if (items.flag) items.flag ||= true;'), mutationRule);
+  const mapped = 'type Widened<T> = { [Key in keyof T]: boolean };';
+  assert.deepEqual(
+    reports('{ flag: boolean }', `${mapped} (items as Widened<{ flag: true }>).flag ||= true;`),
+    mutationRule,
+  );
+});
+
+test('react-state-mutated-in-place does not trust an untyped method that the file assigns', () => {
+  const push = "() => items['push'](item)";
+  const queue = "const queue = JSON.parse('{}');";
+  const deferred = '(callback: () => void) => queueMicrotask(callback)';
+  assertMutationReports(
+    [
+      `${queue} queue.forEach(${push}); setItems(items);`,
+      `${queue} queue.map = ${deferred}; queue.forEach(${push}); setItems(items);`,
+      `${queue} const other = JSON.parse('[]'); other.forEach = ${deferred}; queue.forEach(${push}); setItems(items);`,
+      `(item as any).forEach(${push}); setItems(items);`,
+    ],
+    [
+      `${queue} queue.forEach = ${deferred}; queue.forEach(${push}); setItems(items);`,
+      `${queue} queue['forEach'] = ${deferred}; queue['forEach'](${push}); setItems(items);`,
+    ],
+  );
+});
