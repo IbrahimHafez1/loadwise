@@ -2124,6 +2124,33 @@ test('react-state-mutated-in-place follows aliases a finally callback assigns fo
   );
 });
 
+test('react-state-mutated-in-place ends what a finally callback surely ran at destructuring', () => {
+  const chain = (callback: string) => `await load(0).finally(${callback}).finally(() => { setItems(items); });`;
+  const body = (statements: string) => chain(`() => { ${statements} }`);
+  const aliased = (write: string) => body(`let alias = items; ${write} alias.push(1);`);
+  assertRebindableReports(
+    [
+      aliased('const x = 1;'),
+      body('items.push(1); const { x = load(1) } = {} as { x?: Promise<number> };'),
+      body('let alias = items; alias.push(1); const [x = (alias = [])] = [] as number[][];'),
+      body('const size = items.push(1), { length } = [0];'),
+      chain('(first: unknown) => items.push(1)'),
+    ],
+    [
+      aliased('const { x = (alias = []) } = {} as { x?: number[] };'),
+      aliased('const [x = (alias = [])] = [] as number[][];'),
+      aliased('const { [String((alias = []))]: x } = {} as Record<string, number>;'),
+      aliased('let x: unknown; ({ x = (alias = []) } = {} as { x?: number[] });'),
+      aliased('let x: unknown; [x = (alias = [])] = [] as number[][];'),
+      body('const { x = load(1) } = {} as { x?: Promise<number> }; items.push(1);'),
+      body('const [x] = null as any; items.push(1);'),
+      body('let x: unknown; ({ x } = null as any); items.push(1);'),
+      chain('({ x }: any) => { items.push(1); }'),
+      chain('(x: unknown = load(1)) => items.push(1)'),
+    ],
+  );
+});
+
 test('react-state-mutated-in-place ignores what a caller rebinds after awaiting an async invocation', () => {
   const push = 'items.push(1);';
   const suspended = '(async () => { await 0; setItems(items); })()';

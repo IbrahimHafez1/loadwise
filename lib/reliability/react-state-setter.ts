@@ -193,6 +193,8 @@ function surelyEvaluates(operand: Node, checker: CheckerAdapter): boolean {
 
 // `allSettled` waits for everything it lists even when one rejects, so only an operand that throws before the call is
 // made can leave while `value` is still suspended. Any operand not known to evaluate may be that one.
+// This assumes standard promise machinery: a listed promise whose `constructor` lookup throws rejects the whole call
+// early, and a listed name or call result is not checked for that.
 function waitsForListed(aggregation: CallExpression, value: Node, checker: CheckerAdapter): boolean {
   const callee = unwrapExpression(aggregation.expression);
   const list = value.parent;
