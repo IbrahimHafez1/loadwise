@@ -104,4 +104,4 @@ function createFileContext(sourceFile: SourceFile) {
   };
 }
 
-export { createFileContext, isTestSource, underNonProductionGuard, testSourceReason };
+export { createFileContext, isTestSource, testSourceReason };
