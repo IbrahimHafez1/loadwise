@@ -8,6 +8,7 @@
 import { ts } from '../engine/compiler.js';
 import { enclosingRequestHandler } from './request-handlers.js';
 import { isTestSource } from '../analysis/review-context.js';
+import { standardInterface } from '../collections/repeated.js';
 import { declaredInPackage, propertyName } from '../schema/ts-helpers.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
@@ -245,12 +246,77 @@ function sliceCanPreserveUnboundedSize(call: CallExpression, checker: CheckerAda
   return endIndex !== undefined && endIndex < 0;
 }
 
+function isRequestReference(expression: Expression, checker: CheckerAdapter, depth: number): boolean {
+  const value = unwrapExpression(expression);
+  if (!ts.isIdentifier(value)) return false;
+  const source = constSource(value, checker);
+  return source
+    ? depth < MAX_SOURCE_DEPTH && isRequestReference(source, checker, depth + 1)
+    : /^(?:req|request)$/.test(value.text);
+}
+
+function flatMapExpandsRequestCollection(call: CallExpression, checker: CheckerAdapter, depth: number): boolean {
+  const callback = unwrapExpression(call.arguments[0]);
+  if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return false;
+  const isUnboundedArray = (result: Expression): boolean =>
+    isUnboundedCollection(result, checker, depth) && checker.isArrayType(checker.getTypeAtLocation(result));
+  return ts.isBlock(callback.body)
+    ? containsMatchingNode(
+        callback.body,
+        (node) => ts.isReturnStatement(node) && node.expression !== undefined && isUnboundedArray(node.expression),
+      )
+    : isUnboundedArray(callback.body);
+}
+
+function directlyMapsCollection(statement: Node, identifier: Identifier, checker: CheckerAdapter): boolean {
+  let expression: Expression | undefined;
+  if (ts.isExpressionStatement(statement) || ts.isReturnStatement(statement)) expression = statement.expression;
+  if (ts.isVariableStatement(statement) && statement.declarationList.declarations.length === 1)
+    expression = statement.declarationList.declarations[0].initializer;
+
+  let root = unwrapExpression(expression);
+  if (root && ts.isAwaitExpression(root)) root = unwrapExpression(root.expression);
+  if (!root || !ts.isCallExpression(root) || root.arguments.length !== 1) return false;
+  if (!isGlobalMethodCall(root, 'Promise', 'all', checker)) return false;
+
+  const mapping = unwrapExpression(root.arguments[0]);
+  if (!ts.isCallExpression(mapping) || mapping.arguments.length !== 1) return false;
+  const callee = unwrapExpression(mapping.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  if (staticMemberName(callee) !== 'map' || unwrapExpression(callee.expression) !== identifier) return false;
+  // Evaluating a callback factory or a second argument could grow the array before map reads its length.
+  const callback = unwrapExpression(mapping.arguments[0]);
+  return ts.isIdentifier(callback) || ts.isArrowFunction(callback) || ts.isFunctionExpression(callback);
+}
+
+function directlyTruncatedBeforeUse(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const statement = ts.findAncestor(identifier, (node) => node.parent && ts.isBlock(node.parent));
+  if (!statement || !ts.isBlock(statement.parent) || !directlyMapsCollection(statement, identifier, checker))
+    return false;
+  const statements = statement.parent.statements;
+  const previous = statements.find((candidate, index) => statements[index + 1] === statement);
+  if (!previous || !ts.isExpressionStatement(previous)) return false;
+  const call = unwrapExpression(previous.expression);
+  if (!ts.isCallExpression(call) || call.arguments.length !== 1) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  if (staticMemberName(callee) !== 'splice') return false;
+  const receiver = unwrapExpression(callee.expression);
+  const symbol = valueSymbol(identifier, checker);
+  if (!symbol || !ts.isIdentifier(receiver) || valueSymbol(receiver, checker) !== symbol) return false;
+  const start = literalSliceIndex(call.arguments[0]);
+  // Array.splice(start) retains at most start elements for a nonnegative start.
+  return start !== undefined && start >= 0 && standardInterface(call, checker) === 'Array';
+}
+
 function isUnboundedCollection(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
   const value = unwrapExpression(expression);
   if (ts.isIdentifier(value)) {
     const source = constSource(value, checker);
     return source
-      ? depth < MAX_SOURCE_DEPTH && isUnboundedCollection(source, checker, depth + 1)
+      ? depth < MAX_SOURCE_DEPTH &&
+          !directlyTruncatedBeforeUse(value, checker) &&
+          isUnboundedCollection(source, checker, depth + 1)
       : /^(?:req|request)$/.test(value.text);
   }
   if (ts.isAwaitExpression(value)) return isUnboundedCollection(value.expression, checker, depth);
@@ -261,12 +327,27 @@ function isUnboundedCollection(expression: Expression, checker: CheckerAdapter, 
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
   const method = staticMemberName(callee);
   if (method === undefined) return false;
-  if (COLLECTION_SOURCES.has(method)) return true;
+  if (COLLECTION_SOURCES.has(method)) {
+    const owner = method === 'find' ? standardInterface(value, checker) : undefined;
+    return owner !== 'Array' && owner !== 'ReadonlyArray';
+  }
+  if (method === 'json' && value.arguments.length === 0) return isRequestReference(callee.expression, checker, depth);
+  if (method === 'split') {
+    const [separator, limit] = value.arguments;
+    if (!separator || ts.isSpreadElement(separator)) return false;
+    return (
+      !isUnshadowedGlobal(unwrapExpression(separator), 'undefined', checker) &&
+      (!limit || isUnshadowedGlobal(unwrapExpression(limit), 'undefined', checker)) &&
+      isUnboundedCollection(callee.expression, checker, depth)
+    );
+  }
   // A transform's receiver determines its input size. Callback captures and other arguments do not.
-  return (
+  if (
     (COLLECTION_TRANSFORMS.has(method) || (method === 'slice' && sliceCanPreserveUnboundedSize(value, checker))) &&
     isUnboundedCollection(callee.expression, checker, depth)
-  );
+  )
+    return true;
+  return method === 'flatMap' && flatMapExpandsRequestCollection(value, checker, depth);
 }
 
 const DB_QUERY_METHODS = new Set([
@@ -670,6 +751,7 @@ function iterationBindings(loop: Node): Identifier[] {
   const initializer =
     ts.isForStatement(loop) || ts.isForOfStatement(loop) || ts.isForInStatement(loop) ? loop.initializer : undefined;
   if (!initializer || !ts.isVariableDeclarationList(initializer)) return [];
+  if (ts.isForStatement(loop) && (initializer.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const) return [];
   return initializer.declarations.flatMap((declaration) => bindingIdentifiers(declaration.name, []));
 }
 

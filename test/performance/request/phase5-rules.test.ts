@@ -175,6 +175,105 @@ test('unbounded-promise-all follows reordering methods and only open-ended slice
   );
 });
 
+test('unbounded-promise-all tracks split and parsed request collections', () => {
+  const source = `export async function collect(
+    request: { query: { labels: string }; json(): Promise<{ labels: string[] }> },
+    loadLabel: (label: string) => Promise<string>,
+  ) {
+    const { labels } = await request.json();
+    Promise.all(request.query.labels.split(',').map(loadLabel));
+    Promise.all(labels.map(loadLabel));
+    Promise.all(request.query.labels.split(',', 3).map(loadLabel));
+    Promise.all('one,two'.split(',').map(() => loadLabel(request.query.labels)));
+    Promise.all(request.query.labels.split(undefined!).map(loadLabel));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [6, 7],
+  );
+});
+
+test('unbounded-promise-all tracks flatMap expansion without treating every callback use as expansion', () => {
+  const source = `export function collect(
+    request: { body: { labels: string[]; token: string } },
+    loadLabel: (label: string) => Promise<string>,
+  ) {
+    Promise.all([0].flatMap(() => request.body.labels.map(loadLabel)));
+    Promise.all([0].flatMap(() => { return request.body.labels; }).map(loadLabel));
+    Promise.all([0].flatMap(() => request.body.token).map(loadLabel));
+    Promise.all([0].flatMap(() => [loadLabel(request.body.token)]));
+    Promise.all([0].flatMap(() => {
+      const expand = () => { return request.body.labels; };
+      return [loadLabel(expand().join(','))];
+    }));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5, 6],
+  );
+});
+
+test('unbounded-promise-all keeps an explicitly truncated alias quiet', () => {
+  const source = `export function collect(
+    request: { body: { labels: string[]; extra: string[] } },
+    loadLabel: (label: string) => Promise<string>,
+  ) {
+    const labels = request.body.labels;
+    labels.splice(3);
+    Promise.all(labels.map(loadLabel));
+    const extra = request.body.extra;
+    Promise.all(extra.map(loadLabel));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [9],
+  );
+});
+
+test('unbounded-promise-all keeps a truncation proof only when the mapped array is read directly', () => {
+  const source = `export async function collect(
+    request: { body: { labels: string[]; extra: string[] } },
+    loadLabel: (label: string) => Promise<string>,
+  ) {
+    const labels = request.body.labels;
+    labels.splice(3);
+    const bounded = await (Promise.all(labels.map(loadLabel)));
+    labels.splice(3);
+    const comma = (labels.push(...request.body.extra), Promise.all(labels.map(loadLabel)));
+    labels.splice(3);
+    const pair = [labels.push(...request.body.extra), Promise.all(labels.map(loadLabel))];
+    labels.splice(3);
+    const callback = Promise.all(labels.map((labels.push(...request.body.extra), loadLabel)));
+    labels.splice(3);
+    return Promise.all(labels.map(loadLabel));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [9, 11, 13],
+  );
+});
+
+test('unbounded-promise-all distinguishes standard Array.find from a database collection source', () => {
+  const source = `export async function collect(
+    table: { find(): Promise<string[]> },
+    loadLabel: (label: string) => Promise<string>,
+  ) {
+    const group = [['one', 'two']].find((batch) => batch.length === 2);
+    if (group) await Promise.all(group.map(loadLabel));
+    const stored = await table.find();
+    await Promise.all(stored.map(loadLabel));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [8],
+  );
+});
+
 // --- 2. mongoose-missing-lean --------------------------------------------------------------------
 
 test('mongoose-missing-lean flags read queries returned or serialized without .lean()', () => {
@@ -413,6 +512,25 @@ test('json-stringify-in-loop follows immutable item aliases while reporting alia
   assert.deepEqual(
     findings.map((finding) => finding.line),
     [8],
+  );
+});
+
+test('json-stringify-in-loop reports invariant classic for initializers and allows mutable counters', () => {
+  const source = `export function serialize(length: number, settings: object) {
+    const lines: string[] = [];
+    let index = 0;
+    for (const shared = settings; index < length; index += 1) {
+      lines.push(JSON.stringify(shared));
+    }
+    for (let counter = 0; counter < length; counter += 1) {
+      lines.push(JSON.stringify(counter));
+    }
+    return lines;
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [5],
   );
 });
 
