@@ -4,7 +4,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName, walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
 import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { reactEffectCall } from './react-effect-bindings.js';
+import { reactEffectCall, stableEffectCallback } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isAssignmentOperator, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type {
@@ -125,7 +125,7 @@ function checkAsyncEffects(
   findings: Finding[],
 ) {
   for (const effect of effects) {
-    const callback = functionBodyOf(unwrapExpression(effect.arguments[0]), checker);
+    const callback = functionBodyOf(stableEffectCallback(effect.arguments[0], checker), checker);
     if (!callback || !isAsync(callback)) continue;
     findings.push(
       findingAt(
@@ -247,7 +247,7 @@ function checkEffectLoops(
 ) {
   for (const effect of effects) {
     if (!hasNoDependencies(effect, checker)) continue;
-    const callback = functionBodyOf(unwrapExpression(effect.arguments[0]), checker);
+    const callback = functionBodyOf(stableEffectCallback(effect.arguments[0], checker), checker);
     const setterCall = callback && unconditionalSetterCall(callback.body, checker);
     if (!setterCall) continue;
     findings.push(

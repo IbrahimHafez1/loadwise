@@ -41,4 +41,30 @@ function reactEffectCall(node: Node, checker: CheckerAdapter): CallExpression | 
   return hook && REACT_EFFECTS.has(hook) ? node : undefined;
 }
 
-export { reactEffectCall };
+// A variable initializer is evidence for the callback only while its binding remains unchanged.
+function stableEffectCallback(expression: Expression | undefined, checker: CheckerAdapter): Expression | undefined {
+  const callback = unwrapExpression(expression);
+  if (!callback || !ts.isIdentifier(callback)) return callback;
+  const symbol = checker.getSymbolAtLocation(callback);
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isVariableDeclarationList(declaration.parent))
+    return callback;
+  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const) return callback;
+
+  function hasWrite(node: Node): boolean {
+    if (
+      ts.isIdentifier(node) &&
+      node.text === callbackName &&
+      ts.isAssignmentTarget(node) &&
+      checker.getSymbolAtLocation(node) === symbol
+    )
+      return true;
+    return ts.forEachChild(node, hasWrite) ?? false;
+  }
+
+  const callbackName = callback.text;
+  const scope = ts.findAncestor(declaration, ts.isFunctionLike) ?? declaration.getSourceFile();
+  return hasWrite(scope) ? undefined : callback;
+}
+
+export { reactEffectCall, stableEffectCallback };

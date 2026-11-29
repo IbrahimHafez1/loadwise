@@ -434,3 +434,25 @@ test('react-state-mutated-in-place records a mutation after its call arguments r
   assert.deepEqual(ruleIds(view('items.push((setItems(items), 1));')), []);
   assert.deepEqual(ruleIds(view('items.push(1); setItems(items);')), ['react-state-mutated-in-place']);
 });
+
+test('React effect checks do not use the stale initializer of a reassigned callback', () => {
+  const source = `
+    import React from 'react';
+    import { useEffect, useState } from 'react';
+    const effect = React.useEffect;
+    export function View() {
+      const [, setItems] = useState<number[]>([]);
+      let load: () => void = async () => {};
+      load = () => {};
+      let update = () => { setItems([1]); };
+      update = () => {};
+      useEffect(load, []);
+      effect(load as () => void, []);
+      effect(update);
+      let stable = async () => {};
+      { let stable = () => {}; stable = () => {}; }
+      effect(stable, []);
+      return null;
+    }`;
+  assert.deepEqual(ruleIds(source), ['react-async-effect-callback']);
+});
