@@ -114,24 +114,38 @@ function requiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | un
   return ts.isStringLiteralLike(specifier) ? { module: moduleName(specifier.text), exported: '*' } : undefined;
 }
 
-// A member of a namespace or whole-module binding is that module's named export.
-function memberBinding(owner: ModuleBinding | undefined, member: string | undefined): ModuleBinding | undefined {
-  return owner?.exported === '*' && member !== undefined ? { module: owner.module, exported: member } : undefined;
+interface ImportBindingOptions {
+  includeNamespaceImports?: boolean;
+  includeDefaultMembers?: boolean;
+}
+
+// Some driver packages expose their named exports on the default module object too.
+function memberBinding(
+  owner: ModuleBinding | undefined,
+  member: string | undefined,
+  options: ImportBindingOptions,
+): ModuleBinding | undefined {
+  if (!owner || member === undefined) return;
+  if (owner.exported === '*' || (owner.exported === 'default' && options.includeDefaultMembers))
+    return { module: owner.module, exported: member };
 }
 
 function valueBinding(
   expression: Expression | undefined,
   checker: CheckerAdapter,
   seen: Set<Node>,
+  options: ImportBindingOptions,
   memberDepth = 0,
-  includeNamespaceImports = true,
 ): ModuleBinding | undefined {
   const value = unwrapExpression(expression);
   if (!value) return;
-  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen, includeNamespaceImports);
+  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen, options);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
     if (memberDepth >= maxMemberDepth) return;
-    return memberBinding(valueBinding(value.expression, checker, seen, memberDepth + 1), staticMemberName(value));
+    const ownerOptions =
+      options.includeNamespaceImports === false ? { ...options, includeNamespaceImports: true } : options;
+    const owner = valueBinding(value.expression, checker, seen, ownerOptions, memberDepth + 1);
+    return memberBinding(owner, staticMemberName(value), options);
   }
   return requiredModule(value, checker);
 }
@@ -140,11 +154,11 @@ function aliasBinding(
   identifier: Identifier,
   checker: CheckerAdapter,
   seen: Set<Node>,
-  includeNamespaceImports: boolean,
+  options: ImportBindingOptions,
 ): ModuleBinding | undefined {
   const declaration = symbolOf(identifier, checker)?.declarations?.[0];
   if (!declaration) return;
-  if (ts.isNamespaceImport(declaration) && !includeNamespaceImports) return;
+  if (ts.isNamespaceImport(declaration) && options.includeNamespaceImports === false) return;
   if (
     ts.isImportSpecifier(declaration) ||
     ts.isImportClause(declaration) ||
@@ -155,9 +169,7 @@ function aliasBinding(
   if (seen.has(declaration) || seen.size >= maxAliasDepth) return;
   seen.add(declaration);
   if (ts.isVariableDeclaration(declaration))
-    return isImmutableVariable(declaration)
-      ? valueBinding(declaration.initializer, checker, seen, 0, includeNamespaceImports)
-      : undefined;
+    return isImmutableVariable(declaration) ? valueBinding(declaration.initializer, checker, seen, options) : undefined;
   if (
     !ts.isBindingElement(declaration) ||
     declaration.dotDotDotToken ||
@@ -172,7 +184,10 @@ function aliasBinding(
     : ts.isIdentifier(declaration.name)
       ? declaration.name.text
       : undefined;
-  return member === undefined ? undefined : memberBinding(valueBinding(variable.initializer, checker, seen), member);
+  if (member === undefined) return;
+  const ownerOptions =
+    options.includeNamespaceImports === false ? { ...options, includeNamespaceImports: true } : options;
+  return memberBinding(valueBinding(variable.initializer, checker, seen, ownerOptions), member, options);
 }
 
 // The module export an identifier stands for, through imports, requires and immutable aliases:
@@ -182,11 +197,9 @@ function aliasBinding(
 function resolveImportedBinding(
   identifier: Node,
   checker: CheckerAdapter,
-  { includeNamespaceImports = true }: { includeNamespaceImports?: boolean } = {},
+  options: ImportBindingOptions = {},
 ): ModuleBinding | undefined {
-  return ts.isIdentifier(identifier)
-    ? aliasBinding(identifier, checker, new Set(), includeNamespaceImports)
-    : undefined;
+  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set(), options) : undefined;
 }
 
 function isFunctionWithBody(node: Node): node is FunctionLikeDeclaration {

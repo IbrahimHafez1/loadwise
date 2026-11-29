@@ -69,11 +69,11 @@ function mayLoadDriver(file: SourceFile): boolean {
 function importedMember(target: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
   const callee = unwrapExpression(target);
   if (ts.isIdentifier(callee)) {
-    return resolveImportedBinding(callee, checker, { includeNamespaceImports: false });
+    return resolveImportedBinding(callee, checker, { includeNamespaceImports: false, includeDefaultMembers: true });
   }
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
   const member = staticMemberName(callee);
-  const owner = resolveImportedBinding(unwrapExpression(callee.expression), checker);
+  const owner = resolveImportedBinding(unwrapExpression(callee.expression), checker, { includeDefaultMembers: true });
   if (member === undefined || !owner || (owner.exported !== '*' && owner.exported !== 'default')) return;
   return { module: owner.module, exported: member };
 }

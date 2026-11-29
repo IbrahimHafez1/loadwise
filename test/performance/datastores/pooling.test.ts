@@ -226,6 +226,34 @@ test('detects a driver imported with an escaped module name', () => {
   );
 });
 
+test('detects immutable aliases of Pool from the pg default import', () => {
+  const findings = lint(
+    [
+      "import pg from 'pg';",
+      'const { Pool } = pg;',
+      'const AliasedPool = pg.Pool;',
+      'const pgAlias = pg;',
+      "const BracketPool = pgAlias['Pool'];",
+      'class LocalPool {}',
+      'const { Pool: OtherPool } = { Pool: LocalPool };',
+      'let ReassignedPool = pg.Pool;',
+      'ReassignedPool = LocalPool as typeof Pool;',
+      'for (const id of [1, 2]) {',
+      '  new Pool();',
+      '  new AliasedPool();',
+      '  new BracketPool();',
+      '  new OtherPool();',
+      '  new ReassignedPool();',
+      '}',
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [11, 12, 13].map((line) => ['pool-created-per-request-or-item', line]),
+  );
+});
+
 test('a Stripe namespace alias is not a driver constructor but its default export is', () => {
   const findings = lint(
     [
