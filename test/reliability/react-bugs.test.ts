@@ -2279,6 +2279,34 @@ test('react-state-mutated-in-place carries a catch change on only when the catch
   );
 });
 
+test('react-state-mutated-in-place carries a finally write on the throw consumed by catch', () => {
+  const failing = "try { throw kind; } finally { items['push'](1); }";
+  assertFlowReports(
+    [`try { ${failing} } catch {} setItems(items);`],
+    [`try { ${failing} } catch { return; } setItems(items);`],
+  );
+});
+
+test('react-state-mutated-in-place carries a throwing callback change through its rejection handler', () => {
+  const loop = "for (const row of [1]) { items['push'](row); throw 0; }";
+  const choice = "switch (kind) { case 1: items['push'](1); throw 0; }";
+  const rejects = (body: string) => `load(0).then(() => { ${body} })`;
+  assertFlowReports(
+    [
+      `await ${rejects(loop)}.catch(() => {}); setItems(items);`,
+      `await ${rejects(choice)}.catch(() => {}); setItems(items);`,
+      `await ${rejects(choice)}.then(undefined, () => { setItems(items); });`,
+      `await ${rejects(choice)}.catch(() => { throw kind; }).catch(() => {}); setItems(items);`,
+    ],
+    [
+      `await ${rejects(loop)}; setItems(items);`,
+      `await ${rejects(choice)}.then(() => {}); setItems(items);`,
+      `await ${rejects(choice)}.then(() => { setItems(items); });`,
+      `await ${rejects(choice)}.catch(() => { throw kind; }); setItems(items);`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place takes a loop jump to the next pass or past the loop', () => {
   const loop = (rows: string, jump: string, tail = 'setItems(items);') =>
     `for (const row of ${rows}) { switch (kind) { case 1: items['push'](row); ${jump} } ${tail} }`;

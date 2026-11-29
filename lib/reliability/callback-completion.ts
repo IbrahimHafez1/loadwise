@@ -230,6 +230,18 @@ function fulfilledReceiverOf(callback: Node, checker: CheckerAdapter): Expressio
   return unwrapExpression(callee.expression);
 }
 
+// The promise whose rejection invokes this handler.
+function rejectedReceiverOf(callback: Node, checker: CheckerAdapter): Expression | undefined {
+  const step = promiseStepOf(callback, checker);
+  if (!step) return;
+  const callee = unwrapExpression(step.expression);
+  if (!isAccess(callee)) return;
+  const method = staticMemberName(callee);
+  const handler = method === 'catch' ? step.arguments[0] : method === 'then' ? step.arguments[1] : undefined;
+  if (!handler || unwrapExpression(handler) !== callback) return;
+  return unwrapExpression(callee.expression);
+}
+
 // Array methods that run their callback only for elements of the array they are called on.
 const elementCallbackMethods = new Set(
   [...synchronousCallbackMethods].filter((method) => !['from', 'replace', 'replaceAll'].includes(method)),
@@ -518,5 +530,6 @@ export {
   outermostWrapper,
   promiseStepOf,
   promiseStepSettlement,
+  rejectedReceiverOf,
   synchronousPrefixEnd,
 };

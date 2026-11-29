@@ -11,7 +11,9 @@ import {
   isNeverCalled,
   mayRunAfterSiblings,
   outermostWrapper,
+  promiseStepOf,
   promiseStepSettlement,
+  rejectedReceiverOf,
   synchronousPrefixEnd,
 } from './callback-completion.js';
 import {
@@ -125,6 +127,7 @@ function walkRunningCode(
   // What the `try` being walked has changed wherever it can throw, which is all its `catch` can rely on.
   let thrown: Set<object> | undefined;
   const pendingByReceiver = new Map<Node, Set<object>>();
+  const rejectedByStep = new Map<Node, Set<object>>();
   const changedByStep = new Map<Node, Set<object>>();
   // Where the running `async` callback's synchronous prefix ends, and what had changed by then.
   let prefixEnd: Node | undefined;
@@ -356,13 +359,18 @@ function walkRunningCode(
     arrive(takeExit(exits, { kind: 'break', target: labeled }));
   }
 
-  // A `return` ends only the function it is in. One that can only throw still settles, so a handler that goes on sees
-  // what it held.
+  // A `return` ends only the function it is in. A promise reaction's throw reaches a rejection handler.
   function walkFunction(callback: Node) {
     const outerEntries = entries;
     const enclosed = walkEnclosed(() => forEachInRunningOrder(callback, walk, checker));
     const finished = [currentPath(), takeExit(enclosed, { kind: 'return', target: undefined })];
-    resume(finished.some(Boolean) ? finished : exitPaths(enclosed));
+    const rejected = enclosed.throw.get(undefined);
+    const step = rejected && promiseStepOf(callback, checker);
+    if (step && rejected) {
+      const previous = rejectedByStep.get(step);
+      rejectedByStep.set(step, new Set([...(previous ?? []), ...rejected.facts]));
+    }
+    resume(step || finished.some(Boolean) ? finished : exitPaths(enclosed));
     isReachable = true;
     entries = outerEntries;
   }
@@ -486,6 +494,7 @@ function walkRunningCode(
     const before = new Set(mutated);
     const receiver = fulfilledReceiverOf(callback, checker);
     for (const symbol of (receiver && pendingByReceiver.get(receiver)) ?? []) mutated.add(symbol);
+    const rejected = rejectedReceiverOf(callback, checker);
     const chained = chainedReceiverOf(callback, checker);
     for (const symbol of (chained && changedOnceSettled(chained)) ?? []) mutated.add(symbol);
     const outerPending = pending;
@@ -494,7 +503,10 @@ function walkRunningCode(
     pending = new Set();
     prefixEnd = synchronousPrefixEnd(callback, checker);
     changedInPrefix = new Set();
-    walkSkippable(callback);
+    walkSkippable(callback, () => {
+      for (const symbol of (rejected && rejectedByStep.get(rejected)) ?? []) mutated.add(symbol);
+      run(callback);
+    });
     for (const symbol of mutated) if (!before.has(symbol)) outerPending.add(symbol);
     for (const symbol of pending) outerPending.add(symbol);
     pending = outerPending;
@@ -555,11 +567,11 @@ function walkRunningCode(
     thrown = reached;
     const leaving = walkEnclosed(() => walkOptionally(() => walk(tryBlock)));
     thrown = outerThrown;
-    // The `catch` takes every `throw` of its `try`; what those held is among what was reached.
-    leaving.throw.clear();
+    // Explicit throws may carry changes made by a `finally` after the throw was evaluated.
+    const caught = takeExit(leaving, { kind: 'throw', target: undefined });
     forwardExits(leaving, exits, (path) => path);
     const completed = currentPath();
-    resume([{ facts: new Set([...before, ...reached]), entries: entriesBefore }]);
+    resume([{ facts: new Set([...before, ...reached, ...(caught?.facts ?? [])]), entries: entriesBefore }]);
     walkOptionally(() => walk(catchClause));
     arrive(completed);
   }
