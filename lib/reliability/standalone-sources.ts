@@ -8,8 +8,10 @@ import { withSyntax } from '../performance/engine/compiler.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
-import { checkSwallowedErrors } from './swallowed-errors.js';
-import type { Finding } from '../shared/types.js';
+import { isWithin } from '../shared/workspaces.js';
+import { checkSwallowedErrors, swallowedErrorApplies } from './swallowed-errors.js';
+import { recordUnparsedFile } from '../shared/reporting/flow-skips.js';
+import type { Finding, SkippedFile } from '../shared/types.js';
 
 const implementationFile = /(?<!\.d)\.[cm]?[jt]sx?$/i;
 
@@ -27,7 +29,37 @@ function repositoryRoot(configFolder: string): string {
   }
 }
 
-function checkStandaloneFile(absolute: string): Finding[] {
+// The shallowest folders that hold the given files.
+function holdingFolders(files: readonly string[]): string[] {
+  const folders = [...new Set(files.map((file) => path.dirname(path.resolve(file))))].sort(
+    (left, right) => left.length - right.length,
+  );
+  const kept: string[] = [];
+  for (const folder of folders) if (!kept.some((parent) => isWithin(parent, folder))) kept.push(folder);
+  return kept;
+}
+
+interface VisitedConfig {
+  config: string;
+  scope?: string;
+  // A config file named on the command line.
+  explicit?: boolean;
+  fileNames: readonly string[];
+}
+
+// The folders to sweep for one visited config. A folder input sweeps that folder. A config named on
+// the command line lists exactly what it checks, so only the folders holding its sources are swept.
+// An unfiltered monorepo sweeps the repository, including scripts between the packages.
+function sweptFolders({ config, scope, explicit, fileNames }: VisitedConfig): string[] {
+  if (explicit) {
+    return holdingFolders(
+      fileNames.filter((file) => implementationFile.test(file) && (!scope || isWithin(scope, file))),
+    );
+  }
+  return [scope ?? repositoryRoot(path.dirname(path.resolve(config)))];
+}
+
+function checkStandaloneFile(absolute: string, skippedFiles: SkippedFile[]): Finding[] {
   const sourceFile = bundled.createSourceFile(
     absolute,
     fs.readFileSync(absolute, 'utf8'),
@@ -35,6 +67,21 @@ function checkStandaloneFile(absolute: string): Finding[] {
     true,
   );
   const relative = relativeToProject(absolute).replaceAll('\\', '/');
+  const diagnostics = sourceFile.parseDiagnostics ?? [];
+  if (diagnostics.length) {
+    if (!withSyntax(bundled, () => swallowedErrorApplies(sourceFile, relative))) return [];
+    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
+    const positionOf = (start = 0) => sourceFile.getLineAndCharacterOfPosition(start);
+    const failures = diagnostics.map(({ code, start }) => ({ code, line: positionOf(start).line }));
+    recordUnparsedFile(skippedFiles, absolute, failures, (index) => {
+      const { start, messageText } = diagnostics[index];
+      const { line, character } = positionOf(start);
+      const message = bundled.flattenDiagnosticMessageText(messageText, '\n');
+      const reason = `${file}(${line + 1},${character + 1}) ${message}`;
+      return { skipped: { file, reason }, note: `${reason} Skipped that file, which does not parse.` };
+    });
+    return [];
+  }
   const findings = withSyntax(bundled, () => checkSwallowedErrors(sourceFile, relative));
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));
   return findings.map((finding) => {
@@ -44,9 +91,16 @@ function checkStandaloneFile(absolute: string): Finding[] {
 }
 
 // `roots` are the folders to list; `isScanned` takes an absolute file name and says whether any
-// program analyzed it. Findings carry their absolute file name.
-function standaloneFindings(roots: Iterable<string>, isScanned: (file: string) => boolean): Finding[] {
-  const checked = new Set<string>();
+// program analyzed it. Findings carry their absolute file name, and `checkedFiles` collects the files read.
+function standaloneFindings(
+  roots: Iterable<string>,
+  isScanned: (file: string) => boolean,
+  skippedFiles: SkippedFile[],
+  excludedFiles: readonly string[] = [],
+  checkedFiles = new Set<string>(),
+): Finding[] {
+  const checked = new Set(excludedFiles.map(normalizedPath));
+  for (const { file } of skippedFiles) checked.add(normalizedPath(file));
   const findings: Finding[] = [];
   for (const root of roots) {
     for (const relative of listFiles(root)) {
@@ -55,10 +109,11 @@ function standaloneFindings(roots: Iterable<string>, isScanned: (file: string) =
       if (!implementationFile.test(relative) || checked.has(key) || isScanned(absolute) || isVendoredMinified(absolute))
         continue;
       checked.add(key);
-      findings.push(...checkStandaloneFile(absolute));
+      checkedFiles.add(absolute);
+      findings.push(...checkStandaloneFile(absolute, skippedFiles));
     }
   }
   return findings;
 }
 
-export { standaloneFindings, repositoryRoot };
+export { standaloneFindings, sweptFolders };

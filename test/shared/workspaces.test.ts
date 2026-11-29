@@ -171,6 +171,24 @@ test('a monorepo of packages without configs is checked', (context) => {
   ]);
 });
 
+test('a workspace root with its own entry checks root sources beside its workspaces', (context) => {
+  const root = monorepo(context, {
+    'package.json': { name: 'publisher', main: 'lib/index.js', workspaces: ['packages/*'] },
+    ...packageFiles('packages/typed', 'typed'),
+    'lib/index.js': syncReadSource,
+    'lib/nested/tsconfig.json': tsconfig,
+    'lib/nested/index.ts': slowSource,
+  });
+  for (const engine of nativeSkip ? ['js'] : ['js', 'native']) {
+    const run = loadwise(root, 'perf', '--engine', engine, '--json');
+    assert.equal(run.code, 1, run.stderr);
+    assert.deepEqual(findingFiles(JSON.parse(run.stdout).findings), ['lib/index.js node-sync-fs-in-async']);
+    const selected = loadwise(root, 'perf', '--workspace', 'typed', '--engine', engine, '--json');
+    assert.equal(selected.code, 0, selected.stderr);
+    assert.deepEqual(findingFiles(JSON.parse(selected.stdout).findings), []);
+  }
+});
+
 test("a package whose TypeScript sits under a sub-folder's own tsconfig is noted, skipped and blocks fixes", (context) => {
   const root = monorepo(context, {
     'package.json': { workspaces: ['packages/*'] },
@@ -185,6 +203,25 @@ test("a package whose TypeScript sits under a sub-folder's own tsconfig is noted
   const fix = loadwise(root, 'fix', '--yes', '--only', 'perf');
   assert.equal(fix.code, 2, fix.stderr);
   assert.match(fix.stderr, /missing a source config: nested\. No fixes applied\./);
+});
+
+test('a skipped monorepo names the sources left under nested configs', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/nested/package.json': { name: 'nested' },
+    'packages/nested/src/tsconfig.json': tsconfig,
+    'packages/nested/src/index.ts': quietSource,
+  });
+  const nested = 'sit under sub-folders with their own tsconfig\\.json or jsconfig\\.json';
+  const packagesOnly = loadwise(root, 'check', '--only', 'perf');
+  assert.match(packagesOnly.stderr, new RegExp(`, and workspace package sources ${nested}`));
+  assert.doesNotMatch(packagesOnly.stderr, /no workspace package has sources/);
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ main: 'index.js', workspaces: ['packages/*'] }));
+  fs.mkdirSync(path.join(root, 'lib'));
+  fs.writeFileSync(path.join(root, 'lib/tsconfig.json'), tsconfig);
+  fs.writeFileSync(path.join(root, 'lib/index.ts'), quietSource);
+  const withRootSources = loadwise(root, 'check', '--only', 'perf');
+  assert.match(withRootSources.stderr, new RegExp(`a workspace root whose own sources ${nested}`));
 });
 
 test('check analyses every package once, groups findings per package and keeps cwd-relative paths', (context) => {
@@ -358,4 +395,132 @@ test('--workspace on a package without a config keeps the accessibility checker'
   const run = loadwise(root, 'check', '--only', 'a11y', '--workspace', 'plain', '--json');
   assert.equal(run.code, 1, run.stderr);
   assert.ok(JSON.parse(run.stdout).accessibility.findings.length > 0);
+});
+
+test('direct fixes guard incomplete configless workspaces within the selected scope', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/mixed/package.json': { name: 'mixed' },
+    'packages/mixed/index.ts': slowSource,
+    'packages/mixed/nested/tsconfig.json': tsconfig,
+    'packages/mixed/nested/caller.ts': "import { visibleNames } from '../index';\nvoid visibleNames;\n",
+    ...packageFiles('packages/safe', 'safe', slowSource),
+  });
+  const scan = loadwise(root, 'perf', '--workspace', 'mixed', '--json');
+  assert.equal(scan.code, 1, scan.stderr);
+  assert.ok(JSON.parse(scan.stdout).findings.some(({ file }: Finding) => file === 'packages/mixed/index.ts'));
+  for (const args of [['perf'], ['perf', '--workspace', 'mixed'], ['sec', '--workspace', 'mixed']]) {
+    const fix = loadwise(root, ...args, '--fix', '--yes');
+    assert.equal(fix.code, 2, `${args.join(' ')}\n${fix.stderr}\n${fix.stdout}`);
+    assert.match(fix.stderr, /Workspace packages are missing a source config: mixed\. No fixes applied\./);
+    assert.equal(fs.readFileSync(path.join(root, 'packages/mixed/index.ts'), 'utf8'), slowSource);
+  }
+  const safe = loadwise(root, 'perf', '--workspace', 'safe', '--fix', '--yes');
+  assert.equal(safe.code, 0, safe.stderr + safe.stdout);
+  assert.notEqual(fs.readFileSync(path.join(root, 'packages/safe/index.ts'), 'utf8'), slowSource);
+});
+
+test('workspace reliability sweeps do not revive sources under skipped project configs', (context) => {
+  const emptyCatch = 'export function run(work: () => void) { try { work(); } catch {} }\n';
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/plain/package.json': { name: 'plain' },
+    'packages/plain/index.ts': emptyCatch,
+    'packages/plain/nested/tsconfig.json': tsconfig,
+    'packages/plain/nested/helper.ts': emptyCatch,
+    ...packageFiles('packages/configured', 'configured'),
+    'scripts/check.ts': emptyCatch,
+  });
+  for (const engine of nativeSkip ? ['js'] : ['js', 'native']) {
+    const selected = loadwise(root, 'rel', '--workspace', 'plain', '--engine', engine, '--json');
+    assert.equal(selected.code, 1, selected.stderr);
+    assert.match(selected.stderr, /workspace plain .* skipped those sources/);
+    assert.deepEqual(findingFiles(JSON.parse(selected.stdout).findings), ['packages/plain/index.ts swallowed-error']);
+
+    const configured = loadwise(root, 'rel', '--workspace', 'configured', '--engine', engine, '--json');
+    assert.equal(configured.code, 0, configured.stderr);
+    assert.doesNotMatch(configured.stderr, /workspace plain/);
+
+    const all = loadwise(root, 'rel', '--engine', engine, '--json');
+    assert.equal(all.code, 1, all.stderr);
+    assert.match(all.stderr, /workspace plain .* skipped those sources/);
+    assert.deepEqual(findingFiles(JSON.parse(all.stdout).findings), [
+      'packages/plain/index.ts swallowed-error',
+      'scripts/check.ts swallowed-error',
+    ]);
+  }
+});
+
+test('partial configless scans report skipped nested projects in direct and publishing-root scans', (context) => {
+  const emptyCatch = 'export function run(work: () => void) { try { work(); } catch {} }\n';
+  const direct = monorepo(context, {
+    'package.json': { name: 'plain' },
+    'index.ts': emptyCatch,
+    'nested/tsconfig.json': tsconfig,
+    'nested/index.ts': emptyCatch,
+  });
+  const workspace = monorepo(context, {
+    'package.json': { name: 'publisher', main: 'index.ts', workspaces: ['packages/*'] },
+    'index.ts': emptyCatch,
+    'nested/tsconfig.json': tsconfig,
+    'nested/index.ts': emptyCatch,
+    ...packageFiles('packages/configured', 'configured'),
+  });
+  for (const root of [direct, workspace]) {
+    for (const engine of nativeSkip ? ['js'] : ['js', 'native']) {
+      const run = loadwise(root, 'rel', '--engine', engine, '--json');
+      assert.equal(run.code, 1, run.stderr);
+      assert.match(
+        run.stderr,
+        /sub-folder's own tsconfig\.json or jsconfig\.json holds some sources; skipped those sources/,
+      );
+      assert.deepEqual(findingFiles(JSON.parse(run.stdout).findings), ['index.ts swallowed-error']);
+    }
+  }
+});
+
+test('fixes guard nested workspace containers within the selected scope', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/group/package.json': { name: 'group', main: 'index.js', workspaces: ['children/*'] },
+    'packages/group/index.js': 'export {};\n',
+    ...packageFiles('packages/group/children/child', 'child', slowSource),
+    ...packageFiles('packages/sibling', 'sibling', slowSource),
+  });
+  const sibling = path.join(root, 'packages/sibling/index.ts');
+  for (const args of [
+    ['fix', '--all', '--only', 'perf'],
+    ['perf', '--fix', '--yes'],
+    ['perf', '--workspace', 'group', '--workspace', 'sibling', '--fix', '--yes'],
+  ]) {
+    const fix = loadwise(root, ...args);
+    assert.equal(fix.code, 2, `${args.join(' ')}\n${fix.stderr}\n${fix.stdout}`);
+    assert.match(fix.stderr, /Workspace packages are missing a source config: group\. No fixes applied/);
+    assert.equal(fs.readFileSync(sibling, 'utf8'), slowSource);
+  }
+  fs.writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({ workspaces: ['packages/*', 'packages/group/children/*'] }),
+  );
+  for (const args of [
+    ['fix', '--all', '--only', 'perf'],
+    ['perf', '--fix', '--yes'],
+  ]) {
+    const fix = loadwise(root, ...args);
+    assert.equal(fix.code, 0, `${args.join(' ')}\n${fix.stderr}\n${fix.stdout}`);
+  }
+  fs.writeFileSync(
+    path.join(root, 'packages/group/package.json'),
+    JSON.stringify({ name: 'group', workspaces: ['children/*'] }),
+  );
+  fs.unlinkSync(path.join(root, 'packages/group/index.js'));
+  fs.writeFileSync(sibling, slowSource);
+  const complete = loadwise(root, 'perf', '--fix', '--yes');
+  assert.equal(complete.code, 0, complete.stderr + complete.stdout);
+  assert.notEqual(fs.readFileSync(sibling, 'utf8'), slowSource);
+
+  fs.writeFileSync(sibling, slowSource);
+  const scan = loadwise(root, 'perf', '--workspace', 'sibling', '--json');
+  assert.equal(scan.code, 1, scan.stderr + scan.stdout);
+  assert.doesNotMatch(scan.stderr, /workspace group/);
 });

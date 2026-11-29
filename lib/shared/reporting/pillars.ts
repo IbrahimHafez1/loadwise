@@ -2,9 +2,14 @@
 // its own process-wide state and output. A new checker registers by adding one entry here.
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import fs from 'node:fs';
 import { allowedHeapMegabytes, childHeapFlags, isHeapExhaustion } from '../system/heap-limit.js';
-import { configlessSources, coveringConfig, hasWorkspaceSources, projectConfig } from '../workspaces.js';
+import {
+  configlessSources,
+  coveringConfig,
+  hasWorkspaceSources,
+  missingSourcesDetail,
+  projectConfig,
+} from '../workspaces.js';
 import type { Finding } from '../types.js';
 import type { PillarName } from '../types/pillar-name.js';
 import type { ChildRun, PillarDefinition, PillarRunOptions } from '../types/checker-run.js';
@@ -162,27 +167,16 @@ function mergeContractReport(
   };
 }
 
-// What `-p` names for the folder's own config. A tsconfig.json beside a jsconfig.json is passed as
-// the folder, so the checker also scans the JavaScript only the jsconfig covers.
-function ownProject(directory: string) {
-  const config = projectConfig(directory);
-  if (!config || path.basename(config) !== 'tsconfig.json') return config;
-  return fs.existsSync(path.join(directory, 'jsconfig.json')) ? directory : config;
-}
-
 // `command` is perf, rel or a11y, which run the same source check.
 function runSourceChecker(
   command: 'perf' | 'rel' | 'a11y',
   { directory, flags, workspaces, relative }: PillarRunOptions,
 ): Promise<ChildRun | undefined> {
   const workspaceFlags = workspaces.flatMap((selector: string) => ['--workspace', selector]);
-  const config = ownProject(directory);
-  if (config && !workspaces.length) return runChecker([command, '-p', relative(config), ...flags]);
-  // A monorepo root has no config of its own; the checker then checks each package's config. A
-  // folder inside a package is checked with the ancestor config that covers it, and reports only its
-  // own files.
+  // Sending the folder keeps source files outside its config eligible for standalone rules.
   if (
     workspaces.length ||
+    projectConfig(directory) ||
     hasWorkspaceSources(directory) ||
     configlessSources(directory) ||
     coveringConfig(directory)
@@ -190,7 +184,7 @@ function runSourceChecker(
     return runChecker([command, '-p', relative(directory), ...workspaceFlags, ...flags]);
   }
   console.error(
-    `Note: no tsconfig.json or jsconfig.json in ${directory}, and no workspace package has one; skipped the ${titleList([command])} checker.`,
+    `Note: no tsconfig.json or jsconfig.json in ${directory}${missingSourcesDetail(directory)}; skipped the ${titleList([command])} checker.`,
   );
   return Promise.resolve(undefined);
 }
@@ -206,8 +200,6 @@ function runAccessibilityChecker(options: PillarRunOptions): Promise<ChildRun | 
   }
   const { directory, flags, workspaces, relative } = options;
   const workspaceFlags = workspaces.flatMap((selector: string) => ['--workspace', selector]);
-  const config = ownProject(directory);
-  if (config && !workspaces.length) return runChecker(['a11y', '-p', relative(config), ...flags]);
   return runChecker(['a11y', '-p', relative(directory), ...workspaceFlags, ...flags]);
 }
 
@@ -275,11 +267,10 @@ const pillars: PillarDefinition[] = [
     ruleIds: () => rulesByPillar.security.knownRules,
     findingRoot: () => process.cwd(),
     run({ directory, flags, relative, workspaces, online }) {
-      const config = ownProject(directory);
       const onlineFlags = online ? ['--online'] : [];
-      if (config && !workspaces.length) return runChecker(['sec', '-p', relative(config), ...flags, ...onlineFlags]);
       if (
         workspaces.length ||
+        projectConfig(directory) ||
         hasWorkspaceSources(directory) ||
         configlessSources(directory) ||
         coveringConfig(directory)
@@ -289,7 +280,9 @@ const pillars: PillarDefinition[] = [
       }
       const fileSecurity = runFileSecurity({ directory, flags, relative, online, workspaces });
       if (fileSecurity) return fileSecurity;
-      console.error(`Note: no tsconfig.json or jsconfig.json in ${directory}; skipped the security checker.`);
+      console.error(
+        `Note: no tsconfig.json or jsconfig.json in ${directory}${missingSourcesDetail(directory)}; skipped the security checker.`,
+      );
       return Promise.resolve(undefined);
     },
   },
@@ -369,7 +362,9 @@ async function runWithoutSourceConfig(
   const fileSecurity = security && runFileSecurity(options(security));
   const needsConfig = shared.filter(({ name }) => name !== 'a11y').map(({ name }) => name);
   const skipped = fileSecurity ? 'the source checks' : `the ${titleList(needsConfig)} checkers`;
-  console.error(`Note: no tsconfig.json or jsconfig.json in ${directory}; skipped ${skipped}.`);
+  console.error(
+    `Note: no tsconfig.json or jsconfig.json in ${directory}${missingSourcesDetail(directory)}; skipped ${skipped}.`,
+  );
   const runs = await Promise.all(
     shared.map((pillar) => {
       if (pillar.name === 'sec') return fileSecurity;
@@ -390,10 +385,9 @@ async function runSharedSourceCheck(
   const others = shared.filter((pillar) => pillar !== primary);
   const primaryOptions = options(primary);
   const { directory, flags, relative, workspaces } = primaryOptions;
-  const config = ownProject(directory);
   if (
     !workspaces.length &&
-    !config &&
+    !projectConfig(directory) &&
     !hasWorkspaceSources(directory) &&
     !configlessSources(directory) &&
     !coveringConfig(directory)
@@ -416,7 +410,7 @@ async function runSharedSourceCheck(
     runChecker([
       primary.name,
       '-p',
-      relative(config && !workspaces.length ? config : directory),
+      relative(directory),
       ...workspaceFlags,
       '--with',
       others.map(({ name }) => name).join(','),

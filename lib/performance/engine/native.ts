@@ -13,7 +13,9 @@ import { withoutEmitOptions } from '../cli/emit-options.js';
 import { selectNativeSyntax } from './compiler.js';
 import { requireNative, executable } from './native-runtime.js';
 import { withWorkspaceSources } from './native-workspaces.js';
-import { recordSkippedFile } from '../cli/scan-outcome.js';
+import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
+import { noteFlowSkips, recordUnparsedFile } from '../../shared/reporting/flow-skips.js';
+import { existingRootFiles } from '../../shared/config-root-files.js';
 import { withCallNameInventory } from '../../shared/analysis/caller-name-inventory.js';
 import { withPrismaPackageInventory } from '../schema/prisma-owners.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
@@ -27,7 +29,7 @@ import nativeSyntax from './native-syntax.js';
 import * as nativeChecker from './native-checker.js';
 import * as performanceAnalyze from '../analyze.js';
 import { sourcePillarOf } from '../../shared/rule-registry.js';
-import { repositoryRoot, standaloneFindings } from '../../reliability/standalone-sources.js';
+import { standaloneFindings, sweptFolders } from '../../reliability/standalone-sources.js';
 import * as schemaTooling from '../analysis/schema-tooling.js';
 
 // What a caller passes: one config or several, or explicit files; `onlyFiles` keeps just the
@@ -39,6 +41,8 @@ interface NativeAnalysisOptions {
   files?: string[];
   /** Sources of workspace packages without a config, checked with the standalone defaults beside the configs. */
   standaloneFiles?: readonly string[];
+  standaloneScope?: readonly string[];
+  standaloneExcluded?: readonly string[];
   policy?: RulePolicy;
   fallback?: boolean;
   onlyFiles?: (filename: string) => boolean;
@@ -80,6 +84,8 @@ function missingPackageBase(diagnostic: NativeDiagnostic): string | undefined {
   const missing = /'([^']+)'/.exec(diagnostic.text)?.[1];
   return missing !== undefined && !/^(?:\.|\/|[a-z]:)/i.test(missing) ? missing : undefined;
 }
+
+const isExistingFile = (filename: string) => fs.statSync(filename, { throwIfNoEntry: false })?.isFile() === true;
 
 // TypeScript 7 removed `baseUrl`, so its mapping moves into `paths`, as in the TypeScript 7
 // migration. The parser has already resolved `baseUrl` against the config that declared it, even
@@ -163,6 +169,8 @@ function scanNative({
   project,
   files = [],
   standaloneFiles = [],
+  standaloneScope,
+  standaloneExcluded,
   policy,
   fallback = false,
   onlyFiles,
@@ -181,10 +189,11 @@ function scanNative({
   // Chosen once the native syntax is selected, because the default analyzer loads its rules lazily.
   let selectedAnalyzers: SourceAnalyzer[] = [];
   const visitedConfigs = new Set<string>();
+  const notedRootFiles = new Set<string>();
   // Folders scanned with a config that leaves JavaScript out.
   const scopesWithoutJs = new Map<string, LeftOutScope>();
   // Folders whose files no program may have analyzed, listed once the programs are done.
-  const standaloneRoots = new Set<string>();
+  const standaloneRoots = new Set(standaloneScope);
   const scanned = new Set<string>();
   const findings = new Map<string, Finding>();
   const skippedFiles: SkippedFile[] = [];
@@ -266,8 +275,11 @@ function scanNative({
         const file = relativeToWorkingDirectory(source.fileName);
         const syntaxErrors = syntaxErrorsByFile.get(key);
         if (syntaxErrors) {
-          const reason = binding.formatDiagnostics([syntaxErrors[0]], api).trim();
-          recordSkippedFile(skippedFiles, { file, reason }, `${reason} Skipped that file, which does not parse.`);
+          const failures = syntaxErrors.map(({ code, startPosition }) => ({ code, line: startPosition.line }));
+          recordUnparsedFile(skippedFiles, source.fileName, failures, (index) => {
+            const reason = binding.formatDiagnostics([syntaxErrors[index]], api).trim();
+            return { skipped: { file, reason }, note: `${reason} Skipped that file, which does not parse.` };
+          });
           continue;
         }
         const fileFindings = analyzeWithEach(adapter, source, file);
@@ -352,8 +364,13 @@ function scanNative({
       leftOut.configs.push(filename);
       scopesWithoutJs.set(jsScope, leftOut);
     }
-    standaloneRoots.add(scope ?? repositoryRoot(path.dirname(filename)));
-    const rootFiles = onlyFiles ? parsed.fileNames.filter(onlyFiles) : parsed.fileNames;
+    const existing = existingRootFiles(filename, parsed.fileNames, isExistingFile, notedRootFiles);
+    if (!standaloneScope && !onlyFiles && analyzers?.some(({ pillar }) => pillar === 'reliability')) {
+      for (const folder of sweptFolders({ config: filename, scope, explicit, fileNames: existing })) {
+        standaloneRoots.add(folder);
+      }
+    }
+    const rootFiles = onlyFiles ? existing.filter(onlyFiles) : existing;
     if (!rootFiles.some((filename: string) => isSourceInput(filename) && isInScope(scope, filename))) return;
     // Option diagnostics do not depend on root files, so an empty program reports them cheaply.
     const optionsProgram = api.createProgram([], { ...options, noEmit: true });
@@ -410,10 +427,15 @@ function scanNative({
     );
     scan([...leftOut.files, ...configless], standaloneOptions, () => true);
     leftOut.note();
-    if (!scanned.size && !onlyFiles && !skippedFiles.length)
-      throw new Error('No JavaScript or TypeScript source files to check.');
+    const standaloneChecked = new Set<string>();
     if (!files.length && !onlyFiles && selectedAnalyzers.some((analyzer) => analyzer.pillar === 'reliability')) {
-      for (const finding of standaloneFindings(standaloneRoots, (file) => scanned.has(canonical(file)))) {
+      for (const finding of standaloneFindings(
+        standaloneRoots,
+        (file) => scanned.has(canonical(file)),
+        skippedFiles,
+        standaloneExcluded,
+        standaloneChecked,
+      )) {
         const file = finding.file ?? '';
         finding.file = relativeToWorkingDirectory(file);
         if (selectedAnalyzers.length > 1) finding.pillar = sourcePillarOf(finding.ruleId, 'reliability');
@@ -424,6 +446,9 @@ function scanNative({
         );
       }
     }
+    noteFlowSkips(skippedFiles);
+    if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length)
+      throw new Error('No JavaScript or TypeScript source files to check.');
     return {
       scannedFiles: scanned.size,
       findings: [...findings.values()].sort(compareFindings),

@@ -318,17 +318,65 @@ function hasNestedSourceConfig(directory: string, file: string): boolean {
   return false;
 }
 
+// Whether the package publishes code of its own, rather than only holding its workspace packages.
+// Only Node's own entry fields count: `module` and `browser` are bundler hints, and `browser` can
+// merely replace or disable dependencies.
+function hasOwnEntry(manifest: Record<string, unknown> | undefined): boolean {
+  return ['main', 'exports', 'bin'].some((field) => manifest?.[field] !== undefined);
+}
+
+function workspaceFolderExclusions(directory: string, patterns: readonly string[]): string[] {
+  return packageDirectories(directory, patterns).map((folder) =>
+    path.relative(directory, folder).split(path.sep).join('/'),
+  );
+}
+
 // The sources of a Node package without a config of its own, which are checked with the standalone
-// defaults (ES2022, NodeNext). A workspace root keeps to its packages' configs. A source under a
-// sub-folder's own tsconfig.json or jsconfig.json needs that config's settings, such as paths and
-// decorators, so such a package is left out rather than checked with defaults that would misread it
-// and let fixes through.
+// defaults (ES2022, NodeNext). A workspace root keeps to its packages' configs unless it publishes
+// code of its own, which is then checked outside the package folders. A source under a sub-folder's
+// own tsconfig.json or jsconfig.json needs that config's settings, such as paths and decorators, so
+// that folder is left out rather than checked with defaults that would misread it and let fixes
+// through.
+function configlessCoverage(directory: string) {
+  const manifestFile = path.join(directory, 'package.json');
+  if (!isFile(manifestFile) || projectConfig(directory)) return undefined;
+  const patterns = workspacePatterns(directory);
+  if (patterns.length && !hasOwnEntry(readJson(manifestFile))) return undefined;
+  const packageFolders = workspaceFolderExclusions(directory, patterns);
+  const sources: string[] = [];
+  const skippedSources: string[] = [];
+  for (const file of listFiles(directory, packageFolders)) {
+    if (!implementationSource.test(file)) continue;
+    const destination = hasNestedSourceConfig(directory, file) ? skippedSources : sources;
+    destination.push(path.resolve(directory, file));
+  }
+  return { sources, skippedSources };
+}
+
 function configlessSources(directory: string): string[] | undefined {
-  if (!isFile(path.join(directory, 'package.json')) || projectConfig(directory) || workspacePatterns(directory).length)
-    return undefined;
-  const files = listFiles(directory).filter((file) => implementationSource.test(file));
-  if (files.some((file) => hasNestedSourceConfig(directory, file))) return undefined;
-  return files.length ? files.map((file) => path.join(directory, file)) : undefined;
+  const sources = configlessCoverage(directory)?.sources;
+  return sources?.length ? sources : undefined;
+}
+
+// A skipped nested project may contain callers affected by edits to the loose files.
+function requireCompleteConfiglessSources(
+  directory: string,
+  skipped = configlessCoverage(directory)?.skippedSources,
+): void {
+  if (skipped?.length) {
+    throw new Error(
+      `No tsconfig.json or jsconfig.json in ${directory} covers the sources under nested project configs. Run loadwise fix from the project folder, or add a tsconfig.json or jsconfig.json there. No fixes applied.`,
+    );
+  }
+}
+
+// A workspace root that publishes code of its own, as a workspace checked beside its packages.
+function workspaceRootSources(root: string) {
+  if (!workspacePatterns(root).length) return undefined;
+  const coverage = configlessCoverage(root);
+  if (!coverage) return undefined;
+  const name = readJson(path.join(root, 'package.json'))?.name;
+  return { name: typeof name === 'string' ? name : '.', directory: root, ...coverage };
 }
 
 // Whether a monorepo root has a package the source checkers can read, with its own config or without.
@@ -337,13 +385,73 @@ function hasWorkspaceSources(root: string): boolean {
   return packages.length > 0 || withoutConfig.some(({ directory }) => configlessSources(directory) !== undefined);
 }
 
-// Packages without a config whose sources cannot be checked with the standalone defaults.
-function uncheckedWorkspaces(withoutConfig: readonly WorkspaceDirectory[]): WorkspaceDirectory[] {
+// Why the source checkers find nothing to read in a folder without a config, which has no workspace
+// sources and no configless sources: the clause after "no tsconfig.json or jsconfig.json in <folder>".
+function missingSourcesDetail(directory: string): string {
+  const manifestFile = path.join(directory, 'package.json');
+  if (!isFile(manifestFile)) return '';
+  if (workspacePatterns(directory).length) return missingWorkspaceSourcesDetail(directory);
+  return listFiles(directory).some((file) => implementationSource.test(file))
+    ? ', whose sources sit under sub-folders with their own tsconfig.json or jsconfig.json'
+    : ', which has no JavaScript or TypeScript sources';
+}
+
+// Sources left out for a nested config exist, so they are named rather than reported as absent.
+function missingWorkspaceSourcesDetail(root: string): string {
+  const hasSkippedSources = (directory: string) => Boolean(configlessCoverage(directory)?.skippedSources.length);
+  const nested = 'sit under sub-folders with their own tsconfig.json or jsconfig.json';
+  let rootDetail = 'a workspace root without a main, exports or bin entry of its own';
+  if (hasOwnEntry(readJson(path.join(root, 'package.json')))) {
+    rootDetail = hasSkippedSources(root)
+      ? `a workspace root whose own sources ${nested}`
+      : 'a workspace root with no sources to check outside its workspace packages';
+  }
+  const packageDetail = discoverWorkspaces(root).withoutConfig.some(({ directory }) => hasSkippedSources(directory))
+    ? `workspace package sources ${nested}`
+    : 'no workspace package has sources to check';
+  return `, ${rootDetail}, and ${packageDetail}`;
+}
+
+// Check which files a selected package leaves to nested workspaces, accounting for children
+// selected independently by the outer workspace.
+function workspacePackageCoverage(directory: string, selectedDirectories: readonly string[]) {
+  const coverage = configlessCoverage(directory);
+  const children = packageDirectories(directory, workspacePatterns(directory));
+  const selectedChildren = selectedDirectories.filter((child) => child !== directory && isWithin(directory, child));
+  const outsideSelectedChildren = (file: string) => !selectedChildren.some((child) => isWithin(child, file));
+
+  const nestedWorkspaceSkips =
+    !coverage || children.length
+      ? listFiles(directory)
+          .filter((file) => implementationSource.test(file))
+          .map((file) => path.resolve(directory, file))
+          .filter(
+            (file) => outsideSelectedChildren(file) && (!coverage || children.some((child) => isWithin(child, file))),
+          )
+      : [];
+  return {
+    container: nestedWorkspaceSkips.length > 0,
+    sources: (coverage?.sources ?? []).filter(outsideSelectedChildren),
+    skippedSources: [...(coverage?.skippedSources ?? []).filter(outsideSelectedChildren), ...nestedWorkspaceSkips],
+  };
+}
+
+// Packages without a config whose sources cannot all be checked with the standalone defaults.
+function uncheckedWorkspaces({ packages, withoutConfig }: ReturnType<typeof discoverWorkspaces>) {
+  const directories = [...packages, ...withoutConfig].map(({ directory }) => directory);
   return withoutConfig.filter(
-    ({ directory }) =>
-      configlessSources(directory) === undefined &&
-      listFiles(directory).some((file) => implementationSource.test(file)),
+    ({ directory }) => workspacePackageCoverage(directory, directories).skippedSources.length,
   );
+}
+
+function requireCompleteWorkspaceSources(unchecked: readonly WorkspaceDirectory[]): void {
+  if (unchecked.length) {
+    throw new Error(
+      'Workspace packages are missing a source config: ' +
+        unchecked.map(({ name }) => name).join(', ') +
+        '. No fixes applied.',
+    );
+  }
 }
 
 const missingFileCode = 6053;
@@ -364,10 +472,16 @@ export {
   projectConfig,
   selectWorkspaces,
   configlessSources,
+  configlessCoverage,
+  requireCompleteConfiglessSources,
+  requireCompleteWorkspaceSources,
   hasWorkspaceSources,
+  missingSourcesDetail,
   uncheckedWorkspaces,
+  workspacePackageCoverage,
   isProjectDirectory,
   isWorkspaceMember,
   workspacePackagesAround,
+  workspaceRootSources,
   workspaceSourceEntry,
 };

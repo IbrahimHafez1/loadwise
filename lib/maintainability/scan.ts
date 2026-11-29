@@ -14,7 +14,7 @@ import { nonJsLanguages, analyzePolyglot } from './polyglot.js';
 import { readSourceFiles, analyzeSource } from './analysis/analyze-source.js';
 import { checkTsconfigStrictness } from './quality/tsconfig-strict.js';
 import { identifierIndexOf, isPrivateManifest } from './analysis/source-facts.js';
-import { recordSkippedFile } from '../performance/cli/scan-outcome.js';
+import { noteFlowSkips, recordUnparsedFile } from '../shared/reporting/flow-skips.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
 import type { ModuleEdge } from './types/module-graph.js';
 import type { ModuleUsage } from './types/module-usage.js';
@@ -22,7 +22,7 @@ import type { MaintainabilityPolicy } from './types/policy.js';
 import type { PolyglotAnalysis } from './types/polyglot-scan.js';
 import type { ScanOptions, SourceCoverage, SourceCoverageInput, SourceScan } from './types/scan-report.js';
 import type { BatchReply, BatchRequest, ScanWorkerData } from './types/scan-worker.js';
-import type { AnalysisOptions, SourceAnalysis } from './types/source-analysis.js';
+import type { AnalysisOptions, SourceAnalysis, UnparsedError } from './types/source-analysis.js';
 import type { SourceFacts } from './types/source-facts.js';
 
 // Starting a thread and loading TypeScript in it costs more than analysing a small project.
@@ -71,7 +71,7 @@ async function analyzeInParallel(
   return results;
 }
 
-// An unreadable file stops the scan immediately; an unparsable one comes back as a parseError for
+// An unreadable file stops the scan immediately; an unparsable one comes back with parseErrors for
 // the caller to skip.
 async function analyzeSequentially(
   root: string,
@@ -99,9 +99,12 @@ function analyzeFiles(
 
 // parseError reads "file:line:column message"; the skipped file is listed once so the run can no
 // longer look like a pass.
-function reportUnparsable(skippedFiles: SkippedFile[], file: string, parseError: string): void {
-  const reason = parseError.slice(file.length + 1);
-  recordSkippedFile(skippedFiles, { file, reason }, `${parseError} Skipped that file, which does not parse.`);
+function reportUnparsable(root: string, skippedFiles: SkippedFile[], file: string, errors: UnparsedError[]): void {
+  recordUnparsedFile(skippedFiles, path.join(root, file), errors, (index) => {
+    const { parseError } = errors[index];
+    const reason = parseError.slice(file.length + 1);
+    return { skipped: { file, reason }, note: `${parseError} Skipped that file, which does not parse.` };
+  });
 }
 
 function isAnalyzableSource(file: string): boolean {
@@ -180,8 +183,12 @@ function createIdentifierIndex(root: string, wanted: boolean | undefined): Map<s
   return wanted && isPrivateManifest(path.join(root, 'package.json')) ? new Map<string, string>() : undefined;
 }
 
-function reportUnparsablePolyglot(skippedFiles: SkippedFile[], polyglot: Pick<PolyglotAnalysis, 'unparsable'>): void {
-  for (const { file, parseError } of polyglot.unparsable) reportUnparsable(skippedFiles, file, parseError);
+function reportUnparsablePolyglot(
+  root: string,
+  skippedFiles: SkippedFile[],
+  polyglot: Pick<PolyglotAnalysis, 'unparsable'>,
+): void {
+  for (const { file, parseError } of polyglot.unparsable) reportUnparsable(root, skippedFiles, file, [{ parseError }]);
 }
 
 async function analyzeWithPolyglot(
@@ -246,8 +253,8 @@ async function scan(
     fileFacts.set(file, analysis.facts);
     if (identifierIndex && analysis.facts.identifierIndex !== undefined)
       identifierIndex.set(file, analysis.facts.identifierIndex);
-    if (analysis.parseError !== undefined) {
-      reportUnparsable(skippedFiles, file, analysis.parseError);
+    if (analysis.parseErrors !== undefined) {
+      reportUnparsable(root, skippedFiles, file, analysis.parseErrors);
       constEnums.set(file, []);
       usages.push(analysis.usage);
       continue;
@@ -261,7 +268,8 @@ async function scan(
   }
   for (const finding of polyglot.findings) findings.push(finding);
   for (const finding of checkTsconfigStrictness(root, inventory)) findings.push(finding);
-  reportUnparsablePolyglot(skippedFiles, polyglot);
+  reportUnparsablePolyglot(root, skippedFiles, polyglot);
+  noteFlowSkips(skippedFiles);
   for (const finding of duplicates.findings()) findings.push(finding);
   for (const finding of checkGraph({ files: jsFiles, edges, boundaries: policy.boundaries, constEnums }))
     findings.push(finding);

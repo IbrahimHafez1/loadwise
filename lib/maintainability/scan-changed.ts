@@ -11,6 +11,7 @@ import { checkTsconfigStrictness } from './quality/tsconfig-strict.js';
 import { analyzePolyglot } from './polyglot.js';
 import { readSources, analyzeSource } from './analysis/analyze-source.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
+import { noteFlowSkips } from '../shared/reporting/flow-skips.js';
 import type { ModuleEdge } from './types/module-graph.js';
 import type { MaintainabilityPolicy } from './types/policy.js';
 import type { ScanOptions, SourceScan } from './types/scan-report.js';
@@ -46,7 +47,7 @@ async function scanChangedFiles(
   const skippedFiles: SkippedFile[] = [];
   targets.forEach((file, index: number) => {
     const analysis = analyzeSource(root, file, texts[index], resolve, policy);
-    if (analysis.parseError !== undefined) return reportUnparsable(skippedFiles, file, analysis.parseError);
+    if (analysis.parseErrors !== undefined) return reportUnparsable(root, skippedFiles, file, analysis.parseErrors);
     if (analysis.generated) generated.add(file);
     for (const finding of analysis.findings) findings.push(finding);
     for (const edge of analysis.edges) edges.push(edge);
@@ -59,7 +60,8 @@ async function scanChangedFiles(
     inventory.filter((file) => changed.has(file)),
   ))
     findings.push(finding);
-  reportUnparsablePolyglot(skippedFiles, polyglot);
+  reportUnparsablePolyglot(root, skippedFiles, polyglot);
+  noteFlowSkips(skippedFiles);
   for (const finding of checkGraph({ files: sourceFiles, edges, boundaries: policy.boundaries, constEnums }))
     findings.push(finding);
   const snapshots = archivedCopies(inventory);
