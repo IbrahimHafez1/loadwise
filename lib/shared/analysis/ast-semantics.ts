@@ -97,6 +97,17 @@ function isUnshadowedGlobal(node: Node, name: string, checker: CheckerAdapter): 
   return declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile);
 }
 
+function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (
+    declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.parent.flags & ts.NodeFlags.Const &&
+    declaration.initializer
+  )
+    return unwrapExpression(declaration.initializer);
+}
+
 function isImmutableVariable(declaration: VariableDeclaration): boolean {
   if (!ts.isVariableDeclarationList(declaration.parent)) return false;
   const flags = declaration.parent.flags & ts.NodeFlags.BlockScoped;
@@ -123,21 +134,30 @@ function valueBinding(
   expression: Expression | undefined,
   checker: CheckerAdapter,
   seen: Set<Node>,
+  allowRequire: boolean,
   memberDepth = 0,
 ): ModuleBinding | undefined {
   const value = unwrapExpression(expression);
   if (!value) return;
-  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen);
+  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen, allowRequire);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
     if (memberDepth >= maxMemberDepth) return;
-    return memberBinding(valueBinding(value.expression, checker, seen, memberDepth + 1), staticMemberName(value));
+    return memberBinding(
+      valueBinding(value.expression, checker, seen, allowRequire, memberDepth + 1),
+      staticMemberName(value),
+    );
   }
-  return requiredModule(value, checker);
+  return allowRequire ? requiredModule(value, checker) : undefined;
 }
 
-function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set<Node>): ModuleBinding | undefined {
+function aliasBinding(
+  identifier: Identifier,
+  checker: CheckerAdapter,
+  seen: Set<Node>,
+  allowRequire: boolean,
+): ModuleBinding | undefined {
   const declaration = symbolOf(identifier, checker)?.declarations?.[0];
-  if (!declaration) return;
+  if (!declaration || (!allowRequire && ts.isImportEqualsDeclaration(declaration))) return;
   if (
     ts.isImportSpecifier(declaration) ||
     ts.isImportClause(declaration) ||
@@ -148,7 +168,9 @@ function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set
   if (seen.has(declaration) || seen.size >= maxAliasDepth) return;
   seen.add(declaration);
   if (ts.isVariableDeclaration(declaration))
-    return isImmutableVariable(declaration) ? valueBinding(declaration.initializer, checker, seen) : undefined;
+    return isImmutableVariable(declaration)
+      ? valueBinding(declaration.initializer, checker, seen, allowRequire)
+      : undefined;
   if (
     !ts.isBindingElement(declaration) ||
     declaration.dotDotDotToken ||
@@ -163,14 +185,20 @@ function aliasBinding(identifier: Identifier, checker: CheckerAdapter, seen: Set
     : ts.isIdentifier(declaration.name)
       ? declaration.name.text
       : undefined;
-  return member === undefined ? undefined : memberBinding(valueBinding(variable.initializer, checker, seen), member);
+  return member === undefined
+    ? undefined
+    : memberBinding(valueBinding(variable.initializer, checker, seen, allowRequire), member);
 }
 
 // The module export an identifier stands for, through imports, requires and immutable aliases:
 // `const P = Pool` and `const { Pool } = pg` (with `pg` a namespace or required module) both give
-// { module: 'pg', exported: 'Pool' }.
-function resolveImportedBinding(identifier: Node, checker: CheckerAdapter): ModuleBinding | undefined {
-  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set()) : undefined;
+// { module: 'pg', exported: 'Pool' }. Disable require resolution when export names depend on ESM interop.
+function resolveImportedBinding(
+  identifier: Node,
+  checker: CheckerAdapter,
+  { allowRequire = true }: { allowRequire?: boolean } = {},
+): ModuleBinding | undefined {
+  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set(), allowRequire) : undefined;
 }
 
 function isFunctionWithBody(node: Node): node is FunctionLikeDeclaration {
@@ -249,16 +277,73 @@ function isExecutedChild(node: Node, child: Node, body: Node): boolean {
   return true;
 }
 
+// Whether what follows the invocation waits for it to finish, as in `await (async () => {})()`.
+function isAwaited(invocation: Node): boolean {
+  let current = invocation;
+  while (unwrapExpression(current.parent) === invocation) current = current.parent;
+  return ts.isAwaitExpression(current.parent);
+}
+
+// What an async function evaluates last before each place it can suspend: the operand of every `await` of its own,
+// and the iterable of every `for await`.
+function suspensionOperands(asyncBody: Node): Node[] {
+  const operands: Node[] = [];
+  const pending = [asyncBody];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (ts.isFunctionLike(node)) continue;
+    if (ts.isAwaitExpression(node)) operands.push(node.expression);
+    else if (ts.isForOfStatement(node) && node.awaitModifier) operands.push(node.expression);
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return operands;
+}
+
+// The suspension operands that bound what runs immediately inside `node`. An invoked async function adds one unless
+// the code that follows waits for it; an await inside an already detached function does not make that code wait.
+function suspensionsInside(node: Node, outer: readonly Node[]): readonly Node[] {
+  if (!isFunctionWithBody(node) || !node.body) return outer;
+  if (!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return outer;
+  const invocation = functionInvocation(node);
+  if (!invocation || (outer.length === 0 && isAwaited(invocation))) return outer;
+  return [...outer, ...suspensionOperands(node.body)];
+}
+
+// An `else` branch never follows what its `then` branch suspended on.
+function isInElseOf(node: Node, operand: Node): boolean {
+  const contains = (container: Node, inner: Node): boolean => inner.pos >= container.pos && inner.end <= container.end;
+  return Boolean(
+    ts.findAncestor(
+      operand,
+      (ancestor) =>
+        ts.isIfStatement(ancestor) &&
+        Boolean(ancestor.elseStatement && contains(ancestor.elseStatement, node)) &&
+        contains(ancestor.thenStatement, operand),
+    ),
+  );
+}
+
+// Whether the node takes effect only after the suspension: it ends no earlier than the operand without being part of
+// it, as the assignment in `value = await load()` does.
+function runsAfter(node: Node, operand: Node): boolean {
+  if (node.end < operand.end || (node.pos >= operand.pos && node.end <= operand.end)) return false;
+  return !isInElseOf(node, operand);
+}
+
 // Visits `body` and its descendants in source order, skipping what runs only when called: the
 // bodies and defaults of uncalled functions, generator bodies, and unconstructed instance field initializers.
+// What an invoked async function runs after suspending is skipped too, unless the code that follows awaits it.
 // An explicit stack keeps deep operator chains off the call stack.
 function forEachExecutedNode(body: Node, visit: (node: Node) => void): void {
-  const pending = [body];
-  for (let node = pending.pop(); node; node = pending.pop()) {
-    visit(node);
-    const children: Node[] = [];
+  const pending: [Node, readonly Node[]][] = [[body, []]];
+  for (let entry = pending.pop(); entry; entry = pending.pop()) {
+    const [node, suspensions] = entry;
+    if (!suspensions.some((operand) => runsAfter(node, operand))) visit(node);
+    const inside = node === body ? suspensions : suspensionsInside(node, suspensions);
+    const children: [Node, readonly Node[]][] = [];
     ts.forEachChild(node, (child) => {
-      if (node === body || isExecutedChild(node, child, body)) children.push(child);
+      if (node === body || isExecutedChild(node, child, body)) children.push([child, inside]);
     });
     for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
   }
@@ -290,6 +375,22 @@ function staticFalsy(expression: Expression, checker: CheckerAdapter): boolean {
   return value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword;
 }
 
+function isPrimitiveGetter(property: ObjectLiteralElementLike): boolean {
+  if (!ts.isGetAccessorDeclaration(property) || property.body?.statements.length !== 1) return false;
+  const [statement] = property.body.statements;
+  if (!ts.isReturnStatement(statement)) return false;
+  const value = unwrapExpression(statement.expression);
+  return (
+    !value ||
+    ts.isStringLiteralLike(value) ||
+    ts.isNumericLiteral(value) ||
+    ts.isBigIntLiteral(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
 // The own property a read of `key` uses, searching spreads of object literals in place. A setter
 // preserves an earlier getter until a data property intervenes. 'unknown' when a dynamic key or
 // spread hides the answer; undefined when nothing sets the key.
@@ -303,6 +404,14 @@ function effectiveProperty(
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapExpression(property.expression);
       if (spreadDepth >= maxSpreadDepth || !ts.isObjectLiteralExpression(spread)) return 'unknown';
+      // Spreading reads getters, which can change a different property before its value is copied.
+      if (
+        spread.properties.some(
+          (entry) =>
+            ts.isGetAccessorDeclaration(entry) && staticPropertyName(entry.name) !== key && !isPrimitiveGetter(entry),
+        )
+      )
+        return 'unknown';
       const found = effectiveProperty(spread, key, spreadDepth + 1);
       if (found === 'unknown') return found;
       if (found !== undefined) return setter ?? found;
@@ -333,15 +442,30 @@ function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker:
   if (ts.isPropertyAssignment(property)) return !staticFalsy(property.initializer, checker);
   if (ts.isShorthandPropertyAssignment(property)) return !staticFalsy(property.name, checker);
   if (ts.isGetAccessorDeclaration(property) && property.body) {
-    const [statement, ...remaining] = property.body.statements;
-    if (!statement) return false;
-    if (remaining.length === 0 && ts.isReturnStatement(statement))
-      return Boolean(statement.expression && !staticFalsy(statement.expression, checker));
+    for (const statement of property.body.statements) {
+      if (ts.isReturnStatement(statement))
+        return Boolean(statement.expression && !staticFalsy(statement.expression, checker));
+      let mayReturnEffective = false;
+      if (!ts.isFunctionDeclaration(statement)) {
+        forEachExecutedNode(statement, (node) => {
+          if (
+            ts.isReturnStatement(node) &&
+            ts.findAncestor(node, ts.isFunctionLike) === property &&
+            node.expression &&
+            !staticFalsy(node.expression, checker)
+          )
+            mayReturnEffective = true;
+        });
+      }
+      if (mayReturnEffective) return true;
+    }
+    return false;
   }
   return true;
 }
 
 export {
+  constInitializer,
   effectiveProperty,
   forEachExecutedNode,
   isEffectivelySet,

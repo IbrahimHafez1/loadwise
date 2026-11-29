@@ -9,10 +9,12 @@ import type { FixChange, Finding } from '../../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FixableFinding } from '../../types/findings.js';
 import { isolateHistory } from '../history-test-state.js';
+import { collidingFileIds, withFileId } from '../file-id-stats.js';
 import { findProjectRoot } from '../../../lib/shared/agent/agent-init.js';
 import * as performance from '../../../lib/performance/cli/fix-cli.js';
 import * as maintainability from '../../../lib/maintainability/cli/fix-cli.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { tempDirectory } from '../temp-project.js';
 isolateHistory();
 
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
@@ -20,10 +22,7 @@ const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const untouched = '// existing unrelated change outside every edited hunk';
 
 function fixture(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-history-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-history-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   fs.writeFileSync(path.join(root, 'tsconfig.json'), '{"files":["slow.ts","connection.ts"]}');
   fs.writeFileSync(
@@ -356,4 +355,24 @@ test('checker-specific --yes scopes security and maintainability history to thei
   const [maintainability] = history('maint').runs;
   assert.ok(maintainability.applied.some(({ ruleId }: Finding) => ruleId === 'deep-control-flow'));
   assert.equal(history().runs.length, 2);
+});
+
+test('history rejects a record swapped for a file whose id rounds to the same number', (context) => {
+  const { root } = fixture(context);
+  enableHistory(root);
+  saveReviewOutcomes(root, [{ checker: 'perf', id: 'swapped', status: 'verified', evidence: 'Read the caller.' }]);
+  const [otherId, listedId] = collidingFileIds;
+  let openedId = listedId;
+  const realLstat = fs.lstatSync;
+  const realFstat = fs.fstatSync;
+  context.mock.method(fs, 'lstatSync', (filename: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const stats = realLstat(filename, options);
+    return stats && String(filename).endsWith('.review.json') ? withFileId(stats, listedId) : stats;
+  });
+  context.mock.method(fs, 'fstatSync', (fd: number, options?: fs.StatOptions) =>
+    withFileId(realFstat(fd, options), openedId),
+  );
+  assert.equal(historyReport(root, []).reviews.length, 1);
+  openedId = otherId;
+  assert.throws(() => historyReport(root, []), /changed while opening/);
 });

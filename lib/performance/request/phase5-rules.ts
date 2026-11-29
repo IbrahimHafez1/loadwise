@@ -11,9 +11,10 @@ import { checkNodeEventListenerLeak } from './node-event-listener-leak.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
-import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import {
   MAX_SOURCE_DEPTH,
+  freshSelectedProperty,
   constSource,
   containsMatchingNode,
   enclosingLoop,
@@ -203,25 +204,44 @@ function iterationBindings(loop: Node): Identifier[] {
   }
   const initializer =
     ts.isForStatement(loop) || ts.isForOfStatement(loop) || ts.isForInStatement(loop) ? loop.initializer : undefined;
-  if (!initializer || !ts.isVariableDeclarationList(initializer)) return [];
+  if (!initializer) return [];
+  if (ts.isIdentifier(initializer) && (ts.isForOfStatement(loop) || ts.isForInStatement(loop))) return [initializer];
+  if (!ts.isVariableDeclarationList(initializer)) return [];
   if (ts.isForStatement(loop) && (initializer.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const) return [];
   return initializer.declarations.flatMap((declaration) => bindingIdentifiers(declaration.name, []));
 }
 
-function dependsOnIteration(value: Node, loop: Node, checker: CheckerAdapter): boolean {
+function dependsOnIteration(
+  value: Expression,
+  serialize: CallExpression,
+  loop: Node,
+  checker: CheckerAdapter,
+): boolean {
   const symbols = new Set(iterationBindings(loop).map((name) => checker.getSymbolAtLocation(name)));
   symbols.delete(undefined);
   if (symbols.size === 0) return false;
-  function resolvesToIteration(expression: Expression, depth = 0): boolean {
+  function resolvesToIteration(expression: Expression, depth = 0, allowObjectLiteral = false): boolean {
     const origin = unwrapExpression(expression);
     if (ts.isPropertyAccessExpression(origin) || ts.isElementAccessExpression(origin))
       return resolvesToIteration(origin.expression, depth);
+    if (allowObjectLiteral && ts.isObjectLiteralExpression(origin)) {
+      const names = origin.properties.map((property) => staticPropertyName(property.name));
+      if (names.includes(undefined) || new Set(names).size !== names.length) return false;
+      return origin.properties.some((property) => {
+        if (ts.isPropertyAssignment(property)) return resolvesToIteration(property.initializer, depth, true);
+        return ts.isShorthandPropertyAssignment(property) && resolvesToIteration(property.name, depth, true);
+      });
+    }
     if (!ts.isIdentifier(origin)) return false;
     if (symbols.has(valueSymbol(origin, checker))) return true;
     const source = depth < MAX_SOURCE_DEPTH ? constSource(origin, checker) : undefined;
-    return source !== undefined && resolvesToIteration(source, depth + 1);
+    return source !== undefined && resolvesToIteration(source, depth + 1, allowObjectLiteral);
   }
 
+  // Whole-object output can depend on any field. A selected member cannot inherit proof from siblings.
+  const selected = freshSelectedProperty(value, serialize, checker);
+  if (selected && resolvesToIteration(selected, 0, true)) return true;
+  if (resolvesToIteration(value, 0, true)) return true;
   return containsMatchingNode(value, (node) => ts.isIdentifier(node) && resolvesToIteration(node), false);
 }
 
@@ -246,10 +266,18 @@ function isPerItemOutput(call: CallExpression, loop: Node): boolean {
 
 function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRuleContext, cliReason?: string): void {
   if (!isGlobalMethodCall(call, 'JSON', 'stringify', context.checker)) return;
-  const loop = enclosingLoop(call);
+  let loop = enclosingLoop(call);
+  while (
+    loop &&
+    ts.isForStatement(loop) &&
+    loop.initializer &&
+    call.pos >= loop.initializer.pos &&
+    call.end <= loop.initializer.end
+  )
+    loop = enclosingLoop(loop);
   if (!loop) return;
   const [value] = call.arguments;
-  if (value && isPerItemOutput(call, loop) && dependsOnIteration(value, loop, context.checker)) return;
+  if (value && isPerItemOutput(call, loop) && dependsOnIteration(value, call, loop, context.checker)) return;
   context.report(
     call,
     'json-stringify-in-loop',

@@ -1,25 +1,18 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
 import { applyImportEdits } from '../../lib/shared/fix/fix-imports.js';
 import type { Finding } from '../../lib/shared/types.js';
+import { tempProject } from './temp-project.js';
 
-function tempProject(context: test.TestContext, files: Record<string, string>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-fix-v2-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, content] of Object.entries(files)) {
-    const full = path.join(root, name);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, content);
-  }
-  return root;
+function fixture(context: test.TestContext, files: Record<string, string>) {
+  return tempProject(context, files, { isolate: false, prefix: 'loadwise-fix-v2-' });
 }
 
 test('fix-imports: coalesces same-module imports in 1 pass without line-1 collisions', (context) => {
-  const root = tempProject(context, {
+  const root = fixture(context, {
     'app.ts': "import { a } from 'node:fs';\nexport const x = a;\n",
   });
   const file = path.join(root, 'app.ts');
@@ -82,7 +75,7 @@ test('fix-imports: coalesces same-module imports in 1 pass without line-1 collis
 });
 
 test('fix convergence: multi-pass loop converges overlapping-range fixes in one transaction', (context) => {
-  const root = tempProject(context, {
+  const root = fixture(context, {
     'multi.ts': ['const a = 1;', 'const b = 2;', 'const c = 3;', ''].join('\n'),
   });
   const file = path.join(root, 'multi.ts');
@@ -120,7 +113,7 @@ test('fix convergence: multi-pass loop converges overlapping-range fixes in one 
 });
 
 test('fix-typecheck: refuses a mock fixer introducing TS2304 while applying valid sibling fixes', (context) => {
-  const root = tempProject(context, {
+  const root = fixture(context, {
     'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true } }),
     'bad.ts': 'export const value: number = 1;\n',
     'good.ts': 'export const ok: number = 1;\n',
@@ -181,7 +174,7 @@ test('fix-imports: preserves shebang and directive prologues and merges single-c
   ]);
   assert.equal(directiveResult, "'use server';\nimport path from 'node:path';\nexport async function run() {}\n");
 
-  const root = tempProject(context, {
+  const root = fixture(context, {
     'single.ts': "import { a } from 'node:fs';\nexport const v = a;\n",
   });
   const file = path.join(root, 'single.ts');
@@ -205,7 +198,7 @@ test('fix-imports: preserves shebang and directive prologues and merges single-c
 });
 
 test('fix-typecheck: resolves per-package tsconfig.json in monorepos without a root tsconfig', (context) => {
-  const root = tempProject(context, {
+  const root = fixture(context, {
     'packages/api/tsconfig.json': JSON.stringify({
       compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true },
     }),

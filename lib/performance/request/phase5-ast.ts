@@ -1,5 +1,11 @@
 import { ts } from '../engine/compiler.js';
-import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { standardInterface } from '../collections/repeated.js';
+import {
+  effectiveProperty,
+  isUnshadowedGlobal,
+  staticMemberName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
 import type { CallExpression, Expression, Identifier, Node } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
@@ -81,9 +87,50 @@ function valueSymbol(identifier: Identifier, checker: CheckerAdapter) {
     : checker.getSymbolAtLocation(identifier);
 }
 
+function isDirectSerializationOutput(statement: Node, serialize: CallExpression, checker: CheckerAdapter): boolean {
+  if (ts.isReturnStatement(statement)) return unwrapExpression(statement.expression) === serialize;
+  if (!ts.isExpressionStatement(statement)) return false;
+  const output = unwrapExpression(statement.expression);
+  if (!ts.isCallExpression(output) || output.arguments.length !== 1) return false;
+  const callee = unwrapExpression(output.expression);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.name.text === 'push' &&
+    unwrapExpression(output.arguments[0]) === serialize &&
+    standardInterface(output, checker) === 'Array'
+  );
+}
+
+function freshSelectedProperty(
+  value: Expression,
+  serialize: CallExpression,
+  checker: CheckerAdapter,
+): Expression | undefined {
+  const selected = unwrapExpression(value);
+  if (!ts.isPropertyAccessExpression(selected) && !ts.isElementAccessExpression(selected)) return;
+  const receiver = unwrapExpression(selected.expression);
+  const key = staticMemberName(selected);
+  if (!ts.isIdentifier(receiver) || key === undefined) return;
+  const statement = serialize.parent && ts.findAncestor(serialize, (node) => node.parent && ts.isBlock(node.parent));
+  if (!statement || !ts.isBlock(statement.parent) || !isDirectSerializationOutput(statement, serialize, checker))
+    return;
+  const statements = statement.parent.statements;
+  const previous = statements.find((candidate, index) => statements[index + 1] === statement);
+  if (!previous || !ts.isVariableStatement(previous) || previous.declarationList.declarations.length !== 1) return;
+  if (valueSymbol(receiver, checker)?.declarations?.[0] !== previous.declarationList.declarations[0]) return;
+  const source = constSource(receiver, checker);
+  if (!source || !ts.isObjectLiteralExpression(source)) return;
+  const property = effectiveProperty(source, key);
+  if (!property || property === 'unknown') return;
+  if (ts.isPropertyAssignment(property)) return property.initializer;
+  if (ts.isShorthandPropertyAssignment(property)) return property.name;
+}
+
 export {
   ARRAY_LOOP_METHODS,
   MAX_SOURCE_DEPTH,
+  freshSelectedProperty,
   constSource,
   containsMatchingNode,
   enclosingLoop,

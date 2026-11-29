@@ -298,8 +298,10 @@ const htmlMissingLang: ElementRule = (element, { document }) => {
 
 const iframeMissingTitle: ElementRule = (element, { document }) => {
   if (element.tagName !== 'iframe' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
+  const title = attributeNamed(element, 'title');
   if (
-    hasAttribute(element, 'title') ||
+    title?.value.kind === 'dynamic' ||
+    Boolean(title?.value.text.trim()) ||
     hasAccessibleNameAttribute(element) ||
     isHiddenFromAssistiveTechnology(element)
   ) {

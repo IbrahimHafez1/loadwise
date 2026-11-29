@@ -1,7 +1,7 @@
 import { ts } from '../engine/compiler.js';
-import { prismaModelName, childDirectories } from '../orm/prisma.js';
+import { prismaModelName } from '../orm/prisma.js';
+import { schemaOwnerDirectories } from './prisma-owners.js';
 import { loadPrismaSchema } from './prisma-schema.js';
-import fs from 'node:fs';
 import path from 'node:path';
 import { projectRootOf } from './project-indexes.js';
 import { stringValue, propertyName } from './ts-helpers.js';
@@ -26,38 +26,12 @@ const prismaLimited = new Set(['findFirst', 'findFirstOrThrow']);
 const prismaRange = new Set(['gt', 'gte', 'lt', 'lte']);
 const prismaOther = new Set(['not', 'notIn', 'has', 'hasSome', 'hasEvery', 'isEmpty', 'isSet']);
 
-function isRepositoryRoot(directory: string): boolean {
-  return fs.existsSync(path.join(directory, '.git')) || fs.existsSync(path.join(directory, 'pnpm-workspace.yaml'));
-}
-
-// The packages that may own the schema behind a client wrapper: the file's own package and its
-// ancestors, and in a repository every package up to two levels down (`packages/prisma`,
-// `apps/api`).
-function schemaOwnerRoots(fileName: string): Set<string> {
-  const owners = new Set<string>();
-  let repositoryRoot: string | undefined;
-  for (let current = path.dirname(fileName); ; current = path.dirname(current)) {
-    if (fs.existsSync(path.join(current, 'package.json'))) owners.add(current);
-    if (isRepositoryRoot(current)) {
-      repositoryRoot = current;
-      break;
-    }
-    if (path.dirname(current) === current) break;
-  }
-  if (!repositoryRoot) return owners;
-  const topLevel = childDirectories(repositoryRoot);
-  for (const candidate of [...topLevel, ...topLevel.flatMap(childDirectories)]) {
-    if (fs.existsSync(path.join(candidate, 'package.json'))) owners.add(candidate);
-  }
-  return owners;
-}
-
 // Without a generated client the declaration is unknown, so the model is looked up in the schemas
 // of the packages around the file. A model name that two schemas define differently could belong to
 // either, so it stays unresolved.
 function schemaDefiningModel(fileName: string, model: string): PrismaSchema | undefined {
   const declaring = new Map<string, PrismaSchema>();
-  for (const root of schemaOwnerRoots(fileName)) {
+  for (const root of schemaOwnerDirectories(path.dirname(fileName))) {
     const schema = loadPrismaSchema(root);
     const table = schema?.models.get(model);
     if (schema && table) declaring.set(`${table.file}:${table.line}`, schema);

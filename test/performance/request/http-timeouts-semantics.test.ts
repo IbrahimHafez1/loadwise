@@ -168,13 +168,13 @@ test('only a non-zero timeout assigned to the default axios instance silences it
   for (const setup of [
     'axios.defaults.timeout = 5000;',
     "axios.defaults['timeout'] = 5000;",
-    'export function configure() { axios.defaults.timeout ||= 5000; }',
     'axios.defaults.timeout = undefined; axios.defaults.timeout ??= 5000;',
     "axios.defaults.timeout = null; axios.defaults['timeout'] ??= 5000;",
   ]) {
     assert.equal(count(`${header}${setup}${call}`), 0, setup);
   }
   for (const setup of [
+    'export function configure() { axios.defaults.timeout ||= 5000; }',
     '// axios.defaults.timeout is configured elsewhere',
     'axios.defaults.timeout = 0;',
     'axios.defaults.timeout ??= 5000;',
@@ -186,4 +186,285 @@ test('only a non-zero timeout assigned to the default axios instance silences it
   ]) {
     assert.equal(count(`${header}${setup}${call}`), 1, setup);
   }
+});
+
+test('axios default timeout writes must precede the request on its execution path', () => {
+  const header = "import axios from 'axios';\n";
+  const request = "axios.get('/x');";
+  const set = 'axios.defaults.timeout = 5000;';
+  for (const source of [
+    `${request}${set}`,
+    `run(); ${set} function run() { ${request} }`,
+    `${set} (axios.defaults.timeout = 0, axios.get('/x'));`,
+    `function configure() { ${set} }\n${request}`,
+    `if (Date.now()) { ${set} }\n${request}`,
+    `${set} axios.defaults.timeout = 0; ${request}`,
+    `${set} delete axios.defaults.timeout; ${request}`,
+    `${set} if (Date.now()) axios.defaults.timeout = 0; ${request}`,
+    `${set} export function run() { axios.defaults.timeout = 0; ${request} }`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+  for (const source of [
+    `${set}${request}`,
+    `export function run() { ${set}${request} }`,
+    `const defaults = axios.defaults; defaults.timeout = 5000; ${request}`,
+    `const { defaults } = axios; defaults.timeout = 5000; ${request}`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+});
+
+test('fetch recognizes ineffective getters and known prototype values', () => {
+  const source = (options: string) =>
+    `export function run(url: string, unknown: object) { return fetch(url, { ${options} }); }`;
+  for (const options of [
+    'get signal() { const absent = undefined; return undefined; }',
+    'get signal() { const absent = undefined; }',
+    '__proto__: {}',
+    '__proto__: { __proto__: { signal: AbortSignal.timeout(1000) }, signal: undefined }',
+  ]) {
+    assert.equal(count(source(options)), 1, options);
+  }
+  for (const options of [
+    'get signal() { if (Date.now()) return AbortSignal.timeout(1000); }',
+    '__proto__: unknown',
+    '__proto__: { __proto__: { signal: AbortSignal.timeout(1000) } }',
+  ]) {
+    assert.equal(count(source(options)), 0, options);
+  }
+});
+
+test('axios default evidence follows module handlers and standalone blocks', () => {
+  const header = "import axios from 'axios';\n";
+  const configured = 'axios.defaults.timeout = 5000;';
+  const request = "axios.get('/x')";
+  for (const source of [
+    `${configured} export const run = () => ${request};`,
+    `${configured} export const run = () => { return ${request}; };`,
+    `${configured} { ${request}; }`,
+    `export function run() { ${configured} { ${request}; } }`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+  for (const source of [
+    `export const run = () => ${request}; run(); ${configured}`,
+    `${configured} export const run = () => (axios.defaults.timeout = 0, ${request});`,
+    `${configured} export const run = () => { axios.defaults.timeout = 0; return ${request}; };`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+});
+
+test('executed local resets and Object.assign invalidate the Axios timeout default', () => {
+  const header = "import axios from 'axios';\n";
+  const configured = 'axios.defaults.timeout = 5000;';
+  const request = "axios.get('/x');";
+  for (const setup of [
+    'function reset() { axios.defaults.timeout = 0; } reset();',
+    'const reset = () => { axios.defaults.timeout = 0; }; reset();',
+    'Object.assign(axios.defaults, { timeout: 0 });',
+    'const config = axios.defaults; Object.assign(config, { ...{ timeout: 0 } });',
+  ]) {
+    assert.equal(count(header + configured + setup + request), 1, setup);
+  }
+  for (const setup of [
+    'function reset() { axios.defaults.timeout = 0; }',
+    'function prepare() { return 1; } prepare();',
+    'Object.assign(axios.defaults, { headers: {} });',
+    'Object.assign(axios, { defaults: { timeout: 0 } });',
+    'function run(Object: { assign(...args: unknown[]): void }) { Object.assign(axios.defaults, { timeout: 0 }); }',
+  ]) {
+    assert.equal(count(header + configured + setup + request), 0, setup);
+  }
+});
+
+test('Axios retains default evidence only for the request and object that use it', () => {
+  const header = "import axios from 'axios';\n";
+  const configure = 'axios.defaults.timeout = 5000;';
+  const call = "axios.get('/x')";
+  for (const source of [
+    `const timeoutMs = 5000; axios.defaults.timeout = timeoutMs; ${call};`,
+    `const previous = axios.defaults; axios.defaults = {}; previous.timeout = 5000; ${call};`,
+    `const { defaults: previous } = axios; axios.defaults = {}; { previous.timeout = 5000; ${call}; }`,
+    `${configure} axios.defaults = {}; ${call};`,
+    `${configure} const request = ${call}, reset = (axios.defaults.timeout = 0);`,
+    `console.log('starting'); ${configure} export function run() { return ${call}; }`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+  for (const source of [
+    `const timeoutMs = 0; axios.defaults.timeout = timeoutMs; ${call};`,
+    `const timeoutMs = undefined; axios.defaults.timeout = timeoutMs; ${call};`,
+    `axios.defaults = {}; axios.defaults.timeout = 5000; ${call};`,
+    `axios.defaults = {}; const defaults = axios.defaults; defaults.timeout = 5000; ${call};`,
+    `${configure} const reset = (axios.defaults.timeout = 0), request = ${call};`,
+    `${configure} const request = axios.get((axios.defaults.timeout = 0, '/x')), result = 0;`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+});
+
+test('only the second request is reported when a prior declarator resets the timeout', () => {
+  const source = `import axios from 'axios';
+axios.defaults.timeout = 5000;
+const started = axios.get('/x'), reset = (axios.defaults.timeout = 0);
+axios.get('/x');`;
+  assert.equal(only(source).line, 4);
+});
+
+test('Fetch options may acquire a signal through a property definition or spread getter', () => {
+  const configure = "Object.defineProperty(options, 'signal', { value: AbortSignal.timeout(1000) });";
+  const source = (mutation: string) =>
+    `export function run(url: string) { const options = { signal: undefined }; ${mutation} return fetch(url, options); }`;
+  assert.equal(count(source(configure)), 0);
+  assert.equal(count(source(configure.replace("'signal'", "'method'"))), 1);
+  assert.equal(count(source('')), 1);
+  assert.equal(
+    count(`export function run(url: string) {
+    return fetch(url, { ...{
+      get prepare() { Object.defineProperty(this, 'signal', { value: AbortSignal.timeout(1000) }); return true; },
+      signal: undefined,
+    } });
+  }`),
+    0,
+  );
+});
+
+test('conditional public Axios defaults replacement keeps both possible object identities', () => {
+  const header = "import axios from 'axios';\n";
+  const configure = 'axios.defaults.timeout = 5000;';
+  const replace = 'axios.defaults = {};';
+  const reset = 'axios.defaults.timeout = 0;';
+  const request = "axios.get('/x')";
+  for (const source of [
+    `${configure} if (Date.now() > 0) ${replace} ${reset} ${request};`,
+    `${configure} if (Date.now() > 0) ${replace} const current = axios.defaults; current.timeout = 0; ${request};`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+  for (const source of [
+    `${configure} ${replace} ${reset} ${request};`,
+    `const original = axios.defaults; if (Date.now() > 0) ${replace} original.timeout = 5000; ${request};`,
+    `${configure} if (Date.now() > 0) ${replace} axios.defaults.timeout = 3000; ${request};`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+});
+
+test('Axios preserves only demonstrated setup and ordered initializer timeout effects', () => {
+  const header = "import axios from 'axios';\n";
+  const configure = 'axios.defaults.timeout = 5000;';
+  const request = "axios.get('/x')";
+  for (const source of [
+    `${configure} export default () => ${request};`,
+    `${configure} export default (function () { return ${request}; });`,
+    `Object.assign(axios.defaults, { timeout: 5000 }); ${request};`,
+    `function configure() { axios.defaults.timeout = 5000; } configure(); ${request};`,
+    `const configure = () => { axios.defaults.timeout = 5000; }; configure(); export default () => ${request};`,
+    `${configure} const { result } = { result: ${request} }, reset = (axios.defaults.timeout = 0);`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+  for (const source of [
+    `${configure} const reset = (axios.defaults.timeout = 0), { result } = { result: ${request} };`,
+    `${configure} const { reset = (axios.defaults.timeout = 0) } = {}, result = ${request};`,
+    `${configure} export default () => (axios.defaults.timeout = 0, ${request});`,
+    `if (Date.now()) Object.assign(axios.defaults, { timeout: 5000 }); ${request};`,
+    `function configure() { if (Date.now()) axios.defaults.timeout = 5000; } configure(); ${request};`,
+    `function configure() { axios.defaults.timeout = 5000; } configure = () => {}; configure(); ${request};`,
+    `axios.defaults = {}; Object.assign(axios.defaults, { timeout: 5000 }); ${request};`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+});
+
+test('a no-op signal assignment and a primitive spread getter still allow a Fetch warning', () => {
+  const source = (mutation: string) =>
+    `export function run(url: string) { const options = { signal: undefined }; ${mutation} return fetch(url, options); }`;
+  assert.equal(count(source('options.signal &&= AbortSignal.timeout(1000);')), 1);
+  assert.equal(count(source('options.signal ||= AbortSignal.timeout(1000);')), 0);
+  assert.equal(
+    count(source('options.signal &&= AbortSignal.timeout(1000); options.signal = AbortSignal.timeout(1000);')),
+    0,
+  );
+  assert.equal(
+    count(`export function run(url: string) {
+    return fetch(url, { ...{ get method() { return 'GET'; }, signal: undefined } });
+  }`),
+    1,
+  );
+});
+
+test('only operations reaching live Axios defaults change the inferred limit', () => {
+  const header = "import axios from 'axios';\n";
+  const configure = 'axios.defaults.timeout = 5000;';
+  const request = "axios.get('/x');";
+  for (const source of [
+    `${configure} axios.defaults = {}; Object.assign(axios.defaults, { timeout: 0 }); ${request}`,
+    `${configure} axios.defaults = {}; delete axios.defaults.timeout; ${request}`,
+    `${configure} axios.defaults = {}; const current = axios.defaults; Object.assign(current, { timeout: 0 }); ${request}`,
+    `const { defaults: original, get } = axios; axios.defaults = {}; original.timeout = 5000; ${request}`,
+    `if (Date.now()) axios.defaults.timeout = 5000; else axios.defaults.timeout = undefined; axios.defaults.timeout ??= 3000; ${request}`,
+    `if (Date.now()) { axios.defaults.timeout = 5000; } else { axios.defaults.timeout = 1000; } ${request}`,
+  ]) {
+    assert.equal(count(header + source), 0, source);
+  }
+  for (const source of [
+    `${configure} Object.assign(axios.defaults, { timeout: 0 }); ${request}`,
+    `${configure} delete (axios.defaults.timeout); ${request}`,
+    `${configure} const original = axios.defaults; axios.defaults = {}; Object.assign(original, { timeout: 0 }); ${request}`,
+    `const { first = (axios.defaults = {}), defaults: current } = axios; current.timeout = 5000; ${request}`,
+    `if (Date.now()) axios.defaults.timeout = 0; else axios.defaults.timeout = undefined; axios.defaults.timeout ??= 3000; ${request}`,
+    `axios.defaults.timeout ??= 3000; ${request}`,
+  ]) {
+    assert.equal(count(header + source), 1, source);
+  }
+});
+
+test('Fetch sees possible options mutations outside the handler or in the prototype', () => {
+  const source = (mutation: string) => `const options = { signal: undefined };
+    function run(url: string) { return fetch(url, options); }
+    ${mutation}
+    void run('https://a.test');`;
+  assert.equal(count(source("Object.defineProperty(options, 'signal', { value: AbortSignal.timeout(1000) });")), 0);
+  assert.equal(count(source('')), 1);
+  const prototype = (mutation: string) => `export function run(url: string) {
+    const options = { __proto__: null, method: 'GET' };
+    ${mutation}
+    return fetch(url, options);
+  }`;
+  assert.equal(count(prototype('Object.setPrototypeOf(options, { signal: AbortSignal.timeout(1000) });')), 0);
+  assert.equal(count(prototype('')), 1);
+});
+
+test('a conditional timeout write preserves the limit only on detached Axios defaults', () => {
+  const source = (replacement: string) => `import axios from 'axios';
+axios.defaults.timeout = 5000;
+${replacement}
+if (Date.now()) axios.defaults.timeout = 0;
+axios.get('/x');`;
+  assert.equal(count(source('axios.defaults = {};')), 0);
+  assert.equal(count(source('')), 1);
+  assert.equal(count(source('if (Date.now()) axios.defaults = {};')), 1);
+});
+
+test('a static computed defaults binding preserves the identity captured by destructuring', () => {
+  const source = (property: string, replacementBeforeCapture: boolean) => `import axios from 'axios';
+axios.defaults.timeout = 5000;
+${replacementBeforeCapture ? 'axios.defaults = {};' : ''}
+const { ${property}: current } = axios;
+${replacementBeforeCapture ? '' : 'axios.defaults = {};'}
+current.timeout = 0;
+axios.get('/x');`;
+  assert.equal(count(source("['defaults']", true)), 0);
+  assert.equal(count(source('defaults', true)), 0);
+  assert.equal(count(source("['defaults']", false)), 1);
+  assert.equal(
+    count(`import axios from 'axios';
+const { [(axios.defaults = {}, 'other')]: ignored, defaults: current } = axios;
+current.timeout = 5000;
+axios.get('/x');`),
+    1,
+  );
 });

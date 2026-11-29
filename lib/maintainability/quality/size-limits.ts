@@ -1,8 +1,8 @@
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { functionAnchor } from './functions.js';
 import { generatedSource } from './duplicates.js';
-import { testSourcePattern } from '../analysis/snapshot-context.js';
 import { isVendoredMinified } from '../../shared/analysis/execution-context.js';
 import { defaultLimits } from './limits.js';
 import type { ClassLikeDeclaration, Node, ParameterDeclaration, SignatureDeclaration, SourceFile } from 'typescript';
@@ -68,7 +68,11 @@ function checkSizeLimits(
   limits: SizeLimits = defaultLimits,
   isGenerated?: boolean,
 ): LocatedFinding[] {
-  if (testSourcePattern.test(file) || (isGenerated ?? Boolean(generatedSource(sourceFile, file)))) return [];
+  if (
+    testPathKindInProject(sourceFile.fileName, () => file) ||
+    (isGenerated ?? Boolean(generatedSource(sourceFile, file)))
+  )
+    return [];
   const findings: LocatedFinding[] = [];
   function report(node: Node, ruleId: string, message: string): void {
     const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));

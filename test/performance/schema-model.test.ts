@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import * as model from '../../lib/performance/schema/model.js';
 import { loadSnapshot, validateSnapshot, findProjectRoot } from '../../lib/performance/schema/context.js';
 import type { TestContext } from 'node:test';
@@ -109,8 +109,7 @@ test('fixFor quotes schema-qualified names and bounds the generated index name',
 });
 
 function writeSnapshot(context: TestContext, contents: string | object) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-snapshot-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-snapshot-');
   const filename = path.join(directory, 'snapshot.json');
   fs.writeFileSync(filename, typeof contents === 'string' ? contents : JSON.stringify(contents));
   return filename;
@@ -150,8 +149,7 @@ test('findProjectRoot walks up to the nearest package.json', () => {
 });
 
 test('findProjectRoot does not climb out of the temp folder into a package.json above it', (context) => {
-  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-root-'));
-  context.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const project = tempDirectory(context, 'loadwise-root-');
   assert.equal(findProjectRoot(project), project);
 });
 

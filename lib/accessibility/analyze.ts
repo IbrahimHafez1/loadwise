@@ -10,14 +10,14 @@ import { checkMarkup } from './rules.js';
 
 const angularDecorator = '@Component';
 
-function analyzeFile(_program: ProgramAdapter, sourceFile: SourceFile): Finding[] {
+function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[] {
   if (sourceFile.isDeclarationFile || isVendoredMinified(sourceFile.fileName)) return [];
   const hasJsx = /\.[jt]sx$/i.test(sourceFile.fileName);
   const hasAngularComponent = sourceFile.text.includes(angularDecorator);
   if (!hasJsx && !hasAngularComponent) return [];
   const file = relativeToProject(sourceFile.fileName).split('\\').join('/');
   const documents = [
-    ...(hasJsx ? [jsxDocument(sourceFile, file)] : []),
+    ...(hasJsx ? [jsxDocument(sourceFile, file, program.getTypeChecker())] : []),
     ...(hasAngularComponent ? inlineAngularTemplates(sourceFile, file) : []),
   ];
   const findings = documents.flatMap((document) => checkMarkup(document));

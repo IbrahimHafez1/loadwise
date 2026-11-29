@@ -97,6 +97,38 @@ test('random value flow survives type-only assertions and satisfies expressions'
   assert.deepEqual(summary(untyped, 'insecure-random-for-secret'), summary(typed, 'insecure-random-for-secret'));
 });
 
+test('insecure-random-for-secret follows bracket access and const aliases of Math.random', () => {
+  const source = [
+    'const { random } = Math;',
+    'const { random: rand } = Math;',
+    'const pick = Math.random;',
+    "export const resetToken = Math['random']().toString(36);",
+    'export const sessionId = random().toString(36);',
+    'export const apiKey = rand().toString(36);',
+    'export const csrfToken = pick().toString(36);',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source);
+  assert.deepEqual(lines(typed, 'insecure-random-for-secret'), [4, 5, 6, 7]);
+  assert.deepEqual(summary(untyped, 'insecure-random-for-secret'), summary(typed, 'insecure-random-for-secret'));
+});
+
+test('insecure-random-for-secret is silent for a local Math or a non-const alias', () => {
+  const findings = lint(
+    [
+      'let pick = Math.random;',
+      'pick = () => 4;',
+      'export function make() {',
+      '  const Math = { random: () => 4 };',
+      '  const token = Math.random().toString(36);',
+      '  const secret = pick().toString(36);',
+      '  return { token, secret };',
+      '}',
+      'export function rotate(random: () => number) { const resetToken = random(); return resetToken; }',
+    ].join('\n'),
+  );
+  assert.deepEqual(summary(findings, 'insecure-random-for-secret'), []);
+});
+
 test('insecure-random-for-secret is contextual for plain identifiers and silent for non-secret names', () => {
   const findings = lint(
     [
@@ -272,4 +304,164 @@ test('tls-verification-disabled is silent for verification on, expressions and u
     ].join('\n'),
   );
   assert.deepEqual(summary(findings, 'tls-verification-disabled'), []);
+});
+
+test('tls-verification-disabled follows the effective option across local object spreads', () => {
+  const source = [
+    'declare const extra: object;',
+    'const base = { rejectUnauthorized: false };',
+    'const strict = { strictSSL: false } as const;',
+    'const uncertain = { rejectUnauthorized: false };',
+    'export const shared = { rejectUnauthorized: false };',
+    'export const first = { ...base, rejectUnauthorized: true };',
+    "export const second = { ...base, ['rejectUnauthorized']: true };",
+    'export const third = { ...strict, strictSSL: true };',
+    'export const fourth = { ...uncertain, rejectUnauthorized: true, ...extra };',
+    'export const fifth = { ...shared, rejectUnauthorized: true };',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [4, 5]);
+});
+
+test('tls-verification-disabled keeps caller-controlled options contextual', () => {
+  const source = [
+    'export function buildOptions(params: { ignoreHTTPSErrors?: boolean }) {',
+    '  return params.ignoreHTTPSErrors ? { rejectUnauthorized: false } : {};',
+    '}',
+    'export function otherOptions(enabled: boolean) {',
+    '  return enabled ? { rejectUnauthorized: false } : {};',
+    '}',
+  ].join('\n');
+  assert.deepEqual(summary(lint(source), 'tls-verification-disabled'), [
+    [2, true],
+    [5, false],
+  ]);
+});
+
+test('tls-verification-disabled requires the caller option to select the reported branch', () => {
+  const source = [
+    'export function options(insecure: boolean, rejectUnauthorized?: boolean, unrelated = false) {',
+    '  const positive = insecure ? { strictSSL: false } : {};',
+    '  const opposite = insecure ? {} : { strictSSL: false };',
+    '  const negated = !insecure ? {} : { strictSSL: false };',
+    '  const strict = rejectUnauthorized === false ? { strictSSL: false } : {};',
+    '  const omitted = !rejectUnauthorized ? { strictSSL: false } : {};',
+    '  const ambiguous = insecure || unrelated ? { strictSSL: false } : {};',
+    '  const both = insecure && unrelated ? { strictSSL: false } : {};',
+    '  return [positive, opposite, negated, strict, omitted, ambiguous, both];',
+    '}',
+    'export function locals(settings: { ignoreHTTPSErrors?: boolean }) {',
+    '  const ignoreHTTPSErrors = true;',
+    '  const localOptions = { ignoreHTTPSErrors: true };',
+    '  const direct = ignoreHTTPSErrors ? { strictSSL: false } : {};',
+    '  const member = localOptions.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+    '  const parameter = settings["ignoreHTTPSErrors"] === true ? { strictSSL: false } : {};',
+    '  return [direct, member, parameter];',
+    '}',
+    'export function reassigned(insecure: boolean, settings: { ignoreHTTPSErrors?: boolean }) {',
+    '  insecure = true;',
+    '  settings.ignoreHTTPSErrors = true;',
+    '  const direct = insecure ? { strictSSL: false } : {};',
+    '  const member = settings.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+    '  return [direct, member];',
+    '}',
+  ].join('\n');
+  assert.deepEqual(summary(lint(source), 'tls-verification-disabled'), [
+    [2, true],
+    [3, false],
+    [4, true],
+    [5, true],
+    [6, false],
+    [7, false],
+    [8, true],
+    [14, false],
+    [15, false],
+    [16, true],
+    [22, false],
+    [23, false],
+  ]);
+});
+
+test('tls-verification-disabled keeps the default diagnostic when caller options are aliased', () => {
+  const source = [
+    'type Settings = { ignoreHTTPSErrors?: boolean; retries?: number };',
+    'export function aliased(settings: Settings) {',
+    '  const internal = settings;',
+    '  internal.ignoreHTTPSErrors = true;',
+    '  return settings.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+    '}',
+    'export function direct(settings: Settings) {',
+    '  settings.retries = 1;',
+    '  return settings.ignoreHTTPSErrors && settings.retries ? { strictSSL: false } : {};',
+    '}',
+  ].join('\n');
+  assert.deepEqual(summary(lint(source), 'tls-verification-disabled'), [
+    [5, false],
+    [9, true],
+  ]);
+});
+
+test('tls-verification-disabled reports a constant false once, where it is set', () => {
+  const source = [
+    'declare function connect(options: object): void;',
+    'const DISABLED = false;',
+    'const ENABLED = true;',
+    'const first = { rejectUnauthorized: false };',
+    'connect({ ...first, rejectUnauthorized: DISABLED });',
+    'const second = { rejectUnauthorized: DISABLED };',
+    'connect({ ...second, rejectUnauthorized: true });',
+    'connect({ strictSSL: DISABLED });',
+    'const third = { rejectUnauthorized: false };',
+    'const rejectUnauthorized = ENABLED;',
+    'connect({ ...third, rejectUnauthorized });',
+    'connect({ rejectUnauthorized: ENABLED });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [5, 8]);
+});
+
+test('tls-verification-disabled reports a shorthand that holds a constant false', () => {
+  const source = [
+    'declare const unknown: { rejectUnauthorized: boolean };',
+    'const base = { rejectUnauthorized: false };',
+    'export function disabled() {',
+    '  const rejectUnauthorized = false;',
+    '  return { ...base, rejectUnauthorized };',
+    '}',
+    'export function enabled() {',
+    '  const rejectUnauthorized = true;',
+    '  return { rejectUnauthorized };',
+    '}',
+    'export function runtime() {',
+    '  const { rejectUnauthorized } = unknown;',
+    '  return { rejectUnauthorized };',
+    '}',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [5]);
+});
+
+test('tls-verification-disabled reports one finding for mysql2 with verification off', () => {
+  const source = [
+    "import mysql from 'mysql2';",
+    'const DISABLED = false;',
+    'const rejectUnauthorized = false;',
+    'mysql.createPool({ ssl: { rejectUnauthorized: DISABLED, verifyIdentity: false } });',
+    'mysql.createPool({ ssl: { rejectUnauthorized, verifyIdentity: false } });',
+    'mysql.createPool({ ssl: { rejectUnauthorized: true, verifyIdentity: false } });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [4, 5, 6]);
+});
+
+test('tls-verification-disabled is quiet when a later setting in the object turns verification on', () => {
+  const source = [
+    'declare function connect(options: object): void;',
+    'declare const extra: object;',
+    'declare const verify: boolean;',
+    'const DISABLED = false;',
+    'connect({ rejectUnauthorized: DISABLED, ...{ rejectUnauthorized: true } });',
+    'connect({ rejectUnauthorized: false, rejectUnauthorized: true });',
+    'connect({ rejectUnauthorized: DISABLED, ...{ rejectUnauthorized: false } });',
+    'connect({ rejectUnauthorized: DISABLED, ...extra });',
+    'connect({ rejectUnauthorized: DISABLED, ...{ rejectUnauthorized: verify } });',
+    'connect({ rejectUnauthorized: true, ...{ strictSSL: true }, strictSSL: DISABLED });',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [7, 7, 8, 9, 10]);
 });

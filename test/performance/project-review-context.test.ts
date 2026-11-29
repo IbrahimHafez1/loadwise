@@ -1,18 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { reasonOf } from '../types/finding-reason.js';
 import { parseReport } from '../types/cli-report.js';
 import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 
 test('overlapping projects retain the visible advisory in either reference order', async (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-review-context-'));
+  const root = tempDirectory(context, 'loadwise-review-context-');
   const callback = 'declare function it(name: string, work: () => Promise<void>): void;';
   const jestDeclaration = 'node_modules/@types/jest/index.d.ts';
   const leaf = (declaration: string) =>
@@ -32,11 +30,6 @@ test('overlapping projects retain the visible advisory in either reference order
     'service-first.json': solution('service.json', 'jest.json'),
   };
   const directories = ['node_modules', 'node_modules/@types', 'node_modules/@types/jest'];
-  context.after(() => {
-    for (const file of Object.keys(files)) fs.rmSync(path.join(root, file), { force: true });
-    for (const folder of [...directories].reverse()) fs.rmdirSync(path.join(root, folder));
-    fs.rmdirSync(root);
-  });
   for (const folder of directories) fs.mkdirSync(path.join(root, folder));
   for (const [name, source] of Object.entries(files)) fs.writeFileSync(path.join(root, name), source);
 

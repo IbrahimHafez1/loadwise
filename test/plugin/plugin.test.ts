@@ -1,9 +1,10 @@
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { tempProject } from '../shared/temp-project.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const repositoryRoot = packageRoot;
@@ -38,17 +39,12 @@ function readJson<Shape>(...segments: string[]): Shape {
   return JSON.parse(fs.readFileSync(path.join(repositoryRoot, ...segments), 'utf8'));
 }
 
-function makeProject(fakeBinarySource?: string) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-hook-'));
-  fs.mkdirSync(path.join(root, 'src'));
-  fs.writeFileSync(path.join(root, 'src', 'a.ts'), 'export const a = 1;\n');
-  fs.writeFileSync(path.join(root, 'src', 'notes.md'), '# notes\n');
+function makeProject(context: TestContext, fakeBinarySource?: string) {
+  const files: Record<string, string> = { 'src/a.ts': 'export const a = 1;\n', 'src/notes.md': '# notes\n' };
   if (fakeBinarySource !== undefined) {
-    const binDirectory = path.join(root, 'node_modules', '.bin');
-    fs.mkdirSync(binDirectory, { recursive: true });
-    fs.writeFileSync(path.join(binDirectory, 'loadwise'), `#!/usr/bin/env node\n${fakeBinarySource}`);
+    files['node_modules/.bin/loadwise'] = `#!/usr/bin/env node\n${fakeBinarySource}`;
   }
-  return root;
+  return tempProject(context, files, { prefix: 'loadwise-hook-' });
 }
 
 function runHook(root: string, relativeFile: string, environment: NodeJS.ProcessEnv = {}) {
@@ -117,20 +113,20 @@ test('the slash command reviews candidates before targeted fixes and checks alre
   assert.match(command, /review-marked and manual findings even when none are manual/);
 });
 
-test('a non-TS/JS file is skipped silently', () => {
-  const result = runHook(makeProject(FAKE_WITH_FINDINGS), 'src/notes.md');
+test('a non-TS/JS file is skipped silently', (context) => {
+  const result = runHook(makeProject(context, FAKE_WITH_FINDINGS), 'src/notes.md');
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '');
 });
 
-test('a project without a local loadwise is skipped silently', () => {
-  const result = runHook(makeProject(), 'src/a.ts');
+test('a project without a local loadwise is skipped silently', (context) => {
+  const result = runHook(makeProject(context), 'src/a.ts');
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '');
 });
 
-test('findings for the edited file come back as blocking feedback with fix commands', () => {
-  const result = runHook(makeProject(FAKE_WITH_FINDINGS), 'src/a.ts');
+test('findings for the edited file come back as blocking feedback with fix commands', (context) => {
+  const result = runHook(makeProject(context, FAKE_WITH_FINDINGS), 'src/a.ts');
   assert.equal(result.status, 0);
   const output = JSON.parse(result.stdout);
   assert.equal(output.decision, 'block');
@@ -139,8 +135,10 @@ test('findings for the edited file come back as blocking feedback with fix comma
   assert.doesNotMatch(output.reason, /zzz/);
 });
 
-test('security feedback comes from scanning the edited file and includes the sec fix command', () => {
-  const root = makeProject(`
+test('security feedback comes from scanning the edited file and includes the sec fix command', (context) => {
+  const root = makeProject(
+    context,
+    `
 const path = require('node:path');
 const [, , command, file, format] = process.argv;
 const findings = command === 'sec' && file === path.join('src', 'a.ts') && format === '--json'
@@ -149,7 +147,8 @@ const findings = command === 'sec' && file === path.join('src', 'a.ts') && forma
   : [];
 console.log(JSON.stringify({ findings }));
 process.exit(findings.length ? 1 : 0);
-`);
+`,
+  );
   const result = runHook(root, 'src/a.ts');
   assert.equal(result.status, 0);
   assert.match(result.stdout, /#sec123 bcrypt-low-cost/);
@@ -159,15 +158,15 @@ process.exit(findings.length ? 1 : 0);
   assert.doesNotMatch(output.reason, /sec456/);
 });
 
-test('a clean file produces no output', () => {
-  const result = runHook(makeProject('console.log(JSON.stringify({ findings: [] }));'), 'src/a.ts');
+test('a clean file produces no output', (context) => {
+  const result = runHook(makeProject(context, 'console.log(JSON.stringify({ findings: [] }));'), 'src/a.ts');
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '');
 });
 
 for (const entryPath of ['dist/bin', 'bin']) {
-  test(`the installed npm entry at ${entryPath} receives a filename with spaces as one argument`, () => {
-    const root = makeProject();
+  test(`the installed npm entry at ${entryPath} receives a filename with spaces as one argument`, (context) => {
+    const root = makeProject(context);
     const relativeFile = path.join('src', 'order details.ts');
     fs.writeFileSync(path.join(root, relativeFile), 'export const total = 1;');
     const entryDirectory = path.join(root, 'node_modules', 'loadwise', entryPath);
@@ -190,16 +189,16 @@ console.log(JSON.stringify({ findings }));
   });
 }
 
-test('a hung loadwise is cut off by the timeout and the hook still exits 0', () => {
-  const result = runHook(makeProject('setInterval(() => {}, 1000);'), 'src/a.ts', {
+test('a hung loadwise is cut off by the timeout and the hook still exits 0', (context) => {
+  const result = runHook(makeProject(context, 'setInterval(() => {}, 1000);'), 'src/a.ts', {
     LOADWISE_HOOK_TIMEOUT_MS: '500',
   });
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '');
 });
 
-test('a crashing loadwise and invalid stdin both exit 0 silently', () => {
-  const crashed = runHook(makeProject('throw new Error("boom");'), 'src/a.ts');
+test('a crashing loadwise and invalid stdin both exit 0 silently', (context) => {
+  const crashed = runHook(makeProject(context, 'throw new Error("boom");'), 'src/a.ts');
   assert.equal(crashed.status, 0);
   assert.equal(crashed.stdout, '');
   const garbage = spawnSync(process.execPath, [hookScript], { input: 'not json', encoding: 'utf8' });

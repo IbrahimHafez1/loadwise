@@ -130,6 +130,49 @@ test('unbounded-promise-all leaves a fresh literal alias quiet and reports an al
   );
 });
 
+test('unbounded-promise-all skips empty flatMap output but reports per-item work', () => {
+  const source = `export function collect(
+    request: { body: { labels: string[] } },
+    load: (label: string) => Promise<string>,
+  ) {
+    const { labels } = request.body;
+    Promise.all(labels.flatMap(() => []));
+    Promise.all(labels.flatMap(() => { return []; }));
+    Promise.all(labels.flatMap(load));
+    Promise.all(labels.flatMap(async () => []));
+    Promise.all(labels.map(load).flatMap(() => []));
+    Promise.all(Array.from(labels, load).flatMap(() => []));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [8, 9, 10, 11],
+  );
+});
+
+test('unbounded-promise-all classifies a single argument spread from a literal', () => {
+  const source = `export function collect(
+    request: { body: { jobs: Promise<number>[] } },
+    unknownArgs: readonly [Promise<number>[]],
+  ) {
+    Promise.all(...([[Promise.resolve(1)]] as const));
+    Promise.all(...([request.body.jobs] as const));
+    Promise.all(...unknownArgs);
+    const fixed = [Promise.resolve(1)];
+    Promise.all(...([fixed] as const));
+    const capped = request.body.jobs;
+    capped.splice(3);
+    Promise.all(...([capped] as const));
+    const grown = [Promise.resolve(1)];
+    Promise.all(...([(grown.push(...request.body.jobs), grown)] as const));
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [6, 7, 14],
+  );
+});
+
 test('unbounded-promise-all tracks flatMap expansion without treating every callback use as expansion', () => {
   const source = `export function collect(
     request: { body: { labels: string[]; token: string } },
