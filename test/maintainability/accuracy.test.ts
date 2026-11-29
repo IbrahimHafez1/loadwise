@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 import { analyzeArchitecture } from '../../lib/maintainability/architecture/architecture.js';
 import { defaultLimits } from '../../lib/maintainability/quality/limits.js';
@@ -127,33 +127,29 @@ test('standalone sample, fixture, seed, migration and per-release directories ar
   assert.equal(duplicateFindings({ 'src/v1/a.ts': declaration('one'), 'src/v2/b.ts': declaration('two') }).length, 1);
 });
 
-test('scanning on worker threads gives the same result as a single thread, also with unparsable files', async () => {
+test('scanning on worker threads gives the same result as a single thread, also with unparsable files', async (context) => {
   const policy: MaintainabilityPolicy = { exclude: [], boundaries: [], placement: [], limits: defaultLimits };
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-parallel-'));
-  try {
-    const duplicated = (name: string) => `export ${declaration(name)}`;
-    fs.writeFileSync(path.join(root, 'a.ts'), "import { b } from './b';\nexport const a = b;\n" + duplicated('one'));
-    fs.writeFileSync(path.join(root, 'b.ts'), "import { a } from './a';\nexport const b = a;\n" + duplicated('two'));
-    for (let index = 0; index < 40; index++)
-      fs.writeFileSync(path.join(root, `f${index}.ts`), `export const v${index} = ${index};\n`);
-    const single = await scan(root, policy, { parallelFrom: Infinity });
-    const threaded = await scan(root, policy, { parallelFrom: 1 });
-    assert.deepEqual(threaded, single);
-    assert.ok(single.findings.some((row) => row.ruleId === 'duplicate-implementation'));
-    assert.ok(single.findings.some((row) => row.ruleId === 'dependency-cycle'));
-    fs.writeFileSync(path.join(root, 'f30.ts'), 'export const = ;\n');
-    fs.writeFileSync(path.join(root, 'f10.ts'), 'export const = 1;\n');
-    // Unparsable files are skipped with a note on both paths, so the reports still match.
-    const reports: Awaited<ReturnType<typeof scan>>[] = [];
-    for (const parallelFrom of [Infinity, 1]) reports.push(await scan(root, policy, { parallelFrom }));
-    assert.deepEqual(reports[1], reports[0]);
-    const [firstReport] = reports;
-    assert.ok(firstReport);
-    assert.deepEqual(
-      firstReport.skippedFiles?.map((skipped) => skipped.file),
-      ['f10.ts', 'f30.ts'],
-    );
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  const root = tempDirectory(context, 'maintainability-parallel-');
+  const duplicated = (name: string) => `export ${declaration(name)}`;
+  fs.writeFileSync(path.join(root, 'a.ts'), "import { b } from './b';\nexport const a = b;\n" + duplicated('one'));
+  fs.writeFileSync(path.join(root, 'b.ts'), "import { a } from './a';\nexport const b = a;\n" + duplicated('two'));
+  for (let index = 0; index < 40; index++)
+    fs.writeFileSync(path.join(root, `f${index}.ts`), `export const v${index} = ${index};\n`);
+  const single = await scan(root, policy, { parallelFrom: Infinity });
+  const threaded = await scan(root, policy, { parallelFrom: 1 });
+  assert.deepEqual(threaded, single);
+  assert.ok(single.findings.some((row) => row.ruleId === 'duplicate-implementation'));
+  assert.ok(single.findings.some((row) => row.ruleId === 'dependency-cycle'));
+  fs.writeFileSync(path.join(root, 'f30.ts'), 'export const = ;\n');
+  fs.writeFileSync(path.join(root, 'f10.ts'), 'export const = 1;\n');
+  // Unparsable files are skipped with a note on both paths, so the reports still match.
+  const reports: Awaited<ReturnType<typeof scan>>[] = [];
+  for (const parallelFrom of [Infinity, 1]) reports.push(await scan(root, policy, { parallelFrom }));
+  assert.deepEqual(reports[1], reports[0]);
+  const [firstReport] = reports;
+  assert.ok(firstReport);
+  assert.deepEqual(
+    firstReport.skippedFiles?.map((skipped) => skipped.file),
+    ['f10.ts', 'f30.ts'],
+  );
 });

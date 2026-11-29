@@ -49,7 +49,7 @@ function nanFix({ node, text }: SiteFixInput): FixResult | undefined {
 
 function typeofFix({ node }: SiteFixInput): FixResult | undefined {
   if (!node) return;
-  const literal = ancestor(node, ts.isStringLiteral);
+  const literal = ancestor(node, ts.isStringLiteralLike);
   const name = literal && closestTypeofName(literal.text);
   if (!literal || !name) return;
   const quote = literal.getText()[0];
@@ -98,10 +98,14 @@ function unreachableFix({ node, text }: SiteFixInput): FixResult | undefined {
 
 function loopBoundFix({ node }: SiteFixInput): FixResult | undefined {
   if (!node) return;
-  const condition = binaryStartingAt(node, (kind) => kind === ts.SyntaxKind.LessThanEqualsToken);
+  const condition = binaryStartingAt(
+    node,
+    (kind) => kind === ts.SyntaxKind.LessThanEqualsToken || kind === ts.SyntaxKind.GreaterThanEqualsToken,
+  );
   if (!condition) return;
+  const strictOperator = condition.operatorToken.kind === ts.SyntaxKind.GreaterThanEqualsToken ? '>' : '<';
   return {
-    edits: [replaceOperator(condition, '<')],
+    edits: [replaceOperator(condition, strictOperator)],
     note: 'Valid indexes run from 0 to length - 1, so the loop stops before length.',
     // Code after the loop, or a body that relies on the extra pass, sees one iteration fewer.
     requiresReview: true,
