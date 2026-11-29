@@ -290,11 +290,23 @@ test('an annotated local with a non-literal initializer is removed only after re
   const results = fixed(text, 'unused-local-variable');
   assert.deepEqual(
     results.map((result) => result?.requiresReview),
-    [true, true, false, false, false],
+    [true, true, false, true, false],
   );
   assert.ok(!results[0]?.after.includes('asserted'));
   assert.ok(!results[2]?.after.includes('label'));
   assert.ok(!results[4]?.after.includes('plain'));
+});
+
+test('an annotated local initialized from a shadowing undefined parameter requires review', () => {
+  const text = [
+    'export function run(undefined: { value: string }) {',
+    '  const checked: { value: string } = undefined;',
+    '  return 0;',
+    '}',
+  ].join('\n');
+  const [result] = fixed(text, 'unused-local-variable');
+  assert.equal(result?.requiresReview, true);
+  assert.ok(!result.after.includes('checked'));
 });
 
 test('a file with eval keeps its imports', () => {

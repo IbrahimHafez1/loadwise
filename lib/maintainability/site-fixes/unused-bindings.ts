@@ -136,8 +136,8 @@ function pureInitializer(initializer: ts.Expression | undefined): boolean {
 }
 
 function literalInitializer(initializer: ts.Expression): boolean {
-  if (ts.isIdentifier(initializer)) return initializer.text === 'undefined';
   return (
+    !ts.isIdentifier(initializer) &&
     !ts.isRegularExpressionLiteral(initializer) &&
     !ts.isArrowFunction(initializer) &&
     !ts.isFunctionExpression(initializer) &&
