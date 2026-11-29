@@ -115,7 +115,8 @@ const installMarkers = [
   'node_modules/.pnpm/lock.yaml',
 ];
 
-const projectConfigNames = ['tsconfig.json', 'jsconfig.json'];
+// Checkers read these from disk to select sources, so their contents count even when Git ignores them.
+const projectConfigNames = ['tsconfig.json', 'jsconfig.json', 'pnpm-workspace.yaml', 'lerna.json'];
 const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
 
 function addConfigDirectories(directories: Set<string>, directory: string): void {
@@ -133,7 +134,7 @@ function projectConfigHash(absolute: string): string | undefined {
   }
 }
 
-// Configless discovery checks source ancestors on disk, including markers Git ignores.
+// Configless and workspace discovery check source ancestors on disk, including markers Git ignores.
 function hashIgnoredProjectConfigs(
   hash: crypto.Hash,
   topLevel: string,

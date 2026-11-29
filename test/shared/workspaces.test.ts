@@ -292,8 +292,10 @@ test('workspace listing falls back when Git records a canonically equivalent dir
     git('update-index', '--add', '--cacheinfo', `100644,${blob},packages/${recorded}/source.ts`);
 
     const gitEntries = workspaceGitEntries(root);
-    assert.equal(gitEntries(directory), undefined);
+    // A directory can be rejected before anything is listed, so the root lookup fills the shared inventory.
+    assert.deepEqual(gitEntries(root), [`packages/${recorded}/source.ts`]);
     spawn.mock.resetCalls();
+    assert.equal(gitEntries(directory), undefined);
     assert.deepEqual(gitEntries(empty), []);
     assert.equal(spawn.mock.callCount(), 0);
   }

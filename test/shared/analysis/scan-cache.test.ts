@@ -9,6 +9,7 @@ import type { TestContext } from 'node:test';
 
 import { runChecker, runPillars, selectPillars } from '../../../lib/shared/reporting/pillars.js';
 import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
+import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -263,6 +264,43 @@ test('declared workspace scans cache normal packages and bypass ignored embedded
   assert.equal(JSON.parse(configured.stdout).scannedFiles, 1);
   assert.deepEqual(delta(beforeEmbedded), { hits: 0, misses: 0, bypasses: 2 });
 });
+
+for (const [manifestName, declaring] of [
+  ['pnpm-workspace.yaml', (member: string) => `packages:\n  - ${member}\n`],
+  ['lerna.json', (member: string) => JSON.stringify({ packages: [member] })],
+] as const) {
+  test(`changing or removing a gitignored ${manifestName} invalidates the workspace scan`, async (context) => {
+    isolateCache(context);
+    const root = project(context);
+    const workspaceRoot = path.join(root, 'workspace');
+    const manifest = path.join(workspaceRoot, manifestName);
+    for (const member of ['one', 'two']) {
+      fs.mkdirSync(path.join(workspaceRoot, member), { recursive: true });
+      fs.writeFileSync(path.join(workspaceRoot, member, 'package.json'), JSON.stringify({ name: member }));
+    }
+    fs.writeFileSync(path.join(root, '.gitignore'), `workspace/${manifestName}\n`);
+    // Reports the discovered members, so a replayed report is distinguishable from a fresh one.
+    const scan = async () => {
+      const run = await cachedRun(['perf', '-p', 'workspace', '--json'], root, async () => {
+        const members = discoverWorkspaces(workspaceRoot).withoutConfig.map(({ name }) => name);
+        return { code: 0, stdout: members.join(), stderr: '' };
+      });
+      return run.stdout;
+    };
+
+    const before = counts();
+    fs.writeFileSync(manifest, declaring('one'));
+    assert.equal(await scan(), 'one');
+    assert.equal(await scan(), 'one');
+    fs.writeFileSync(manifest, declaring('two'));
+    assert.equal(await scan(), 'two');
+    fs.unlinkSync(manifest);
+    assert.equal(await scan(), '');
+    fs.writeFileSync(manifest, declaring('one'));
+    assert.equal(await scan(), 'one');
+    assert.deepEqual(delta(before), { hits: 2, misses: 3, bypasses: 0 });
+  });
+}
 
 for (const configName of ['tsconfig.json', 'jsconfig.json']) {
   test(`adding or removing a gitignored nested ${configName} invalidates configless coverage`, async (context) => {
