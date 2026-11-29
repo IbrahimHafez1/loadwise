@@ -97,7 +97,7 @@ function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier
 }
 
 // A callback that runs later reads whatever the state binding holds by then. Unless every write is finished before the
-// callback is passed on, that may not be the value that was changed.
+// callback is passed on, or comes after the setter in the same run, that may not be the value that was changed.
 function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, checker: CheckerAdapter): boolean {
   const symbol = checker.getSymbolAtLocation(state);
   const declaration = symbol?.declarations?.[0];
@@ -115,9 +115,10 @@ function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, chec
   const registering = ts.findAncestor(deferred.parent, ts.isFunctionLike);
   return writes.some(
     (target) =>
-      target.end > deferred.pos ||
-      ts.findAncestor(target, ts.isFunctionLike) !== registering ||
-      sharesLoop(target, deferred),
+      !isWrittenAfter(call, target) &&
+      (target.end > deferred.pos ||
+        ts.findAncestor(target, ts.isFunctionLike) !== registering ||
+        sharesLoop(target, deferred)),
   );
 }
 

@@ -331,10 +331,17 @@ function leavesFunction(branch: Node): boolean {
 }
 
 // Whether a `case` can hand control to the code after its `switch` or to the next pass of a loop around it.
-function mayJumpToCaller(node: Node): boolean {
-  if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) return true;
-  if (ts.isFunctionLike(node) || ts.isSwitchStatement(node) || isLoop(node)) return false;
-  return ts.forEachChild(node, mayJumpToCaller) ?? false;
+function mayJumpToCaller(node: Node, clause: Node = node): boolean {
+  if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
+    // A labeled jump goes to its label; a plain one to the nearest loop, or for `break` the nearest `switch`.
+    const target = ts.findAncestor(node.parent, (ancestor) => {
+      if (node.label) return ts.isLabeledStatement(ancestor) && ancestor.label.text === node.label.text;
+      return isLoop(ancestor) || (ts.isBreakStatement(node) && ts.isSwitchStatement(ancestor));
+    });
+    return !target || target.pos < clause.pos || target.end > clause.end;
+  }
+  if (ts.isFunctionLike(node)) return false;
+  return ts.forEachChild(node, (child) => mayJumpToCaller(child, clause) || undefined) ?? false;
 }
 
 // Where control can move to a `catch`. A loop may fail on a later pass, after what its body has written.

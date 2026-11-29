@@ -1662,3 +1662,54 @@ test('react-state-mutated-in-place gives a catch a switch arm change only when t
   ])
     assert.deepEqual(updateReports(statements), [], statements);
 });
+
+test('react-state-mutated-in-place ignores a rebinding that follows the setter in the same deferred call', () => {
+  const reports = (statements: string) =>
+    ruleIds(`${reactImport}export function View() {
+      let [items, setItems] = useState<number[]>([]);
+      function update(item: number) { ${statements} }
+      return null;
+    }`);
+  const mutation = 'items.push(1); setItems(items);';
+  const deferred = (body: string) => `queueMicrotask(() => { ${body} });`;
+  for (const statements of [
+    deferred(`${mutation} items = [];`),
+    deferred(`if (item > 0) { ${mutation} } items = [];`),
+    deferred(`for (const row of [1, 2]) { ${mutation} } items = [];`),
+  ])
+    assert.deepEqual(reports(statements), mutationRule, statements);
+  for (const statements of [
+    deferred(`items = []; ${mutation} items = [];`),
+    deferred(`${mutation} items = [];`) + ' items = [];',
+    deferred('items = [];') + deferred(`${mutation} items = [];`),
+    deferred(`${mutation} ${deferred('items = [];')} items = [];`),
+    deferred(`for (const row of [1, 2]) { ${mutation} items = []; }`),
+    `for (const row of [1, 2]) ${deferred(`${mutation} items = [];`)}`,
+  ])
+    assert.deepEqual(reports(statements), [], statements);
+});
+
+test('react-state-mutated-in-place follows the target of a jump inside a switch case', () => {
+  const all = 'await Promise.all([load(0).then(() => { items.push(0); })]);';
+  const inTry = (work: string) => `try { ${work} await load(2); } catch { setItems(items); }`;
+  const choose = (clause: string) => `switch (items.length) { case 1: items.push(1); ${clause} }`;
+  const afterAll = (work: string) => inTry(`${all} ${work}`);
+  const inRows = (clause: string) => inTry(`rows: for (const row of [1]) { ${all} ${choose(clause)} }`);
+  for (const statements of [
+    afterAll(`outer: { ${choose('inner: { break outer; } return;')} }`),
+    afterAll(`outer: { ${choose('for (;;) { break outer; } return;')} }`),
+    afterAll(`outer: { ${choose('switch (items.length) { default: break outer; } return;')} }`),
+    afterAll(`outer: ${choose('break outer;')}`),
+    inRows('for (;;) { continue rows; } return;'),
+    inRows('switch (row) { default: continue; } return;'),
+  ])
+    assert.deepEqual(updateReports(statements), mutationRule, statements);
+  for (const statements of [
+    afterAll(choose('inner: { break inner; } return;')),
+    afterAll(choose('inner: for (;;) { switch (items.length) { default: break inner; } } return;')),
+    afterAll(choose('for (;;) { break; } return;')),
+    afterAll(choose('for (const row of [1]) { continue; } return;')),
+    afterAll(choose('switch (items.length) { default: break; } return;')),
+  ])
+    assert.deepEqual(updateReports(statements), [], statements);
+});
