@@ -5,24 +5,33 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { errorCode } from './error-code.js';
 
-const TRANSIENT_RENAME_ERRORS = new Set(['EPERM', 'EACCES', 'EBUSY']);
-const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80];
+const TRANSIENT_FILE_ERRORS = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RETRY_DELAYS_MS = [10, 20, 40, 80];
 const SLEEP_LOCK = new Int32Array(new SharedArrayBuffer(4));
 
-function renameWithRetry(from: string, to: string): void {
+// Windows can briefly refuse to rename or remove a file that another process, such as a virus scanner, has open.
+function retryTransientErrors(operation: () => void): void {
   for (let attempt = 0; ; attempt++) {
     try {
-      fs.renameSync(from, to);
+      operation();
       return;
     } catch (error) {
       const code = errorCode(error);
-      if (code && TRANSIENT_RENAME_ERRORS.has(code) && attempt < RENAME_RETRY_DELAYS_MS.length) {
-        Atomics.wait(SLEEP_LOCK, 0, 0, RENAME_RETRY_DELAYS_MS[attempt]);
+      if (code && TRANSIENT_FILE_ERRORS.has(code) && attempt < RETRY_DELAYS_MS.length) {
+        Atomics.wait(SLEEP_LOCK, 0, 0, RETRY_DELAYS_MS[attempt]);
         continue;
       }
       throw error;
     }
   }
+}
+
+function renameWithRetry(from: string, to: string): void {
+  retryTransientErrors(() => fs.renameSync(from, to));
+}
+
+function unlinkWithRetry(filename: string): void {
+  retryTransientErrors(() => fs.unlinkSync(filename));
 }
 
 // `mode` sets the file's permissions; without it a replaced file keeps its own.
@@ -60,4 +69,4 @@ function replaceFileAtomic(target: string, text: string, mode: number | undefine
   }
 }
 
-export { renameWithRetry, writeFileAtomic, writeResolvedFileAtomic };
+export { renameWithRetry, unlinkWithRetry, writeFileAtomic, writeResolvedFileAtomic };

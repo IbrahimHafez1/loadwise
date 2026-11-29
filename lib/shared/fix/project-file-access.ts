@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { renameWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
+import { renameWithRetry, unlinkWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
 import { realTarget } from '../system/real-target.js';
 import type { FileUpdate } from '../types/fix-run.js';
@@ -104,7 +104,7 @@ function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpd
     else renameWithRetry(temporary, file);
     written.push(update);
     // Drop the staged name at once: later fixes refuse a file with two names. A failure here rolls the run back.
-    if (linked) fs.unlinkSync(temporary);
+    if (linked) unlinkWithRetry(temporary);
   }
 }
 
@@ -135,7 +135,7 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
     for (const { file, before, after, temporary } of written.reverse()) {
       try {
         if (realTarget(file) !== file || currentText(file) !== after) unrestored.push(file);
-        else if (before === undefined) fs.unlinkSync(file);
+        else if (before === undefined) unlinkWithRetry(file);
         else {
           fs.writeFileSync(temporary, before, { flag: 'wx', mode: fs.statSync(file).mode });
           renameWithRetry(temporary, file);
