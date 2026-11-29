@@ -13,9 +13,12 @@ import {
   isRelativeRedirect,
   isProjectValidated,
   isHostHeader,
+  isAllowedHost,
 } from './shared.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { isGuardedByCondition } from '../taint/guards.js';
 import { isUrlConstructor } from '../taint/url-parts.js';
+import { queryOnlyRedirect } from './open-redirect-query.js';
 import type {
   CallExpression,
   Expression,
@@ -28,7 +31,7 @@ import type { CheckerAdapter, SecurityRuleContext, SymbolAdapter, Trace } from '
 
 const ruleId = 'open-redirect';
 const message = (label: string) =>
-  `The redirect target comes from \`${label}\`, so a link to this endpoint can send users to any site. Accept only relative paths (\`/\` but not \`//\`) or hosts from an allowlist.`;
+  `The redirect target comes from \`${label}\`, so a link to this endpoint can send users to any site. Accept only relative paths (\`/\` but not \`//\`, \`\\\` or a tab) or hosts from an allowlist.`;
 const refererReason =
   "The target is the Referer header, which the user's own browser sets; confirm no page lets others choose it.";
 // Project helpers that check or sanitize a URL (see lib/shared/analysis/function-summaries.ts).
@@ -36,6 +39,8 @@ const validatedKinds = ['url'];
 const refererLabel = /refer+er/i;
 const requestPathReason =
   "The target is built from the request's own path, which starts at this site; confirm no proxy forwards absolute-form request lines.";
+const configuredOriginReason =
+  'The redirect compares the parsed target origin with a configured URL and only changes query parameters. Confirm that the configured URL is the trusted site URL.';
 const namedValidationReason =
   'The target went through a validation helper (named like valid/allow/safe/trusted/site-url/resolve-redirect) before the redirect; confirm it rejects other hosts.';
 const requestPathLabel = /\.(?:path|pathname|originalUrl)$/;
@@ -276,26 +281,64 @@ function contextualReasonFor(node: Node, target: Expression, trace: Trace, conte
 const allowlistMethods = new Set(['includes', 'has']);
 const originFields = new Set(['origin', 'hostname', 'host']);
 
+// `new URL(target, base)`: whether the parsed string is the redirect target.
+function parsesTarget(
+  node: Expression | undefined,
+  targetSymbols: ReadonlySet<SymbolAdapter>,
+  checker: CheckerAdapter,
+) {
+  if (!node || !ts.isNewExpression(node) || !isUrlConstructor(strip(node.expression), checker)) return undefined;
+  const urlArg = node.arguments?.[0];
+  return Boolean(urlArg && [...identifierSymbols(urlArg, checker)].some((s) => targetSymbols.has(s)));
+}
+
+// `host` in `const { host } = new URL(target, base)`.
+function destructuredOriginMatchesTarget(
+  side: Expression,
+  targetSymbols: ReadonlySet<SymbolAdapter>,
+  checker: CheckerAdapter,
+): boolean {
+  if (!ts.isIdentifier(side)) return false;
+  const decl = checker.getSymbolAtLocation(side)?.valueDeclaration;
+  if (!decl || !ts.isBindingElement(decl) || !ts.isObjectBindingPattern(decl.parent)) return false;
+  const field = decl.propertyName ? staticPropertyName(decl.propertyName) : side.text;
+  const variable = decl.parent.parent;
+  if (field === undefined || !originFields.has(field) || !ts.isVariableDeclaration(variable)) return false;
+  if (!(variable.parent.flags & ts.NodeFlags.Const)) return false;
+  return parsesTarget(variable.initializer && strip(variable.initializer), targetSymbols, checker) === true;
+}
+
 function originPropertyMatchesTarget(
   side: Expression,
   targetSymbols: ReadonlySet<SymbolAdapter>,
   checker: CheckerAdapter,
 ): boolean {
+  if (destructuredOriginMatchesTarget(side, targetSymbols, checker)) return true;
   if (!ts.isPropertyAccessExpression(side) || !originFields.has(side.name.text)) return false;
   const receiver = strip(side.expression);
   if (ts.isIdentifier(receiver)) {
     const decl = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
     const init = decl && ts.isVariableDeclaration(decl) && decl.initializer ? strip(decl.initializer) : undefined;
-    if (init && ts.isNewExpression(init) && isUrlConstructor(strip(init.expression), checker)) {
-      const urlArg = init.arguments?.[0];
-      return Boolean(urlArg && [...identifierSymbols(urlArg, checker)].some((s) => targetSymbols.has(s)));
-    }
+    const parsed = parsesTarget(init, targetSymbols, checker);
+    if (parsed !== undefined) return parsed;
   }
-  if (ts.isNewExpression(receiver) && isUrlConstructor(strip(receiver.expression), checker)) {
-    const urlArg = receiver.arguments?.[0];
-    return Boolean(urlArg && [...identifierSymbols(urlArg, checker)].some((s) => targetSymbols.has(s)));
-  }
+  const parsed = parsesTarget(receiver, targetSymbols, checker);
+  if (parsed !== undefined) return parsed;
   return [...identifierSymbols(receiver, checker)].some((s) => targetSymbols.has(s));
+}
+
+// `url`, `url.href` and `url.toString()`: the parsed URL whose host a guard may have checked.
+function parsedUrlTarget(target: Expression): Expression {
+  const value = strip(target);
+  if (ts.isPropertyAccessExpression(value) && value.name.text === 'href') return value.expression;
+  if (
+    ts.isCallExpression(value) &&
+    value.arguments.length === 0 &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.name.text === 'toString'
+  )
+    return value.expression.expression;
+  return value;
 }
 
 function isOriginOrAllowlistGuarded(node: Node, target: Expression, checker: CheckerAdapter): boolean {
@@ -338,13 +381,18 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
   if (
     isRelativeRedirect(node, target, context) ||
     isProjectValidated(node, target, validatedKinds, context) ||
-    isOriginOrAllowlistGuarded(node, target, context.checker)
+    isOriginOrAllowlistGuarded(node, target, context.checker) ||
+    isAllowedHost(node, parsedUrlTarget(target), context, false)
   )
     return;
+  const queryProof = queryOnlyRedirect(node, target, context);
+  if (queryProof === 'fixed') return;
   const reason =
-    hopReason(trace) ??
-    (refererLabel.test(trace.label) ? refererReason : undefined) ??
-    contextualReasonFor(node, target, trace, context);
+    queryProof === 'configured'
+      ? configuredOriginReason
+      : (hopReason(trace) ??
+        (refererLabel.test(trace.label) ? refererReason : undefined) ??
+        contextualReasonFor(node, target, trace, context));
   context.report(node, ruleId, message(trace.label), reason, { taint: trace });
 }
 
@@ -358,4 +406,4 @@ function checkNestRedirect(statement: ReturnStatement, context: SecurityRuleCont
   if (target) reportTarget(statement, target, context);
 }
 
-export { ruleId, checkRedirectCall, checkNestRedirect };
+export { checkRedirectCall, checkNestRedirect };
