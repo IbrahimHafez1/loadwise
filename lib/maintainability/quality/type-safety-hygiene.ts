@@ -138,7 +138,7 @@ function referencedDeclarationsOf(sourceFile: SourceFile): ReadonlySet<ts.Declar
 // Only a factory that provably never runs stays quiet; any other use may call it and register focused tests.
 function isDeadFactory(factory: Node): boolean {
   const { parent } = factory;
-  if (ts.isExpressionStatement(parent)) return true;
+  if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return true;
   if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) return false;
   if (!(parent.parent.flags & ts.NodeFlags.Const)) return false;
   if (ts.getCombinedModifierFlags(parent) & ts.ModifierFlags.Export) return false;

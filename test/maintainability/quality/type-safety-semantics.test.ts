@@ -237,12 +237,14 @@ test('focused-test-committed requires the function returned by .only.each to be 
   const source = [
     'const register = (it.only).each([1, 2]);',
     'it.only.each(rows);',
+    'void it.only.each([1, 2]);',
+    'void (it.only.each(rows) as Callable);',
     'const table = describe.only.each`a`;',
     '((it.only).each(rows) as Callable);',
     "(it.only).each(rows)('name', () => {});",
     "((it.only).each(rows) as Callable)('name', () => {});",
   ].join('\n');
-  assert.deepEqual(focusedLines(source), [5, 6]);
+  assert.deepEqual(focusedLines(source), [7, 8]);
 });
 
 test('focused-test-committed treats a spread literal with accessors as unknown options', () => {
@@ -316,6 +318,8 @@ test('focused-test-committed flags every .only.each factory that may still run',
 test('focused-test-committed leaves a provably dead .only.each factory alone', () => {
   const source = [
     'it.only.each(rows);',
+    'void it.only.each([1, 2]);',
+    'void (it.only.each(rows) as Callable);',
     'const unused = it.only.each(rows);',
     "function inspect(unused) { unused('shadowed', () => {}); }",
   ].join('\n');
