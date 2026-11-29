@@ -15,9 +15,10 @@ A `useState` value is changed in place (`push`, `splice`, `sort`, `reverse`, an 
 The rule prefers silence when it cannot tell what ran:
 
 - A name assigned in code that may not run (one arm of `if` or `?:`, a loop, `case`, `try`, callback or the right side of `&&`, `||` or `??`) is not treated as the state value afterwards, unless both arms of an `if` or `?:` leave it referring to the same value.
-- A name overwritten by destructuring, a loop head or a compound assignment such as `||=`, or assigned inside a helper that is then called, is not treated as the state value afterwards.
+- A name overwritten by destructuring, a loop head or a compound assignment such as `||=` is not treated as the state value afterwards.
+- A `let` or `var` alias that any other function assigns is never treated as the state value, whether or not that function runs.
 - A mutation in one `case` reaches the next only when the first can fall through to it.
-- A mutation inside a callback counts toward a later setter call only for built-in iteration methods such as `forEach` and `map` on typed receivers or on untyped state initialized with an array literal, and React's `startTransition`, `flushSync` and `unstable_batchedUpdates`. Other callbacks, including `async` ones, generators, library helpers and methods on untyped values, may run later. A callback that both mutates and calls the setter is still reported.
+- A mutation inside a callback counts toward a later setter call for built-in iteration methods such as `forEach` and `map` (including methods with no declaration, as on untyped values) and React's `startTransition`, `flushSync` and `unstable_batchedUpdates`. It also counts when the code waits for the work: `await load().then(...)` (or `catch`, `finally`), `await Promise.all(ids.map(async ...))` (or `allSettled`) and `await (async () => {})()`. Other callbacks may run later, including unawaited `async` ones, generators, library helpers and same-named methods declared by your own code or a library. A callback that both mutates and calls the setter is still reported.
 - A `let` or `var` setter that is reassigned is skipped unless every reassignment is a later statement in a block that is running the setter call.
 
 ## How to review or fix

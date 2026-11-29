@@ -874,9 +874,74 @@ test('react-state-mutated-in-place runs only callbacks of known built-in methods
       `function startTransition(callback: () => void) { setTimeout(callback); } startTransition(() => { items['push'](item); }); setItems(items);`,
       `[item].forEach(async (value) => { await null; items['push'](value); }); setItems(items);`,
       `[item].map(function* (value) { items.push(value); }); setItems(items);`,
-      `(item as any).forEach(${push}); setItems(items);`,
     ],
   );
+});
+
+test('react-state-mutated-in-place trusts an iteration method name that has no declaration', () => {
+  const push = '(value: any) => items.push(value)';
+  assertMutationReports(
+    [
+      `(item as any).forEach(${push}); setItems(items);`,
+      `const rows = JSON.parse('[]'); rows.forEach(${push}); setItems(items);`,
+    ],
+    [`const rows = { forEach(callback: (value: number) => void) {} }; rows.forEach(${push}); setItems(items);`],
+  );
+});
+
+function asyncMutationReports(statements: string): string[] {
+  return ruleIds(`${reactImport}declare function load(id: number): Promise<number>;
+  export function View() {
+    const [items, setItems] = useState<number[]>([]);
+    async function update(ids: number[]) {
+      ${statements}
+      setItems(items);
+    }
+    return null;
+  }`);
+}
+
+test('react-state-mutated-in-place counts callbacks the caller waits for', () => {
+  const pushLoaded = 'async (id) => { items.push(await load(id)); }';
+  const pushRow = '(row) => { items.push(row); }';
+  for (const statements of [
+    `await Promise.all(ids.map(${pushLoaded}));`,
+    `await Promise.allSettled(ids.map(${pushLoaded}));`,
+    `await Promise.all([...ids.map(${pushLoaded}), load(0)]);`,
+    `await Promise.all(Array.from(ids, ${pushLoaded}));`,
+    `await Promise.all(ids.map((id) => load(id).then(${pushRow})));`,
+    `await Promise.all([load(0).then(${pushRow})]);`,
+    `await load(0).then(${pushRow});`,
+    `await (load(0).then(${pushRow}) as Promise<void>);`,
+    `await load(0).then(${pushRow}).catch(() => {});`,
+    `await load(0).catch(() => { items.push(0); });`,
+    `await load(0).finally(async () => { items.push(await load(1)); });`,
+    'await (async () => { items.push(await load(0)); })();',
+    'await Promise.all(ids.map((id) => (async () => { items.push(await load(id)); })()));',
+    'items.push(0); await (async () => { if (ids.length) { return; } else { return; } })();',
+  ])
+    assert.deepEqual(asyncMutationReports(statements), mutationRule, statements);
+});
+
+test('react-state-mutated-in-place does not assume unawaited or ignored callbacks have finished', () => {
+  const pushLoaded = 'async (id) => { items.push(await load(id)); }';
+  const pushRow = '(row) => { items.push(row); }';
+  for (const statements of [
+    `ids.map(${pushLoaded});`,
+    `await ids.map(${pushLoaded});`,
+    `await ids.forEach(${pushLoaded});`,
+    `Promise.all(ids.map(${pushLoaded}));`,
+    `await Promise.race(ids.map(${pushLoaded}));`,
+    `await Promise.all(ids.filter(${pushLoaded}));`,
+    `load(0).then(${pushRow});`,
+    'await setTimeout(() => { items.push(0); });',
+    `const ignore = async (callback: unknown) => {}; await ignore(${pushLoaded});`,
+    `const ignore = async (work: unknown) => {}; await ignore(load(0).then(${pushRow}));`,
+    `const queue = { then(callback: (row: number) => void) {} }; await queue.then(${pushRow});`,
+    '(async () => { items.push(await load(0)); })();',
+    'await Promise.all(ids.map(async () => { setTimeout(() => items.push(0)); }));',
+  ])
+    assert.deepEqual(asyncMutationReports(statements), [], statements);
 });
 
 test('react-state-mutated-in-place runs callbacks of React functions imported from React', () => {
@@ -926,22 +991,67 @@ test('react-state-mutated-in-place forgets an alias overwritten by destructuring
   );
 });
 
-test('react-state-mutated-in-place forgets an alias that a called helper assigns', () => {
+test('react-state-mutated-in-place does not trust an alias that another function assigns', () => {
   const stale = 'let alias = items; const reset = () => { alias = []; };';
   const use = 'alias.push(item); setItems(items);';
   assertMutationReports(
     [
-      `${stale} ${use}`,
-      `${stale} alias.push(item); reset(); setItems(items);`,
       `let alias = items; const read = () => alias.length; read(); ${use}`,
+      `const alias = items; const run = (work: () => void) => work(); run(() => {}); ${use}`,
+      `let alias = items; { const reset = () => { let alias = [0]; alias = []; }; reset(); } ${use}`,
     ],
     [
+      // Withheld whether or not the helper runs, so calls never have to be followed.
+      `${stale} ${use}`,
+      `${stale} alias.push(item); reset(); setItems(items);`,
       `${stale} reset(); ${use}`,
       `let alias = items; function reset() { [alias] = [[]]; } reset(); ${use}`,
-      `${stale} const again = () => reset(); again(); ${use}`,
+      `let alias = items; const store = { reset() { alias = []; } }; store.reset(); ${use}`,
+      `${stale} const run = (work: () => void) => work(); run(reset); ${use}`,
       `let alias = items; (() => { alias = []; })(); ${use}`,
     ],
   );
+});
+
+test('react-state-mutated-in-place resolves symbols in proportion to the number of helpers', () => {
+  const symbolLookups = (helperCount: number) => {
+    const helpers = Array.from(
+      { length: helperCount },
+      (_, index) => `function step${index}() { let alias = items; alias = items; step${(index + 1) % helperCount}(); }`,
+    ).join('\n');
+    const source = `${reactImport}export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      ${helpers}
+      return null;
+    }`;
+    let lookups = 0;
+    withProgram(
+      'export {};',
+      { ...packages, 'view.tsx': source },
+      (program) => {
+        const sourceFile = program.getSourceFiles?.().find((file) => file.fileName.endsWith('view.tsx'));
+        assert.ok(sourceFile);
+        const countingChecker = new Proxy(program.getTypeChecker(), {
+          get(checker, property) {
+            const member = Reflect.get(checker, property);
+            if (typeof member !== 'function') return member;
+            return (...args: unknown[]) => {
+              if (property === 'getSymbolAtLocation') lookups++;
+              return Reflect.apply(member, checker, args);
+            };
+          },
+        });
+        checkReactBugs(sourceFile, 'view.tsx', countingChecker);
+      },
+      options,
+    );
+    return lookups;
+  };
+  const smaller = symbolLookups(50);
+  const larger = symbolLookups(100);
+  assert.ok(smaller > 0);
+  // Following calls or re-resolving a name's writes would roughly quadruple the lookups.
+  assert.ok(larger < smaller * 2.5, `${smaller} lookups grew to ${larger}`);
 });
 
 test('react-state-mutated-in-place carries mutations between cases only by falling through', () => {
@@ -962,7 +1072,7 @@ test('react-state-mutated-in-place carries mutations between cases only by falli
   );
 });
 
-test('react-state-mutated-in-place runs iteration callbacks on untyped state initialized with an array', () => {
+test('react-state-mutated-in-place runs iteration callbacks on untyped state', () => {
   const reports = (initial: string) =>
     withProgram(
       'export {};',
@@ -982,7 +1092,7 @@ test('react-state-mutated-in-place runs iteration callbacks on untyped state ini
       options,
     );
   assert.deepEqual(reports('[]'), mutationRule);
-  assert.deepEqual(reports('window.stream'), []);
+  assert.deepEqual(reports('window.stream'), mutationRule);
 });
 
 test('React state checks keep a setter call that runs before a later replacement in its block', () => {

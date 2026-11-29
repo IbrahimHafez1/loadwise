@@ -484,6 +484,7 @@ export {
   constInitializer,
   effectiveProperty,
   forEachExecutedNode,
+  immediateInvocation,
   isEffectivelySet,
   isUnshadowedGlobal,
   resolveImportedBinding,

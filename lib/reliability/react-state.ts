@@ -1,7 +1,7 @@
 // React state bindings from `useState`, and the rule for state changed in place and passed back to its own setter.
 import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
-import { staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { immediateInvocation, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator, withoutParentheses } from './source-helpers.js';
@@ -34,7 +34,7 @@ const mutatingArrayMethods = new Set([
 const mutatingCollectionMethods = new Set(['set', 'add', 'delete', 'clear']);
 const collectionTypeNames = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
 // Built-in methods that run a callback before they return, and the default library interfaces that declare them that
-// way. Lazy iterator helpers and look-alike methods on other types are not among them.
+// way. Lazy iterator helpers and look-alike methods declared on other types are not among them.
 const synchronousCallbackMethods = new Set([
   'every',
   'filter',
@@ -56,6 +56,14 @@ const synchronousCallbackMethods = new Set([
 ]);
 const synchronousCallbackOwner =
   /^(?:(?:Readonly)?(?:Array|Map|Set)|ArrayConstructor|String|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array)$/;
+// Methods whose callback results form the list they return.
+const listMappingMethods = new Set(['flatMap', 'from', 'map']);
+// Promise methods that run a callback before the promise they return settles.
+const promiseStepMethods = new Set(['catch', 'finally', 'then']);
+const promiseOwner = /^Promise(?:Like)?$/;
+// `race` and `any` can settle while other work is still pending.
+const promiseAggregationMethods = new Set(['all', 'allSettled']);
+const promiseAggregationOwner = /^PromiseConstructor$/;
 // React functions that run a callback before they return, with the modules that export them.
 const synchronousCallbackExports = new Map([
   ['startTransition', ['react', 'preact/compat']],
@@ -207,41 +215,13 @@ function forgetWritten(target: Node, checker: CheckerAdapter, aliases: Aliases) 
   });
 }
 
-// The function a call certainly names: an immediately invoked one, or the one the called name was declared with.
-function calledFunction(call: CallExpression, checker: CheckerAdapter): Node | undefined {
-  const callee = unwrapExpression(call.expression);
-  if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return callee;
-  if (!ts.isIdentifier(callee)) return;
-  const declaration = checker.getSymbolAtLocation(callee)?.declarations?.[0];
-  if (!declaration) return;
-  if (ts.isFunctionDeclaration(declaration)) return declaration;
-  if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
-  const value = unwrapExpression(declaration.initializer);
-  return value && ts.isFunctionLike(value) ? value : undefined;
-}
-
-// A called helper is not walked, so whatever it or the helpers it calls may assign becomes unknown.
-function forgetHelperWrites(call: CallExpression, checker: CheckerAdapter, aliases: Aliases) {
-  const seen = new Set<Node>();
-  function forget(helper: Node | undefined) {
-    if (!helper || seen.has(helper)) return;
-    seen.add(helper);
-    forgetWritten(helper, checker, aliases);
-    walkNodes(helper, (node: Node) => {
-      if (ts.isCallExpression(node)) forget(calledFunction(node, checker));
-    });
-  }
-  forget(calledFunction(call, checker));
-}
-
 // Writes other than `name = value`, such as `[alias] = [[]]`, `alias &&= copy` or `for (alias of lists)`.
 function forgetOverwritten(node: Node, checker: CheckerAdapter, aliases: Aliases) {
   const parent = node.parent;
   // A loop assigns its target before the body runs, so it is forgotten as soon as the target is reached.
   if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === node)
     forgetWritten(node, checker, aliases);
-  if (ts.isCallExpression(node)) forgetHelperWrites(node, checker, aliases);
-  else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
     forgetWritten(node.operand, checker, aliases);
   else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
     const isPlainName = node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left);
@@ -249,10 +229,40 @@ function forgetOverwritten(node: Node, checker: CheckerAdapter, aliases: Aliases
   }
 }
 
+// For each symbol a name can refer to, the functions that assign it. Resolved once per name, so many aliases that share
+// a name do not resolve the same writes again.
+type WritersByName = Map<string, Map<object, Set<Node | undefined>>>;
+
+function writersOf(name: Identifier, checker: CheckerAdapter, writersByName: WritersByName) {
+  const cached = writersByName.get(name.text);
+  if (cached) return cached;
+  const writers = new Map<object, Set<Node | undefined>>();
+  for (const target of assignedIdentifiers(name.getSourceFile()).get(name.text) ?? []) {
+    const symbol = writtenSymbol(target, checker);
+    if (!symbol) continue;
+    const owner = ts.findAncestor(target, ts.isFunctionLike);
+    const owners = writers.get(symbol);
+    if (owners) owners.add(owner);
+    else writers.set(symbol, new Set([owner]));
+  }
+  writersByName.set(name.text, writers);
+  return writers;
+}
+
+// Another function may run at any point, so a binding it assigns has no value that source order can show.
+function isWrittenByAnotherFunction(name: Identifier, checker: CheckerAdapter, writersByName: WritersByName): boolean {
+  const symbol = checker.getSymbolAtLocation(name);
+  const declaration = symbol?.declarations?.[0];
+  if (!symbol || !declaration) return false;
+  const declaringFunction = ts.findAncestor(declaration, ts.isFunctionLike);
+  const owners = writersOf(name, checker, writersByName).get(symbol);
+  return owners !== undefined && (owners.size > 1 || !owners.has(declaringFunction));
+}
+
 // `const alias = items` makes `alias` another name for the same state value, until it is assigned something else.
 // Only a plain name shares the value. The state binding itself stops referring to the state value when it is assigned
 // a replacement.
-function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases) {
+function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writersByName: WritersByName) {
   let name: Node;
   let value: Expression;
   if (ts.isVariableDeclaration(node) && node.initializer) {
@@ -262,10 +272,15 @@ function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases) {
     name = node.left;
     value = node.right;
   } else return;
-  const aliasSymbol = ts.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
+  if (!ts.isIdentifier(name)) return;
+  const aliasSymbol = checker.getSymbolAtLocation(name);
   if (!aliasSymbol) return;
   const named = unwrapExpression(value);
-  aliases.set(aliasSymbol, ts.isIdentifier(named) ? stateSymbolOfRoot(named, checker, aliases) : undefined);
+  const referent = ts.isIdentifier(named) ? stateSymbolOfRoot(named, checker, aliases) : undefined;
+  // Giving a binding its own value back is not an alias, so writes elsewhere do not matter to it.
+  const isWithheld =
+    referent !== undefined && referent !== aliasSymbol && isWrittenByAnotherFunction(name, checker, writersByName);
+  aliases.set(aliasSymbol, isWithheld ? undefined : referent);
 }
 
 function isCallbackArgument(node: Node): boolean {
@@ -276,39 +291,89 @@ function isCallbackArgument(node: Node): boolean {
   );
 }
 
-// An async callback can resume after the caller is done, and calling a generator runs none of its body.
-function isSuspendable(callback: Node): boolean {
-  if (ts.isFunctionExpression(callback) && callback.asteriskToken) return true;
+function isGenerator(callback: Node): boolean {
+  return ts.isFunctionExpression(callback) && Boolean(callback.asteriskToken);
+}
+
+function isAsync(callback: Node): boolean {
   if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return false;
   return Boolean(callback.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword));
 }
 
-// Untyped code gives array methods no declaration, but `useState([])` still shows that the state is an array.
-function isArrayLiteralState(receiver: Expression, checker: CheckerAdapter): boolean {
-  const named = unwrapExpression(receiver);
-  if (!ts.isIdentifier(named)) return false;
-  const symbol = checker.getSymbolAtLocation(named);
-  const declaration = symbol?.declarations?.[0]?.parent?.parent;
-  if (!declaration || !ts.isVariableDeclaration(declaration)) return false;
-  if (stateSetterOf(declaration, checker)?.stateSymbol !== symbol) return false;
-  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
-  const useStateCall = declaration.initializer && withoutParentheses(declaration.initializer);
-  if (!useStateCall || !ts.isCallExpression(useStateCall)) return false;
-  const initialValue = useStateCall.arguments[0];
-  return Boolean(initialValue && ts.isArrayLiteralExpression(withoutParentheses(initialValue)));
-}
-
-function isBuiltInIteration(callee: Expression, checker: CheckerAdapter): boolean {
-  if (!isAccess(callee) || !synchronousCallbackMethods.has(staticMemberName(callee) ?? '')) return false;
+// A call of one of `methods` that the default library declares on `owner`. Untyped code gives a member no declaration,
+// so its name is trusted; a method declared anywhere else is not.
+function isBuiltInMethodCall(
+  call: CallExpression,
+  methods: Set<string>,
+  owner: RegExp,
+  checker: CheckerAdapter,
+): boolean {
+  const callee = unwrapExpression(call.expression);
+  if (!isAccess(callee) || !methods.has(staticMemberName(callee) ?? '')) return false;
   const member = ts.isPropertyAccessExpression(callee) ? callee.name : callee.argumentExpression;
   const declarations = checker.getSymbolAtLocation(member)?.declarations ?? [];
-  if (declarations.length === 0) return isArrayLiteralState(callee.expression, checker);
   return declarations.every(
     (declaration: Node) =>
       ts.isInterfaceDeclaration(declaration.parent) &&
-      synchronousCallbackOwner.test(declaration.parent.name.text) &&
+      owner.test(declaration.parent.name.text) &&
       isDefaultLibrary(checker, declaration.getSourceFile()),
   );
+}
+
+function isPromiseAggregation(call: CallExpression, checker: CheckerAdapter): boolean {
+  const callee = unwrapExpression(call.expression);
+  if (!isAccess(callee)) return false;
+  const receiver = unwrapExpression(callee.expression);
+  if (!ts.isIdentifier(receiver) || receiver.text !== 'Promise') return false;
+  return isBuiltInMethodCall(call, promiseAggregationMethods, promiseAggregationOwner, checker);
+}
+
+// `node` together with the parentheses and type syntax around it.
+function outermostWrapper(node: Node): Node {
+  let current = node;
+  while (unwrapExpression(current.parent) === node) current = current.parent;
+  return current;
+}
+
+// Whether the code reaches an `await` that cannot finish before this list of promises has.
+function isAwaitedList(list: Node, checker: CheckerAdapter): boolean {
+  const value = outermostWrapper(list);
+  const parent = value.parent;
+  if (ts.isSpreadElement(parent))
+    return ts.isArrayLiteralExpression(parent.parent) && isAwaitedList(parent.parent, checker);
+  if (!ts.isCallExpression(parent) || parent.arguments[0] !== value) return false;
+  return isPromiseAggregation(parent, checker) && isAwaitedPromise(parent, checker);
+}
+
+// Whether the code waits for this promise: directly, through `.then`, or as one of an awaited `Promise.all`. A promise
+// handed to any other function may be ignored by it.
+function isAwaitedPromise(promise: Node, checker: CheckerAdapter): boolean {
+  const value = outermostWrapper(promise);
+  const parent = value.parent;
+  if (ts.isAwaitExpression(parent)) return true;
+  if (ts.isArrayLiteralExpression(parent)) return isAwaitedList(parent, checker);
+  if (isAccess(parent) && parent.expression === value) {
+    const method = outermostWrapper(parent);
+    const step = method.parent;
+    if (!ts.isCallExpression(step) || step.expression !== method) return false;
+    return isBuiltInMethodCall(step, promiseStepMethods, promiseOwner, checker) && isAwaitedPromise(step, checker);
+  }
+  // `ids.map((id) => load(id).then(...))` puts the promise in the mapped list.
+  if (!ts.isArrowFunction(parent) || parent.body !== value || !isCallbackArgument(parent)) return false;
+  return ts.isCallExpression(parent.parent) && isAwaitedMapping(parent.parent, checker);
+}
+
+function isAwaitedMapping(call: CallExpression, checker: CheckerAdapter): boolean {
+  return (
+    isBuiltInMethodCall(call, listMappingMethods, synchronousCallbackOwner, checker) && isAwaitedList(call, checker)
+  );
+}
+
+// `await (async () => {})()` finishes the function before the caller continues.
+function isAwaitedAsyncInvocation(node: Node, checker: CheckerAdapter): boolean {
+  if (!isAsync(node) || isGenerator(node)) return false;
+  const invocation = immediateInvocation(node);
+  return Boolean(invocation && ts.isCallExpression(invocation) && isAwaitedPromise(invocation, checker));
 }
 
 // `const [pending, startTransition] = useTransition()` runs its callback at once, like the `react` export.
@@ -324,12 +389,18 @@ function isTransitionStarter(callee: Expression, checker: CheckerAdapter): boole
   return importedName(initializer.expression, checker, REACT_MODULES) === 'useTransition';
 }
 
-// Only a callback of a known built-in or React function is certain to run before its call returns. The name alone
-// proves nothing: a local `startTransition` or a stream's `map` may keep the callback for later.
-function runsBeforeCallReturns(callback: Node, checker: CheckerAdapter): boolean {
-  if (!ts.isCallExpression(callback.parent) || isSuspendable(callback)) return false;
-  const callee = unwrapExpression(callback.parent.expression);
-  if (isBuiltInIteration(callee, checker) || isTransitionStarter(callee, checker)) return true;
+// Whether the callback has finished when the caller continues. Only built-in and React functions are known to do that:
+// a local `startTransition` or a stream's own `map` may keep the callback for later.
+function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter): boolean {
+  const call = callback.parent;
+  // Calling a generator runs none of its body.
+  if (!ts.isCallExpression(call) || isGenerator(callback)) return false;
+  if (isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker)) return isAwaitedPromise(call, checker);
+  // An async callback returns at its first `await`; only waiting for the mapped promises finishes it.
+  if (isAsync(callback)) return isAwaitedMapping(call, checker);
+  if (isBuiltInMethodCall(call, synchronousCallbackMethods, synchronousCallbackOwner, checker)) return true;
+  const callee = unwrapExpression(call.expression);
+  if (isTransitionStarter(callee, checker)) return true;
   return [...synchronousCallbackExports].some(([name, modules]) => importedName(callee, checker, modules) === name);
 }
 
@@ -347,7 +418,8 @@ function isShortCircuit(operator: number): boolean {
 // Whether the code around `node` can carry on without having run all of it, such as a loop body, one `case` or the
 // right side of `&&`. The arms of `if` and `?:` are handled as a pair instead.
 function mayBeSkipped(node: Node): boolean {
-  if (ts.isCaseClause(node) || ts.isDefaultClause(node) || ts.isCatchClause(node) || isCallbackArgument(node))
+  // The only functions walked are callbacks and awaited invocations, and a `return` in one does not leave the caller.
+  if (ts.isCaseClause(node) || ts.isDefaultClause(node) || ts.isCatchClause(node) || ts.isFunctionLike(node))
     return true;
   const parent = node.parent;
   if (ts.isForStatement(parent)) return node === parent.statement || node === parent.incrementor;
@@ -431,9 +503,9 @@ interface RunningState {
   mutated: Set<object>;
 }
 
-// Callbacks passed straight to a call (`items.forEach(...)`) run as part of the function; a nested helper that is
-// only declared does not, and is checked as a function of its own. A callback that may run later sees the aliases
-// known where it is passed, but what it does is not carried back to the caller.
+// Callbacks passed straight to a call (`items.forEach(...)`) and awaited async invocations run as part of the function;
+// a nested helper that is only declared does not, and is checked as a function of its own. A callback that may run
+// later sees the aliases known where it is passed, but what it does is not carried back to the caller.
 // A call's receiver and a write's target are fixed before the computed keys, arguments or value run, so
 // `writtenBy` sees the aliases as they were then.
 function walkRunningCode(
@@ -443,9 +515,10 @@ function walkRunningCode(
   writtenBy: (node: Node) => object | undefined,
 ) {
   function walk(node: Node): void {
-    if (node !== root && ts.isFunctionLike(node) && !isCallbackArgument(node)) return;
+    const isNestedFunction = node !== root && ts.isFunctionLike(node);
+    if (isNestedFunction && !isCallbackArgument(node) && !isAwaitedAsyncInvocation(node, checker)) return;
     if (node === root) run(node);
-    else if (isCallbackArgument(node) && !runsBeforeCallReturns(node, checker)) walkDeferred(node);
+    else if (isCallbackArgument(node) && !finishesBeforeCallerContinues(node, checker)) walkDeferred(node);
     else if (mayBeSkipped(node)) walkSkippable(node);
     else if (ts.isCaseBlock(node)) walkCases(node);
     else run(node);
@@ -510,6 +583,7 @@ function walkRunningCode(
 function checkStateMutations(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]) {
   // A call sits inside every function that encloses it, so each is reported once.
   const reported = new Set<Node>();
+  const writersByName: WritersByName = new Map();
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isFunctionLike(node) || !('body' in node) || !node.body) return;
     const mutated = new Set<object>();
@@ -521,7 +595,7 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
       { checker, aliases, mutated },
       (inner: Node, written: object | undefined) => {
         forgetOverwritten(inner, checker, aliases);
-        recordAlias(inner, checker, aliases);
+        recordAlias(inner, checker, aliases, writersByName);
         if (written) mutated.add(written);
         if (!ts.isCallExpression(inner)) return;
         const setter = stateSetterCalledBy(inner, checker);
