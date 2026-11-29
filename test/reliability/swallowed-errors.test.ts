@@ -71,6 +71,22 @@ test('test files are not checked', () => {
   assert.deepEqual(check('try { work(); } catch {}', 'src/example.spec.ts'), []);
 });
 
+test('checks error handling in a production Playwright browser pool', () => {
+  const file = 'src/playwright-browser-pool.ts';
+  const source = [
+    'import { chromium } from "playwright";',
+    'export async function launchBrowser() {',
+    '  try {',
+    '    return await chromium.launch();',
+    '  } catch {}',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    check(source, file).map(({ ruleId }) => ruleId),
+    ['swallowed-error'],
+  );
+});
+
 const emptyCatch = 'function run() {\n  try {\n    work();\n  } catch {}\n}\n';
 
 // Each entry is a file path inside the project; configs lists the tsconfig folders, each including `src`.

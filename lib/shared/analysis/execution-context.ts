@@ -22,7 +22,7 @@ const TEST_HELPER_DIRECTORY_PATTERN =
   /(?:^|\/)(?:(?:[\w-]+-)?(?:test-utils|evals?)|sandbox|evaluations?|quality\/(?:testing|environments))\//i;
 const QUALITY_WORKSPACE_ROLE = /(?:^|\/)(quality\/(?:testing|environments)(?:\/.*)?)$/i;
 const TEST_HELPER_FILE_PATTERN =
-  /(?:^(?:vitest\.[^/]+\.setup|jest\.setup|playwright[^/]*)|(?:^|[._-])test[-_.]?(?:helpers?|utils?|setup|fixtures?))\.[cm]?[jt]sx?$/i;
+  /(?:^(?:vitest\.[^/]+\.setup|jest\.setup|playwright(?:-ct)?\.(?:config|setup))|(?:^|[._-])test[-_.]?(?:helpers?|utils?|setup|fixtures?))\.[cm]?[jt]sx?$/i;
 const E2E_FILE_PATTERN = /[.-](?:ie2e|e2e(?:-ee|-spec|-test)?|cy)\.[cm]?[jt]sx?$/i;
 const E2E_DIRECTORY_PATTERN = /(?:^|\/)(?:e2e|cypress|playwright)\//i;
 
