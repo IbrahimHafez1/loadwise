@@ -131,6 +131,10 @@ test('url.parse stays a manual finding when new URL would throw or read a missin
     "function use(require) { return require('url').parse('https://x/').host; }\n",
     "let { parse } = require('url');\nparse = replacement;\nparse('https://x/').host;\n",
     "const url = require('url');\nurl.parse = replacement;\nurl.parse('https://x/').host;\n",
+    "const url = require('url');\n(url).parse = replacement;\nurl.parse('https://x/').host;\n",
+    "const first = require('url');\nconst second = require('node:url');\nfirst.parse = replacement;\nsecond.parse('https://x/').host;\n",
+    "const url = require('url');\nurl['parse'] = replacement;\nrequire('node:url').parse('https://x/').host;\n",
+    "const url = require('url');\n(require('node:url')).parse = replacement;\nurl.parse('https://x/').host;\n",
     `require('url').parse('https://${'a'.repeat(256)}/').host;\n`,
   ];
   for (const source of sources) {

@@ -114,7 +114,7 @@ function isWrite(node: Node): boolean {
   return ts.isAssignmentTarget(target) || ts.isDeleteExpression(target.parent);
 }
 
-function recordWrittenBinding(node: Node, written: Set<string>): void {
+function recordWrite(node: Node, written: Set<string>, parserWriteReceivers: Expression[]): void {
   if (ts.isIdentifier(node) && isWrite(node)) {
     written.add(node.text);
     return;
@@ -122,9 +122,9 @@ function recordWrittenBinding(node: Node, written: Set<string>): void {
   const access =
     ts.isElementAccessExpression(node) || (ts.isPropertyAccessExpression(node) && node.name.text === 'parse');
   if (!access || !isWrite(node)) return;
-  const receiver = node.expression;
-  if (ts.isIdentifier(receiver)) written.add(receiver.text);
-  if (isUrlModuleRequire(receiver)) written.add('require');
+  let receiver: Expression = node.expression;
+  while (ts.isParenthesizedExpression(receiver)) receiver = receiver.expression;
+  parserWriteReceivers.push(receiver);
 }
 
 // A name declared a second time anywhere (a parameter or local that shadows the binding) is not
@@ -132,20 +132,30 @@ function recordWrittenBinding(node: Node, written: Set<string>): void {
 function urlBindingsOf(sourceFile: SourceFile): UrlBindings | undefined {
   const imported: UrlBindings = { modules: new Set(), parsers: new Set(), allowRequire: false };
   const required: UrlBindings = { modules: new Set(), parsers: new Set(), allowRequire: true };
+  const requiredModuleNames = new Set<string>();
   const declarationCounts = new Map<string, number>();
   const written = new Set<string>();
+  const parserWriteReceivers: Expression[] = [];
   walkNodes(sourceFile, (node) => {
-    recordWrittenBinding(node, written);
+    recordWrite(node, written, parserWriteReceivers);
     const name = declaredNameNode(node);
     if (name && ts.isIdentifier(name)) declarationCounts.set(name.text, (declarationCounts.get(name.text) ?? 0) + 1);
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       if (urlModules.includes(node.moduleSpecifier.text)) addUrlImport(node, imported);
     } else if (ts.isVariableDeclaration(node) && node.initializer && isUrlModuleRequire(node.initializer)) {
+      if (ts.isIdentifier(node.name)) requiredModuleNames.add(node.name.text);
       if (node.parent.flags & ts.NodeFlags.Const) addUrlRequire(node.name, required);
     }
   });
   if (declarationCounts.has('URL') || written.has('URL')) return;
   const allowRequire = !declarationCounts.has('require') && !written.has('require');
+  // Both module specifiers can reach the same parser, including a call through a different binding.
+  const writesSharedParser = parserWriteReceivers.some((receiver) =>
+    ts.isIdentifier(receiver)
+      ? imported.modules.has(receiver.text) || requiredModuleNames.has(receiver.text)
+      : isUrlModuleRequire(receiver),
+  );
+  if (writesSharedParser) return;
   const trusted = (name: string): boolean => declarationCounts.get(name) === 1 && !written.has(name);
   return {
     modules: new Set([...imported.modules, ...(allowRequire ? required.modules : [])].filter(trusted)),
