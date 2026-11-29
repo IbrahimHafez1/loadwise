@@ -1284,3 +1284,43 @@ test('react-state-mutated-in-place follows const aliases of an object whose meth
     ],
   );
 });
+
+test('react-state-mutated-in-place skips ??= only on a literal property the state is known to hold', () => {
+  const reports = (initial: string, statements = '', type = '{ count: 1 }') =>
+    stateReports(`<${type}>(${initial})`, `${statements} items.count ??= 1; setItems(items);`);
+  for (const value of ['1', '0', '-1', '0n', "''", "'done'", '`done`', 'true', 'false'])
+    assert.deepEqual(reports(`{ count: ${value} }`, '', '{ count: unknown }'), [], value);
+  for (const initial of ['{ count: null, count: 1 } as const', "{ ...JSON.parse('{}'), count: 1 }"])
+    assert.deepEqual(reports(initial), [], initial);
+  assert.deepEqual(stateReports('({ count: 1 })', "(items as { count: 1 })['count'] ??= 1; setItems(items!);"), []);
+
+  for (const initial of [
+    "JSON.parse('{}')",
+    '{} as { count: 1 }',
+    '{ count: null! }',
+    '{ count: undefined! }',
+    '{ count: item }',
+    '{ count: 1, count: null! }',
+    "{ count: 1, ...JSON.parse('{}') }",
+    "{ count: 1, [String('count')]: null }",
+    '{ count: 1, set count(next) {} }',
+    '() => ({ count: 1 })',
+  ])
+    assert.deepEqual(reports(initial), mutationRule, initial);
+
+  for (const statements of [
+    "if (item) setItems(JSON.parse('{}'));",
+    'setItems({ count: 1 });',
+    'register(setItems);',
+    'register(items);',
+    'const alias = items;',
+    'const box = { items };',
+    'items.count = null!;',
+    'delete (items as { count?: 1 }).count;',
+    'Object.assign(items, patch);',
+    'register(() => items);',
+  ])
+    assert.deepEqual(reports('{ count: 1 }', statements), mutationRule, statements);
+
+  assert.deepEqual(stateReports('({ count: 1 })', '(items as any).other ??= 1; setItems(items);'), mutationRule);
+});

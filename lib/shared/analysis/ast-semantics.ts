@@ -492,5 +492,6 @@ export {
   staticFalsy,
   staticMemberName,
   staticPropertyName,
+  symbolOf,
   unwrapExpression,
 };

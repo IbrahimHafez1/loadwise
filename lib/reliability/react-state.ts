@@ -10,6 +10,7 @@ import {
   memberNode,
 } from './callback-completion.js';
 import { assignmentStatementOf } from './react-effect-bindings.js';
+import { isAlwaysInState } from './react-state-initial.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
@@ -207,12 +208,14 @@ function isDeclaredUnit(target: AccessExpression, truthy: boolean, checker: Chec
   );
 }
 
-// An array's `length` is always a number, so `??=` never assigns it. A property that is always truthy is never
-// assigned by `||=`, and one that is always falsy never by `&&=`.
+// An array's `length` is always a number, so `??=` never assigns it, nor a property that state is known to hold.
+// A property that is always truthy is never assigned by `||=`, and one that is always falsy never by `&&=`.
 function isSkippedWrite(operator: number, target: AccessExpression, checker: CheckerAdapter): boolean {
   if (operator === ts.SyntaxKind.BarBarEqualsToken) return isDeclaredUnit(target, true, checker);
   if (operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) return isDeclaredUnit(target, false, checker);
-  if (operator !== ts.SyntaxKind.QuestionQuestionEqualsToken || staticMemberName(target) !== 'length') return false;
+  if (operator !== ts.SyntaxKind.QuestionQuestionEqualsToken) return false;
+  if (isAlwaysInState(target, checker)) return true;
+  if (staticMemberName(target) !== 'length') return false;
   return checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(target.expression)));
 }
 
