@@ -353,11 +353,9 @@ function checkChildProcesses(sourceFile: SourceFile, file: string, checker: Chec
     if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
       const firstWrite = firstMemberWrite.get(member);
       if (firstWrite !== undefined && (!isTopLevelCall(call) || call.pos >= firstWrite)) continue;
-      if (uncertainMemberWrites.has(member)) {
-        const symbol = receiverSymbol(callee.expression, checker);
-        // Only withhold calls whose origin depends on accepting the binding before a later rebind.
-        if (symbol && requireBindings.get(symbol)?.firstWrite !== undefined) continue;
-      }
+      const symbol = uncertainMemberWrites.has(member) ? receiverSymbol(callee.expression, checker) : undefined;
+      // Only withhold calls whose origin depends on accepting the binding before a later rebind.
+      if (symbol && requireBindings.get(symbol)?.firstWrite !== undefined) continue;
     }
     if (!lacksErrorListener(call, checker)) continue;
     findings.push(findingAt(sourceFile, file, call, 'child-process-without-error-listener', failureMessage(member)));
