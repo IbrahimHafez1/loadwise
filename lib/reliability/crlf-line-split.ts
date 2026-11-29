@@ -5,10 +5,11 @@ import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isAssignmentOperator, isEqualityOperator, isIgnoredSource } from './source-helpers.js';
 import {
-  isEffectivelySet,
+  effectiveProperty,
   isUnshadowedGlobal,
   resolveImportedBinding,
   staticMemberName,
+  staticPropertyName,
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
 import { moduleName } from '../security/bindings.js';
@@ -51,8 +52,8 @@ const lineCallbacks = new Set([
 const elementPreservingMethods = new Set(['filter', 'slice']);
 const lineSearchMethods = new Set(['includes', 'indexOf', 'lastIndexOf']);
 const whitespaceTrims = new Set(['trim', 'trimEnd', 'trimStart']);
-// Pattern parts that can match the '\r' themselves, so the anchor still matches a CRLF line.
-const carriageReturnTolerant = /\\[rsWD]|\[\^/;
+const literalEndPattern = /^\^?[^\\^$.*+?()[\]{}|\r\n]+\$$/;
+const textEncodings = new Set(['utf8', 'utf-8', 'utf16le', 'utf-16le', 'ucs2', 'ucs-2', 'latin1', 'binary', 'ascii']);
 
 // The node whose parent shows how a value is used, past parentheses, `as`, `!` and `satisfies`.
 function outermost(node: Node): Node {
@@ -77,7 +78,12 @@ function isConstDeclaration(declaration: VariableDeclaration): boolean {
 }
 
 function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
-  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  const parent = identifier.parent;
+  const symbol =
+    ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
+      ? checker.getShorthandAssignmentValueSymbol(parent)
+      : checker.getSymbolAtLocation(identifier);
+  const declaration = symbol?.declarations?.[0];
   return declaration && ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)
     ? declaration.initializer
     : undefined;
@@ -99,8 +105,7 @@ function lineLiteral(expression: Expression | undefined, scan: Scan): string | u
   return text === undefined || text === '' || text.includes('\r') ? undefined : text;
 }
 
-// A regex literal, or a `const` bound to one, that must match up to the end of the input: a final unescaped `$`
-// without the m or s flag, and nothing before it that also matches '\r'.
+// Match a nonempty literal suffix with an end anchor, optionally anchored at the start as well.
 function endAnchoredRegex(expression: Expression | undefined, scan: Scan, depth = 0): boolean {
   const value = unwrapExpression(expression);
   if (!value) return false;
@@ -110,8 +115,7 @@ function endAnchoredRegex(expression: Expression | undefined, scan: Scan, depth 
   const separator = value.text.lastIndexOf('/');
   const source = value.text.slice(1, separator);
   const flags = value.text.slice(separator + 1);
-  const escapes = /\\*\$$/.exec(source)?.[0].length ?? 0;
-  return escapes % 2 === 1 && !/[ms]/.test(flags) && !carriageReturnTolerant.test(source);
+  return !/[ms]/.test(flags) && literalEndPattern.test(source);
 }
 
 function asFsModule(name: string): FsModule | undefined {
@@ -154,11 +158,28 @@ function readKind(call: CallExpression, checker: CheckerAdapter): 'sync' | 'prom
   if (module === 'fs/promises' && name === 'readFile') return 'promise';
 }
 
-function decodesText(call: CallExpression, checker: CheckerAdapter): boolean {
+function isTextEncoding(encoding: string | undefined): boolean {
+  return encoding !== undefined && textEncodings.has(encoding.toLowerCase());
+}
+
+function isDefaultEncoding(encoding: Expression | undefined, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(encoding);
+  return !value || value.kind === ts.SyntaxKind.NullKeyword || isUnshadowedGlobal(value, 'undefined', checker);
+}
+
+function readEncoding(call: CallExpression, checker: CheckerAdapter): 'text' | 'buffer' | undefined {
   const options = unwrapExpression(call.arguments.at(1));
-  if (!options) return false;
-  if (ts.isObjectLiteralExpression(options)) return isEffectivelySet(options, 'encoding', checker) === true;
-  return staticString(options, checker) !== undefined;
+  let encoding = options;
+  if (options && ts.isObjectLiteralExpression(options)) {
+    const property = effectiveProperty(options, 'encoding');
+    if (property === 'unknown') return;
+    if (!property && options.properties.some((member) => staticPropertyName(member.name) === '__proto__')) return;
+    if (property && !ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return;
+    encoding = property && (ts.isPropertyAssignment(property) ? property.initializer : property.name);
+  }
+  const name = staticString(encoding, checker);
+  if (isTextEncoding(name)) return 'text';
+  if (name === '' || isDefaultEncoding(encoding, checker)) return 'buffer';
 }
 
 // The call of `method` on `receiver`: `receiver.method(...)` or `receiver['method'](...)`.
@@ -187,8 +208,19 @@ function readText(call: CallExpression, checker: CheckerAdapter): Expression | u
     if (!ts.isAwaitExpression(awaited)) return;
     value = awaited;
   }
-  if (decodesText(call, checker)) return value;
-  return methodCall(value, (name) => name === 'toString');
+  const encoding = readEncoding(call, checker);
+  if (encoding === 'text') return value;
+  if (encoding !== 'buffer') return;
+  const conversion = methodCall(value, (name) => name === 'toString');
+  if (!conversion) return;
+  const [codec] = conversion.arguments;
+  const codecValue = unwrapExpression(codec);
+  if (
+    !codecValue ||
+    isUnshadowedGlobal(codecValue, 'undefined', checker) ||
+    isTextEncoding(staticString(codec, checker))
+  )
+    return conversion;
 }
 
 function references(name: Identifier, declaration: Node, scope: Node, checker: CheckerAdapter): Identifier[] {

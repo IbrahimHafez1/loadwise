@@ -29,7 +29,7 @@ test('crlf-unsafe-line-split reports file lines split on a bare newline and comp
     "import { readFileSync } from 'fs';\nexport function has(path: string): boolean {\n  for (const line of readFileSync(path, 'utf8').split('\\n')) if (line === 'enabled') return true;\n  return false;\n}",
     "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.endsWith(':end'));",
     "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.md', 'utf8').split('\\n');\nexport const index = lines.findIndex((line) => /^---$/.test(line));",
-    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.md', 'utf8').split('\\n');\nexport const titles = lines.filter((line) => line.match(/^# .+$/));",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.md', 'utf8').split('\\n');\nexport const titles = lines.filter((line) => line.match(/^# Title$/));",
     "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const kept = lines.filter((line) => line !== '---');",
     "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const first = lines[0] === '---';",
     "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nlet count = 0;\nfor (let i = 0; i < lines.length; i++) {\n  const line = lines[i];\n  if (line === 'END') count++;\n}\nexport { count };",
@@ -139,5 +139,30 @@ test('crlf-unsafe-line-split stays quiet for positioned suffixes, rewritten loop
     `${read}export function has(path: string) {\n  for (let line of readFileSync(path, 'utf8').split('\\n')) {\n    line = line.trimEnd();\n    if (line === 'A') return true;\n  }\n  return false;\n}`,
     `${read}function identity(text: string) { return text; }\nexport const raw = identity(readFileSync('a.txt', 'utf8'));\nexport const found = identity('A\\nB').split('\\n').includes('A');`,
     `${read}function split(text: string) { return text.split('\\n'); }\nexport const raw = split(readFileSync('a.txt', 'utf8'));\nexport const found = split('A\\nB').includes('A');`,
+  ]);
+});
+
+test('crlf-unsafe-line-split stays quiet for optional regex suffixes and byte encodings', () => {
+  const read = "import { readFileSync } from 'fs';\n";
+  assertQuiet([
+    `${read}export const found = readFileSync('a.txt', 'utf8').split('\\n').some((line) => /$/.test(line));`,
+    `${read}export const found = readFileSync('a.txt', 'utf8').split('\\n').some((line) => /.*$/.test(line));`,
+    `${read}export const found = readFileSync('a.txt', 'utf8').split('\\n').some((line) => /END?$/.test(line));`,
+    `${read}export const found = readFileSync('a.txt', 'utf8').split('\\n').some((line) => /END|STOP$/.test(line));`,
+    `${read}export const found = readFileSync('a.txt', 'hex').split('\\n').includes('AB');`,
+    `${read}export const found = readFileSync('a.txt', { encoding: 'base64' }).split('\\n').includes('QQ');`,
+    `${read}export const found = readFileSync('a.txt').toString('base64url').split('\\n').includes('QQ');`,
+    `${read}export const found = readFileSync('a.txt', 'hex').toString().split('\\n').includes('AB');`,
+    `${read}export function has(encoding: BufferEncoding) { return readFileSync('a.txt', { encoding }).split('\\n').includes('AB'); }`,
+  ]);
+});
+
+test('crlf-unsafe-line-split follows known text encodings and literal regex suffixes', () => {
+  const read = "import { readFileSync } from 'fs';\n";
+  assertReported([
+    `${read}const encoding = 'UTF-8';\nexport const found = readFileSync('a.txt', { encoding }).split('\\n').some((line) => /STOP$/.test(line));`,
+    `${read}export const found = readFileSync('a.txt', { encoding: null }).toString('utf16le').split('\\n').some((line) => /^STOP$/.test(line));`,
+    `${read}export const found = readFileSync('a.txt').toString().split('\\n').includes('STOP');`,
+    `${read}export const found = readFileSync('a.txt', { flag: 'r' }).toString(undefined).split('\\n').includes('STOP');`,
   ]);
 });
