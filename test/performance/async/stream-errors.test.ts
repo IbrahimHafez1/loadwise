@@ -420,3 +420,12 @@ test('ignores length when every destructured union source has a built-in numeric
   }
   assert.equal(parse(source.replace('BODY', 'string[] | { length: string }')).length, 1);
 });
+
+test('recognizes a local constant computed binding of built-in length', () => {
+  const source =
+    'export function decode(req: { body: BODY }) { const key = "length"; const { [key]: size } = req.body; return JSON.parse(String(size)); }';
+  assert.deepEqual(parse(source.replace('BODY', 'string')), []);
+  assert.equal(parse(source.replace('BODY', '{ length: string }')).length, 1);
+  const reassigned = source.replace('const key = "length";', 'let key = "length"; key = "0";');
+  assert.equal(parse(reassigned.replace('BODY', 'string')).length, 1);
+});

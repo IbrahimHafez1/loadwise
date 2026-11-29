@@ -225,11 +225,21 @@ export function createJsonInputOrigin({ localInitializer, enclosingFunction }: J
     );
   }
 
+  function lengthBinding(element: BindingElement, checker: CheckerAdapter): boolean {
+    const property = element.propertyName ?? (ts.isIdentifier(element.name) ? element.name : undefined);
+    if (staticPropertyName(property) === 'length') return true;
+    if (!property || !ts.isComputedPropertyName(property)) return false;
+    const key = unwrapExpression(property.expression);
+    if (!ts.isIdentifier(key)) return false;
+    const declaration = checker.getSymbolAtLocation(key)?.declarations?.[0];
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+    if (!(declaration.parent.flags & ts.NodeFlags.Const)) return false;
+    const initializer = unwrapExpression(declaration.initializer);
+    return ts.isStringLiteralLike(initializer) && initializer.text === 'length';
+  }
+
   function isNumericLengthField(element: BindingElement, checker: CheckerAdapter): boolean {
-    const leafField = staticPropertyName(
-      element.propertyName ?? (ts.isIdentifier(element.name) ? element.name : undefined),
-    );
-    if (leafField !== 'length') return false;
+    if (!lengthBinding(element, checker)) return false;
     const sourceType = checker.getTypeAtLocation(element.parent);
     const length = checker.getTypeAtLocation(element.name);
     // Fixed-length tuples expose a numeric literal for length on both engines.
