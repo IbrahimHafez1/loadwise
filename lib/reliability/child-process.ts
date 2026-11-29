@@ -250,8 +250,24 @@ function runsDuringCall(argument: Node, checker: CheckerAdapter): boolean {
   return call.arguments[0] === argument && synchronousIterators.has(method);
 }
 
-// The declaration a call names when it calls this function: `function attach() {}` or `const attach = () => {}`.
+// The method a function is: `{ attach() {} }`, `{ attach: () => {} }` or a class field holding a function.
+function methodMember(fn: Node): Node | undefined {
+  if (ts.isMethodDeclaration(fn)) return fn;
+  const parent = outermostWrapper(fn).parent;
+  if (ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) return parent;
+}
+
+function methodName(member: Node): string | undefined {
+  if (!ts.isMethodDeclaration(member) && !ts.isPropertyAssignment(member) && !ts.isPropertyDeclaration(member)) return;
+  return ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name) ? member.name.text : undefined;
+}
+
+// What a call names when it calls this function: `function attach() {}`, `const attach = () => {}`, a method, or
+// the class of a constructor.
 function helperDeclaration(fn: Node): Node | undefined {
+  if (ts.isConstructorDeclaration(fn)) return ts.isClassDeclaration(fn.parent) ? fn.parent : undefined;
+  const member = methodMember(fn);
+  if (member) return member;
   if (ts.isFunctionDeclaration(fn)) return fn.name ? fn : undefined;
   if (!ts.isFunctionExpression(fn) && !ts.isArrowFunction(fn)) return;
   const initializer = outermostWrapper(fn);
@@ -261,14 +277,41 @@ function helperDeclaration(fn: Node): Node | undefined {
     : undefined;
 }
 
-// The calls that run a helper: those naming it, and those that are handed it and call it before returning.
+function isDeclaredBy(node: Node, declaration: Node, checker: CheckerAdapter): boolean {
+  return Boolean(checker.getSymbolAtLocation(node)?.declarations?.includes(declaration));
+}
+
+// The declaration naming a method's object or class: `class Watcher` or `const watcher = { ... }`.
+function ownerBinding(owner: Node): Node | undefined {
+  if (ts.isClassDeclaration(owner)) return owner;
+  const parent = outermostWrapper(owner).parent;
+  if (ts.isVariableDeclaration(parent)) return parent;
+}
+
+// `watcher.attach()` calls the method when `attach` resolves to it. The name alone is trusted only on the owner
+// itself, through `this` inside it or through its binding, so an unrelated `server.start()` is not taken for it.
+function callsMethod(callee: Node, member: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  if (staticMemberName(callee) !== methodName(member)) return false;
+  if (ts.isPropertyAccessExpression(callee) && isDeclaredBy(callee.name, member, checker)) return true;
+  const receiver = unwrapExpression(callee.expression);
+  const owner = member.parent;
+  if (receiver.kind === ts.SyntaxKind.ThisKeyword) return callee.pos >= owner.pos && callee.end <= owner.end;
+  const binding = ownerBinding(owner);
+  return binding !== undefined && isDeclaredBy(receiver, binding, checker);
+}
+
+// The calls that run a helper: those naming it, constructions included, and those that are handed it and call it
+// before returning.
 function callsRunning(declaration: Node, scope: Node, checker: CheckerAdapter): Node[] {
   const calls: Node[] = [];
   // An overloaded function has several declarations; the implementation is not the symbol's value declaration.
-  const namesHelper = (node: Node): boolean =>
-    ts.isIdentifier(node) && Boolean(checker.getSymbolAtLocation(node)?.declarations?.includes(declaration));
+  const namesHelper = (node: Node): boolean => ts.isIdentifier(node) && isDeclaredBy(node, declaration, checker);
+  const isMethod = methodName(declaration) !== undefined;
   walkNodes(scope, (node) => {
-    if (ts.isCallExpression(node) && namesHelper(unwrapExpression(node.expression))) calls.push(node);
+    const callee =
+      ts.isCallExpression(node) || ts.isNewExpression(node) ? unwrapExpression(node.expression) : undefined;
+    if (callee && (isMethod ? callsMethod(callee, declaration, checker) : namesHelper(callee))) calls.push(node);
     else if (ts.isIdentifier(node)) {
       const argument = outermostWrapper(node);
       if (runsDuringCall(argument, checker) && namesHelper(node)) calls.push(argument.parent);
@@ -299,8 +342,10 @@ function helperRunPosition(fn: Node, scope: Node, checker: CheckerAdapter, trail
   for (const call of callsRunning(declaration, scope, checker)) {
     const position = runPosition(call, scope, checker, deeper);
     if (position === undefined) continue;
+    // Function declarations are hoisted, and a method exists as soon as its object does.
     const declared =
       ts.isFunctionDeclaration(declaration) ||
+      methodName(declaration) !== undefined ||
       call.pos >= declaration.end ||
       (runPosition(call, declaringScope, checker, deeper) ?? 0) >= declaration.end;
     if (declared) latest = Math.max(position, latest ?? position);

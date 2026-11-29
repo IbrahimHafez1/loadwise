@@ -378,3 +378,43 @@ test('child-process-without-error-listener counts Array.from mappers and helpers
     ].map((source) => spawnImport + source),
   );
 });
+
+test('child-process-without-error-listener counts methods and constructors that are run', () => {
+  assertQuiet(
+    [
+      "const child = spawn('ls');\nconst watcher = { attach() { child.on('error', onError); } };\nwatcher.attach();",
+      "const child = spawn('ls');\nconst watcher = { attach: () => child.on('error', onError) };\nwatcher['attach']();",
+      "const child = spawn('ls');\nclass Watcher { attach() { child.on('error', onError); } }\nnew Watcher().attach();",
+      "const child = spawn('ls');\nfunction Attach() { child.on('error', onError); }\nnew Attach();",
+      "const child = spawn('ls');\nclass Watcher { constructor() { child.on('error', onError); } }\nnew Watcher();",
+    ].map((source) => spawnImport + source),
+  );
+  assertFlagged(
+    [
+      "const child = spawn('ls');\nconst watcher = { attach() { child.on('error', onError); } };",
+      "const child = spawn('ls');\nconst watcher = { attach() { child.on('error', onError); } };\nfunction later() { watcher.attach(); }",
+      "const child = spawn('ls');\nfunction Attach() { child.on('error', onError); }\nfunction later() { new Attach(); }",
+      "const child = spawn('ls');\nclass Watcher { constructor() { child.on('error', onError); } }",
+    ].map((source) => spawnImport + source),
+  );
+});
+
+test('child-process-without-error-listener does not take an unrelated member of the same name for a method', () => {
+  assertFlagged(
+    [
+      "const child = spawn('ls');\nconst watcher = { start() { child.on('error', onError); } };\nserver.start();",
+      "const child = spawn('ls');\nclass Watcher { run() { child.on('error', onError); } }\nother.run();",
+      "const child = spawn('ls');\nconst watcher = { kill() { child.on('error', onError); } };\nchild.kill();",
+      "const child = spawn('ls');\nconst watcher = { start() { child.on('error', onError); } };\nclass Server { boot() { this.start(); } start() {} }\nnew Server().boot();",
+    ].map((source) => spawnImport + source),
+  );
+  assertQuiet(
+    [
+      "const child = spawn('ls');\nconst watcher = { attach() { child.on('error', onError); }, start() { this.attach(); } };\nwatcher.start();",
+      "const child = spawn('ls');\nclass Watcher { constructor() { this.attach(); } attach() { child.on('error', onError); } }\nnew Watcher();",
+      "const child = spawn('ls');\nclass Watcher { static attach() { child.on('error', onError); } }\nWatcher.attach();",
+      "const child = spawn('ls');\nclass Watcher { attach() { child.on('error', onError); } }\nconst watcher = new Watcher();\nwatcher.attach();",
+      "const child = spawn('ls');\nconst watcher: { attach(): void } = { attach() { child.on('error', onError); } };\nwatcher.attach();",
+    ].map((source) => spawnImport + source),
+  );
+});
