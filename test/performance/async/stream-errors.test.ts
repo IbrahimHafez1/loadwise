@@ -179,6 +179,61 @@ test('stays silent inside try/catch and on internal values', () => {
   for (const source of quiet) assert.deepEqual(parse(source), [], source);
 });
 
+test('reports bracket and parenthesized parse calls and fields destructured from request input', () => {
+  const sources = [
+    "export async function h(req: any, res: any) { res.json(JSON['parse'](req.body.payload)); }",
+    'export async function h(req: any, res: any) { res.json((JSON).parse(req.body.payload)); }',
+    'export async function h(req: any, res: any) { const { raw } = req.body; res.json(JSON.parse(raw)); }',
+    'export async function h(req: any, res: any) { const { raw: text = "{}" } = req.query; res.json(JSON.parse(text)); }',
+    'export async function h(req: any, res: any) { const { body } = req; res.json(JSON.parse(body)); }',
+  ];
+  for (const source of sources) assert.equal(parse(source).length, 1, source);
+});
+
+test('stays silent on a shadowed JSON and on fields destructured from internal values', () => {
+  const quiet = [
+    'const JSON = { parse: (text: string) => text };\nexport async function h(req: any, res: any) { res.json(JSON.parse(req.body.payload)); }',
+    'export async function h(req: any, res: any) { const JSON = { parse: (text: string) => text }; res.json(JSON["parse"](req.body.payload)); }',
+    'export async function h(req: any, res: any) { const { raw } = { raw: "{}" }; res.json(JSON.parse(raw)); }',
+    'export async function h(req: any, res: any) { const { ...rest } = req.body; res.json(JSON.parse(rest)); }',
+    'export async function h(req: any, res: any) { const { user } = req; res.json(JSON.parse(user)); }',
+    'declare const fs: any;\nexport function load(p: string) { const { length } = fs.readFileSync(p, "utf8"); return JSON.parse(length); }',
+  ];
+  for (const source of quiet) assert.deepEqual(parse(source), [], source);
+});
+
+test('recognizes a field of a decorated body parameter named req', () => {
+  const source = [
+    'declare function Post(): any; declare function Body(): any;',
+    'export class Decoder {',
+    '  @Post() decode(@Body() req: { raw: string }) {',
+    '    const { raw } = req;',
+    '    return JSON.parse(raw);',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    parse(source).map((finding) => finding.line),
+    [5],
+  );
+});
+
+test('traces the destructured request binding rather than a same-name binding', () => {
+  const source = [
+    'export function decode(raw: string, req: any) {',
+    '  {',
+    '    const { raw } = req.body;',
+    '    JSON.parse(raw);',
+    '  }',
+    '  return JSON.parse(raw);',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    parse(source).map((finding) => finding.line),
+    [4],
+  );
+});
+
 test('stays silent when every caller of the parsing helper catches', () => {
   const header =
     'declare const fs: any;\nfunction load(p: string) { return JSON.parse(fs.readFileSync(p, "utf8")); }\n';
@@ -296,4 +351,81 @@ test('number fix inserts a 400 guard after the declaration', onBundledEngine, (c
     after,
     /const page = Number\(req\.query\.page\);\n\s*if \(!Number\.isFinite\(page\)\) return res\.status\(400\)\.json\(\{ error: 'Invalid page' \}\);/,
   );
+});
+
+test('traces nested fields from request sources and ignores unrelated root properties', () => {
+  const sources = [
+    'export function decode(req: any) { const { payload: { raw } } = req.body; return JSON.parse(raw); }',
+    'export function decode(req: any) { const { body: { payload: { raw } } } = req; return JSON.parse(raw); }',
+  ];
+  for (const source of sources) assert.equal(parse(source).length, 1, source);
+  assert.deepEqual(
+    parse('export function decode(req: any) { const { user: { raw } } = req; return JSON.parse(raw); }'),
+    [],
+  );
+});
+
+test('does not follow original request provenance after a destructured binding is reassigned', () => {
+  const source =
+    'export function decode(req: { body: { raw: string } }) { let { raw } = req.body; raw = "{}"; return JSON.parse(raw); }';
+  assert.deepEqual(parse(source), []);
+});
+
+test('distinguishes a string length from a request object field named length', () => {
+  const source =
+    'export function decode(req: { body: string }) { const { length } = req.body; return JSON.parse(String(length)); }';
+  const objectField = source.replace('body: string', 'body: { length: string }');
+  assert.deepEqual(parse(source), []);
+  assert.equal(parse(objectField).length, 1);
+});
+
+test('distinguishes string length in a nested request field from object length input', () => {
+  const source =
+    'export function decode(req: { body: string }) { const { body: { length } } = req; return JSON.parse(String(length)); }';
+  const objectField = source.replace('body: string', 'body: { length: string }');
+  assert.deepEqual(parse(source), []);
+  assert.equal(parse(objectField).length, 1);
+});
+
+test('ignores proven array and tuple lengths while reporting object length text', () => {
+  const source =
+    'export function decode(req: { body: BODY }) { const { body: { length } } = req; return JSON.parse(String(length)); }';
+  for (const type of ['string[]', 'readonly string[]', '[string, string]']) {
+    assert.deepEqual(parse(source.replace('BODY', type)), [], type);
+  }
+  assert.equal(parse(source.replace('BODY', '{ length: string }')).length, 1);
+});
+
+test('traces built-in String conversions of destructured request text', () => {
+  const source =
+    'export function decode(req: { body: { raw: string } }) { const { raw } = req.body; return JSON.parse(String(raw)); }';
+  assert.equal(parse(source).length, 1);
+  const shadowed = source.replace('const { raw }', 'const String = (_text: string) => "{}"; const { raw }');
+  assert.deepEqual(parse(shadowed), []);
+});
+
+test('requires immutable source aliases for destructured request input', () => {
+  const source =
+    'export function decode(req: { body: { raw: string } }) { const body = req.body; const { raw } = body; return JSON.parse(raw); }';
+  assert.equal(parse(source).length, 1);
+  const reassigned = source.replace('const body = req.body;', 'let body = req.body; body = { raw: "{}" };');
+  assert.deepEqual(parse(reassigned), []);
+});
+
+test('ignores length when every destructured union source has a built-in numeric length', () => {
+  const source =
+    'export function decode(req: { body: BODY }) { const { length } = req.body; return JSON.parse(String(length)); }';
+  for (const body of ['string | string[]', 'string | [string, string]', '[string] | [string, string]']) {
+    assert.deepEqual(parse(source.replace('BODY', body)), [], body);
+  }
+  assert.equal(parse(source.replace('BODY', 'string[] | { length: string }')).length, 1);
+});
+
+test('recognizes a local constant computed binding of built-in length', () => {
+  const source =
+    'export function decode(req: { body: BODY }) { const key = "length"; const { [key]: size } = req.body; return JSON.parse(String(size)); }';
+  assert.deepEqual(parse(source.replace('BODY', 'string')), []);
+  assert.equal(parse(source.replace('BODY', '{ length: string }')).length, 1);
+  const reassigned = source.replace('const key = "length";', 'let key = "length"; key = "0";');
+  assert.equal(parse(reassigned.replace('BODY', 'string')).length, 1);
 });

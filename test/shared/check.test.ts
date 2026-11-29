@@ -17,7 +17,11 @@ const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['
 function project(context: TestContext, files: FileMap) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-check-'));
   context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
   return root;
 }
 
@@ -73,6 +77,108 @@ test('a configless mixed project infers its JavaScript and TypeScript, unless a 
     nested.stderr,
     /No tsconfig\.json or jsconfig\.json in .+ Run loadwise fix from the project folder, or add a tsconfig\.json or jsconfig\.json there\./,
   );
+});
+
+test('quality workspace findings stay contextual while production findings remain active', (context) => {
+  const helper = 'packages/quality/environments/containers/src/start.ts';
+  const production = 'apps/api/quality/environments/containers/src/start.ts';
+  const source = `export async function start(urls: string[], token: string) {
+    for (const url of urls) { await fetch(url); }
+    console.log(token);
+  }`;
+  const root = project(context, {
+    'package.json': '{"workspaces":["packages/quality/**","apps/*"]}',
+    'packages/quality/environments/containers/package.json': '{"name":"quality-containers"}',
+    'packages/quality/environments/containers/tsconfig.json': '{"include":["src"]}',
+    'apps/api/package.json': '{"name":"api"}',
+    'apps/api/tsconfig.json': '{"include":["quality"]}',
+    'apps/api/quality/environments/containers/package.json': '{"name":"production-containers"}',
+    [helper]: source,
+    [production]: source,
+  });
+  const check = ['check', '--only', 'perf,sec', '--json'];
+  const run = loadwise(root, ...check, '--include-contextual');
+  assert.equal(run.code, 1, run.stderr);
+  const defaultRun = loadwise(root, ...check);
+  assert.equal(defaultRun.code, 1, defaultRun.stderr);
+  const report: Record<'performance' | 'security', { findings: Finding[] }> = JSON.parse(run.stdout);
+  const defaultReport: typeof report = JSON.parse(defaultRun.stdout);
+  for (const [pillar, ruleId] of [
+    ['performance', 'sequential-http-in-loop'],
+    ['security', 'secret-in-log'],
+  ] as const) {
+    const findings = report[pillar].findings.filter((finding) => finding.ruleId === ruleId);
+    assert.equal(findings.length, 2, ruleId);
+    assert.equal(Boolean(findings.find(({ file }) => file === helper)?.contextualReason), true, ruleId);
+    const active = findings.find(({ file }) => file === production);
+    assert.ok(active, ruleId);
+    assert.equal(active.contextualReason, undefined, ruleId);
+    const defaultPaths = defaultReport[pillar].findings
+      .filter((finding) => finding.ruleId === ruleId)
+      .map(({ file }) => file);
+    assert.deepEqual(defaultPaths, [production], ruleId);
+  }
+});
+
+test('reliability and maintainability respect declared quality roles', (context) => {
+  const helper = 'packages/quality/testing/runner';
+  const production = 'quality/testing';
+  const standalone = 'export function save(write) { try { write(); } catch {} }';
+  const nested =
+    'export function visit(items: number[][][][][]) { for (const a of items) { for (const b of a) { for (const c of b) { for (const d of c) { for (const e of d) { return e; } } } } } }';
+  const root = project(context, {
+    'package.json': '{"workspaces":["packages/quality/testing/*"]}',
+    'tsconfig.json': '{"include":["main.ts"]}',
+    'main.ts': 'export {};',
+    [helper + '/package.json']: '{"name":"runner"}',
+    [helper + '/nested.ts']: nested,
+    [helper + '/standalone.js']: standalone,
+    [production + '/nested.ts']: nested,
+    [production + '/standalone.js']: standalone,
+  });
+  const reliability = loadwise(root, 'rel', '--json');
+  const reliabilityReport: { findings: Finding[] } = JSON.parse(reliability.stdout);
+  const swallow = reliabilityReport.findings
+    .filter(({ ruleId }) => ruleId === 'swallowed-error')
+    .map(({ file }) => file);
+  assert.deepEqual(swallow, [production + '/standalone.js']);
+  const maintainability = loadwise(root, 'maint', '--json', '--include-contextual');
+  const maintainabilityReport: { findings: Finding[] } = JSON.parse(maintainability.stdout);
+  const deep = maintainabilityReport.findings
+    .filter(({ ruleId }) => ruleId === 'deep-control-flow')
+    .map(({ file, contextualReason }) => [file, Boolean(contextualReason)]);
+  assert.deepEqual(deep, [
+    [helper + '/nested.ts', true],
+    [production + '/nested.ts', false],
+  ]);
+});
+
+test('maintainability sees production code below a test-like parent folder', (context) => {
+  const production = 'specs/service/src/server.ts';
+  const testSource = 'specs/service/specs/server.ts';
+  const source = [
+    "import { createServer } from 'node:http';",
+    'export function start(host: string, port: number, backlog: number, timeout: number, enabled: boolean, input: unknown) {',
+    '  console.log(host, port, backlog, timeout, enabled);',
+    '  return createServer(input as unknown as () => void);',
+    '}',
+  ].join('\n');
+  const root = project(context, {
+    'package.json': '{"private":true}',
+    'specs/service/package.json': '{"name":"service"}',
+    [production]: source,
+    [testSource]: source,
+  });
+  const run = loadwise(root, 'check', '--only', 'maint', '--json');
+  assert.ok(run.code === 0 || run.code === 1, run.stderr);
+  const { maintainability }: { maintainability: { findings: Finding[] } } = JSON.parse(run.stdout);
+  for (const ruleId of ['long-parameter-list', 'stray-console', 'double-type-assertion']) {
+    assert.deepEqual(
+      maintainability.findings.filter((finding) => finding.ruleId === ruleId).map(({ file }) => file),
+      [production],
+      ruleId,
+    );
+  }
 });
 
 test('plain loadwise checks the current folder with every checker in titled sections', (context) => {

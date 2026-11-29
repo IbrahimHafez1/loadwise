@@ -3,7 +3,7 @@ import type { PillarName } from '../types/pillar-name.js';
 
 const repositoryUrl = 'https://github.com/IbrahimHafez1/loadwise';
 const rulePagesUrl = `${repositoryUrl}/blob/main/docs/rules`;
-const categorizedCheckers: ReadonlySet<PillarName> = new Set(['accessibility', 'maintainability']);
+const categorizedCheckers: ReadonlySet<PillarName> = new Set(['accessibility', 'maintainability', 'performance']);
 
 // syntax-error skips the unparsable file instead of becoming a finding, so it has no page.
 const undocumentedRules: ReadonlySet<string> = new Set(['syntax-error']);

@@ -4,9 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createTempDirectory, removeTempDirectory } from '../temp-project.js';
+import type { StatOptions } from 'node:fs';
 import type { TestContext } from 'node:test';
 import { prepareReviewRequest } from '../../../lib/shared/agent/review-request.js';
 import { pendingReviews } from '../../../lib/shared/agent/pending-review.js';
+import { collidingFileIds, withFileId } from '../file-id-stats.js';
 
 async function fixture(context: TestContext) {
   const base = process.platform === 'win32' ? path.join(os.tmpdir(), 'AI-Work') : os.tmpdir();
@@ -59,5 +61,26 @@ test('malformed, hard-linked, and cross-project receipts cannot appear in a prom
     path.join(inbox, 'run-1111111111111-abcdef'),
     process.platform === 'win32' ? 'junction' : 'dir',
   );
+  assert.deepEqual(await pendingReviews(project), []);
+});
+
+test('a receipt swapped for a file whose id rounds to the same number is ignored', async (context) => {
+  const { project, save } = await fixture(context);
+  const saved = await save(project);
+  const [otherId, listedId] = collidingFileIds;
+  let openedId = listedId;
+  const realLstat = fs.lstat;
+  const realOpen = fs.open;
+  context.mock.method(fs, 'lstat', async (filename: string, options?: StatOptions) =>
+    withFileId(await realLstat(filename, options), listedId),
+  );
+  context.mock.method(fs, 'open', async (filename: string, flags: number) => {
+    const handle = await realOpen(filename, flags);
+    const realStat = handle.stat.bind(handle);
+    context.mock.method(handle, 'stat', async (options?: StatOptions) => withFileId(await realStat(options), openedId));
+    return handle;
+  });
+  assert.deepEqual(await pendingReviews(project), [saved.file]);
+  openedId = otherId;
   assert.deepEqual(await pendingReviews(project), []);
 });

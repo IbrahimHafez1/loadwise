@@ -336,3 +336,129 @@ test('native decides rate limits on auth routes as the JS engine does', { skip: 
     'auth-route-without-rate-limit:other-router.ts:8:contextual',
   ]);
 });
+
+test(
+  'native recognizes JWT callbacks and Math.random bindings as the JS engine does',
+  { skip: nativeSkip },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', strict: true },
+        files: ['app.ts', 'jsonwebtoken.d.ts'],
+      }),
+      'jsonwebtoken.d.ts':
+        'declare module "jsonwebtoken" { export default class Jwt { static verify(value: string, key: string, options?: object): unknown; } }',
+      'app.ts': [
+        "import jwt from 'jsonwebtoken';",
+        'function onVerified(result: unknown) {}',
+        'export function check(value: string, key: string, callback: object) {',
+        '  jwt.verify(value, key, onVerified);',
+        '  jwt.verify(value, key, { algorithms: undefined });',
+        '  jwt.verify(value, key, callback);',
+        '}',
+        'const { random: sample } = Math;',
+        'export const sessionToken = sample();',
+        'export const bracketToken = Math["random"]();',
+        'export function preview(Math: { random(): number }) { return { previewToken: Math.random() }; }',
+        'export function configure(value: string, key: string, customize: (options: object) => void) {',
+        '  const isolated = { audience: "api" };',
+        '  jwt.verify(value, key, isolated);',
+        '  const shared = { audience: "api" };',
+        '  customize(shared);',
+        '  jwt.verify(value, key, shared);',
+        '}',
+        'let pick = Math.random;',
+        'pick = () => 4;',
+        'export const configuredToken = pick();',
+      ].join('\n'),
+    });
+    const authKeys = (report: ParityReport) =>
+      keysOf(report).filter((key) => /^(?:jwt-verify-without-algorithms|insecure-random-for-secret):/.test(key));
+    const js = runCli(directory, 'js', ['--include-contextual']);
+    const native = runCli(directory, 'native', ['--include-contextual']);
+    assert.equal(native.result.skippedFiles, undefined);
+    const expected = [
+      'insecure-random-for-secret:app.ts:10',
+      'insecure-random-for-secret:app.ts:9',
+      'jwt-verify-without-algorithms:app.ts:14',
+      'jwt-verify-without-algorithms:app.ts:4',
+      'jwt-verify-without-algorithms:app.ts:5',
+    ];
+    assert.deepEqual(authKeys(js.result), expected);
+    assert.deepEqual(authKeys(native.result), expected);
+    const authIds = (report: ParityReport) =>
+      report.findings
+        .filter(({ ruleId }) => ruleId === 'insecure-random-for-secret' || ruleId === 'jwt-verify-without-algorithms')
+        .map(({ id }) => id)
+        .sort();
+    assert.deepEqual(authIds(native.result), authIds(js.result));
+  },
+);
+
+test('native preserves TLS option order and local caller binding identity', { skip: nativeSkip }, (context) => {
+  const directory = makeProject(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', strict: true }, files: ['options.ts'] }),
+    'options.ts': [
+      'const defaults = { rejectUnauthorized: false };',
+      'export const options = { ...defaults, rejectUnauthorized: true };',
+      'export const shared = { strictSSL: false };',
+      'export function forward(globalThis: { eval(text: string): string }, text: string) {',
+      '  return globalThis["eval"](text);',
+      '}',
+      'export function caller(settings: { ignoreHTTPSErrors?: boolean }) {',
+      '  const positive = settings.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+      '  const opposite = settings.ignoreHTTPSErrors ? {} : { strictSSL: false };',
+      '  return [positive, opposite];',
+      '}',
+      'export function aliased(settings: { ignoreHTTPSErrors?: boolean }) {',
+      '  const internal = settings;',
+      '  internal.ignoreHTTPSErrors = true;',
+      '  return settings.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+      '}',
+    ].join('\n'),
+  });
+  const js = runCli(directory, 'js', ['--include-contextual']);
+  const native = runCli(directory, 'native', ['--include-contextual']);
+  const relevantKeys = (report: ParityReport) =>
+    reasonKeysOf(report).filter(
+      (key) => key.startsWith('tls-verification-disabled:') || key.startsWith('code-injection:'),
+    );
+  assert.deepEqual(relevantKeys(js.result), [
+    'tls-verification-disabled:options.ts:15:default',
+    'tls-verification-disabled:options.ts:3:default',
+    'tls-verification-disabled:options.ts:8:contextual',
+    'tls-verification-disabled:options.ts:9:default',
+  ]);
+  assert.deepEqual(relevantKeys(native.result), relevantKeys(js.result));
+});
+
+test('native recognizes global evaluator bindings with finite arithmetic inputs', { skip: nativeSkip }, (context) => {
+  const directory = makeProject(context, {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { target: 'ES2022', lib: ['ES2022', 'DOM'], strict: true },
+      files: ['arithmetic.ts'],
+    }),
+    'arithmetic.ts': [
+      'type Arithmetic = "1 + 1" | "2 + 2";',
+      'export function globalMember(expression: Arithmetic) {',
+      '  return globalThis.eval(expression);',
+      '}',
+      'export function browserMember(expression: Arithmetic) {',
+      '  return window["eval"](expression);',
+      '}',
+      'export function sequenceMember(expression: Arithmetic) {',
+      '  return (void 0, eval)(expression);',
+      '}',
+    ].join('\n'),
+  });
+  const js = runCli(directory, 'js', ['--include-contextual']);
+  const native = runCli(directory, 'native', ['--include-contextual']);
+  const evaluatorFindings = (report: ParityReport) =>
+    reasonKeysOf(report).filter((key) => key.startsWith('code-injection:'));
+  assert.deepEqual(evaluatorFindings(js.result), [
+    'code-injection:arithmetic.ts:3:contextual',
+    'code-injection:arithmetic.ts:6:contextual',
+    'code-injection:arithmetic.ts:9:contextual',
+  ]);
+  assert.deepEqual(evaluatorFindings(native.result), evaluatorFindings(js.result));
+});

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
-import { lint } from '../helpers.js';
+import { lint, withProgram } from '../helpers.js';
+import { analyzeFile } from '../../../lib/performance/analyze.js';
+import { packagePath } from '../../../lib/shared/package-root.js';
 import type { Finding } from '../../../lib/shared/types.js';
 
 const expressTypes = `
@@ -65,6 +69,49 @@ test('stays quiet for an Express server started by a test file', () => {
     (finding: Finding) => finding.ruleId === 'express-missing-compression',
   );
   assert.deepEqual(found, []);
+});
+
+test('request rules keep test-directory exemptions for absolute markerless inputs', (context) => {
+  const root = path.join(path.parse(process.cwd()).root, 'loadwise-markerless-request-fixture');
+  const virtualRoot = packagePath('test/performance/virtual-project');
+  const virtualPath = (file: string) => path.relative(virtualRoot, path.join(root, file));
+  const markerlessTest = '__tests__/server.ts';
+  const production = '__tests__/service/server.ts';
+  const markerlessProduction = 'src/server.ts';
+  const source = [
+    expressServer.replace('listen(3000)', 'listen(0)'),
+    "import { hash } from 'bcryptjs';",
+    'export const measure = (value: string) => hash(value, 10);',
+  ].join('\n');
+  const fixtures = {
+    [virtualPath(markerlessTest)]: source,
+    [virtualPath(production)]: source,
+    [virtualPath(markerlessProduction)]: source,
+    [virtualPath('node_modules/express/index.d.ts')]: expressTypes,
+    [virtualPath('node_modules/bcryptjs/index.d.ts')]:
+      'export declare function hash(value: string, cost: number): Promise<string>;',
+  };
+  const rules = ['express-missing-compression', 'password-hash-pure-js'];
+  withProgram('export {};', fixtures, (program) => {
+    context.mock.method(
+      fs,
+      'existsSync',
+      (filename: fs.PathLike) => filename === path.join(root, '__tests__/service/package.json'),
+    );
+    const reported = (file: string) => {
+      const sourceFile = program
+        .getSourceFiles?.()
+        .find((entry) => path.normalize(entry.fileName) === path.join(root, file));
+      assert.ok(sourceFile);
+      return analyzeFile(program, sourceFile)
+        .filter(({ ruleId }) => rules.includes(ruleId))
+        .map(({ ruleId }) => ruleId)
+        .sort();
+    };
+    assert.deepEqual(reported(production), rules);
+    assert.deepEqual(reported(markerlessProduction), rules);
+    assert.deepEqual(reported(markerlessTest), []);
+  });
 });
 
 test('reports sharp and puppeteer PDF rendering inside a request handler as contextual', () => {

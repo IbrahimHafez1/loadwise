@@ -25,6 +25,7 @@ import {
   resolveConfig,
 } from './analysis/source-inputs.js';
 import { recordSkippedFile } from './cli/scan-outcome.js';
+import { withCallNameInventory } from '../shared/analysis/caller-name-inventory.js';
 import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } from '../shared/workspaces.js';
 import type {
   CompilerHost,
@@ -415,7 +416,7 @@ function standaloneReliabilityFindings(
 // `project` is one config or an array of them. `onlyFiles` limits the roots of each config to the changed files;
 // imports still resolve through the config.
 function analyzeSources(options: SourceScanOptions): ScanResult {
-  return withPrismaPackageInventory(() => scanSources(options));
+  return withPrismaPackageInventory(() => withCallNameInventory(() => scanSources(options)));
 }
 
 function scanSources({

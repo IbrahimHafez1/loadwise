@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import type { Stats } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -98,8 +97,11 @@ function within(root: string, target: string): boolean {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-function privateEntry(file: string, stat: Stats): void {
-  if (stat.isSymbolicLink() || (process.getuid && (stat.uid !== process.getuid() || stat.mode & 0o077))) {
+function privateEntry(file: string, stat: fs.Stats | fs.BigIntStats): void {
+  if (
+    stat.isSymbolicLink() ||
+    (process.getuid && (Number(stat.uid) !== process.getuid() || Number(stat.mode) & 0o077))
+  ) {
     throw new Error('Expected a private, user-owned Loadwise history path: ' + file);
   }
 }
@@ -290,12 +292,13 @@ function parseReceipt(text: string, file: string): HistoryRecord {
 
 function readReceipt(directory: string, name: string): HistoryRecord {
   const file = path.join(directory, name);
-  const stat = fs.lstatSync(file);
+  // Bigint stats keep NTFS file ids exact for the identity check below.
+  const stat = fs.lstatSync(file, { bigint: true });
   privateEntry(file, stat);
-  if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid Loadwise history file: ' + file);
+  if (!stat.isFile() || Number(stat.nlink) !== 1) throw new Error('Invalid Loadwise history file: ' + file);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   try {
-    const opened = fs.fstatSync(fd);
+    const opened = fs.fstatSync(fd, { bigint: true });
     if (stat.dev !== opened.dev || stat.ino !== opened.ino)
       throw new Error('Review history changed while opening: ' + file);
     return parseReceipt(fs.readFileSync(fd, 'utf8'), file);
