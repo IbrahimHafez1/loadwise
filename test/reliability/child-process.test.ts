@@ -123,6 +123,27 @@ test('child-process-without-error-listener ignores reassigned module bindings', 
   ]);
 });
 
+test('child-process-without-error-listener recognizes initialized modules before a later rebind', () => {
+  const requireModule = "let cp = require('child_process');\n";
+  const sharedModule = requireModule + "let second = require('node:child_process');\n{ cp.spawn = () => {}; }\n";
+  const laterRebinds = '\ncp = replacement;\nsecond = replacement;';
+  assertFlagged([
+    requireModule + "cp.spawn('ls');\ncp = replacement;",
+    requireModule + "const child = cp['spawn']('ls');\ncp = replacement;",
+    requireModule + "{ cp.spawn = () => {}; }\ncp.fork('worker.js');\ncp = replacement;",
+    sharedModule + "second.fork('worker.js');" + laterRebinds,
+  ]);
+  assertQuiet([
+    requireModule + "function start() { cp.spawn('ls'); }\ncp = replacement;\nstart();",
+    "if (cp) cp.spawn('ls');\nvar cp = require('child_process');\ncp = replacement;",
+    requireModule + "cp.spawn = () => {};\ncp.spawn('ls');\ncp = replacement;",
+    requireModule + "{ cp.spawn = () => {}; }\ncp.spawn('ls');\ncp = replacement;",
+    requireModule +
+      "function replaceSpawn() { cp.spawn = () => {}; }\nreplaceSpawn();\ncp.spawn('ls');\ncp = replacement;",
+    sharedModule + "second.spawn('ls');" + laterRebinds,
+  ]);
+});
+
 test('child-process-without-error-listener ignores replaced methods on the module object', () => {
   const requireModule = "const cp = require('child_process');\n";
   assertQuiet([

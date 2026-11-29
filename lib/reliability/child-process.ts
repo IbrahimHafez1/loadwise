@@ -21,7 +21,11 @@ const alwaysEmitting = new Set(['spawn', 'fork']);
 const callbackAccepting = new Set(['exec', 'execFile']);
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
 
-type RequireBindingEvidence = { binding: ModuleBinding; firstWrite: number | undefined };
+type RequireBindingEvidence = {
+  binding: ModuleBinding;
+  firstWrite: number | undefined;
+  topLevelInitializationEnd: number | undefined;
+};
 type RequireBindings = Map<SymbolAdapter, RequireBindingEvidence | undefined>;
 
 function isNodeRequire(expression: Expression, checker: CheckerAdapter): boolean {
@@ -75,6 +79,12 @@ function firstBindingWrite(sourceFile: SourceFile, symbol: SymbolAdapter, checke
   return firstWrite;
 }
 
+function topLevelInitializationEnd(declaration: Node): number | undefined {
+  if (!ts.isVariableDeclaration(declaration)) return;
+  const statement = declaration.parent.parent;
+  if (ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent)) return declaration.end;
+}
+
 // A var can have uninitialized redeclarations. A second initializer gives it an unknown value.
 function requireBindingEvidence(
   expression: Expression,
@@ -85,13 +95,34 @@ function requireBindingEvidence(
   if (!symbol) return;
   if (bindings.has(symbol)) return bindings.get(symbol);
   const declarations = symbol.declarations?.filter((node) => !ts.isVariableDeclaration(node) || node.initializer);
-  const binding = declarations?.length === 1 ? requiredDeclaration(declarations[0], checker) : undefined;
+  const declaration = declarations?.length === 1 ? declarations[0] : undefined;
+  const binding = declaration && requiredDeclaration(declaration, checker);
   const evidence =
-    binding?.module === 'child_process'
-      ? { binding, firstWrite: firstBindingWrite(expression.getSourceFile(), symbol, checker) }
+    declaration && binding?.module === 'child_process'
+      ? {
+          binding,
+          firstWrite: firstBindingWrite(expression.getSourceFile(), symbol, checker),
+          topLevelInitializationEnd: topLevelInitializationEnd(declaration),
+        }
       : undefined;
   bindings.set(symbol, evidence);
   return evidence;
+}
+
+function requiredBindingAt(
+  evidence: RequireBindingEvidence | undefined,
+  topLevelPosition: number | undefined,
+): ModuleBinding | undefined {
+  if (!evidence) return;
+  const { binding, firstWrite, topLevelInitializationEnd } = evidence;
+  if (
+    firstWrite === undefined ||
+    (topLevelPosition !== undefined &&
+      topLevelInitializationEnd !== undefined &&
+      topLevelPosition >= topLevelInitializationEnd &&
+      topLevelPosition < firstWrite)
+  )
+    return binding;
 }
 
 // The module export a callee stands for: `spawn`, `run` (an alias), `cp.spawn`, `cp['spawn']` or
@@ -100,16 +131,16 @@ function moduleExport(
   expression: Expression,
   checker: CheckerAdapter,
   bindings: RequireBindings,
+  topLevelPosition?: number,
 ): ModuleBinding | undefined {
   const node = unwrapExpression(expression);
   if (ts.isIdentifier(node)) {
     const imported = resolveImportedBinding(node, checker);
-    const required = imported ? undefined : requireBindingEvidence(node, checker, bindings);
-    const binding = imported ?? (required?.firstWrite === undefined ? required?.binding : undefined);
+    const binding = imported ?? requiredBindingAt(requireBindingEvidence(node, checker, bindings), topLevelPosition);
     return binding?.exported === 'default' ? { module: binding.module, exported: '*' } : binding;
   }
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-    const owner = moduleExport(node.expression, checker, bindings);
+    const owner = moduleExport(node.expression, checker, bindings, topLevelPosition);
     const member = staticMemberName(node);
     return owner?.exported === '*' && member !== undefined ? { module: owner.module, exported: member } : undefined;
   }
@@ -120,8 +151,9 @@ function memberWriteOwner(
   expression: Expression,
   checker: CheckerAdapter,
   bindings: RequireBindings,
+  topLevelPosition: number,
 ): ModuleBinding | undefined {
-  const owner = moduleExport(expression, checker, bindings);
+  const owner = moduleExport(expression, checker, bindings, topLevelPosition);
   if (owner) return owner;
   const alias = unwrapExpression(expression);
   if (!ts.isIdentifier(alias)) return;
@@ -152,7 +184,7 @@ function memberWriteOwner(
 }
 
 function spawnedMember(call: CallExpression, checker: CheckerAdapter, bindings: RequireBindings): string | undefined {
-  const origin = moduleExport(call.expression, checker, bindings);
+  const origin = moduleExport(call.expression, checker, bindings, isTopLevelCall(call) ? call.pos : undefined);
   if (origin?.module !== 'child_process' || origin.exported === undefined) return;
   const member = origin.exported;
   if (alwaysEmitting.has(member)) return member;
@@ -283,11 +315,17 @@ function memberWritePosition(node: Node): number | undefined {
   return Number.NEGATIVE_INFINITY;
 }
 
+function receiverSymbol(expression: Expression, checker: CheckerAdapter): SymbolAdapter | undefined {
+  const receiver = unwrapExpression(expression);
+  if (ts.isIdentifier(receiver)) return checker.getSymbolAtLocation(receiver);
+}
+
 function checkChildProcesses(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   if (!sourceFile.text.includes('child_process') || isIgnoredSource(sourceFile, file)) return [];
   const requireBindings: RequireBindings = new Map();
   // Only direct top-level statements establish order. Other writes can affect any call.
   const firstMemberWrite = new Map<string, number>();
+  const uncertainMemberWrites = new Set<string>();
   const calls: { call: CallExpression; member: string }[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isCallExpression(node)) {
@@ -300,20 +338,27 @@ function checkChildProcesses(sourceFile: SourceFile, file: string, checker: Chec
     if (!member || (!alwaysEmitting.has(member) && !callbackAccepting.has(member))) return;
     const position = memberWritePosition(node);
     if (position === undefined) return;
-    const owner = memberWriteOwner(node.expression, checker, requireBindings);
-    if (owner?.module !== 'child_process' || owner.exported !== '*') return;
-    firstMemberWrite.set(member, Math.min(firstMemberWrite.get(member) ?? position, position));
+    const owner = memberWriteOwner(node.expression, checker, requireBindings, position);
+    if (owner?.module === 'child_process' && owner.exported === '*') {
+      firstMemberWrite.set(member, Math.min(firstMemberWrite.get(member) ?? position, position));
+    } else if (position === Number.NEGATIVE_INFINITY) {
+      // Different require bindings can share the namespace object before either is rebound.
+      const symbol = receiverSymbol(node.expression, checker);
+      if (symbol && requireBindings.get(symbol)?.binding.exported === '*') uncertainMemberWrites.add(member);
+    }
   });
   const findings: Finding[] = [];
   for (const { call, member } of calls) {
     const callee = unwrapExpression(call.expression);
-    const firstWrite = firstMemberWrite.get(member);
-    if (
-      firstWrite !== undefined &&
-      (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
-      (!isTopLevelCall(call) || call.pos >= firstWrite)
-    )
-      continue;
+    if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
+      const firstWrite = firstMemberWrite.get(member);
+      if (firstWrite !== undefined && (!isTopLevelCall(call) || call.pos >= firstWrite)) continue;
+      if (uncertainMemberWrites.has(member)) {
+        const symbol = receiverSymbol(callee.expression, checker);
+        // Only withhold calls whose origin depends on accepting the binding before a later rebind.
+        if (symbol && requireBindings.get(symbol)?.firstWrite !== undefined) continue;
+      }
+    }
     if (!lacksErrorListener(call, checker)) continue;
     findings.push(findingAt(sourceFile, file, call, 'child-process-without-error-listener', failureMessage(member)));
   }
