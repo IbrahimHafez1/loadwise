@@ -11,7 +11,7 @@ related: [pg-disk-sort]
 
 ## What it flags
 
-At least 1,024 KiB of disk use by a PostgreSQL sort participant, including a reported incremental-sort group peak, or at least 1 MiB of spill or eight spills on a MongoDB sort.
+A MongoDB sort with at least 1 MiB of reported spill bytes or spill storage, or at least eight spills.
 
 ## How to review or fix
 
