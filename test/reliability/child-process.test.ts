@@ -287,3 +287,16 @@ test('child-process-without-error-listener reads wrapped immediate calls and cal
     ].map((source) => spawnImport + source),
   );
 });
+
+test('child-process-without-error-listener follows an overloaded local helper', () => {
+  assertQuiet([
+    spawnImport +
+      [
+        "const child = spawn('ls');",
+        'attach();',
+        'function attach(): void;',
+        'function attach(flag?: boolean): void;',
+        "function attach(flag?: boolean): void { child.on('error', onError); }",
+      ].join('\n'),
+  ]);
+});

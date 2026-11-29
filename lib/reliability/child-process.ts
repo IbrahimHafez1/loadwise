@@ -271,7 +271,8 @@ function callsTo(declaration: Node, scope: Node, checker: CheckerAdapter): CallE
   walkNodes(scope, (node) => {
     if (!ts.isCallExpression(node)) return;
     const callee = unwrapExpression(node.expression);
-    if (ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.valueDeclaration === declaration)
+    // An overloaded function has several declarations; the implementation is not the symbol's value declaration.
+    if (ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.includes(declaration))
       calls.push(node);
   });
   return calls;
