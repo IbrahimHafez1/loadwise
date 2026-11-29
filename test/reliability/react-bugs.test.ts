@@ -504,3 +504,20 @@ test('React effect callback writes follow function, redeclaration and shorthand 
     assert.deepEqual(reports(declaration, write, true), ['react-async-effect-callback'], write);
   }
 });
+
+test('React effect checks recognize a hoisted callback before a later direct write', () => {
+  const reports = (writeBefore: boolean) => {
+    const write = 'callback = () => Promise.resolve();';
+    const register = 'effect(callback, []);';
+    return ruleIds(`
+      import React from 'react';
+      const effect = React.useEffect;
+      export function View() {
+        ${writeBefore ? write + register : register + write}
+        async function callback(): Promise<void> {}
+        return null;
+      }`);
+  };
+  assert.deepEqual(reports(true), []);
+  assert.deepEqual(reports(false), ['react-async-effect-callback']);
+});

@@ -67,7 +67,7 @@ function stableEffectCallback(effect: CallExpression, checker: CheckerAdapter): 
     ts.isExpressionStatement(registration) &&
     registration.parent === statementList &&
     initialStatement.parent === statementList &&
-    initialStatement.end <= registration.pos;
+    (ts.isFunctionDeclaration(declaration) || initialStatement.end <= registration.pos);
 
   function laterStatement(statement: Node) {
     return straightLineRegistration && statement.parent === statementList && statement.pos >= registration.end;
