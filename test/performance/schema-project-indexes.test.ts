@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { migrationIndexes } from '../../lib/performance/schema/project-indexes.js';
 import { requireEntry } from '../types/schema-lookups.js';
 import type { FileMap } from '../types/project-files.js';
+import { tempDirectory } from '../shared/temp-project.js';
 
 // A throwaway project whose migrations folder holds the given files.
-function projectWith(files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'project-indexes-'));
+function projectWith(context: TestContext, files: FileMap) {
+  const root = tempDirectory(context, 'project-indexes-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   for (const [name, contents] of Object.entries(files)) {
     const file = path.join(root, 'migrations', name);
@@ -20,8 +21,9 @@ function projectWith(files: FileMap) {
 }
 
 test('an expression index does not mark its plain column as mentioned', (context) => {
-  const root = projectWith({ '001_users.sql': 'CREATE UNIQUE INDEX "ux_users_email" ON users (lower("email"));' });
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = projectWith(context, {
+    '001_users.sql': 'CREATE UNIQUE INDEX "ux_users_email" ON users (lower("email"));',
+  });
   const users = requireEntry(migrationIndexes(root), 'users');
   assert.equal(users.mentioned.has('email'), false);
   assert.equal(users.expressionColumns.has('email'), true);
@@ -29,7 +31,7 @@ test('an expression index does not mark its plain column as mentioned', (context
 });
 
 test('a later DROP INDEX removes the index, and a rollback step does not count', (context) => {
-  const root = projectWith({
+  const root = projectWith(context, {
     '001_init.sql': [
       'CREATE INDEX "AuditLog_entityType_entityId_idx" ON "AuditLog"("entityType", "entityId");',
       'CREATE INDEX "AuditLog_createdAt_idx" ON "AuditLog"("createdAt");',
@@ -50,7 +52,6 @@ test('a later DROP INDEX removes the index, and a rollback step does not count',
   }
 }`,
   });
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const tables = migrationIndexes(root);
   const keysOf = (table: string) =>
     tables.get(table)?.indexes.map((index) => index.keys.map((key) => key.column)) ?? [];

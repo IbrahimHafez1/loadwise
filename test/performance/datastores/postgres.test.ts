@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import ts from 'typescript';
 import * as helpers from '../helpers.js';
+import { checkPostgresCall } from '../../../lib/performance/datastores/postgres.js';
 import type { Finding } from '../../../lib/shared/types.js';
 
 // These fixtures use `SELECT *` freely; sql-select-star-in-query has its own tests, so the
@@ -79,6 +81,98 @@ async function load(ids: number[], fake: { query(id: number): { rows: number[] }
     { ...pgFiles, 'node_modules/local-search/index.d.ts': pgTypes },
   );
   assert.deepEqual(findings, []);
+});
+
+test('pg recognizes static bracket queries in callbacks and leaves dynamic keys alone', () => {
+  const findings = lint(
+    `import { Pool } from 'pg';
+const pool = new Pool();
+const queryOne = (id: number) => pool.query('SELECT id FROM items WHERE id = $1', [id]);
+async function load(ids: number[], method: 'query') {
+  ids.forEach(async (id) => { await pool['query']('SELECT id FROM items WHERE id = $1', [id]); });
+  for (const id of ids) await (pool[('query' as const)])('SELECT id FROM items WHERE id = $1', [id]);
+  for (const id of ids) await pool[method]('SELECT id FROM items WHERE id = $1', [id]);
+  for (const id of ids) await queryOne(id);
+}`,
+    pgFiles,
+  ).filter(({ ruleId }) => ruleId === 'pg-query-in-loop' || ruleId === 'service-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [
+      ['pg-query-in-loop', 5],
+      ['pg-query-in-loop', 6],
+      ['service-query-in-loop', 8],
+    ],
+  );
+});
+
+test('pg leaves ordered SQL application alone when the nested query uses bracket access', () => {
+  const findings = lint(
+    `import type { PoolClient } from 'pg';
+async function apply(client: PoolClient, batches: { statements: string[]; label: string }[]) {
+  for (const batch of batches) {
+    for (const statement of batch.statements) await client['query'](statement);
+    await client.query('INSERT INTO journal(label) VALUES ($1)', [batch.label]);
+  }
+}`,
+    pgFiles,
+  );
+  assert.deepEqual(findings, []);
+});
+
+test('pg keeps reporting queries when an unrelated receiver handles ordered input', () => {
+  const findings = lint(
+    `import type { PoolClient } from 'pg';
+async function record(client: PoolClient, lookup: { query(value: string): Promise<void> }, batches: { labels: string[]; id: number }[]) {
+  for (const batch of batches) {
+    for (const label of batch.labels) await lookup['query'](label);
+    await client.query('INSERT INTO journal(id) VALUES ($1)', [batch.id]);
+  }
+}`,
+    pgFiles,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [['pg-query-in-loop', 5]],
+  );
+});
+
+test('pg reevaluates ordered queries when the same loop is analyzed in another context', () => {
+  helpers.withProgram(
+    `import type { PoolClient } from 'pg';
+async function record(client: PoolClient, lookup: PoolClient, batches: { statements: string[]; id: number }[]) {
+  for (const batch of batches) {
+    for (const statement of batch.statements) await lookup['query'](statement);
+    await client.query('INSERT INTO journal(id) VALUES ($1)', [batch.id]);
+  }
+}`,
+    pgFiles,
+    (program, sourceFile) => {
+      const calls: ts.CallExpression[] = [];
+      function visit(node: ts.Node) {
+        if (ts.isCallExpression(node)) calls.push(node);
+        ts.forEachChild(node, visit);
+      }
+      visit(sourceFile);
+      assert.equal(calls.length, 2);
+
+      function ruleIds(lookupIsPg: boolean) {
+        const reported: string[] = [];
+        checkPostgresCall(
+          calls[1],
+          helpers.createRuleContext(program, {
+            isRepeated: () => true,
+            isPackageType: (receiver) => receiver.getText(sourceFile) === 'client' || lookupIsPg,
+            report: (_node, ruleId) => reported.push(ruleId),
+          }),
+        );
+        return reported;
+      }
+
+      assert.deepEqual(ruleIds(true), []);
+      assert.deepEqual(ruleIds(false), ['pg-query-in-loop']);
+    },
+  );
 });
 
 test('pg suggests counting in SQL for a simple literal SELECT used only for its length', () => {

@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lineEnd, newlineOf, ownsLines } from './helpers.js';
 import { stripExtension, bindings, checkerFor, isolatedHelper } from './duplicate-bindings.js';
+import { claimedModuleNames, occupiedModuleName, moduleStem, sharedLicense } from './duplicate-module-style.js';
 import {
   canonicalCandidate,
   exported,
   isArrowSite,
   isMethodSite,
-  kebabCase,
   leadingDoc,
   moduleImports,
   quoteOf,
@@ -33,7 +33,11 @@ import type { DuplicateSite } from '../types/duplicate-sites.js';
 // consumers call them.
 const maximumSharedHelperLines = 30;
 
-function shareSiblingHelper(sites: readonly DuplicateSite[], checker: TypeChecker): ModuleCreatingFix | undefined {
+function shareSiblingHelper(
+  sites: readonly DuplicateSite[],
+  checker: TypeChecker,
+  claimedModules?: ReadonlySet<string>,
+): ModuleCreatingFix | undefined {
   if (!sites.every(canonicalCandidate)) return;
   const first = sites[0];
   const helper = first.fn.name.text;
@@ -46,7 +50,11 @@ function shareSiblingHelper(sites: readonly DuplicateSite[], checker: TypeChecke
   )
     return;
   const folder = path.dirname(first.file);
-  const stem = kebabCase(helper);
+  const neighbors = fs.readdirSync(path.dirname(first.sourceFile.fileName));
+  const stem = moduleStem(helper, neighbors);
+  const header = sharedLicense(sites.map((site) => site.sourceFile));
+  const occupiedNames = [...neighbors, ...claimedModuleNames(folder.replaceAll('\\', '/'), claimedModules)];
+  if (header === undefined || occupiedModuleName(stem, occupiedNames)) return;
   const file = path.posix.join(folder.replaceAll('\\', '/'), stem + '.ts');
   const targets: FileTarget[] = [];
   for (const site of sites) {
@@ -76,13 +84,9 @@ function shareSiblingHelper(sites: readonly DuplicateSite[], checker: TypeChecke
     if (!edits) return;
     targets.push({ file: site.file, edits });
   }
-  // Refuse shadowing by other extensions or a directory of the same name, including on
-  // case-insensitive systems.
-  const neighbors = fs.readdirSync(path.dirname(first.sourceFile.fileName));
-  if (neighbors.some((name) => name.toLowerCase() === stem || name.toLowerCase().startsWith(stem + '.'))) return;
   return {
     targets,
-    createdModule: { file, text: helperDoc + 'export ' + implementation + newlineOf(first.sourceFile.text) },
+    createdModule: { file, text: header + helperDoc + 'export ' + implementation + newlineOf(first.sourceFile.text) },
     requiresReview: true,
     note: 'Moves identical module-private helpers into a new sibling module. Verify that this helper should evolve with both consumers and is included by your build.',
   };
@@ -128,7 +132,7 @@ function buildDuplicate({ finding, load }: ProjectSiteFixInput): FixResult | und
     });
     if (!sameNames || resolved[index].length !== canonicalBindings.length) return;
     const edits = rewriteCopy(copy, canonical);
-    if (!edits) return shareSiblingHelper(sites, checker);
+    if (!edits) return shareSiblingHelper(sites, checker, load.createdModules);
     addEdits(copy.file, edits);
   }
   const location = `${canonical.file}:${canonical.fn.getSourceFile().getLineAndCharacterOfPosition(canonical.fn.name.getStart(canonical.sourceFile)).line + 1}`;

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
@@ -10,6 +9,7 @@ import { checkSuspiciousLogic } from '../../lib/reliability/suspicious-logic.js'
 import { buildFix, createFileCache, loadBuilders } from '../../lib/performance/site-fix.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { withProgram } from '../performance/helpers.js';
+import { tempDirectory } from '../shared/temp-project.js';
 
 await loadBuilders();
 
@@ -31,8 +31,7 @@ function checkedRuleIds(source: string): string[] {
 }
 
 function fixFixture(context: TestContext, source: string, fileName = 'fixture.js') {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-suspicious-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-suspicious-');
   const file = path.join(directory, fileName);
   fs.writeFileSync(file, source);
   const [finding] = check(source, file);
@@ -434,8 +433,7 @@ test('test files, vendored folders and generated sources are skipped', () => {
 });
 
 test('rel --json reports a JavaScript finding with a fix', (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-suspicious-cli-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-suspicious-cli-');
   const file = path.join(directory, 'check.js');
   fs.writeFileSync(file, 'export function isMissing(value) {\n  return value === NaN;\n}\n');
   const run = spawnSync(process.execPath, [bin, 'rel', file, '--json'], {

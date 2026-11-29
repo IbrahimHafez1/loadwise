@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { disambiguateFindingIds } from '../../performance/cli/finding-ids.js';
 import type { Finding } from '../../shared/types.js';
 
 const idLength = 12;
@@ -38,18 +39,12 @@ function baseFindingId(finding: Finding, root: string, lineText: LineReader): st
   return hashParts([finding.ruleId, relative, lineText(file, finding.line ?? 0)]);
 }
 
-// Identical findings on identical lines share a hash; later ones get -2, -3 and so on, in output
-// order.
 function assignFindingIds(findings: Finding[], root: string): Finding[] {
   const lineText = createLineReader(root);
-  const seen = new Map<string, number>();
-  for (const finding of findings) {
-    const base = baseFindingId(finding, root, lineText);
-    const count = (seen.get(base) ?? 0) + 1;
-    seen.set(base, count);
-    finding.id = count === 1 ? base : `${base}-${count}`;
-  }
-  return findings;
+  const bases = findings.map((finding: Finding) => baseFindingId(finding, root, lineText));
+  return disambiguateFindingIds(findings, bases, ({ file }: Finding) =>
+    file === undefined ? undefined : path.resolve(root, file),
+  );
 }
 
 export { assignFindingIds };
