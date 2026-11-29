@@ -382,7 +382,7 @@ function showFormattedChanges(
   findings: readonly FixableFinding[],
   directory: string,
   updates: FileUpdate[],
-  hunksByFile: ReadonlyMap<string, UpdateHunk[]>,
+  hunksByFile: Map<string, UpdateHunk[]>,
 ): void {
   const formatted = formatUpdates(
     directory,
@@ -392,8 +392,25 @@ function showFormattedChanges(
   for (const update of updates) {
     const text = formatted.texts.get(update.file);
     if (text === undefined) continue;
-    if (introducedSyntaxError(update.file, update.before, text)) unformatted.add(update.file);
-    else update.after = update.after.startsWith(byteOrderMark) ? byteOrderMark + withoutByteOrderMark(text) : text;
+    if (introducedSyntaxError(update.file, update.before, text)) {
+      unformatted.add(update.file);
+      continue;
+    }
+    update.after = update.after.startsWith(byteOrderMark) ? byteOrderMark + withoutByteOrderMark(text) : text;
+    const hunks = hunksByFile.get(update.file) ?? [];
+    const resized: UpdateHunk[] = [];
+    for (const hunk of hunks) {
+      const formattedHunk = formatted.hunks.get(hunk.key);
+      // A formatter can merge or expand adjacent hunks. Only resize hunks with the same original bounds.
+      if (
+        !formattedHunk?.after ||
+        formattedHunk.line !== hunk.row + 1 ||
+        formattedHunk.before.split('\n').length !== hunk.removed
+      )
+        break;
+      resized.push({ ...hunk, added: formattedHunk.after.split('\n').length });
+    }
+    hunksByFile.set(update.file, resized.length === hunks.length ? resized : []);
   }
   for (const finding of findings) {
     for (const change of finding.fix.changes) {

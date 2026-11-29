@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { applyBulkFixes } from '../../../lib/shared/fix.js';
 import type { Finding, FixChange } from '../../../lib/shared/types.js';
 
@@ -178,6 +179,37 @@ for (const scenario of [
     );
   });
 }
+
+test('a deferred edit still applies when Prettier wraps a different line in the earlier hunk', (context) => {
+  const root = tempProject(context, {
+    'route.ts': handler,
+    '.prettierrc': '{"singleQuote":true,"printWidth":70}',
+  });
+  const prettier = path.join(root, 'node_modules', 'prettier');
+  const loadwisePrettier = path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json')));
+  fs.mkdirSync(prettier, { recursive: true });
+  fs.writeFileSync(path.join(prettier, 'package.json'), '{"name":"prettier","main":"index.js"}');
+  fs.writeFileSync(path.join(prettier, 'index.js'), `module.exports = require(${JSON.stringify(loadwisePrettier)});`);
+
+  const file = path.join(root, 'route.ts');
+  const { wrapper, inner } = handlerFindings(file);
+  assert.ok(wrapper.fix);
+  const [wrapperChange] = wrapper.fix.changes;
+  wrapperChange.after = wrapperChange.after.replace(
+    "    res.send('ok');",
+    "    res.send('a long first argument for the response', 'a long second argument for the response');",
+  );
+
+  const result = applyBulkFixes([wrapper, inner], root, { verifyTypes: false, format: true });
+  const written = fs.readFileSync(file, 'utf8');
+  assert.match(written, /res\.send\(\r?\n/);
+  assert.deepEqual(result.refused, []);
+  assert.deepEqual(
+    result.applied.map((finding) => finding.id),
+    ['wrap', 'inner'],
+  );
+  assert.match(written, /^ {4}await read\(basename\(req\.params\.name\)\);$/m);
+});
 
 test('a deferred fix stays in its rewritten handler when another handler has the same line', (context) => {
   const otherHandler = handler.slice(handler.indexOf('app.get')).replace("'/x'", "'/other'");
