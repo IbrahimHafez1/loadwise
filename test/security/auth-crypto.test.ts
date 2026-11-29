@@ -273,3 +273,97 @@ test('tls-verification-disabled is silent for verification on, expressions and u
   );
   assert.deepEqual(summary(findings, 'tls-verification-disabled'), []);
 });
+
+test('tls-verification-disabled follows the effective option across local object spreads', () => {
+  const source = [
+    'declare const extra: object;',
+    'const base = { rejectUnauthorized: false };',
+    'const strict = { strictSSL: false } as const;',
+    'const uncertain = { rejectUnauthorized: false };',
+    'export const shared = { rejectUnauthorized: false };',
+    'export const first = { ...base, rejectUnauthorized: true };',
+    "export const second = { ...base, ['rejectUnauthorized']: true };",
+    'export const third = { ...strict, strictSSL: true };',
+    'export const fourth = { ...uncertain, rejectUnauthorized: true, ...extra };',
+    'export const fifth = { ...shared, rejectUnauthorized: true };',
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [4, 5]);
+});
+
+test('tls-verification-disabled keeps caller-controlled options contextual', () => {
+  const source = [
+    'export function buildOptions(params: { ignoreHTTPSErrors?: boolean }) {',
+    '  return params.ignoreHTTPSErrors ? { rejectUnauthorized: false } : {};',
+    '}',
+    'export function otherOptions(enabled: boolean) {',
+    '  return enabled ? { rejectUnauthorized: false } : {};',
+    '}',
+  ].join('\n');
+  assert.deepEqual(summary(lint(source), 'tls-verification-disabled'), [
+    [2, true],
+    [5, false],
+  ]);
+});
+
+test('tls-verification-disabled requires the caller option to select the reported branch', () => {
+  const source = [
+    'export function options(insecure: boolean, rejectUnauthorized?: boolean, unrelated = false) {',
+    '  const positive = insecure ? { strictSSL: false } : {};',
+    '  const opposite = insecure ? {} : { strictSSL: false };',
+    '  const negated = !insecure ? {} : { strictSSL: false };',
+    '  const strict = rejectUnauthorized === false ? { strictSSL: false } : {};',
+    '  const omitted = !rejectUnauthorized ? { strictSSL: false } : {};',
+    '  const ambiguous = insecure || unrelated ? { strictSSL: false } : {};',
+    '  const both = insecure && unrelated ? { strictSSL: false } : {};',
+    '  return [positive, opposite, negated, strict, omitted, ambiguous, both];',
+    '}',
+    'export function locals(settings: { ignoreHTTPSErrors?: boolean }) {',
+    '  const ignoreHTTPSErrors = true;',
+    '  const localOptions = { ignoreHTTPSErrors: true };',
+    '  const direct = ignoreHTTPSErrors ? { strictSSL: false } : {};',
+    '  const member = localOptions.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+    '  const parameter = settings["ignoreHTTPSErrors"] === true ? { strictSSL: false } : {};',
+    '  return [direct, member, parameter];',
+    '}',
+    'export function reassigned(insecure: boolean, settings: { ignoreHTTPSErrors?: boolean }) {',
+    '  insecure = true;',
+    '  settings.ignoreHTTPSErrors = true;',
+    '  const direct = insecure ? { strictSSL: false } : {};',
+    '  const member = settings.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+    '  return [direct, member];',
+    '}',
+  ].join('\n');
+  assert.deepEqual(summary(lint(source), 'tls-verification-disabled'), [
+    [2, true],
+    [3, false],
+    [4, true],
+    [5, true],
+    [6, false],
+    [7, false],
+    [8, true],
+    [14, false],
+    [15, false],
+    [16, true],
+    [22, false],
+    [23, false],
+  ]);
+});
+
+test('tls-verification-disabled keeps the default diagnostic when caller options are aliased', () => {
+  const source = [
+    'type Settings = { ignoreHTTPSErrors?: boolean; retries?: number };',
+    'export function aliased(settings: Settings) {',
+    '  const internal = settings;',
+    '  internal.ignoreHTTPSErrors = true;',
+    '  return settings.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+    '}',
+    'export function direct(settings: Settings) {',
+    '  settings.retries = 1;',
+    '  return settings.ignoreHTTPSErrors && settings.retries ? { strictSSL: false } : {};',
+    '}',
+  ].join('\n');
+  assert.deepEqual(summary(lint(source), 'tls-verification-disabled'), [
+    [5, false],
+    [9, true],
+  ]);
+});

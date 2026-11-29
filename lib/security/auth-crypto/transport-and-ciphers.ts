@@ -4,18 +4,28 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
-import { fileMentions, libraryFunction, resolveConstant, propertyKeyName, findProperty } from './shared.js';
+import { effectiveProperty, staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import {
+  fileMentions,
+  libraryFunction,
+  resolveConstant,
+  propertyKeyName,
+  findProperty,
+  referencesOf,
+} from './shared.js';
 import { enclosingBranches } from '../exposure/literals.js';
 import type {
   BinaryExpression,
   CallExpression,
   Expression,
+  Identifier,
   Node,
   PropertyAssignment,
   ShorthandPropertyAssignment,
   SourceFile,
+  VariableDeclaration,
 } from 'typescript';
-import type { SecurityRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
 
 const verificationOptions = new Set(['rejectUnauthorized', 'strictSSL']);
 const tlsEnvironmentVariable = 'NODE_TLS_REJECT_UNAUTHORIZED';
@@ -27,8 +37,15 @@ const tlsMessage =
 // An operator opt-in such as `process.env.PG_SSL_ALLOW_SELF_SIGNED === 'true'` or
 // `config.get('ALLOW_SELF_SIGNED')`.
 const selfSignedOptIn =
-  /ALLOW_SELF_SIGNED|ALLOW_INSECURE|ALLOW_UNAUTHORIZED|SKIP_TLS_VERIFY|INSECURE_SKIP_VERIFY|IGNORE_SSL|IGNORE_TLS|ACCEPT_INVALID_CERTS|accept_invalid_certs|ignoreSSLIssues|allowUnauthorized|rejectUnauthorized\s*===\s*false/i;
+  /ALLOW_SELF_SIGNED|ALLOW_INSECURE|ALLOW_UNAUTHORIZED|SKIP_TLS_VERIFY|INSECURE_SKIP_VERIFY|IGNORE_SSL|IGNORE_TLS|ACCEPT_INVALID_CERTS|accept_invalid_certs|ignoreSSLIssues|allowUnauthorized/i;
 const loopbackCondition = /\b(?:localhost|127\.0\.0\.1|::1|isLoopback)/i;
+// Options through which a caller asks for unverified connections.
+const callerOptInName =
+  /^(?:ignore(?:HTTPS|SSL|TLS|Cert|Certificate)Errors|insecure|allowInsecure(?:TLS|SSL)?|(?:skip|disable|no)(?:TLS|SSL|Cert)(?:Verification|Verify|Checks?)?)$/i;
+const callerOptOutName =
+  /^(?:rejectUnauthorized|strictSSL|verify(?:TLS|SSL|Cert|Certificate|ServerCertificate|PeerCertificate|Identity))$/i;
+const userOptionReason =
+  'Disabled only when a caller sets an explicit option; confirm the option is off by default and documented as insecure.';
 // libpq `sslmode` values that encrypt without verifying the certificate.
 const unverifiedSslModes = new Set(['require', 'prefer', 'allow', 'no-verify']);
 
@@ -72,10 +89,82 @@ function isExplicitOptIn(node: Node) {
   return false;
 }
 
+function callerOptionName(expression: Expression, checker: CheckerAdapter) {
+  const value = ts.skipOuterExpressions(expression);
+  const member = ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value);
+  const receiver = member ? ts.skipOuterExpressions(value.expression) : value;
+  if (!ts.isIdentifier(receiver)) return;
+  const declaration = checker.getSymbolAtLocation(receiver)?.declarations?.[0];
+  if (!declaration || !ts.isParameter(declaration) || !ts.isIdentifier(declaration.name) || declaration.initializer)
+    return;
+  const name = member ? staticMemberName(value) : receiver.text;
+  if (name === undefined || (!callerOptInName.test(name) && !callerOptOutName.test(name))) return;
+  const uncertain = referencesOf(declaration.name, declaration.parent, checker).some((reference) => {
+    let use: Node = reference;
+    while (ts.isOuterExpression(use.parent)) use = use.parent;
+    if (ts.isAssignmentTarget(use)) return true;
+    if (!member) return false;
+
+    // A bare object reference may be aliased or passed to a helper that modifies the option.
+    const access = use.parent;
+    if (!(ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) || access.expression !== use)
+      return true;
+    use = access;
+    while (ts.isOuterExpression(use.parent)) use = use.parent;
+    if (ts.isCallExpression(use.parent) && use.parent.expression === use) return true;
+    const key = staticMemberName(access);
+    return (key === name || key === undefined) && (ts.isAssignmentTarget(use) || ts.isDeleteExpression(use.parent));
+  });
+  return uncertain ? undefined : name;
+}
+
+function booleanLiteral(expression: Expression) {
+  const kind = ts.skipOuterExpressions(expression).kind;
+  if (kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (kind === ts.SyntaxKind.FalseKeyword) return false;
+}
+
+// A falsey verification option may be omitted. Only a comparison can establish explicit false.
+function requiresCallerOptIn(condition: Expression, truthy: boolean, checker: CheckerAdapter): boolean {
+  const value = ts.skipOuterExpressions(condition);
+  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken)
+    return requiresCallerOptIn(value.operand, !truthy, checker);
+  if (ts.isBinaryExpression(value)) {
+    const operator = value.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
+      const left = requiresCallerOptIn(value.left, truthy, checker);
+      const right = requiresCallerOptIn(value.right, truthy, checker);
+      const bothRequired = truthy === (operator === ts.SyntaxKind.BarBarToken);
+      return bothRequired ? left && right : left || right;
+    }
+    if (
+      (operator === ts.SyntaxKind.EqualsEqualsEqualsToken && truthy) ||
+      (operator === ts.SyntaxKind.ExclamationEqualsEqualsToken && !truthy)
+    ) {
+      const left = booleanLiteral(value.left);
+      const expected = left ?? booleanLiteral(value.right);
+      if (expected === undefined) return false;
+      const option = callerOptionName(left === undefined ? value.left : value.right, checker);
+      return option !== undefined && (expected ? callerOptInName : callerOptOutName).test(option);
+    }
+    return false;
+  }
+  const option = callerOptionName(value, checker);
+  return truthy && option !== undefined && callerOptInName.test(option);
+}
+
+function isGuardedByUserOption(node: Node, checker: CheckerAdapter) {
+  for (const { condition, branch } of enclosingBranches(node))
+    if (requiresCallerOptIn(condition, branch === 'true', checker)) return true;
+  return false;
+}
+
 function reportTlsOverride(node: Node, context: SecurityRuleContext, message = tlsMessage) {
   if (isExplicitOptIn(node)) return;
   if (context.fileContext.underNonProductionGuard(node))
     return context.report(node, 'tls-verification-disabled', message, 'Disabled only outside production.');
+  if (isGuardedByUserOption(node, context.checker))
+    return context.report(node, 'tls-verification-disabled', message, userOptionReason);
   context.report(node, 'tls-verification-disabled', message);
 }
 
@@ -149,10 +238,48 @@ function checkMysqlTls(call: CallExpression, context: SecurityRuleContext) {
   }
 }
 
+function isExported(declaration: VariableDeclaration) {
+  const statement = declaration.parent.parent;
+  return (
+    ts.isVariableStatement(statement) &&
+    (ts.getModifiers(statement) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  );
+}
+
+// `{ ...base, rejectUnauthorized: true }`: the spread object sets the key itself after `base`.
+function overridesSpread(reference: Identifier, key: string) {
+  const spread = reference.parent;
+  if (!ts.isSpreadAssignment(spread) || spread.expression !== reference) return false;
+  const effective = effectiveProperty(spread.parent, key);
+  return effective !== undefined && effective !== 'unknown' && effective.parent === spread.parent;
+}
+
+// `const base = { rejectUnauthorized: false }` whose every use is a spread that sets the option
+// again, so the value never reaches a connection.
+function isOverriddenAtEveryUse(property: PropertyAssignment, key: string, context: SecurityRuleContext) {
+  const object = property.parent;
+  if (effectiveProperty(object, key) !== property) return false;
+  let value: Node = object;
+  while (ts.isOuterExpression(value.parent)) value = value.parent;
+  const declaration = value.parent;
+  if (
+    !ts.isVariableDeclaration(declaration) ||
+    declaration.initializer !== value ||
+    !ts.isIdentifier(declaration.name) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const) ||
+    isExported(declaration)
+  )
+    return false;
+  const references = referencesOf(declaration.name, context.sourceFile, context.checker);
+  return references.length > 0 && references.every((reference) => overridesSpread(reference, key));
+}
+
 function checkTlsProperty(property: PropertyAssignment, context: SecurityRuleContext) {
-  if (!verificationOptions.has(propertyKeyName(property.name) ?? '')) return;
-  if (ts.skipOuterExpressions(property.initializer).kind === ts.SyntaxKind.FalseKeyword)
-    reportTlsOverride(property, context);
+  const key = propertyKeyName(property.name);
+  if (key === undefined || !verificationOptions.has(key)) return;
+  if (ts.skipOuterExpressions(property.initializer).kind !== ts.SyntaxKind.FalseKeyword) return;
+  if (isOverriddenAtEveryUse(property, key, context)) return;
+  reportTlsOverride(property, context);
 }
 
 function environmentVariableName(target: Node) {

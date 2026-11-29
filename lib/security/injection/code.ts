@@ -2,11 +2,13 @@
 // `template-injection`: request data compiled as a server-side template, whose expressions run with
 // the server's privileges.
 import { ts } from '../../performance/engine/compiler.js';
+import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { reportTraced, isGlobalName, calledExport, initializerOf, positionalArguments } from './shared.js';
 import type { CallExpression, Expression, NewExpression, Node } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
 
 const evaluatingGlobals = new Set(['eval', 'Function', 'setTimeout', 'setInterval', 'require']);
+const globalObjects = ['globalThis', 'window', 'global', 'self'];
 const vmFunctions = new Set(['runInNewContext', 'runInContext', 'runInThisContext', 'compileFunction', 'Script']);
 const vmAndSerializeMethods = new Set([...vmFunctions, 'unserialize']);
 const parameterEvaluators = new Set(['eval', 'Function']);
@@ -42,16 +44,36 @@ function resolveAlias(callee: Expression, context: SecurityRuleContext, visited 
   return initializer && ts.isIdentifier(initializer) ? resolveAlias(initializer, context, visited) : callee;
 }
 
+// The function a call invokes: `(0, eval)` calls `eval`.
+function calledFunction(callee: Expression): Expression {
+  const value = unwrapExpression(callee);
+  return ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.CommaToken
+    ? calledFunction(value.right)
+    : value;
+}
+
+// 'eval' for `eval`, `globalThis.eval` and `window['eval']`, unless a local binding shadows the name
+// or the global object.
+function globalFunctionName(callee: Expression, names: ReadonlySet<string>, checker: CheckerAdapter) {
+  if (isGlobalName(callee, names, checker)) return callee.text;
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  const name = staticMemberName(callee);
+  const owner = unwrapExpression(callee.expression);
+  if (name === undefined || !names.has(name)) return;
+  return globalObjects.some((global) => isUnshadowedGlobal(owner, global, checker)) ? name : undefined;
+}
+
 // The arguments evaluated as code by this call or `new` expression.
 function codeInputs(node: CallExpression | NewExpression, context: SecurityRuleContext): (Expression | undefined)[] {
   if (!node.arguments?.length) return [];
-  const callee = ts.skipOuterExpressions(node.expression);
+  const callee = calledFunction(node.expression);
   const evaluator = resolveAlias(callee, context);
   if (ts.isCallExpression(node) && callee.kind === ts.SyntaxKind.ImportKeyword) return [node.arguments[0]];
   // `eval(...['1', extra])` evaluates only the first element.
   const args = positionalArguments(node.arguments);
-  if (isGlobalName(evaluator, evaluatingGlobals, context.checker)) {
-    if (evaluator.text === 'Function') return args;
+  const globalName = globalFunctionName(evaluator, evaluatingGlobals, context.checker);
+  if (globalName !== undefined) {
+    if (globalName === 'Function') return args;
     if (ts.isNewExpression(node)) return [];
     const [first] = args;
     // A function passed to a timer is not evaluated as text.
@@ -93,8 +115,8 @@ function derivesFromParameter(expression: Expression, checker: CheckerAdapter) {
 // `eval`, `Function` and the vm functions only: a parameter reaching `require`, `import` or a timer
 // is a common idiom.
 function isEvaluatorCall(node: CallExpression | NewExpression, context: SecurityRuleContext) {
-  const callee = resolveAlias(ts.skipOuterExpressions(node.expression), context);
-  if (isGlobalName(callee, parameterEvaluators, context.checker)) return true;
+  const callee = resolveAlias(calledFunction(node.expression), context);
+  if (globalFunctionName(callee, parameterEvaluators, context.checker) !== undefined) return true;
   return context.libraryCall(node) !== undefined;
 }
 

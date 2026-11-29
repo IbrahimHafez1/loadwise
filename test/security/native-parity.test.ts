@@ -253,3 +253,40 @@ test('native decides rate limits on auth routes as the JS engine does', { skip: 
     'auth-route-without-rate-limit:other-router.ts:8:contextual',
   ]);
 });
+
+test('native preserves TLS option order and local caller binding identity', { skip: nativeSkip }, (context) => {
+  const directory = makeProject(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', strict: true }, files: ['options.ts'] }),
+    'options.ts': [
+      'const defaults = { rejectUnauthorized: false };',
+      'export const options = { ...defaults, rejectUnauthorized: true };',
+      'export const shared = { strictSSL: false };',
+      'export function forward(globalThis: { eval(text: string): string }, text: string) {',
+      '  return globalThis["eval"](text);',
+      '}',
+      'export function caller(settings: { ignoreHTTPSErrors?: boolean }) {',
+      '  const positive = settings.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+      '  const opposite = settings.ignoreHTTPSErrors ? {} : { strictSSL: false };',
+      '  return [positive, opposite];',
+      '}',
+      'export function aliased(settings: { ignoreHTTPSErrors?: boolean }) {',
+      '  const internal = settings;',
+      '  internal.ignoreHTTPSErrors = true;',
+      '  return settings.ignoreHTTPSErrors ? { strictSSL: false } : {};',
+      '}',
+    ].join('\n'),
+  });
+  const js = runCli(directory, 'js', ['--include-contextual']);
+  const native = runCli(directory, 'native', ['--include-contextual']);
+  const relevantKeys = (report: ParityReport) =>
+    reasonKeysOf(report).filter(
+      (key) => key.startsWith('tls-verification-disabled:') || key.startsWith('code-injection:'),
+    );
+  assert.deepEqual(relevantKeys(js.result), [
+    'tls-verification-disabled:options.ts:15:default',
+    'tls-verification-disabled:options.ts:3:default',
+    'tls-verification-disabled:options.ts:8:contextual',
+    'tls-verification-disabled:options.ts:9:default',
+  ]);
+  assert.deepEqual(relevantKeys(native.result), relevantKeys(js.result));
+});
