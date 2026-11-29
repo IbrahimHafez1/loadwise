@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 import { checkSizeLimits } from '../../lib/maintainability/quality/size-limits.js';
 import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
@@ -48,10 +48,7 @@ function evaluate(text: string) {
 }
 
 test('private methods require direct, resolved calls and preserve optional arguments and defaults', (context) => {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-parameter-scope-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-parameter-scope-');
   fs.writeFileSync(path.join(root, 'package.json'), '{"private":true}');
   const filename = 'render.ts';
   const source = [

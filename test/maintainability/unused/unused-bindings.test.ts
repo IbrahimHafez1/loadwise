@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import ts from 'typescript';
 import { checkUnusedBindings } from '../../../lib/maintainability/unused/unused-bindings.js';
@@ -180,18 +180,25 @@ test('removing the only import line at the very end of the file stays inside the
 
 // `loadwise fix` stages every finding of a file together, so identical edits from findings of one
 // import must collapse into one change and different ones must not overlap.
-function fixEveryUnusedImport(context: TestContext, source: string): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'unused-bindings-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+function fixEveryUnusedImport(context: TestContext, source: string, comments = false): string {
+  const root = tempDirectory(context, 'unused-bindings-');
   fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
   fs.mkdirSync(path.join(root, 'src'));
   const file = path.join(root, 'src', 'm.ts');
   fs.writeFileSync(file, source);
-  const args = [cli, 'fix', '--all', 'maint', '--rule', 'unused-import', '--no-comments', '--no-verify-types'];
+  const args = [cli, 'fix', '--all', 'maint', '--rule', 'unused-import', '--no-verify-types'];
+  if (!comments) args.push('--no-comments');
   const run = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr + run.stdout);
   return fs.readFileSync(file, 'utf8');
 }
+
+test('removing a whole import leaves no rationale comment above the next statement', (context) => {
+  assert.equal(
+    fixEveryUnusedImport(context, "import type { Unused } from 'x';\nexport const v = 1;\n", true),
+    'export const v = 1;\n',
+  );
+});
 
 test('every unused name of one import is removed in one run, wherever it sits', (context) => {
   assert.equal(
@@ -234,8 +241,7 @@ test('an import clause holding comments is not rewritten', () => {
 
 // Two ids of one import carry the same rewrite; the second must read as done, not as stale.
 test('--fix --only with two ids of one import applies once and reports the second as applied', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'unused-bindings-only-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'unused-bindings-only-');
   fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
   fs.mkdirSync(path.join(root, 'src'));
   const file = path.join(root, 'src', 'm.ts');

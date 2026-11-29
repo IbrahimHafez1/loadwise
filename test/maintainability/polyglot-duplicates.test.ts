@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { analyzePolyglot } from '../../lib/maintainability/polyglot.js';
 import { duplicateRule } from '../../lib/maintainability/polyglot-duplicates.js';
 import { relatedFilesOf } from '../types/polyglot-report.js';
@@ -86,12 +86,8 @@ func ${name}(values []int) int {
 };
 
 function temporaryFiles(context: TestContext, contents: Record<string, string>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-duplicate-body-'));
+  const root = tempDirectory(context, 'maintainability-duplicate-body-');
   const files = Object.keys(contents);
-  context.after(() => {
-    for (const file of files) fs.unlinkSync(path.join(root, file));
-    fs.rmdirSync(root);
-  });
   for (const [file, value] of Object.entries(contents)) fs.writeFileSync(path.join(root, file), value);
   return { root, files };
 }

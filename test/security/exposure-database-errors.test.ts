@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { findingsOf, defaultFindingsOf } from './exposure-helpers.js';
+import { scanWithFixes, withSecurity } from '../performance/site-fix-helpers.js';
 
 const ruleId = 'database-error-in-response';
 const declarations = [
@@ -52,10 +54,68 @@ test('a driver error type or instanceof test is enough without a database call i
   assert.equal(defaultFindingsOf(ruleId, narrowed).length, 1);
 });
 
-test('an Express error middleware sending err.message is contextual only', () => {
-  const source = `${declarations}app.use((err: Error, req: any, res: any, next: any) => { res.status(500).json({ error: err.message }); });`;
-  assert.equal(findingsOf(ruleId, source).length, 1);
-  assert.equal(defaultFindingsOf(ruleId, source).length, 0);
+const middleware = `
+export function handle(err: Error, req: unknown, res: any, next: unknown) {
+  res.status(500).json({ error: err.message });
+}`;
+
+test('generic Express error middleware without a database dependency is quiet', (context) => {
+  const { findings } = scanWithFixes(
+    context,
+    {
+      'package.json': '{"dependencies":{"express":"^5.0.0"}}',
+      'main.ts': middleware,
+    },
+    { analyzers: withSecurity },
+  );
+  assert.equal(findings.filter((finding) => finding.ruleId === ruleId).length, 0);
+});
+
+test('generic Express error middleware is contextual with package or workspace database dependencies', (context) => {
+  const { findings } = scanWithFixes(
+    context,
+    {
+      'package.json': '{"workspaces":["packages/*"],"dependencies":{"pg":"^8.0.0"}}',
+      'packages/api/package.json': '{"dependencies":{"express":"^5.0.0"}}',
+      'packages/api/main.ts': middleware,
+      'package-handler/main.ts': middleware,
+      'package-handler/package.json': '{"optionalDependencies":{"kysely":"^0.28.0"}}',
+      'tools/isolated/main.ts': middleware,
+      'tools/isolated/package.json': '{"dependencies":{"express":"^5.0.0"}}',
+    },
+    { analyzers: withSecurity },
+  );
+  const database = findings.filter((finding) => finding.ruleId === ruleId);
+  assert.equal(database.length, 2);
+  assert.ok(database.every((finding) => finding.contextualReason));
+});
+
+test('recursive workspace patterns include or exclude their own directory', (context) => {
+  const { root, findings } = scanWithFixes(
+    context,
+    {
+      'package.json': '{"workspaces":["packages/**","!packages/internal/**"],"dependencies":{"pg":"^8.0.0"}}',
+      'packages/package.json': '{}',
+      'packages/main.ts': middleware,
+      'packages/public/package.json': '{}',
+      'packages/public/main.ts': middleware,
+      'packages/internal/package.json': '{}',
+      'packages/internal/main.ts': middleware,
+      'packages/internal/nested/package.json': '{}',
+      'packages/internal/nested/main.ts': middleware,
+    },
+    { analyzers: withSecurity },
+  );
+  const reportedFiles = findings
+    .filter((finding) => finding.ruleId === ruleId)
+    .map((finding) =>
+      path
+        .relative(root, finding.file ?? '')
+        .split(path.sep)
+        .join('/'),
+    )
+    .sort();
+  assert.deepEqual(reportedFiles, ['packages/main.ts', 'packages/public/main.ts']);
 });
 
 test('generic messages, mapped errors, 4xx and non-database tries are clean', () => {

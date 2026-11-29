@@ -40,7 +40,7 @@ function regexFromInputFix({ node, sourceFile }: SiteFixInput): FixResult | unde
   const exprText = patternArg.getText(sourceFile);
   return {
     edits: [replaceNode(patternArg, `String(${exprText}).replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')`)],
-    note: 'Escapes RegExp metacharacters in the dynamic pattern.',
+    note: 'Escapes RegExp metacharacters, so the input now matches as literal text instead of as a pattern.',
   };
 }
 
@@ -117,7 +117,10 @@ const builders: Record<string, SiteFixBuilder> = {
     'A caller that sends query operators in this field now matches nothing, so intended operator use breaks.',
     wrapInEquality,
   ),
-  'regex-from-input': regexFromInputFix,
+  'regex-from-input': requireReview(
+    'A caller that sends a pattern on purpose, such as a wildcard or alternation search, now gets a literal match.',
+    regexFromInputFix,
+  ),
   'mysql-dynamic-query-text': requireReview(
     'Verify interpolated expressions are column values rather than SQL identifiers or keywords.',
     (input) => sqlParameterizeFix(input, () => '?', 'Parameterizes template interpolations with `?` placeholders.'),

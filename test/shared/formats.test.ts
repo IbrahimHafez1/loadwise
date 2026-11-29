@@ -169,7 +169,7 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   );
   assert.equal(
     performance.tool.driver.rules[0].helpUri,
-    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/pg-query-in-loop.md',
+    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/performance/pg-query-in-loop.md',
   );
   assert.equal(performance.tool.driver.rules[0].shortDescription.text, descriptionByRule['pg-query-in-loop']);
   assert.deepEqual(
