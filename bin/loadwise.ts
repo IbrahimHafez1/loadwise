@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { packageManifest } from '../lib/shared/package-root.js';
+import { terminalSafe } from '../lib/shared/system/terminal-safe.js';
 const { version } = packageManifest;
 import { respawnWithLargerHeap, shouldRespawnWithLargerHeap } from '../lib/shared/system/heap-limit.js';
 
@@ -87,7 +88,7 @@ function runMain(commandArgs: readonly string[]): void {
       (await import('../lib/shared/agent/agent-session.js')).promptReview(commandArgs);
     })
     .catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : String(error));
+      console.error(terminalSafe(error instanceof Error ? error.message : String(error)));
       process.exitCode = 2;
     });
 }

@@ -167,7 +167,10 @@ function workspaceProjectRoot(projectRoot: string): string {
   }
   if (root !== projectRoot) {
     const configPath = normalizeSlashes(path.relative(root, projectRoot)) + '/';
-    if (!NESTED_FIXTURE_DIRECTORY.test(configPath) && !declaredHelperWorkspaceRole(root)) root = projectRoot;
+    const suppliesTestOwnership = [NESTED_FIXTURE_DIRECTORY, TEST_DIRECTORY_PATTERN, E2E_DIRECTORY_PATTERN].some(
+      (pattern) => pattern.test(configPath),
+    );
+    if (!suppliesTestOwnership && !declaredHelperWorkspaceRole(root)) root = projectRoot;
   }
   workspaceProjectRoots.set(projectRoot, root);
   return root;

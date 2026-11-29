@@ -30,6 +30,7 @@ import { enableCompileCache } from 'node:module';
 import { assignFindingIds } from './cli/finding-ids.js';
 import { findingReason, groupByReason } from '../shared/reporting/reason-groups.js';
 import { notifyEditor } from '../shared/agent/notify-editor.js';
+import { printTerminalLine } from '../shared/system/terminal-safe.js';
 
 // The command-line values `loadwise maint` reads.
 interface ScanValues {
@@ -374,15 +375,15 @@ function printStructuredReport(report: MaintainabilityReport, format: OutputForm
 }
 
 function printFinding(finding: Finding, printedRules: Set<string>, fixCommand: string): void {
-  console.log(
+  printTerminalLine(
     `${finding.file}:${finding.line}:${finding.column} [${finding.ruleId} #${finding.id}] ${finding.impactLevel}: ${finding.message}`,
   );
-  if (finding.contextualReason) console.log('  ' + finding.contextualReason);
-  for (const site of relatedSites(finding)) console.log(`  ${site.file}:${site.line}:${site.column}`);
-  if (finding.fix) for (const line of fixLines(finding.fix)) console.log(line);
+  if (finding.contextualReason) printTerminalLine('  ' + finding.contextualReason);
+  for (const site of relatedSites(finding)) printTerminalLine(`  ${site.file}:${site.line}:${site.column}`);
+  if (finding.fix) for (const line of fixLines(finding.fix)) printTerminalLine(line);
   else printFixOnce(finding.ruleId, printedRules);
   if (finding.fix?.requiresReview) {
-    console.log(`  After individual review: ${fixCommand} --fix --only ${finding.id}`);
+    printTerminalLine(`  After individual review: ${fixCommand} --fix --only ${finding.id}`);
   }
 }
 
@@ -390,13 +391,13 @@ function printFinding(finding: Finding, printedRules: Set<string>, fixCommand: s
 function printFindingGroup(group: Finding[], printedRules: Set<string>, fixCommand: string): void {
   const [first] = group;
   const context = first.contextualReason ? ` (${first.contextualReason})` : '';
-  console.log(`[${first.ruleId}] ${first.impactLevel}: ${first.message}${context} (${group.length} findings)`);
+  printTerminalLine(`[${first.ruleId}] ${first.impactLevel}: ${first.message}${context} (${group.length} findings)`);
   for (const finding of group) {
-    console.log(`  ${finding.file}:${finding.line}:${finding.column} #${finding.id}`);
-    for (const site of relatedSites(finding)) console.log(`    ${site.file}:${site.line}:${site.column}`);
-    if (finding.fix) for (const line of fixLines(finding.fix)) console.log('  ' + line);
+    printTerminalLine(`  ${finding.file}:${finding.line}:${finding.column} #${finding.id}`);
+    for (const site of relatedSites(finding)) printTerminalLine(`    ${site.file}:${site.line}:${site.column}`);
+    if (finding.fix) for (const line of fixLines(finding.fix)) printTerminalLine('  ' + line);
     if (finding.fix?.requiresReview) {
-      console.log(`    After individual review: ${fixCommand} --fix --only ${finding.id}`);
+      printTerminalLine(`    After individual review: ${fixCommand} --fix --only ${finding.id}`);
     }
   }
   if (group.some((finding: Finding) => !finding.fix)) printFixOnce(first.ruleId, printedRules);
@@ -412,19 +413,19 @@ async function printTextReport(
     if (group.length === 1) printFinding(group[0], printedRules, fixCommand);
     else printFindingGroup(group, printedRules, fixCommand);
   }
-  console.log(
+  printTerminalLine(
     `${report.mode === 'source' ? report.scannedFiles : report.graphFiles} ${report.mode} file(s), ${report.findings.length} finding(s), ${report.contractFindingCount} contract finding(s).`,
   );
   if (report.contextualFindingCount && !values['include-contextual'])
-    console.log(`${report.contextualFindingCount} contextual finding(s) available with --include-contextual.`);
+    printTerminalLine(`${report.contextualFindingCount} contextual finding(s) available with --include-contextual.`);
   const warningNote = settings.warningNote(report.findings);
-  if (warningNote) console.log(warningNote);
+  if (warningNote) printTerminalLine(warningNote);
   if (baseline) {
     const { baselineNoteLines } = await import('../shared/reporting/baseline.js');
-    for (const line of baselineNoteLines(baseline)) console.log(line);
+    for (const line of baselineNoteLines(baseline)) printTerminalLine(line);
   }
   if (report.mode === 'source' && policy.boundaries.length && report.dependencyFiles < report.scannedFiles) {
-    console.log(
+    printTerminalLine(
       `Source dependency analysis covered ${report.dependencyFiles} JS/TS files. Use --graph for additional language boundaries.`,
     );
   }
@@ -432,7 +433,7 @@ async function printTextReport(
     .filter((finding: Finding) => finding.fix && !finding.fix.requiresReview)
     .map((finding: Finding) => finding.id);
   if (report.mode === 'source' && fixableIds.length) {
-    console.log(`Fix all: ${fixCommand} --fix --only ${fixableIds.join(',')}`);
+    printTerminalLine(`Fix all: ${fixCommand} --fix --only ${fixableIds.join(',')}`);
   }
 }
 

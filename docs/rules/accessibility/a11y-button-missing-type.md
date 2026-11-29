@@ -1,7 +1,7 @@
 ---
 id: a11y-button-missing-type
 title: a11y-button-missing-type
-description: "A button inside a form has no type, so it submits the form even when it only meant to run a handler."
+description: "A button associated with a form has a click handler but no explicit type, so clicking it can also submit the form."
 checker: accessibility
 group: "Rules"
 impact: medium
@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-A button inside a form (or tied to one with `form=`) has no `type`, so it submits.
+An intrinsic `<button>` inside a form or with a `form` attribute is reported when it has an explicit click handler (`onClick` or `onclick`) and no `type`. Its default submit behavior can run alongside the handler. The checker skips buttons with spread attributes or a static `disabled` attribute.
 
 ## How to review or fix
 

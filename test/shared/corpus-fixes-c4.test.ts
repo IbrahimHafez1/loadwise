@@ -1,7 +1,6 @@
 // Regressions found by running loadwise on real projects (juice-shop, cuspa, infisical).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
@@ -15,10 +14,10 @@ import { defaultLimits } from '../../lib/maintainability/quality/limits.js';
 import { hasFix } from '../types/findings.js';
 import type { FixableFinding } from '../types/findings.js';
 import type { TestContext } from 'node:test';
+import { tempDirectory } from './temp-project.js';
 
 test('maint skips an unparsable file with a note instead of failing the whole scan', async (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-c4-maint-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-c4-maint-');
   fs.writeFileSync(path.join(root, 'broken.ts'), "import { helper } from './helper';\nexport const = helper;\n");
   fs.writeFileSync(path.join(root, 'helper.ts'), 'export const helper = 1;\n');
   const notes: string[] = [];
@@ -84,8 +83,7 @@ function applied(source: string, fixes: readonly Pick<FindingFix, 'changes'>[]) 
 }
 
 function compileErrors(context: TestContext, text: string) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-c4-compile-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'loadwise-c4-compile-');
   fs.writeFileSync(path.join(root, 'app.ts'), text);
   fs.writeFileSync(path.join(root, 'node.d.ts'), nodeTypes);
   const program = ts.createProgram([path.join(root, 'app.ts'), path.join(root, 'node.d.ts')], {

@@ -125,39 +125,52 @@ function resolveRequiredModule(node: Node, checker: CheckerAdapter): ModuleBindi
   return ts.isStringLiteralLike(specifier) ? { module: moduleName(specifier.text), exported: '*' } : undefined;
 }
 
-// A member of a namespace or whole-module binding is that module's named export.
-function memberBinding(owner: ModuleBinding | undefined, member: string | undefined): ModuleBinding | undefined {
-  return owner?.exported === '*' && member !== undefined ? { module: owner.module, exported: member } : undefined;
+interface ImportBindingOptions {
+  includeNamespaceImports?: boolean;
+  includeDefaultMembers?: boolean;
+  allowRequire?: boolean;
+}
+
+// Some driver packages expose their named exports on the default module object too.
+function memberBinding(
+  owner: ModuleBinding | undefined,
+  member: string | undefined,
+  options: ImportBindingOptions,
+): ModuleBinding | undefined {
+  if (!owner || member === undefined) return;
+  if (owner.exported === '*' || (owner.exported === 'default' && options.includeDefaultMembers))
+    return { module: owner.module, exported: member };
 }
 
 function valueBinding(
   expression: Expression | undefined,
   checker: CheckerAdapter,
   seen: Set<Node>,
-  allowRequire: boolean,
+  options: ImportBindingOptions,
   memberDepth = 0,
 ): ModuleBinding | undefined {
   const value = unwrapExpression(expression);
   if (!value) return;
-  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen, allowRequire);
+  if (ts.isIdentifier(value)) return aliasBinding(value, checker, seen, options);
   if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
     if (memberDepth >= maxMemberDepth) return;
-    return memberBinding(
-      valueBinding(value.expression, checker, seen, allowRequire, memberDepth + 1),
-      staticMemberName(value),
-    );
+    const ownerOptions =
+      options.includeNamespaceImports === false ? { ...options, includeNamespaceImports: true } : options;
+    const owner = valueBinding(value.expression, checker, seen, ownerOptions, memberDepth + 1);
+    return memberBinding(owner, staticMemberName(value), options);
   }
-  return allowRequire ? resolveRequiredModule(value, checker) : undefined;
+  return options.allowRequire === false ? undefined : resolveRequiredModule(value, checker);
 }
 
 function aliasBinding(
   identifier: Identifier,
   checker: CheckerAdapter,
   seen: Set<Node>,
-  allowRequire: boolean,
+  options: ImportBindingOptions,
 ): ModuleBinding | undefined {
   const declaration = symbolOf(identifier, checker)?.declarations?.[0];
-  if (!declaration || (!allowRequire && ts.isImportEqualsDeclaration(declaration))) return;
+  if (!declaration || (options.allowRequire === false && ts.isImportEqualsDeclaration(declaration))) return;
+  if (ts.isNamespaceImport(declaration) && options.includeNamespaceImports === false) return;
   if (
     ts.isImportSpecifier(declaration) ||
     ts.isImportClause(declaration) ||
@@ -168,9 +181,7 @@ function aliasBinding(
   if (seen.has(declaration) || seen.size >= maxAliasDepth) return;
   seen.add(declaration);
   if (ts.isVariableDeclaration(declaration))
-    return isImmutableVariable(declaration)
-      ? valueBinding(declaration.initializer, checker, seen, allowRequire)
-      : undefined;
+    return isImmutableVariable(declaration) ? valueBinding(declaration.initializer, checker, seen, options) : undefined;
   if (
     !ts.isBindingElement(declaration) ||
     declaration.dotDotDotToken ||
@@ -185,20 +196,22 @@ function aliasBinding(
     : ts.isIdentifier(declaration.name)
       ? declaration.name.text
       : undefined;
-  return member === undefined
-    ? undefined
-    : memberBinding(valueBinding(variable.initializer, checker, seen, allowRequire), member);
+  if (member === undefined) return;
+  const ownerOptions =
+    options.includeNamespaceImports === false ? { ...options, includeNamespaceImports: true } : options;
+  return memberBinding(valueBinding(variable.initializer, checker, seen, ownerOptions), member, options);
 }
 
 // The module export an identifier stands for, through imports, requires and immutable aliases:
 // `const P = Pool` and `const { Pool } = pg` (with `pg` a namespace or required module) both give
 // { module: 'pg', exported: 'Pool' }. Disable require resolution when export names depend on ESM interop.
+// Excluding namespace imports affects bare module references while leaving their named members resolvable.
 function resolveImportedBinding(
   identifier: Node,
   checker: CheckerAdapter,
-  { allowRequire = true }: { allowRequire?: boolean } = {},
+  options: ImportBindingOptions = {},
 ): ModuleBinding | undefined {
-  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set(), allowRequire) : undefined;
+  return ts.isIdentifier(identifier) ? aliasBinding(identifier, checker, new Set(), options) : undefined;
 }
 
 function isFunctionWithBody(node: Node): node is FunctionLikeDeclaration {
@@ -397,6 +410,7 @@ function isPrimitiveGetter(property: ObjectLiteralElementLike): boolean {
 function effectiveProperty(
   object: ObjectLiteralExpression,
   key: string,
+  options?: { guardSpreadGetters: boolean },
   spreadDepth = 0,
 ): ObjectLiteralElementLike | 'unknown' | undefined {
   let setter: ObjectLiteralElementLike | undefined;
@@ -404,15 +418,17 @@ function effectiveProperty(
     if (ts.isSpreadAssignment(property)) {
       const spread = unwrapExpression(property.expression);
       if (spreadDepth >= maxSpreadDepth || !ts.isObjectLiteralExpression(spread)) return 'unknown';
-      // Spreading reads getters, which can change a different property before its value is copied.
+      // Spreading reads getters, which can change a different property before its value is copied. Callers that guard
+      // spread getters treat any getter this way, including one for the requested key.
       if (
         spread.properties.some(
           (entry) =>
-            ts.isGetAccessorDeclaration(entry) && staticPropertyName(entry.name) !== key && !isPrimitiveGetter(entry),
+            ts.isGetAccessorDeclaration(entry) &&
+            (options?.guardSpreadGetters || (staticPropertyName(entry.name) !== key && !isPrimitiveGetter(entry))),
         )
       )
         return 'unknown';
-      const found = effectiveProperty(spread, key, spreadDepth + 1);
+      const found = effectiveProperty(spread, key, options, spreadDepth + 1);
       if (found === 'unknown') return found;
       if (found !== undefined) return setter ?? found;
       continue;

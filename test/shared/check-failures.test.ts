@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -19,6 +17,7 @@ import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
 
 import type { ReportEntry } from '../../lib/shared/types/report-formats.js';
+import { tempProject } from './temp-project.js';
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const bytesPerGigabyte = 1024 ** 3;
 const tinyHeapOption = '--max-old-space-size=8';
@@ -26,10 +25,7 @@ const findingSource =
   'export function check(keys: string[], raw: string) { const ids: string[] = JSON.parse(raw); return keys.map(key => ids.includes(key)); }';
 
 function project(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-check-failures-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
-  return root;
+  return tempProject(context, files, { isolate: false, prefix: 'loadwise-check-failures-' });
 }
 
 function quietProject(context: TestContext) {
@@ -142,6 +138,61 @@ test('changed-since starts the contract child before the shared source report fi
     scannedFiles: 1,
     findings: [{ id: 'source' }, { id: 'contract' }],
   });
+});
+
+// Replaces the checker child with one whose diagnostics hold terminal control characters.
+const controlStderrLauncher = `
+  import childProcess from 'node:child_process';
+  import { EventEmitter } from 'node:events';
+  import { syncBuiltinESMExports } from 'node:module';
+  import { PassThrough } from 'node:stream';
+
+  childProcess.spawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    setImmediate(() => {
+      child.stdout.end(JSON.stringify({ scannedFiles: 1, findings: [] }));
+      child.stderr.end('Skipped a\\u001b[2J.ts\\n::warning::kept\\n');
+      child.emit('close', 0, null);
+    });
+    return child;
+  };
+  syncBuiltinESMExports();
+  process.argv.splice(1, 0, ${JSON.stringify(cli)});
+  await import(${JSON.stringify(pathToFileURL(cli).href)});
+`;
+
+test('checker diagnostics reach the terminal without control characters in structured modes', (context) => {
+  const root = quietProject(context);
+  for (const args of [
+    ['check', '--only', 'perf', '--json'],
+    ['check', '--only', 'perf', '--format', 'sarif'],
+    ['check', '--only', 'perf', '--format', 'github'],
+    ['fix', '--handoff', 'performance'],
+  ]) {
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', controlStderrLauncher, ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stderr, 'Skipped a\uFFFD[2J.ts\n::warning::kept\n', args.join(' '));
+  }
+});
+
+test('the checkers note shows a config file name without control characters', (context) => {
+  const config = 'loadwise\u007f.json';
+  const root = project(context, {
+    'a.ts': 'export const a = 1;\n',
+    'tsconfig.json': '{"include":["*.ts"]}',
+    [config]: '{"checkers":["perf"]}',
+  });
+  const run = loadwise(root, ['check', '--config', config, '--json']);
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stderr, /Note: "checkers" in .*loadwise\uFFFD\.json lists perf but not rel/);
+  assert.ok(!run.stderr.includes('\u007f'), run.stderr);
 });
 
 test('--fix on check points to the fix command', (context) => {
