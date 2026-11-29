@@ -14,6 +14,7 @@ import { selectNativeSyntax } from './compiler.js';
 import { requireNative, executable } from './native-runtime.js';
 import { withWorkspaceSources } from './native-workspaces.js';
 import { recordSkippedFile } from '../cli/scan-outcome.js';
+import { withPrismaPackageInventory } from '../schema/prisma-owners.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import type { CompilerOptions, SourceFile } from 'typescript';
 import type { Finding, RulePolicy, ScanResult, SkippedFile } from '../../shared/types.js';
@@ -153,7 +154,11 @@ function withoutRemovedOptions(
 // imports still resolve through the config. `analyzers` defaults to the performance rules; each
 // one's
 // `analyzeFile` must load its rules lazily, after the native syntax is selected.
-function analyzeNative({
+function analyzeNative(options: NativeAnalysisOptions): NativeOutcome {
+  return withPrismaPackageInventory(() => scanNative(options));
+}
+
+function scanNative({
   project,
   files = [],
   standaloneFiles = [],

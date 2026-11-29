@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import ts from 'typescript';
+import { tempDirectory } from '../shared/temp-project.js';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import buttonFixes from '../../lib/accessibility/site-fixes/buttons.js';
@@ -231,8 +231,7 @@ test('viewport-zoom-disabled flags blocked or tightly limited zoom', () => {
 });
 
 function fixFixture(context: TestContext, source: string, fileName: string) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-a11y-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-a11y-');
   const file = path.join(directory, fileName);
   fs.writeFileSync(file, source);
   const finding: Finding = { file, line: 2, column: 3, ruleId: 'a11y-button-missing-type', message: '' };

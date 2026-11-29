@@ -369,6 +369,7 @@ function applySourceFixes(
   const pillar = commandOfPillar(values.sourcePillar);
   assignFindingIds(result.findings, findingRoot(project));
   const historyProject = sourceHistoryProject(values.projectDirectory, files);
+  const roots = project ? [project] : files.length ? files : ['.'];
   const moved = pillar.command === 'perf' ? movedReliabilityIds(result.findings, onlyIds) : [];
   if (moved.length) {
     const ids = moved.map(({ id }) => id).join(', ');
@@ -383,6 +384,7 @@ function applySourceFixes(
       json: resolveFormat(values) === 'json',
       checker: pillar.command,
       project: historyProject,
+      roots,
       ...fixPresentation(values),
     });
   }
@@ -396,6 +398,7 @@ function applySourceFixes(
     all: values.yes,
     checker: pillar.command,
     project: historyProject,
+    roots,
     ...fixPresentation(values),
   });
 }

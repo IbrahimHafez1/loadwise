@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
@@ -12,6 +11,7 @@ import { fileOf } from '../types/finding-fix.js';
 import { parseReport } from '../types/cli-report.js';
 import type { CliReport } from '../types/cli-report.js';
 import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
+import { tempDirectory } from '../shared/temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const policyName = 'loadwise.config.json';
@@ -26,25 +26,12 @@ const config = JSON.stringify({
 });
 
 function project(context: TestContext) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-query-'));
-  const files = new Set<string>();
-  const folders = new Set<string>();
+  const root = tempDirectory(context, 'loadwise-query-');
   function write(name: string, contents: string) {
     const filename = path.join(root, name);
-    for (let directory = path.dirname(filename); directory !== root; directory = path.dirname(directory)) {
-      folders.add(directory);
-    }
-    files.add(filename);
     fs.mkdirSync(path.dirname(filename), { recursive: true });
     fs.writeFileSync(filename, contents);
   }
-  context.after(() => {
-    for (const file of files) if (fs.existsSync(file)) fs.unlinkSync(file);
-    for (const folder of [...folders].sort((left, right) => right.length - left.length)) fs.rmdirSync(folder);
-    fs.rmdirSync(root);
-  });
   write('app/tsconfig.json', config);
   write('node_modules/@app/auth/index.d.ts', 'export declare function requireAuthorizedTenantId(): string;');
   write('node_modules/@prisma/client/index.d.ts', "export * from '.prisma/client';");

@@ -70,6 +70,47 @@ export async function run(ids: string[], flag: boolean) {
   for (const finding of findings) assert.equal(finding.fix, undefined);
 });
 
+test('no await fix inside an async listener callback, whose promise the emitter drops', (context) => {
+  const source = `declare function save(id: string): Promise<void>;
+declare const transport: { on(event: string, listener: (message: string) => Promise<void>): void };
+declare const target: { addEventListener(event: string, listener: () => Promise<void>): void };
+transport.on('message', async (message) => {
+  save(message);
+});
+process.once('beforeExit', async function () {
+  save('exit');
+});
+target.addEventListener('click', async () => {
+  save('click');
+});
+export async function run(ids: string[]) {
+  transport.on('message', async () => {
+    ids.forEach(async (id) => {
+      await save(id);
+    });
+  });
+  save('run');
+}
+`;
+  const findings = findingsFor(context, 'floating-promise', source);
+  assert.equal(findings.length, 5);
+  const [onMessage, onceExit, onClick, forEach, plain] = findings;
+  for (const finding of [onMessage, onceExit, onClick, forEach]) assert.equal(finding.fix, undefined);
+  assert.match(applied(source, plain.fix), /\n {2}await save\('run'\);\n/);
+});
+
+test('no await fix inside wrapped listener callbacks or bracket listener methods', (context) => {
+  const source = `declare function save(): Promise<void>;
+declare const transport: { on(event: string, listener: () => Promise<void>): void };
+transport.on('wrapped', (async () => { save(); }));
+transport.on('asserted', (async () => { save(); }) as () => Promise<void>);
+transport['on']('bracket', async () => { save(); });
+`;
+  const findings = findingsFor(context, 'floating-promise', source);
+  assert.equal(findings.length, 3);
+  for (const finding of findings) assert.equal(finding.fix, undefined);
+});
+
 test('an async forEach in an async function becomes a for...of loop, for review', (context) => {
   const source = `declare function save(id: string): Promise<void>;
 export async function run(ids: string[]) {
