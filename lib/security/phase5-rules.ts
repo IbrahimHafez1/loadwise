@@ -294,30 +294,31 @@ function checkSsrfRedirectCall(call: CallExpression, context: SecurityRuleContex
   );
 }
 
+function resolveVmBinding(node: CallExpression | NewExpression, context: SecurityRuleContext) {
+  const callee = unwrapExpression(node.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) {
+    return resolveImportedBinding(callee, context.checker);
+  }
+  const member = staticMemberName(callee);
+  if (!member || !(member === 'Script' || VM2_CLASSES.has(member) || VM_UNSAFE_METHODS.has(member))) return;
+  const receiverExpression = unwrapExpression(callee.expression);
+  const receiver =
+    resolveImportedBinding(receiverExpression, context.checker) ??
+    resolveRequiredModule(receiverExpression, context.checker);
+  if (receiver?.exported !== 'default' && receiver?.exported !== '*') return;
+  if (
+    (receiver.module === 'vm' || receiver.module === 'vm2') &&
+    hasVmMemberReplacement(node, receiverExpression, member, context.checker)
+  ) {
+    return;
+  }
+  return { module: receiver.module, exported: member };
+}
+
 function checkVmCall(node: CallExpression | NewExpression, context: SecurityRuleContext): void {
   // Avoid resolving bindings in files that cannot reference a VM module.
   if (!context.sourceFile.text.includes('vm')) return;
-  const callee = unwrapExpression(node.expression);
-  let binding;
-  if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
-    const member = staticMemberName(callee);
-    if (!member || !(member === 'Script' || VM2_CLASSES.has(member) || VM_UNSAFE_METHODS.has(member))) return;
-    const receiverExpression = unwrapExpression(callee.expression);
-    const receiver =
-      resolveImportedBinding(receiverExpression, context.checker) ??
-      resolveRequiredModule(receiverExpression, context.checker);
-    if (receiver?.exported === 'default' || receiver?.exported === '*') {
-      if (
-        (receiver.module === 'vm' || receiver.module === 'vm2') &&
-        hasVmMemberReplacement(node, receiverExpression, member, context.checker)
-      ) {
-        return;
-      }
-      binding = { module: receiver.module, exported: member };
-    }
-  } else {
-    binding = resolveImportedBinding(callee, context.checker);
-  }
+  const binding = resolveVmBinding(node, context);
   // Instance methods take context or options where module functions take code.
   if (!binding?.exported) return;
   const { exported: calleeName } = binding;
