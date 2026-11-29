@@ -424,3 +424,22 @@ test('uncaught-exception-continues evaluates call arguments before a synchronous
     [6],
   );
 });
+
+test('uncaught-exception-continues keeps the exception context of repeated helpers', () => {
+  const source = [
+    "process.on('uncaughtException', (error) => {",
+    '  const fail = () => { throw error; };',
+    '  const handle = (_ignored: unknown) => { fail(); };',
+    '  handle((() => { try { fail(); } catch {} })());',
+    '});',
+    "process.on('uncaughtException', (error) => {",
+    '  const fail = () => { throw error; };',
+    '  const handle = (_ignored: unknown) => { try { fail(); } catch {} };',
+    '  handle((() => { try { fail(); } catch {} })());',
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    [6],
+  );
+});

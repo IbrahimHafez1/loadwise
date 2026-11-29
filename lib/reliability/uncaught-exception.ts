@@ -242,7 +242,8 @@ function isFulfilledPromiseReaction(call: CallExpression, checker: CheckerAdapte
 function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undefined {
   let ends = false;
   let exitCodeRetained = false;
-  const visitedHelpers = new Set<Node>();
+  const visitedSwallowedHelpers = new Set<Node>();
+  const visitedEscapingHelpers = new Set<Node>();
   const pendingMicrotasks: {
     callback: Node;
     callSites: readonly CallExpression[];
@@ -297,9 +298,11 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
     });
   };
   const visitHelper = (helper: Node, swallowed: boolean, inExitCodeValue = false): void => {
+    const helperSwallowsThrows = swallowed || isAsyncFunction(helper);
+    const visitedHelpers = helperSwallowsThrows ? visitedSwallowedHelpers : visitedEscapingHelpers;
     if (visitedHelpers.has(helper)) return;
     visitedHelpers.add(helper);
-    visitChildren(helper, swallowed || isAsyncFunction(helper), inExitCodeValue);
+    visitChildren(helper, helperSwallowsThrows, inExitCodeValue);
   };
   const visitScheduledHelpers = (call: CallExpression, inExitCodeValue: boolean): void => {
     const queuedKind = queuedCallbackKind(call);
@@ -341,7 +344,8 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
   for (const { callback, callSites, inExitCodeValue, swallowed } of pendingMicrotasks) {
     if (ends) break;
     microtaskCallSites = callSites;
-    visitedHelpers.clear();
+    visitedSwallowedHelpers.clear();
+    visitedEscapingHelpers.clear();
     visitHelper(callback, swallowed, inExitCodeValue);
   }
   return ends || (queueComplete ? exitCodeRetained : undefined);
