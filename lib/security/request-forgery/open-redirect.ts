@@ -18,6 +18,7 @@ import {
 import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { isGuardedByCondition } from '../taint/guards.js';
 import { isUrlConstructor } from '../taint/url-parts.js';
+import { queryOnlyRedirect } from './open-redirect-query.js';
 import type {
   CallExpression,
   Expression,
@@ -38,6 +39,8 @@ const validatedKinds = ['url'];
 const refererLabel = /refer+er/i;
 const requestPathReason =
   "The target is built from the request's own path, which starts at this site; confirm no proxy forwards absolute-form request lines.";
+const configuredOriginReason =
+  'The redirect compares the parsed target origin with a configured URL and only changes query parameters. Confirm that the configured URL is the trusted site URL.';
 const namedValidationReason =
   'The target went through a validation helper (named like valid/allow/safe/trusted/site-url/resolve-redirect) before the redirect; confirm it rejects other hosts.';
 const requestPathLabel = /\.(?:path|pathname|originalUrl)$/;
@@ -382,10 +385,14 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
     isAllowedHost(node, parsedUrlTarget(target), context, false)
   )
     return;
+  const queryProof = queryOnlyRedirect(node, target, context);
+  if (queryProof === 'fixed') return;
   const reason =
-    hopReason(trace) ??
-    (refererLabel.test(trace.label) ? refererReason : undefined) ??
-    contextualReasonFor(node, target, trace, context);
+    queryProof === 'configured'
+      ? configuredOriginReason
+      : (hopReason(trace) ??
+        (refererLabel.test(trace.label) ? refererReason : undefined) ??
+        contextualReasonFor(node, target, trace, context));
   context.report(node, ruleId, message(trace.label), reason, { taint: trace });
 }
 

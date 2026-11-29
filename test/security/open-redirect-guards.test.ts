@@ -105,3 +105,97 @@ test('a project helper that applies the complete check quiets the redirect', () 
     "function safePath(p: string) { return p.startsWith('/') && !p.startsWith('//') ? p : '/'; }",
   );
 });
+
+const queryBuilder = `function formatTarget({ referrer, label }: { referrer: string; label: string }) {
+  const url = new URL(referrer);
+  ['tag'].forEach((key) => url.searchParams.set(key, label));
+  return url.href;
+}`;
+const originCheck = `function matchesSite(value: string) {
+  if (!value) return false;
+  let parsed: URL;
+  try { parsed = new URL(value); } catch { return false; }
+  const site = new URL('https://app.example.com');
+  return parsed.origin === site.origin && parsed.pathname.startsWith(site.pathname);
+}`;
+const guardedBuilder = `${setup} if (matchesSite(next)) {
+  const target = formatTarget({ referrer: next, label: req.query.label });
+  return res.redirect(target);
+}`;
+
+test('a URL builder preserves the fixed origin proved for its only URL input', () => {
+  assertCount(guardedBuilder, 0, `${originCheck}\n${queryBuilder}`);
+});
+
+test('a URL builder still needs a matching guard and must preserve the destination', () => {
+  const helpers = `${originCheck}\n${queryBuilder}`;
+  assertCount(guardedBuilder.replace('matchesSite(next)', 'next'), 1, helpers);
+  assertCount(guardedBuilder.replace('matchesSite(next)', 'matchesSite(next) || req.query.preview'), 1, helpers);
+  assertCount(guardedBuilder.replace('referrer: next', 'referrer: req.query.returnTo'), 1, helpers);
+  assertCount(guardedBuilder, 1, helpers.replace('const url =', 'referrer = label; const url ='));
+  assertCount(guardedBuilder, 1, helpers.replace('return url.href;', 'url.hostname = label; return url.href;'));
+  assertCount(guardedBuilder, 1, helpers.replace('return url.href;', 'if (label) return label; return url.href;'));
+});
+
+test('rewriting a URL input in parameter defaults leaves the finding visible', () => {
+  const guardWithDefault = originCheck.replace(
+    'value: string)',
+    "value: string, initial = (value = 'https://app.example.com'))",
+  );
+  const formatterWithDefault = queryBuilder.replace(
+    'label: string })',
+    'label: string }, initial = (referrer = label))',
+  );
+  assertCount(guardedBuilder, 1, `${guardWithDefault}\n${queryBuilder}`);
+  assertCount(guardedBuilder, 1, `${originCheck}\n${formatterWithDefault}`);
+});
+
+test('a mutable URL object is not a fixed redirect input', () => {
+  const body = guardedBuilder
+    .replace(setup, 'const address = new URL(req.query.next as string); const next = address as unknown as string;')
+    .replace('const target =', "address.pathname = '/account'; const target =");
+  assertCount(body, 1, `${originCheck}\n${queryBuilder}`);
+});
+
+test('an unresolved configuration getter leaves the redirect visible for contextual review', () => {
+  const check = originCheck.replace("'https://app.example.com'", 'configuration.siteUrl()');
+  const helpers = `import configuration from './url-provider';\n${check}\n${queryBuilder}`;
+  const files = {
+    ...stubs.express,
+    'url-provider.ts': `import Urls from 'site-urls';
+      import settings from './settings';
+      const provider = new Urls({ siteUrl: settings.siteUrl, frozen: true });
+      export default provider;`,
+  };
+  const result = lintBothWays(expressRoute(guardedBuilder, helpers), files);
+  for (const findings of [result.typed, result.untyped]) {
+    const redirects = findings.filter((finding) => finding.ruleId === ruleId);
+    assert.equal(redirects.length, 1);
+    assert.match(redirects[0].contextualReason ?? '', /configured URL is the trusted site URL/);
+  }
+});
+
+test('an ordinary imported getter is not evidence of a configured site origin', () => {
+  const check = originCheck.replace("'https://app.example.com'", 'requestContext.siteUrl()');
+  const helpers = `import requestContext from './request-context';\n${check}\n${queryBuilder}`;
+  const result = lintBothWays(expressRoute(guardedBuilder, helpers), {
+    ...stubs.express,
+    'request-context.ts': 'export default { siteUrl: () => readCurrentRequest().site };',
+  });
+  for (const findings of [result.typed, result.untyped]) {
+    const redirects = findings.filter((finding) => finding.ruleId === ruleId);
+    assert.equal(redirects.length, 1);
+    assert.equal(redirects[0].contextualReason, undefined);
+  }
+});
+
+test('an origin comparison against a request value does not clear a query-building redirect', () => {
+  const check = `function matchesSite(value: string, comparator: string) {
+    return new URL(value).origin === new URL(comparator).origin;
+  }`;
+  assertCount(
+    guardedBuilder.replace('matchesSite(next)', 'matchesSite(next, req.query.site)'),
+    1,
+    `${check}\n${queryBuilder}`,
+  );
+});
