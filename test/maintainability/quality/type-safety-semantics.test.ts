@@ -378,3 +378,19 @@ test('focused-test-committed says a focus can skip other tests', () => {
   const [finding] = checkTypeSafetyHygiene(sourceFile, 'src/a.test.ts');
   assert.match(finding.message, /can make the runner skip other tests/);
 });
+
+test('focused-test-committed applies only: false through Vitest chain modifiers and invoked .only.each', () => {
+  const source = [
+    "import { test, describe } from 'vitest';",
+    "test.concurrent.only('off', { only: false }, fn);",
+    "test.sequential['concurrent'].only('off', { only: false }, fn);",
+    "test.only.each([1])('off %s', { only: false }, fn);",
+    "test.concurrent.only.each`value`('off', { only: false }, fn);",
+    "test.concurrent.only('on', fn);",
+    "test.only.each([1])('on %s', fn);",
+    'const each = test.only.each([1]);',
+    "each('stored %s', { only: false }, fn);",
+    "describe.concurrent.only('suite', { only: false }, fn);",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [6, 7, 8, 10]);
+});

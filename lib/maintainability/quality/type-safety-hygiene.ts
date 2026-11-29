@@ -22,6 +22,8 @@ const SUPPRESSION_DIRECTIVE = /^\s*(?:[/*]\s*)*@ts-(ignore|expect-error|nocheck)
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const WATCHED_DIRECTIVE = /@ts-(?:ignore|expect-error|nocheck)/;
 
+// Vitest chain flags that a test's registration options still apply over.
+const VITEST_CHAIN_MODIFIERS = new Set(['concurrent', 'sequential']);
 // `test.concurrent.only(...)` and `test.describe.serial.only(...)` still focus the runner.
 const RUNNER_MODIFIERS = new Set(['concurrent', 'sequential', 'serial', 'parallel', 'describe']);
 
@@ -163,9 +165,12 @@ function isFocusedMember(node: Node, runnerNames: ReadonlySet<string>): boolean 
   if (isMemberAccess(parent) && parent.expression === expression && focusedMemberName(parent) === 'each') {
     // `.each(table)` only builds a function; tests are registered when that function is called.
     const each = outerTestExpression(parent);
-    return isInvokedExpression(each) && !isDeadFactory(outerTestExpression(each.parent));
+    if (!isInvokedExpression(each)) return false;
+    const factory = outerTestExpression(each.parent);
+    // A factory invoked on the spot shows its registration options; a stored or passed one does not.
+    return !isDeadFactory(factory) && !(isInvokedExpression(factory) && isVitestTestUnfocused(node, factory.parent));
   }
-  return isInvokedExpression(expression) && !isVitestTestUnfocused(node);
+  return isInvokedExpression(expression) && !isVitestTestUnfocused(node, expression.parent);
 }
 
 function isJasmineFocusedCall(node: Node): boolean {
@@ -231,11 +236,16 @@ function setsOnlyFalse(options: ts.ObjectLiteralExpression): boolean {
 
 // Vitest merges a test's options over its chain flags, so `test.only(name, { only: false }, fn)` is not focused.
 // Suites and node:test keep the `.only` modifier whatever the options say.
-function isVitestTestUnfocused(member: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean {
-  const receiver = unwrapTestExpression(member.expression);
-  const { parent } = outerTestExpression(member);
-  if (!ts.isIdentifier(receiver) || !ts.isCallExpression(parent)) return false;
-  const options = unwrapTestExpression(parent.arguments[1]);
+function isVitestTestUnfocused(
+  member: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  registration: Node,
+): boolean {
+  let receiver = unwrapTestExpression(member.expression);
+  while (isMemberAccess(receiver) && VITEST_CHAIN_MODIFIERS.has(focusedMemberName(receiver) ?? '')) {
+    receiver = unwrapTestExpression(receiver.expression);
+  }
+  if (!ts.isIdentifier(receiver) || !ts.isCallExpression(registration)) return false;
+  const options = unwrapTestExpression(registration.arguments[1]);
   if (!options || !ts.isObjectLiteralExpression(options) || !setsOnlyFalse(options)) return false;
   const checker = originalProgram(member.getSourceFile()).getTypeChecker();
   const declaration = checker.getSymbolAtLocation(receiver)?.declarations?.[0];
