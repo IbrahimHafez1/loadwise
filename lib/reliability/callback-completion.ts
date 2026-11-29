@@ -315,6 +315,8 @@ function leadingEvaluations(argument: Expression | undefined): Evaluation[] {
   const callback = argument && unwrapExpression(argument);
   if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return [];
   if (isGenerator(callback)) return [];
+  // A default or pattern parameter runs before the body, where it can write or throw.
+  if (callback.parameters.some((parameter) => parameter.initializer || !ts.isIdentifier(parameter.name))) return [];
   const { body } = callback;
   if (!ts.isBlock(body)) return evaluatedBeforeWaiting(body);
   return statementsUntilWaiting(body).flatMap((statement): Evaluation[] => {
