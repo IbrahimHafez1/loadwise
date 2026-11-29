@@ -14,7 +14,12 @@ import type { SourceAnalyzer } from '../types/source-analyzer.js';
 import type { scanDependencies } from '../../security/deps/scan.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
 import type { ChangedScope } from '../types/source-scan-values.js';
-import { coveringConfig, configlessSources, projectConfig } from '../../shared/workspaces.js';
+import {
+  coveringConfig,
+  configlessCoverage,
+  projectConfig,
+  requireCompleteConfiglessSources,
+} from '../../shared/workspaces.js';
 import { enableCompileCache } from 'node:module';
 import { notifyEditor } from '../../shared/agent/notify-editor.js';
 import { sourceHistoryProject } from '../../shared/fix/fix-history.js';
@@ -60,7 +65,13 @@ import {
   scanFilter,
   selectFindings,
 } from './cli-output.js';
-import { projectDirectory, relativeToCwd, sourcePolicy, workspaceTarget } from './cli-policy.js';
+import {
+  noteConfiglessCoverage,
+  projectDirectory,
+  relativeToCwd,
+  sourcePolicy,
+  workspaceTarget,
+} from './cli-policy.js';
 import type {
   AnalyzedSource,
   CheckWithPillarsInput,
@@ -280,18 +291,23 @@ export async function checkCode(
 }
 
 function resolveScanInputs(
-  values: Pick<SourceCheckValues, 'project' | 'watch'>,
+  values: Pick<SourceCheckValues, 'project' | 'watch' | 'fix'>,
   positionals: readonly string[],
   workspace: WorkspaceTarget | undefined,
   readsMarkupOnly: boolean,
 ): { directory: string; inferredFiles: string[] | undefined } {
   // A monorepo root keeps its policy and config at the root, beside no project config.
   const input = path.resolve(values.project ?? '.');
-  const inferredFiles = !workspace && !positionals.length && !values.watch ? configlessSources(input) : undefined;
+  const coverage = !workspace && !positionals.length && !values.watch ? configlessCoverage(input) : undefined;
+  const inferredFiles = coverage?.sources.length ? coverage.sources : undefined;
   // A folder of plain markup has no project config to take its folder from.
   const isMarkupFolder = readsMarkupOnly && !workspace && !positionals.length;
   const directory =
     workspace?.directory ?? (inferredFiles || isMarkupFolder ? input : projectDirectory(values.project, positionals));
+  if (coverage?.skippedSources.length) {
+    if (values.fix) requireCompleteConfiglessSources(input, coverage.skippedSources);
+    noteConfiglessCoverage(input, coverage.skippedSources);
+  }
   return { directory, inferredFiles };
 }
 
@@ -337,12 +353,21 @@ async function scanSource({
       project: inferredFiles ? [] : (workspace?.configs ?? values.project),
       files: positionals,
       standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
+      standaloneScope: workspaceSweepRoots(workspace, values.workspace),
+      standaloneExcluded: workspace?.skippedSources,
       policy,
       onlyFiles: scanFilter(values.settings, scope),
       analyzers: editor ? await editorAnalyzers() : analyzers,
     },
     editor ? 'js' : engine,
   );
+}
+
+function workspaceSweepRoots(workspace: WorkspaceTarget | undefined, selectors: readonly string[]) {
+  if (!workspace) return undefined;
+  // Configless packages already supply their eligible files.
+  if (selectors.length || !workspace.configs.length) return workspace.configs.map((config) => path.dirname(config));
+  return [workspace.directory];
 }
 
 // Ids named for `perf --fix --only` from a report made before reliability had its own checker.
@@ -433,6 +458,8 @@ async function checkWithPillars({
     project: inferredFiles ? [] : (workspace?.configs ?? values.project),
     files: positionals,
     standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
+    standaloneScope: workspaceSweepRoots(workspace, values.workspace),
+    standaloneExcluded: workspace?.skippedSources,
     policy,
     onlyFiles: scanFilter(values.settings, scope),
     analyzers: sharedAnalyzers(commands),

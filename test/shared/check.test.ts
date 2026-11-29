@@ -91,8 +91,26 @@ test('a performance finding exits 1 and prints the per-checker fix command inste
   const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
   const run = loadwise(root, 'check');
   assert.equal(run.code, 1, run.stderr);
-  assert.match(run.stdout, /Fix all: npx loadwise perf -p tsconfig\.json --engine js --fix --only [0-9a-f,]+\n/);
+  assert.match(run.stdout, /Fix all: npx loadwise perf -p \. --engine js --fix --only [0-9a-f,]+\n/);
   assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), slowSource);
+});
+
+test('a combined folder check includes standalone reliability sources', (context) => {
+  const root = project(context, {
+    'tsconfig.json': '{"compilerOptions":{"allowJs":true},"include":["src"]}',
+  });
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.mkdirSync(path.join(root, 'tools'));
+  fs.writeFileSync(path.join(root, 'src/a.ts'), 'export {};\n');
+  fs.writeFileSync(path.join(root, 'tools/script.js'), 'export function run(work) { try { work(); } catch {} }\n');
+  const run = loadwise(root, 'check', '--only', 'perf,rel', '--json');
+  assert.equal(run.code, 1, run.stderr);
+  assert.ok(
+    JSON.parse(run.stdout).reliability.findings.some(
+      ({ file, ruleId }: { file: string; ruleId: string }) =>
+        file === 'tools/script.js' && ruleId === 'swallowed-error',
+    ),
+  );
 });
 
 test('--json prints one key per checker', (context) => {

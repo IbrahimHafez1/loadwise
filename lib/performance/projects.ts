@@ -3,7 +3,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { analyzeFile } from './analyze.js';
 import { analyzeFile as analyzeReliabilityFile } from '../reliability/analyze.js';
-import { repositoryRoot, standaloneFindings } from '../reliability/standalone-sources.js';
+import { standaloneFindings, sweptFolders } from '../reliability/standalone-sources.js';
 import { analyzeFile as analyzeAccessibilityFile } from '../accessibility/analyze.js';
 import { sourcePillarOf } from '../shared/rule-registry.js';
 import { withoutEmitOptions } from './cli/emit-options.js';
@@ -24,7 +24,9 @@ import {
   resolveConfig,
 } from './analysis/source-inputs.js';
 import { recordSkippedFile } from './cli/scan-outcome.js';
+import { noteFlowSkips, recordUnparsedFile } from './cli/flow-skips.js';
 import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } from '../shared/workspaces.js';
+import { existingRootFiles } from '../shared/config-root-files.js';
 import type {
   CompilerHost,
   CompilerOptions,
@@ -63,6 +65,8 @@ interface SourceScanOptions {
   files: string[];
   /** Sources of workspace packages without a config, checked with the standalone defaults beside the configs. */
   standaloneFiles?: readonly string[];
+  standaloneScope?: readonly string[];
+  standaloneExcluded?: readonly string[];
   policy?: PerformancePolicy;
   onlyFiles?: (filename: string) => boolean;
   analyzers?: SourceAnalyzer[];
@@ -380,7 +384,12 @@ function analyzeProgram({
     if (syntaxErrors.length) {
       if (!skippedFiles) throw new Error(syntaxErrors.map(diagnosticText).join('\n'));
       const reason = diagnosticText(syntaxErrors[0]);
-      recordSkippedFile(skippedFiles, { file, reason }, `${reason} Skipped that file, which does not parse.`);
+      recordUnparsedFile(
+        skippedFiles,
+        { file, reason },
+        `${reason} Skipped that file, which does not parse.`,
+        source.fileName,
+      );
       continue;
     }
     collectUnresolvedPackages(program, source, unresolvedPackages);
@@ -397,9 +406,10 @@ function standaloneReliabilityFindings(
   roots: ReadonlySet<string>,
   scanned: ReadonlySet<string>,
   analyzers: SourceScanOptions['analyzers'],
+  excludedFiles: readonly string[] | undefined,
 ): Finding[] {
   if (!analyzers?.includes(reliabilityAnalyzer)) return [];
-  const findings = standaloneFindings(roots, (file) => scanned.has(canonicalFileName(file)));
+  const findings = standaloneFindings(roots, (file) => scanned.has(canonicalFileName(file)), excludedFiles);
   for (const finding of findings) {
     finding.file = relativeToWorkingDirectory(finding.file ?? '');
     if (analyzers.length > 1) finding.pillar = sourcePillarOf(finding.ruleId, reliabilityAnalyzer.pillar);
@@ -413,6 +423,8 @@ function analyzeSources({
   project,
   files,
   standaloneFiles = [],
+  standaloneScope,
+  standaloneExcluded,
   policy,
   onlyFiles,
   analyzers,
@@ -422,10 +434,11 @@ function analyzeSources({
   const scanned = new Set<string>();
   const configs = new Set<string>();
   const notedBases = new Set<string>();
+  const notedRootFiles = new Set<string>();
   // Folders scanned with a config that leaves JavaScript out.
   const scopesWithoutJs = new Map<string, LeftOutScope>();
   // Folders whose files no program may have analyzed, listed once the programs are done.
-  const standaloneRoots = new Set<string>();
+  const standaloneRoots = new Set(standaloneScope);
   const referenceFindings = new Map<string, Finding>();
   const unresolvedPackages = new Set<string>();
   const skippedFiles: SkippedFile[] = [];
@@ -534,11 +547,16 @@ function analyzeSources({
       leftOut.configs.push(filename);
       scopesWithoutJs.set(jsScope, leftOut);
     }
-    standaloneRoots.add(scope ?? repositoryRoot(path.dirname(filename)));
     // The companion jsconfig only adds what the tsconfig left out.
     const isNew = (filename: string) => !companion || !scanned.has(canonicalFileName(path.resolve(filename)));
+    const rootFiles = existingRootFiles(filename, parsed.fileNames, probes.fileExists, notedRootFiles);
+    if (!standaloneScope && !onlyFiles && analyzers?.includes(reliabilityAnalyzer)) {
+      for (const folder of sweptFolders({ config: filename, scope, explicit, fileNames: rootFiles })) {
+        standaloneRoots.add(folder);
+      }
+    }
     scan(
-      onlyFiles ? parsed.fileNames.filter(onlyFiles) : parsed.fileNames,
+      onlyFiles ? rootFiles.filter(onlyFiles) : rootFiles,
       parsed.options,
       (filename: string) => isInScope(scope, filename) && isNew(filename),
     );
@@ -572,6 +590,7 @@ function analyzeSources({
     scan([...leftOut.files, ...configless], standaloneOptions);
     leftOut.note();
   }
+  noteFlowSkips(skippedFiles);
   if (!scanned.size && !onlyFiles && !skippedFiles.length)
     throw new Error('No JavaScript or TypeScript source files to check.');
   for (const packageName of unresolvedPackages) console.error(formatMissingPackagesNote(packageName));
@@ -583,7 +602,8 @@ function analyzeSources({
     if (!unresolvedPackages.has(packageName)) console.error(formatUninstalledDependencyNote(packageName));
   }
   for (const finding of referenceFindings.values()) findings.push(finding);
-  if (!files.length && !onlyFiles) findings.push(...standaloneReliabilityFindings(standaloneRoots, scanned, analyzers));
+  if (!files.length && !onlyFiles)
+    findings.push(...standaloneReliabilityFindings(standaloneRoots, scanned, analyzers, standaloneExcluded));
   return {
     scannedFiles: scanned.size,
     findings: findings.sort(compareFindings),

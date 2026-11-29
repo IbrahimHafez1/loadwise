@@ -19,7 +19,14 @@ import type { VulnerabilityLookupOptions } from './types/osv-vulnerability.js';
 import { knownRules } from '../performance/rule-ids.js';
 import { collectProjectChangedLines, fileKey } from '../performance/cli/changed-lines.js';
 import { sourcePolicy, workspaceTarget, projectDirectory, scanFilter, relativeToCwd } from '../performance/cli.js';
-import { coveringConfig, projectConfig, configlessSources, isProjectDirectory } from '../shared/workspaces.js';
+import { noteConfiglessCoverage } from '../performance/cli/cli-policy.js';
+import {
+  coveringConfig,
+  projectConfig,
+  configlessCoverage,
+  isProjectDirectory,
+  requireCompleteConfiglessSources,
+} from '../shared/workspaces.js';
 import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies } from './deps/scan.js';
@@ -224,7 +231,12 @@ async function scanProjectSources(
   const directory = filesOnly ? input : (workspace?.directory ?? projectDirectory(values.project, positionals));
   values.settings = loadSettings({ directory, explicit: values['loadwise-config'] });
   enableCompileCache?.();
-  const inferredFiles = filesOnly ? configlessSources(input) : undefined;
+  const coverage = filesOnly ? configlessCoverage(input) : undefined;
+  const inferredFiles = coverage?.sources.length ? coverage.sources : undefined;
+  if (coverage?.skippedSources.length) {
+    if (values.fix) requireCompleteConfiglessSources(input, coverage.skippedSources);
+    noteConfiglessCoverage(input, coverage.skippedSources);
+  }
   const result: SourceScan['result'] =
     filesOnly && !inferredFiles
       ? { scannedFiles: 0, findings: [] }

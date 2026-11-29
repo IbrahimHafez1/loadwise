@@ -25,6 +25,7 @@ export interface WorkspaceTarget {
   configs: string[];
   /** Sources of the packages without a config, checked with the standalone defaults. */
   standaloneFiles: string[];
+  skippedSources: string[];
   packages: WorkspacePackageSummary[];
 }
 
@@ -67,6 +68,9 @@ export interface SourceCodeOptions {
   project?: string | string[];
   files: string[];
   standaloneFiles?: readonly string[];
+  /** Folders eligible for the reliability sweep when scanning a workspace. */
+  standaloneScope?: readonly string[];
+  standaloneExcluded?: readonly string[];
   policy?: PerformancePolicy;
   onlyFiles?: (filename: string) => boolean;
   analyzers?: SourceAnalyzer[];
