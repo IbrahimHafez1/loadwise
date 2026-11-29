@@ -6,7 +6,7 @@ import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
-import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type { CallExpression, CaseBlock, Expression, Identifier, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
 interface StateSetter {
@@ -105,6 +105,12 @@ function isWrittenAfter(call: CallExpression, target: Identifier): boolean {
   return Boolean(ts.findAncestor(call, (node) => node.parent === statement.parent && node.end <= statement.pos));
 }
 
+function writtenSymbol(target: Identifier, checker: CheckerAdapter): object | undefined {
+  return ts.isShorthandPropertyAssignment(target.parent) && target.parent.name === target
+    ? checker.getShorthandAssignmentValueSymbol(target.parent)
+    : checker.getSymbolAtLocation(target);
+}
+
 // A `let` or `var` setter that may be replaced before `call` runs is not trusted to be the `useState` setter.
 // A redeclared `var` has more than one declaration on its symbol.
 function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier, checker: CheckerAdapter): boolean {
@@ -112,13 +118,7 @@ function keepsSetter(declaration: Node, call: CallExpression, setter: Identifier
   const symbol = checker.getSymbolAtLocation(setter);
   if (symbol?.declarations?.length !== 1) return false;
   const writes = assignedIdentifiers(declaration.getSourceFile()).get(setter.text) ?? [];
-  return writes.every((target) => {
-    const written =
-      ts.isShorthandPropertyAssignment(target.parent) && target.parent.name === target
-        ? checker.getShorthandAssignmentValueSymbol(target.parent)
-        : checker.getSymbolAtLocation(target);
-    return written !== symbol || isWrittenAfter(call, target);
-  });
+  return writes.every((target) => writtenSymbol(target, checker) !== symbol || isWrittenAfter(call, target));
 }
 
 function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): StateSetter | undefined {
@@ -198,6 +198,57 @@ function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases):
   }
 }
 
+// Every name written in `target`, including destructured ones, no longer has a known value.
+function forgetWritten(target: Node, checker: CheckerAdapter, aliases: Aliases) {
+  walkNodes(target, (node: Node) => {
+    if (!ts.isIdentifier(node) || !ts.isAssignmentTarget(node)) return;
+    const symbol = writtenSymbol(node, checker);
+    if (symbol) aliases.set(symbol, undefined);
+  });
+}
+
+// The function a call certainly names: an immediately invoked one, or the one the called name was declared with.
+function calledFunction(call: CallExpression, checker: CheckerAdapter): Node | undefined {
+  const callee = unwrapExpression(call.expression);
+  if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return callee;
+  if (!ts.isIdentifier(callee)) return;
+  const declaration = checker.getSymbolAtLocation(callee)?.declarations?.[0];
+  if (!declaration) return;
+  if (ts.isFunctionDeclaration(declaration)) return declaration;
+  if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
+  const value = unwrapExpression(declaration.initializer);
+  return value && ts.isFunctionLike(value) ? value : undefined;
+}
+
+// A called helper is not walked, so whatever it or the helpers it calls may assign becomes unknown.
+function forgetHelperWrites(call: CallExpression, checker: CheckerAdapter, aliases: Aliases) {
+  const seen = new Set<Node>();
+  function forget(helper: Node | undefined) {
+    if (!helper || seen.has(helper)) return;
+    seen.add(helper);
+    forgetWritten(helper, checker, aliases);
+    walkNodes(helper, (node: Node) => {
+      if (ts.isCallExpression(node)) forget(calledFunction(node, checker));
+    });
+  }
+  forget(calledFunction(call, checker));
+}
+
+// Writes other than `name = value`, such as `[alias] = [[]]`, `alias &&= copy` or `for (alias of lists)`.
+function forgetOverwritten(node: Node, checker: CheckerAdapter, aliases: Aliases) {
+  const parent = node.parent;
+  // A loop assigns its target before the body runs, so it is forgotten as soon as the target is reached.
+  if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === node)
+    forgetWritten(node, checker, aliases);
+  if (ts.isCallExpression(node)) forgetHelperWrites(node, checker, aliases);
+  else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+    forgetWritten(node.operand, checker, aliases);
+  else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
+    const isPlainName = node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left);
+    if (!isPlainName) forgetWritten(node.left, checker, aliases);
+  }
+}
+
 // `const alias = items` makes `alias` another name for the same state value, until it is assigned something else.
 // Only a plain name shares the value. The state binding itself stops referring to the state value when it is assigned
 // a replacement.
@@ -232,18 +283,31 @@ function isSuspendable(callback: Node): boolean {
   return Boolean(callback.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword));
 }
 
+// Untyped code gives array methods no declaration, but `useState([])` still shows that the state is an array.
+function isArrayLiteralState(receiver: Expression, checker: CheckerAdapter): boolean {
+  const named = unwrapExpression(receiver);
+  if (!ts.isIdentifier(named)) return false;
+  const symbol = checker.getSymbolAtLocation(named);
+  const declaration = symbol?.declarations?.[0]?.parent?.parent;
+  if (!declaration || !ts.isVariableDeclaration(declaration)) return false;
+  if (stateSetterOf(declaration, checker)?.stateSymbol !== symbol) return false;
+  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
+  const useStateCall = declaration.initializer && withoutParentheses(declaration.initializer);
+  if (!useStateCall || !ts.isCallExpression(useStateCall)) return false;
+  const initialValue = useStateCall.arguments[0];
+  return Boolean(initialValue && ts.isArrayLiteralExpression(withoutParentheses(initialValue)));
+}
+
 function isBuiltInIteration(callee: Expression, checker: CheckerAdapter): boolean {
   if (!isAccess(callee) || !synchronousCallbackMethods.has(staticMemberName(callee) ?? '')) return false;
   const member = ts.isPropertyAccessExpression(callee) ? callee.name : callee.argumentExpression;
   const declarations = checker.getSymbolAtLocation(member)?.declarations ?? [];
-  return (
-    declarations.length > 0 &&
-    declarations.every(
-      (declaration: Node) =>
-        ts.isInterfaceDeclaration(declaration.parent) &&
-        synchronousCallbackOwner.test(declaration.parent.name.text) &&
-        isDefaultLibrary(checker, declaration.getSourceFile()),
-    )
+  if (declarations.length === 0) return isArrayLiteralState(callee.expression, checker);
+  return declarations.every(
+    (declaration: Node) =>
+      ts.isInterfaceDeclaration(declaration.parent) &&
+      synchronousCallbackOwner.test(declaration.parent.name.text) &&
+      isDefaultLibrary(checker, declaration.getSourceFile()),
   );
 }
 
@@ -351,6 +415,16 @@ function exclusiveBranches(node: Node): { condition: Node; first: Node; second: 
     return { condition: node.condition, first: node.whenTrue, second: node.whenFalse };
 }
 
+// A `case` ending this way never runs on into the next one.
+function endsInJump(statements: readonly Node[]): boolean {
+  const last = statements[statements.length - 1];
+  if (!last) return false;
+  if (ts.isBlock(last)) return endsInJump([...last.statements]);
+  return (
+    ts.isBreakStatement(last) || ts.isContinueStatement(last) || ts.isReturnStatement(last) || ts.isThrowStatement(last)
+  );
+}
+
 interface RunningState {
   checker: CheckerAdapter;
   aliases: Aliases;
@@ -373,7 +447,22 @@ function walkRunningCode(
     if (node === root) run(node);
     else if (isCallbackArgument(node) && !runsBeforeCallReturns(node, checker)) walkDeferred(node);
     else if (mayBeSkipped(node)) walkSkippable(node);
+    else if (ts.isCaseBlock(node)) walkCases(node);
     else run(node);
+  }
+
+  // A `case` sees an earlier one's mutations only by falling through. After the `switch`, any of them may have run.
+  function walkCases(caseBlock: CaseBlock) {
+    const before = new Set(mutated);
+    const afterCases = new Set(before);
+    let fallingThrough = new Set<object>();
+    for (const clause of caseBlock.clauses) {
+      replaceMembers(mutated, new Set([...before, ...fallingThrough]));
+      walk(clause);
+      for (const symbol of mutated) afterCases.add(symbol);
+      fallingThrough = endsInJump([...clause.statements]) ? new Set() : new Set(mutated);
+    }
+    replaceMembers(mutated, afterCases);
   }
 
   function run(node: Node) {
@@ -431,6 +520,7 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
       node.body,
       { checker, aliases, mutated },
       (inner: Node, written: object | undefined) => {
+        forgetOverwritten(inner, checker, aliases);
         recordAlias(inner, checker, aliases);
         if (written) mutated.add(written);
         if (!ts.isCallExpression(inner)) return;

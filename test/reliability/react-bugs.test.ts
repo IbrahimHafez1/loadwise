@@ -902,6 +902,89 @@ test('react-state-mutated-in-place trusts state initialized with only null or un
     assert.deepEqual(stateReports(state, 'items.push(item); setItems(items);'), mutationRule, state);
 });
 
+test('react-state-mutated-in-place forgets an alias overwritten by destructuring or a compound write', () => {
+  const stale = 'let alias = [...items]; alias = items;';
+  const use = 'alias.push(item); setItems(items);';
+  assertMutationReports(
+    [
+      `${stale} alias[0] += item; setItems(items);`,
+      `${stale} let other; [other] = [item]; ${use}`,
+      // The value is read before the name it is assigned to is forgotten.
+      `${stale} alias = alias; ${use}`,
+    ],
+    [
+      `${stale} [alias] = [[]]; ${use}`,
+      `${stale} ({ list: alias } = { list: [] as number[] }); ${use}`,
+      `${stale} ({ alias } = { alias: [] as number[] }); ${use}`,
+      `${stale} alias &&= [...items]; ${use}`,
+      // Whether `||=` and `??=` assign depends on the value, so the alias is no longer trusted.
+      `${stale} alias ||= [...items]; ${use}`,
+      `${stale} alias ??= [...items]; ${use}`,
+      `${stale} for (alias of [[0]]) { alias.push(item); } setItems(items);`,
+      `${stale} for ([alias] of [[[0]]]) { alias.push(item); } setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place forgets an alias that a called helper assigns', () => {
+  const stale = 'let alias = items; const reset = () => { alias = []; };';
+  const use = 'alias.push(item); setItems(items);';
+  assertMutationReports(
+    [
+      `${stale} ${use}`,
+      `${stale} alias.push(item); reset(); setItems(items);`,
+      `let alias = items; const read = () => alias.length; read(); ${use}`,
+    ],
+    [
+      `${stale} reset(); ${use}`,
+      `let alias = items; function reset() { [alias] = [[]]; } reset(); ${use}`,
+      `${stale} const again = () => reset(); again(); ${use}`,
+      `let alias = items; (() => { alias = []; })(); ${use}`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place carries mutations between cases only by falling through', () => {
+  const inSwitch = (cases: string) => `switch (item) { ${cases} }`;
+  assertMutationReports(
+    [
+      inSwitch('case 1: items.push(item); case 2: setItems(items);'),
+      inSwitch('case 1: items.push(item); if (item > 0) break; case 2: setItems(items);'),
+      inSwitch('case 1: items.push(item); setItems(items); break;'),
+      `${inSwitch('case 1: items.push(item); break; default: break;')} setItems(items);`,
+      `items.push(item); ${inSwitch('case 1: break; case 2: setItems(items);')}`,
+    ],
+    [
+      inSwitch('case 1: items.push(item); break; case 2: setItems(items);'),
+      inSwitch('case 1: { items.push(item); break; } default: setItems(items);'),
+      inSwitch('case 1: items.push(item); return; case 2: setItems(items);'),
+    ],
+  );
+});
+
+test('react-state-mutated-in-place runs iteration callbacks on untyped state initialized with an array', () => {
+  const reports = (initial: string) =>
+    withProgram(
+      'export {};',
+      {
+        'view.jsx': `import { useState } from 'react';
+          export function View() {
+            const [items, setItems] = useState(${initial});
+            function update() { items.forEach(() => { items.push(1); }); setItems(items); }
+            return null;
+          }`,
+      },
+      (program) => {
+        const sourceFile = program.getSourceFiles?.().find((file) => file.fileName.endsWith('view.jsx'));
+        assert.ok(sourceFile);
+        return checkReactBugs(sourceFile, 'view.jsx', program.getTypeChecker()).map(({ ruleId }) => ruleId);
+      },
+      options,
+    );
+  assert.deepEqual(reports('[]'), mutationRule);
+  assert.deepEqual(reports('window.stream'), []);
+});
+
 test('React state checks keep a setter call that runs before a later replacement in its block', () => {
   const replace = 'setItems = () => {};';
   const update = (body: string) => `function update(item: number) { ${body} }`;
