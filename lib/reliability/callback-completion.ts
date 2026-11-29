@@ -1,11 +1,16 @@
 // When a callback passed to a call, or an awaited async function, has finished running, and which members are built in.
 import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
-import { immediateInvocation, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import {
+  constInitializer,
+  immediateInvocation,
+  staticMemberName,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
 import { walkNodes } from './walk.js';
 import { isAccess } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
-import type { CallExpression, Expression, Node, SourceFile } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
 // Built-in methods that run a callback before they return, and the default library interfaces that declare them that
@@ -67,6 +72,33 @@ function memberNode(access: AccessExpression): Node {
   return ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression;
 }
 
+function isConstVariable(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return Boolean(declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const);
+}
+
+const originsByChecker = new WeakMap<CheckerAdapter, WeakMap<object, object>>();
+
+// `const alias = queue` names the same object when `queue` is a `const` too, so both lead to one binding. A binding
+// that may be reassigned is not followed.
+function originSymbol(identifier: Identifier, checker: CheckerAdapter): object | undefined {
+  let origins = originsByChecker.get(checker);
+  if (!origins) originsByChecker.set(checker, (origins = new WeakMap()));
+  const aliases = new Set<object>();
+  let current = identifier;
+  let symbol = checker.getSymbolAtLocation(current);
+  while (symbol && !origins.has(symbol) && !aliases.has(symbol)) {
+    aliases.add(symbol);
+    const initializer = constInitializer(current, checker);
+    if (!initializer || !ts.isIdentifier(initializer) || !isConstVariable(initializer, checker)) break;
+    current = initializer;
+    symbol = checker.getSymbolAtLocation(current);
+  }
+  const origin = symbol && (origins.get(symbol) ?? symbol);
+  if (origin) for (const alias of aliases) origins.set(alias, origin);
+  return origin;
+}
+
 // For each binding, the members a file assigns on it, such as `queue.forEach = ...`. Kept per checker and file so the
 // file is walked once.
 const assignedMembersByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, Map<object, Set<string>>>>();
@@ -83,7 +115,7 @@ function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<o
     if (!isAccess(target)) return;
     const receiver = unwrapExpression(target.expression);
     const member = staticMemberName(target);
-    const symbol = ts.isIdentifier(receiver) ? checker.getSymbolAtLocation(receiver) : undefined;
+    const symbol = ts.isIdentifier(receiver) ? originSymbol(receiver, checker) : undefined;
     if (!symbol || member === undefined) return;
     const members = assigned.get(symbol);
     if (members) members.add(member);
@@ -95,7 +127,7 @@ function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<o
 
 function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): boolean {
   const receiver = unwrapExpression(access.expression);
-  const symbol = ts.isIdentifier(receiver) ? checker.getSymbolAtLocation(receiver) : undefined;
+  const symbol = ts.isIdentifier(receiver) ? originSymbol(receiver, checker) : undefined;
   if (!symbol) return false;
   const members = assignedMembers(access.getSourceFile(), checker).get(symbol);
   return Boolean(members?.has(staticMemberName(access) ?? ''));

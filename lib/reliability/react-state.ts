@@ -1,7 +1,7 @@
 // React state bindings from `useState`, and the rule for state changed in place and passed back to its own setter.
 import { ts } from '../performance/engine/compiler.js';
 import { REACT_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
-import { staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { staticFalsy, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import {
   finishesBeforeCallerContinues,
   isAwaitedAsyncInvocation,
@@ -13,7 +13,7 @@ import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
-import type { CallExpression, CaseBlock, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type { CallExpression, CaseBlock, Expression, Identifier, Node, SourceFile, TypeNode } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
 interface StateSetter {
@@ -182,33 +182,36 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
   return mutatingCollectionMethods.has(method) && isCollection(callee.expression, checker);
 }
 
-// A property declared as exactly `true` or `false`, and never optional. The type of the access is checked too, because
-// a mapped type keeps the declaration of the property it was made from while changing its type. Like any declared
-// type, this trusts an assertion such as `as { flag: true }`.
-function isDeclaredBoolean(target: AccessExpression, value: boolean, checker: CheckerAdapter): boolean {
+// A written type with one value of the given truthiness, such as `1`, `'done'`, `true`, `null` or `undefined`.
+function isUnitType(type: TypeNode, truthy: boolean, checker: CheckerAdapter): boolean {
+  if (type.kind === ts.SyntaxKind.UndefinedKeyword) return !truthy;
+  return ts.isLiteralTypeNode(type) && staticFalsy(type.literal, checker) !== truthy;
+}
+
+// A property declared as one value of the given truthiness, and never optional. The type of the access is compared too,
+// because a mapped type keeps the declaration of the property it was made from while changing its type. Like any
+// declared type, this trusts an assertion such as `as { count: 1 }`.
+function isDeclaredUnit(target: AccessExpression, truthy: boolean, checker: CheckerAdapter): boolean {
   const symbol = checker.getSymbolAtLocation(memberNode(target));
   if (!symbol || symbol.flags & ts.SymbolFlags.Optional) return false;
-  const literal = value ? ts.SyntaxKind.TrueKeyword : ts.SyntaxKind.FalseKeyword;
   const declarations = symbol.declarations ?? [];
-  return (
-    declarations.length > 0 &&
-    declarations.every(
-      (declaration: Node) =>
-        ts.isPropertySignature(declaration) &&
-        !declaration.questionToken &&
-        declaration.type !== undefined &&
-        ts.isLiteralTypeNode(declaration.type) &&
-        declaration.type.literal.kind === literal,
-    ) &&
-    checker.typeToString(checker.getTypeAtLocation(target)) === String(value)
+  if (declarations.length === 0) return false;
+  const accessType = checker.typeToString(checker.getTypeAtLocation(target));
+  return declarations.every(
+    (declaration: Node) =>
+      ts.isPropertySignature(declaration) &&
+      !declaration.questionToken &&
+      declaration.type !== undefined &&
+      isUnitType(declaration.type, truthy, checker) &&
+      checker.typeToString(checker.getTypeAtLocation(declaration.type)) === accessType,
   );
 }
 
-// An array's `length` is always a number, so `??=` never assigns it. A property that is always `true` is never
-// assigned by `||=`, and one that is always `false` never by `&&=`.
+// An array's `length` is always a number, so `??=` never assigns it. A property that is always truthy is never
+// assigned by `||=`, and one that is always falsy never by `&&=`.
 function isSkippedWrite(operator: number, target: AccessExpression, checker: CheckerAdapter): boolean {
-  if (operator === ts.SyntaxKind.BarBarEqualsToken) return isDeclaredBoolean(target, true, checker);
-  if (operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) return isDeclaredBoolean(target, false, checker);
+  if (operator === ts.SyntaxKind.BarBarEqualsToken) return isDeclaredUnit(target, true, checker);
+  if (operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) return isDeclaredUnit(target, false, checker);
   if (operator !== ts.SyntaxKind.QuestionQuestionEqualsToken || staticMemberName(target) !== 'length') return false;
   return checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(target.expression)));
 }

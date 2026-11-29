@@ -1232,3 +1232,55 @@ test('react-state-mutated-in-place does not trust an untyped method that the fil
     ],
   );
 });
+
+test('react-state-mutated-in-place skips a logical assignment to a property of one unit value', () => {
+  const reports = (type: string, statement: string) =>
+    stateReports(`<${type}>(null!)`, `${statement} setItems(items);`);
+  const cases = [
+    { operator: '||=', opposite: '&&=', types: ['1', '-1', '1n', '"done"', '`done`', 'true'] },
+    { operator: '&&=', opposite: '||=', types: ['0', '-0', '0n', '""', 'false', 'null', 'undefined'] },
+  ];
+  for (const { operator, opposite, types } of cases) {
+    for (const type of types) {
+      const write = `items.count ${operator} null!;`;
+      assert.deepEqual(reports(`{ count: ${type} }`, write), [], `${type} ${operator}`);
+      assert.deepEqual(reports(`{ count?: ${type} }`, write), mutationRule, `optional ${type} ${operator}`);
+      const writes = `items.count ${opposite} null!;`;
+      assert.deepEqual(reports(`{ count: ${type} }`, writes), mutationRule, `${type} ${opposite}`);
+    }
+    for (const type of ['number', 'string', 'bigint', '0 | 1'])
+      assert.deepEqual(reports(`{ count: ${type} }`, `items.count ${operator} null!;`), mutationRule, type);
+  }
+  assert.deepEqual(reports('{ count: number }', '(items as { count: 1 }).count ||= 1;'), []);
+  assert.deepEqual(reports('{ count: 1 }', "items['count'] ||= 1;"), []);
+  const mapped = 'type Zeroed<T> = { [Key in keyof T]: 0 };';
+  assert.deepEqual(
+    reports('{ count: number }', `${mapped} (items as Zeroed<{ count: 1 }>).count ||= 1;`),
+    mutationRule,
+  );
+});
+
+test('react-state-mutated-in-place follows const aliases of an object whose method the file assigns', () => {
+  const push = "() => items['push'](item)";
+  const names = "const queue = JSON.parse('{}'); const alias = queue; const nested = alias;";
+  const run = (name: string) => `${name}.forEach(${push}); setItems(items);`;
+  const assign = (name: string) => `${name}.forEach = (callback: () => void) => queueMicrotask(callback);`;
+  assertMutationReports(
+    [
+      `${names} ${run('nested')}`,
+      `${names} const other = JSON.parse('[]'); ${assign('other')} ${run('alias')}`,
+      `${names} { const alias = JSON.parse('[]'); ${assign('alias')} } ${run('queue')}`,
+      `let queue = JSON.parse('{}'); const alias = queue; queue = JSON.parse('[]'); ${assign('alias')} ${run('queue')}`,
+      `const queue = JSON.parse('{}'); let alias = queue; alias = JSON.parse('[]'); ${assign('alias')} ${run('queue')}`,
+      `const first: any = second; const second: any = first; ${run('second')}`,
+    ],
+    [
+      `${names} ${assign('alias')} ${run('queue')}`,
+      `${names} ${assign('queue')} ${run('alias')}`,
+      `${names} ${assign('nested')} ${run('queue')}`,
+      `${names} ${assign('queue')} ${run('nested')}`,
+      `const queue = JSON.parse('{}'); const alias = queue as any; ${assign('alias')} ${run('queue')}`,
+      `const first: any = second; const second: any = first; ${assign('first')} ${run('first')}`,
+    ],
+  );
+});
