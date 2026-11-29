@@ -12,6 +12,7 @@ import { checkSwitchExhaustive } from './switch-exhaustive.js';
 import { checkPoolTimeout } from './pool-timeout.js';
 import { checkUncaughtException } from './uncaught-exception.js';
 import { checkParseFailureReset } from './parse-failure-reset.js';
+import { checkCrlfLineSplit } from './crlf-line-split.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import type { SourceFile } from 'typescript';
@@ -25,16 +26,17 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
   const findings = [
     ...checkSwallowedErrors(sourceFile, file),
     ...checkInsertTerminators(sourceFile, file),
-    ...checkSuspiciousLogic(sourceFile, file, program.getCompilerOptions()),
+    ...checkSuspiciousLogic(sourceFile, file, program.getCompilerOptions(), checker),
     ...checkBoundaryAccess(sourceFile, file, checker),
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
-    ...checkErrorValues(sourceFile, file),
+    ...checkErrorValues(sourceFile, file, checker),
     ...checkReactBugs(sourceFile, file, checker, program.getCompilerOptions().jsxImportSource),
     ...checkSwitchExhaustive(sourceFile, file, checker),
     ...checkPoolTimeout(sourceFile, file, checker),
     ...checkUncaughtException(sourceFile, file, checker),
     ...checkParseFailureReset(sourceFile, file, checker),
+    ...checkCrlfLineSplit(sourceFile, file, checker),
   ];
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));
   return findings.map((finding) => {

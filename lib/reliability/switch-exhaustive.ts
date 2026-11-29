@@ -6,6 +6,10 @@ import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import { forEachExecutedNode, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type {
+  ArrowFunction,
+  FunctionExpression,
+  IfStatement,
+  Statement,
   BinaryExpression,
   Block,
   CaseOrDefaultClause,
@@ -215,14 +219,16 @@ function isConditionOf(statement: Node, child: Node): boolean {
   return ts.isConditionalExpression(statement) && statement.condition === child;
 }
 
-// Whether a node that runs with the function body (see forEachExecutedNode) runs on every path through it: not behind a
-// branch, a loop, a short-circuit or a class.
-function runsUnconditionally(node: Node, body: Block): boolean {
-  for (let current = node; current !== body; current = current.parent) {
+// Whether a node that runs with `root` (see forEachExecutedNode) runs on every path through it: not behind a branch,
+// a loop, a short-circuit or a class.
+function runsUnconditionally(node: Node, root: Node): boolean {
+  for (let current = node; current !== root; current = current.parent) {
     const parent = current.parent;
     if (ts.isClassLike(parent)) return false;
-    // A supplied argument can skip a default, and an async body may suspend before this node.
-    if (ts.isParameter(parent) || (ts.isFunctionLike(parent) && hasAsyncModifier(parent))) return false;
+    // A supplied argument can skip a default.
+    if (ts.isParameter(parent)) return false;
+    // `use?.(argument)` evaluates its arguments only when `use` is there.
+    if (ts.isOptionalChain(parent) && parent.expression !== current) return false;
     if (isConditionalFlow(parent) && !isConditionOf(parent, current)) return false;
     if (ts.isBinaryExpression(parent) && parent.right === current && isShortCircuit(parent)) return false;
   }
@@ -252,8 +258,111 @@ function readDeclaration(identifier: Identifier, checker: CheckerAdapter): Node 
   return checker.getSymbolAtLocation(identifier)?.valueDeclaration;
 }
 
-// Whether the declaration has no value of its own, no assignment outside the switch can supply one, and the code after
-// the switch reads it.
+// The arrow or non-generator function expression a callee spells out.
+function inlineFunction(callee: Expression): ArrowFunction | FunctionExpression | undefined {
+  const target = unwrapExpression(callee);
+  if (ts.isArrowFunction(target) || (ts.isFunctionExpression(target) && !target.asteriskToken)) return target;
+}
+
+function invokedFunction(node: Node): ArrowFunction | FunctionExpression | undefined {
+  return ts.isCallExpression(node) ? inlineFunction(node.expression) : undefined;
+}
+
+// A return leaves an invoked function; so does a throw from an async one, which only rejects its promise.
+function leavesFunction(node: Node, owner: Node): boolean {
+  return ts.isReturnStatement(node) || (ts.isThrowStatement(node) && hasAsyncModifier(owner));
+}
+
+function mayExit(statement: Statement, invoked: Node): boolean {
+  let exits = false;
+  walkNodes(statement, (node) => {
+    exits ||= leavesFunction(node, invoked) && ts.findAncestor(node, ts.isFunctionLike) === invoked;
+  });
+  return exits;
+}
+
+// How a statement of an invoked function leaves the variable: every path through it assigns, some path can leave the
+// function without assigning, or execution may reach the next statement still unassigned.
+type PathOutcome = 'assigns' | 'exits' | 'continues';
+
+function branchOutcome(statement: IfStatement, invoked: Node, assigns: (root: Node) => boolean): PathOutcome {
+  if (assigns(statement.expression)) return 'assigns';
+  const whenTrue = statementOutcome(statement.thenStatement, invoked, assigns);
+  const whenFalse = statement.elseStatement ? statementOutcome(statement.elseStatement, invoked, assigns) : 'continues';
+  if (whenTrue === 'exits' || whenFalse === 'exits') return 'exits';
+  return whenTrue === whenFalse ? whenTrue : 'continues';
+}
+
+function statementOutcome(statement: Statement, invoked: Node, assigns: (root: Node) => boolean): PathOutcome {
+  if (ts.isBlock(statement)) return sequenceOutcome(statement.statements, invoked, assigns);
+  if (ts.isExpressionStatement(statement)) return assigns(statement.expression) ? 'assigns' : 'continues';
+  if (ts.isVariableStatement(statement)) return assigns(statement.declarationList) ? 'assigns' : 'continues';
+  if (ts.isReturnStatement(statement))
+    return statement.expression && assigns(statement.expression) ? 'assigns' : 'exits';
+  // A synchronous throw leaves the caller too, so no read follows that unassigned path.
+  if (ts.isThrowStatement(statement)) return leavesFunction(statement, invoked) ? 'exits' : 'assigns';
+  if (ts.isIfStatement(statement)) return branchOutcome(statement, invoked, assigns);
+  return mayExit(statement, invoked) ? 'exits' : 'continues';
+}
+
+function sequenceOutcome(
+  statements: Iterable<Statement>,
+  invoked: Node,
+  assigns: (root: Node) => boolean,
+): PathOutcome {
+  for (const statement of statements) {
+    const outcome = statementOutcome(statement, invoked, assigns);
+    if (outcome !== 'continues') return outcome;
+  }
+  return 'continues';
+}
+
+// Whether the node writes the declaration: an assignment, or a call of a function expression that assigns it on every
+// path. `executed` holds what has run by the time the code after the enclosing statements does.
+function writesDeclaration(node: Node, declaration: Node, executed: Set<Node>, checker: CheckerAdapter): boolean {
+  if (isPlainAssignment(node)) return assignedDeclarations(node.left, checker).includes(declaration);
+  const invoked = invokedFunction(node);
+  if (!invoked) return false;
+  const assigns = (root: Node): boolean => {
+    let found = false;
+    walkNodes(root, (inner) => {
+      found ||=
+        executed.has(inner) &&
+        ts.findAncestor(inner.parent, ts.isFunctionLike) === invoked &&
+        runsUnconditionally(inner, root) &&
+        writesDeclaration(inner, declaration, executed, checker);
+    });
+    return found;
+  };
+  if (!ts.isBlock(invoked.body)) return assigns(invoked.body);
+  return sequenceOutcome(invoked.body.statements, invoked, assigns) === 'assigns';
+}
+
+// The assignments through which a candidate supplies the value: itself, or those a called function expression runs.
+function suppliedBy(candidate: Node, declaration: Node, executed: Set<Node>, checker: CheckerAdapter): Node[] {
+  if (!writesDeclaration(candidate, declaration, executed, checker)) return [];
+  const invoked = invokedFunction(candidate);
+  if (!invoked) return [candidate];
+  const assignments: Node[] = [];
+  walkNodes(invoked.body, (node) => {
+    if (executed.has(node) && isPlainAssignment(node) && writesDeclaration(node, declaration, executed, checker))
+      assignments.push(node);
+  });
+  return assignments;
+}
+
+// Source order, except that a call or `new` evaluates its arguments before the body of the function expression it runs.
+function runsBefore(read: Node, write: Node): boolean {
+  const shared = ts.findAncestor(read, (ancestor) => isWithin(write, ancestor));
+  if (shared && (ts.isCallExpression(shared) || ts.isNewExpression(shared)) && inlineFunction(shared.expression)) {
+    const isReadInCallee = isWithin(read, shared.expression);
+    if (isReadInCallee !== isWithin(write, shared.expression)) return !isReadInCallee;
+  }
+  return read.end <= write.pos;
+}
+
+// Whether the declaration has no value of its own and the code after the switch reads it before any assignment outside
+// the switch is sure to supply one.
 function leavesUnsetValueRead(
   declaration: Node,
   statement: SwitchStatement,
@@ -267,28 +376,29 @@ function leavesUnsetValueRead(
   // A type that admits undefined says the code already handles the unset case.
   const declaredType = checker.getTypeAtLocation(declaration.name);
   if ((declaredType.flags & undefinedAdmittingFlags) !== 0 || unionAdmitsUndefined(declaredType)) return false;
-  let assignedElsewhere = false;
-  let readAfter = false;
-  const firstReturnEnds = new Map<Node, number>();
+  const reads: Node[] = [];
+  const executed = new Set<Node>();
+  const writeCandidates: Node[] = [];
+  const firstExitEnds = new Map<Node, number>();
   forEachExecutedNode(body, (node) => {
-    if (ts.isReturnStatement(node)) {
-      const owner = ts.findAncestor(node, ts.isFunctionLike);
-      if (owner && owner !== body.parent && !firstReturnEnds.has(owner)) firstReturnEnds.set(owner, node.end);
-    }
-    if (!assignedElsewhere && isPlainAssignment(node) && !isWithin(node, statement.caseBlock)) {
-      // A return in an invoked function can skip its write while execution continues after the call.
-      const hasEarlierReturn = ts.findAncestor(node, (parent) => (firstReturnEnds.get(parent) ?? Infinity) <= node.pos);
-      assignedElsewhere =
-        !hasEarlierReturn &&
-        runsUnconditionally(node, body) &&
-        assignedDeclarations(node.left, checker).includes(declaration);
-    }
+    executed.add(node);
+    const owner = ts.findAncestor(node.parent, ts.isFunctionLike);
+    if (owner && owner !== body.parent && leavesFunction(node, owner) && !firstExitEnds.has(owner))
+      firstExitEnds.set(owner, node.end);
+    // An exit from an invoked function can skip what follows it while execution continues after the call.
+    const isSkippable = (): boolean =>
+      !runsUnconditionally(node, body) ||
+      Boolean(ts.findAncestor(node, (parent) => (firstExitEnds.get(parent) ?? Infinity) <= node.pos));
+    const mayWrite = isPlainAssignment(node) || invokedFunction(node) !== undefined;
+    if (mayWrite && !isWithin(node, statement.caseBlock) && !isSkippable()) writeCandidates.push(node);
     if (!ts.isIdentifier(node) || node.getStart() < statement.end || isAssignmentTarget(node)) return;
     // `typeof value` in a type position names the variable without reading it.
     if (ts.findAncestor(node, ts.isTypeQueryNode)) return;
-    readAfter = readAfter || (readDeclaration(node, checker) === declaration && runsUnconditionally(node, body));
+    if (readDeclaration(node, checker) === declaration && !isSkippable()) reads.push(node);
   });
-  return readAfter && !assignedElsewhere;
+  // Judged after the walk, which has by then collected everything a candidate call runs.
+  const writes = writeCandidates.flatMap((node) => suppliedBy(node, declaration, executed, checker));
+  return reads.some((read) => writes.every((write) => runsBefore(read, write)));
 }
 
 function leavesVariableUnset(statement: SwitchStatement, checker: CheckerAdapter): boolean {

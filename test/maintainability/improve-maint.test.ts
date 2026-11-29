@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import { buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
 import type { TestContext } from 'node:test';
@@ -14,8 +14,7 @@ import * as ts from 'typescript';
 const cli = path.join(import.meta.dirname, '../../bin/loadwise.js');
 
 function project(context: TestContext, files: FileMap) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-improve-maint-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-improve-maint-');
   for (const [name, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
     fs.writeFileSync(path.join(directory, name), content);

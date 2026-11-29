@@ -383,7 +383,13 @@ function urlReferenceEscapes(sink: Node, target: Identifier, checker: CheckerAda
   );
 }
 
-function isAllowedHost(sink: Node, expression: Expression, context: SecurityRuleContext, hostOnly: boolean): boolean {
+function isAllowedHost(
+  sink: Node,
+  expression: Expression,
+  context: SecurityRuleContext,
+  hostOnly: boolean,
+  acceptsCollection?: (condition: CallExpression, checker: CheckerAdapter) => boolean,
+): boolean {
   const { checker } = context;
   const target = stableIdentifier(expression, sink, checker, !hostOnly);
   if (!target) return false;
@@ -407,7 +413,10 @@ function isAllowedHost(sink: Node, expression: Expression, context: SecurityRule
       sameValue(property.expression, target, checker)
     );
   }
-  return isGuardedByCondition(sink, (condition, truth) => checkedAgainstLiteral(condition, truth, matches, checker));
+  return isGuardedByCondition(sink, (condition, truth) => {
+    if (ts.isCallExpression(condition) && acceptsCollection && !acceptsCollection(condition, checker)) return false;
+    return checkedAgainstLiteral(condition, truth, matches, checker);
+  });
 }
 
 // Reject characters the URL parser treats as alternate separators or removes before interpreting
@@ -457,6 +466,10 @@ export {
   hopReason,
   isHostHeader,
   constantDeclaration,
+  stableIdentifier,
+  sameValue,
+  checkedAgainstLiteral,
+  urlReferenceEscapes,
   isContainedPath,
   isAllowedHost,
   isRelativeRedirect,

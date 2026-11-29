@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import ts from 'typescript';
 import { checkTypeSafetyHygiene } from '../../../lib/maintainability/quality/type-safety-hygiene.js';
 import { checkTsconfigStrictness } from '../../../lib/maintainability/quality/tsconfig-strict.js';
@@ -37,6 +37,20 @@ test('focused-test-committed leaves other code alone', () => {
   );
   assert.deepEqual(lines('src/a.test.ts', 'fit(model, data);\nconst only = it.only;', 'focused-test-committed'), []);
   assert.deepEqual(lines('src/a.test.ts', 'cache.only(1);\nstore.test.only(2);', 'focused-test-committed'), []);
+});
+
+test('focused-test-committed leaves mock and helper exports alone', () => {
+  const source = 'export const test = { only: (value: string) => value }; test.only("sample");';
+  for (const file of ['src/__mocks__/fake-runner.ts', 'test-utils/fake-runner.ts']) {
+    assert.deepEqual(lines(file, source, 'focused-test-committed'), []);
+  }
+});
+
+test('focused-test-committed checks explicitly named cases in helper and story folders', () => {
+  const source = "it.only('case', () => {});";
+  for (const file of ['sandbox/worker.spec.ts', 'test-utils/worker.test.ts', 'stories/worker.cy.ts']) {
+    assert.deepEqual(lines(file, source, 'focused-test-committed'), [1], file);
+  }
 });
 
 test('focused-test-committed ignores files that are not tests', () => {
@@ -106,8 +120,7 @@ test('double-type-assertion leaves single and typed casts alone', () => {
 });
 
 function writeTsconfigs(context: TestContext, configs: Record<string, string>): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tsconfig-strict-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'tsconfig-strict-');
   for (const [file, text] of Object.entries(configs)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);

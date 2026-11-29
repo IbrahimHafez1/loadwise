@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
 import { isTempRoot, safeExists } from '../project-root.js';
+import { discoverWorkspaces } from '../workspaces.js';
 import type { SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../types.js';
 
@@ -12,10 +13,42 @@ export interface ExecutionContext {
   reasons: string[];
 }
 
-const TEST_FILE_PATTERN =
-  /(?:[.-]i?(?:spec|test|e2e(?:-ee|-spec)?)\.[cm]?[jt]sx?$|^(?:vitest\.[^/]+\.setup|jest\.setup)\.[cm]?[jt]sx?$|playwright[^/]*\.[cm]?[jt]sx?$)/i;
-const TEST_PATH_PATTERN =
-  /(?:^|\/)(?:e2e|tests?|__tests__|integration-tests?|[\w-]*test-utils|sandbox|fixtures?|__fixtures__|__mocks__|__stories__|stories|[\w-]*evals?|evaluations?|playwright|quality\/(?:testing|environments))\//i;
+export type TestPathKind = 'test-file' | 'test-directory' | 'fixture' | 'helper' | 'e2e';
+
+const TEST_FILE_PATTERN = /[.-](?:i?(?:spec|test)|int-spec|test-d)\.[cm]?[jt]sx?$/i;
+const TEST_DIRECTORY_PATTERN = /(?:^|\/)(?:tests?|specs?|__tests__|integration-tests?|test-d|type-tests|dtslint)\//i;
+const TEST_FIXTURE_PATTERN = /(?:^|\/)(?:fixtures?|__fixtures__|__mocks__|__stories__|stories)\//i;
+const TEST_HELPER_DIRECTORY_PATTERN = /(?:^|\/)(?:(?:[\w-]+-)?(?:test-utils|evals?)|sandbox|evaluations?)\//i;
+const NESTED_FIXTURE_DIRECTORY = /(?:^|\/)(?:fixtures?|__fixtures__|__tests__|__mocks__)\//i;
+const QUALITY_WORKSPACE_ROLE = /(?:^|\/)(quality\/(?:testing|environments)(?:\/.*)?)$/i;
+const TEST_HELPER_FILE_PATTERN =
+  /(?:^(?:vitest\.[^/]+\.setup|jest\.setup|playwright(?:-ct)?\.(?:config|setup))|(?:^|[._-])test[-_.]?(?:helpers?|utils?|setup|fixtures?))\.[cm]?[jt]sx?$/i;
+const E2E_FILE_PATTERN = /[.-](?:ie2e|e2e(?:-ee|-spec|-test)?|cy)\.[cm]?[jt]sx?$/i;
+const E2E_DIRECTORY_PATTERN = /(?:^|\/)(?:e2e|cypress|playwright)\//i;
+
+export function hasTestCaseFileName(file: string): boolean {
+  return TEST_FILE_PATTERN.test(file) || E2E_FILE_PATTERN.test(file);
+}
+
+/** Classifies a path relative to its project, so ancestor directories do not influence the result. */
+export function testPathKind(file: string): TestPathKind | undefined {
+  const normalized = normalizeSlashes(file);
+  const baseName = path.posix.basename(normalized);
+  if (TEST_FIXTURE_PATTERN.test(normalized)) return 'fixture';
+  if (TEST_HELPER_DIRECTORY_PATTERN.test(normalized) || TEST_HELPER_FILE_PATTERN.test(baseName)) return 'helper';
+  if (E2E_FILE_PATTERN.test(baseName) || E2E_DIRECTORY_PATTERN.test(normalized)) return 'e2e';
+  if (TEST_FILE_PATTERN.test(baseName)) return 'test-file';
+  if (TEST_DIRECTORY_PATTERN.test(normalized)) return 'test-directory';
+}
+
+export function testPathKindInProject(
+  file: string,
+  relativeToScan?: (file: string) => string,
+): TestPathKind | undefined {
+  if (!path.isAbsolute(file)) return testPathKind(file);
+  if (relativeToScan && !findPackageRoot(path.dirname(file))) return testPathKind(relativeToScan(file));
+  return workspaceScopeForFile(file).testKind;
+}
 
 const CLI_TOOLING_PATH_PATTERN =
   /(?:^|\/)(?:tools?|scripts?|codemods?|release-notes[^/]*|bundler|startup)\/|(?:^|\/)(?:src|cli)\/commands?\//i;
@@ -60,6 +93,7 @@ const SERVER_PACKAGE_DEPS =
 const UI_PACKAGE_DEPS = /^(?:react|react-dom|vue|svelte|preact|solid-js|@angular\/core)$/;
 
 const PROJECT_MARKERS = ['package.json', 'tsconfig.json', 'jsconfig.json', '.git'];
+const WORKSPACE_BOUNDARY_MARKERS = ['package.json', 'pnpm-workspace.yaml', 'lerna.json', '.git'];
 
 interface PackageProfile {
   bins: Set<string>;
@@ -77,7 +111,12 @@ interface CachedExecutionContext {
   result: ExecutionContext;
   root: string | undefined;
   profile: PackageProfile | undefined;
-  scoped: string;
+  scopedPath: string;
+}
+
+interface WorkspaceFileScope {
+  scopedPath: string;
+  testKind: TestPathKind | undefined;
 }
 
 const cache = new WeakMap<SourceFile, CachedExecutionContext>();
@@ -86,25 +125,20 @@ const packageProfileCache = new Map<string, CachedPackageProfile>();
 // against the manifest. Each root is stat'd once per synchronous task, which covers a whole scan.
 const verifiedProfileRoots = new Set<string>();
 const packageRootCache = new Map<string, string | undefined>();
-const workspaceSubpackageCache = new Map<string, boolean>();
-const workspaceScopedPathCache = new Map<string, string>();
+const workspaceProjectRoots = new Map<string, string>();
+const workspacePackagePrefixes = new Map<string, string>();
+const declaredWorkspaceDirectories = new Map<string, ReadonlySet<string>>();
+const workspaceFileScopes = new Map<string, WorkspaceFileScope>();
 const relativeProjectPathCache = new Map<string, string>();
 
-function hasAncestorPackageJson(directory: string): boolean {
-  if (workspaceSubpackageCache.has(directory)) return workspaceSubpackageCache.get(directory) === true;
-  let found = false;
+function ancestorWithMarker(directory: string, markers: readonly string[]): string | undefined {
   let current = path.dirname(directory);
   while (current !== directory && !isTempRoot(current)) {
-    if (safeExists(path.join(current, 'package.json'))) {
-      found = true;
-      break;
-    }
+    if (markers.some((marker) => safeExists(path.join(current, marker)))) return current;
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;
   }
-  workspaceSubpackageCache.set(directory, found);
-  return found;
 }
 
 function relativePathInProject(fileName: string): string {
@@ -117,31 +151,98 @@ function relativePathInProject(fileName: string): string {
   return rel;
 }
 
-// Inside a monorepo workspace subpackage (a package with a workspace package.json above it),
-// prepend the package directory name (and `quality/` if directly under `quality/`) so workspace
-// package roles like `medusa-test-utils`, `agent-evals`, `tests`, `sandbox`, `playwright`,
-// `quality/environments`, and `release-notes-generator` stay visible without leaking an unrelated
-// ancestor directory onto standalone projects.
-function workspaceScopedPath(fileName: string): string {
-  const cached = workspaceScopedPathCache.get(fileName);
+// A config without a manifest is its own project unless its location supplies test ownership.
+function workspaceProjectRoot(projectRoot: string): string {
+  const cached = workspaceProjectRoots.get(projectRoot);
   if (cached !== undefined) return cached;
-  const resolved = path.resolve(fileName);
-  const root = findPackageRoot(path.dirname(resolved));
-  let result: string;
-  if (!root) {
-    result = normalizeSlashes(path.basename(resolved));
-  } else {
-    const rel = normalizeSlashes(path.relative(root, resolved));
-    if (!hasAncestorPackageJson(root)) {
-      result = rel;
-    } else {
-      const pkgName = path.basename(root);
-      const parentName = path.basename(path.dirname(root));
-      result = parentName.toLowerCase() === 'quality' ? `${parentName}/${pkgName}/${rel}` : `${pkgName}/${rel}`;
+  let root = projectRoot;
+  while (!safeExists(path.join(root, 'package.json')) && !safeExists(path.join(root, '.git'))) {
+    const parent = path.dirname(root);
+    const outer = parent === root ? undefined : findPackageRoot(parent);
+    if (!outer) {
+      root = projectRoot;
+      break;
     }
+    root = outer;
   }
-  workspaceScopedPathCache.set(fileName, result);
-  return result;
+  if (root !== projectRoot) {
+    const configPath = normalizeSlashes(path.relative(root, projectRoot)) + '/';
+    if (!NESTED_FIXTURE_DIRECTORY.test(configPath) && !declaredHelperWorkspaceRole(root)) root = projectRoot;
+  }
+  workspaceProjectRoots.set(projectRoot, root);
+  return root;
+}
+
+function isDeclaredWorkspace(boundary: string, directory: string): boolean {
+  let directories = declaredWorkspaceDirectories.get(boundary);
+  if (!directories) {
+    try {
+      const { packages, withoutConfig } = discoverWorkspaces(boundary);
+      directories = new Set([...packages, ...withoutConfig].map((workspace) => workspace.directory));
+    } catch {
+      // Contextual classification requires a readable declaration.
+      directories = new Set();
+    }
+    declaredWorkspaceDirectories.set(boundary, directories);
+  }
+  return directories.has(directory);
+}
+
+function declaredHelperWorkspaceRole(directory: string): string | undefined {
+  const packageName = path.basename(directory);
+  const helperName = TEST_HELPER_DIRECTORY_PATTERN.test(packageName + '/') ? packageName : undefined;
+  if (
+    (!helperName && !QUALITY_WORKSPACE_ROLE.test(normalizeSlashes(directory))) ||
+    safeExists(path.join(directory, '.git'))
+  )
+    return;
+  let boundary = ancestorWithMarker(directory, WORKSPACE_BOUNDARY_MARKERS);
+  while (boundary) {
+    const role = QUALITY_WORKSPACE_ROLE.exec(normalizeSlashes(path.relative(boundary, directory)))?.[1] ?? helperName;
+    if (role && isDeclaredWorkspace(boundary, directory)) return role;
+    if (safeExists(path.join(boundary, '.git'))) return;
+    boundary = ancestorWithMarker(boundary, WORKSPACE_BOUNDARY_MARKERS);
+  }
+}
+
+// A package basename keeps roles such as test-utils and release-notes-generator visible. Quality
+// helpers can sit deeper in the workspace, so keep their declared role without using an ambient path.
+function workspacePackagePrefix(root: string): string {
+  const cached = workspacePackagePrefixes.get(root);
+  if (cached !== undefined) return cached;
+  const role =
+    declaredHelperWorkspaceRole(root) ?? (ancestorWithMarker(root, ['package.json']) ? path.basename(root) : '');
+  const prefix = role ? `${role}/` : '';
+  workspacePackagePrefixes.set(root, prefix);
+  return prefix;
+}
+
+function workspaceScopeForFile(fileName: string): WorkspaceFileScope {
+  const cached = workspaceFileScopes.get(fileName);
+  if (cached !== undefined) return cached;
+  if (workspaceFileScopes.size === 0) {
+    // Rules share membership within a synchronous analysis batch. A later batch can see a changed declaration.
+    queueMicrotask(() => {
+      declaredWorkspaceDirectories.clear();
+      workspacePackagePrefixes.clear();
+      workspaceFileScopes.clear();
+    });
+  }
+  const resolved = path.resolve(fileName);
+  const projectRoot = findPackageRoot(path.dirname(resolved));
+  const root = projectRoot && workspaceProjectRoot(projectRoot);
+  const prefix = root ? workspacePackagePrefix(root) : '';
+  const scopedPath = prefix + normalizeSlashes(root ? path.relative(root, resolved) : path.basename(resolved));
+  const pathKind = testPathKind(scopedPath);
+  const testKind = pathKind !== 'fixture' && QUALITY_WORKSPACE_ROLE.test(prefix) ? 'helper' : pathKind;
+  const scope = { scopedPath, testKind };
+  workspaceFileScopes.set(fileName, scope);
+  return scope;
+}
+
+function workspaceScopedPath(fileName: string, relativeToScan?: (file: string) => string): string {
+  if (relativeToScan && !findPackageRoot(path.dirname(path.resolve(fileName)))) return relativeToScan(fileName);
+  return workspaceScopeForFile(fileName).scopedPath;
 }
 
 function findPackageRoot(directory: string): string | undefined {
@@ -157,8 +258,7 @@ function findPackageRoot(directory: string): string | undefined {
   if (packageRootCache.size === 0) {
     queueMicrotask(() => {
       packageRootCache.clear();
-      workspaceSubpackageCache.clear();
-      workspaceScopedPathCache.clear();
+      workspaceProjectRoots.clear();
       relativeProjectPathCache.clear();
     });
   }
@@ -285,17 +385,10 @@ function isVendoredMinified(fileName: string): boolean {
 function classifyTestOrCli(
   sourceFile: SourceFile,
   relative: string,
-  scoped: string,
+  { scopedPath, testKind }: WorkspaceFileScope,
   profile: PackageProfile | undefined,
 ): ExecutionContext | undefined {
-  const normalized = normalizeSlashes(sourceFile.fileName);
-  const baseName = path.posix.basename(normalized);
-  if (
-    TEST_FILE_PATTERN.test(baseName) ||
-    TEST_PATH_PATTERN.test(relative) ||
-    TEST_PATH_PATTERN.test(scoped) ||
-    /(?:^|\/)quality\/(?:testing|environments)\//i.test(normalized)
-  ) {
+  if (testKind) {
     return { runtime: 'test-fixture', reasons: ['test-fixture path or filename'] };
   }
   const reasons: string[] = [];
@@ -306,8 +399,8 @@ function classifyTestOrCli(
   if (profile?.hasBin && !profile.hasServerDeps) reasons.push('CLI-only package manifest');
   if (
     CLI_TOOLING_PATH_PATTERN.test(relative) ||
-    CLI_TOOLING_PATH_PATTERN.test(scoped) ||
-    CREATE_PACKAGE_PATTERN.test(scoped)
+    CLI_TOOLING_PATH_PATTERN.test(scopedPath) ||
+    CREATE_PACKAGE_PATTERN.test(scopedPath)
   ) {
     reasons.push('cli/tooling path');
   }
@@ -350,16 +443,16 @@ export function classifyExecutionContext(
 ): ExecutionContext {
   const pkgRoot = findPackageRoot(path.dirname(path.resolve(sourceFile.fileName)));
   const profile = pkgRoot ? packageProfileForRoot(pkgRoot) : undefined;
-  const scoped = workspaceScopedPath(sourceFile.fileName);
+  const scope = workspaceScopeForFile(sourceFile.fileName);
   const existing = cache.get(sourceFile);
-  if (existing && existing.root === pkgRoot && existing.profile === profile && existing.scoped === scoped) {
+  if (existing?.scopedPath === scope.scopedPath && existing.root === pkgRoot && existing.profile === profile) {
     return existing.result;
   }
   const relative = relativePathInProject(sourceFile.fileName);
   const result =
-    classifyTestOrCli(sourceFile, relative, scoped, profile) ??
-    classifyBrowserOrServer(sourceFile, relative, scoped, profile, program);
-  cache.set(sourceFile, { result, root: pkgRoot, profile, scoped });
+    classifyTestOrCli(sourceFile, relative, scope, profile) ??
+    classifyBrowserOrServer(sourceFile, relative, scope.scopedPath, profile, program);
+  cache.set(sourceFile, { result, root: pkgRoot, profile, scopedPath: scope.scopedPath });
   return result;
 }
 
