@@ -403,7 +403,39 @@ test('uncaught-exception-continues orders fulfilled Promise reactions with queue
   ].join('\n');
   assert.deepEqual(
     scanHandler(source).map(({ line }) => line),
-    [3, 4],
+    [4],
+  );
+});
+
+test('uncaught-exception-continues stays quiet when a later write may outlast a queued clear', () => {
+  const clear = 'queueMicrotask(() => { process.exitCode = undefined; });';
+  const asyncMark = 'async function mark() { await 0; process.exitCode = 1; }';
+  const quiet = [
+    `${asyncMark} ${clear} mark();`,
+    `queueMicrotask(() => { process.nextTick(() => { process.exitCode = 1; }); }); ${clear}`,
+    `process.nextTick(async () => { await 0; process.exitCode = 1; }); ${clear}`,
+    `setTimeout(() => { process.exitCode = 1; }); queueMicrotask(async () => { await 0; process.exitCode = undefined; });`,
+    `setTimeout(() => { process.exitCode = 1; }, 0); ${clear} process.exitCode = 1;`,
+    `const mark = () => { process.exitCode = 1; }; ${clear} setImmediate(mark);`,
+    `queueMicrotask(() => { setTimeout(() => { process.exitCode = 1; }); }); ${clear}`,
+    `queueMicrotask(async () => { await 0; process.exitCode = 1; }); ${clear} process.exitCode = 1;`,
+    `const mark = () => { process.exitCode = 1; }; queueMicrotask(async () => { await 0; mark(); }); ${clear}`,
+  ];
+  const reported = [
+    `process.exitCode = 1; ${clear}`,
+    `process.nextTick(() => { process.exitCode = 1; }); ${clear}`,
+    `${asyncMark} mark(); ${clear}`,
+    `setTimeout(() => { process.exitCode = 1; }); queueMicrotask(() => { process.exitCode = undefined; setTimeout(() => { process.exitCode = undefined; }); });`,
+    `setTimeout(() => { console.error('later'); }); process.exitCode = 1; ${clear}`,
+    `queueMicrotask(async () => { process.exitCode = 1; await 0; }); ${clear}`,
+    `queueMicrotask(async () => { await 0; }); queueMicrotask(() => { process.exitCode = 1; }); ${clear}`,
+  ];
+  const source = [...quiet, ...reported]
+    .map((body) => `process.on('uncaughtException', () => { ${body} });`)
+    .join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    reported.map((_body, index) => quiet.length + index + 1),
   );
 });
 

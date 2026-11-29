@@ -26,6 +26,7 @@ const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener',
 // Calls that end the process or start its shutdown, however the project names them.
 const shutdownCallName = /exit|shutdown|terminate|abort|kill|crash|die|stop|close|destroy/i;
 const promiseReactionName = /^(?:then|catch|finally)$/;
+const timerCallName = /^set(?:Timeout|Interval|Immediate)$/;
 // Callbacks handed to these run after the surrounding try block has finished, so an enclosing catch cannot see them.
 const deferredCallName = /^(?:setTimeout|setInterval|setImmediate|nextTick|queueMicrotask|then|catch|finally|on|once)$/;
 
@@ -249,7 +250,15 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
     callSites: readonly CallExpression[];
     inExitCodeValue: boolean;
     swallowed: boolean;
+    runsLater: boolean;
   }[] = [];
+  // A timer, an unmodeled callback or code resumed after `await` behind queued work may run after the whole queue, so
+  // an exit status it sets can outlast a queued clear that is replayed after it.
+  let runsLater = false;
+  let scheduler: string | undefined;
+  let setsStatusLater = false;
+  let drainingQueue = false;
+  let queueClearsStatus = false;
   // The source span bounds the cost of modeling repeated nested registrations without capping shallow siblings at a fixed width.
   const nestedMicrotaskBudget = handler.end - handler.pos;
   let nestedMicrotasks = 0;
@@ -271,7 +280,30 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
       }
       nestedMicrotasks++;
     }
-    pendingMicrotasks.push({ callback, callSites: [...microtaskCallSites, call], inExitCodeValue, swallowed });
+    const callSites = [...microtaskCallSites, call];
+    pendingMicrotasks.push({ callback, callSites, inExitCodeValue, swallowed, runsLater });
+  };
+  // Lateness gained inside a function, by being scheduled or by awaiting, ends with that function.
+  const withinFunction = (scheduledBy: string | undefined, walk: () => void): void => {
+    const callerRunsLater = runsLater;
+    const callerScheduler = scheduler;
+    if (scheduledBy !== undefined) {
+      scheduler = scheduledBy;
+      // `nextTick` runs before queued microtasks unless a microtask registers it.
+      runsLater ||= scheduledBy !== 'nextTick' || drainingQueue;
+    }
+    walk();
+    runsLater = callerRunsLater;
+    scheduler = callerScheduler;
+  };
+  const recordExitCodeWrite = (assignment: BinaryExpression): void => {
+    exitCodeRetained = !clearsExitCode(assignment, checker);
+    if (exitCodeRetained) setsStatusLater ||= runsLater;
+    else if (drainingQueue) {
+      queueClearsStatus = true;
+      // A timer registered from the queue fires after the earlier ones, so its clear replaces their status.
+      if (timerCallName.test(scheduler ?? '')) setsStatusLater = false;
+    }
   };
   const visitChildren = (node: Node, swallowed: boolean, inExitCodeValue = false): void => {
     ts.forEachChild(node, (child) => {
@@ -287,22 +319,25 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
         ts.isFunctionLike(unwrapExpression(node.arguments[0]))
       )
         return;
-      visit(
-        child,
-        isPromiseExecutor(child, checker) ||
-          promiseReactionName.test(callbackName ?? '') ||
-          isAsyncFunction(child) ||
-          (swallowed && callbackName === undefined),
-        inExitCodeValue,
-      );
+      const walk = (): void =>
+        visit(
+          child,
+          isPromiseExecutor(child, checker) ||
+            promiseReactionName.test(callbackName ?? '') ||
+            isAsyncFunction(child) ||
+            (swallowed && callbackName === undefined),
+          inExitCodeValue,
+        );
+      if (ts.isFunctionLike(child)) withinFunction(callbackName, walk);
+      else walk();
     });
   };
-  const visitHelper = (helper: Node, swallowed: boolean, inExitCodeValue = false): void => {
+  const visitHelper = (helper: Node, swallowed: boolean, inExitCodeValue = false, scheduledBy?: string): void => {
     const helperSwallowsThrows = swallowed || isAsyncFunction(helper);
     const visitedHelpers = helperSwallowsThrows ? visitedSwallowedHelpers : visitedEscapingHelpers;
     if (visitedHelpers.has(helper)) return;
     visitedHelpers.add(helper);
-    visitChildren(helper, helperSwallowsThrows, inExitCodeValue);
+    withinFunction(scheduledBy, () => visitChildren(helper, helperSwallowsThrows, inExitCodeValue));
   };
   const visitScheduledHelpers = (call: CallExpression, inExitCodeValue: boolean): void => {
     const queuedKind = queuedCallbackKind(call);
@@ -315,7 +350,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
     // A named function handed to a scheduler runs later, like an inline callback.
     for (const argument of callbackArguments(call, name)) {
       const scheduled = localFunction(argument, handler, checker);
-      if (scheduled) visitHelper(scheduled, promiseReactionName.test(name));
+      if (scheduled) visitHelper(scheduled, promiseReactionName.test(name), false, name);
     }
   };
   const visit = (node: Node, swallowed: boolean, inExitCodeValue = false): void => {
@@ -323,7 +358,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
     if (ts.isThrowStatement(node) && !swallowed) ends = true;
     else if (isExitCodeAssignment(node, checker)) {
       visit(node.right, swallowed, true);
-      if (!ends) exitCodeRetained = !clearsExitCode(node, checker);
+      if (!ends) recordExitCodeWrite(node);
     } else if (ts.isCallExpression(node) && shutdownCallName.test(calleeName(node) ?? '')) ends = true;
     else if (ts.isTryStatement(node)) {
       const cancelsThrow = finallyReturns(node);
@@ -333,6 +368,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
     } else {
       if (ts.isCallExpression(node)) visitScheduledHelpers(node, inExitCodeValue);
       visitChildren(node, swallowed, inExitCodeValue);
+      if (ts.isAwaitExpression(node)) runsLater ||= pendingMicrotasks.length > 0 || scheduler !== undefined;
       if (!ends && ts.isCallExpression(node)) {
         const callee = localFunction(node.expression, handler, checker);
         if (callee) visitHelper(callee, swallowed);
@@ -341,14 +377,19 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
   };
   visitChildren(handler, isAsyncFunction(handler));
   // Queued microtasks run after the handler's synchronous writes, in the order they were queued.
-  for (const { callback, callSites, inExitCodeValue, swallowed } of pendingMicrotasks) {
+  drainingQueue = true;
+  for (const { callback, callSites, inExitCodeValue, swallowed, runsLater: queuedLater } of pendingMicrotasks) {
     if (ends) break;
     microtaskCallSites = callSites;
+    runsLater = queuedLater;
+    scheduler = undefined;
     visitedSwallowedHelpers.clear();
     visitedEscapingHelpers.clear();
     visitHelper(callback, swallowed, inExitCodeValue);
   }
-  return ends || (queueComplete ? exitCodeRetained : undefined);
+  if (ends) return true;
+  const orderUnknown = !exitCodeRetained && setsStatusLater && queueClearsStatus;
+  return queueComplete && !orderUnknown ? exitCodeRetained : undefined;
 }
 
 // The handler's code when it is written in place or is a function, method or property of this file; undefined when it
