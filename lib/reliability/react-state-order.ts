@@ -1,7 +1,10 @@
-// What the syntax alone shows about which parts of a function run, in what order, and which of them exclude others.
+// Which parts of a function run, in what order, and what may stop evaluation.
 import { ts } from '../performance/engine/compiler.js';
 import { neverEvaluatesRight, unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { isLoop, isStableBinding } from './react-state-setter.js';
+import { memberSymbol, outermostWrapper } from './callback-completion.js';
+import { readsGetter } from './react-state-aliases.js';
+import { isLoop, isStableBinding, mayThrow } from './react-state-setter.js';
+import { isAccess, isAssignmentOperator } from './source-helpers.js';
 import type { CallExpression, Expression, Node } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
@@ -14,6 +17,39 @@ function destructures(node: Node): boolean {
     if (ts.isObjectLiteralExpression(target) || ts.isArrayLiteralExpression(target)) return true;
   }
   return Boolean(ts.forEachChild(node, (child) => destructures(child) || undefined));
+}
+
+// The receiver and key of a plain assignment are evaluated, but the target property's value is not read.
+function isSimpleAssignmentTarget(node: Node): boolean {
+  const target = outermostWrapper(node);
+  const assignment = target.parent;
+  return (
+    ts.isBinaryExpression(assignment) &&
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    assignment.left === target
+  );
+}
+
+function invokesPropertySetter(node: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isBinaryExpression(node) || !isAssignmentOperator(node.operatorToken.kind)) return false;
+  const target = unwrapExpression(node.left);
+  if (!isAccess(target)) return false;
+  return memberSymbol(target, checker)?.declarations?.some(ts.isSetAccessorDeclaration) ?? false;
+}
+
+// Whether an operation reads a getter or evaluates an operand that can throw before the operation takes effect.
+function settlementMayThrowBeforeEffect(operation: Node, checker: CheckerAdapter): boolean {
+  if (isAccess(operation) && readsGetter(operation, checker)) return true;
+  const reaches = (operand: Node): true | undefined => {
+    if (ts.isFunctionLike(operand)) return;
+    return (
+      mayThrow(operand) ||
+      invokesPropertySetter(operand, checker) ||
+      (isAccess(operand) && !isSimpleAssignmentTarget(operand) && readsGetter(operand, checker)) ||
+      ts.forEachChild(operand, reaches)
+    );
+  };
+  return Boolean(ts.forEachChild(operation, reaches));
 }
 
 function isShortCircuit(operator: number): boolean {
@@ -107,5 +143,14 @@ function followsInSameList(node: Node, statement: Node): boolean {
   return isList && statement.end <= node.pos && node.end <= list.end;
 }
 
-export { destructures, exclusiveBranches, followsInSameList, forEachInRunningOrder, guardOf, mayBeSkipped };
+export {
+  destructures,
+  exclusiveBranches,
+  followsInSameList,
+  forEachInRunningOrder,
+  guardOf,
+  invokesPropertySetter,
+  mayBeSkipped,
+  settlementMayThrowBeforeEffect,
+};
 export type { ExclusiveBranches };

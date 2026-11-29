@@ -10,7 +10,6 @@ import {
   isMemberReceiver,
   isNeverCalled,
   mayRunAfterSiblings,
-  memberSymbol,
   outermostWrapper,
   promiseStepOf,
   promiseStepSettlement,
@@ -22,7 +21,6 @@ import {
   forgetWritten,
   mayReferToItself,
   mutatedSymbolOf,
-  readsGetter,
   recordAlias,
   stateSymbolOfRoot,
   tryPath,
@@ -35,7 +33,9 @@ import {
   followsInSameList,
   forEachInRunningOrder,
   guardOf,
+  invokesPropertySetter,
   mayBeSkipped,
+  settlementMayThrowBeforeEffect,
 } from './react-state-order.js';
 import type { ExclusiveBranches } from './react-state-order.js';
 import { isLoop, mayBeReboundBeforeRunning, mayThrow, stateSetterCalledBy } from './react-state-setter.js';
@@ -63,7 +63,7 @@ import {
 } from './switch-fallthrough.js';
 import type { CaseValue, CaseWrites, Fallthrough, Subject } from './switch-fallthrough.js';
 import { walkNodes } from './walk.js';
-import { findingAt, isAccess, isAssignmentOperator } from './source-helpers.js';
+import { findingAt } from './source-helpers.js';
 import type {
   Block,
   CallExpression,
@@ -78,39 +78,6 @@ import type {
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
 // --- react-state-mutated-in-place ---
-
-// The receiver and key of a plain assignment are evaluated, but the target property's value is not read.
-function isSimpleAssignmentTarget(node: Node): boolean {
-  const target = outermostWrapper(node);
-  const assignment = target.parent;
-  return (
-    ts.isBinaryExpression(assignment) &&
-    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    assignment.left === target
-  );
-}
-
-function invokesPropertySetter(node: Node, checker: CheckerAdapter): boolean {
-  if (!ts.isBinaryExpression(node) || !isAssignmentOperator(node.operatorToken.kind)) return false;
-  const target = unwrapExpression(node.left);
-  if (!isAccess(target)) return false;
-  return memberSymbol(target, checker)?.declarations?.some(ts.isSetAccessorDeclaration) ?? false;
-}
-
-// Whether an operation reads a getter or evaluates an operand that can throw before the operation takes effect.
-function settlementMayThrowBeforeEffect(operation: Node, checker: CheckerAdapter): boolean {
-  if (isAccess(operation) && readsGetter(operation, checker)) return true;
-  const reaches = (operand: Node): true | undefined => {
-    if (ts.isFunctionLike(operand)) return;
-    return (
-      mayThrow(operand) ||
-      invokesPropertySetter(operand, checker) ||
-      (isAccess(operand) && !isSimpleAssignmentTarget(operand) && readsGetter(operand, checker)) ||
-      ts.forEachChild(operand, reaches)
-    );
-  };
-  return Boolean(ts.forEachChild(operation, reaches));
-}
 
 function replaceMembers<Member>(target: Set<Member>, next: Set<Member>) {
   target.clear();
