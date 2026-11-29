@@ -1398,7 +1398,9 @@ test('react-state-mutated-in-place runs iteration callbacks on untyped state', (
       },
       options,
     );
-  assert.deepEqual(reports('[]'), mutationRule);
+  // The receiver needs an element, or the callback never runs.
+  assert.deepEqual(reports('[1]'), mutationRule);
+  assert.deepEqual(reports("JSON.parse('[1]')"), mutationRule);
   assert.deepEqual(reports('window.stream'), mutationRule);
 });
 
@@ -1476,7 +1478,7 @@ test('react-state-mutated-in-place skips a logical assignment to a property of o
 
 test('react-state-mutated-in-place does not trust an untyped method that the file assigns', () => {
   const push = "() => items['push'](item)";
-  const queue = "const queue = JSON.parse('{}');";
+  const queue = "const queue = JSON.parse('[1]');";
   const deferred = '(callback: () => void) => queueMicrotask(callback)';
   assertMutationReports(
     [
@@ -1521,7 +1523,7 @@ test('react-state-mutated-in-place skips a logical assignment to a property of o
 
 test('react-state-mutated-in-place follows const aliases of an object whose method the file assigns', () => {
   const push = "() => items['push'](item)";
-  const names = "const queue = JSON.parse('{}'); const alias = queue; const nested = alias;";
+  const names = "const queue = JSON.parse('[1]'); const alias = queue; const nested = alias;";
   const run = (name: string) => `${name}.forEach(${push}); setItems(items);`;
   const assign = (name: string) => `${name}.forEach = (callback: () => void) => queueMicrotask(callback);`;
   assertMutationReports(
@@ -1529,8 +1531,8 @@ test('react-state-mutated-in-place follows const aliases of an object whose meth
       `${names} ${run('nested')}`,
       `${names} const other = JSON.parse('[]'); ${assign('other')} ${run('alias')}`,
       `${names} { const alias = JSON.parse('[]'); ${assign('alias')} } ${run('queue')}`,
-      `let queue = JSON.parse('{}'); const alias = queue; queue = JSON.parse('[]'); ${assign('alias')} ${run('queue')}`,
-      `const queue = JSON.parse('{}'); let alias = queue; alias = JSON.parse('[]'); ${assign('alias')} ${run('queue')}`,
+      `let queue = JSON.parse('{}'); const alias = queue; queue = JSON.parse('[1]'); ${assign('alias')} ${run('queue')}`,
+      `const queue = JSON.parse('[1]'); let alias = queue; alias = JSON.parse('[]'); ${assign('alias')} ${run('queue')}`,
       `const first: any = second; const second: any = first; ${run('second')}`,
     ],
     [
@@ -1712,4 +1714,64 @@ test('react-state-mutated-in-place follows the target of a jump inside a switch 
     afterAll(choose('switch (items.length) { default: break; } return;')),
   ])
     assert.deepEqual(updateReports(statements), [], statements);
+});
+
+test('react-state-mutated-in-place does not trust a typed array method that the file assigns', () => {
+  const work = 'const work: number[] = [1];';
+  const assign = (name: string) => `${name}.forEach = (callback: () => void) => queueMicrotask(callback);`;
+  const run = "work.forEach(() => items['push'](item)); setItems(items);";
+  assertMutationReports(
+    [`${work} ${run}`, `${work} const other: number[] = [1]; ${assign('other')} ${run}`],
+    [`${work} ${assign('work')} ${run}`, `${work} const alias = work; ${assign('alias')} ${run}`],
+  );
+});
+
+test('react-state-mutated-in-place keeps a ??= proof through a parenthesized setter', () => {
+  const reports = (statements: string) =>
+    stateReports('({ count: 1 })', `items.count ??= 1; ${statements} setItems(items);`);
+  for (const call of ['(setItems)(items);', '((setItems))((items));']) assert.deepEqual(reports(call), [], call);
+  assert.deepEqual(reports('(setItems)({ count: item });'), mutationRule);
+  assert.deepEqual(reports('register((setItems));'), mutationRule);
+});
+
+test('react-state-mutated-in-place does not take a getter result for part of state', () => {
+  const getter = '({ get rows() { return [{ id: 0 }]; } })';
+  const data = '({ rows: [{ id: 0 }] })';
+  for (const write of [
+    "items.rows['push']({ id: item });",
+    "items['rows' as const].push({ id: item });",
+    'items.rows[0] = { id: item };',
+    'items.rows[0].id++;',
+  ]) {
+    assert.deepEqual(stateReports(getter, `${write} setItems(items);`), [], write);
+    assert.deepEqual(stateReports(data, `${write} setItems(items);`), mutationRule, write);
+  }
+  // Writing a member that has an accessor pair still changes the object that holds it.
+  const accessor = '({ stored: 0, get count() { return this.stored; }, set count(next) { this.stored = next; } })';
+  assert.deepEqual(stateReports(accessor, 'items.count = item; setItems(items);'), mutationRule);
+});
+
+test('react-state-mutated-in-place needs a built-in collection method', () => {
+  for (const name of ['Map', 'Set', 'WeakMap', 'WeakSet']) {
+    const source = (declaration: string) => `${reactImport}export function View() {
+      ${declaration}
+      const [items, setItems] = useState(new ${name}<any, any>());
+      function update() { items['delete']({}); setItems(items); }
+      return null;
+    }`;
+    assert.deepEqual(ruleIds(source('')), mutationRule, name);
+    assert.deepEqual(ruleIds(source(`class ${name}<Key, Value> { delete(key: object) {} }`)), [], `local ${name}`);
+  }
+});
+
+test('react-state-mutated-in-place reads a wrapped literal key in a logical assignment', () => {
+  const reports = (type: string, key: string) =>
+    stateReports(`<${type}>({ flag: true })`, `items[${key}] ||= true; setItems(items);`);
+  for (const key of ["'flag' as const", "('flag')", "'flag'!"]) {
+    assert.deepEqual(reports('{ flag: true }', key), [], key);
+    for (const type of ['{ flag: boolean }', '{ flag?: true }', 'Record<string, boolean>'])
+      assert.deepEqual(reports(type, key), mutationRule, `${type}: ${key}`);
+  }
+  // Asserting the key to another name does not change which property is read.
+  assert.deepEqual(reports('{ flag: true; other: boolean }', "'other' as 'flag'"), mutationRule);
 });

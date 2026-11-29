@@ -10,7 +10,7 @@ import {
   isMemberReceiver,
   isNeverCalled,
   mayRunAfterSiblings,
-  memberNode,
+  memberSymbol,
   synchronousPrefixEnd,
 } from './callback-completion.js';
 import { isAlwaysInState } from './react-state-initial.js';
@@ -66,6 +66,8 @@ const indexedListOwner = /^(?:(?:Readonly)?Array|(?:Big)?(?:Int|Uint|Float)\d+(?
 // Map and Set methods that change the collection they are called on.
 const mutatingCollectionMethods = new Set(['set', 'add', 'delete', 'clear']);
 const collectionTypeNames = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
+// The default library interfaces that declare those methods.
+const collectionOwner = /^(?:Weak)?(?:Map|Set)$/;
 
 // --- react-state-mutated-in-place ---
 
@@ -95,10 +97,20 @@ function tryPath(aliases: Aliases, walkPath: () => void): Map<object, object | u
   return outcome;
 }
 
+// A getter may build a new value on every read, so what is read through one is not known to be part of state.
+function readsGetter(access: AccessExpression, checker: CheckerAdapter): boolean {
+  if (staticMemberName(access) === undefined) return false;
+  const declarations = memberSymbol(access, checker)?.declarations ?? [];
+  return declarations.some((declaration: Node) => ts.isGetAccessorDeclaration(declaration));
+}
+
 // An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
 function stateSymbolOfRoot(expression: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
   let current = unwrapExpression(expression);
-  while (isAccess(current)) current = unwrapExpression(current.expression);
+  while (isAccess(current)) {
+    if (readsGetter(current, checker)) return;
+    current = unwrapExpression(current.expression);
+  }
   const symbol = ts.isIdentifier(current) ? checker.getSymbolAtLocation(current) : undefined;
   return symbol && referentOf(symbol, aliases);
 }
@@ -130,7 +142,9 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
   if (method === undefined) return false;
   if (mutatingArrayMethods.has(method))
     return mayBeIndexedList(callee.expression, checker) && isBuiltInMember(callee, indexedListOwner, checker);
-  return mutatingCollectionMethods.has(method) && isCollection(callee.expression, checker);
+  if (!mutatingCollectionMethods.has(method)) return false;
+  // The type name rules out untyped receivers, and the declaration a local class or interface with the same name.
+  return isCollection(callee.expression, checker) && isBuiltInMember(callee, collectionOwner, checker);
 }
 
 // A written type with one value of the given truthiness, such as `1`, `'done'`, `true`, `null` or `undefined`.
@@ -143,7 +157,7 @@ function isUnitType(type: TypeNode, truthy: boolean, checker: CheckerAdapter): b
 // because a mapped type keeps the declaration of the property it was made from while changing its type. Like any
 // declared type, this trusts an assertion such as `as { count: 1 }`.
 function isDeclaredUnit(target: AccessExpression, truthy: boolean, checker: CheckerAdapter): boolean {
-  const symbol = checker.getSymbolAtLocation(memberNode(target));
+  const symbol = memberSymbol(target, checker);
   if (!symbol || symbol.flags & ts.SymbolFlags.Optional) return false;
   const declarations = symbol.declarations ?? [];
   if (declarations.length === 0) return false;
@@ -178,12 +192,12 @@ function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases):
   if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
     const target = unwrapExpression(node.left);
     if (!isAccess(target) || isSkippedWrite(node.operatorToken.kind, target, checker)) return;
-    return stateSymbolOfRoot(target, checker, aliases);
+    return stateSymbolOfRoot(target.expression, checker, aliases);
   }
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
     const isStep = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
     const target = unwrapExpression(node.operand);
-    return isStep && isAccess(target) ? stateSymbolOfRoot(target, checker, aliases) : undefined;
+    return isStep && isAccess(target) ? stateSymbolOfRoot(target.expression, checker, aliases) : undefined;
   }
 }
 

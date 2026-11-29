@@ -14,6 +14,9 @@ A `useState` value is changed in place (`push`, `splice`, `sort`, `reverse`, an 
 
 The rule prefers silence when it cannot tell what ran:
 
+- A change to a value read through a getter, as in `items.rows.push(row)` where `rows` is declared with `get`, is not reported: the getter may return a new value on every read.
+- A method that the file assigns on a binding or its `const` alias, as in `work.forEach = later`, is not treated as built in, even when the receiver is typed. A `Map` or `Set` method counts only when the default library declares it, not a local class with the same name.
+
 - A name assigned in code that may not run (one arm of `if` or `?:`, a loop, `case`, `try`, callback or the right side of `&&`, `||` or `??`) is not treated as the state value afterwards, unless both arms of an `if` or `?:` leave it referring to the same value.
 - A name overwritten by destructuring, a loop head or a compound assignment such as `||=` is not treated as the state value afterwards.
 - A `let` or `var` alias that any other function assigns is never treated as the state value, whether or not that function runs.

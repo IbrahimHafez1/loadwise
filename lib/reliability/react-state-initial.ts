@@ -65,10 +65,18 @@ function startsWith(initial: Expression, member: string): boolean {
   return ts.isPropertyAssignment(property) && isNonNullishLiteral(property.initializer);
 }
 
+// What is called when `name` is the callee, allowing the parentheses that `stateSetterCalledBy` allows.
+function parenthesized(name: Node): Node {
+  let outer = name;
+  while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
+  return outer;
+}
+
 // `setState(state)`, which gives React the object it already holds.
 function isSetBack(use: Identifier, state: object, checker: CheckerAdapter): boolean {
-  const call = use.parent;
-  if (!ts.isCallExpression(call) || call.expression !== use) return false;
+  const callee = parenthesized(use);
+  const call = callee.parent;
+  if (!ts.isCallExpression(call) || call.expression !== callee) return false;
   const argument = call.arguments[0] && unwrapExpression(call.arguments[0]);
   return Boolean(argument && ts.isIdentifier(argument) && checker.getSymbolAtLocation(argument) === state);
 }
@@ -78,8 +86,10 @@ function isSetBack(use: Identifier, state: object, checker: CheckerAdapter): boo
 function keepsMember(use: Identifier, member: string, setter: object, checker: CheckerAdapter): boolean {
   const value = outermostWrapper(use);
   const parent = value.parent;
-  if (ts.isCallExpression(parent) && parent.arguments[0] === value)
-    return ts.isIdentifier(parent.expression) && checker.getSymbolAtLocation(parent.expression) === setter;
+  if (ts.isCallExpression(parent) && parent.arguments[0] === value) {
+    const callee = withoutParentheses(parent.expression);
+    return ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee) === setter;
+  }
   if (!isAccess(parent) || parent.expression !== value || staticMemberName(parent) !== member) return false;
   const target = outermostWrapper(parent);
   const write = target.parent;

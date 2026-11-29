@@ -157,11 +157,12 @@ function memberSymbol(access: AccessExpression, checker: CheckerAdapter) {
   return checker.getPropertyOfType(receiver, name);
 }
 
-// A member that the default library declares on `owner`. Untyped code gives a member no declaration, so its name is
-// trusted unless the file assigns that member itself; a member declared anywhere else is not.
+// A member that the default library declares on `owner`, unless the file assigns that member itself: a typed receiver
+// still resolves to the library declaration after the replacement. Untyped code gives a member no declaration, so its
+// name is trusted; a member declared anywhere else is not.
 function isBuiltInMember(access: AccessExpression, owner: RegExp, checker: CheckerAdapter): boolean {
+  if (isAssignedMember(access, checker)) return false;
   const declarations = memberSymbol(access, checker)?.declarations ?? [];
-  if (declarations.length === 0) return !isAssignedMember(access, checker);
   return declarations.every(
     (declaration: Node) =>
       ts.isInterfaceDeclaration(declaration.parent) &&
@@ -403,6 +404,6 @@ export {
   isMemberReceiver,
   isNeverCalled,
   mayRunAfterSiblings,
-  memberNode,
+  memberSymbol,
   synchronousPrefixEnd,
 };
