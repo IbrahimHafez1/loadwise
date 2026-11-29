@@ -17,6 +17,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`browser-not-closed`](/rules/reliability/browser-not-closed) (high): A Playwright or Puppeteer browser is not closed in a finally block, so an error leaves the process running.
 - [`check-then-update-race`](/rules/reliability/check-then-update-race) (high): A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates.
 - [`child-process-without-error-listener`](/rules/reliability/child-process-without-error-listener) (high): A spawned child process has no 'error' listener, so a failed spawn crashes the parent process.
+- [`crlf-unsafe-line-split`](/rules/reliability/crlf-unsafe-line-split) (medium): Splitting file text on a bare newline leaves carriage returns on CRLF lines and can change exact comparisons.
 - [`csharp-async-void`](/rules/reliability/csharp-async-void) (high): An async void method cannot be awaited and can crash the process on unhandled exceptions.
 - [`csharp-disposable-without-using`](/rules/reliability/csharp-disposable-without-using) (medium): A C# stream, connection or other IDisposable is created without using, so an exception leaks it.
 - [`discarded-error-result`](/rules/reliability/discarded-error-result) (high): A call discards a typed Either or Result that can carry a failure as a value.

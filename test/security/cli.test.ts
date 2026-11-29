@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
+import { tempProject } from '../shared/temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true, types: [] }, include: ['*.ts'] });
@@ -15,18 +15,12 @@ const dynamicQuery = [
 ].join('\n');
 
 function project(context: TestContext, files: FileMap) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-sec-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const all = {
     'tsconfig.json': tsconfig,
     'node_modules/@types/pg/index.d.ts': 'export class Pool { query(text: string): Promise<unknown> }',
     ...files,
   };
-  for (const [name, text] of Object.entries(all)) {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), text);
-  }
-  return root;
+  return tempProject(context, all, { isolate: false, prefix: 'loadwise-sec-' });
 }
 
 function sec(root: string, ...args: string[]) {

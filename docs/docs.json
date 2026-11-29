@@ -220,6 +220,7 @@
                   "rules/reliability/browser-not-closed",
                   "rules/reliability/check-then-update-race",
                   "rules/reliability/child-process-without-error-listener",
+                  "rules/reliability/crlf-unsafe-line-split",
                   "rules/reliability/csharp-async-void",
                   "rules/reliability/csharp-disposable-without-using",
                   "rules/reliability/discarded-error-result",
@@ -593,6 +594,10 @@
     {
       "source": "/rules/count-then-page-serial",
       "destination": "/rules/performance/count-then-page-serial"
+    },
+    {
+      "source": "/rules/crlf-unsafe-line-split",
+      "destination": "/rules/reliability/crlf-unsafe-line-split"
     },
     {
       "source": "/rules/csharp-async-void",

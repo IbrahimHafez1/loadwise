@@ -14,7 +14,7 @@ An async callback given to `.on`/`.once`, a timer, `process.nextTick` or `cron.s
 
 ## How to review or fix
 
-Fix (review): wrap the body in try/catch that logs the error.
+The generated fix wraps the whole callback body in a try/catch that logs errors and requires review. When statements follow the last top-level statement containing an await, handle the finding manually. Keep success-only work in the try block and put cleanup that must run on failure in a finally block. Handle cleanup errors too, since the caller ignores the callback's promise.
 
 ## Configuration
 

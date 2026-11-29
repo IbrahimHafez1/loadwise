@@ -1,12 +1,13 @@
-import { ts, calleeCall, addProperty, addOptionsArgument } from './helpers.js';
+import { ts, calleeCall, addProperty, addOptionsArgument, replaceNode } from './helpers.js';
 import { describeCall, skipParentheses } from '../request/http-timeouts.js';
+import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
 import type { CallExpression, ObjectLiteralExpression } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 import type { HttpCallDescription } from '../types/http-call.js';
 
 const limitSource: Record<string, string> = {
-  signal: 'signal: AbortSignal.timeout(10_000)',
-  timeout: 'timeout: 10_000',
+  signal: 'AbortSignal.timeout(10_000)',
+  timeout: '10_000',
 };
 const placeholderNote = 'The 10 s limit is a placeholder; tune it to the slowest response this API should ever take.';
 const slowWorkNote =
@@ -53,14 +54,21 @@ function timeoutFix({ node, text }: SiteFixInput): FixResult | undefined {
   if (!node || text === undefined) return;
   const call = calleeCall(node);
   if (!call) return;
-  const target = describeCall(call);
+  // The checker has already verified the receiver for this finding.
+  const target = describeCall(call, () => true);
   if (!target) return;
-  const property = limitSource[target.limitProperty];
+  const value = limitSource[target.limitProperty];
+  const property = `${target.limitProperty}: ${value}`;
   const options = call.arguments[target.optionsIndex];
   if (options) {
     const literal = skipParentheses(options);
     if (!ts.isObjectLiteralExpression(literal)) return;
-    return withReview(addProperty(literal, property, text), call, target, literal);
+    const existing = effectiveProperty(literal, target.limitProperty);
+    if (existing === undefined) return withReview(addProperty(literal, property, text), call, target, literal);
+    if (existing === 'unknown' || !ts.isPropertyAssignment(existing)) return;
+    // A void expression may still run code to compute the ineffective value.
+    if (ts.isVoidExpression(skipParentheses(existing.initializer))) return;
+    return withReview(replaceNode(existing.initializer, value), call, target, literal);
   }
   if (call.arguments.length !== target.optionsIndex) return;
   return withReview(addOptionsArgument(call, property, text), call, target);

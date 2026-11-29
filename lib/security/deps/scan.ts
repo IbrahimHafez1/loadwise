@@ -86,4 +86,4 @@ async function scanDependencies(directory: string, options?: VulnerabilityLookup
 }
 
 export const hasLockfile = (directory: string) => Boolean(findLockfile(directory));
-export { scanDependencies, ruleId };
+export { scanDependencies };

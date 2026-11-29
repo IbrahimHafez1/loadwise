@@ -30,6 +30,7 @@
 /rules/check-then-update-race.md
 /rules/child-process-without-error-listener.md
 /rules/count-then-page-serial.md
+/rules/crlf-unsafe-line-split.md
 /rules/csharp-async-void.md
 /rules/csharp-disposable-without-using.md
 /rules/csharp-fixed-regex-in-loop.md

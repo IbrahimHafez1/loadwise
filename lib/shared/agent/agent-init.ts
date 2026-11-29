@@ -35,6 +35,7 @@ function reviewInstructions(editPermission: string): string {
     '- When asked to fix findings, record existing working changes and start with a read-only `npx loadwise check --json` scan. Keep the requested directory, checkers, config, workspace and changed-line filters. For specific files or ids, restrict the report to those selections.',
     '- Evaluate both generated and manual findings against the actual code, callers and tests. Read the proposed diff and note. Check assumptions such as ordering, inputs, errors and public behavior. Use a generated edit only when the evidence supports that exact change. Adapt it or implement a manual edit yourself when a different change better preserves behavior.',
     '- Apply only the selected generated ids with the matching checker and original project settings (`npx loadwise perf --fix --only <id>`, `npx loadwise rel --fix --only <id>`, `npx loadwise maint --fix --only <id>`, `npx loadwise sec --fix --only <id>` or `npx loadwise a11y --fix --only <id>`). A unified `check --config <file>` maps to `--loadwise-config <file>` on each checker. Use the per-id command from the scoped text report when available.',
+    '- When multiple selected fixes from the same scan use the same checker and project settings, pass their approved ids in one comma-separated `--only <id>,<id>` argument. If overlapping changes need a rescan, rerun the original scoped check and review the updated fix before retrying.',
     '- For staged or changed lines, review every proposed hunk against the authorized range and current working tree. Maintainability accepts `--staged` or `--changed-since` with a targeted fix. Performance, reliability, security and accessibility use the ids from that filtered scan without those change flags in the fix command. Defer edits that exceed scope and leave the Git index untouched.',
     '- Keep intentional code and false positives with a reason. If a change needs a design or product decision, defer it and continue with independent findings. For `fix.requiresReview`, obtain approval for that individual fix unless already authorized. Keep thresholds, baselines and ignore rules intact. Only add a `// loadwise-reviewed <rule-id> -- <specific reason>` dismissal when requested.',
     '- If the user explicitly requests `loadwise fix --yes` or `loadwise fix --all`, respect that operation and its checker selection. Capture the before/after hunks and per-finding outcomes with `--json` when compatible with the requested output. When manual findings remain in scope, read a fresh `loadwise fix --handoff` for the same checkers. Only edit manual findings when authorized.',
@@ -76,10 +77,10 @@ function withClaudeImport(existing: string | undefined): string {
 }
 
 // A CLAUDE.md linked to AGENTS.md already shows the block; importing would append a self-import to
-// AGENTS.md.
+// AGENTS.md. Bigint stats keep NTFS file ids exact; as numbers, distinct ids can round to one value.
 function isSameFile(first: string, second: string): boolean {
-  const firstStat = fs.statSync(first, { throwIfNoEntry: false });
-  const secondStat = fs.statSync(second, { throwIfNoEntry: false });
+  const firstStat = fs.statSync(first, { bigint: true, throwIfNoEntry: false });
+  const secondStat = fs.statSync(second, { bigint: true, throwIfNoEntry: false });
   return Boolean(firstStat && secondStat && firstStat.dev === secondStat.dev && firstStat.ino === secondStat.ino);
 }
 

@@ -166,6 +166,8 @@ const fixRationaleByRule: Readonly<Record<string, string>> = {
 
   // Security
   'nosql-operator-injection': 'The value is wrapped in $eq, so it matches literally and cannot add query operators.',
+  'regex-from-input':
+    'The input is escaped, so it matches as literal text and its metacharacters no longer act as a pattern.',
   'tls-verification-disabled': 'Certificate and hostname verification are left on, so the connection is authenticated.',
   'bcrypt-low-cost': 'The work factor is raised to the recommended minimum, making each guess costlier to attack.',
   'insecure-random-for-secret': 'A cryptographic random source makes the secret unpredictable.',
@@ -192,7 +194,7 @@ const fixRationaleByRule: Readonly<Record<string, string>> = {
   'unused-import': 'The import was never used in this file, so removing it changes nothing at runtime.',
   'unused-local-variable': 'The variable was never read and its initializer has no side effects, so it was removed.',
   'stray-console': 'The message goes through the project logger, so it carries a level and the logger structure.',
-  'deprecated-node-api': 'The supported API replaces the deprecated call with the same result.',
+  'deprecated-node-api': 'The deprecated Node API is replaced by its supported successor.',
 
   // Reliability
   'unguarded-boundary-access': 'Optional chaining yields undefined instead of throwing when the input lacks the value.',

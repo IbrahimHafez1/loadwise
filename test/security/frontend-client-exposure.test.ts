@@ -1,7 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { withProgram } from '../performance/helpers.js';
@@ -125,6 +125,32 @@ test('client-env-secret-exposed: publishable, anon and public keys, flags and se
     assert.equal(findingsOf('client-env-secret-exposed', processDeclaration + source).length, 0, source);
 });
 
+test('client-env-secret-exposed: a local process binding is not the environment the build inlines', () => {
+  const shadowed = [
+    "const process = { env: { NEXT_PUBLIC_STRIPE_SECRET_KEY: 'x' } };\nexport const key = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY;",
+    'export function read(process: { env: Record<string, string> }) {\n  return process.env.REACT_APP_ADMIN_PASSWORD;\n}',
+  ];
+  for (const source of shadowed) assert.equal(findingsOf('client-env-secret-exposed', source).length, 0, source);
+  const global = [
+    'export const key = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY;',
+    'declare global {\n  var process: { env: Record<string, string | undefined> };\n}\nexport const key = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY;',
+    `${processDeclaration}function local() {\n  const process = { env: {} };\n  return process;\n}\nexport const key = (process).env.NEXT_PUBLIC_STRIPE_SECRET_KEY;`,
+  ];
+  for (const source of global) assert.equal(findingsOf('client-env-secret-exposed', source).length, 1, source);
+});
+
+test('client-env-secret-exposed: only a constant key names a variable', () => {
+  const constant = [
+    'const key = process.env[`NEXT_PUBLIC_STRIPE_SECRET_KEY`];',
+    "const key = process.env[('NEXT_PUBLIC_STRIPE_SECRET_KEY')];",
+    "const key = import.meta.env['VITE_AWS_SECRET_ACCESS_KEY'];",
+  ];
+  for (const source of constant)
+    assert.equal(findingsOf('client-env-secret-exposed', processDeclaration + source).length, 1, source);
+  const dynamic = "declare const name: 'NEXT_PUBLIC_STRIPE_SECRET_KEY';\nconst key = process.env[name];";
+  assert.equal(findingsOf('client-env-secret-exposed', processDeclaration + dynamic).length, 0);
+});
+
 const reactHeader = "import * as React from 'react';\n";
 const react18 = { dependencies: { react: '^18.2.0', 'react-dom': '^18.2.0' } };
 const urlStubs = {
@@ -145,7 +171,7 @@ function withDiskProject<Result>(
   callback: (scan: ProjectScan, writeManifest: (next: object) => void) => Result,
   outerManifest: object = { dependencies: { react: 'latest' } },
 ) {
-  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-frontend-'));
+  const outer = createTempDirectory('loadwise-frontend-');
   const directory = path.join(outer, 'app');
   const writeFile = (name: string, content: string) => {
     const file = path.join(directory, name);
@@ -173,7 +199,7 @@ function withDiskProject<Result>(
     };
     return callback(scan, writeManifest);
   } finally {
-    fs.rmSync(outer, { recursive: true, force: true });
+    removeTempDirectory(outer);
   }
 }
 
@@ -279,6 +305,91 @@ test('jsx-javascript-url: constant prefixes, own addresses, props, fetched data 
     `${reactHeader}export const View = () => <span action={location.hash.slice(1)} />;`,
   ];
   for (const source of sources) assert.equal(urlFindingsOf(source).length, 0, source);
+});
+
+test('jsx-javascript-url: bracket reads of URL sources, readers and methods are read like dot reads', () => {
+  const untrusted = [
+    `${reactHeader}export const View = () => <a href={location['hash'].slice(1)}>Go</a>;`,
+    `${reactHeader}export const View = () => <a href={window['location'].hash['slice'](1)}>Go</a>;`,
+    `${reactHeader}export const View = () => <a href={window['location'].hash[('slice')](1)}>Go</a>;`,
+    `${reactHeader}export const View = () => <a href={document['referrer'].substring(1)}>Back</a>;`,
+    `${reactHeader}import { useSearchParams } from 'next/navigation';\nexport function View() { const params = useSearchParams(); return <a href={params['get']('next') ?? '/'}>Back</a>; }`,
+    `${reactHeader}import { useRouter } from 'next/router';\nexport function View() { const router = useRouter(); return <a href={String(router['query'].redirect)}>Back</a>; }`,
+  ];
+  for (const source of untrusted) assert.equal(urlFindingsOf(source).length, 1, source);
+  const clean = [
+    `${reactHeader}export const View = () => <a href={location['hash']}>Anchor</a>;`,
+    `${reactHeader}export const View = () => <a href={window['location']['href']}>Share</a>;`,
+    `${reactHeader}export const View = () => <a href={location['hash']['slice'](0, 80)}>Anchor</a>;`,
+    `${reactHeader}export const View = () => <a href={location['hash'][('slice')](0, 80)}>Anchor</a>;`,
+    `${reactHeader}const local = { slice: (value: string) => value };\nexport const View = () => <a href={local[('slice')](location.hash.slice(1))}>Local</a>;`,
+    `${reactHeader}export const View = () => <a href={encodeURIComponent(location['hash'].slice(1))}>Go</a>;`,
+    `${reactHeader}export const View = () => <a href={new URL(location['hash'].slice(1), location.origin)['origin']}>Home</a>;`,
+    `${reactHeader}const target = location.hash.slice(1);\nexport const View = () => <a href={new URL(target, location.origin)['protocol'] === 'https:' ? target : '/'}>Go</a>;`,
+    `${reactHeader}const location = { hash: '#top' };\nexport const View = () => <a href={location['hash'].slice(1)}>Go</a>;`,
+    `${reactHeader}declare const params: Map<string, string>;\nexport const View = () => <a href={params['get']('next') ?? '/'}>Go</a>;`,
+  ];
+  for (const source of clean) assert.equal(urlFindingsOf(source).length, 0, source);
+});
+
+test('jsx-javascript-url: standard string toString retains the relative URL prefix', () => {
+  const render = (expression: string) => reactHeader + `export const View = () => <a href={${expression}}>Preview</a>;`;
+  for (const expression of ['location.hash.toString()', "location.hash[('toString')]()"])
+    assert.equal(urlFindingsOf(render(expression)).length, 0, expression);
+  assert.equal(urlFindingsOf(render('location.hash.slice(1).toString()')).length, 1);
+  assert.equal(urlFindingsOf(render('(location.hash as unknown as Object).toString()')).length, 0);
+  assert.equal(urlFindingsOf(render("(location.hash as unknown as Object)['toString']()")).length, 0);
+  assert.equal(urlFindingsOf(render('(location.hash.slice(1) as unknown as Object).toString()')).length, 1);
+  assert.equal(urlFindingsOf(render('(location.hash as unknown as String).toString()')).length, 0);
+  const custom = `${reactHeader}const custom = { toString: () => location.hash.slice(1) };\nexport const View = () => <a href={custom['toString']()}>Preview</a>;`;
+  assert.equal(urlFindingsOf(custom).length, 0);
+});
+
+test('jsx-javascript-url: slice without a start retains the relative URL prefix', () => {
+  const render = (expression: string) => reactHeader + `export const View = () => <a href={${expression}}>Preview</a>;`;
+  for (const expression of ['location.hash.slice()', "location.hash['slice']()"])
+    assert.equal(urlFindingsOf(render(expression)).length, 0, expression);
+  assert.equal(urlFindingsOf(render('location.hash.slice(1).slice()')).length, 1);
+  assert.equal(urlFindingsOf(render("location.hash['slice'](1)")).length, 1);
+});
+
+test('jsx-javascript-url: negative substring starts retain the relative URL prefix', () => {
+  const render = (expression: string) => reactHeader + `export const View = () => <a href={${expression}}>Preview</a>;`;
+  for (const expression of ['location.hash.substring(-2)', "location.hash['substring']((-2), 4)"])
+    assert.equal(urlFindingsOf(render(expression)).length, 0, expression);
+  for (const expression of ['location.hash.substring(1)', 'location.hash.slice(-2)', 'location.hash.substr(-2)'])
+    assert.equal(urlFindingsOf(render(expression)).length, 1, expression);
+});
+
+test('jsx-javascript-url: bracket protocol equality only guards the matching true branch', () => {
+  const conditions = [
+    { condition: "new URL(target, location.origin)['protocol'] === 'https:'", whenTrue: true },
+    { condition: "'http:' === new URL(target, location.origin)['protocol']", whenTrue: true },
+    { condition: "new URL(target, location.origin)['protocol'] !== 'https:'", whenTrue: false },
+    { condition: "new URL(target, location.origin)['protocol'] === 'mailto:'", whenTrue: false },
+    {
+      condition: "acceptProtocol(new URL(target, location.origin)['protocol'])",
+      whenTrue: false,
+    },
+  ];
+  for (const { condition, whenTrue } of conditions) {
+    const declarations =
+      reactHeader +
+      'declare function acceptProtocol(protocol: string): boolean;\n' +
+      'const target: string = location.hash.slice(1);\n';
+    const render = (truthy: string, falsy: string) =>
+      declarations + `export const View = () => <a href={${condition} ? ${truthy} : ${falsy}}>Go</a>;`;
+    assert.equal(urlFindingsOf(render('target', "'/'")).length, whenTrue ? 0 : 1, condition);
+    assert.equal(urlFindingsOf(render("'/'", 'target')).length, 1, condition);
+  }
+});
+
+test('jsx-javascript-url: form field values and postMessage payloads stay untrusted sources', () => {
+  const sources = [
+    `${reactHeader}declare const input: HTMLInputElement;\nexport const View = () => <a href={input.value}>Go</a>;`,
+    `${reactHeader}declare const event: MessageEvent<string>;\nexport const View = () => <a href={event.data}>Go</a>;`,
+  ];
+  for (const source of sources) assert.equal(urlFindingsOf(source).length, 1, source);
 });
 
 test('jsx-javascript-url: only React 18 and older or Preact render javascript: URLs as written', () => {

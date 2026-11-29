@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { once, EventEmitter } from 'node:events';
 import { watchProject } from '../../../lib/performance/cli/watch.js';
 import type { Finding } from '../../../lib/shared/types.js';
@@ -12,13 +12,68 @@ const retryAttempts = 8;
 
 type WatchResult = Parameters<Parameters<typeof watchProject>[1]['onResult']>[0];
 
+test('each watch refresh discovers Prisma schema packages once and updates count fixes', (context) => {
+  const directory = createTempDirectory('loadwise-prisma-watch-');
+  const write = (name: string, content: string) => {
+    const filename = path.join(directory, name);
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+    fs.writeFileSync(filename, content);
+    return filename;
+  };
+  write('pnpm-workspace.yaml', 'packages: ["packages/*"]');
+  const policy = write('loadwise.json', '{}');
+  const config = write(
+    'tsconfig.json',
+    '{"compilerOptions":{"target":"ES2022","lib":["ES2022"],"types":[]},"files":["src/first/orders.ts","src/second/orders.ts"]}',
+  );
+  const source = [
+    'declare const prisma: any;',
+    'export async function exists() {',
+    '  if ((await prisma.order.count({ where: { ref: 1 } })) > 0) return true;',
+    '  return (await prisma.order.count({ where: { ref: 2 } })) > 0;',
+    '}',
+  ].join('\n');
+  write('src/first/orders.ts', source);
+  write('src/second/orders.ts', source);
+  write('packages/database/package.json', '{}');
+  write('packages/database/prisma/schema.prisma', 'model Order {\n  id Int @id\n  ref Int\n}');
+  const directories = context.mock.method(fs, 'readdirSync');
+  const policies = context.mock.method(fs, 'watchFile');
+  const updates: WatchResult[] = [];
+  const watch = watchProject(config, {
+    onResult: (result) => updates.push(result),
+    onError: (error) => {
+      throw error;
+    },
+    policySource: { filename: policy, read: () => undefined },
+  });
+  context.after(() => {
+    watch.close();
+    removeTempDirectory(directory);
+  });
+  const idFields = (index: number) =>
+    updates[index].findings
+      .filter(({ ruleId }) => ruleId === 'prisma-count-for-existence')
+      .map(({ idField }) => idField);
+  const rootReads = () =>
+    directories.mock.calls.filter(({ arguments: [filename] }) => path.resolve(String(filename)) === directory).length;
+  assert.deepEqual(idFields(0), ['id', 'id', 'id', 'id']);
+  assert.equal(rootReads(), 1);
+
+  write('packages/second-database/package.json', '{}');
+  write('packages/second-database/prisma/schema.prisma', 'model Order {\n  alt Int @id\n  ref Int\n}');
+  const stat = fs.statSync(policy);
+  policies.mock.calls[0].result?.emit('change', stat, stat);
+  assert.equal(updates.length, 2);
+  assert.deepEqual(idFields(1), [undefined, undefined, undefined, undefined]);
+  assert.equal(rootReads(), 2);
+});
+
 test(
   'watch reports complete snapshots, follows dependency edits, and recovers from invalid inputs',
   { timeout: 90_000 },
   async (context) => {
-    const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-    fs.mkdirSync(base, { recursive: true });
-    const directory = fs.mkdtempSync(path.join(base, 'loadwise-watch-'));
+    const directory = createTempDirectory('loadwise-watch-');
     const config = path.join(directory, 'tsconfig.json');
     const route = path.join(directory, 'route.ts');
     const model = path.join(directory, 'model.ts');
@@ -48,8 +103,7 @@ export type Labels = string[];`;
     let watch: ReturnType<typeof watchProject> | undefined;
     context.after(() => {
       watch?.close();
-      for (const file of [config, route, model, runtime]) if (fs.existsSync(file)) fs.unlinkSync(file);
-      fs.rmdirSync(directory);
+      removeTempDirectory(directory);
     });
     const updates = new EventEmitter();
     const callbacks = {

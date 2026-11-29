@@ -513,9 +513,9 @@ function checkWebhookIdempotency(call: CallExpression, context: PerformanceRuleC
 }
 
 function checkBackendMasteryCall(call: CallExpression, context: PerformanceRuleContext): void {
+  checkSequentialHttp(call, context);
   if (isTestSource(call.getSourceFile().fileName)) return;
   checkSelectStar(call, context);
-  checkSequentialHttp(call, context);
   checkCheckThenUpdateRace(call, context);
   checkPaymentIdempotency(call, context);
   checkWebhookIdempotency(call, context);
