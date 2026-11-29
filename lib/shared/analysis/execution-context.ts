@@ -68,8 +68,23 @@ interface PackageProfile {
   hasUiDeps: boolean;
 }
 
-const cache = new WeakMap<SourceFile, ExecutionContext>();
-const packageProfileCache = new Map<string, PackageProfile>();
+interface CachedPackageProfile {
+  stamp: string;
+  profile: PackageProfile;
+}
+
+interface CachedExecutionContext {
+  result: ExecutionContext;
+  root: string | undefined;
+  profile: PackageProfile | undefined;
+  scoped: string;
+}
+
+const cache = new WeakMap<SourceFile, CachedExecutionContext>();
+const packageProfileCache = new Map<string, CachedPackageProfile>();
+// Long-lived processes (watch, LSP) reuse unchanged SourceFiles, so cached results are revalidated
+// against the manifest. Each root is stat'd once per synchronous task, which covers a whole scan.
+const verifiedProfileRoots = new Set<string>();
 const packageRootCache = new Map<string, string | undefined>();
 const workspaceSubpackageCache = new Map<string, boolean>();
 const workspaceScopedPathCache = new Map<string, string>();
@@ -138,19 +153,45 @@ function findPackageRoot(directory: string): string | undefined {
     const parent = path.dirname(directory);
     if (parent !== directory) root = findPackageRoot(parent);
   }
+  // Package boundaries can move between scans even when TypeScript reuses the SourceFile.
+  if (packageRootCache.size === 0) {
+    queueMicrotask(() => {
+      packageRootCache.clear();
+      workspaceSubpackageCache.clear();
+      workspaceScopedPathCache.clear();
+      relativeProjectPathCache.clear();
+    });
+  }
   packageRootCache.set(directory, root);
   return root;
 }
 
+function manifestStamp(manifestPath: string): string {
+  try {
+    const stat = fs.statSync(manifestPath, { throwIfNoEntry: false });
+    return stat ? `${stat.mtimeMs}:${stat.size}` : '';
+  } catch {
+    return '';
+  }
+}
+
+function markProfileVerified(root: string): void {
+  if (verifiedProfileRoots.size === 0) queueMicrotask(() => verifiedProfileRoots.clear());
+  verifiedProfileRoots.add(root);
+}
+
 function packageProfileForRoot(root: string): PackageProfile {
   const cached = packageProfileCache.get(root);
-  if (cached) return cached;
+  if (cached && verifiedProfileRoots.has(root)) return cached.profile;
+  const manifestPath = path.join(root, 'package.json');
+  const stamp = manifestStamp(manifestPath);
+  markProfileVerified(root);
+  if (cached?.stamp === stamp) return cached.profile;
   const bins = new Set<string>();
   let hasServerDeps = false;
   let hasUiDeps = false;
-  const manifestPath = path.join(root, 'package.json');
   try {
-    if (safeExists(manifestPath)) {
+    if (stamp) {
       const parsed: {
         bin?: string | Record<string, string>;
         dependencies?: Record<string, string>;
@@ -168,7 +209,7 @@ function packageProfileForRoot(root: string): PackageProfile {
     // Ignore unreadable or malformed package.json files.
   }
   const profile: PackageProfile = { bins, hasBin: bins.size > 0, hasServerDeps, hasUiDeps };
-  packageProfileCache.set(root, profile);
+  packageProfileCache.set(root, { stamp, profile });
   return profile;
 }
 
@@ -307,16 +348,18 @@ export function classifyExecutionContext(
   sourceFile: SourceFile,
   program?: Pick<ProgramAdapter, 'getCompilerOptions'>,
 ): ExecutionContext {
-  const existing = cache.get(sourceFile);
-  if (existing) return existing;
-  const relative = relativePathInProject(sourceFile.fileName);
-  const scoped = workspaceScopedPath(sourceFile.fileName);
   const pkgRoot = findPackageRoot(path.dirname(path.resolve(sourceFile.fileName)));
   const profile = pkgRoot ? packageProfileForRoot(pkgRoot) : undefined;
+  const scoped = workspaceScopedPath(sourceFile.fileName);
+  const existing = cache.get(sourceFile);
+  if (existing && existing.root === pkgRoot && existing.profile === profile && existing.scoped === scoped) {
+    return existing.result;
+  }
+  const relative = relativePathInProject(sourceFile.fileName);
   const result =
     classifyTestOrCli(sourceFile, relative, scoped, profile) ??
     classifyBrowserOrServer(sourceFile, relative, scoped, profile, program);
-  cache.set(sourceFile, result);
+  cache.set(sourceFile, { result, root: pkgRoot, profile, scoped });
   return result;
 }
 

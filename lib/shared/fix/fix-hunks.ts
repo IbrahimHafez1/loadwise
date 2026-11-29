@@ -92,8 +92,17 @@ function hunksFor(entry: LoadedFile, edits: readonly CommentableEdit[], joinDist
     const start = entry.lineStarts[firstRow];
     const end = lineEnd(entry, lastRow);
     const before = entry.text.slice(start, end);
-    const shifted = groupEdits.map((edit) => ({ ...edit, start: edit.start - start, end: edit.end - start }));
-    return { file: entry.filename, line: firstRow + 1, before, after: applyEdits(before, shifted) };
+    const bom = firstRow === 0 && before.startsWith('\uFEFF') ? '\uFEFF' : '';
+    const codeStart = start + bom.length;
+    // Edits on either side of the BOM share a position after it is removed.
+    const ordered = bom ? [...groupEdits].sort((left, right) => left.start - right.start) : groupEdits;
+    const shifted = ordered.map((edit) => ({
+      ...edit,
+      start: Math.max(0, edit.start - codeStart),
+      end: Math.max(0, edit.end - codeStart),
+    }));
+    const after = bom + applyEdits(before.slice(bom.length), shifted);
+    return { file: entry.filename, line: firstRow + 1, before, after };
   });
 }
 

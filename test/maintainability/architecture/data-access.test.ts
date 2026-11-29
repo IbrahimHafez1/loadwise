@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory, createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { spawnSync } from 'node:child_process';
 import ts from 'typescript';
 import { createResolver } from '../../../lib/maintainability/cli/inputs.js';
@@ -23,7 +23,7 @@ function findings(
   extraFiles = defaultFiles,
   compilerOptions: ts.CompilerOptions = {},
 ) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-access-'));
+  const root = createTempDirectory('maintainability-access-');
   try {
     const files = { 'main.ts': source, ...extraFiles };
     for (const [name, contents] of Object.entries(files)) {
@@ -34,7 +34,7 @@ function findings(
     const sourceFile = ts.createSourceFile(path.join(root, 'main.ts'), source, ts.ScriptTarget.Latest, true);
     return checkDataAccess(sourceFile, 'main.ts', resolve, validateDataAccess(rule, relativeName), compilerOptions);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   }
 }
 
@@ -140,8 +140,7 @@ test('inline type-only specifiers preserve runtime side effects in verbatimModul
 });
 
 test('the CLI loads dataAccess from the config file and fails the default contract check', (context) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-access-cli-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'maintainability-access-cli-');
   fs.mkdirSync(path.join(root, 'data'));
   fs.writeFileSync(
     path.join(root, 'app.ts'),
