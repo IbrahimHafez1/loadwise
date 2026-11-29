@@ -73,3 +73,19 @@ test('an unchanged package.json is read once and stat-ed once per root per scan'
   assert.equal(manifestCalls(reads.mock.calls), 1);
   assert.equal(manifestCalls(stats.mock.calls), 2);
 });
+
+test('a removed nested package manifest falls back to the parent package in the next scan', async (context) => {
+  const root = tempProject(context, { dependencies: { react: '^19.0.0' } });
+  const nested = path.join(root, 'packages', 'utilities');
+  fs.mkdirSync(nested, { recursive: true });
+  const manifest = path.join(nested, 'package.json');
+  fs.writeFileSync(manifest, JSON.stringify({ bin: './cli.js' }));
+  const fileName = path.join(nested, 'src', 'entry.ts');
+  const source = sourceOf(fileName, 'export const entry = 1;');
+  assert.equal(classifyExecutionContext(source).runtime, 'cli-tooling');
+
+  await nextTask();
+  fs.renameSync(manifest, path.join(nested, 'package.json.old'));
+  assert.equal(classifyExecutionContext(source).runtime, 'browser');
+  assert.equal(classifyExecutionContext(sourceOf(fileName, 'export const entry = 2;')).runtime, 'browser');
+});

@@ -192,14 +192,16 @@ function isInside(root: string, file: string): boolean {
   return Boolean(relative) && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-// The template file when it stays inside the component's project, also after resolving links; `../`
+// The template file when it stays inside the repository or standalone project after resolving links; `../`
 // segments or a link leading out are read like a missing file.
 function containedTemplatePath(sourceFileName: string, url: string): string | undefined {
   const directory = path.dirname(path.resolve(sourceFileName));
   const root = findRepositoryRoot(directory, findProjectRoot(directory));
   const file = path.resolve(directory, url);
   try {
-    return isInside(root, file) && isInside(realTarget(root), realTarget(file)) ? file : undefined;
+    if (!isInside(root, file)) return undefined;
+    const target = realTarget(file);
+    return isInside(realTarget(root), target) ? target : undefined;
   } catch {
     return undefined;
   }

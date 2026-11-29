@@ -310,27 +310,27 @@
           {
             "group": "Maintainability",
             "pages": [
-              "rules/data-access-boundary",
-              "rules/deep-control-flow",
-              "rules/dependency-cycle",
-              "rules/deprecated-node-api",
-              "rules/double-type-assertion",
-              "rules/duplicate-implementation",
-              "rules/file-placement",
-              "rules/focused-test-committed",
-              "rules/folder-boundary",
-              "rules/high-branch-complexity",
-              "rules/large-class",
-              "rules/large-module",
-              "rules/long-parameter-list",
-              "rules/query-mutates-state",
-              "rules/stray-console",
-              "rules/ts-suppression-without-reason",
-              "rules/tsconfig-strict-disabled",
-              "rules/unreferenced-file",
-              "rules/unused-export",
-              "rules/unused-import",
-              "rules/unused-local-variable"
+              "rules/maintainability/data-access-boundary",
+              "rules/maintainability/deep-control-flow",
+              "rules/maintainability/dependency-cycle",
+              "rules/maintainability/deprecated-node-api",
+              "rules/maintainability/double-type-assertion",
+              "rules/maintainability/duplicate-implementation",
+              "rules/maintainability/file-placement",
+              "rules/maintainability/focused-test-committed",
+              "rules/maintainability/folder-boundary",
+              "rules/maintainability/high-branch-complexity",
+              "rules/maintainability/large-class",
+              "rules/maintainability/large-module",
+              "rules/maintainability/long-parameter-list",
+              "rules/maintainability/query-mutates-state",
+              "rules/maintainability/stray-console",
+              "rules/maintainability/ts-suppression-without-reason",
+              "rules/maintainability/tsconfig-strict-disabled",
+              "rules/maintainability/unreferenced-file",
+              "rules/maintainability/unused-export",
+              "rules/maintainability/unused-import",
+              "rules/maintainability/unused-local-variable"
             ]
           },
           {
@@ -438,19 +438,19 @@
           {
             "group": "Accessibility",
             "pages": [
-              "rules/a11y-button-missing-type",
-              "rules/a11y-clickable-non-interactive",
-              "rules/a11y-heading-level-skipped",
-              "rules/a11y-html-missing-lang",
-              "rules/a11y-iframe-missing-title",
-              "rules/a11y-img-missing-alt",
-              "rules/a11y-input-missing-autocomplete",
-              "rules/a11y-invalid-aria",
-              "rules/a11y-link-text-not-descriptive",
-              "rules/a11y-media-autoplay",
-              "rules/a11y-missing-form-label",
-              "rules/a11y-positive-tabindex",
-              "rules/a11y-viewport-zoom-disabled"
+              "rules/accessibility/a11y-button-missing-type",
+              "rules/accessibility/a11y-clickable-non-interactive",
+              "rules/accessibility/a11y-heading-level-skipped",
+              "rules/accessibility/a11y-html-missing-lang",
+              "rules/accessibility/a11y-iframe-missing-title",
+              "rules/accessibility/a11y-img-missing-alt",
+              "rules/accessibility/a11y-input-missing-autocomplete",
+              "rules/accessibility/a11y-invalid-aria",
+              "rules/accessibility/a11y-link-text-not-descriptive",
+              "rules/accessibility/a11y-media-autoplay",
+              "rules/accessibility/a11y-missing-form-label",
+              "rules/accessibility/a11y-positive-tabindex",
+              "rules/accessibility/a11y-viewport-zoom-disabled"
             ]
           }
         ]
@@ -468,5 +468,143 @@
         "href": "https://www.npmjs.com/package/loadwise"
       }
     ]
-  }
+  },
+  "redirects": [
+    {
+      "source": "/rules/a11y-button-missing-type",
+      "destination": "/rules/accessibility/a11y-button-missing-type"
+    },
+    {
+      "source": "/rules/a11y-clickable-non-interactive",
+      "destination": "/rules/accessibility/a11y-clickable-non-interactive"
+    },
+    {
+      "source": "/rules/a11y-heading-level-skipped",
+      "destination": "/rules/accessibility/a11y-heading-level-skipped"
+    },
+    {
+      "source": "/rules/a11y-html-missing-lang",
+      "destination": "/rules/accessibility/a11y-html-missing-lang"
+    },
+    {
+      "source": "/rules/a11y-iframe-missing-title",
+      "destination": "/rules/accessibility/a11y-iframe-missing-title"
+    },
+    {
+      "source": "/rules/a11y-img-missing-alt",
+      "destination": "/rules/accessibility/a11y-img-missing-alt"
+    },
+    {
+      "source": "/rules/a11y-input-missing-autocomplete",
+      "destination": "/rules/accessibility/a11y-input-missing-autocomplete"
+    },
+    {
+      "source": "/rules/a11y-invalid-aria",
+      "destination": "/rules/accessibility/a11y-invalid-aria"
+    },
+    {
+      "source": "/rules/a11y-link-text-not-descriptive",
+      "destination": "/rules/accessibility/a11y-link-text-not-descriptive"
+    },
+    {
+      "source": "/rules/a11y-media-autoplay",
+      "destination": "/rules/accessibility/a11y-media-autoplay"
+    },
+    {
+      "source": "/rules/a11y-missing-form-label",
+      "destination": "/rules/accessibility/a11y-missing-form-label"
+    },
+    {
+      "source": "/rules/a11y-positive-tabindex",
+      "destination": "/rules/accessibility/a11y-positive-tabindex"
+    },
+    {
+      "source": "/rules/a11y-viewport-zoom-disabled",
+      "destination": "/rules/accessibility/a11y-viewport-zoom-disabled"
+    },
+    {
+      "source": "/rules/data-access-boundary",
+      "destination": "/rules/maintainability/data-access-boundary"
+    },
+    {
+      "source": "/rules/deep-control-flow",
+      "destination": "/rules/maintainability/deep-control-flow"
+    },
+    {
+      "source": "/rules/dependency-cycle",
+      "destination": "/rules/maintainability/dependency-cycle"
+    },
+    {
+      "source": "/rules/deprecated-node-api",
+      "destination": "/rules/maintainability/deprecated-node-api"
+    },
+    {
+      "source": "/rules/double-type-assertion",
+      "destination": "/rules/maintainability/double-type-assertion"
+    },
+    {
+      "source": "/rules/duplicate-implementation",
+      "destination": "/rules/maintainability/duplicate-implementation"
+    },
+    {
+      "source": "/rules/file-placement",
+      "destination": "/rules/maintainability/file-placement"
+    },
+    {
+      "source": "/rules/focused-test-committed",
+      "destination": "/rules/maintainability/focused-test-committed"
+    },
+    {
+      "source": "/rules/folder-boundary",
+      "destination": "/rules/maintainability/folder-boundary"
+    },
+    {
+      "source": "/rules/high-branch-complexity",
+      "destination": "/rules/maintainability/high-branch-complexity"
+    },
+    {
+      "source": "/rules/large-class",
+      "destination": "/rules/maintainability/large-class"
+    },
+    {
+      "source": "/rules/large-module",
+      "destination": "/rules/maintainability/large-module"
+    },
+    {
+      "source": "/rules/long-parameter-list",
+      "destination": "/rules/maintainability/long-parameter-list"
+    },
+    {
+      "source": "/rules/query-mutates-state",
+      "destination": "/rules/maintainability/query-mutates-state"
+    },
+    {
+      "source": "/rules/stray-console",
+      "destination": "/rules/maintainability/stray-console"
+    },
+    {
+      "source": "/rules/ts-suppression-without-reason",
+      "destination": "/rules/maintainability/ts-suppression-without-reason"
+    },
+    {
+      "source": "/rules/tsconfig-strict-disabled",
+      "destination": "/rules/maintainability/tsconfig-strict-disabled"
+    },
+    {
+      "source": "/rules/unreferenced-file",
+      "destination": "/rules/maintainability/unreferenced-file"
+    },
+    {
+      "source": "/rules/unused-export",
+      "destination": "/rules/maintainability/unused-export"
+    },
+    {
+      "source": "/rules/unused-import",
+      "destination": "/rules/maintainability/unused-import"
+    },
+    {
+      "source": "/rules/unused-local-variable",
+      "destination": "/rules/maintainability/unused-local-variable"
+    }
+  ]
 }

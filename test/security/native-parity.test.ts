@@ -2,7 +2,6 @@
 // JS engine.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
@@ -12,6 +11,7 @@ import { analyzer } from '../../lib/security/cli.js';
 import { analyzeNative } from '../../lib/performance/engine/native.js';
 import { executable } from '../../lib/performance/engine/native-runtime.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { tempProject } from '../shared/temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
@@ -68,12 +68,7 @@ const files: Record<string, string> = {
 };
 
 function makeProject(context: TestContext, projectFiles = files) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-sec-native-parity-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  for (const [name, contents] of Object.entries(projectFiles)) fs.writeFileSync(path.join(directory, name), contents);
-  return directory;
+  return tempProject(context, projectFiles, { isolate: false, prefix: 'loadwise-sec-native-parity-' });
 }
 
 const keyOf = (finding: Finding) => `${finding.ruleId}:${path.basename(finding.file ?? '')}:${finding.line}`;
@@ -253,3 +248,61 @@ test('native decides rate limits on auth routes as the JS engine does', { skip: 
     'auth-route-without-rate-limit:other-router.ts:8:contextual',
   ]);
 });
+
+test(
+  'native recognizes JWT callbacks and Math.random bindings as the JS engine does',
+  { skip: nativeSkip },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', strict: true },
+        files: ['app.ts', 'jsonwebtoken.d.ts'],
+      }),
+      'jsonwebtoken.d.ts':
+        'declare module "jsonwebtoken" { export default class Jwt { static verify(value: string, key: string, options?: object): unknown; } }',
+      'app.ts': [
+        "import jwt from 'jsonwebtoken';",
+        'function onVerified(result: unknown) {}',
+        'export function check(value: string, key: string, callback: object) {',
+        '  jwt.verify(value, key, onVerified);',
+        '  jwt.verify(value, key, { algorithms: undefined });',
+        '  jwt.verify(value, key, callback);',
+        '}',
+        'const { random: sample } = Math;',
+        'export const sessionToken = sample();',
+        'export const bracketToken = Math["random"]();',
+        'export function preview(Math: { random(): number }) { return { previewToken: Math.random() }; }',
+        'export function configure(value: string, key: string, customize: (options: object) => void) {',
+        '  const isolated = { audience: "api" };',
+        '  jwt.verify(value, key, isolated);',
+        '  const shared = { audience: "api" };',
+        '  customize(shared);',
+        '  jwt.verify(value, key, shared);',
+        '}',
+        'let pick = Math.random;',
+        'pick = () => 4;',
+        'export const configuredToken = pick();',
+      ].join('\n'),
+    });
+    const authKeys = (report: ParityReport) =>
+      keysOf(report).filter((key) => /^(?:jwt-verify-without-algorithms|insecure-random-for-secret):/.test(key));
+    const js = runCli(directory, 'js', ['--include-contextual']);
+    const native = runCli(directory, 'native', ['--include-contextual']);
+    assert.equal(native.result.skippedFiles, undefined);
+    const expected = [
+      'insecure-random-for-secret:app.ts:10',
+      'insecure-random-for-secret:app.ts:9',
+      'jwt-verify-without-algorithms:app.ts:14',
+      'jwt-verify-without-algorithms:app.ts:4',
+      'jwt-verify-without-algorithms:app.ts:5',
+    ];
+    assert.deepEqual(authKeys(js.result), expected);
+    assert.deepEqual(authKeys(native.result), expected);
+    const authIds = (report: ParityReport) =>
+      report.findings
+        .filter(({ ruleId }) => ruleId === 'insecure-random-for-secret' || ruleId === 'jwt-verify-without-algorithms')
+        .map(({ id }) => id)
+        .sort();
+    assert.deepEqual(authIds(native.result), authIds(js.result));
+  },
+);
