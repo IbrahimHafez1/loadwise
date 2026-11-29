@@ -337,7 +337,10 @@ test('jsx-javascript-url: standard string toString retains the relative URL pref
   for (const expression of ['location.hash.toString()', "location.hash[('toString')]()"])
     assert.equal(urlFindingsOf(render(expression)).length, 0, expression);
   assert.equal(urlFindingsOf(render('location.hash.slice(1).toString()')).length, 1);
-  assert.equal(urlFindingsOf(render('(location.hash as unknown as Object).toString()')).length, 1);
+  assert.equal(urlFindingsOf(render('(location.hash as unknown as Object).toString()')).length, 0);
+  assert.equal(urlFindingsOf(render("(location.hash as unknown as Object)['toString']()")).length, 0);
+  assert.equal(urlFindingsOf(render('(location.hash.slice(1) as unknown as Object).toString()')).length, 1);
+  assert.equal(urlFindingsOf(render('(location.hash as unknown as String).toString()')).length, 0);
   const custom = `${reactHeader}const custom = { toString: () => location.hash.slice(1) };\nexport const View = () => <a href={custom['toString']()}>Preview</a>;`;
   assert.equal(urlFindingsOf(custom).length, 0);
 });
