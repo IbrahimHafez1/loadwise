@@ -171,7 +171,9 @@ function mutatesArgument(call: CallExpression, watch: LimitWatch): boolean {
 function calledFunction(call: CallExpression, checker: CheckerAdapter): SignatureDeclaration | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
   const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
-  const declaration = checker.getSymbolAtLocation(name)?.declarations?.[0];
+  let symbol = checker.getSymbolAtLocation(name);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const declaration = symbol?.declarations?.[0];
   if (!declaration) return;
   if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) return declaration;
   if (!ts.isVariableDeclaration(declaration) && !ts.isPropertyAssignment(declaration)) return;
@@ -179,7 +181,7 @@ function calledFunction(call: CallExpression, checker: CheckerAdapter): Signatur
   if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) return value;
 }
 
-// Whether a local helper writes through the parameter that receives the object.
+// Whether a helper with a visible body writes through the parameter that receives the object.
 function isWrittenByHelper(call: CallExpression, argument: Node, watch: LimitWatch, checker: CheckerAdapter): boolean {
   const position = call.arguments.findIndex((candidate) => candidate === argument);
   const parameters = calledFunction(call, checker)?.parameters.filter(

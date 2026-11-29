@@ -722,6 +722,37 @@ test('Object.defineProperties that sets a limit before the request counts as a w
   assert.equal(count(source("{ method: { value: 'GET' } }")), 1);
 });
 
+test('writes made by an imported helper count as writes to the options', () => {
+  const files = {
+    'configure.ts': `
+      export function limit(init: RequestInit) { init.signal = AbortSignal.timeout(1000); }
+      export function describe(init: RequestInit) { return init.method; }
+      export default limit;`,
+    'index-barrel.ts': "export { limit as barrelLimit } from './configure';",
+  };
+  const source = (imports: string, call: string) =>
+    `${imports}
+    export async function run(url: string) {
+      const options: RequestInit = {};
+      ${call}
+      await fetch(url, options);
+    }`;
+  for (const [imports, call] of [
+    ["import { limit } from './configure';", 'limit(options);'],
+    ["import configure from './configure';", 'configure(options);'],
+    ["import * as helpers from './configure';", 'helpers.limit(options);'],
+    ["import { barrelLimit } from './index-barrel';", 'barrelLimit(options);'],
+  ]) {
+    assert.equal(count(source(imports, call), files), 0, imports);
+  }
+  for (const [imports, call] of [
+    ["import { describe } from './configure';", 'describe(options);'],
+    ["import { limit } from './missing';", 'limit(options);'],
+  ]) {
+    assert.equal(count(source(imports, call), files), 1, imports);
+  }
+});
+
 test('a member of the options that runs code using this counts as a write', () => {
   const source = (member: string, use: string) =>
     `export async function run(url: string) {
