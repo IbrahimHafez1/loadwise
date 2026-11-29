@@ -116,7 +116,10 @@ for (const engine of ['js', 'native']) {
     { skip: engine === 'native' && nativeSkip },
     (context) => {
       const root = makeProject(context, {
-        'tsconfig.json': JSON.stringify({ files: ['runner.ts', 'vm.d.ts'], compilerOptions: { types: [] } }),
+        'tsconfig.json': JSON.stringify({
+          files: ['runner.cts', 'namespace.mts', 'vm.d.ts'],
+          compilerOptions: { types: [], module: 'nodenext' },
+        }),
         'vm.d.ts': [
           "declare module 'node:vm' {",
           '  export class Script {',
@@ -126,7 +129,12 @@ for (const engine of ['js', 'native']) {
           '  export function runInNewContext(code: string): unknown;',
           '}',
         ].join('\n'),
-        'runner.ts': [
+        'namespace.mts': [
+          "import * as runtime from 'node:vm';",
+          'runtime.runInNewContext = (value: string) => value;',
+          'runtime.runInNewContext(opaqueCode);',
+        ].join('\n'),
+        'runner.cts': [
           "import * as runtime from 'node:vm';",
           "import { Script as RuntimeScript } from 'node:vm';",
           "import * as secondary from 'vm2';",
@@ -143,18 +151,25 @@ for (const engine of ['js', 'native']) {
           'precompiled.runInNewContext({});',
           'runtime.runInNewContext(inertCode);',
           "require('node:vm').runInNewContext(opaqueCode);",
+          "const commonJsVm = require('node:vm');",
+          'commonJsVm.runInNewContext(opaqueCode);',
+          "commonJsVm['runInNewContext'] = (value: string) => value;",
+          'commonJsVm.runInNewContext(opaqueCode);',
+          'export function inspectReplacement(value: string) { return commonJsVm.runInNewContext(value); }',
         ].join('\n'),
       });
 
       const { result } = runCli(root, engine, ['--include-contextual']);
       const findings = result.findings.filter((finding) => finding.ruleId === 'vm-sandbox-escape');
       assert.deepEqual(
-        findings.map((finding) => [finding.line, Boolean(finding.contextualReason)]),
+        findings.map((finding) => [path.basename(finding.file ?? ''), finding.line, Boolean(finding.contextualReason)]),
         [
-          [7, true],
-          [8, true],
-          [10, false],
-          [16, true],
+          ['namespace.mts', 3, true],
+          ['runner.cts', 7, true],
+          ['runner.cts', 8, true],
+          ['runner.cts', 10, false],
+          ['runner.cts', 16, true],
+          ['runner.cts', 18, true],
         ],
         engine,
       );

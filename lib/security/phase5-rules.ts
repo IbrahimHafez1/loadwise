@@ -14,6 +14,7 @@ import {
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
 import { constantDeclaration } from './request-forgery/shared.js';
+import { hasVmMemberReplacement } from './vm-module-members.js';
 import type {
   ArrowFunction,
   CallExpression,
@@ -306,6 +307,12 @@ function checkVmCall(node: CallExpression | NewExpression, context: SecurityRule
       resolveImportedBinding(receiverExpression, context.checker) ??
       resolveRequiredModule(receiverExpression, context.checker);
     if (receiver?.exported === 'default' || receiver?.exported === '*') {
+      if (
+        (receiver.module === 'vm' || receiver.module === 'vm2') &&
+        hasVmMemberReplacement(node, receiverExpression, member, context.checker)
+      ) {
+        return;
+      }
       binding = { module: receiver.module, exported: member };
     }
   } else {
