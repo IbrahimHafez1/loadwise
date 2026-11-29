@@ -43,7 +43,8 @@ Recognized coding-agent sessions receive review instructions automatically. agen
 An active agent can run check --json directly or use the loadwise_check MCP tool for a fresh offline report.
 Add --review to a combined check or bulk fix to keep its original report and print the same handoff for any coding agent. agent pending lists saved handoffs for this project.
 agent init --hook installs one git pre-commit hook that runs \`loadwise check --staged\`: block fails the commit on findings, warn only prints them, off removes the hook. --hook alone means warn.
-Exit codes: 0 passed, 1 a checker met its exit threshold, 2 invalid input or configuration in any checker.`;
+Exit codes: 0 passed, 1 a checker met its exit threshold, 2 invalid input or configuration in any checker.
+Documentation: ${packageManifest.homepage}`;
 
 // Each command loads only the code it needs, so a quick `--version` or `explain` does not pay for
 // the scanners.

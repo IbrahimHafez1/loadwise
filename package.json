@@ -12,7 +12,11 @@
   "bugs": {
     "url": "https://github.com/IbrahimHafez1/loadwise/issues"
   },
-  "homepage": "https://github.com/IbrahimHafez1/loadwise#readme",
+  "homepage": "https://loadwise.mintlify.app/",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/IbrahimHafez1"
+  },
   "keywords": [
     "loadwise",
     "performance",
