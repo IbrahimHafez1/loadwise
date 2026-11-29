@@ -21,20 +21,12 @@ import type {
   TryStatement,
 } from 'typescript';
 import {
-  callSites,
-  maxCallerDepth,
   collectWrites,
-  directBodyCall,
-  enclosingFunctions,
   executedOwner,
   isConstDeclaration,
   isCopy,
-  isFunctionNode,
-  isLive,
   isParser,
   isProcessExit,
-  isPublic,
-  mayExit,
   memberOf,
   namedFunction,
   outermost,
@@ -44,7 +36,8 @@ import {
   referencesOf,
   within,
 } from './parse-failure-files.js';
-import type { Scan, Write } from './types/parse-failure.js';
+import { followsFailure } from './parse-failure-flow.js';
+import type { Scan, Site } from './types/parse-failure.js';
 
 // What a `catch` block or a `.catch()` handler does with the failure.
 interface Fallback {
@@ -54,24 +47,6 @@ interface Fallback {
   readonly clears: boolean;
 }
 
-interface Site {
-  readonly report: Node;
-  readonly path: Expression;
-  readonly owner: FunctionLikeDeclaration | undefined;
-  // Writes here run only when the read succeeded.
-  readonly region: Node;
-  // Writes here run only when it failed.
-  readonly fallback: Node;
-  readonly guards: ReadonlyMap<Node, boolean>;
-  readonly asyncFallback: boolean;
-  // The default goes on to the code after `region` in `owner`.
-  readonly continues: boolean;
-  // `owner` hands the default to its callers.
-  readonly returnsDefault: boolean;
-  // The default is kept outside `owner`, where any function of the module can write it.
-  readonly moduleState: boolean;
-  readonly names: readonly string[];
-}
 const transientWords = new Set(['cache', 'cached', 'caches', 'temp', 'temporary', 'tmp', 'tmpdir']);
 
 function unwrapAwait(expression: Expression): Expression {
@@ -251,23 +226,6 @@ function failureGuards(
     }
   }
   return values;
-}
-
-function guardedWrite(site: Site, write: CallExpression, checker: CheckerAdapter): boolean {
-  if (site.guards.size === 0 || executedOwner(write) !== site.owner || write.getStart() < site.fallback.end)
-    return false;
-  for (let node: Node = write; node.parent && !isFunctionNode(node.parent); node = node.parent) {
-    const branch = node.parent;
-    if (!ts.isIfStatement(branch) || (branch.thenStatement !== node && branch.elseStatement !== node)) continue;
-    const condition = unwrapExpression(branch.expression);
-    const negated = ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken;
-    const flag = negated ? unwrapExpression(condition.operand) : condition;
-    if (!ts.isIdentifier(flag)) continue;
-    const declaration = checker.getSymbolAtLocation(flag)?.declarations?.[0];
-    const failure = declaration && site.guards.get(declaration);
-    if (failure !== undefined && (failure !== negated) !== (branch.thenStatement === node)) return true;
-  }
-  return false;
 }
 
 function rootDeclaration(target: Expression, checker: CheckerAdapter): Node | 'this' | undefined {
@@ -509,134 +467,6 @@ function pathTexts(path: Expression, scan: Scan): string[] {
 function hasTransientName(texts: readonly string[]): boolean {
   return texts.some((text) =>
     (text.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) ?? []).some((word) => transientWords.has(word.toLowerCase())),
-  );
-}
-
-function runsUnconditionally(read: CallExpression, boundary: Node): boolean {
-  for (let node: Node = read; node !== boundary; node = node.parent) {
-    const parent = node.parent;
-    if (!parent || ts.isOptionalChain(node)) return false;
-    if (ts.isConditionalExpression(parent) && parent.condition !== node) return false;
-    if (
-      ts.isBinaryExpression(parent) &&
-      parent.right === node &&
-      (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-        parent.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
-        parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-        parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
-        parent.operatorToken.kind === ts.SyntaxKind.BarBarEqualsToken ||
-        parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken)
-    )
-      return false;
-  }
-  return true;
-}
-
-function hasContinuation(start: Node, write: CallExpression, checker: CheckerAdapter): boolean {
-  for (let node = start; node.parent && !isFunctionNode(node); node = node.parent) {
-    if (ts.isTryStatement(node) && node.finallyBlock && !within(write, node) && mayExit(node.finallyBlock, checker))
-      return false;
-    const container = node.parent;
-    if (
-      !ts.isStatement(node) ||
-      (!ts.isBlock(container) && !ts.isSourceFile(container) && !ts.isModuleBlock(container))
-    )
-      continue;
-    const next = container.statements.find((statement) => within(write, statement));
-    if (next === node) continue;
-    if (next && next.pos < node.end) return false;
-    for (const sibling of container.statements) {
-      if (sibling.pos >= node.end && (!next || sibling.end <= next.pos) && mayExit(sibling, checker)) return false;
-    }
-    if (next) return !mayExit(next, checker, write);
-  }
-  return false;
-}
-
-function readBeforeWrite(read: CallExpression, write: CallExpression, checker: CheckerAdapter): boolean {
-  if (executedOwner(read) !== executedOwner(write)) return false;
-  if (write.arguments.some((argument) => within(read, argument))) return runsUnconditionally(read, write);
-  const statement = ts.findAncestor(read, (node) => ts.isStatement(node));
-  if (!statement || (!ts.isVariableStatement(statement) && !ts.isExpressionStatement(statement))) return false;
-  const block = statement.parent;
-  return (
-    (ts.isBlock(block) || ts.isSourceFile(block) || ts.isModuleBlock(block)) &&
-    statement.end <= write.getStart() &&
-    within(write, block) &&
-    runsUnconditionally(read, statement) &&
-    hasContinuation(statement, write, checker)
-  );
-}
-
-function argumentsMayExit(call: CallExpression, checker: CheckerAdapter): boolean {
-  // Argument evaluation can stop execution before the callee is invoked.
-  return call.arguments.some((argument) => mayExit(argument, checker));
-}
-
-// Follow called write helpers up to a call site where the read ran first.
-function feeds(write: CallExpression, reads: readonly CallExpression[], scan: Scan, depth = 0): boolean {
-  if (argumentsMayExit(write, scan.checker)) return false;
-  if (reads.some((read) => readBeforeWrite(read, write, scan.checker))) return true;
-  const owner = executedOwner(write);
-  return (
-    owner !== undefined &&
-    directBodyCall(write, owner, scan.checker) &&
-    depth < maxCallerDepth &&
-    callSites(owner, scan).some((call) => feeds(call, reads, scan, depth + 1))
-  );
-}
-
-function opposedBranches(read: Node, write: Node): boolean {
-  for (let branch = read.parent; branch && !isFunctionNode(branch); branch = branch.parent) {
-    if (!ts.isIfStatement(branch) || !branch.elseStatement) continue;
-    if (
-      (within(read, branch.thenStatement) && within(write, branch.elseStatement)) ||
-      (within(read, branch.elseStatement) && within(write, branch.thenStatement))
-    )
-      return true;
-  }
-  return false;
-}
-
-function followsContinuingFallback(site: Site, call: CallExpression, scan: Scan, depth = 0): boolean {
-  if (argumentsMayExit(call, scan.checker)) return false;
-  if (executedOwner(call) === site.owner)
-    return (
-      call.getStart() >= site.fallback.end &&
-      !opposedBranches(site.report, call) &&
-      hasContinuation(ts.isCatchClause(site.fallback.parent) ? site.fallback : site.report, call, scan.checker) &&
-      !guardedWrite(site, call, scan.checker)
-    );
-  const owner = executedOwner(call);
-  return (
-    owner !== undefined &&
-    directBodyCall(call, owner, scan.checker) &&
-    depth < maxCallerDepth &&
-    callSites(owner, scan).some((caller) => followsContinuingFallback(site, caller, scan, depth + 1))
-  );
-}
-
-function followsFailure(site: Site, write: Write, scan: Scan): boolean {
-  const { call } = write;
-  if (within(call, site.region) || !isLive(call, scan)) return false;
-  if (within(call, site.fallback)) return !argumentsMayExit(call, scan.checker);
-  if (executedOwner(call) === site.owner || (site.owner && within(call, site.owner)))
-    return site.continues && followsContinuingFallback(site, call, scan);
-  if ((!site.returnsDefault && !site.moduleState) || !site.owner) return false;
-  const owner = site.owner;
-  const reads = callSites(owner, scan);
-  if (reads.length > 0) {
-    const completedReads = site.asyncFallback
-      ? reads.filter((read) => ts.isAwaitExpression(outermost(read).parent))
-      : reads;
-    return feeds(call, completedReads, scan);
-  }
-  return (
-    site.returnsDefault &&
-    !site.asyncFallback &&
-    !argumentsMayExit(call, scan.checker) &&
-    isPublic(owner, scan) &&
-    enclosingFunctions(call).some((enclosing) => isPublic(enclosing, scan))
   );
 }
 

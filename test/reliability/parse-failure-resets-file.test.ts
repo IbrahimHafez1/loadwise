@@ -184,8 +184,12 @@ export function updateInventory() {
   assertQuiet([
     inventory("fs.writeFileSync(filename, (readInventory(), process.exit(1), '[]'));"),
     inventory('fs.writeFileSync(filename, (process.exit(1), JSON.stringify(readInventory())));'),
+    inventory("fs.writeFileSync(filename, (() => { readInventory(); throw new Error('Could not save'); })());"),
   ]);
-  assertReported([inventory('fs.writeFileSync(filename, JSON.stringify(readInventory()));')]);
+  assertReported([
+    inventory('fs.writeFileSync(filename, JSON.stringify(readInventory()));'),
+    inventory('fs.writeFileSync(filename, (() => { return JSON.stringify(readInventory()); })());'),
+  ]);
 });
 
 test('parse-failure-resets-file keeps caller ordering and path evidence tied to one read', () => {
@@ -405,6 +409,7 @@ test('parse-failure-resets-file requires an actual overwrite of the opened path'
   assertReported([
     update("fs.createWriteStream(filename, { flags: 'w' }).end(JSON.stringify(entries));"),
     update('fs.writeFileSync(filename, JSON.stringify(entries), { mode: 0o600 });'),
+    update('fs.writeFileSync(filename, JSON.stringify(entries), { __proto__: false });'),
   ]);
 });
 
