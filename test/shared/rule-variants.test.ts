@@ -245,6 +245,44 @@ test('rule variants: T5 uses a fresh name even for an escaped existing binding',
   assert.doesNotMatch(transformed, /const loadwiseUnused[12] = \(\) =>/);
 });
 
+test('rule variants: T2 keeps the imported reference separate from an escaped parameter', () => {
+  const source = "import { run } from 'toy-lib'; function invoke(run\\u0032: () => void) { run(); }";
+  assert.equal(
+    applyTransform('T2', source),
+    "import { run as run3 } from 'toy-lib'; function invoke(run\\u0032: () => void) { run3(); }",
+  );
+});
+
+test('rule variants: T4 preserves complete JSX tag names while rewriting value expressions', () => {
+  const source = '<UI.List.Item>{data.label}<UI.List.Icon /></UI.List.Item>';
+  assert.equal(
+    applyTransform('T4', source, 'main.tsx'),
+    "<UI.List.Item>{data['label']}<UI.List.Icon /></UI.List.Item>",
+  );
+});
+
+test('rule variants: T6 can retain findings independent of the shadowed global', () => {
+  const label = 'T6[process] positive 0';
+  const spec = toyHandlerSpec();
+  const merged = {
+    ...spec,
+    positives: spec.positives.map((source) => source + '\nreportIndependentIssue();'),
+    run: (source: string) => [
+      ...spec.run(source),
+      ...(source.includes('reportIndependentIssue();') ? [{ ruleId: spec.rule }] : []),
+    ],
+    retainedFindings: { [label]: 1 },
+  };
+  assert.equal(runRuleVariants(merged).find((entry) => entry.label === label)?.status, 'pass');
+  const staleSpec = { ...merged, retainedFindings: { 'T6[process] positive 9': 1 } };
+  assert.throws(() => runRuleVariants(staleSpec), /retained finding count needs an existing positive T6 variant/);
+});
+
+test('rule variants: T7 leaves unknown default imports intact', () => {
+  assert.equal(applyTransform('T7', "import render from 'esm-view';\nrender();"), undefined);
+  assert.equal(applyTransform('T7', "import { default as render } from 'esm-view';\nrender();"), undefined);
+});
+
 test('rule variants: a fixture whose baseline is wrong fails before any variant runs', () => {
   const spec = { ...toyCallSpec(), negatives: ["import { run } from 'toy-lib';\nrun();"] };
   const outcomes = runRuleVariants(spec);
@@ -276,20 +314,27 @@ test('rule variants: the transforms keep fixtures readable', () => {
       "const child = spawn('ls');",
       "const child = spawn('ls'); const loadwiseUnused1 = () => { child.on('error', () => {}); process.exit(1); throw new Error('x'); };",
     ],
-    [
-      'T7',
-      "import d, { a, b as c, type T } from 'm';\nimport * as ns from 'n';\nimport { default as cp } from 'cp';\nimport 'side';",
-      "import { type T } from 'm';\nconst d = require('m');\nconst { a, b: c } = require('m');\nconst ns = require('n');\nconst cp = require('cp');\nrequire('side');",
-    ],
     ['T7', "import { a } from 'm';\na();", "const { a } = require('m');\na();\nexport {};"],
   ];
   for (const [id, source, expected] of cases) assert.equal(applyTransform(id, source), expected, id);
   assert.equal(
-    applyTransform('T6', "'use client';\nprocess.env.X;", 'main.ts', 'process'),
+    applyTransform(
+      'T7',
+      "import d, { a, b as c, type T } from 'm';\nimport * as ns from 'n';\nimport { default as cp } from 'cp';\nimport 'side';",
+      'main.ts',
+      { commonJsDefaultModules: ['m', 'cp'] },
+    ),
+    "import { type T } from 'm';\nconst d = require('m');\nconst { a, b: c } = require('m');\nconst ns = require('n');\nconst cp = require('cp');\nrequire('side');",
+  );
+  assert.equal(
+    applyTransform('T6', "'use client';\nprocess.env.X;", 'main.ts', { shadow: 'process' }),
     "'use client';\nconst process = { env: Object.create(null), exitCode: 0, on() {}, once() {}, prependOnceListener() {}, exit() {} };\nprocess.env.X;\nexport {};",
   );
-  assert.equal(applyTransform('T6', 'const process = {};\nprocess.env.X;', 'main.ts', 'process'), undefined);
-  assert.equal(applyTransform('T6', 'config.process.env;', 'main.ts', 'process'), undefined);
+  assert.equal(
+    applyTransform('T6', 'const process = {};\nprocess.env.X;', 'main.ts', { shadow: 'process' }),
+    undefined,
+  );
+  assert.equal(applyTransform('T6', 'config.process.env;', 'main.ts', { shadow: 'process' }), undefined);
   assert.equal(
     applyTransform('T4', 'import.meta.env.X;\n<Foo.Bar />;', 'view.tsx'),
     "import.meta['env']['X'];\n<Foo.Bar />;",
@@ -349,6 +394,7 @@ const mutationView = (statements: string) =>
 const table: RuleVariantSpec[] = [
   {
     rule: 'pool-without-connection-timeout',
+    commonJsDefaultModules: ['pg'],
     run: reliabilityRunner((sourceFile, checker) => checkPoolTimeout(sourceFile, 'main.ts', checker)),
     positives: [
       "import { Pool } from 'pg';\nexport const pool = new Pool({ max: 10 });",
@@ -375,6 +421,7 @@ const table: RuleVariantSpec[] = [
   },
   {
     rule: 'uncaught-exception-continues',
+    commonJsDefaultModules: ['node:process'],
     run: reliabilityRunner((sourceFile, checker) => checkUncaughtException(sourceFile, 'main.ts', checker)),
     positives: [
       "process.on('uncaughtException', (error) => { console.error(error); });",

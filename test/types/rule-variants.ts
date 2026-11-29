@@ -20,6 +20,10 @@ export interface RuleVariantSpec {
   excluded: Readonly<Partial<Record<TransformId, string>>>;
   /** Globals T6 shadows, from the harness shadow table. */
   shadows?: readonly string[];
+  /** Expected findings that survive a T6 positive variant, keyed by its label. Defaults to zero. */
+  retainedFindings?: Readonly<Partial<Record<string, number>>>;
+  /** Dependencies whose ESM default is their CommonJS require result when T7 runs. */
+  commonJsDefaultModules?: readonly string[];
   /** Known finding-count gaps by variant label (for example `T2 positive 1`), naming the gap and its tracker. */
   todo?: Readonly<Record<string, string>>;
 }

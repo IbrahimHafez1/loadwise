@@ -32,7 +32,12 @@ interface Edit {
   text: string;
 }
 
-interface TransformInput {
+interface TransformOptions {
+  shadow?: string;
+  commonJsDefaultModules?: readonly string[];
+}
+
+interface TransformInput extends TransformOptions {
   source: string;
   fileName: string;
 }
@@ -173,10 +178,20 @@ function parenthesizeCalls(input: TransformInput): string {
   return applyEdits(input.source, edits);
 }
 
-function unusedName(source: string, base: string): string {
+function identifierNames(sourceFile: SourceFile): Set<string> {
+  const names = new Set<string>();
+  forEachDescendant(sourceFile, (node) => {
+    if (ts.isIdentifier(node)) names.add(node.text);
+  });
+  return names;
+}
+
+function reserveAlias(occupied: Set<string>, base: string): string {
   for (let suffix = 2; ; suffix += 1) {
     const candidate = `${base}${suffix}`;
-    if (!new RegExp(`\\b${candidate}\\b`).test(source)) return candidate;
+    if (occupied.has(candidate)) continue;
+    occupied.add(candidate);
+    return candidate;
   }
 }
 
@@ -203,6 +218,7 @@ function renameEdit(identifier: Identifier, alias: string): Edit {
 // is renamed.
 function aliasNamedImports(input: TransformInput): string {
   const { sourceFile, checker } = bindingView(input.source, input.fileName);
+  const occupied = identifierNames(sourceFile);
   const edits: Edit[] = [];
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement)) continue;
@@ -212,7 +228,7 @@ function aliasNamedImports(input: TransformInput): string {
       if (specifier.propertyName) continue;
       const target = checker.getSymbolAtLocation(specifier.name);
       if (!target) continue;
-      const alias = unusedName(input.source, specifier.name.text);
+      const alias = reserveAlias(occupied, specifier.name.text);
       edits.push({
         start: specifier.name.getStart(),
         end: specifier.name.end,
@@ -247,9 +263,12 @@ function quoteObjectKeys(input: TransformInput): string {
 
 function allowsBracketAccess(node: ts.PropertyAccessExpression): boolean {
   if (ts.isPrivateIdentifier(node.name)) return false;
-  const parent = node.parent;
+  let chainTop: Expression = node;
+  while (ts.isPropertyAccessExpression(chainTop.parent) && chainTop.parent.expression === chainTop)
+    chainTop = chainTop.parent;
+  const parent = chainTop.parent;
   if (ts.isJsxOpeningElement(parent) || ts.isJsxSelfClosingElement(parent) || ts.isJsxClosingElement(parent))
-    return parent.tagName !== node;
+    return parent.tagName !== chainTop;
   return !hasAncestor(node, (ancestor) => ts.isHeritageClause(ancestor) || ts.isDecorator(ancestor));
 }
 
@@ -292,10 +311,7 @@ function allowsInsertionAfter(statement: Statement): boolean {
 function addUncalledSuppressors(input: TransformInput): string {
   const sourceFile = parse(input);
   const edits: Edit[] = [];
-  const occupiedNames = new Set<string>();
-  forEachDescendant(sourceFile, (node) => {
-    if (ts.isIdentifier(node)) occupiedNames.add(node.text);
-  });
+  const occupiedNames = identifierNames(sourceFile);
   let counter = 0;
   const visitBlock = (statements: ts.NodeArray<Statement>) => {
     const names: string[] = [];
@@ -363,22 +379,32 @@ function shadowGlobal(input: TransformInput, name: string): string {
   return ts.isExternalModule(sourceFile) ? shadowed : `${shadowed}\nexport {};`;
 }
 
-function requireStatements(declaration: ts.ImportDeclaration): string | undefined {
+function requireStatements(
+  declaration: ts.ImportDeclaration,
+  commonJsDefaultModules: readonly string[],
+): string | undefined {
+  if (!ts.isStringLiteral(declaration.moduleSpecifier)) return undefined;
   const module = declaration.moduleSpecifier.getText();
   const clause = declaration.importClause;
   if (!clause) return `require(${module});`;
   if (clause.isTypeOnly) return undefined;
+  const bindings = clause.namedBindings;
+  const hasNamedDefault =
+    bindings &&
+    ts.isNamedImports(bindings) &&
+    bindings.elements.some((element) => !element.isTypeOnly && element.propertyName?.text === 'default');
+  // Only a declared CommonJS interop default is known to equal the whole require result.
+  if ((clause.name || hasNamedDefault) && !commonJsDefaultModules.includes(declaration.moduleSpecifier.text))
+    return undefined;
   const lines: string[] = [];
   if (clause.name) lines.push(`const ${clause.name.text} = require(${module});`);
-  const bindings = clause.namedBindings;
   if (bindings && ts.isNamespaceImport(bindings)) lines.push(`const ${bindings.name.text} = require(${module});`);
   if (bindings && ts.isNamedImports(bindings)) {
     const values = bindings.elements.filter((element) => !element.isTypeOnly);
     const types = bindings.elements.filter((element) => element.isTypeOnly);
     if (types.length > 0)
       lines.unshift(`import { ${types.map((element) => element.getText()).join(', ')} } from ${module};`);
-    // Under CommonJS interop the default export is the module object itself.
-    const defaults = values.filter((element) => element.propertyName?.getText() === 'default');
+    const defaults = values.filter((element) => element.propertyName?.text === 'default');
     for (const element of defaults) lines.push(`const ${element.name.text} = require(${module});`);
     const named = values
       .filter((element) => !defaults.includes(element))
@@ -397,7 +423,7 @@ function importsToRequire(input: TransformInput): string {
   const edits: Edit[] = [];
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement)) continue;
-    const text = requireStatements(statement);
+    const text = requireStatements(statement, input.commonJsDefaultModules ?? []);
     if (text !== undefined) edits.push({ start: statement.getStart(sourceFile), end: statement.end, text });
   }
   if (edits.length === 0) return input.source;
@@ -422,9 +448,14 @@ function transformTitle(id: TransformId): string {
 }
 
 // The transformed source, or undefined when the transform changes nothing in it.
-function applyTransform(id: TransformId, source: string, fileName = 'main.ts', shadow?: string): string | undefined {
-  const input = { source, fileName };
-  const output = id === 'T6' ? shadowGlobal(input, shadow ?? '') : transforms[id].apply(input);
+function applyTransform(
+  id: TransformId,
+  source: string,
+  fileName = 'main.ts',
+  options: TransformOptions = {},
+): string | undefined {
+  const input = { source, fileName, ...options };
+  const output = id === 'T6' ? shadowGlobal(input, options.shadow ?? '') : transforms[id].apply(input);
   return output === source ? undefined : output;
 }
 
@@ -499,7 +530,19 @@ function report(
 
 function runVariant(spec: RuleVariantSpec, variant: Variant, fileName: string): VariantOutcome {
   const { label, transform, fixture } = variant;
-  const transformed = applyTransform(transform, fixture.source, fileName, variant.shadow);
+  const transformed = applyTransform(transform, fixture.source, fileName, {
+    shadow: variant.shadow,
+    commonJsDefaultModules: spec.commonJsDefaultModules,
+  });
+  const retainedCount = spec.retainedFindings?.[label];
+  if (retainedCount !== undefined)
+    assert.ok(
+      transformed !== undefined &&
+        Number.isInteger(retainedCount) &&
+        retainedCount > 0 &&
+        retainedCount <= fixture.expected,
+      `${spec.rule} ${label}: retained finding count needs an applicable variant and a positive integer within the baseline count`,
+    );
   if (transformed === undefined)
     return {
       label,
@@ -514,8 +557,7 @@ function runVariant(spec: RuleVariantSpec, variant: Variant, fileName: string): 
       status: 'fail',
       detail: `harness bug: ${transform} produced invalid syntax\n${transformed}`,
     };
-  // T6 reads a local binding, not the global the rule detects, so every shadowed fixture is quiet.
-  const expected = transform === 'T6' ? 0 : fixture.expected;
+  const expected = transform === 'T6' ? (retainedCount ?? 0) : fixture.expected;
   const { count, findings } = countOf(spec.run, spec.rule, transformed);
   const status = count === expected ? 'pass' : 'count-mismatch';
   return {
@@ -548,7 +590,15 @@ function runRuleVariants(spec: RuleVariantSpec): VariantOutcome[] {
       if (ok) fixtures.push({ kind, index, source, expected: count });
     });
   }
-  const variantOutcomes = variantsOf(spec, fixtures).map((variant) => runVariant(spec, variant, fileName));
+  const variants = variantsOf(spec, fixtures);
+  for (const label of Object.keys(spec.retainedFindings ?? {}))
+    assert.ok(
+      variants.some(
+        (variant) => variant.label === label && variant.transform === 'T6' && variant.fixture.kind === 'positive',
+      ),
+      `${spec.rule} ${label}: retained finding count needs an existing positive T6 variant`,
+    );
+  const variantOutcomes = variants.map((variant) => runVariant(spec, variant, fileName));
   for (const transform of spec.transforms) {
     const own = variantOutcomes.filter((outcome) => outcome.transform === transform);
     if (own.some((outcome) => outcome.status !== 'not-applicable')) continue;
