@@ -136,3 +136,23 @@ test('malformed standalone reliability files are reported as skipped', (context)
     assert.deepEqual(findings, []);
   }
 });
+
+test('standalone reliability ignores unparsable files outside rule applicability', (context) => {
+  const directory = repository(context, {
+    'tsconfig.json': '{"compilerOptions":{"allowJs":true},"include":["src"]}',
+    'src/index.ts': 'export {};\n',
+    'tests/parser-fixtures/bad.ts': 'const = ;\n',
+    'assets/bad.ts': 'const = ;\n',
+    'tools/generated.ts': '// @generated\nconst = ;\n',
+  });
+  for (const engine of engines) {
+    const run = spawnSync(process.execPath, [cli, 'rel', '--engine', engine, '--json'], {
+      cwd: directory,
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.stderr + run.stdout);
+    const { skippedFiles, findings } = JSON.parse(run.stdout);
+    assert.equal(skippedFiles, undefined);
+    assert.deepEqual(findings, []);
+  }
+});

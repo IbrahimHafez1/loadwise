@@ -317,13 +317,16 @@ function parsesInput(tryBlock: Block): boolean {
 const advice =
   ' The failure is hidden from the caller, so the code carries on as if it had succeeded. Rethrow, return an error value, record a failure status, or add a comment saying why ignoring the error is safe.';
 
+function swallowedErrorApplies(sourceFile: SourceFile, file: string, isGenerated?: boolean): boolean {
+  return (
+    !testSourcePattern.test(file) &&
+    !vendoredFolder.test(file.replaceAll('\\', '/')) &&
+    !(isGenerated ?? generatedSource(sourceFile, file))
+  );
+}
+
 function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?: boolean): Finding[] {
-  if (
-    testSourcePattern.test(file) ||
-    vendoredFolder.test(file.replaceAll('\\', '/')) ||
-    (isGenerated ?? Boolean(generatedSource(sourceFile, file)))
-  )
-    return [];
+  if (!swallowedErrorApplies(sourceFile, file, isGenerated)) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isCatchClause(node)) return;
@@ -349,4 +352,4 @@ function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?
   return findings;
 }
 
-export { checkSwallowedErrors };
+export { checkSwallowedErrors, swallowedErrorApplies };

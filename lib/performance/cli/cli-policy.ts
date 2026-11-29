@@ -110,7 +110,7 @@ export function workspaceTarget(
       throw new Error('--workspace found no workspace package with JavaScript or TypeScript.');
     return undefined;
   }
-  // A publishing root joins the scan only when the root itself was requested.
+  // A publishing root joins the scan when no --workspace selector narrows it.
   const root = values.workspace.length ? undefined : workspaceRootSources(directory);
   if (root) {
     if (values.fix) requireCompleteConfiglessSources(directory, root.skippedSources);

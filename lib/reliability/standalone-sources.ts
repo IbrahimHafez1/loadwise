@@ -9,7 +9,7 @@ import { relativeToProject, reviewedReason, reviewMarkers } from '../performance
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { isWithin } from '../shared/workspaces.js';
-import { checkSwallowedErrors } from './swallowed-errors.js';
+import { checkSwallowedErrors, swallowedErrorApplies } from './swallowed-errors.js';
 import { recordUnparsedFile } from '../performance/cli/flow-skips.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
 
@@ -66,8 +66,10 @@ function checkStandaloneFile(absolute: string, skippedFiles: SkippedFile[]): Fin
     bundled.ScriptTarget.Latest,
     true,
   );
+  const relative = relativeToProject(absolute).replaceAll('\\', '/');
   const [diagnostic] = sourceFile.parseDiagnostics ?? [];
   if (diagnostic) {
+    if (!withSyntax(bundled, () => swallowedErrorApplies(sourceFile, relative))) return [];
     const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const { line, character } = sourceFile.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
     const message = bundled.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
@@ -75,7 +77,6 @@ function checkStandaloneFile(absolute: string, skippedFiles: SkippedFile[]): Fin
     recordUnparsedFile(skippedFiles, { file, reason }, `${reason} Skipped that file, which does not parse.`, absolute);
     return [];
   }
-  const relative = relativeToProject(absolute).replaceAll('\\', '/');
   const findings = withSyntax(bundled, () => checkSwallowedErrors(sourceFile, relative));
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));
   return findings.map((finding) => {
