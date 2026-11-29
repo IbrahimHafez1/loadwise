@@ -15,8 +15,12 @@ interface StateSetter {
 }
 
 // What a binding refers to once assigned: another binding's value, or `undefined` when that is not known. A binding
-// with no entry refers to itself.
-type Aliases = Map<object, object | undefined>;
+// with no entry refers to itself. While a path is tried, `changes` keeps what each binding it assigns referred to
+// before, so undoing the path costs what it assigned rather than every alias known.
+interface Aliases {
+  referents: Map<object, object | undefined>;
+  changes: Map<object, object | undefined> | undefined;
+}
 
 // Array methods that change the array they are called on.
 const mutatingArrayMethods = new Set([
@@ -143,7 +147,29 @@ function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): Sta
 // --- react-state-mutated-in-place ---
 
 function referentOf(symbol: object, aliases: Aliases): object | undefined {
-  return aliases.has(symbol) ? aliases.get(symbol) : symbol;
+  return aliases.referents.has(symbol) ? aliases.referents.get(symbol) : symbol;
+}
+
+function assignReferent(aliases: Aliases, symbol: object, referent: object | undefined) {
+  const previous = referentOf(symbol, aliases);
+  if (previous === referent) return;
+  if (aliases.changes && !aliases.changes.has(symbol)) aliases.changes.set(symbol, previous);
+  aliases.referents.set(symbol, referent);
+}
+
+// Runs a path, undoes what it assigned and returns what each of those bindings referred to at its end.
+function tryPath(aliases: Aliases, walkPath: () => void): Map<object, object | undefined> {
+  const outerChanges = aliases.changes;
+  const changes = new Map<object, object | undefined>();
+  aliases.changes = changes;
+  walkPath();
+  aliases.changes = outerChanges;
+  const outcome = new Map<object, object | undefined>();
+  for (const [symbol, previous] of changes) {
+    outcome.set(symbol, referentOf(symbol, aliases));
+    aliases.referents.set(symbol, previous);
+  }
+  return outcome;
 }
 
 // An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
@@ -211,7 +237,7 @@ function forgetWritten(target: Node, checker: CheckerAdapter, aliases: Aliases) 
   walkNodes(target, (node: Node) => {
     if (!ts.isIdentifier(node) || !ts.isAssignmentTarget(node)) return;
     const symbol = writtenSymbol(node, checker);
-    if (symbol) aliases.set(symbol, undefined);
+    if (symbol) assignReferent(aliases, symbol, undefined);
   });
 }
 
@@ -280,7 +306,7 @@ function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writ
   // Giving a binding its own value back is not an alias, so writes elsewhere do not matter to it.
   const isWithheld =
     referent !== undefined && referent !== aliasSymbol && isWrittenByAnotherFunction(name, checker, writersByName);
-  aliases.set(aliasSymbol, isWithheld ? undefined : referent);
+  assignReferent(aliases, aliasSymbol, isWithheld ? undefined : referent);
 }
 
 function isCallbackArgument(node: Node): boolean {
@@ -335,19 +361,58 @@ function outermostWrapper(node: Node): Node {
   return current;
 }
 
+type NodeTest = (node: Node, checker: CheckerAdapter) => boolean;
+
+// Every callback in a promise chain or list asks about the same ancestors, so each node is classified once.
+function cachedPerNode(classify: NodeTest): NodeTest {
+  const answersByChecker = new WeakMap<CheckerAdapter, WeakMap<Node, boolean>>();
+  return (node, checker) => {
+    let answers = answersByChecker.get(checker);
+    if (!answers) answersByChecker.set(checker, (answers = new WeakMap()));
+    let answer = answers.get(node);
+    if (answer === undefined) answers.set(node, (answer = classify(node, checker)));
+    return answer;
+  };
+}
+
+// `const tasks = ...; await Promise.all(tasks);`. Only the very next statement is accepted, so no other statement runs
+// between creating the promises and waiting for them.
+function isAwaitedByNextStatement(declaration: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  const list = declaration.parent;
+  if (!ts.isVariableDeclarationList(list) || (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+    return false;
+  // A later declarator of the same statement would run before the wait.
+  if (list.declarations[list.declarations.length - 1] !== declaration) return false;
+  const statement = list.parent;
+  const block = statement.parent;
+  if (!ts.isVariableStatement(statement) || !ts.isBlock(block)) return false;
+  const next = block.statements[block.statements.indexOf(statement) + 1];
+  if (!next || !ts.isExpressionStatement(next)) return false;
+  const awaited = unwrapExpression(next.expression);
+  if (!ts.isAwaitExpression(awaited)) return false;
+  const aggregation = unwrapExpression(awaited.expression);
+  if (!ts.isCallExpression(aggregation) || !isPromiseAggregation(aggregation, checker)) return false;
+  const argument = aggregation.arguments[0] && unwrapExpression(aggregation.arguments[0]);
+  if (!argument || !ts.isIdentifier(argument)) return false;
+  return checker.getSymbolAtLocation(argument) === checker.getSymbolAtLocation(declaration.name);
+}
+
 // Whether the code reaches an `await` that cannot finish before this list of promises has.
-function isAwaitedList(list: Node, checker: CheckerAdapter): boolean {
+const isAwaitedList = cachedPerNode((list, checker) => {
   const value = outermostWrapper(list);
   const parent = value.parent;
+  if (ts.isVariableDeclaration(parent) && parent.initializer === value)
+    return isAwaitedByNextStatement(parent, checker);
   if (ts.isSpreadElement(parent))
     return ts.isArrayLiteralExpression(parent.parent) && isAwaitedList(parent.parent, checker);
   if (!ts.isCallExpression(parent) || parent.arguments[0] !== value) return false;
   return isPromiseAggregation(parent, checker) && isAwaitedPromise(parent, checker);
-}
+});
 
 // Whether the code waits for this promise: directly, through `.then`, or as one of an awaited `Promise.all`. A promise
 // handed to any other function may be ignored by it.
-function isAwaitedPromise(promise: Node, checker: CheckerAdapter): boolean {
+const isAwaitedPromise = cachedPerNode((promise, checker) => {
   const value = outermostWrapper(promise);
   const parent = value.parent;
   if (ts.isAwaitExpression(parent)) return true;
@@ -358,10 +423,14 @@ function isAwaitedPromise(promise: Node, checker: CheckerAdapter): boolean {
     if (!ts.isCallExpression(step) || step.expression !== method) return false;
     return isBuiltInMethodCall(step, promiseStepMethods, promiseOwner, checker) && isAwaitedPromise(step, checker);
   }
-  // `ids.map((id) => load(id).then(...))` puts the promise in the mapped list.
+  // `ids.map((id) => load(id).then(...))` puts the promise in the mapped list, and `.then(() => load())` waits for the
+  // promise its callback returns.
   if (!ts.isArrowFunction(parent) || parent.body !== value || !isCallbackArgument(parent)) return false;
-  return ts.isCallExpression(parent.parent) && isAwaitedMapping(parent.parent, checker);
-}
+  const call = parent.parent;
+  if (!ts.isCallExpression(call)) return false;
+  if (isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker)) return isAwaitedPromise(call, checker);
+  return isAwaitedMapping(call, checker);
+});
 
 function isAwaitedMapping(call: CallExpression, checker: CheckerAdapter): boolean {
   return (
@@ -447,31 +516,21 @@ function forEachInRunningOrder(node: Node, walk: (child: Node) => void) {
   for (const part of [node.initializer, node.condition, node.statement, node.incrementor]) if (part) walk(part);
 }
 
-function replaceContents<Key, Value>(target: Map<Key, Value>, next: Map<Key, Value>) {
-  target.clear();
-  for (const [key, value] of next) target.set(key, value);
-}
-
 function replaceMembers<Member>(target: Set<Member>, next: Set<Member>) {
   target.clear();
   for (const member of next) target.add(member);
 }
 
-function forgetDisagreements(aliases: Aliases, other: Aliases) {
-  for (const symbol of new Set([...aliases.keys(), ...other.keys()]))
-    if (referentOf(symbol, aliases) !== referentOf(symbol, other)) aliases.set(symbol, undefined);
-}
-
 // Runs each path from the same starting aliases. An alias stays known afterwards only when every path agrees on it, so
 // what one arm or a possibly skipped part assigns never reaches code that can run without it.
 function walkAlternatives(aliases: Aliases, paths: (() => void)[]) {
-  const before = new Map(aliases);
-  const outcomes = paths.map((walkPath) => {
-    replaceContents(aliases, before);
-    walkPath();
-    return new Map(aliases);
-  });
-  for (const outcome of outcomes) forgetDisagreements(aliases, outcome);
+  const outcomes = paths.map((walkPath) => tryPath(aliases, walkPath));
+  for (const symbol of new Set(outcomes.flatMap((outcome) => [...outcome.keys()]))) {
+    const unchanged = referentOf(symbol, aliases);
+    const referents = new Set(outcomes.map((outcome) => (outcome.has(symbol) ? outcome.get(symbol) : unchanged)));
+    const [agreed] = referents;
+    assignReferent(aliases, symbol, referents.size === 1 ? agreed : undefined);
+  }
 }
 
 // A branch that returns or throws never reaches the code after the `if`, so its mutations must not count there.
@@ -571,10 +630,8 @@ function walkRunningCode(
 
   function walkDeferred(node: Node) {
     const mutatedBefore = new Set(mutated);
-    const aliasesBefore = new Map(aliases);
-    run(node);
+    tryPath(aliases, () => run(node));
     replaceMembers(mutated, mutatedBefore);
-    replaceContents(aliases, aliasesBefore);
   }
 
   walk(root);
@@ -587,7 +644,7 @@ function checkStateMutations(sourceFile: SourceFile, file: string, checker: Chec
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isFunctionLike(node) || !('body' in node) || !node.body) return;
     const mutated = new Set<object>();
-    const aliases: Aliases = new Map();
+    const aliases: Aliases = { referents: new Map(), changes: undefined };
     const setterCalls: { call: CallExpression; setter: StateSetter }[] = [];
     // Source order puts the mutation before the setter call it feeds; a mutation after the call is another update.
     walkRunningCode(

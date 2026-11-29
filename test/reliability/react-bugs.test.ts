@@ -919,6 +919,9 @@ test('react-state-mutated-in-place counts callbacks the caller waits for', () =>
     'await (async () => { items.push(await load(0)); })();',
     'await Promise.all(ids.map((id) => (async () => { items.push(await load(id)); })()));',
     'items.push(0); await (async () => { if (ids.length) { return; } else { return; } })();',
+    `const tasks = ids.map(${pushLoaded}); await Promise.all(tasks);`,
+    `const tasks = ids.map(${pushLoaded}); await Promise.allSettled(tasks);`,
+    `await load(1).then(() => load(2).then(${pushRow}));`,
   ])
     assert.deepEqual(asyncMutationReports(statements), mutationRule, statements);
 });
@@ -940,8 +943,32 @@ test('react-state-mutated-in-place does not assume unawaited or ignored callback
     `const queue = { then(callback: (row: number) => void) {} }; await queue.then(${pushRow});`,
     '(async () => { items.push(await load(0)); })();',
     'await Promise.all(ids.map(async () => { setTimeout(() => items.push(0)); }));',
+    `let tasks = ids.map(${pushLoaded}); await Promise.all(tasks);`,
+    `const tasks = ids.map(${pushLoaded}); await load(0); await Promise.all(tasks);`,
+    `const tasks = ids.map(${pushLoaded}); Promise.all(tasks);`,
+    `const tasks = ids.map(${pushLoaded}); await Promise.race(tasks);`,
+    `const tasks = ids.map(${pushLoaded}), other = load(0); await Promise.all(tasks);`,
+    `load(1).then(() => load(2).then(${pushRow}));`,
+    `await load(1).then(() => { load(2).then(${pushRow}); });`,
+    `const retry = async (work: unknown) => {}; await retry(() => load(2).then(${pushRow}));`,
   ])
     assert.deepEqual(asyncMutationReports(statements), [], statements);
+});
+
+test('react-state-mutated-in-place keeps a setter quiet when it runs before the next statement waits', () => {
+  assert.deepEqual(
+    ruleIds(`${reactImport}declare function load(id: number): Promise<number>;
+    export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      async function update(ids: number[]) {
+        const tasks = ids.map(async (id) => { items.push(await load(id)); });
+        setItems(items);
+        await Promise.all(tasks);
+      }
+      return null;
+    }`),
+    [],
+  );
 });
 
 test('react-state-mutated-in-place runs callbacks of React functions imported from React', () => {
@@ -1013,45 +1040,63 @@ test('react-state-mutated-in-place does not trust an alias that another function
   );
 });
 
+function symbolLookups(source: string): number {
+  let lookups = 0;
+  withProgram(
+    'export {};',
+    { ...packages, 'view.tsx': source },
+    (program) => {
+      const sourceFile = program.getSourceFiles?.().find((file) => file.fileName.endsWith('view.tsx'));
+      assert.ok(sourceFile);
+      const countingChecker = new Proxy(program.getTypeChecker(), {
+        get(checker, property) {
+          const member = Reflect.get(checker, property);
+          if (typeof member !== 'function') return member;
+          return (...args: unknown[]) => {
+            if (property === 'getSymbolAtLocation') lookups++;
+            return Reflect.apply(member, checker, args);
+          };
+        },
+      });
+      checkReactBugs(sourceFile, 'view.tsx', countingChecker);
+    },
+    options,
+  );
+  return lookups;
+}
+
+// Quadratic work would roughly quadruple the lookups when the input doubles.
+function assertLinearLookups(sourceOfSize: (size: number) => string) {
+  const smaller = symbolLookups(sourceOfSize(50));
+  const larger = symbolLookups(sourceOfSize(100));
+  assert.ok(smaller > 0);
+  assert.ok(larger < smaller * 2.5, `${smaller} lookups grew to ${larger}`);
+}
+
 test('react-state-mutated-in-place resolves symbols in proportion to the number of helpers', () => {
-  const symbolLookups = (helperCount: number) => {
+  assertLinearLookups((helperCount) => {
     const helpers = Array.from(
       { length: helperCount },
       (_, index) => `function step${index}() { let alias = items; alias = items; step${(index + 1) % helperCount}(); }`,
     ).join('\n');
-    const source = `${reactImport}export function View() {
+    return `${reactImport}export function View() {
       const [items, setItems] = useState<number[]>([]);
       ${helpers}
       return null;
     }`;
-    let lookups = 0;
-    withProgram(
-      'export {};',
-      { ...packages, 'view.tsx': source },
-      (program) => {
-        const sourceFile = program.getSourceFiles?.().find((file) => file.fileName.endsWith('view.tsx'));
-        assert.ok(sourceFile);
-        const countingChecker = new Proxy(program.getTypeChecker(), {
-          get(checker, property) {
-            const member = Reflect.get(checker, property);
-            if (typeof member !== 'function') return member;
-            return (...args: unknown[]) => {
-              if (property === 'getSymbolAtLocation') lookups++;
-              return Reflect.apply(member, checker, args);
-            };
-          },
-        });
-        checkReactBugs(sourceFile, 'view.tsx', countingChecker);
-      },
-      options,
-    );
-    return lookups;
-  };
-  const smaller = symbolLookups(50);
-  const larger = symbolLookups(100);
-  assert.ok(smaller > 0);
-  // Following calls or re-resolving a name's writes would roughly quadruple the lookups.
-  assert.ok(larger < smaller * 2.5, `${smaller} lookups grew to ${larger}`);
+  });
+});
+
+test('react-state-mutated-in-place classifies each step of a promise chain once', () => {
+  assertLinearLookups((stepCount) => {
+    const steps = '.then((row) => { items.push(row); return row; })'.repeat(stepCount);
+    return `${reactImport}declare function load(id: number): Promise<number>;
+    export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      async function update() { await load(0)${steps}; setItems(items); }
+      return null;
+    }`;
+  });
 });
 
 test('react-state-mutated-in-place carries mutations between cases only by falling through', () => {
