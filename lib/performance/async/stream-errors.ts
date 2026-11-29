@@ -532,7 +532,17 @@ function destructuredRequestField(
   const leafField = staticPropertyName(
     element.propertyName ?? (ts.isIdentifier(element.name) ? element.name : undefined),
   );
-  if (leafField === 'length' && checker.getTypeAtLocation(element.parent).flags & ts.TypeFlags.StringLike) return;
+  if (leafField === 'length') {
+    const sourceType = checker.getTypeAtLocation(element.parent);
+    const length = checker.getTypeAtLocation(element.name);
+    // Fixed-length tuples expose a numeric literal for length on both engines.
+    if (
+      sourceType.flags & ts.TypeFlags.StringLike ||
+      checker.isArrayType(sourceType) ||
+      (length.isNumberLiteral() && Number.isSafeInteger(length.value))
+    )
+      return;
+  }
   if (ts.isIdentifier(source)) {
     const parameter = checker.getSymbolAtLocation(source)?.declarations?.find(ts.isParameter);
     if (parameter && hasRequestDecorator(parameter)) return 'request';

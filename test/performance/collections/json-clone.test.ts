@@ -171,3 +171,19 @@ test('recognizes a clone repeated by an outer item callback', () => {
   `);
   assert.equal(findings.length, 1);
 });
+
+test('ignores a stringified binding reused as the default in a shorthand assignment', () => {
+  const findings = check(`
+    declare function send(text: string): void;
+    export function run(items: object[]) {
+      for (const item of items) {
+        const text = JSON.stringify(item);
+        let wire = '';
+        ({ wire = text } = {});
+        send(wire);
+        JSON.parse(text);
+      }
+    }
+  `);
+  assert.deepEqual(findings, []);
+});

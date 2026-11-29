@@ -386,3 +386,12 @@ test('distinguishes string length in a nested request field from object length i
   assert.deepEqual(parse(source), []);
   assert.equal(parse(objectField).length, 1);
 });
+
+test('ignores proven array and tuple lengths while reporting object length text', () => {
+  const source =
+    'export function decode(req: { body: BODY }) { const { body: { length } } = req; return JSON.parse(String(length)); }';
+  for (const type of ['string[]', 'readonly string[]', '[string, string]']) {
+    assert.deepEqual(parse(source.replace('BODY', type)), [], type);
+  }
+  assert.equal(parse(source.replace('BODY', '{ length: string }')).length, 1);
+});

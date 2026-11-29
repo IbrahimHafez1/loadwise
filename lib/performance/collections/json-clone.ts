@@ -42,9 +42,10 @@ function hasOtherReference(
 ): boolean {
   function visit(node: Node): boolean | undefined {
     if (ts.isIdentifier(node) && node !== argument && node !== declaration.name && node.text === argument.text) {
-      const symbol = ts.isShorthandPropertyAssignment(node.parent)
-        ? checker.getShorthandAssignmentValueSymbol(node.parent)
-        : checker.getSymbolAtLocation(node);
+      const symbol =
+        ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+          ? checker.getShorthandAssignmentValueSymbol(node.parent)
+          : checker.getSymbolAtLocation(node);
       if (symbol?.declarations?.includes(declaration)) return true;
     }
     return ts.forEachChild(node, visit);
