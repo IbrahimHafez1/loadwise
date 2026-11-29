@@ -450,6 +450,13 @@ function leavesFunction(branch: Node): boolean {
   return statements.some((statement) => ts.isReturnStatement(statement) || ts.isThrowStatement(statement));
 }
 
+// Whether a `case` can hand control to the code after its `switch` or to the next pass of a loop around it.
+function mayJumpToCaller(node: Node): boolean {
+  if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) return true;
+  if (ts.isFunctionLike(node) || ts.isSwitchStatement(node) || isLoop(node)) return false;
+  return ts.forEachChild(node, mayJumpToCaller) ?? false;
+}
+
 function exclusiveBranches(node: Node): { condition: Node; first: Node; second: Node | undefined } | undefined {
   if (ts.isIfStatement(node))
     return { condition: node.expression, first: node.thenStatement, second: node.elseStatement };
@@ -519,24 +526,42 @@ function walkRunningCode(
   }
 
   // A `case` sees an earlier one's mutations only by falling through. After the `switch`, any of them may have run.
+  // A change stays certain only on a path that goes on in the caller, as with the arms of an `if`.
   function walkCases(caseBlock: CaseBlock) {
     const before = new Set(mutated);
     const afterCases = new Set(before);
+    const successOnlyBefore = new Set(successOnly);
+    const certainBefore = new Set([...before].filter((symbol) => !successOnlyBefore.has(symbol)));
+    const uncertain = new Set(successOnlyBefore);
+    const certainAfterCases = new Set(certainBefore);
     let fallingThrough = new Set<object>();
+    let certainFallingThrough = new Set<object>();
     const subject = switchSubject(caseBlock, checker);
     let enteringValues: CaseValue[] = [];
     for (const clause of caseBlock.clauses) {
       enteringValues.push(ts.isCaseClause(clause) ? literalValue(clause.expression) : undefined);
       replaceMembers(mutated, new Set([...before, ...fallingThrough]));
+      const isUncertain = (symbol: object) => !certainBefore.has(symbol) && !certainFallingThrough.has(symbol);
+      replaceMembers(
+        successOnly,
+        new Set([...mutated].filter((symbol) => uncertain.has(symbol) && isUncertain(symbol))),
+      );
       walk(clause);
       for (const symbol of mutated) afterCases.add(symbol);
+      for (const symbol of successOnly) uncertain.add(symbol);
+      const certain = new Set([...mutated].filter((symbol) => !successOnly.has(symbol)));
+      if (mayJumpToCaller(clause)) for (const symbol of certain) certainAfterCases.add(symbol);
       const leaves =
         endsInJump([...clause.statements]) ||
         clause.statements.some((statement) => alwaysJumps(statement, enteringValues, subject));
       fallingThrough = leaves ? new Set() : new Set(mutated);
+      certainFallingThrough = leaves ? new Set() : certain;
       if (leaves) enteringValues = [];
     }
+    // The last `case` may also run off the end of the `switch`.
+    for (const symbol of certainFallingThrough) certainAfterCases.add(symbol);
     replaceMembers(mutated, afterCases);
+    replaceMembers(successOnly, new Set([...uncertain].filter((symbol) => !certainAfterCases.has(symbol))));
   }
 
   function run(node: Node) {

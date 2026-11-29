@@ -1625,3 +1625,31 @@ test('react-state-mutated-in-place follows a promise returned from a block-bodie
   ])
     assert.deepEqual(asyncMutationReports(statements), [], statements);
 });
+
+test('react-state-mutated-in-place takes a certain change only from a switch path that reaches the caller', () => {
+  const all = 'await Promise.all([load(0).then(() => { items.push(0); })]);';
+  const choose = (clauses: string) => `switch (items.length) { ${clauses} }`;
+  const inTry = (work: string) => `try { ${work} await load(2); } catch { setItems(items); }`;
+  for (const statements of [
+    inTry(choose(`case 1: items.push(1); break; default: ${all}`)),
+    inTry(choose(`case 1: ${all} break; default: items.push(1);`)),
+    inTry(`${all} ${choose('case 1: items.push(1); break;')}`),
+    inTry(choose(`case 1: items.push(1); case 2: break; default: ${all}`)),
+    inTry(choose(`case 1: ${all} case 2: items.push(1);`)),
+    inTry(`${all} ${choose('case 1: items.push(1); if (items.length > 1) break; return;')}`),
+    inTry(`for (const row of [1]) { ${all} ${choose('case 1: items.push(row); continue;')} }`),
+    inTry(`items.push(1); ${choose(`default: ${all}`)}`),
+    `try { ${choose(`default: ${all}`)} } catch {} setItems(items);`,
+  ])
+    assert.deepEqual(updateReports(statements), mutationRule, statements);
+  for (const statements of [
+    inTry(`${all} ${choose('case 1: items.push(1); return;')}`),
+    inTry(`${all} ${choose('case 1: { items.push(1); return; }')}`),
+    inTry(`${all} ${choose('case 1: items.push(1); throw new Error();')}`),
+    inTry(`${all} ${choose('case 1: items.push(1); case 2: return;')}`),
+    inTry(choose(`case 1: items.push(1); return; default: ${all}`)),
+    inTry(choose(`case 1: ${all} break; default: ${all}`)),
+    inTry(choose(`case 1: ${all}`)),
+  ])
+    assert.deepEqual(updateReports(statements), [], statements);
+});
