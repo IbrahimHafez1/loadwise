@@ -455,6 +455,44 @@ function collectLines(array: Expression, scan: Scan, sources: LineSources): void
   if (elementPreservingMethods.has(name)) sources.derived.push(call);
 }
 
+function directLineAssignment(write: ElementAccessExpression) {
+  const assignment = outermost(write).parent;
+  if (
+    ts.isBinaryExpression(assignment) &&
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isExpressionStatement(assignment.parent)
+  )
+    return assignment;
+}
+
+function includesGuaranteedMatch(call: CallExpression, needle: string, sources: LineSources, scan: Scan): boolean {
+  if (methodName(call) !== 'includes' || call.arguments.length !== 1 || !isAccess(call.expression)) return false;
+  const receiver = unwrapExpression(call.expression.expression);
+  if (!ts.isIdentifier(receiver)) return false;
+  const binding = identifierBinding(receiver, scan.checker)?.declarations?.[0];
+  if (!binding) return false;
+  const outer = outermost(call);
+  const declaration = outer.parent;
+  if (!ts.isVariableDeclaration(declaration) || declaration.initializer !== outer) return false;
+  const list = declaration.parent;
+  if (!ts.isVariableDeclarationList(list) || list.declarations.length !== 1 || !ts.isVariableStatement(list.parent))
+    return false;
+  const statement = list.parent;
+  const scope = statement.parent;
+  if (!ts.isSourceFile(scope) && !ts.isBlock(scope)) return false;
+  const previous = scope.statements[scope.statements.indexOf(statement) - 1];
+  if (!previous) return false;
+  return (
+    sources.writtenIndexes.get('0')?.some((write) => {
+      const target = unwrapExpression(write.expression);
+      if (!ts.isIdentifier(target) || !identifierBinding(target, scan.checker)?.declarations?.includes(binding))
+        return false;
+      const assignment = directLineAssignment(write);
+      return assignment?.parent === previous && staticString(assignment.right, scan.checker) === needle;
+    }) ?? false
+  );
+}
+
 function allLinesOverwritten(use: Node, sources: LineSources): boolean {
   if (sources.fills.some((fill) => isEarlierStatement(fill, use))) return true;
   const { limit, writtenIndexes } = sources;
@@ -462,26 +500,20 @@ function allLinesOverwritten(use: Node, sources: LineSources): boolean {
   let covered = 0;
   for (const [index, writes] of writtenIndexes) {
     if (index === undefined || Number(index) >= limit) continue;
-    if (
-      writes.some((write) => {
-        const assignment = outermost(write).parent;
-        return (
-          ts.isBinaryExpression(assignment) &&
-          assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          ts.isExpressionStatement(assignment.parent) &&
-          isEarlierStatement(write, use)
-        );
-      })
-    )
-      covered++;
+    if (writes.some((write) => directLineAssignment(write) && isEarlierStatement(write, use))) covered++;
   }
   return covered === limit;
 }
 
 function compareArrayLines(sources: LineSources, scan: Scan): Node | undefined {
-  const search = sources.searches.find(
-    (call) => lineLiteral(call.arguments.at(0), scan) !== undefined && !allLinesOverwritten(call, sources),
-  );
+  const search = sources.searches.find((call) => {
+    const needle = lineLiteral(call.arguments.at(0), scan);
+    return (
+      needle !== undefined &&
+      !allLinesOverwritten(call, sources) &&
+      !includesGuaranteedMatch(call, needle, sources, scan)
+    );
+  });
   if (search) return search;
   for (const { line, index } of sources.indexed) {
     if (allLinesOverwritten(line, sources)) continue;

@@ -206,3 +206,21 @@ test('crlf-unsafe-line-split skips searches when an earlier write replaces every
   assertQuiet([limitOne]);
   assertReported([limitOne.replace("split('\\n', 1)", "split('\\n', 2)")]);
 });
+
+test('crlf-unsafe-line-split skips includes when the immediately preceding write guarantees a match', () => {
+  const source =
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[0] = 'END';\nexport const found = lines.includes('END');";
+  assertQuiet([source]);
+  assertReported([
+    source.replace("lines[0] = 'END';", 'lines[0] = lines[0].trimEnd();'),
+    source.replace("includes('END')", "includes('END', 1)"),
+    source.replace("lines[0] = 'END';", "lines[0] = 'END';\nlines[0] = 'START';"),
+    source.replace("lines[0] = 'END';", "if (process.argv.length) lines[0] = 'END';"),
+  ]);
+});
+
+test('crlf-unsafe-line-split keeps includes when a different invocation supplied the written array', () => {
+  assertReported([
+    "import { readFileSync } from 'fs';\nfunction check(a: string[], b: string[]) {\n  a[0] = 'END';\n  const found = b.includes('END');\n  return found;\n}\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = process.argv.includes('--write') ? check(lines, ['FIXED']) : check(['FIXED'], lines);",
+  ]);
+});
