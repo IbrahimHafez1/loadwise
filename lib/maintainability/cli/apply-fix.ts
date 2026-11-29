@@ -111,4 +111,4 @@ function applyFix(
 }
 
 export type { WrittenByFile };
-export { applyChangesToText, applyFix, locateChange };
+export { applyChangesToText, applyFix };
