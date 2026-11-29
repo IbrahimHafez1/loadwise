@@ -213,3 +213,22 @@ test('focused-test-committed resolves Node and Vitest namespace runner options',
   ].join('\n');
   assert.deepEqual(focusedLines(source), [4, 5, 6, 7, 8, 11]);
 });
+
+test('focused-test-committed requires the Node test context parameter to stay bound to its original value', () => {
+  const source = [
+    "import test from 'node:test';",
+    "test('reassigned', (context) => {",
+    '  context = replacement;',
+    "  context.test('metadata', { only: true });",
+    '});',
+    "test('destructured', (context) => {",
+    '  ({ context } = replacement);',
+    "  context.test('metadata', { only: true });",
+    '});',
+    "test('unchanged', (context) => {",
+    '  function unrelated(context) { context = replacement; }',
+    "  context.test('subtest', { only: true });",
+    '});',
+  ].join('\n');
+  assert.deepEqual(focusedLines(source, 'src/reassignment.test.js'), [12]);
+});

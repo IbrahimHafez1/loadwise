@@ -186,6 +186,27 @@ function requiresNodeTest(declaration: ts.VariableDeclaration, checker: ts.TypeC
   );
 }
 
+const reassignedContexts = new WeakMap<ts.ParameterDeclaration, boolean>();
+
+function contextIsReassigned(
+  parameter: ts.ParameterDeclaration,
+  callback: ts.ArrowFunction | ts.FunctionExpression,
+  checker: ts.TypeChecker,
+): boolean {
+  const cached = reassignedContexts.get(parameter);
+  if (cached !== undefined) return cached;
+  let reassigned = false;
+  walkNodes(callback, (node) => {
+    if (reassigned || !ts.isIdentifier(node) || !ts.isAssignmentTarget(outerTestExpression(node))) return;
+    const reference = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    reassigned = reference?.valueDeclaration === parameter;
+  });
+  reassignedContexts.set(parameter, reassigned);
+  return reassigned;
+}
+
 function nodeContextRegistration(receiver: Node, checker: ts.TypeChecker): Node | undefined {
   const identifier = unwrapTestExpression(receiver);
   if (!ts.isIdentifier(identifier)) return;
@@ -198,6 +219,8 @@ function nodeContextRegistration(receiver: Node, checker: ts.TypeChecker): Node 
   const parentCall = argument.parent;
   if (!ts.isCallExpression(parentCall) || parentCall.arguments.length > 3 || parentCall.arguments.at(-1) !== argument)
     return;
+  // A write in the callback may run before this call, including through a closure or a loop.
+  if (contextIsReassigned(parameter, callback, checker)) return;
   const parentRunner = unwrapTestExpression(parentCall.expression);
   return isMemberAccess(parentRunner) && focusedMemberName(parentRunner) === 'only'
     ? parentRunner.expression
