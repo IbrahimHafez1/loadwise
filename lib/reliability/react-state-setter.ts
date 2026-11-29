@@ -62,6 +62,18 @@ function sharesLoop(first: Node, second: Node): boolean {
   return Boolean(ts.findAncestor(first, (node) => isLoop(node) && node.pos <= second.pos && second.end <= node.end));
 }
 
+// A binding this file declares once and never writes holds one value. An import is a live view of another module.
+function isStableBinding(name: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = checker.getSymbolAtLocation(name);
+  const [declaration, ...redeclarations] = symbol?.declarations ?? [];
+  if (!declaration || redeclarations.length > 0 || declaration.getSourceFile() !== name.getSourceFile()) return false;
+  if (ts.isImportSpecifier(declaration) || ts.isImportClause(declaration) || ts.isNamespaceImport(declaration))
+    return false;
+  if (ts.isImportEqualsDeclaration(declaration)) return false;
+  const writes = assignedIdentifiers(name.getSourceFile()).get(name.text) ?? [];
+  return !writes.some((target) => writtenSymbol(target, checker) === symbol);
+}
+
 // A write cannot have replaced the setter yet when it is a later statement of a block that is running the call.
 function isWrittenAfter(call: CallExpression, target: Identifier): boolean {
   const statement = assignmentStatementOf(target, ts.findAncestor(call, ts.isFunctionLike));
@@ -146,5 +158,5 @@ function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): Sta
   return keepsSetter(declaration, call, callee, checker) ? setter : undefined;
 }
 
-export { assignedIdentifiers, isLoop, mayBeReboundBeforeRunning, stateSetterCalledBy, writtenSymbol };
+export { assignedIdentifiers, isLoop, isStableBinding, mayBeReboundBeforeRunning, stateSetterCalledBy, writtenSymbol };
 export type { StateSetter };

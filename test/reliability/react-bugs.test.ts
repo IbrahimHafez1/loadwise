@@ -1207,6 +1207,58 @@ test('react-state-mutated-in-place carries a conditional fallthrough only when a
   );
 });
 
+test('react-state-mutated-in-place follows only the switch and guard paths that can run together', () => {
+  const guarded = (clauses: string) => `switch (item) { ${clauses} case 9: setItems(items); }`;
+  for (const push of ['items.push(item);', "(items!['push' as const] as (value: number) => number)(item);"]) {
+    const selector = `(${push.slice(0, -1)}, 1)`;
+    const exits = (body: string) => `switch (item) { case 0: ${push} ${body} default: break; } setItems(items);`;
+    assertMutationReports(
+      [
+        // A selector has run before any later body, `default` included.
+        `switch (item) { case ${selector}: break; case 2: setItems(items); }`,
+        `switch (item) { default: setItems(items); break; case ${selector}: break; }`,
+        exits('break;'),
+        exits('if (item) return; break;'),
+        `try { switch (item) { case 0: ${push} return; } } finally { setItems(items); }`,
+        `try { switch (item) { case 0: ${push} throw item; } } catch {} setItems(items);`,
+        `items.forEach(() => { switch (item) { case 0: ${push} return; } }); setItems(items);`,
+        guarded(`case 1: ${push} case 2: if (item === 2) break;`),
+        guarded(`case 1: case 2: ${push} if (item === 1) break;`),
+        guarded(`case 1: ${push} case 2: ${push} if (item === 1) break;`),
+        `const flag = item > 0; if (flag) ${push} if (flag) setItems(items);`,
+        `let flag = item > 0; if (flag) ${push} flag = false; if (!flag) setItems(items);`,
+        `if (item) ${push} if (!method) setItems(items);`,
+        `if (item) ${push} item.toFixed(); if (!item) setItems(items);`,
+        `for (const flag of [true, false]) { if (flag) ${push} if (!flag) setItems(items); }`,
+      ],
+      [
+        `switch (0 as number) { case 0: case ${selector}: setItems(items); }`,
+        exits('return;'),
+        exits('case 1: return;'),
+        guarded(`case 1: ${push} case 2: if (item === 1) break;`),
+        guarded(`case 1: case 2: ${push} if (item === 1) break; if (item === 2) break;`),
+        `if (item) ${push} if (!item) setItems(items);`,
+        `if (!item) { ${push} } if (item) { setItems(items); }`,
+        `if (item) {} else { ${push} } if (item) setItems(items);`,
+      ],
+    );
+  }
+});
+
+test('react-state-mutated-in-place does not decide a case guard from an imported binding', () => {
+  const reports = (declaration: string) =>
+    ruleIds(`${reactImport}${declaration}
+    export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      function update() {
+        switch (mode) { case 1: items.push(1); advance(); if (mode === 2) break; case 2: setItems(items); }
+      }
+      return null;
+    }`);
+  assert.deepEqual(reports("import { mode, advance } from './mode.js';"), []);
+  assert.deepEqual(reports('declare const mode: number; declare function advance(): void;'), mutationRule);
+});
+
 test('react-state-mutated-in-place applies awaited callback changes after the wait', () => {
   const push = "() => { items['push'](1); }";
   const later = `Promise.resolve().then(${push})`;

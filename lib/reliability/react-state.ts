@@ -18,13 +18,21 @@ import { isSkippedByInitialValue } from './react-state-initial.js';
 import {
   assignedIdentifiers,
   isLoop,
+  isStableBinding,
   mayBeReboundBeforeRunning,
   stateSetterCalledBy,
   writtenSymbol,
 } from './react-state-setter.js';
 import type { StateSetter } from './react-state-setter.js';
-import { alwaysJumps, endsInJump, literalValue } from './switch-fallthrough.js';
-import type { CaseValue, Subject } from './switch-fallthrough.js';
+import {
+  enterClause,
+  leaveClause,
+  leavesOutright,
+  literalValue,
+  noFallthrough,
+  reachesSwitchExit,
+  switchSubject,
+} from './switch-fallthrough.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isAccess, isAssignmentOperator } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
@@ -280,12 +288,11 @@ function isShortCircuit(operator: number): boolean {
   );
 }
 
-// Whether the code around `node` can carry on without having run all of it, such as a loop body, one `case` or the
+// Whether the code around `node` can carry on without having run all of it, such as a loop body or the
 // right side of `&&`. The arms of `if` and `?:` are handled as a pair instead.
 function mayBeSkipped(node: Node): boolean {
   // The only functions walked are callbacks and awaited invocations, and a `return` in one does not leave the caller.
-  if (ts.isCaseClause(node) || ts.isDefaultClause(node) || ts.isCatchClause(node) || ts.isFunctionLike(node))
-    return true;
+  if (ts.isCatchClause(node) || ts.isFunctionLike(node)) return true;
   const parent = node.parent;
   if (ts.isForStatement(parent)) return node === parent.statement || node === parent.incrementor;
   if (
@@ -347,20 +354,6 @@ function leavesFunction(branch: Node): boolean {
   return statements.some((statement) => ts.isReturnStatement(statement) || ts.isThrowStatement(statement));
 }
 
-// Whether a `case` can hand control to the code after its `switch` or to the next pass of a loop around it.
-function mayJumpToCaller(node: Node, clause: Node = node): boolean {
-  if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
-    // A labeled jump goes to its label; a plain one to the nearest loop, or for `break` the nearest `switch`.
-    const target = ts.findAncestor(node.parent, (ancestor) => {
-      if (node.label) return ts.isLabeledStatement(ancestor) && ancestor.label.text === node.label.text;
-      return isLoop(ancestor) || (ts.isBreakStatement(node) && ts.isSwitchStatement(ancestor));
-    });
-    return !target || target.pos < clause.pos || target.end > clause.end;
-  }
-  if (ts.isFunctionLike(node)) return false;
-  return ts.forEachChild(node, (child) => mayJumpToCaller(child, clause) || undefined) ?? false;
-}
-
 // Where control can move to a `catch`. A loop may fail on a later pass, after what its body has written.
 function mayThrow(node: Node): boolean {
   return (
@@ -381,13 +374,33 @@ function exclusiveBranches(node: Node): { condition: Node; first: Node; second: 
     return { condition: node.condition, first: node.whenTrue, second: node.whenFalse };
 }
 
-function switchSubject(caseBlock: CaseBlock, checker: CheckerAdapter): Subject | undefined {
-  const expression = unwrapExpression(caseBlock.parent.expression);
-  if (!ts.isIdentifier(expression)) return;
-  const symbol = checker.getSymbolAtLocation(expression);
-  if (!symbol) return;
-  const writes = assignedIdentifiers(expression.getSourceFile()).get(expression.text) ?? [];
-  return { symbol, checker, isReassigned: writes.some((target) => writtenSymbol(target, checker) === symbol) };
+// `ready` or `!ready`, where `ready` keeps one value for as long as `root` runs.
+interface Guard {
+  symbol: object;
+  isNegated: boolean;
+}
+
+function guardOf(condition: Expression, root: Node, checker: CheckerAdapter): Guard | undefined {
+  const expression = unwrapExpression(condition);
+  const isNegated = ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken;
+  const operand = isNegated ? unwrapExpression(expression.operand) : expression;
+  if (!ts.isIdentifier(operand) || !isStableBinding(operand, checker)) return;
+  const symbol = checker.getSymbolAtLocation(operand);
+  const declaration = symbol?.declarations?.[0];
+  if (!symbol || !declaration) return;
+  // A binding made inside a loop or callback of `root` is a new one on each run of it.
+  const isInRoot = root.pos <= declaration.pos && declaration.end <= root.end;
+  const repeats =
+    isInRoot &&
+    ts.findAncestor(declaration.parent, (node) => (node === root ? 'quit' : isLoop(node) || ts.isFunctionLike(node)));
+  return repeats ? undefined : { symbol, isNegated };
+}
+
+// What an `if` changed only when its guard binding was truthy, and only when it was falsy.
+interface GuardedFacts {
+  statement: Node;
+  symbol: object;
+  onlyWhen: Map<boolean, Set<object>>;
 }
 
 interface RunningState {
@@ -415,6 +428,10 @@ function walkRunningCode(
   // Where the running `async` callback's synchronous prefix ends, and what had changed by then.
   let prefixEnd: Node | undefined;
   let changedInPrefix = new Set<object>();
+  // What the statements of the running `case` write.
+  let caseWrites: Set<object> | undefined;
+  // The last guarded `if` walked, for the one written straight after it.
+  let lastGuarded: GuardedFacts | undefined;
 
   function walk(node: Node): void {
     if (ts.isCallExpression(node) && isMemberReceiver(node)) walkReceiver(node);
@@ -435,28 +452,51 @@ function walkRunningCode(
     else run(node);
   }
 
-  // A `case` sees an earlier one's mutations only by falling through. After the `switch`, only those of a path that
-  // goes on in the caller are left, as with the arms of an `if`.
+  // A `case` sees an earlier body's mutations only by falling through. Its selector runs only while no earlier one has
+  // matched, and falling through runs no selector. After the `switch`, only those of a path that goes on in the caller
+  // are left, as with the arms of an `if`.
   function walkCases(caseBlock: CaseBlock) {
     const before = new Set(mutated);
-    const afterCases = new Set(before);
-    let fallingThrough = new Set<object>();
+    const { selected, matched } = walkSelectors(caseBlock);
+    const hasDefault = caseBlock.clauses.some(ts.isDefaultClause);
+    const afterSelectors = new Set(mutated);
+    // With no `default`, a value that matches nothing goes straight on.
+    const afterCases = new Set(hasDefault || matched ? before : afterSelectors);
     const subject = switchSubject(caseBlock, checker);
-    let enteringValues: CaseValue[] = [];
-    for (const clause of caseBlock.clauses) {
-      enteringValues.push(ts.isCaseClause(clause) ? literalValue(clause.expression) : undefined);
-      replaceMembers(mutated, new Set([...before, ...fallingThrough]));
-      walk(clause);
-      if (mayJumpToCaller(clause)) for (const symbol of mutated) afterCases.add(symbol);
-      const leaves =
-        endsInJump([...clause.statements]) ||
-        clause.statements.some((statement) => alwaysJumps(statement, enteringValues, subject));
-      fallingThrough = leaves ? new Set() : new Set(mutated);
-      if (leaves) enteringValues = [];
+    const canLeave = leavesOutright(caseBlock, root);
+    const outerWrites = caseWrites;
+    let fallthrough = noFallthrough();
+    for (const [index, clause] of caseBlock.clauses.entries()) {
+      // `default` is chosen only after every selector has run.
+      const entry = ts.isDefaultClause(clause)
+        ? { label: undefined, held: matched ? undefined : afterSelectors }
+        : { label: literalValue(clause.expression), held: selected.get(clause) };
+      if (entry.held) enterClause(fallthrough, entry.label, entry.held);
+      replaceMembers(mutated, new Set([...(entry.held ?? []), ...fallthrough.holders.keys()]));
+      const written = new Set<object>();
+      caseWrites = written;
+      walkAlternatives(aliases, [() => clause.statements.forEach(walk), () => {}]);
+      const isLast = index === caseBlock.clauses.length - 1;
+      if (reachesSwitchExit(clause, isLast, canLeave)) for (const symbol of mutated) afterCases.add(symbol);
+      for (const symbol of written) outerWrites?.add(symbol);
+      fallthrough = leaveClause(fallthrough, clause, subject, mutated, written);
     }
-    // The last `case` may also run off the end of the `switch`.
-    for (const symbol of fallingThrough) afterCases.add(symbol);
+    caseWrites = outerWrites;
     replaceMembers(mutated, afterCases);
+  }
+
+  // What has changed when each selector matches. A literal that matches a literal subject ends the search.
+  function walkSelectors(caseBlock: CaseBlock) {
+    const selected = new Map<Node, Set<object>>();
+    const value = literalValue(caseBlock.parent.expression);
+    let matched = false;
+    for (const clause of caseBlock.clauses) {
+      if (matched || !ts.isCaseClause(clause)) continue;
+      walkSkippable(clause.expression, () => walk(clause.expression));
+      selected.set(clause, new Set(mutated));
+      matched = value !== undefined && literalValue(clause.expression) === value;
+    }
+    return { selected, matched };
   }
 
   function run(node: Node) {
@@ -467,34 +507,54 @@ function walkRunningCode(
     const exclusive = exclusiveBranches(node);
     if (exclusive) {
       walk(exclusive.condition);
-      walkBranches(exclusive.first, exclusive.second);
+      walkBranches(node, exclusive.first, exclusive.second);
     } else if (ts.isTryStatement(node)) walkTry(node);
     else forEachInRunningOrder(node, walk);
     // Before an `await` settles: when it rejects, what it was waiting for may not have run.
     if (thrown && mayThrow(node)) for (const symbol of mutated) thrown.add(symbol);
     if (ts.isAwaitExpression(node)) settleAwait(node, outerPending);
+    if (written) caseWrites?.add(written);
     // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
     visit(node, written);
   }
 
-  // Two arms of one `if` or `?:` never both run. After them, mutations from either continuing arm count.
-  function walkBranches(first: Node, second: Node | undefined) {
+  // Two arms of one `if` or `?:` never both run. After them, mutations from either continuing arm count. An `if`
+  // written straight after another on the same stable guard also skips what only the opposite outcome changed.
+  function walkBranches(node: Node, first: Node, second: Node | undefined) {
     const before = new Set(mutated);
     const afterArms = new Set<object>();
-    const arms = [first, second].map((arm) => () => {
-      replaceMembers(mutated, before);
+    const guard = ts.isIfStatement(node) ? guardOf(node.expression, root, checker) : undefined;
+    const paired =
+      lastGuarded?.symbol === guard?.symbol &&
+      lastGuarded?.statement.parent === node.parent &&
+      lastGuarded?.statement.end === node.pos
+        ? lastGuarded
+        : undefined;
+    const added = new Map<boolean, Set<object>>();
+    const arms = [first, second].map((arm, index) => () => {
+      // Whether the guard binding is truthy in this arm.
+      const isTruthy = (index === 0) !== guard?.isNegated;
+      const excluded = guard && paired?.onlyWhen.get(!isTruthy);
+      const entering = new Set([...before].filter((symbol) => !excluded?.has(symbol)));
+      replaceMembers(mutated, entering);
       if (arm) walk(arm);
       if (arm && leavesFunction(arm)) return;
+      added.set(isTruthy, new Set([...mutated].filter((symbol) => !entering.has(symbol))));
       for (const symbol of mutated) afterArms.add(symbol);
     });
     walkAlternatives(aliases, arms);
     replaceMembers(mutated, afterArms);
+    if (!guard) return;
+    const onlyWhen = new Map<boolean, Set<object>>();
+    for (const [isTruthy, facts] of added)
+      onlyWhen.set(isTruthy, new Set([...facts].filter((symbol) => !added.get(!isTruthy)?.has(symbol))));
+    lastGuarded = { statement: node, symbol: guard.symbol, onlyWhen };
   }
 
   // A part that may not run cannot undo an earlier mutation, even when each of its own branches returns.
-  function walkSkippable(node: Node) {
+  function walkSkippable(node: Node, walkPart = () => run(node)) {
     const before = new Set(mutated);
-    walkAlternatives(aliases, [() => run(node), () => {}]);
+    walkAlternatives(aliases, [walkPart, () => {}]);
     for (const symbol of before) mutated.add(symbol);
   }
 
