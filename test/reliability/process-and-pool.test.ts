@@ -343,3 +343,21 @@ test('uncaught-exception-continues reads eager effects before assigning the exit
     [3],
   );
 });
+
+test('uncaught-exception-continues ignores short-circuited exit-code operands', () => {
+  const source = [
+    "process.on('uncaughtException', () => { process.exitCode = void (false && process.exit(1)); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (true || process.exit(1)); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (true ? 0 : process.exit(1)); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (1 || process.exit(1)); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (1 ? 0 : process.exit(1)); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (false ?? process.exit(1)); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (null ?? process.exit(1)); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (readCondition() || process.exit(1)); });",
+    "process.on('uncaughtException', () => { process.exitCode = void (true && process.exit(1)); });",
+  ].join('\n');
+  assert.deepEqual(
+    scanHandler(source).map(({ line }) => line),
+    [1, 2, 3, 4, 5, 6],
+  );
+});

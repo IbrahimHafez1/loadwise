@@ -6,6 +6,7 @@ import { isIgnoredSource } from './source-helpers.js';
 import {
   isUnshadowedGlobal,
   resolveImportedBinding,
+  staticFalsy,
   staticMemberName,
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
@@ -179,13 +180,46 @@ function localFunction(expression: Expression, handler: Node, checker: CheckerAd
   return target && target.pos >= handler.pos && target.end <= handler.end ? target : undefined;
 }
 
+function isNonNullishLiteral(value: Node): boolean {
+  return (
+    ts.isStringLiteralLike(value) ||
+    ts.isNumericLiteral(value) ||
+    ts.isBigIntLiteral(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword
+  );
+}
+
+function isTruthyLiteral(value: Expression, checker: CheckerAdapter): boolean {
+  const literal = unwrapExpression(value);
+  return isNonNullishLiteral(literal) && !staticFalsy(literal, checker);
+}
+
+// Only prune branches whose condition is statically known, and always visit the condition itself.
+function skipsExitCodeOperand(node: Node, checker: CheckerAdapter): boolean {
+  const parent = node.parent;
+  if (ts.isConditionalExpression(parent)) {
+    return (
+      (node === parent.whenTrue && staticFalsy(parent.condition, checker)) ||
+      (node === parent.whenFalse && isTruthyLiteral(parent.condition, checker))
+    );
+  }
+  if (!ts.isBinaryExpression(parent) || parent.right !== node) return false;
+  const left = unwrapExpression(parent.left);
+  return (
+    (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && staticFalsy(left, checker)) ||
+    (parent.operatorToken.kind === ts.SyntaxKind.BarBarToken && isTruthyLiteral(left, checker)) ||
+    (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken && isNonNullishLiteral(left))
+  );
+}
+
 // A throw counts only when it leaves the handler, so one inside a `try` that has a `catch`, whose `finally` returns, or
 // inside a promise callback is not evidence. The last write to `process.exitCode` decides whether an exit status stays.
 function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
   let ends = false;
   let exitCodeRetained = false;
   const visitedHelpers = new Set<Node>();
-  const visitChildren = (node: Node, swallowed: boolean): void => {
+  const visitChildren = (node: Node, swallowed: boolean, inExitCodeValue = false): void => {
     ts.forEachChild(node, (child) => {
       const callbackName =
         ts.isFunctionLike(child) && ts.isCallExpression(child.parent)
@@ -197,6 +231,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
           promiseReactionName.test(callbackName ?? '') ||
           isAsyncFunction(child) ||
           (swallowed && callbackName === undefined),
+        inExitCodeValue,
       );
     });
   };
@@ -216,21 +251,21 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean {
       if (scheduled) visitHelper(scheduled, promiseReactionName.test(name));
     }
   };
-  const visit = (node: Node, swallowed: boolean): void => {
-    if (ends || isDormantFunction(node)) return;
+  const visit = (node: Node, swallowed: boolean, inExitCodeValue = false): void => {
+    if (ends || isDormantFunction(node) || (inExitCodeValue && skipsExitCodeOperand(node, checker))) return;
     if (ts.isThrowStatement(node) && !swallowed) ends = true;
     else if (isExitCodeAssignment(node, checker)) {
-      visit(node.right, swallowed);
+      visit(node.right, swallowed, true);
       if (!ends) exitCodeRetained = !clearsExitCode(node, checker);
     } else if (ts.isCallExpression(node) && shutdownCallName.test(calleeName(node) ?? '')) ends = true;
     else if (ts.isTryStatement(node)) {
       const cancelsThrow = finallyReturns(node);
-      visit(node.tryBlock, swallowed || cancelsThrow || node.catchClause !== undefined);
-      if (node.catchClause) visit(node.catchClause, swallowed || cancelsThrow);
-      if (node.finallyBlock) visit(node.finallyBlock, swallowed);
+      visit(node.tryBlock, swallowed || cancelsThrow || node.catchClause !== undefined, inExitCodeValue);
+      if (node.catchClause) visit(node.catchClause, swallowed || cancelsThrow, inExitCodeValue);
+      if (node.finallyBlock) visit(node.finallyBlock, swallowed, inExitCodeValue);
     } else {
       if (ts.isCallExpression(node)) visitCalledHelpers(node, swallowed);
-      visitChildren(node, swallowed);
+      visitChildren(node, swallowed, inExitCodeValue);
     }
   };
   visitChildren(handler, isAsyncFunction(handler));

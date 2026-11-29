@@ -158,6 +158,10 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
       "process['on']('uncaughtException', (error) => { process.exitCode = void (() => { throw error; })(); });",
       "process['on']('uncaughtException', () => { process['exitCode'] = void process.exit(1); });",
       "process['on']('uncaughtException', () => { process.exitCode = void 0; });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (false && process.exit(1)); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (1 || process.exit(1)); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (1 ? 0 : process.exit(1)); });",
+      "process['on']('uncaughtException', () => { process.exitCode = void (false ?? process.exit(1)); });",
     ].join('\n'),
   );
   const scan = loadwise(directory, 'rel', '--engine', engine, '--json');
@@ -178,6 +182,10 @@ test('rel scans process listeners and pool timeouts with the selected compiler',
       ['uncaught-exception-continues', 11],
       ['uncaught-exception-continues', 13],
       ['uncaught-exception-continues', 16],
+      ['uncaught-exception-continues', 17],
+      ['uncaught-exception-continues', 18],
+      ['uncaught-exception-continues', 19],
+      ['uncaught-exception-continues', 20],
     ],
   );
 });
