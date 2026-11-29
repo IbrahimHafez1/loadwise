@@ -464,15 +464,17 @@ const buildBranchComplexity: SiteFixBuilder = ({ finding, node, sourceFile }: Si
     return { ...decode, omitWhyComment: measuredEdits(sourceFile, fn, ruleId, decode.edits).after > 0 };
   }
   const after = simplified - (extraction?.decisions ?? 0);
+  // The checker discounts early guards when deciding whether the raw score still warrants a finding.
+  const findingRemains = after >= branchLimit && measuredEdits(sourceFile, fn, ruleId, all).after > 0;
   const note = Number.isFinite(complexity)
     ? `Lowers the branch complexity from ${complexity} to ${after}.` +
       (extraction ? ` Moves a self-contained block into ${extraction.name}, called in its place.` : '') +
-      (after >= branchLimit ? ' Extract the remaining decisions into named functions by hand.' : '')
+      (findingRemains ? ' Extract the remaining decisions into named functions by hand.' : '')
     : undefined;
   return {
     edits: all.map(({ start, end, text }) => ({ start, end, text })),
     note,
-    omitWhyComment: after >= branchLimit,
+    omitWhyComment: findingRemains,
     ...(extraction && { requiresReview: true }),
   };
 };

@@ -248,6 +248,27 @@ test('high-branch-complexity fix applies every exact simplification and reports 
   }
 });
 
+test('branch fixes add a rationale when discounted guards clear the finding', (context) => {
+  const source = [
+    'function score(input) {',
+    '  if (input.blocked) return -1;',
+    '  if (input.deleted) return -1;',
+    ...Array.from({ length: 18 }, (_, index) => `  if (input.level === ${index}) return ${index};`),
+    '  return input.level;',
+    '}',
+    'module.exports = { score };',
+  ].join('\n');
+  const directory = project(context, { 'score.cjs': source });
+  const [finding] = ruleFindings(directory, 'high-branch-complexity');
+  const fix = fixOf(finding);
+  assert.match(fixNoteOf(fix), /from 21 to 20/);
+  const text = fixedFiles(directory, fix)['score.cjs'];
+  assert.match(text, /Loadwise high-branch-complexity:/);
+  assert.doesNotMatch(fixNoteOf(fix), /Extract the remaining decisions/);
+  fs.writeFileSync(path.join(directory, 'score.cjs'), text);
+  assert.equal(ruleFindings(directory, 'high-branch-complexity').length, 0);
+});
+
 test('partial branch fixes leave the remaining complexity visible without adding a comment', (context) => {
   const source = [
     'function score(input) {',
@@ -266,6 +287,7 @@ test('partial branch fixes leave the remaining complexity visible without adding
   const [finding] = ruleFindings(directory, 'high-branch-complexity');
   const fix = fixOf(finding);
   assert.match(fixNoteOf(fix), /from 19 to 16/);
+  assert.match(fixNoteOf(fix), /Extract the remaining decisions/);
   const text = fixedFiles(directory, fix)['score.cjs'];
   assert.doesNotMatch(text, /Loadwise high-branch-complexity:/);
   fs.writeFileSync(path.join(directory, 'score.cjs'), text);
