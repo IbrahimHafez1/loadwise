@@ -28,7 +28,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
     ...checkBoundaryAccess(sourceFile, file, checker),
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
-    ...checkErrorValues(sourceFile, file),
+    ...checkErrorValues(sourceFile, file, checker),
     ...checkReactBugs(sourceFile, file, checker, program.getCompilerOptions().jsxImportSource),
     ...checkSwitchExhaustive(sourceFile, file, checker),
     ...checkPoolTimeout(sourceFile, file, checker),
