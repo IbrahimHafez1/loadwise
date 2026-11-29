@@ -3,7 +3,7 @@
 // with CRLF endings. LF-only files behave as intended.
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
-import { isAccess, isAssignmentOperator, isEqualityOperator, isIgnoredSource } from './source-helpers.js';
+import { isAccess, isEqualityOperator, isIgnoredSource } from './source-helpers.js';
 import {
   effectiveProperty,
   isUnshadowedGlobal,
@@ -77,13 +77,15 @@ function isConstDeclaration(declaration: VariableDeclaration): boolean {
   );
 }
 
-function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+function identifierBinding(identifier: Identifier, checker: CheckerAdapter) {
   const parent = identifier.parent;
-  const symbol =
-    ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-      ? checker.getShorthandAssignmentValueSymbol(parent)
-      : checker.getSymbolAtLocation(identifier);
-  const declaration = symbol?.declarations?.[0];
+  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
+    ? checker.getShorthandAssignmentValueSymbol(parent)
+    : checker.getSymbolAtLocation(identifier);
+}
+
+function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const declaration = identifierBinding(identifier, checker)?.declarations?.[0];
   return declaration && ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)
     ? declaration.initializer
     : undefined;
@@ -212,7 +214,7 @@ function readText(call: CallExpression, checker: CheckerAdapter): Expression | u
   if (encoding === 'text') return value;
   if (encoding !== 'buffer') return;
   const conversion = methodCall(value, (name) => name === 'toString');
-  if (!conversion) return;
+  if (!conversion || conversion.arguments.length > 1) return;
   const [codec] = conversion.arguments;
   const codecValue = unwrapExpression(codec);
   if (
@@ -230,7 +232,7 @@ function references(name: Identifier, declaration: Node, scope: Node, checker: C
       ts.isIdentifier(node) &&
       node !== name &&
       node.text === name.text &&
-      checker.getSymbolAtLocation(node)?.declarations?.includes(declaration)
+      identifierBinding(node, checker)?.declarations?.includes(declaration)
     )
       found.push(node);
   });
@@ -238,9 +240,7 @@ function references(name: Identifier, declaration: Node, scope: Node, checker: C
 }
 
 function isWritten(reference: Node): boolean {
-  const outer = outermost(reference);
-  const parent = outer.parent;
-  return ts.isBinaryExpression(parent) && parent.left === outer && isAssignmentOperator(parent.operatorToken.kind);
+  return ts.isAssignmentTarget(outermost(reference));
 }
 
 function isFunctionValue(node: Node | undefined): node is ArrowFunction | FunctionExpression {
@@ -314,7 +314,9 @@ function nextValues(value: Expression, scan: Scan, seen: Set<Node>): Expression[
   }
   if (ts.isCallExpression(parent) && parent.expression !== outer) {
     const fn = localFunction(parent.expression, scan);
-    const parameter = fn?.parameters[parent.arguments.findIndex((argument) => argument === outer)];
+    const index = parent.arguments.findIndex((argument) => argument === outer);
+    if (index < 0 || parent.arguments.slice(0, index).some(ts.isSpreadElement)) return [];
+    const parameter = fn?.parameters[index];
     if (!fn || !parameter || seen.has(parameter)) return [];
     seen.add(parameter);
     return parameterReferences(fn, fn.parameters.indexOf(parameter), scan);
@@ -344,19 +346,27 @@ function newlineSplit(text: Expression, scan: Scan): CallExpression | undefined 
   let call = methodCall(text);
   while (call) {
     const name = methodName(call);
-    if (name === 'split') return staticString(call.arguments.at(0), scan.checker) === '\n' ? call : undefined;
-    if (name === undefined || !whitespaceTrims.has(name)) return;
+    if (name === 'split') {
+      const [separator, limit] = call.arguments;
+      const count = unwrapExpression(limit);
+      if (count && (!ts.isNumericLiteral(count) || Number(count.text) >>> 0 === 0)) return;
+      return staticString(separator, scan.checker) === '\n' ? call : undefined;
+    }
+    const preservesText = name === 'toString' && call.arguments.length === 0;
+    if (!preservesText && (name === undefined || !whitespaceTrims.has(name))) return;
     call = methodCall(call);
   }
 }
 
 // The exact comparison a line takes part in, if any.
-function exactComparison(line: Expression, scan: Scan): Node | undefined {
+function exactComparison(line: Expression, scan: Scan, eachLine: boolean): Node | undefined {
   const outer = outermost(line);
   const parent = outer.parent;
   const literal = (expression: Expression | undefined): boolean => lineLiteral(expression, scan) !== undefined;
-  if (ts.isBinaryExpression(parent) && isEqualityOperator(parent.operatorToken.kind))
-    return literal(parent.left === outer ? parent.right : parent.left) ? parent : undefined;
+  if (ts.isBinaryExpression(parent) && isEqualityOperator(parent.operatorToken.kind)) {
+    const other = parent.left === outer ? parent.right : parent.left;
+    return literal(other) || (eachLine && staticString(other, scan.checker) === '') ? parent : undefined;
+  }
   if (ts.isSwitchStatement(parent) && parent.expression === outer)
     return parent.caseBlock.clauses.find((clause) => ts.isCaseClause(clause) && literal(clause.expression));
   const call = methodCall(outer);
@@ -385,59 +395,133 @@ function forOfLineReferences(outer: Node, scan: Scan): Identifier[] {
   return found.some(isWritten) ? [] : found;
 }
 
-function isNumericIndex(access: ElementAccessExpression): boolean {
-  const name = staticMemberName(access);
-  return name === undefined || /^\d+$/.test(name);
+function fixedIndex(node: Expression | undefined, scan: Scan): string | undefined {
+  const value = unwrapExpression(node);
+  if (!value) return;
+  const key = ts.isNumericLiteral(value) ? String(Number(value.text)) : staticString(value, scan.checker);
+  return key !== undefined && /^(?:0|[1-9]\d*)$/.test(key) ? key : undefined;
+}
+
+// Only direct sibling statements establish execution order for a guaranteed replacement.
+function isEarlierStatement(before: Node, after: Node): boolean {
+  const first = ts.findAncestor(before, ts.isStatement);
+  const second = ts.findAncestor(after, ts.isStatement);
+  return !!first && !!second && first.parent === second.parent && first.end <= second.getStart();
 }
 
 interface LineSources {
-  lines: Expression[];
+  eachLine: { line: Identifier; use: Node }[];
+  indexed: { line: Expression; index: string | undefined }[];
   searches: CallExpression[];
   derived: CallExpression[];
-  // `lines[i] = lines[i].trimEnd()` may strip the '\r' in place.
-  rewritten: boolean;
+  writtenIndexes: Map<string | undefined, ElementAccessExpression[]>;
+  fills: CallExpression[];
+  limit?: number;
 }
 
 // How one occurrence of the lines array hands out its lines.
 function collectLines(array: Expression, scan: Scan, sources: LineSources): void {
   const outer = outermost(array);
   const parent = outer.parent;
-  sources.lines.push(...forOfLineReferences(outer, scan));
-  if (ts.isElementAccessExpression(parent) && parent.expression === outer && isNumericIndex(parent)) {
-    if (isWritten(parent)) sources.rewritten = true;
-    else sources.lines.push(parent);
+  sources.eachLine.push(...forOfLineReferences(outer, scan).map((line) => ({ line, use: parent })));
+  if (ts.isElementAccessExpression(parent) && parent.expression === outer) {
+    const key = parent.argumentExpression;
+    const index = fixedIndex(key, scan);
+    if (isWritten(parent)) {
+      const writes = sources.writtenIndexes.get(index) ?? [];
+      writes.push(parent);
+      sources.writtenIndexes.set(index, writes);
+    } else if (index !== undefined || (scan.checker.getTypeAtLocation(key).flags & ts.TypeFlags.NumberLike) !== 0) {
+      sources.indexed.push({ line: parent, index });
+    }
   }
   const call = methodCall(outer);
   const name = call && methodName(call);
   if (!call || name === undefined) return;
-  if (name === 'at') sources.lines.push(call);
-  else if (lineSearchMethods.has(name)) sources.searches.push(call);
+  if (name === 'at') {
+    sources.indexed.push({ line: call, index: fixedIndex(call.arguments[0], scan) });
+  } else if (
+    name === 'fill' &&
+    call.arguments.length <= 1 &&
+    !call.arguments.some(ts.isSpreadElement) &&
+    ts.isExpressionStatement(call.parent)
+  ) {
+    sources.fills.push(call);
+  } else if (lineSearchMethods.has(name)) sources.searches.push(call);
   else if (lineCallbacks.has(name)) {
     const fn = localFunction(call.arguments.at(0), scan);
-    if (fn) sources.lines.push(...parameterReferences(fn, 0, scan));
+    if (fn) sources.eachLine.push(...parameterReferences(fn, 0, scan).map((line) => ({ line, use: call })));
   }
   if (elementPreservingMethods.has(name)) sources.derived.push(call);
 }
 
-function firstExactMatch(split: CallExpression, scan: Scan): Node | undefined {
-  const sources: LineSources = { lines: [], searches: [], derived: [split], rewritten: false };
-  for (let index = 0; index < sources.derived.length && index < maxDerivedArrays; index++)
-    for (const value of sameValues(sources.derived[index], scan)) collectLines(value, scan, sources);
-  if (sources.rewritten) return;
-  const search = sources.searches.find((call) => lineLiteral(call.arguments.at(0), scan) !== undefined);
+function allLinesOverwritten(use: Node, sources: LineSources): boolean {
+  if (sources.fills.some((fill) => isEarlierStatement(fill, use))) return true;
+  const { limit, writtenIndexes } = sources;
+  if (limit === undefined || writtenIndexes.size < limit) return false;
+  let covered = 0;
+  for (const [index, writes] of writtenIndexes) {
+    if (index === undefined || Number(index) >= limit) continue;
+    if (
+      writes.some((write) => {
+        const assignment = outermost(write).parent;
+        return (
+          ts.isBinaryExpression(assignment) &&
+          assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isExpressionStatement(assignment.parent) &&
+          isEarlierStatement(write, use)
+        );
+      })
+    )
+      covered++;
+  }
+  return covered === limit;
+}
+
+function compareArrayLines(sources: LineSources, scan: Scan): Node | undefined {
+  const search = sources.searches.find(
+    (call) => lineLiteral(call.arguments.at(0), scan) !== undefined && !allLinesOverwritten(call, sources),
+  );
   if (search) return search;
-  for (const root of sources.lines) {
+  for (const { line, index } of sources.indexed) {
+    if (allLinesOverwritten(line, sources)) continue;
+    const writes =
+      index === undefined ? [...sources.writtenIndexes.values()].flat() : sources.writtenIndexes.get(index);
+    if (writes?.some((write) => !isEarlierStatement(line, write))) continue;
+    for (const value of sameValues(line, scan)) {
+      const comparison = exactComparison(value, scan, false);
+      if (comparison) return comparison;
+    }
+  }
+  for (const { line: root, use } of sources.eachLine) {
+    if (allLinesOverwritten(use, sources)) continue;
     for (const line of sameValues(root, scan)) {
-      const comparison = exactComparison(line, scan);
+      const comparison = exactComparison(line, scan, true);
       if (comparison) return comparison;
     }
   }
 }
 
-// Code that already mentions '\r' near the split or the comparison is taken to handle CRLF itself.
-function mentionsCarriageReturn(node: Node, sourceFile: SourceFile): boolean {
-  const container = ts.findAncestor(node.parent, ts.isFunctionLike) ?? sourceFile;
-  return container.getText(sourceFile).includes('\\r');
+function firstExactMatch(split: CallExpression, scan: Scan): Node | undefined {
+  const arrays = [split];
+  for (let index = 0; index < arrays.length && index < maxDerivedArrays; index++) {
+    const count = index === 0 ? unwrapExpression(split.arguments[1]) : undefined;
+    const sources: LineSources = {
+      eachLine: [],
+      indexed: [],
+      searches: [],
+      derived: [],
+      writtenIndexes: new Map(),
+      fills: [],
+      limit: count && ts.isNumericLiteral(count) ? Number(count.text) >>> 0 : undefined,
+    };
+    for (const value of sameValues(arrays[index], scan)) collectLines(value, scan, sources);
+    // A computed write may normalize the entire array.
+    if (sources.writtenIndexes.has(undefined)) continue;
+    const comparison = compareArrayLines(sources, scan);
+    if (comparison) return comparison;
+    arrays.push(...sources.derived.filter((derived) => !allLinesOverwritten(derived, sources)));
+  }
 }
 
 function checkCrlfLineSplit(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
@@ -456,9 +540,8 @@ function checkCrlfLineSplit(sourceFile: SourceFile, file: string, checker: Check
   });
   const findings: Finding[] = [];
   for (const split of splits) {
-    if (mentionsCarriageReturn(split, sourceFile)) continue;
     const comparison = firstExactMatch(split, scan);
-    if (!comparison || mentionsCarriageReturn(comparison, sourceFile)) continue;
+    if (!comparison) continue;
     const position = sourceFile.getLineAndCharacterOfPosition(split.getStart(sourceFile));
     const comparedLine = sourceFile.getLineAndCharacterOfPosition(comparison.getStart(sourceFile)).line + 1;
     findings.push({

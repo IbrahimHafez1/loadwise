@@ -103,7 +103,7 @@ test('crlf-unsafe-line-split stays quiet when line endings are handled or the co
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.filter((line) => line.startsWith('## '));`,
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.replace(/\\r$/, '') === 'x');`,
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const trailing = lines.at(-1) === '' || lines[lines.length - 1] === '';`,
-    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const kept = lines.filter((line) => line !== '').length + lines.indexOf('');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const kept = Number(lines.includes('')) + lines.indexOf('');`,
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nfor (let i = 0; i < lines.length; i++) lines[i] = lines[i].trimEnd();\nexport const has = lines.includes('x');`,
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => /^---$/m.test(line) || /^end\\s*$/.test(line));`,
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.endsWith('\\r'));`,
@@ -165,4 +165,44 @@ test('crlf-unsafe-line-split follows known text encodings and literal regex suff
     `${read}export const found = readFileSync('a.txt').toString().split('\\n').includes('STOP');`,
     `${read}export const found = readFileSync('a.txt', { flag: 'r' }).toString(undefined).split('\\n').includes('STOP');`,
   ]);
+});
+
+test('crlf-unsafe-line-split reports individual blank lines, partially edited arrays, decoded conversions and unrelated CR mentions', () => {
+  const read = "import { readFileSync } from 'fs';\n";
+  assertReported([
+    `${read}export const content = readFileSync('a.txt', 'utf8').split('\\n').filter((line) => line !== '');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[0] = lines[0].trimEnd();\nexport const found = lines.includes('END');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[0] = lines[0].trimEnd();\nexport const found = lines[1] === 'END';`,
+    `${read}export const found = readFileSync('a.txt', 'utf8').toString().split('\\n').includes('END');`,
+    `${read}// Some input includes \\r.\nexport const found = readFileSync('a.txt', 'utf8').split('\\n').includes('END');`,
+    `${read}export const other = /\\r?\\n/;\nexport const found = readFileSync('a.txt', 'utf8').split('\\n').includes('END');`,
+  ]);
+  assertQuiet([
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[0] = lines[0].trimEnd();\nexport const found = lines[0] === 'END' || lines.at(0) === 'END';`,
+  ]);
+});
+
+test('crlf-unsafe-line-split excludes truncated conversions, non-line access and replacement values', () => {
+  const read = "import { readFileSync } from 'fs';\n";
+  assertQuiet([
+    `${read}export const found = readFileSync('a.txt').toString('utf8', 0, 1).split('\\n').includes('A');`,
+    `${read}for (let line of readFileSync('a.txt', 'utf8').split('\\n')) { [line] = ['A']; if (line === 'A') break; }`,
+    `${read}for (let line of readFileSync('a.txt', 'utf8').split('\\n')) { ({ line } = { line: 'A' }); if (line === 'A') break; }`,
+    `${read}function has(first: string, text: string, last: string) { return text.split('\\n').includes('A'); }\nconst prefix = ['first', 'A'] as const;\nexport const found = has(...prefix, readFileSync('a.txt', 'utf8'));`,
+    `${read}export const found = readFileSync('a.txt', 'utf8').split('\\n', 0).includes('A');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nconst key = 'length';\nexport const found = lines[key] == '2';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nconst alias = lines;\nalias.fill('A');\nexport const found = lines.includes('A') || lines.some((line) => line === 'A');`,
+  ]);
+  assertReported([
+    `${read}export const found = readFileSync('a.txt', 'utf8').split('\\n', 2).includes('A');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.includes('A');\nlines.fill('A');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines[0] === 'A';\nlines[0] = 'A';`,
+  ]);
+});
+
+test('crlf-unsafe-line-split skips searches when an earlier write replaces every possible split line', () => {
+  const read = "import { readFileSync } from 'fs';\n";
+  const limitOne = `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n', 1);\nlines[0] = lines[0].trimEnd();\nexport const found = lines.includes('A');`;
+  assertQuiet([limitOne]);
+  assertReported([limitOne.replace("split('\\n', 1)", "split('\\n', 2)")]);
 });
