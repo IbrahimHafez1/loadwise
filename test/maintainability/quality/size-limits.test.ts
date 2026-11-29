@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import ts from 'typescript';
 import { checkSizeLimits } from '../../../lib/maintainability/quality/size-limits.js';
 import { loadPolicy } from '../../../lib/maintainability/project.js';
@@ -63,18 +63,14 @@ test('test files are not checked', () => {
   assert.deepEqual(check('function send(a, b, c, d, e, f) {}', undefined, 'src/example.spec.ts'), []);
 });
 
-test('thresholds are configurable and validated in a policy file', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maint-limits-'));
+test('thresholds are configurable and validated in a policy file', (context) => {
+  const root = tempDirectory(context, 'maint-limits-');
   const configure = (text: string) => fs.writeFileSync(path.join(root, 'policy.json'), text);
-  try {
-    assert.deepEqual(loadPolicy().limits, limitsOf());
-    configure('{"limits":{"longParameterCount":3}}');
-    assert.equal(loadPolicy(path.join(root, 'policy.json')).limits.longParameterCount, 3);
-    configure('{"limits":{"longParameterCount":0}}');
-    assert.throws(() => loadPolicy(path.join(root, 'policy.json')), /positive integer/);
-    configure('{"limits":{"unknown":3}}');
-    assert.throws(() => loadPolicy(path.join(root, 'policy.json')), /Allowed keys/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  assert.deepEqual(loadPolicy().limits, limitsOf());
+  configure('{"limits":{"longParameterCount":3}}');
+  assert.equal(loadPolicy(path.join(root, 'policy.json')).limits.longParameterCount, 3);
+  configure('{"limits":{"longParameterCount":0}}');
+  assert.throws(() => loadPolicy(path.join(root, 'policy.json')), /positive integer/);
+  configure('{"limits":{"unknown":3}}');
+  assert.throws(() => loadPolicy(path.join(root, 'policy.json')), /Allowed keys/);
 });
