@@ -224,3 +224,12 @@ test('a concise arrow body keeps the CRLF line breaks and tab indentation of the
     /=> \{\n {2}const \[x, y\] = await Promise\.all\(\[a\(\), b\(\)\]\);\n {2}return \{ x, y \};\n\};/,
   );
 });
+
+test('a file in a test directory without a project marker gets no fix', (context) => {
+  const body = `${header}export async function run() {\n  const pair = [await a(), await b()];\n  return pair;\n}`;
+  const { findings: scanned } = scanWithFixes(context, { '__tests__/scenario.ts': body });
+  assert.deepEqual(
+    scanned.filter((entry) => entry.ruleId === rule).map((entry) => entry.fix),
+    [undefined],
+  );
+});
