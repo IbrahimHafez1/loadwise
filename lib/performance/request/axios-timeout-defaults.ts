@@ -349,7 +349,6 @@ function applyAssignmentEffect(
     return;
   }
   if (
-    !direct ||
     (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) ||
     staticMemberName(target) !== 'timeout'
   ) {
@@ -359,6 +358,10 @@ function applyAssignmentEffect(
 
   const targetIdentity = timeoutTargetIdentity(unwrapExpression(target.expression), effect.identity, checker);
   if (targetIdentity === 'replaced') return;
+  if (!direct) {
+    effect.timeout = 'unknown';
+    return;
+  }
   effect.timeout = timeoutAfterAssignment(
     effect.timeout,
     node.operatorToken.kind,
@@ -493,15 +496,10 @@ function recordDefaultsBinding(
     importsDefaultAxios(initializer, checker)
   ) {
     for (const binding of declaration.name.elements) {
-      if (
-        binding.initializer ||
-        binding.dotDotDotToken ||
-        !ts.isIdentifier(binding.name) ||
-        (binding.propertyName && ts.isComputedPropertyName(binding.propertyName))
-      )
-        return;
-      if (staticPropertyName(binding.propertyName ?? binding.name) === 'defaults')
-        defaultsBindings.set(binding, identity);
+      if (binding.initializer || binding.dotDotDotToken || !ts.isIdentifier(binding.name)) return;
+      const key = staticPropertyName(binding.propertyName ?? binding.name);
+      if (key === undefined) return;
+      if (key === 'defaults') defaultsBindings.set(binding, identity);
     }
   }
 }
