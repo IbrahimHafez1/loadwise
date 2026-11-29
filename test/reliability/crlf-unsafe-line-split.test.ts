@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { checkCrlfLineSplit } from '../../lib/reliability/crlf-line-split.js';
+import { withProgram } from '../performance/helpers.js';
+import type { Finding } from '../../lib/shared/types.js';
+
+function scan(source: string): Finding[] {
+  return withProgram(source, {}, (program, sourceFile) =>
+    checkCrlfLineSplit(sourceFile, 'main.ts', program.getTypeChecker()),
+  );
+}
+
+function assertReported(sources: readonly string[]): void {
+  for (const source of sources) {
+    const findings = scan(source);
+    assert.equal(findings.length, 1, source);
+    assert.equal(findings[0].ruleId, 'crlf-unsafe-line-split', source);
+    assert.ok(findings[0].contextualReason, source);
+  }
+}
+
+function assertQuiet(sources: readonly string[]): void {
+  for (const source of sources) assert.deepEqual(scan(source), [], source);
+}
+
+test('crlf-unsafe-line-split reports file lines split on a bare newline and compared exactly', () => {
+  assertReported([
+    "import fs from 'node:fs';\nconst lines = fs.readFileSync('CHANGELOG.md', 'utf8').split('\\n');\nexport const start = lines.indexOf('## [Unreleased]');",
+    "import { readFileSync } from 'fs';\nexport function has(path: string): boolean {\n  for (const line of readFileSync(path, 'utf8').split('\\n')) if (line === 'enabled') return true;\n  return false;\n}",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.endsWith(':end'));",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.md', 'utf8').split('\\n');\nexport const index = lines.findIndex((line) => /^---$/.test(line));",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.md', 'utf8').split('\\n');\nexport const titles = lines.filter((line) => line.match(/^# .+$/));",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const kept = lines.filter((line) => line !== '---');",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const first = lines[0] === '---';",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nlet count = 0;\nfor (let i = 0; i < lines.length; i++) {\n  const line = lines[i];\n  if (line === 'END') count++;\n}\nexport { count };",
+  ]);
+});
+
+test('crlf-unsafe-line-split resolves fs through aliases, requires, namespaces and fs/promises', () => {
+  assertReported([
+    "import { readFileSync as read } from 'fs';\nexport const has = read('a.txt', 'utf8').split('\\n').includes('x');",
+    "const fs = require('fs');\nconst text = fs.readFileSync('a.txt').toString();\nconst lines = text.split('\\n');\nexport const has = lines.includes('x');",
+    "const { readFileSync } = require('node:fs');\nexport const has = readFileSync('a.txt', 'latin1').split('\\n').includes('x');",
+    "import * as fs from 'fs';\nexport const has = (fs.readFileSync('a.txt', { encoding: 'utf8' })).split('\\n').includes('x');",
+    "import { readFile } from 'node:fs/promises';\nexport async function has(path: string) {\n  const text = await readFile(path, 'utf8');\n  return text.split('\\n').includes('x');\n}",
+    "import { promises as fsp } from 'fs';\nexport async function kind(path: string) {\n  for (const line of (await fsp.readFile(path)).toString().split('\\n')) {\n    switch (line) {\n      case 'a':\n        return 1;\n    }\n  }\n}",
+    "import fs from 'fs';\nexport async function has(path: string) {\n  return (await fs.promises.readFile(path, 'utf8')).split('\\n').includes('x');\n}",
+  ]);
+});
+
+test('crlf-unsafe-line-split reads quoting, parentheses, trims before the split and nested callbacks', () => {
+  assertReported([
+    "import { readFileSync } from 'fs';\nexport const has = readFileSync('a.txt', 'utf8').split(\"\\n\").includes('x');",
+    "import { readFileSync } from 'fs';\nexport const has = readFileSync('a.txt', 'utf8').split(`\\n`).includes('x');",
+    "import { readFileSync } from 'fs';\nconst NL = '\\n';\nexport const has = ((readFileSync('a.txt', 'utf8') as string)).trim().split(NL).includes('x');",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nconst seen: string[] = [];\nlines.forEach((line) => {\n  [1, 2].forEach(() => {\n    if (line === 'x') seen.push(line);\n  });\n});\nexport { seen };",
+    "import { readFileSync } from 'fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\nconst isMarker = (line: string) => line === '<!-- end -->';\nexport const found = lines.some(isMarker);",
+  ]);
+});
+
+test('crlf-unsafe-line-split follows the text and lines through functions in the same file', () => {
+  assertReported([
+    "import { readFileSync } from 'fs';\nfunction parse(text: string) {\n  return text.split('\\n').find((line) => line === 'x');\n}\nexport const found = parse(readFileSync('a.txt', 'utf8'));",
+    "import { readFileSync } from 'fs';\nfunction readLines(path: string): string[] {\n  return readFileSync(path, 'utf8').split('\\n');\n}\nexport const has = readLines('a.txt').includes('x');",
+  ]);
+});
+
+test('crlf-unsafe-line-split reports the pre-fix changelog fold, where the heading lookup sits in another function', () => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const UNRELEASED_HEADING = '## [Unreleased]';",
+    'function addToUnreleased(lines: string[], entry: string): void {',
+    '  const start = lines.indexOf(UNRELEASED_HEADING);',
+    '  if (start === -1) throw new Error(`no heading`);',
+    "  let end = lines.findIndex((line, index) => index > start && line.startsWith('## '));",
+    '  if (end === -1) end = lines.length;',
+    "  while (lines[end - 1].trim() === '') end--;",
+    '  lines.splice(end, 0, entry);',
+    '}',
+    'export function fold(changelogPath: string, entries: string[]): void {',
+    "  const lines = fs.readFileSync(changelogPath, 'utf8').split('\\n');",
+    '  for (const entry of entries) addToUnreleased(lines, entry);',
+    "  fs.writeFileSync(changelogPath, lines.join('\\n'));",
+    '}',
+  ].join('\n');
+  const findings = scan(source);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].line, 12);
+  assert.match(findings[0].message, /comparison on line 4 /);
+  assertQuiet([source.replace("split('\\n')", 'split(/\\r?\\n/)')]);
+});
+
+test('crlf-unsafe-line-split stays quiet when line endings are handled or the comparison is not exact', () => {
+  const read = "import { readFileSync } from 'fs';\n";
+  assertQuiet([
+    `${read}export const has = readFileSync('a.txt', 'utf8').split(/\\r?\\n/).includes('x');`,
+    `${read}export const has = readFileSync('a.txt', 'utf8').replaceAll('\\r\\n', '\\n').split('\\n').includes('x');`,
+    `${read}export const has = readFileSync('a.txt', 'utf8').replace(/\\r\\n/g, '\\n').split('\\n').includes('x');`,
+    `${read}const text = readFileSync('a.txt', 'utf8').replace(/\\r/g, '');\nexport const has = text.split('\\n').includes('x');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.trim() === 'x');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.trimEnd() === 'x');`,
+    `${read}export const has = readFileSync('a.txt', 'utf8').split('\\n').map((line) => line.trimEnd()).includes('x');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.filter((line) => line.startsWith('## '));`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.replace(/\\r$/, '') === 'x');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const trailing = lines.at(-1) === '' || lines[lines.length - 1] === '';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const kept = lines.filter((line) => line !== '').length + lines.indexOf('');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nfor (let i = 0; i < lines.length; i++) lines[i] = lines[i].trimEnd();\nexport const has = lines.includes('x');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => /^---$/m.test(line) || /^end\\s*$/.test(line));`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const found = lines.some((line) => line.endsWith('\\r'));`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nexport const out = lines.join('\\n');`,
+  ]);
+});
+
+test('crlf-unsafe-line-split stays quiet for text that is not read from a file or split on another separator', () => {
+  assertQuiet([
+    "const text = 'a\\nb';\nexport const has = text.split('\\n').includes('a');",
+    "export async function has(url: string) {\n  const text = await (await fetch(url)).text();\n  return text.split('\\n').includes('x');\n}",
+    "import { readFileSync } from 'fs';\nexport const has = readFileSync('a.csv', 'utf8').split(',').includes('x');",
+    "import { readFileSync } from 'fs';\nexport const has = String(readFileSync('a.txt')).length > 0 && readFileSync('a.txt').includes('x');",
+    "function readFileSync(path: string, encoding: string): string {\n  return path + encoding;\n}\nexport const has = readFileSync('a.txt', 'utf8').split('\\n').includes('x');",
+    "import { readFileSync } from './local-fs.js';\nexport const has = readFileSync('a.txt', 'utf8').split('\\n').includes('x');",
+    "import { readFile } from 'fs/promises';\nexport function has(path: string) {\n  return readFile(path, 'utf8').then(String);\n}",
+  ]);
+});
+
+test('crlf-unsafe-line-split skips test sources', () => {
+  const source =
+    "import { readFileSync } from 'fs';\nexport const has = readFileSync('a.txt', 'utf8').split('\\n').includes('x');";
+  const findings = withProgram(source, {}, (program, sourceFile) =>
+    checkCrlfLineSplit(sourceFile, 'test/fixtures.test.ts', program.getTypeChecker()),
+  );
+  assert.deepEqual(findings, []);
+});

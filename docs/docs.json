@@ -220,6 +220,7 @@
                   "rules/browser-not-closed",
                   "rules/check-then-update-race",
                   "rules/child-process-without-error-listener",
+                  "rules/crlf-unsafe-line-split",
                   "rules/csharp-async-void",
                   "rules/csharp-disposable-without-using",
                   "rules/discarded-error-result",

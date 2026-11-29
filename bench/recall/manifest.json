@@ -639,6 +639,15 @@
       "file": "index.js",
       "line": 3,
       "source": "Loadwise PR #7 review: overlapping whitespace quantifiers around a loop (generic pattern, no single advisory)"
+    },
+    {
+      "id": "loadwise-changelog-crlf-split",
+      "pillar": "rel",
+      "ruleId": "crlf-unsafe-line-split",
+      "project": "loadwise-changelog-crlf-split",
+      "file": "index.js",
+      "line": 14,
+      "source": "Loadwise commit 247d8265: a literal newline split prevented finding the changelog heading on CRLF checkouts"
     }
   ]
 }
