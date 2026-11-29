@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { projectFileAccess } from '../../../lib/shared/fix/project-file-access.js';
+import { projectFileAccess, writeFixUpdates } from '../../../lib/shared/fix/project-file-access.js';
 import * as maintainability from '../../../lib/maintainability/cli/fix-cli.js';
 import * as performance from '../../../lib/performance/cli/fix-cli.js';
 import type { TestContext } from 'node:test';
@@ -163,6 +163,31 @@ test('a new file is created with its folders, and a replaced file keeps its mode
   assert.equal(fs.statSync(script).mode & 0o777, mode);
   assert.deepEqual(fs.readdirSync(root).sort(), ['migrations', 'run.ts']);
 });
+
+test(
+  'rolling back a replaced file keeps its permission bits under a narrower umask',
+  { skip: process.platform === 'win32' && 'Windows has no POSIX permission bits' },
+  (context) => {
+    const root = fs.realpathSync.native(folder(context, 'loadwise-file-access-'));
+    // Near the 255-byte name limit, so a rollback temporary named after the target would be too long.
+    const scriptName = 'a'.repeat(240) + '.ts';
+    const script = path.join(root, scriptName);
+    const created = path.join(root, 'created.ts');
+    fs.writeFileSync(script, 'before\n');
+    fs.chmodSync(script, 0o775);
+    const previousUmask = process.umask(0o077);
+    context.after(() => process.umask(previousUmask));
+    // Creating the same file twice fails the commit after the replacement, which forces a rollback.
+    const creation = { file: created, before: undefined, after: 'new\n' };
+    assert.throws(
+      () => writeFixUpdates([{ file: script, before: 'before\n', after: 'after\n' }, creation, creation]),
+      /File changed while applying fixes/,
+    );
+    assert.equal(fs.readFileSync(script, 'utf8'), 'before\n');
+    assert.equal(fs.statSync(script).mode & 0o777, 0o775);
+    assert.deepEqual(fs.readdirSync(root), [scriptName]);
+  },
+);
 
 test('maintainability refuses hard-linked targets and continues to the next chosen fix', (context) => {
   const root = folder(context, 'loadwise-file-access-');
