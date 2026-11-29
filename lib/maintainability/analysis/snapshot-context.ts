@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import type { Finding } from '../../shared/types.js';
 // A before/after tree in an archive is useful evidence only when a live counterpart exists.
 function archivedCopies(files: readonly string[]): Set<string> {
@@ -30,12 +32,11 @@ function archivedCopies(files: readonly string[]): Set<string> {
 // Findings in these rules describe request-path code, so tests, seeds and operator scripts are
 // context only.
 const setupSourceRules = new Set(['high-branch-complexity', 'deep-control-flow', 'query-mutates-state']);
-const testSourcePattern =
-  /(?:^|\/)(?:__tests__|tests?|e2e|integration-tests?)\/|[.-](?:spec|test|e2e-spec)\.[cm]?[jt]sx?$/i;
 const seedSourcePattern = /(?:^|\/)(?:seeds?|seeders?|scripts?)\/|(?:^|[/.-])seed\.[cm]?[jt]sx?$/i;
 
-function setupSourceContext(file: string): string | undefined {
-  if (testSourcePattern.test(file)) return 'This source is a test rather than a request path.';
+function setupSourceContext(file: string, root?: string): string | undefined {
+  if (testPathKindInProject(root ? path.resolve(root, file) : file, () => file))
+    return 'This source is a test rather than a request path.';
   if (seedSourcePattern.test(file)) return 'This source is seed or script tooling rather than a request path.';
 }
 
@@ -43,9 +44,10 @@ function sourceContext(
   finding: Finding,
   snapshots: ReadonlySet<string>,
   generated: ReadonlySet<string>,
+  root?: string,
 ): string | undefined {
   if (setupSourceRules.has(finding.ruleId)) {
-    const reason = setupSourceContext(finding.file ?? '');
+    const reason = setupSourceContext(finding.file ?? '', root);
     if (reason) return reason;
   }
   if (!['high-branch-complexity', 'deep-control-flow', 'duplicate-implementation'].includes(finding.ruleId)) return;
@@ -63,4 +65,4 @@ function sourceContext(
   if (snapshots.has(finding.file ?? '')) return 'Archived before/after source has a corresponding live project file.';
 }
 
-export { archivedCopies, sourceContext, testSourcePattern };
+export { archivedCopies, sourceContext };

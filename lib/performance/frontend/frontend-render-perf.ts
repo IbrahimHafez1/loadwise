@@ -2,6 +2,7 @@
 // - react-component-defined-in-component
 // - angular-ngfor-missing-trackby
 import path from 'node:path';
+import * as bundled from 'typescript';
 import { ts } from '../engine/compiler.js';
 import { realTarget } from '../../shared/system/real-target.js';
 import { findRepositoryRoot } from '../../shared/formats/finding-location.js';
@@ -212,7 +213,7 @@ function externalTemplate(property: PropertyAssignment, sourceFileName: string) 
   const url = stringValueOf(property.initializer);
   if (!url || !HTML_FILE.test(url) || path.isAbsolute(url) || path.win32.isAbsolute(url)) return;
   const file = containedTemplatePath(sourceFileName, url);
-  const text = file === undefined ? undefined : ts.sys.readFile(file);
+  const text = file === undefined ? undefined : bundled.sys.readFile(file);
   return text === undefined ? undefined : { url, text };
 }
 

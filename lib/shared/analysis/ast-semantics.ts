@@ -128,6 +128,7 @@ function requiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | un
 interface ImportBindingOptions {
   includeNamespaceImports?: boolean;
   includeDefaultMembers?: boolean;
+  allowRequire?: boolean;
 }
 
 // Some driver packages expose their named exports on the default module object too.
@@ -158,7 +159,7 @@ function valueBinding(
     const owner = valueBinding(value.expression, checker, seen, ownerOptions, memberDepth + 1);
     return memberBinding(owner, staticMemberName(value), options);
   }
-  return requiredModule(value, checker);
+  return options.allowRequire === false ? undefined : requiredModule(value, checker);
 }
 
 function aliasBinding(
@@ -168,7 +169,7 @@ function aliasBinding(
   options: ImportBindingOptions,
 ): ModuleBinding | undefined {
   const declaration = symbolOf(identifier, checker)?.declarations?.[0];
-  if (!declaration) return;
+  if (!declaration || (options.allowRequire === false && ts.isImportEqualsDeclaration(declaration))) return;
   if (ts.isNamespaceImport(declaration) && options.includeNamespaceImports === false) return;
   if (
     ts.isImportSpecifier(declaration) ||
@@ -203,7 +204,7 @@ function aliasBinding(
 
 // The module export an identifier stands for, through imports, requires and immutable aliases:
 // `const P = Pool` and `const { Pool } = pg` (with `pg` a namespace or required module) both give
-// { module: 'pg', exported: 'Pool' }.
+// { module: 'pg', exported: 'Pool' }. Disable require resolution when export names depend on ESM interop.
 // Excluding namespace imports affects bare module references while leaving their named members resolvable.
 function resolveImportedBinding(
   identifier: Node,
@@ -289,16 +290,73 @@ function isExecutedChild(node: Node, child: Node, body: Node): boolean {
   return true;
 }
 
+// Whether what follows the invocation waits for it to finish, as in `await (async () => {})()`.
+function isAwaited(invocation: Node): boolean {
+  let current = invocation;
+  while (unwrapExpression(current.parent) === invocation) current = current.parent;
+  return ts.isAwaitExpression(current.parent);
+}
+
+// What an async function evaluates last before each place it can suspend: the operand of every `await` of its own,
+// and the iterable of every `for await`.
+function suspensionOperands(asyncBody: Node): Node[] {
+  const operands: Node[] = [];
+  const pending = [asyncBody];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (ts.isFunctionLike(node)) continue;
+    if (ts.isAwaitExpression(node)) operands.push(node.expression);
+    else if (ts.isForOfStatement(node) && node.awaitModifier) operands.push(node.expression);
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return operands;
+}
+
+// The suspension operands that bound what runs immediately inside `node`. An invoked async function adds one unless
+// the code that follows waits for it; an await inside an already detached function does not make that code wait.
+function suspensionsInside(node: Node, outer: readonly Node[]): readonly Node[] {
+  if (!isFunctionWithBody(node) || !node.body) return outer;
+  if (!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return outer;
+  const invocation = functionInvocation(node);
+  if (!invocation || (outer.length === 0 && isAwaited(invocation))) return outer;
+  return [...outer, ...suspensionOperands(node.body)];
+}
+
+// An `else` branch never follows what its `then` branch suspended on.
+function isInElseOf(node: Node, operand: Node): boolean {
+  const contains = (container: Node, inner: Node): boolean => inner.pos >= container.pos && inner.end <= container.end;
+  return Boolean(
+    ts.findAncestor(
+      operand,
+      (ancestor) =>
+        ts.isIfStatement(ancestor) &&
+        Boolean(ancestor.elseStatement && contains(ancestor.elseStatement, node)) &&
+        contains(ancestor.thenStatement, operand),
+    ),
+  );
+}
+
+// Whether the node takes effect only after the suspension: it ends no earlier than the operand without being part of
+// it, as the assignment in `value = await load()` does.
+function runsAfter(node: Node, operand: Node): boolean {
+  if (node.end < operand.end || (node.pos >= operand.pos && node.end <= operand.end)) return false;
+  return !isInElseOf(node, operand);
+}
+
 // Visits `body` and its descendants in source order, skipping what runs only when called: the
 // bodies and defaults of uncalled functions, generator bodies, and unconstructed instance field initializers.
+// What an invoked async function runs after suspending is skipped too, unless the code that follows awaits it.
 // An explicit stack keeps deep operator chains off the call stack.
 function forEachExecutedNode(body: Node, visit: (node: Node) => void): void {
-  const pending = [body];
-  for (let node = pending.pop(); node; node = pending.pop()) {
-    visit(node);
-    const children: Node[] = [];
+  const pending: [Node, readonly Node[]][] = [[body, []]];
+  for (let entry = pending.pop(); entry; entry = pending.pop()) {
+    const [node, suspensions] = entry;
+    if (!suspensions.some((operand) => runsAfter(node, operand))) visit(node);
+    const inside = node === body ? suspensions : suspensionsInside(node, suspensions);
+    const children: [Node, readonly Node[]][] = [];
     ts.forEachChild(node, (child) => {
-      if (node === body || isExecutedChild(node, child, body)) children.push(child);
+      if (node === body || isExecutedChild(node, child, body)) children.push([child, inside]);
     });
     for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
   }

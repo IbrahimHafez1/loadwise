@@ -1,3 +1,4 @@
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { hasModifier } from './modifiers.js';
@@ -19,7 +20,7 @@ const STDERR_METHODS = new Set(['warn', 'error', 'trace']);
 // Files that are run once by hand or by a tool, where printing is the point. Matched against the
 // project-relative path the scan reports, so directories above the project root never count.
 const NON_PRODUCTION_PATH =
-  /(?:^|\/)(?:seeds?|seeders?|migrations?|scripts?|bin|cli|commands?|tools?|tests?|__tests__|bench|benchmarks?|fixtures?|examples?|playground|stories)\/|\.stories\.[cm]?[jt]sx?$|\.config\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/i;
+  /(?:^|\/)(?:seeds?|seeders?|migrations?|scripts?|bin|cli|commands?|tools?|bench|benchmarks?|examples?|playground|stories)\/|\.stories\.[cm]?[jt]sx?$|\.config\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/i;
 // Frontend folders hold code that runs in a browser, which this rule leaves alone.
 const FRONTEND_PATH = /(?:^|\/)(?:client|frontend|web|browser|public|static|ui|components|views|hooks|composables)\//i;
 const BROWSER_GLOBALS = new Set(['window', 'document']);
@@ -361,6 +362,7 @@ function isReportable(node: Node, sourceFile: SourceFile): boolean {
 function checkStrayConsole(sourceFile: SourceFile, file: string, options: CompilerOptions): Finding[] {
   const normalized = file.replaceAll('\\', '/');
   if (
+    testPathKindInProject(sourceFile.fileName, () => file) ||
     NON_PRODUCTION_PATH.test(normalized) ||
     FRONTEND_PATH.test(normalized) ||
     isVendoredOrSamplePath(normalized) ||
