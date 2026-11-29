@@ -39,6 +39,13 @@ test('focused-test-committed leaves other code alone', () => {
   assert.deepEqual(lines('src/a.test.ts', 'cache.only(1);\nstore.test.only(2);', 'focused-test-committed'), []);
 });
 
+test('focused-test-committed leaves mock and helper exports alone', () => {
+  const source = 'export const test = { only: (value: string) => value }; test.only("sample");';
+  for (const file of ['src/__mocks__/fake-runner.ts', 'test-utils/fake-runner.ts']) {
+    assert.deepEqual(lines(file, source, 'focused-test-committed'), []);
+  }
+});
+
 test('focused-test-committed ignores files that are not tests', () => {
   assert.deepEqual(lines('src/runner.ts', "it.only('b', () => {});", 'focused-test-committed'), []);
   assert.deepEqual(lines('test/fixtures/a.test.ts', "it.only('b', () => {});", 'focused-test-committed'), []);

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import ts from 'typescript';
+import { analyzeFile } from '../../../lib/performance/analyze.js';
 import { isTestSource } from '../../../lib/performance/analysis/review-context.js';
 import {
   classifyExecutionContext,
@@ -12,12 +13,9 @@ import {
 import os from 'node:os';
 
 function tempProject(context: TestContext, files: Record<string, string>): string {
-  const root = fs.mkdtempSync(
-    path.join(
-      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir(),
-      'loadwise-test-path-',
-    ),
-  );
+  const parent = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
+  fs.mkdirSync(parent, { recursive: true });
+  const root = fs.mkdtempSync(path.join(parent, 'loadwise-test-path-'));
   context.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   for (const [file, contents] of Object.entries(files)) {
     const target = path.join(root, file);
@@ -141,4 +139,30 @@ test('workspace declarations refresh test paths and reused SourceFiles between a
   await Promise.resolve();
   fs.writeFileSync(declaration, declared);
   assertContext(true, 3);
+});
+
+test('HTTP timeout findings refresh when a reused source joins or leaves a quality workspace', async (context) => {
+  const packageFolder = 'packages/quality/testing/runner';
+  const sourceName = packageFolder + '/src/request.ts';
+  const include = 'packages:\n  - packages/quality/**\n';
+  const exclude = include + "  - '!" + packageFolder + "'\n";
+  const root = tempProject(context, {
+    'pnpm-workspace.yaml': exclude,
+    [packageFolder + '/package.json']: '{"name":"runner"}',
+    [sourceName]: "export async function run() { await fetch('https://example.test'); }",
+  });
+  const filename = path.join(root, sourceName);
+  const program = ts.createProgram([filename], { types: [] });
+  const source = program.getSourceFile(filename);
+  assert.ok(source);
+  const timeoutCount = () =>
+    analyzeFile(program, source).filter(({ ruleId }) => ruleId === 'http-call-without-timeout').length;
+
+  assert.equal(timeoutCount(), 1);
+  await Promise.resolve();
+  fs.writeFileSync(path.join(root, 'pnpm-workspace.yaml'), include);
+  assert.equal(timeoutCount(), 0);
+  await Promise.resolve();
+  fs.writeFileSync(path.join(root, 'pnpm-workspace.yaml'), exclude);
+  assert.equal(timeoutCount(), 1);
 });

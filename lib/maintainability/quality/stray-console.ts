@@ -1,4 +1,4 @@
-import { testPathKind } from '../../shared/analysis/execution-context.js';
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { hasModifier } from './modifiers.js';
@@ -362,7 +362,7 @@ function isReportable(node: Node, sourceFile: SourceFile): boolean {
 function checkStrayConsole(sourceFile: SourceFile, file: string, options: CompilerOptions): Finding[] {
   const normalized = file.replaceAll('\\', '/');
   if (
-    testPathKind(normalized) ||
+    testPathKindInProject(sourceFile.fileName, () => file) ||
     NON_PRODUCTION_PATH.test(normalized) ||
     FRONTEND_PATH.test(normalized) ||
     isVendoredOrSamplePath(normalized) ||

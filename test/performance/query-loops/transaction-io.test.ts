@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import ts from 'typescript';
+import { analyzeFile } from '../../../lib/performance/analyze.js';
 import { lint } from '../helpers.js';
 import type { Finding } from '../../../lib/shared/types.js';
 import { noteOf, fixOf } from '../../types/finding-fix.js';
@@ -57,6 +60,37 @@ test('reports fetch, axios and file writes awaited inside transaction callbacks'
     ].join('\n'),
   );
   assert.equal(findings.length, 3);
+});
+
+test('standalone sources preserve transaction test exclusions without project markers', (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-transaction-'));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const source = [
+    "import { PrismaClient } from '@prisma/client';",
+    'declare const prisma: PrismaClient;',
+    "export async function run() { await prisma.$transaction(async () => { await fetch('https://example.test'); }); }",
+  ].join('\n');
+  const sources = ['src/setup.ts', 'e2e/setup.ts', '__tests__/setup.ts'];
+  const fixture = { 'node_modules/@prisma/client/index.d.ts': files['node_modules/@prisma/client/index.d.ts'] };
+  for (const [file, text] of Object.entries({
+    ...fixture,
+    ...Object.fromEntries(sources.map((file) => [file, source])),
+  })) {
+    const filename = path.join(root, file);
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+    fs.writeFileSync(filename, text);
+  }
+  const filenames = sources.map((file) => path.join(root, file));
+  const program = ts.createProgram(filenames, { types: [] });
+  const findings = filenames.flatMap((filename) => {
+    const sourceFile = program.getSourceFile(filename);
+    assert.ok(sourceFile);
+    return analyzeFile(program, sourceFile).filter(({ ruleId }) => ruleId === 'external-call-in-transaction');
+  });
+  assert.deepEqual(
+    findings.map(({ file }) => path.normalize(file ?? '')),
+    [filenames[0]],
+  );
 });
 
 test('reports a project method that reaches the call through two project hops', () => {

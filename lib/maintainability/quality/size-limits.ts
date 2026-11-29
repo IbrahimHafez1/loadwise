@@ -1,4 +1,4 @@
-import { testPathKind } from '../../shared/analysis/execution-context.js';
+import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { functionAnchor } from './functions.js';
@@ -68,7 +68,11 @@ function checkSizeLimits(
   limits: SizeLimits = defaultLimits,
   isGenerated?: boolean,
 ): LocatedFinding[] {
-  if (testPathKind(file) || (isGenerated ?? Boolean(generatedSource(sourceFile, file)))) return [];
+  if (
+    testPathKindInProject(sourceFile.fileName, () => file) ||
+    (isGenerated ?? Boolean(generatedSource(sourceFile, file)))
+  )
+    return [];
   const findings: LocatedFinding[] = [];
   function report(node: Node, ruleId: string, message: string): void {
     const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));

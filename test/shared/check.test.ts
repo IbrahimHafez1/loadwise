@@ -120,6 +120,34 @@ test('quality workspace findings stay contextual while production findings remai
   }
 });
 
+test('maintainability sees production code below a test-like parent folder', (context) => {
+  const production = 'specs/service/src/server.ts';
+  const testSource = 'specs/service/specs/server.ts';
+  const source = [
+    "import { createServer } from 'node:http';",
+    'export function start(host: string, port: number, backlog: number, timeout: number, enabled: boolean, input: unknown) {',
+    '  console.log(host, port, backlog, timeout, enabled);',
+    '  return createServer(input as unknown as () => void);',
+    '}',
+  ].join('\n');
+  const root = project(context, {
+    'package.json': '{"private":true}',
+    'specs/service/package.json': '{"name":"service"}',
+    [production]: source,
+    [testSource]: source,
+  });
+  const run = loadwise(root, 'check', '--only', 'maint', '--json');
+  assert.ok(run.code === 0 || run.code === 1, run.stderr);
+  const { maintainability }: { maintainability: { findings: Finding[] } } = JSON.parse(run.stdout);
+  for (const ruleId of ['long-parameter-list', 'stray-console', 'double-type-assertion']) {
+    assert.deepEqual(
+      maintainability.findings.filter((finding) => finding.ruleId === ruleId).map(({ file }) => file),
+      [production],
+      ruleId,
+    );
+  }
+});
+
 test('plain loadwise checks the current folder with every checker in titled sections', (context) => {
   const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': quietSource });
   const run = loadwise(root);

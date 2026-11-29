@@ -163,12 +163,12 @@ function readsBrowserGlobalOnLoad(sourceFile: SourceFile, checker: CheckerAdapte
 // Browser code and test files talk to their own servers; a missing timeout there is not a server
 // hazard.
 function isClientFile(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
+  if (testPathKindInProject(sourceFile.fileName, rootRelativePath) !== undefined) return true;
   const known = clientFiles.get(sourceFile);
   if (known !== undefined) return known;
   const fileName = sourceFile.fileName.replaceAll('\\', '/');
   const isClient =
     clientExtensions.test(fileName) ||
-    testPathKindInProject(sourceFile.fileName, rootRelativePath) !== undefined ||
     clientOnlyDirectory.test(fileName) ||
     hasUseClientDirective(sourceFile) ||
     importsClientModule(sourceFile) ||

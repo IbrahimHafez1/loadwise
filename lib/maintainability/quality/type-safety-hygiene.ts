@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { generatedSource } from './duplicates.js';
-import { isVendoredMinified, testPathKind } from '../../shared/analysis/execution-context.js';
+import { isVendoredMinified, testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
 import type { Node, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
@@ -110,12 +110,14 @@ function isExcludedSource(file: string, sourceFile: SourceFile): boolean {
   );
 }
 
-function isTestFile(file: string): boolean {
-  return Boolean(testPathKind(file));
+function isTestFile(sourceFile: SourceFile, file: string): boolean {
+  return Boolean(testPathKindInProject(sourceFile.fileName, () => file));
 }
 
 function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {
-  if (!isTestFile(file) || !/\bonly\b|\bf(?:it|describe)\b/.test(sourceFile.text)) return [];
+  if (!/\bonly\b|\bf(?:it|describe)\b/.test(sourceFile.text)) return [];
+  const kind = testPathKindInProject(sourceFile.fileName, () => file);
+  if (kind !== 'test-file' && kind !== 'test-directory' && kind !== 'e2e') return [];
   const findings: Finding[] = [];
   const runnerNames = runnerNamesOf(sourceFile);
   walkNodes(sourceFile, (node) => {
@@ -198,7 +200,7 @@ function isDoubleAssertion(node: Node): boolean {
 
 function checkDoubleTypeAssertions(sourceFile: SourceFile, file: string): Finding[] {
   // Tests cast through `unknown` to build partial mocks, which is the accepted way to do it there.
-  if (!TYPESCRIPT_FILE.test(file) || isTestFile(file)) return [];
+  if (!TYPESCRIPT_FILE.test(file) || isTestFile(sourceFile, file)) return [];
   // A comment may sit between `as` and the type, so the cheap prefilter only looks for both words.
   if (!/\bas\b|<[^>]*>/.test(sourceFile.text) || !/\b(?:unknown|any)\b/.test(sourceFile.text)) return [];
   const findings: Finding[] = [];
