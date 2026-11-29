@@ -102,9 +102,10 @@ function isOmittedTextAttribute(attribute: JsxAttribute, checker: CheckerAdapter
     value.kind === ts.SyntaxKind.FalseKeyword ||
     value.kind === ts.SyntaxKind.TrueKeyword ||
     ts.isVoidExpression(value) ||
-    (ts.isIdentifier(value) &&
+    (checker !== undefined &&
+      ts.isIdentifier(value) &&
       value.text === 'undefined' &&
-      (checker?.getSymbolAtLocation(value)?.declarations ?? []).every(
+      (checker.getSymbolAtLocation(value)?.declarations ?? []).every(
         (declaration) => declaration.getSourceFile().isDeclarationFile,
       ))
   );

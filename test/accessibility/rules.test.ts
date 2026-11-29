@@ -46,7 +46,6 @@ test('img-missing-alt flags img, area and image inputs without alt', () => {
   assertFlags('a11y-img-missing-alt', [
     '<img src="a.png" />',
     '<img src={logo} />',
-    '<img alt={undefined} />',
     '<img alt={null} />',
     '<img alt={false} />',
     '<img alt />',
@@ -205,7 +204,6 @@ test('iframe-missing-title flags an iframe without a name', () => {
     '<iframe src="/x" />',
     '<iframe title="" />',
     '<iframe title={" "} />',
-    '<iframe title={undefined} />',
     '<iframe title={null} />',
   ]);
   assertSilent([
@@ -225,6 +223,7 @@ test('the JSX analyzer distinguishes the global undefined from a local binding',
     {
       'App.tsx': [
         'export const globalImage = <img alt={undefined} />;',
+        'export const globalFrame = <iframe title={undefined} />;',
         'export function localImage(undefined: string) { return <img alt={undefined} />; }',
       ].join('\n'),
     },
@@ -234,7 +233,10 @@ test('the JSX analyzer distinguishes the global undefined from a local binding',
       const findings = analyzeFile(program, sourceFile);
       assert.deepEqual(
         findings.map(({ ruleId, line }) => [ruleId, line]),
-        [['a11y-img-missing-alt', 1]],
+        [
+          ['a11y-img-missing-alt', 1],
+          ['a11y-iframe-missing-title', 2],
+        ],
       );
     },
     { jsx: ts.JsxEmit.Preserve },
