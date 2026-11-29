@@ -41,6 +41,14 @@ const listMappingMethods = new Set(['flatMap', 'from', 'map']);
 // Promise methods that run a callback before the promise they return settles.
 const promiseStepMethods = new Set(['catch', 'finally', 'then']);
 const promiseOwner = /^Promise(?:Like)?$/;
+// Which arguments a method calls, when it is not just the first. A function anywhere else, such as a `thisArg`, is
+// only passed along.
+const callbackPositions = new Map([
+  ['from', [1]],
+  ['replace', [1]],
+  ['replaceAll', [1]],
+  ['then', [0, 1]],
+]);
 // `race` and `any` can settle while other work is still pending.
 const promiseAggregationMethods = new Set(['all', 'allSettled']);
 const promiseAggregationOwner = /^PromiseConstructor$/;
@@ -138,10 +146,21 @@ function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): bo
   return Boolean(members?.has(staticMemberName(access) ?? ''));
 }
 
+// The checker resolves a bracket key only when the literal itself is the argument, so a wrapped key such as
+// `['push' as const]` is looked up on the receiver's type.
+function memberSymbol(access: AccessExpression, checker: CheckerAdapter) {
+  const member = memberNode(access);
+  const name = staticMemberName(access);
+  if (ts.isPropertyAccessExpression(access) || unwrapExpression(member) === member || name === undefined)
+    return checker.getSymbolAtLocation(member);
+  const receiver = checker.getNonNullableType(checker.getTypeAtLocation(access.expression));
+  return checker.getPropertyOfType(receiver, name);
+}
+
 // A member that the default library declares on `owner`. Untyped code gives a member no declaration, so its name is
 // trusted unless the file assigns that member itself; a member declared anywhere else is not.
 function isBuiltInMember(access: AccessExpression, owner: RegExp, checker: CheckerAdapter): boolean {
-  const declarations = checker.getSymbolAtLocation(memberNode(access))?.declarations ?? [];
+  const declarations = memberSymbol(access, checker)?.declarations ?? [];
   if (declarations.length === 0) return !isAssignedMember(access, checker);
   return declarations.every(
     (declaration: Node) =>
@@ -169,6 +188,13 @@ function isPromiseAggregation(call: CallExpression, checker: CheckerAdapter): bo
   const receiver = unwrapExpression(callee.expression);
   if (!ts.isIdentifier(receiver) || receiver.text !== 'Promise') return false;
   return isBuiltInMethodCall(call, promiseAggregationMethods, promiseAggregationOwner, checker);
+}
+
+function isInvokedArgument(callback: Node, call: CallExpression): boolean {
+  const callee = unwrapExpression(call.expression);
+  const method = isAccess(callee) ? staticMemberName(callee) : undefined;
+  const positions = callbackPositions.get(method ?? '') ?? [0];
+  return positions.some((position) => unwrapExpression(call.arguments[position]) === callback);
 }
 
 // `node` together with the parentheses and type syntax around it.
@@ -253,7 +279,7 @@ const isAwaitedPromise = cachedPerNode((promise, checker) => {
   // A generator's `return` ends its iterator; the call it was passed to never receives the value.
   if (!callback || isGenerator(callback)) return false;
   const call = callReceivingCallback(callback);
-  if (!call) return false;
+  if (!call || !isInvokedArgument(callback, call)) return false;
   if (isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker)) return isAwaitedPromise(call, checker);
   return isAwaitedMapping(call, checker);
 });
@@ -289,7 +315,7 @@ function isTransitionStarter(callee: Expression, checker: CheckerAdapter): boole
 function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter): boolean {
   const call = callReceivingCallback(callback);
   // Calling a generator runs none of its body.
-  if (!call || isGenerator(callback)) return false;
+  if (!call || isGenerator(callback) || !isInvokedArgument(callback, call)) return false;
   if (isBuiltInMethodCall(call, promiseStepMethods, promiseOwner, checker)) return isAwaitedPromise(call, checker);
   // An async callback returns at its first `await`; only waiting for the mapped promises finishes it.
   if (isAsync(callback)) return isAwaitedMapping(call, checker);

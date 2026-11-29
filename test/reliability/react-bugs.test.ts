@@ -691,6 +691,43 @@ test('react-state-mutated-in-place checks the receiver of an array method name',
   assert.deepEqual(withoutReactTypes, mutationRule);
 });
 
+test('react-state-mutated-in-place resolves a wrapped bracket key on its receiver', () => {
+  const call = "['push' as const](item); setItems(items);";
+  const custom = '<{ [index: number]: number; push(value: number): number }>({ push: (value: number) => value })';
+  assert.deepEqual(stateReports(custom, `items${call}`), []);
+  assert.deepEqual(stateReports('<number[]>([])', `items${call}`), mutationRule);
+  assert.deepEqual(stateReports('<number[] | undefined>([])', `items!${call}`), mutationRule);
+  assert.deepEqual(stateReports('<any>(window.stream)', `items${call}`), mutationRule);
+});
+
+test('react-state-mutated-in-place counts only the argument a method calls', () => {
+  const push = '(value: any) => items.push(value)';
+  const noop = '() => 0';
+  assertMutationReports(
+    [
+      `[item].reduce((total) => (items.push(total), total), 0); setItems(items);`,
+      `'a'.replace('a', () => String(items.push(item))); setItems(items);`,
+    ],
+    [
+      `[item].forEach(${noop}, ${push}); setItems(items);`,
+      `[item].map(${noop}, ${push}); setItems(items);`,
+      `[item].reduce(${noop}, ${push}); setItems(items);`,
+      `Array.from(${push}); setItems(items);`,
+      `Array.from([item], ${noop}, ${push}); setItems(items);`,
+      `'a'.replace(${push}, 'b'); setItems(items);`,
+      `(item as any).forEach(${noop}, ${push}); setItems(items);`,
+    ],
+  );
+  assert.deepEqual(asyncMutationReports('await load(0).then(undefined, () => { items.push(0); });'), mutationRule);
+  for (const statements of [
+    'await load(0).catch(() => {}, () => { items.push(0); });',
+    'await load(0).finally(() => {}, () => { items.push(0); });',
+    'await load(0).then(() => {}, undefined, () => { items.push(0); });',
+    'await Promise.all(ids.map((id) => id, (id: number) => load(id).then((row) => { items.push(row); })));',
+  ])
+    assert.deepEqual(asyncMutationReports(statements), [], statements);
+});
+
 test('react-state-mutated-in-place skips a logical assignment that cannot write', () => {
   assertMutationReports(
     ['items.length ||= item; setItems(items);', 'items.length &&= item; setItems(items);'],
@@ -883,7 +920,7 @@ test('react-state-mutated-in-place trusts an iteration method name that has no d
   assertMutationReports(
     [
       `(item as any).forEach(${push}); setItems(items);`,
-      `const rows = JSON.parse('[]'); rows.forEach(${push}); setItems(items);`,
+      `const rows = JSON.parse('[1]'); rows.forEach(${push}); setItems(items);`,
     ],
     [`const rows = { forEach(callback: (value: number) => void) {} }; rows.forEach(${push}); setItems(items);`],
   );
@@ -972,7 +1009,7 @@ test('react-state-mutated-in-place keeps a setter quiet when it runs before the 
 });
 
 test('react-state-mutated-in-place runs callbacks of React functions imported from React', () => {
-  const reports = (statement: string) =>
+  const reports = (statement: string, leadingArguments = '') =>
     ruleIds(`import * as React from 'react';
     import { startTransition, useState, useTransition } from 'react';
     import { flushSync, unstable_batchedUpdates as batched } from 'react-dom';
@@ -980,12 +1017,14 @@ test('react-state-mutated-in-place runs callbacks of React functions imported fr
       const [items, setItems] = useState<number[]>([]);
       const [, start] = useTransition();
       function update(item: number) {
-        ${statement}(() => { items.push(item); }); setItems(items);
+        ${statement}(${leadingArguments}() => { items.push(item); }); setItems(items);
       }
       return null;
     }`);
-  for (const callee of ['startTransition', 'React.startTransition', 'flushSync', 'batched', 'start'])
+  for (const callee of ['startTransition', 'React.startTransition', 'flushSync', 'batched', 'start']) {
     assert.deepEqual(reports(callee), mutationRule, callee);
+    assert.deepEqual(reports(callee, '() => {}, '), [], callee);
+  }
   assert.deepEqual(reports('queueMicrotask'), []);
 });
 

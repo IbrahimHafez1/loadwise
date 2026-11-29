@@ -74,6 +74,7 @@ export interface NativeChecker {
   getBaseTypes(type: NativeType): NativeType[];
   getNonNullableType(type: NativeType): NativeType;
   isArrayType(type: NativeType): boolean;
+  getPropertyOfType(type: NativeType, name: string): NativeSymbol | undefined;
   getIndexInfosOfType(type: NativeType): NativeIndexInfo[];
   getTypeArguments(type: NativeType): NativeType[];
   getShorthandAssignmentValueSymbol(property: Node | undefined): NativeSymbol | undefined;
