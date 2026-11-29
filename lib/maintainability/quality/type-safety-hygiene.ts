@@ -21,7 +21,9 @@ const JASMINE_FOCUSED = new Set(['fit', 'fdescribe']);
 const SUPPRESSION_DIRECTIVE = /^\s*(?:[/*]\s*)*@ts-(ignore|expect-error|nocheck)\b(.*)$/s;
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const WATCHED_DIRECTIVE = /@ts-(?:ignore|expect-error|nocheck)/;
-const INTEGER_KEY = /^(?:0|[1-9]\d*)$/;
+const CANONICAL_INTEGER = /^(?:0|[1-9]\d*)$/;
+// ECMAScript array indices end at 2**32 - 2, because an array's length must itself fit in 32 bits.
+const MAX_ARRAY_INDEX = 2 ** 32 - 2;
 
 // Vitest chain flags that a test's registration options still apply over.
 const VITEST_CHAIN_MODIFIERS = new Set(['concurrent', 'sequential']);
@@ -238,10 +240,14 @@ function mayDefineKey(property: ts.ObjectLiteralElementLike, key: string): boole
   return definedKey === undefined || definedKey === key;
 }
 
-// Integer keys are enumerated first and a redefined key keeps its first position, whatever the source order shows.
+function isArrayIndex(key: string): boolean {
+  return CANONICAL_INTEGER.test(key) && Number(key) <= MAX_ARRAY_INDEX;
+}
+
+// Array index keys are enumerated first and a redefined key keeps its first position, whatever the source order shows.
 function mayBeEnumeratedEarly(accessor: ts.ObjectLiteralElementLike, earlier: ts.ObjectLiteralElementLike[]): boolean {
   const key = staticPropertyKey(accessor);
-  return key === undefined || INTEGER_KEY.test(key) || earlier.some((property) => mayDefineKey(property, key));
+  return key === undefined || isArrayIndex(key) || earlier.some((property) => mayDefineKey(property, key));
 }
 
 // Copying runs getters in key order, so one can change an `only` that has not been copied yet.

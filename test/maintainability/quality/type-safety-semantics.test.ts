@@ -407,6 +407,18 @@ test('focused-test-committed does not trust source order for direct getters that
   assert.deepEqual(focusedLines(source), [11, 12, 13]);
 });
 
+test('focused-test-committed treats only canonical array index keys as enumerated early', () => {
+  const source = [
+    "import check from 'node:test';",
+    "check('largest index', { only: true, get 4294967294() { this.only = false; return 0; } }, fn);",
+    "check('hex largest index', { only: true, get 0xfffffffe() { this.only = false; return 0; } }, fn);",
+    "check('first non-index', { only: true, get 4294967295() { this.only = false; return 0; } }, fn);",
+    "check('quoted non-index', { only: true, get '4294967295'() { this.only = false; return 0; } }, fn);",
+    "check('noncanonical string', { only: true, get '01'() { this.only = false; return 0; } }, fn);",
+  ].join('\n');
+  assert.deepEqual(focusedLines(source), [4, 5, 6]);
+});
+
 test('focused-test-committed does not trust source order for spread getters that may be copied early', () => {
   const source = [
     "import check from 'node:test';",
