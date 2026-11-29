@@ -342,100 +342,100 @@
               {
                 "group": "Rules",
                 "pages": [
-                  "rules/angular-bypass-security-trust",
-                  "rules/auth-route-without-rate-limit",
-                  "rules/bcrypt-low-cost",
-                  "rules/client-env-secret-exposed",
-                  "rules/code-injection",
-                  "rules/command-injection",
-                  "rules/committed-secret",
-                  "rules/compose-hardcoded-secret",
-                  "rules/cookie-missing-security-flags",
-                  "rules/cors-credentials-any-origin",
-                  "rules/cors-origin-regex-unanchored",
-                  "rules/database-error-in-response",
-                  "rules/dockerfile-add-remote-url",
-                  "rules/dockerfile-runs-as-root",
-                  "rules/dockerfile-secret-in-build",
-                  "rules/dockerfile-unpinned-base-image",
-                  "rules/dom-xss-sink",
-                  "rules/drizzle-scope-unverified",
-                  "rules/drizzle-sql-raw-dynamic",
-                  "rules/error-stack-in-response",
-                  "rules/escape-replace-incomplete",
-                  "rules/express-cookie-auth-missing-csrf",
-                  "rules/express-missing-helmet",
-                  "rules/frontend-storage-secret-token",
-                  "rules/graphql-batching-unbounded",
-                  "rules/graphql-introspection-enabled",
-                  "rules/graphql-query-depth-unbounded",
-                  "rules/hardcoded-secret",
-                  "rules/insecure-cipher",
-                  "rules/insecure-random-for-secret",
-                  "rules/jsx-javascript-url",
-                  "rules/jwt-decode-for-auth",
-                  "rules/jwt-none-algorithm",
-                  "rules/jwt-sign-without-expiry",
-                  "rules/jwt-verify-without-algorithms",
-                  "rules/jwt-weak-secret-literal",
-                  "rules/knex-raw-dynamic-text",
-                  "rules/mass-assignment",
-                  "rules/mysql-dynamic-query-text",
-                  "rules/nest-validation-without-whitelist",
-                  "rules/next-image-any-remote-host",
-                  "rules/nosql-operator-injection",
-                  "rules/open-redirect",
-                  "rules/password-hash-in-response",
-                  "rules/path-traversal",
-                  "rules/pg-dynamic-query-text",
-                  "rules/plaintext-password-storage",
-                  "rules/postmessage-missing-origin-check",
-                  "rules/prisma-raw-unsafe-dynamic",
-                  "rules/prisma-scope-unverified",
-                  "rules/prototype-pollution",
-                  "rules/react-dangerously-set-inner-html",
-                  "rules/reflected-xss-response",
-                  "rules/regex-catastrophic-backtracking",
-                  "rules/regex-from-input",
-                  "rules/secret-compared-non-constant-time",
-                  "rules/secret-in-log",
-                  "rules/secret-in-url-query",
-                  "rules/sequelize-dynamic-query-text",
-                  "rules/server-action-missing-auth",
-                  "rules/ssrf-redirect-bypass",
-                  "rules/ssrf-request-url",
-                  "rules/storage-object-public-acl",
-                  "rules/template-autoescape-disabled",
-                  "rules/template-injection",
-                  "rules/tls-verification-disabled",
-                  "rules/typeorm-dynamic-query-text",
-                  "rules/upload-client-filename",
-                  "rules/vm-sandbox-escape",
-                  "rules/vue-v-html-unsanitized",
-                  "rules/weak-password-hash",
-                  "rules/xml-external-entities",
-                  "rules/zip-slip-extraction"
+                  "rules/security/angular-bypass-security-trust",
+                  "rules/security/auth-route-without-rate-limit",
+                  "rules/security/bcrypt-low-cost",
+                  "rules/security/client-env-secret-exposed",
+                  "rules/security/code-injection",
+                  "rules/security/command-injection",
+                  "rules/security/committed-secret",
+                  "rules/security/compose-hardcoded-secret",
+                  "rules/security/cookie-missing-security-flags",
+                  "rules/security/cors-credentials-any-origin",
+                  "rules/security/cors-origin-regex-unanchored",
+                  "rules/security/database-error-in-response",
+                  "rules/security/dockerfile-add-remote-url",
+                  "rules/security/dockerfile-runs-as-root",
+                  "rules/security/dockerfile-secret-in-build",
+                  "rules/security/dockerfile-unpinned-base-image",
+                  "rules/security/dom-xss-sink",
+                  "rules/security/drizzle-scope-unverified",
+                  "rules/security/drizzle-sql-raw-dynamic",
+                  "rules/security/error-stack-in-response",
+                  "rules/security/escape-replace-incomplete",
+                  "rules/security/express-cookie-auth-missing-csrf",
+                  "rules/security/express-missing-helmet",
+                  "rules/security/frontend-storage-secret-token",
+                  "rules/security/graphql-batching-unbounded",
+                  "rules/security/graphql-introspection-enabled",
+                  "rules/security/graphql-query-depth-unbounded",
+                  "rules/security/hardcoded-secret",
+                  "rules/security/insecure-cipher",
+                  "rules/security/insecure-random-for-secret",
+                  "rules/security/jsx-javascript-url",
+                  "rules/security/jwt-decode-for-auth",
+                  "rules/security/jwt-none-algorithm",
+                  "rules/security/jwt-sign-without-expiry",
+                  "rules/security/jwt-verify-without-algorithms",
+                  "rules/security/jwt-weak-secret-literal",
+                  "rules/security/knex-raw-dynamic-text",
+                  "rules/security/mass-assignment",
+                  "rules/security/mysql-dynamic-query-text",
+                  "rules/security/nest-validation-without-whitelist",
+                  "rules/security/next-image-any-remote-host",
+                  "rules/security/nosql-operator-injection",
+                  "rules/security/open-redirect",
+                  "rules/security/password-hash-in-response",
+                  "rules/security/path-traversal",
+                  "rules/security/pg-dynamic-query-text",
+                  "rules/security/plaintext-password-storage",
+                  "rules/security/postmessage-missing-origin-check",
+                  "rules/security/prisma-raw-unsafe-dynamic",
+                  "rules/security/prisma-scope-unverified",
+                  "rules/security/prototype-pollution",
+                  "rules/security/react-dangerously-set-inner-html",
+                  "rules/security/reflected-xss-response",
+                  "rules/security/regex-catastrophic-backtracking",
+                  "rules/security/regex-from-input",
+                  "rules/security/secret-compared-non-constant-time",
+                  "rules/security/secret-in-log",
+                  "rules/security/secret-in-url-query",
+                  "rules/security/sequelize-dynamic-query-text",
+                  "rules/security/server-action-missing-auth",
+                  "rules/security/ssrf-redirect-bypass",
+                  "rules/security/ssrf-request-url",
+                  "rules/security/storage-object-public-acl",
+                  "rules/security/template-autoescape-disabled",
+                  "rules/security/template-injection",
+                  "rules/security/tls-verification-disabled",
+                  "rules/security/typeorm-dynamic-query-text",
+                  "rules/security/upload-client-filename",
+                  "rules/security/vm-sandbox-escape",
+                  "rules/security/vue-v-html-unsanitized",
+                  "rules/security/weak-password-hash",
+                  "rules/security/xml-external-entities",
+                  "rules/security/zip-slip-extraction"
                 ]
               },
               {
                 "group": "Polyglot source checks",
                 "pages": [
-                  "rules/csharp-ef-from-sql-raw",
-                  "rules/csharp-process-start",
-                  "rules/go-exec-command-shell",
-                  "rules/go-sql-sprintf-injection",
-                  "rules/java-runtime-exec",
-                  "rules/java-sql-string-concat",
-                  "rules/python-insecure-deserialization",
-                  "rules/python-subprocess-shell-true",
-                  "rules/python-unsafe-yaml-load",
-                  "rules/rust-command-shell",
-                  "rules/rust-unsafe-raw-pointer-deref"
+                  "rules/security/csharp-ef-from-sql-raw",
+                  "rules/security/csharp-process-start",
+                  "rules/security/go-exec-command-shell",
+                  "rules/security/go-sql-sprintf-injection",
+                  "rules/security/java-runtime-exec",
+                  "rules/security/java-sql-string-concat",
+                  "rules/security/python-insecure-deserialization",
+                  "rules/security/python-subprocess-shell-true",
+                  "rules/security/python-unsafe-yaml-load",
+                  "rules/security/rust-command-shell",
+                  "rules/security/rust-unsafe-raw-pointer-deref"
                 ]
               },
               {
                 "group": "Dependency checks",
-                "pages": ["rules/dependency-known-vulnerability"]
+                "pages": ["rules/security/dependency-known-vulnerability"]
               }
             ]
           },
@@ -527,6 +527,10 @@
       "destination": "/rules/accessibility/a11y-viewport-zoom-disabled"
     },
     {
+      "source": "/rules/angular-bypass-security-trust",
+      "destination": "/rules/security/angular-bypass-security-trust"
+    },
+    {
       "source": "/rules/angular-default-change-detection",
       "destination": "/rules/performance/angular-default-change-detection"
     },
@@ -579,8 +583,16 @@
       "destination": "/rules/reliability/async-route-unhandled-rejection"
     },
     {
+      "source": "/rules/auth-route-without-rate-limit",
+      "destination": "/rules/security/auth-route-without-rate-limit"
+    },
+    {
       "source": "/rules/await-before-early-exit",
       "destination": "/rules/performance/await-before-early-exit"
+    },
+    {
+      "source": "/rules/bcrypt-low-cost",
+      "destination": "/rules/security/bcrypt-low-cost"
     },
     {
       "source": "/rules/browser-not-closed",
@@ -593,6 +605,38 @@
     {
       "source": "/rules/child-process-without-error-listener",
       "destination": "/rules/reliability/child-process-without-error-listener"
+    },
+    {
+      "source": "/rules/client-env-secret-exposed",
+      "destination": "/rules/security/client-env-secret-exposed"
+    },
+    {
+      "source": "/rules/code-injection",
+      "destination": "/rules/security/code-injection"
+    },
+    {
+      "source": "/rules/command-injection",
+      "destination": "/rules/security/command-injection"
+    },
+    {
+      "source": "/rules/committed-secret",
+      "destination": "/rules/security/committed-secret"
+    },
+    {
+      "source": "/rules/compose-hardcoded-secret",
+      "destination": "/rules/security/compose-hardcoded-secret"
+    },
+    {
+      "source": "/rules/cookie-missing-security-flags",
+      "destination": "/rules/security/cookie-missing-security-flags"
+    },
+    {
+      "source": "/rules/cors-credentials-any-origin",
+      "destination": "/rules/security/cors-credentials-any-origin"
+    },
+    {
+      "source": "/rules/cors-origin-regex-unanchored",
+      "destination": "/rules/security/cors-origin-regex-unanchored"
     },
     {
       "source": "/rules/count-then-page-serial",
@@ -611,8 +655,16 @@
       "destination": "/rules/reliability/csharp-disposable-without-using"
     },
     {
+      "source": "/rules/csharp-ef-from-sql-raw",
+      "destination": "/rules/security/csharp-ef-from-sql-raw"
+    },
+    {
       "source": "/rules/csharp-fixed-regex-in-loop",
       "destination": "/rules/performance/csharp-fixed-regex-in-loop"
+    },
+    {
+      "source": "/rules/csharp-process-start",
+      "destination": "/rules/security/csharp-process-start"
     },
     {
       "source": "/rules/csharp-string-concat-in-loop",
@@ -621,6 +673,10 @@
     {
       "source": "/rules/data-access-boundary",
       "destination": "/rules/maintainability/data-access-boundary"
+    },
+    {
+      "source": "/rules/database-error-in-response",
+      "destination": "/rules/security/database-error-in-response"
     },
     {
       "source": "/rules/db-duplicate-index",
@@ -655,12 +711,32 @@
       "destination": "/rules/maintainability/dependency-cycle"
     },
     {
+      "source": "/rules/dependency-known-vulnerability",
+      "destination": "/rules/security/dependency-known-vulnerability"
+    },
+    {
       "source": "/rules/deprecated-node-api",
       "destination": "/rules/maintainability/deprecated-node-api"
     },
     {
       "source": "/rules/discarded-error-result",
       "destination": "/rules/reliability/discarded-error-result"
+    },
+    {
+      "source": "/rules/dockerfile-add-remote-url",
+      "destination": "/rules/security/dockerfile-add-remote-url"
+    },
+    {
+      "source": "/rules/dockerfile-runs-as-root",
+      "destination": "/rules/security/dockerfile-runs-as-root"
+    },
+    {
+      "source": "/rules/dockerfile-secret-in-build",
+      "destination": "/rules/security/dockerfile-secret-in-build"
+    },
+    {
+      "source": "/rules/dockerfile-unpinned-base-image",
+      "destination": "/rules/security/dockerfile-unpinned-base-image"
     },
     {
       "source": "/rules/dom-layout-thrashing",
@@ -675,6 +751,10 @@
       "destination": "/rules/performance/dom-unthrottled-scroll-resize"
     },
     {
+      "source": "/rules/dom-xss-sink",
+      "destination": "/rules/security/dom-xss-sink"
+    },
+    {
       "source": "/rules/double-type-assertion",
       "destination": "/rules/maintainability/double-type-assertion"
     },
@@ -685,6 +765,14 @@
     {
       "source": "/rules/drizzle-query-in-loop",
       "destination": "/rules/performance/drizzle-query-in-loop"
+    },
+    {
+      "source": "/rules/drizzle-scope-unverified",
+      "destination": "/rules/security/drizzle-scope-unverified"
+    },
+    {
+      "source": "/rules/drizzle-sql-raw-dynamic",
+      "destination": "/rules/security/drizzle-sql-raw-dynamic"
     },
     {
       "source": "/rules/drizzle-unfiltered-write",
@@ -711,8 +799,24 @@
       "destination": "/rules/reliability/error-rethrown-without-cause"
     },
     {
+      "source": "/rules/error-stack-in-response",
+      "destination": "/rules/security/error-stack-in-response"
+    },
+    {
+      "source": "/rules/escape-replace-incomplete",
+      "destination": "/rules/security/escape-replace-incomplete"
+    },
+    {
+      "source": "/rules/express-cookie-auth-missing-csrf",
+      "destination": "/rules/security/express-cookie-auth-missing-csrf"
+    },
+    {
       "source": "/rules/express-missing-compression",
       "destination": "/rules/performance/express-missing-compression"
+    },
+    {
+      "source": "/rules/express-missing-helmet",
+      "destination": "/rules/security/express-missing-helmet"
     },
     {
       "source": "/rules/external-call-in-transaction",
@@ -751,12 +855,20 @@
       "destination": "/rules/performance/frontend-barrel-heavy-import"
     },
     {
+      "source": "/rules/frontend-storage-secret-token",
+      "destination": "/rules/security/frontend-storage-secret-token"
+    },
+    {
       "source": "/rules/go-defer-before-error-check",
       "destination": "/rules/reliability/go-defer-before-error-check"
     },
     {
       "source": "/rules/go-error-discarded",
       "destination": "/rules/reliability/go-error-discarded"
+    },
+    {
+      "source": "/rules/go-exec-command-shell",
+      "destination": "/rules/security/go-exec-command-shell"
     },
     {
       "source": "/rules/go-fixed-regexp-in-loop",
@@ -767,16 +879,36 @@
       "destination": "/rules/performance/go-sql-query-in-loop"
     },
     {
+      "source": "/rules/go-sql-sprintf-injection",
+      "destination": "/rules/security/go-sql-sprintf-injection"
+    },
+    {
       "source": "/rules/go-string-concat-in-loop",
       "destination": "/rules/performance/go-string-concat-in-loop"
+    },
+    {
+      "source": "/rules/graphql-batching-unbounded",
+      "destination": "/rules/security/graphql-batching-unbounded"
+    },
+    {
+      "source": "/rules/graphql-introspection-enabled",
+      "destination": "/rules/security/graphql-introspection-enabled"
     },
     {
       "source": "/rules/graphql-n-plus-one-resolver",
       "destination": "/rules/performance/graphql-n-plus-one-resolver"
     },
     {
+      "source": "/rules/graphql-query-depth-unbounded",
+      "destination": "/rules/security/graphql-query-depth-unbounded"
+    },
+    {
       "source": "/rules/guard-query-per-request",
       "destination": "/rules/performance/guard-query-per-request"
+    },
+    {
+      "source": "/rules/hardcoded-secret",
+      "destination": "/rules/security/hardcoded-secret"
     },
     {
       "source": "/rules/heavy-media-in-request-handler",
@@ -815,6 +947,14 @@
       "destination": "/rules/performance/index-unusable-pattern"
     },
     {
+      "source": "/rules/insecure-cipher",
+      "destination": "/rules/security/insecure-cipher"
+    },
+    {
+      "source": "/rules/insecure-random-for-secret",
+      "destination": "/rules/security/insecure-random-for-secret"
+    },
+    {
       "source": "/rules/interval-not-cleared",
       "destination": "/rules/reliability/interval-not-cleared"
     },
@@ -835,6 +975,14 @@
       "destination": "/rules/reliability/java-resource-without-try"
     },
     {
+      "source": "/rules/java-runtime-exec",
+      "destination": "/rules/security/java-runtime-exec"
+    },
+    {
+      "source": "/rules/java-sql-string-concat",
+      "destination": "/rules/security/java-sql-string-concat"
+    },
+    {
       "source": "/rules/java-string-concat-in-loop",
       "destination": "/rules/performance/java-string-concat-in-loop"
     },
@@ -849,6 +997,34 @@
     {
       "source": "/rules/json-stringify-in-loop",
       "destination": "/rules/performance/json-stringify-in-loop"
+    },
+    {
+      "source": "/rules/jsx-javascript-url",
+      "destination": "/rules/security/jsx-javascript-url"
+    },
+    {
+      "source": "/rules/jwt-decode-for-auth",
+      "destination": "/rules/security/jwt-decode-for-auth"
+    },
+    {
+      "source": "/rules/jwt-none-algorithm",
+      "destination": "/rules/security/jwt-none-algorithm"
+    },
+    {
+      "source": "/rules/jwt-sign-without-expiry",
+      "destination": "/rules/security/jwt-sign-without-expiry"
+    },
+    {
+      "source": "/rules/jwt-verify-without-algorithms",
+      "destination": "/rules/security/jwt-verify-without-algorithms"
+    },
+    {
+      "source": "/rules/jwt-weak-secret-literal",
+      "destination": "/rules/security/jwt-weak-secret-literal"
+    },
+    {
+      "source": "/rules/knex-raw-dynamic-text",
+      "destination": "/rules/security/knex-raw-dynamic-text"
     },
     {
       "source": "/rules/known-reads-awaited-serially",
@@ -885,6 +1061,10 @@
     {
       "source": "/rules/loop-index-past-length",
       "destination": "/rules/reliability/loop-index-past-length"
+    },
+    {
+      "source": "/rules/mass-assignment",
+      "destination": "/rules/security/mass-assignment"
     },
     {
       "source": "/rules/migration-breaking-drop",
@@ -975,8 +1155,20 @@
       "destination": "/rules/performance/mongoose-missing-lean"
     },
     {
+      "source": "/rules/mysql-dynamic-query-text",
+      "destination": "/rules/security/mysql-dynamic-query-text"
+    },
+    {
       "source": "/rules/nan-comparison",
       "destination": "/rules/reliability/nan-comparison"
+    },
+    {
+      "source": "/rules/nest-validation-without-whitelist",
+      "destination": "/rules/security/nest-validation-without-whitelist"
+    },
+    {
+      "source": "/rules/next-image-any-remote-host",
+      "destination": "/rules/security/next-image-any-remote-host"
     },
     {
       "source": "/rules/next-server-env-in-client",
@@ -1003,12 +1195,20 @@
       "destination": "/rules/performance/node-sync-process-in-async"
     },
     {
+      "source": "/rules/nosql-operator-injection",
+      "destination": "/rules/security/nosql-operator-injection"
+    },
+    {
       "source": "/rules/notification-send-in-loop",
       "destination": "/rules/performance/notification-send-in-loop"
     },
     {
       "source": "/rules/numeric-sort-for-extreme",
       "destination": "/rules/performance/numeric-sort-for-extreme"
+    },
+    {
+      "source": "/rules/open-redirect",
+      "destination": "/rules/security/open-redirect"
     },
     {
       "source": "/rules/orm-cartesian-include",
@@ -1031,12 +1231,20 @@
       "destination": "/rules/reliability/parse-failure-resets-file"
     },
     {
+      "source": "/rules/password-hash-in-response",
+      "destination": "/rules/security/password-hash-in-response"
+    },
+    {
       "source": "/rules/password-hash-pure-js",
       "destination": "/rules/performance/password-hash-pure-js"
     },
     {
       "source": "/rules/password-hash-sync-in-async",
       "destination": "/rules/performance/password-hash-sync-in-async"
+    },
+    {
+      "source": "/rules/path-traversal",
+      "destination": "/rules/security/path-traversal"
     },
     {
       "source": "/rules/payment-missing-idempotency-key",
@@ -1053,6 +1261,10 @@
     {
       "source": "/rules/pg-disk-sort",
       "destination": "/rules/performance/pg-disk-sort"
+    },
+    {
+      "source": "/rules/pg-dynamic-query-text",
+      "destination": "/rules/security/pg-dynamic-query-text"
     },
     {
       "source": "/rules/pg-filter-materialization",
@@ -1083,12 +1295,20 @@
       "destination": "/rules/performance/pg-unreleased-checkout"
     },
     {
+      "source": "/rules/plaintext-password-storage",
+      "destination": "/rules/security/plaintext-password-storage"
+    },
+    {
       "source": "/rules/pool-created-per-request-or-item",
       "destination": "/rules/performance/pool-created-per-request-or-item"
     },
     {
       "source": "/rules/pool-without-connection-timeout",
       "destination": "/rules/reliability/pool-without-connection-timeout"
+    },
+    {
+      "source": "/rules/postmessage-missing-origin-check",
+      "destination": "/rules/security/postmessage-missing-origin-check"
     },
     {
       "source": "/rules/prisma-count-for-existence",
@@ -1119,12 +1339,20 @@
       "destination": "/rules/performance/prisma-query-in-loop"
     },
     {
+      "source": "/rules/prisma-raw-unsafe-dynamic",
+      "destination": "/rules/security/prisma-raw-unsafe-dynamic"
+    },
+    {
       "source": "/rules/prisma-read-modify-write",
       "destination": "/rules/reliability/prisma-read-modify-write"
     },
     {
       "source": "/rules/prisma-relation-count-in-list",
       "destination": "/rules/performance/prisma-relation-count-in-list"
+    },
+    {
+      "source": "/rules/prisma-scope-unverified",
+      "destination": "/rules/security/prisma-scope-unverified"
     },
     {
       "source": "/rules/prisma-top-k-materialization",
@@ -1143,6 +1371,10 @@
       "destination": "/rules/reliability/promise-return-escapes-catch"
     },
     {
+      "source": "/rules/prototype-pollution",
+      "destination": "/rules/security/prototype-pollution"
+    },
+    {
       "source": "/rules/python-bare-except",
       "destination": "/rules/reliability/python-bare-except"
     },
@@ -1159,8 +1391,16 @@
       "destination": "/rules/performance/python-fixed-regex-in-loop"
     },
     {
+      "source": "/rules/python-insecure-deserialization",
+      "destination": "/rules/security/python-insecure-deserialization"
+    },
+    {
       "source": "/rules/python-n-plus-one-orm-loop",
       "destination": "/rules/performance/python-n-plus-one-orm-loop"
+    },
+    {
+      "source": "/rules/python-subprocess-shell-true",
+      "destination": "/rules/security/python-subprocess-shell-true"
     },
     {
       "source": "/rules/python-swallowed-exception",
@@ -1173,6 +1413,10 @@
     {
       "source": "/rules/python-unbounded-comprehension",
       "destination": "/rules/performance/python-unbounded-comprehension"
+    },
+    {
+      "source": "/rules/python-unsafe-yaml-load",
+      "destination": "/rules/security/python-unsafe-yaml-load"
     },
     {
       "source": "/rules/query-mutates-state",
@@ -1197,6 +1441,10 @@
     {
       "source": "/rules/react-context-value-recreated",
       "destination": "/rules/performance/react-context-value-recreated"
+    },
+    {
+      "source": "/rules/react-dangerously-set-inner-html",
+      "destination": "/rules/security/react-dangerously-set-inner-html"
     },
     {
       "source": "/rules/react-effect-sets-state-every-render",
@@ -1255,6 +1503,18 @@
       "destination": "/rules/performance/reduce-copy-accumulator"
     },
     {
+      "source": "/rules/reflected-xss-response",
+      "destination": "/rules/security/reflected-xss-response"
+    },
+    {
+      "source": "/rules/regex-catastrophic-backtracking",
+      "destination": "/rules/security/regex-catastrophic-backtracking"
+    },
+    {
+      "source": "/rules/regex-from-input",
+      "destination": "/rules/security/regex-from-input"
+    },
+    {
       "source": "/rules/repeated-db-span",
       "destination": "/rules/performance/repeated-db-span"
     },
@@ -1283,6 +1543,10 @@
       "destination": "/rules/performance/rust-clone-in-loop"
     },
     {
+      "source": "/rules/rust-command-shell",
+      "destination": "/rules/security/rust-command-shell"
+    },
+    {
       "source": "/rules/rust-fixed-regex-in-loop",
       "destination": "/rules/performance/rust-fixed-regex-in-loop"
     },
@@ -1291,8 +1555,28 @@
       "destination": "/rules/performance/rust-format-in-loop"
     },
     {
+      "source": "/rules/rust-unsafe-raw-pointer-deref",
+      "destination": "/rules/security/rust-unsafe-raw-pointer-deref"
+    },
+    {
       "source": "/rules/rust-unwrap-in-production",
       "destination": "/rules/reliability/rust-unwrap-in-production"
+    },
+    {
+      "source": "/rules/secret-compared-non-constant-time",
+      "destination": "/rules/security/secret-compared-non-constant-time"
+    },
+    {
+      "source": "/rules/secret-in-log",
+      "destination": "/rules/security/secret-in-log"
+    },
+    {
+      "source": "/rules/secret-in-url-query",
+      "destination": "/rules/security/secret-in-url-query"
+    },
+    {
+      "source": "/rules/sequelize-dynamic-query-text",
+      "destination": "/rules/security/sequelize-dynamic-query-text"
     },
     {
       "source": "/rules/sequential-http-in-loop",
@@ -1301,6 +1585,10 @@
     {
       "source": "/rules/serial-awaits-in-literal",
       "destination": "/rules/performance/serial-awaits-in-literal"
+    },
+    {
+      "source": "/rules/server-action-missing-auth",
+      "destination": "/rules/security/server-action-missing-auth"
     },
     {
       "source": "/rules/service-query-in-loop",
@@ -1319,6 +1607,18 @@
       "destination": "/rules/performance/sql-select-star-in-query"
     },
     {
+      "source": "/rules/ssrf-redirect-bypass",
+      "destination": "/rules/security/ssrf-redirect-bypass"
+    },
+    {
+      "source": "/rules/ssrf-request-url",
+      "destination": "/rules/security/ssrf-request-url"
+    },
+    {
+      "source": "/rules/storage-object-public-acl",
+      "destination": "/rules/security/storage-object-public-acl"
+    },
+    {
       "source": "/rules/stray-console",
       "destination": "/rules/maintainability/stray-console"
     },
@@ -1335,6 +1635,14 @@
       "destination": "/rules/reliability/switch-not-exhaustive"
     },
     {
+      "source": "/rules/template-autoescape-disabled",
+      "destination": "/rules/security/template-autoescape-disabled"
+    },
+    {
+      "source": "/rules/template-injection",
+      "destination": "/rules/security/template-injection"
+    },
+    {
       "source": "/rules/test-cleanup-after-await",
       "destination": "/rules/reliability/test-cleanup-after-await"
     },
@@ -1343,12 +1651,20 @@
       "destination": "/rules/reliability/throw-non-error"
     },
     {
+      "source": "/rules/tls-verification-disabled",
+      "destination": "/rules/security/tls-verification-disabled"
+    },
+    {
       "source": "/rules/ts-suppression-without-reason",
       "destination": "/rules/maintainability/ts-suppression-without-reason"
     },
     {
       "source": "/rules/tsconfig-strict-disabled",
       "destination": "/rules/maintainability/tsconfig-strict-disabled"
+    },
+    {
+      "source": "/rules/typeorm-dynamic-query-text",
+      "destination": "/rules/security/typeorm-dynamic-query-text"
     },
     {
       "source": "/rules/typeorm-existence-materialization",
@@ -1415,16 +1731,32 @@
       "destination": "/rules/maintainability/unused-local-variable"
     },
     {
+      "source": "/rules/upload-client-filename",
+      "destination": "/rules/security/upload-client-filename"
+    },
+    {
       "source": "/rules/upload-without-size-limit",
       "destination": "/rules/reliability/upload-without-size-limit"
+    },
+    {
+      "source": "/rules/vm-sandbox-escape",
+      "destination": "/rules/security/vm-sandbox-escape"
     },
     {
       "source": "/rules/vue-v-for-missing-key",
       "destination": "/rules/performance/vue-v-for-missing-key"
     },
     {
+      "source": "/rules/vue-v-html-unsanitized",
+      "destination": "/rules/security/vue-v-html-unsanitized"
+    },
+    {
       "source": "/rules/vue-watch-missing-cleanup",
       "destination": "/rules/performance/vue-watch-missing-cleanup"
+    },
+    {
+      "source": "/rules/weak-password-hash",
+      "destination": "/rules/security/weak-password-hash"
     },
     {
       "source": "/rules/webhook-missing-idempotency-check",
@@ -1433,6 +1765,14 @@
     {
       "source": "/rules/whole-payload-in-memory",
       "destination": "/rules/performance/whole-payload-in-memory"
+    },
+    {
+      "source": "/rules/xml-external-entities",
+      "destination": "/rules/security/xml-external-entities"
+    },
+    {
+      "source": "/rules/zip-slip-extraction",
+      "destination": "/rules/security/zip-slip-extraction"
     }
   ]
 }
