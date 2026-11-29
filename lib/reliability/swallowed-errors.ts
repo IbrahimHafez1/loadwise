@@ -1,6 +1,6 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
-import { testSourcePattern } from '../maintainability/analysis/snapshot-context.js';
+import { testPathKind, testPathKindInProject } from '../shared/analysis/execution-context.js';
 import { generatedSource } from '../maintainability/quality/duplicates.js';
 import type {
   Block,
@@ -198,6 +198,37 @@ function returnsOnSuccess(tryBlock: Block): boolean {
   return found;
 }
 
+function allowsUndefinedFallback(owner: SignatureDeclaration): boolean {
+  let returnType = owner.type;
+  if (
+    returnType &&
+    ts.isTypeReferenceNode(returnType) &&
+    ts.isIdentifier(returnType.typeName) &&
+    returnType.typeName.text === 'Promise' &&
+    ts.canHaveModifiers(owner) &&
+    ts.getModifiers(owner)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
+  ) {
+    returnType = returnType.typeArguments?.[0];
+  }
+  return Boolean(
+    returnType &&
+    ts.isUnionTypeNode(returnType) &&
+    returnType.types.some((member) => member.kind === ts.SyntaxKind.UndefinedKeyword),
+  );
+}
+
+// The declared return type allows the empty catch to fall through to undefined.
+function hasDeclaredFallback(tryStatement: TryStatement): boolean {
+  const { parent, tryBlock, finallyBlock } = tryStatement;
+  if (finallyBlock || !ts.isBlock(parent) || continuesAfter(tryStatement)) return false;
+  const owner = parent.parent;
+  if (!ts.isFunctionLike(owner) || !allowsUndefinedFallback(owner)) return false;
+  const last = tryBlock.statements.at(-1);
+  if (!last || !ts.isReturnStatement(last) || !last.expression) return false;
+  const value = withoutWrappers(last.expression);
+  return !ts.isVoidExpression(value) && !(ts.isIdentifier(value) && value.text === 'undefined');
+}
+
 // `try { return parse(); } catch {} throw new Error()`, or a loop that tries each server and throws
 // once all have
 // failed: the failure still reaches the caller.
@@ -297,7 +328,7 @@ function swallowKind(sourceFile: SourceFile, clause: CatchClause): 'empty' | 'lo
   if (assignsOverDefault(tryStatement) || throwsAfter(tryStatement) || returnsEmptyAfter(tryStatement)) return;
   if (retriesInLoop(tryStatement) || passesToNext(tryStatement)) return;
   if (onlyAwaitsCache(tryStatement.tryBlock) || onlySerializesTelemetry(tryStatement.tryBlock)) return;
-  if (!statements.length) return 'empty';
+  if (!statements.length) return hasDeclaredFallback(tryStatement) ? undefined : 'empty';
   if (statements.every(isLoggingCall) && continuesAfter(tryStatement) && !logExplainsFallback(statements))
     return 'logs';
 }
@@ -319,7 +350,8 @@ const advice =
 
 function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?: boolean): Finding[] {
   if (
-    testSourcePattern.test(file) ||
+    testPathKind(file) ||
+    testPathKindInProject(sourceFile.fileName) ||
     vendoredFolder.test(file.replaceAll('\\', '/')) ||
     (isGenerated ?? Boolean(generatedSource(sourceFile, file)))
   )

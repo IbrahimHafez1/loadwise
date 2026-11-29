@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 
 import { createIndexSql } from '../../lib/performance/db/checks.js';
@@ -17,8 +17,7 @@ const createIndex = createIndexSql(orders, ['store_id']);
 const dropIndex = 'DROP INDEX CONCURRENTLY "public"."orders_old_idx";';
 
 function project(context: TestContext, files: FileMap = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-db-fix-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDirectory(context, 'bpc-db-fix-');
   for (const [name, contents] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), contents);

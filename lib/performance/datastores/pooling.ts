@@ -1,18 +1,18 @@
 import { ts } from '../engine/compiler.js';
 import { findRepeatOwner, outerExpression } from '../collections/repeated.js';
+import { resolveImportedBinding, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type {
   ArrowFunction,
   CallExpression,
   Expression,
   FunctionExpression,
-  NamedImports,
   NewExpression,
   Node,
   PropertyAccessExpression,
   SourceFile,
   SyntaxKind,
 } from 'typescript';
-import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, ModuleBinding, PerformanceRuleContext } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
 
 // The class or factory that creates a client for a driver, and the packages whose typings declare
@@ -22,14 +22,6 @@ interface DriverSpec {
   declarations: string[];
   // True when the package also exports the class as its default (`import OpenAI from 'openai'`).
   defaultExport?: boolean;
-}
-
-// A local name bound by an import of a driver or http module; `member` is absent for a default or
-// namespace import.
-interface ImportBinding {
-  moduleName: string;
-  member?: string;
-  declaration: Node;
 }
 
 const pgDriver: DriverSpec = { member: 'Pool', declarations: ['pg', '@types/pg', 'pg-pool', '@types/pg-pool'] };
@@ -46,7 +38,7 @@ const drivers = new Map<string, DriverSpec>([
 ]);
 const httpModules = new Set(['http', 'https', 'node:http', 'node:https']);
 const routeMethods = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'all']);
-const importsByFile = new WeakMap<SourceFile, Map<string, ImportBinding>>();
+const driverFiles = new WeakMap<SourceFile, boolean>();
 const cachingOperators = (): readonly SyntaxKind[] => [
   ts.SyntaxKind.QuestionQuestionEqualsToken,
   ts.SyntaxKind.BarBarEqualsToken,
@@ -54,63 +46,42 @@ const cachingOperators = (): readonly SyntaxKind[] => [
   ts.SyntaxKind.BarBarToken,
 ];
 
-function indexImports(file: SourceFile): Map<string, ImportBinding> {
-  const bindings = new Map<string, ImportBinding>();
-  for (const statement of file.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier)) continue;
-    const moduleName = statement.moduleSpecifier.text;
-    if (!drivers.has(moduleName) && !httpModules.has(moduleName)) continue;
-    const clause = statement.importClause;
-    if (!clause || clause.isTypeOnly) continue;
-    if (clause.name) bindings.set(clause.name.text, { moduleName, declaration: clause });
-    const names = clause.namedBindings;
-    if (!names) continue;
-    if (ts.isNamespaceImport(names)) {
-      bindings.set(names.name.text, { moduleName, declaration: names });
-      continue;
-    }
-    registerNamedImports(names, bindings, moduleName);
-  }
-  return bindings;
+function containsDriverLiteral(node: Node): true | undefined {
+  if (ts.isStringLiteralLike(node) && drivers.has(node.text)) return true;
+  return ts.forEachChild(node, containsDriverLiteral);
 }
 
-// An identifier in a large project rarely names a driver. Index import spellings once,
-// then ask the checker about scope only for candidates with a matching local name.
-function importedMember(
-  target: Expression,
-  checker: CheckerAdapter,
-): { moduleName: string; member: string | undefined } | undefined {
-  const qualified = ts.isPropertyAccessExpression(target);
-  const local = qualified ? target.expression : target;
-  if (!ts.isIdentifier(local)) return;
-  const file = local.getSourceFile();
-  let bindings = importsByFile.get(file);
-  if (!bindings) {
-    bindings = indexImports(file);
-    importsByFile.set(file, bindings);
+// Escapes can hide a driver from the raw text search, so also check cooked literals in those files.
+function mayLoadDriver(file: SourceFile): boolean {
+  let mayLoad = driverFiles.get(file);
+  if (mayLoad === undefined) {
+    mayLoad =
+      [...drivers.keys()].some((name) => ["'", '"', '`'].some((quote) => file.text.includes(quote + name + quote))) ||
+      (file.text.includes('\\') && containsDriverLiteral(file) === true);
+    driverFiles.set(file, mayLoad);
   }
-  const binding = bindings.get(local.text);
-  if (!binding) return;
-  // A bare default import names the class itself, as in `new OpenAI()`.
-  const bareDefault =
-    !qualified &&
-    (ts.isImportClause(binding.declaration) || ts.isImportSpecifier(binding.declaration)) &&
-    drivers.get(binding.moduleName)?.defaultExport;
-  if (qualified === Boolean(binding.member) && !bareDefault) return;
-  if (!checker.getSymbolAtLocation(local)?.declarations?.includes(binding.declaration)) return;
-  return { moduleName: binding.moduleName, member: qualified ? target.name.text : binding.member };
+  return mayLoad;
 }
 
-function registerNamedImports(names: NamedImports, bindings: Map<string, ImportBinding>, moduleName: string) {
-  for (const named of names.elements) {
-    if (named.isTypeOnly) continue;
-    const member = (named.propertyName ?? named.name).text;
-    bindings.set(named.name.text, {
-      moduleName,
-      member: member === 'default' ? undefined : member,
-      declaration: named,
-    });
+// The module export a callee names, through aliased, default, namespace and require bindings:
+// exported is a named export, 'default', or '*' for a whole required module. A member of a
+// namespace, required module or default import (`pg.Pool`, `pg['Pool']`) is that module's export.
+function importedMember(target: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
+  const callee = unwrapExpression(target);
+  if (ts.isIdentifier(callee)) {
+    return resolveImportedBinding(callee, checker, { includeNamespaceImports: false, includeDefaultMembers: true });
   }
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  const member = staticMemberName(callee);
+  const owner = resolveImportedBinding(unwrapExpression(callee.expression), checker, { includeDefaultMembers: true });
+  if (member === undefined || !owner || (owner.exported !== '*' && owner.exported !== 'default')) return;
+  return { module: owner.module, exported: member };
+}
+
+// A package that also exports the class as its default is constructed through a default import
+// (`import OpenAI from 'openai'`) or a whole required module (`const Stripe = require('stripe')`).
+function isDriverExport(exported: string | undefined, driver: DriverSpec): boolean {
+  return exported === driver.member || (driver.defaultExport === true && (exported === 'default' || exported === '*'));
 }
 
 function requestHandlerOwner(
@@ -125,20 +96,13 @@ function requestHandlerOwner(
     const handler = outerExpression(current);
     const registration = handler.parent;
     if (!ts.isCallExpression(registration) || registration.arguments.at(-1) !== handler) return;
-    const callee = registration.expression;
+    const callee = unwrapExpression(registration.expression);
     const imported = importedMember(callee, context.checker);
-    if (
-      imported?.member === 'createServer' &&
-      httpModules.has(imported.moduleName) &&
-      registration.arguments.length <= 2
-    )
+    if (imported?.exported === 'createServer' && httpModules.has(imported.module) && registration.arguments.length <= 2)
       return current;
-    if (
-      !ts.isPropertyAccessExpression(callee) ||
-      !routeMethods.has(callee.name.text) ||
-      registration.arguments.length < 2
-    )
-      return;
+    if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+    const method = staticMemberName(callee);
+    if (method === undefined || !routeMethods.has(method) || registration.arguments.length < 2) return;
     const router = callee.expression;
     if (
       context.isPackageType(
@@ -166,8 +130,8 @@ function guardsSharedBinding(
       guard.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
   )
     return false;
-  const left = ts.skipOuterExpressions(guard.left);
-  const right = ts.skipOuterExpressions(guard.right);
+  const left = unwrapExpression(guard.left);
+  const right = unwrapExpression(guard.right);
   const leftIsRead = ts.isIdentifier(left) && left.text === destination.text;
   const read = leftIsRead ? left : right;
   const sentinel = leftIsRead ? right : left;
@@ -202,14 +166,14 @@ function cachedInitialization(node: Node, owner: RepeatOwner, checker: CheckerAd
     if (ts.isBinaryExpression(parent) && parent.right === child) {
       const operator = parent.operatorToken.kind;
       if (cachingOperators().includes(operator)) return true;
-      if (operator === ts.SyntaxKind.EqualsToken) destination = ts.skipOuterExpressions(parent.left);
+      if (operator === ts.SyntaxKind.EqualsToken) destination = unwrapExpression(parent.left);
     }
     if (destination && ts.isIfStatement(parent) && child === parent.thenStatement) {
-      const guard = ts.skipOuterExpressions(parent.expression);
+      const guard = unwrapExpression(parent.expression);
       if (
         ts.isPrefixUnaryExpression(guard) &&
         guard.operator === ts.SyntaxKind.ExclamationToken &&
-        ts.skipOuterExpressions(guard.operand).getText() === destination.getText()
+        unwrapExpression(guard.operand).getText() === destination.getText()
       )
         return true;
       if (guardsSharedBinding(guard, destination, owner, checker)) return true;
@@ -232,9 +196,9 @@ function verifiedDriver(target: Expression, driver: DriverSpec, checker: Checker
 
 function checkLostCheckout(query: CallExpression, callee: PropertyAccessExpression, context: PerformanceRuleContext) {
   if (!query.arguments.length || ts.isOptionalChain(query)) return;
-  const client = ts.skipOuterExpressions(callee.expression);
+  const client = unwrapExpression(callee.expression);
   if (!ts.isAwaitExpression(client)) return;
-  const connect = ts.skipOuterExpressions(client.expression);
+  const connect = unwrapExpression(client.expression);
   if (
     !ts.isCallExpression(connect) ||
     connect.arguments.length ||
@@ -263,17 +227,22 @@ function checkPoolCreation(node: CallExpression | NewExpression, context: Perfor
     if (target.name.text === 'query') checkLostCheckout(node, target, context);
     if (target.name.text !== 'createClient') return;
   }
+  if (!mayLoadDriver(node.getSourceFile())) return;
   const imported = importedMember(target, context.checker);
-  const driver = imported && drivers.get(imported.moduleName);
-  const isDriverMember = imported?.member === driver?.member || (!imported?.member && driver?.defaultExport);
-  if (!driver || !isDriverMember || constructing === (driver.member === 'createClient')) return;
+  const driver = imported && drivers.get(imported.module);
+  if (!driver || !isDriverExport(imported.exported, driver) || constructing === (driver.member === 'createClient'))
+    return;
   const owner = findRepeatOwner(node, context.checker) || requestHandlerOwner(node, context);
-  if (!owner || cachedInitialization(node, owner, context.checker) || !verifiedDriver(target, driver, context.checker))
+  if (
+    !owner ||
+    cachedInitialization(node, owner, context.checker) ||
+    !verifiedDriver(unwrapExpression(target), driver, context.checker)
+  )
     return;
   context.report(
     node,
     'pool-created-per-request-or-item',
-    `${imported.moduleName}.${driver.member} creates a new client or pool on a repeated path, paying connection setup each time and risking connection exhaustion. Create it once at module scope and reuse it; close it at shutdown.`,
+    `${imported.module}.${driver.member} creates a new client or pool on a repeated path, paying connection setup each time and risking connection exhaustion. Create it once at module scope and reuse it; close it at shutdown.`,
   );
 }
 

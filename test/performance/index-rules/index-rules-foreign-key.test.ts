@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../../shared/temp-project.js';
 import { projects, projectFiles, indexFindings, nativeAvailable, runOnNativeEngine } from '../index-rules-fixtures.js';
 import type { OrmName } from '../../types/orm-name.js';
 import { findSourceFile } from '../../types/source-files.js';
@@ -67,7 +67,7 @@ model Payment {
   account   Account @relation(fields: [accountTenant, accountId], references: [tenantId, id])
 }`;
     const findingsFor = (provider: string) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-fk-'));
+      const root = createTempDirectory('loadwise-fk-');
       try {
         fs.mkdirSync(path.join(root, 'prisma'));
         fs.writeFileSync(path.join(root, 'package.json'), '{}');
@@ -78,7 +78,7 @@ model Payment {
         fs.writeFileSync(path.join(root, 'prisma', 'schema.prisma'), datasource + models);
         return checkSchemaFile(root).map(({ line, ruleId }) => [line, ruleId]);
       } finally {
-        fs.rmSync(root, { recursive: true, force: true });
+        removeTempDirectory(root);
       }
     };
     assert.deepEqual(findingsFor('postgresql'), [[19, 'index-missing-foreign-key']]);

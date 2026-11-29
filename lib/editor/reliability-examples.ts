@@ -20,6 +20,12 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: "const child = spawn('convert', [input, output]);\nchild.on('error', (error) => {\n  logger.error({ err: error }, 'convert failed to start');\n});",
     note: "Without an 'error' listener a failed spawn throws an uncaught exception and crashes the process.",
   },
+  'crlf-unsafe-line-split': {
+    before:
+      "const lines = fs.readFileSync(path, 'utf8').split('\\n');\nconst start = lines.indexOf('## [Unreleased]');",
+    code: "const lines = fs.readFileSync(path, 'utf8').split(/\\r?\\n/);\nconst start = lines.indexOf('## [Unreleased]');",
+    note: "With CRLF line endings terminated lines keep a trailing '\\r', so the exact match never finds the heading.",
+  },
   'error-logged-without-stack': {
     before: 'try {\n  await sync();\n} catch (error) {\n  logger.error(error.message);\n}',
     code: "try {\n  await sync();\n} catch (error) {\n  logger.error({ err: error }, 'sync failed');\n}",
@@ -59,6 +65,12 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     before: "'use client';\nconst url = process.env.API_URL;",
     code: "'use client';\nconst url = process.env.NEXT_PUBLIC_API_URL;",
     note: 'Next.js only inlines NEXT_PUBLIC_ variables into the browser bundle.',
+  },
+  'parse-failure-resets-file': {
+    before:
+      "let entries = [];\ntry {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch {}\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
+    code: "let entries = [];\ntry {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch (error) {\n  if (error.code !== 'ENOENT') throw error; }\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
+    note: 'A file that fails to parse would be overwritten with the default, losing everything it held.',
   },
   'pool-without-connection-timeout': {
     before: 'const pool = new Pool({ connectionString });',

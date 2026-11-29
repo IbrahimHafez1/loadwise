@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../../shared/temp-project.js';
 import { scan } from '../../../lib/maintainability/scan.js';
 import { attachVerifiedPrivateTypes } from '../../../lib/maintainability/unused/verified-private-types.js';
 import { defaultLimits } from '../../../lib/maintainability/quality/limits.js';
@@ -11,10 +11,7 @@ import type { MaintainabilityPolicy } from '../../../lib/maintainability/types/p
 const policy: MaintainabilityPolicy = { exclude: [], boundaries: [], placement: [], limits: defaultLimits };
 
 async function application(context: TestContext, extra = {}) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(base, 'loadwise-type-proof-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'loadwise-type-proof-');
   const source = [
     'export interface ResponseData { value: string }',
     'export function read(): ResponseData { return { value: "ok" }; }',

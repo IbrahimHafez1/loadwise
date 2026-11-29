@@ -1,7 +1,5 @@
 // Regressions found by applying generated fixes to a NestJS + Drizzle backend.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
@@ -18,17 +16,10 @@ import * as performanceFix from '../../lib/performance/site-fix.js';
 
 await performanceFix.loadBuilders();
 import controlFlow from '../../lib/maintainability/site-fixes/control-flow.js';
+import { tempProject } from './temp-project.js';
 
 function temporaryProject(context: TestContext, files: FileMap) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'loadwise-cookingschool-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), text);
-  }
-  return root;
+  return tempProject(context, files, { isolate: false, prefix: 'loadwise-cookingschool-' });
 }
 
 function appliedText(fix: FindingFix | undefined, text: string) {

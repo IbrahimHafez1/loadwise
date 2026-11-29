@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import type { Finding } from '../../lib/shared/types.js';
 import type { CliJsonReport } from '../types/polyglot-report.js';
@@ -35,12 +35,6 @@ function git(root: string, ...args: string[]) {
   assert.equal(result.status, 0, result.stderr);
 }
 
-function tempDirectory(context: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-maint-skipped-'));
-  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
-
 function run(root: string, ...args: string[]) {
   return spawnSync(process.execPath, [bin, 'maint', ...args], {
     cwd: root,
@@ -51,7 +45,7 @@ function run(root: string, ...args: string[]) {
 }
 
 test('maint --write-baseline with a skipped file still writes the baseline and exits 2', (context) => {
-  const root = tempDirectory(context);
+  const root = tempDirectory(context, 'loadwise-maint-skipped-');
   fs.writeFileSync(path.join(root, 'app.js'), deepFunction + '\n');
   fs.writeFileSync(path.join(root, 'broken.ts'), brokenSource);
   const baselineFile = path.join(root, 'baseline.json');
@@ -63,7 +57,7 @@ test('maint --write-baseline with a skipped file still writes the baseline and e
 });
 
 function changedRepo(context: TestContext) {
-  const root = tempDirectory(context);
+  const root = tempDirectory(context, 'loadwise-maint-skipped-');
   git(root, 'init', '-q');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   fs.writeFileSync(path.join(root, 'app.js'), 'module.exports = {};\n');

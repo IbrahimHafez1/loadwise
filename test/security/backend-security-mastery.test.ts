@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { packagePath } from '../../lib/shared/package-root.js';
 import { withProgram } from '../performance/helpers.js';
 import { createAnalyzer } from '../../lib/security/analyze.js';
 import { checkCall } from '../../lib/security/exposure/backend-security-mastery.js';
@@ -43,6 +45,34 @@ test('an Express app listening without helmet is reported, always as contextual'
     assert.equal(found.length, 1, `typed=${typed}`);
     assert.match(reasonOf(found[0]), /reverse prox/i);
   }
+});
+
+test('server path scope keeps the edge advisory for a specs folder', () => {
+  const outside = path.join(path.parse(process.cwd()).root, 'loadwise-unanchored-test-fixture', '__tests__/server.ts');
+  const virtualPath = path.relative(packagePath('test/performance/virtual-project'), outside).replaceAll('\\', '/');
+  const filenames = [
+    'src/specs/server.ts',
+    'src/stories/server.ts',
+    'src/integration-tests/server.ts',
+    'src/__tests__/server.ts',
+    virtualPath,
+  ];
+  const sources = Object.fromEntries(filenames.map((file) => [file, expressServer]));
+  withProgram('export {};', { ...files, ...sources }, (program) => {
+    for (const [index, file] of filenames.entries()) {
+      const sourceFile = program
+        .getSourceFiles?.()
+        .find((candidate) =>
+          file === virtualPath
+            ? path.normalize(candidate.fileName) === outside
+            : candidate.fileName.replaceAll('\\', '/').endsWith(file),
+        );
+      assert.ok(sourceFile);
+      const flags = analyzeFile(program, sourceFile).filter((finding) => finding.ruleId === ruleId);
+      assert.equal(flags.length, index === 0 ? 1 : 0, file);
+      if (flags[0]) assert.match(reasonOf(flags[0]), /reverse prox/i);
+    }
+  });
 });
 
 test('a NestJS app listening without helmet is reported', () => {

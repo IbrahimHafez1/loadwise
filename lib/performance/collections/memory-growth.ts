@@ -1,6 +1,7 @@
 // Memory that grows with traffic or payload size: caches that never evict, and whole files or
 // bodies held in memory only to be written out again.
 import { ts } from '../engine/compiler.js';
+import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { enclosingRequestHandler, parameterName } from '../request/request-handlers.js';
 import { hasFunctionBody } from '../analysis/function-kinds.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
@@ -86,12 +87,6 @@ interface GrowthFinding {
   write: WriteUse;
   contextual: boolean;
   shape: CollectionShape;
-}
-
-function unwrap(node: Expression): Expression;
-function unwrap(node: Expression | undefined): Expression | undefined;
-function unwrap(node: Expression | undefined): Expression | undefined {
-  return node && ts.skipOuterExpressions(node);
 }
 
 function isEmptyCollection(initializer: Expression | undefined): CollectionShape | undefined {

@@ -3,14 +3,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTempDirectory, removeTempDirectory } from '../temp-project.js';
+import type { StatOptions } from 'node:fs';
 import type { TestContext } from 'node:test';
 import { prepareReviewRequest } from '../../../lib/shared/agent/review-request.js';
 import { pendingReviews } from '../../../lib/shared/agent/pending-review.js';
+import { collidingFileIds, withFileId } from '../file-id-stats.js';
 
 async function fixture(context: TestContext) {
   const base = process.platform === 'win32' ? path.join(os.tmpdir(), 'AI-Work') : os.tmpdir();
   await fs.mkdir(base, { recursive: true });
-  const root = await fs.mkdtemp(path.join(base, 'loadwise-inbox-'));
+  const root = createTempDirectory('loadwise-inbox-', base);
   const state = path.join(root, 'state');
   const project = path.join(root, 'project');
   const child = path.join(project, 'nested-package');
@@ -20,10 +23,10 @@ async function fixture(context: TestContext) {
   const variable = process.platform === 'win32' ? 'LOCALAPPDATA' : 'XDG_STATE_HOME';
   const previous = process.env[variable];
   process.env[variable] = state;
-  context.after(async () => {
+  context.after(() => {
     if (previous === undefined) delete process.env[variable];
     else process.env[variable] = previous;
-    await fs.rm(root, { recursive: true, force: true });
+    removeTempDirectory(root);
   });
   const save = (directory: string) =>
     prepareReviewRequest({ version: 1, command: 'fix', directory, report: { applied: [] } }, { pending: true });
@@ -58,5 +61,26 @@ test('malformed, hard-linked, and cross-project receipts cannot appear in a prom
     path.join(inbox, 'run-1111111111111-abcdef'),
     process.platform === 'win32' ? 'junction' : 'dir',
   );
+  assert.deepEqual(await pendingReviews(project), []);
+});
+
+test('a receipt swapped for a file whose id rounds to the same number is ignored', async (context) => {
+  const { project, save } = await fixture(context);
+  const saved = await save(project);
+  const [otherId, listedId] = collidingFileIds;
+  let openedId = listedId;
+  const realLstat = fs.lstat;
+  const realOpen = fs.open;
+  context.mock.method(fs, 'lstat', async (filename: string, options?: StatOptions) =>
+    withFileId(await realLstat(filename, options), listedId),
+  );
+  context.mock.method(fs, 'open', async (filename: string, flags: number) => {
+    const handle = await realOpen(filename, flags);
+    const realStat = handle.stat.bind(handle);
+    context.mock.method(handle, 'stat', async (options?: StatOptions) => withFileId(await realStat(options), openedId));
+    return handle;
+  });
+  assert.deepEqual(await pendingReviews(project), [saved.file]);
+  openedId = otherId;
   assert.deepEqual(await pendingReviews(project), []);
 });

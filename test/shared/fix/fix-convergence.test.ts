@@ -22,6 +22,15 @@ function tempProject(context: { after(cleanup: () => void): void }, files: Reado
   return root;
 }
 
+// A project-local `prettier` that loads the one Loadwise is developed with.
+function linkLoadwisePrettier(root: string): void {
+  const prettier = path.join(root, 'node_modules', 'prettier');
+  const loadwisePrettier = path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json')));
+  fs.mkdirSync(prettier, { recursive: true });
+  fs.writeFileSync(path.join(prettier, 'package.json'), '{"name":"prettier","main":"index.js"}');
+  fs.writeFileSync(path.join(prettier, 'index.js'), `module.exports = require(${JSON.stringify(loadwisePrettier)});`);
+}
+
 function unusedImportFix(file: string): Finding {
   return {
     id: 'u1',
@@ -237,11 +246,7 @@ test('a deferred edit still applies when Prettier wraps a different line in the 
     'route.ts': handler,
     '.prettierrc': '{"singleQuote":true,"printWidth":70}',
   });
-  const prettier = path.join(root, 'node_modules', 'prettier');
-  const loadwisePrettier = path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json')));
-  fs.mkdirSync(prettier, { recursive: true });
-  fs.writeFileSync(path.join(prettier, 'package.json'), '{"name":"prettier","main":"index.js"}');
-  fs.writeFileSync(path.join(prettier, 'index.js'), `module.exports = require(${JSON.stringify(loadwisePrettier)});`);
+  linkLoadwisePrettier(root);
 
   const file = path.join(root, 'route.ts');
   const { wrapper, inner } = handlerFindings(file);
@@ -659,6 +664,111 @@ test('fix --all applies a path-traversal fix inside an async Express handler it 
   const rerun = JSON.parse(String(second.stdout));
   assert.equal(rerun.changedFiles, 0);
   assert.equal(fs.readFileSync(path.join(root, 'src/promises.ts'), 'utf8'), handlerText);
+});
+
+test('syntax-refused deferred fixes do not use up the passes a valid fix needs', (context) => {
+  const original = 'export const value = 1;\n';
+  const root = tempProject(context, { 'route.ts': original });
+  const rewrite = (id: string, after: string) =>
+    convergenceFinding(id, [{ file: 'route.ts', line: 1, before: 'export const value = 1;', after }]);
+  const invalid = ['first', 'second', 'third', 'fourth'].map((id) => rewrite(id, `export const ${id} = (;`));
+  const valid = rewrite('valid', 'export const value = 2;');
+
+  const result = applyBulkFixes([...invalid, valid], root, { verifyTypes: false });
+
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['valid'],
+  );
+  assert.equal(result.refused.length, invalid.length);
+  for (const { reason } of result.refused) assert.match(reason, /would introduce a syntax error/);
+  assert.equal(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), 'export const value = 2;\n');
+});
+
+test('a type error seen in the rejected batch is still checked while that batch is split', (context) => {
+  const route = "import { readC } from './reader.js';\nexport const result = readC();\n";
+  const reader = 'export function readA() {\n  return 1;\n}\nexport function readC() {\n  return 1;\n}\n';
+  const helper = "export function helper() {\n  return 'old';\n}\n";
+  const consumer =
+    "import { readA } from './reader.js';\nexport const fromA: number = readA();\nexport const label = 'old';\n";
+  const root = tempProject(context, {
+    'tsconfig.json': typedProjectConfig,
+    'route.ts': route,
+    'reader.ts': reader,
+    'helper.ts': helper,
+    'consumer.ts': consumer,
+  });
+  const wrap = (file: string, line: number, statement: string) => ({
+    file,
+    line,
+    before: statement,
+    after: `  try {
+  ${statement}
+  } finally {}`,
+  });
+  const wrapper = convergenceFinding('wrapper', [
+    wrap('reader.ts', 2, '  return 1;'),
+    wrap('reader.ts', 5, '  return 1;'),
+    wrap('helper.ts', 2, "  return 'old';"),
+    {
+      file: 'route.ts',
+      line: 2,
+      before: 'export const result = readC();',
+      after: 'export const result: number = readC();',
+    },
+  ]);
+  const breaksConsumer = convergenceFinding('breaks-consumer', [
+    { file: 'reader.ts', line: 2, before: '  return 1;', after: "  return 'changed';" },
+  ]);
+  const independent = convergenceFinding('independent', [
+    { file: 'helper.ts', line: 2, before: "  return 'old';", after: "  return 'new';" },
+    { file: 'consumer.ts', line: 3, before: "export const label = 'old';", after: "export const label = 'new';" },
+  ]);
+  const breaksRoute = convergenceFinding('breaks-route', [
+    { file: 'reader.ts', line: 5, before: '  return 1;', after: "  return 'changed';" },
+  ]);
+
+  const result = applyBulkFixes([wrapper, breaksConsumer, independent, breaksRoute], root);
+
+  assert.deepEqual(
+    result.applied.map(({ id }) => id),
+    ['wrapper', 'independent'],
+  );
+  assert.deepEqual(
+    result.refused.map(({ finding }) => finding.id),
+    ['breaks-consumer', 'breaks-route'],
+  );
+  assert.match(result.refused[0].reason, /consumer[.]ts: the fix would introduce a type error [(]TS2322:/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'reader.ts'), 'utf8'), /changed/);
+});
+
+test('formatting that would introduce a type error is not written', (context) => {
+  const original = [
+    'declare function takesNumber(value: number): void;',
+    'export function run() {',
+    '  // @ts-expect-error',
+    "  takesNumber('old');",
+    '}',
+    '',
+  ].join('\n');
+  const root = tempProject(context, {
+    'tsconfig.json': typedProjectConfig,
+    'route.ts': original,
+    '.prettierrc': '{"singleQuote":true,"printWidth":70}',
+  });
+  linkLoadwisePrettier(root);
+  const replacement = "  takesNumber('a string literal long enough to push the argument past the print width');";
+  const finding = convergenceFinding('long-argument', [
+    { file: 'route.ts', line: 4, before: "  takesNumber('old');", after: replacement },
+  ]);
+
+  const result = applyBulkFixes([finding], root, { format: true });
+
+  assert.deepEqual(result.refused, []);
+  assert.equal(
+    fs.readFileSync(path.join(root, 'route.ts'), 'utf8'),
+    original.replace("  takesNumber('old');", replacement),
+  );
 });
 
 test('a file without a byte order mark does not gain one', (context) => {

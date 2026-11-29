@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { escapeData, escapeProperty, formatGithub } from '../../lib/shared/formats/github.js';
@@ -18,6 +17,7 @@ import type { FileMap } from '../types/project-files.js';
 import { securityRules, polyglotRules as securityPolyglotRules } from '../../lib/security/rule-ids.js';
 import { descriptionByRule as securityDescriptions } from '../../lib/security/rule-descriptions.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { tempProject } from './temp-project.js';
 
 const { descriptionByRule } = performanceRules;
 const performanceDescriptions: Record<string, string> = descriptionByRule;
@@ -67,10 +67,7 @@ const entries: ReportEntry[] = [
 ];
 
 function project(context: TestContext, files: FileMap) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-formats-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), text);
-  return directory;
+  return tempProject(context, files, { isolate: false, prefix: 'loadwise-formats-' });
 }
 
 function loadwise(directory: string, ...args: string[]) {
@@ -169,7 +166,7 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   );
   assert.equal(
     performance.tool.driver.rules[0].helpUri,
-    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/pg-query-in-loop.md',
+    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/performance/pg-query-in-loop.md',
   );
   assert.equal(performance.tool.driver.rules[0].shortDescription.text, descriptionByRule['pg-query-in-loop']);
   assert.deepEqual(

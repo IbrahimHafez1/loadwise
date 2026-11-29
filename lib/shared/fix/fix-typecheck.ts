@@ -216,23 +216,34 @@ export function introducedTypeErrors(
   return refusals;
 }
 
+// What the run already knows about files beyond the batch being checked.
+export interface StagedHistory {
+  virtualFiles: ReadonlyMap<string, string>;
+  // Unchanged files to check even when nothing in the batch edits them.
+  watchedFiles: ReadonlyMap<string, string>;
+}
+
 export function checkStagedTypes(
   directory: string,
   { updates, refusals }: { updates: readonly FileUpdate[]; refusals: Map<string, string> },
-  virtualFiles: ReadonlyMap<string, string>,
+  { virtualFiles, watchedFiles }: StagedHistory,
   ownFiles?: ReadonlySet<string>,
 ): string | undefined {
   // Compare with what earlier passes accepted, so an error they removed cannot return unnoticed.
   const originals = new Map<string, string | undefined>(virtualFiles);
   const candidates = new Map(virtualFiles);
   const currentFiles = new Set<string>();
+  for (const [file, text] of watchedFiles) {
+    if (!candidates.has(file)) candidates.set(file, text);
+    if (!originals.has(file)) originals.set(file, text);
+  }
   for (const { file, before, after } of updates) {
     if (!originals.has(file)) originals.set(file, before);
     candidates.set(file, after);
     currentFiles.add(file);
   }
   const errors = introducedTypeErrors(directory, originals, candidates, (file, diagnostic) =>
-    (ownFiles ?? currentFiles).has(file)
+    (ownFiles ?? currentFiles).has(file) || watchedFiles.has(file)
       ? undefined
       : `${file}: these fixes would introduce a type error in an earlier staged edit (${diagnostic})`,
   );

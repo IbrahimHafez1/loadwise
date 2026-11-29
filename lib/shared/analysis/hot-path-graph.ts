@@ -3,6 +3,7 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { isRequestHandler } from '../../performance/request/request-handlers.js';
 import { isTestSource, isSeedSource } from '../../performance/analysis/review-context.js';
+import { callerNames } from './caller-name-inventory.js';
 import type {
   CallExpression,
   ClassDeclaration,
@@ -50,7 +51,6 @@ const BACKGROUND_REGISTRATIONS = [
   { method: /^consume$/, receiver: /channel/i },
 ];
 const BACKGROUND_CONSTRUCTORS = new Set(['Worker', 'CronJob']);
-const CALL_NAME = /([A-Za-z_$][\w$]*)(?=\s*[(<])/g;
 
 const pathRanks = new WeakMap<SourceFile, HotPath | null>();
 const nodeRanks = new WeakMap<Node, HotPath>();
@@ -155,7 +155,7 @@ function callerIndex(program: ProgramAdapter): Map<string, SourceFile[]> {
   if (cached) return cached;
   const filesByName = new Map<string, SourceFile[]>();
   for (const source of projectSources(program)) {
-    for (const name of new Set(source.text.match(CALL_NAME))) {
+    for (const name of callerNames(source)) {
       const files = filesByName.get(name);
       if (files) files.push(source);
       else filesByName.set(name, [source]);

@@ -4,34 +4,214 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
-import { findingAt, importedReference, outermostWrapper, referencesTo } from './resource-leaks.js';
-import type { CallExpression, Node, SourceFile, VariableDeclaration } from 'typescript';
-import type { CheckerAdapter, Finding } from '../shared/types.js';
+import { findingAt, outermostWrapper, referencesTo } from './resource-leaks.js';
+import {
+  isUnshadowedGlobal,
+  resolveImportedBinding,
+  staticMemberName,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
+import { moduleName } from '../security/bindings.js';
+import { isReassigned } from '../security/taint/guards.js';
+import type { CallExpression, Expression, Node, SourceFile, VariableDeclaration } from 'typescript';
+import type { CheckerAdapter, Finding, ModuleBinding, SymbolAdapter } from '../shared/types.js';
 
 // exec and execFile report a failed spawn through their callback, so only the callback-free form is a risk.
 const alwaysEmitting = new Set(['spawn', 'fork']);
 const callbackAccepting = new Set(['exec', 'execFile']);
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
 
-function spawnedMember(call: CallExpression, checker: CheckerAdapter): string | undefined {
-  const origin = importedReference(call.expression, checker);
-  if (origin?.moduleName !== 'child_process' || origin.members.length !== 1) return;
-  const [member] = origin.members;
+type RequireBindingEvidence = {
+  binding: ModuleBinding;
+  firstWrite: number | undefined;
+  topLevelInitializationEnd: number | undefined;
+};
+type RequireBindings = Map<SymbolAdapter, RequireBindingEvidence | undefined>;
+
+function isNodeRequire(expression: Expression, checker: CheckerAdapter): boolean {
+  if (isUnshadowedGlobal(expression, 'require', checker)) return true;
+  if (!ts.isIdentifier(expression)) return false;
+  const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
+  if (
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    !ts.isVariableDeclarationList(declaration.parent) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const)
+  )
+    return false;
+  const initializer = unwrapExpression(declaration.initializer);
+  if (!initializer || !ts.isCallExpression(initializer)) return false;
+  const factory = resolveImportedBinding(unwrapExpression(initializer.expression), checker);
+  return factory?.module === 'module' && factory.exported === 'createRequire';
+}
+
+// A global CommonJS require or an immutable require created by Node.
+function requiredModule(node: Node, checker: CheckerAdapter): ModuleBinding | undefined {
+  if (!ts.isCallExpression(node) || node.arguments.length !== 1) return;
+  const [specifier] = node.arguments;
+  if (!isNodeRequire(unwrapExpression(node.expression), checker) || !ts.isStringLiteralLike(specifier)) return;
+  return { module: moduleName(specifier.text), exported: '*' };
+}
+
+function requiredDeclaration(declaration: Node, checker: CheckerAdapter): ModuleBinding | undefined {
+  if (ts.isVariableDeclaration(declaration)) {
+    const initializer = unwrapExpression(declaration.initializer);
+    return initializer && requiredModule(initializer, checker);
+  }
+  if (!ts.isBindingElement(declaration) || declaration.dotDotDotToken || !ts.isObjectBindingPattern(declaration.parent))
+    return;
+  const variable = declaration.parent.parent;
+  if (!ts.isVariableDeclaration(variable)) return;
+  const initializer = unwrapExpression(variable.initializer);
+  const member = declaration.propertyName ?? declaration.name;
+  const owner = initializer && requiredModule(initializer, checker);
+  return owner && ts.isIdentifier(member) ? { module: owner.module, exported: member.text } : undefined;
+}
+
+function firstBindingWrite(sourceFile: SourceFile, symbol: SymbolAdapter, checker: CheckerAdapter): number | undefined {
+  let firstWrite: number | undefined;
+  for (const statement of sourceFile.statements) {
+    if (!isReassigned(statement, symbol, checker)) continue;
+    // Only a top-level expression proves the write cannot run before that statement starts.
+    if (!ts.isExpressionStatement(statement)) return Number.NEGATIVE_INFINITY;
+    firstWrite ??= statement.pos;
+  }
+  return firstWrite;
+}
+
+function topLevelInitializationEnd(declaration: Node): number | undefined {
+  if (!ts.isVariableDeclaration(declaration)) return;
+  const statement = declaration.parent.parent;
+  if (ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent)) return declaration.end;
+}
+
+// A var can have uninitialized redeclarations. A second initializer gives it an unknown value.
+function requireBindingEvidence(
+  expression: Expression,
+  checker: CheckerAdapter,
+  bindings: RequireBindings,
+): RequireBindingEvidence | undefined {
+  const symbol = checker.getSymbolAtLocation(expression);
+  if (!symbol) return;
+  if (bindings.has(symbol)) return bindings.get(symbol);
+  const declarations = symbol.declarations?.filter((node) => !ts.isVariableDeclaration(node) || node.initializer);
+  const declaration = declarations?.length === 1 ? declarations[0] : undefined;
+  const binding = declaration && requiredDeclaration(declaration, checker);
+  const evidence =
+    declaration && binding?.module === 'child_process'
+      ? {
+          binding,
+          firstWrite: firstBindingWrite(expression.getSourceFile(), symbol, checker),
+          topLevelInitializationEnd: topLevelInitializationEnd(declaration),
+        }
+      : undefined;
+  bindings.set(symbol, evidence);
+  return evidence;
+}
+
+function requiredBindingAt(
+  evidence: RequireBindingEvidence | undefined,
+  topLevelPosition: number | undefined,
+): ModuleBinding | undefined {
+  if (!evidence) return;
+  const { binding, firstWrite, topLevelInitializationEnd } = evidence;
+  if (
+    firstWrite === undefined ||
+    (topLevelPosition !== undefined &&
+      topLevelInitializationEnd !== undefined &&
+      topLevelPosition >= topLevelInitializationEnd &&
+      topLevelPosition < firstWrite)
+  )
+    return binding;
+}
+
+// The module export a callee stands for: `spawn`, `run` (an alias), `cp.spawn`, `cp['spawn']` or
+// `require('child_process').spawn`. The default export of `child_process` is the module object.
+function moduleExport(
+  expression: Expression,
+  checker: CheckerAdapter,
+  bindings: RequireBindings,
+  topLevelPosition?: number,
+): ModuleBinding | undefined {
+  const node = unwrapExpression(expression);
+  if (ts.isIdentifier(node)) {
+    const imported = resolveImportedBinding(node, checker);
+    const binding = imported ?? requiredBindingAt(requireBindingEvidence(node, checker, bindings), topLevelPosition);
+    return binding?.exported === 'default' ? { module: binding.module, exported: '*' } : binding;
+  }
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const owner = moduleExport(node.expression, checker, bindings, topLevelPosition);
+    const member = staticMemberName(node);
+    return owner?.exported === '*' && member !== undefined ? { module: owner.module, exported: member } : undefined;
+  }
+  return requiredModule(node, checker);
+}
+
+function memberWriteOwner(
+  expression: Expression,
+  checker: CheckerAdapter,
+  bindings: RequireBindings,
+  topLevelPosition: number,
+): ModuleBinding | undefined {
+  const owner = moduleExport(expression, checker, bindings, topLevelPosition);
+  if (owner) return owner;
+  const alias = unwrapExpression(expression);
+  if (!ts.isIdentifier(alias)) return;
+  const declaration = checker.getSymbolAtLocation(alias)?.valueDeclaration;
+  if (
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    !ts.isVariableDeclarationList(declaration.parent) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const initializer = unwrapExpression(declaration.initializer);
+  const statement = declaration.parent.parent;
+  if (!initializer || !ts.isIdentifier(initializer) || !ts.isVariableStatement(statement)) return;
+  const source = checker.getSymbolAtLocation(initializer)?.valueDeclaration;
+  // A direct alias captures the namespace value at initialization, before any provably later rebind.
+  if (!source || !ts.isVariableDeclaration(source) || !source.initializer) return;
+  const sourceStatement = source.parent.parent;
+  if (
+    ts.isVariableStatement(sourceStatement) &&
+    ts.isSourceFile(statement.parent) &&
+    sourceStatement.parent === statement.parent &&
+    sourceStatement.pos < statement.pos
+  ) {
+    const evidence = requireBindingEvidence(initializer, checker, bindings);
+    if (evidence && (evidence.firstWrite === undefined || statement.pos < evidence.firstWrite)) return evidence.binding;
+  }
+}
+
+function spawnedMember(call: CallExpression, checker: CheckerAdapter, bindings: RequireBindings): string | undefined {
+  const origin = moduleExport(call.expression, checker, bindings, isTopLevelCall(call) ? call.pos : undefined);
+  if (origin?.module !== 'child_process' || origin.exported === undefined) return;
+  const member = origin.exported;
   if (alwaysEmitting.has(member)) return member;
-  // The first argument is the command or file, never the callback; a later identifier or property (`handlers.done`) may be the callback.
-  const hasCallback = call.arguments.some(
-    (argument, index) =>
-      ts.isFunctionLike(argument) ||
-      (index > 0 && (ts.isIdentifier(argument) || ts.isPropertyAccessExpression(argument))),
-  );
+  // The first argument is the command or file, never the callback; a later identifier or member (`handlers.done`) may be the callback.
+  const hasCallback = call.arguments.some((argument, index) => {
+    const value = unwrapExpression(argument);
+    return (
+      ts.isFunctionLike(value) ||
+      (index > 0 &&
+        (ts.isIdentifier(value) || ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)))
+    );
+  });
   return callbackAccepting.has(member) && !hasCallback ? member : undefined;
 }
 
 // `child.on('error', ...)`, or any listener call whose event name is not a literal, which could be this one.
 function registersErrorListener(call: CallExpression): boolean {
-  const [eventName] = call.arguments;
+  const eventName = unwrapExpression(call.arguments.at(0));
   if (!eventName) return false;
   return !ts.isStringLiteralLike(eventName) || eventName.text === 'error';
+}
+
+// `child.on`, `child['on']` or `child[key]` with `node` as the receiver; undefined otherwise.
+function memberAccessOn(node: Node): Expression | undefined {
+  const access = node.parent;
+  if ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && access.expression === node)
+    return access;
 }
 
 // The ways a spawned process is used without being given an error listener or passed on. Any other use of the
@@ -40,15 +220,17 @@ type Use = 'plain' | 'listener' | 'escapes';
 
 function useOf(reference: Node): Use {
   const node = outermostWrapper(reference);
-  const access = node.parent;
-  if (!ts.isPropertyAccessExpression(access) || access.expression !== node) return 'escapes';
-  const call = access.parent;
-  if (!listenerMethods.has(access.name.text)) return 'plain';
-  if (!ts.isCallExpression(call) || call.expression !== access) return 'plain';
+  const access = memberAccessOn(node);
+  if (!access) return 'escapes';
+  const method = staticMemberName(access);
+  if (method === undefined) return 'escapes';
+  const call = outermostWrapper(access).parent;
+  if (!listenerMethods.has(method)) return 'plain';
+  if (!ts.isCallExpression(call) || call.expression !== outermostWrapper(access)) return 'plain';
   if (registersErrorListener(call)) return 'listener';
   // Listener methods return the emitter, so `child.on('close', f).on('error', g)` still registers one.
   const chained = outermostWrapper(call).parent;
-  if (ts.isPropertyAccessExpression(chained)) return useOf(call);
+  if (ts.isPropertyAccessExpression(chained) || ts.isElementAccessExpression(chained)) return useOf(call);
   // The chain's value is the process itself: passed to a call, returned or stored in an alias, it has been handed on.
   return ts.isCallExpression(chained) ||
     ts.isNewExpression(chained) ||
@@ -71,11 +253,13 @@ function resultIsUnheld(call: CallExpression): boolean {
   const parent = node.parent;
   if (ts.isExpressionStatement(parent) || (ts.isVoidExpression(parent) && ts.isExpressionStatement(parent.parent)))
     return true;
-  if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node) return false;
-  const outer = parent.parent;
-  if (!ts.isCallExpression(outer) || outer.expression !== parent) return false;
-  if (listenerMethods.has(parent.name.text)) return !registersErrorListener(outer) && resultIsUnheld(outer);
-  return parent.name.text === 'unref' && isStatement(outer);
+  const access = memberAccessOn(node);
+  const method = access && staticMemberName(access);
+  if (!access || method === undefined) return false;
+  const outer = outermostWrapper(access).parent;
+  if (!ts.isCallExpression(outer) || outer.expression !== outermostWrapper(access)) return false;
+  if (listenerMethods.has(method)) return !registersErrorListener(outer) && resultIsUnheld(outer);
+  return method === 'unref' && isStatement(outer);
 }
 
 function isStatement(call: CallExpression): boolean {
@@ -96,15 +280,105 @@ function failureMessage(member: string): string {
   return `This ${member}() child process has no 'error' listener. If the spawn fails (a missing binary, no permission), Node emits 'error' and, with no listener, the parent process crashes. Add child.on('error', ...) or wait with events.once(child, 'exit').`;
 }
 
+function isTopLevelCall(call: CallExpression): boolean {
+  const expression = outermostWrapper(call);
+  const parent = expression.parent;
+  if (ts.isExpressionStatement(parent)) return ts.isSourceFile(parent.parent);
+  if (ts.isVoidExpression(parent)) {
+    const statement = outermostWrapper(parent).parent;
+    return ts.isExpressionStatement(statement) && ts.isSourceFile(statement.parent);
+  }
+  if (!ts.isVariableDeclaration(parent) || parent.initializer !== expression) return false;
+  const statement = parent.parent.parent;
+  return ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent);
+}
+
+function memberWritePosition(node: Node): number | undefined {
+  const target = outermostWrapper(node);
+  if (!ts.isAssignmentTarget(target)) return;
+  const assignment = target.parent;
+  if (!ts.isBinaryExpression(assignment) || assignment.left !== target) return Number.NEGATIVE_INFINITY;
+  const operator = assignment.operatorToken.kind;
+  // The original built-in method is truthy and non-nullish.
+  if (operator === ts.SyntaxKind.BarBarEqualsToken || operator === ts.SyntaxKind.QuestionQuestionEqualsToken) return;
+  const statement = outermostWrapper(assignment).parent;
+  if (!ts.isExpressionStatement(statement)) return Number.NEGATIVE_INFINITY;
+  if (ts.isSourceFile(statement.parent)) return assignment.pos;
+  const branch = ts.isBlock(statement.parent) ? statement.parent : statement;
+  const conditional = branch.parent;
+  if (
+    ts.isIfStatement(conditional) &&
+    conditional.thenStatement === branch &&
+    unwrapExpression(conditional.expression).kind === ts.SyntaxKind.FalseKeyword
+  )
+    return;
+  return Number.NEGATIVE_INFINITY;
+}
+
+function receiverSymbol(expression: Expression, checker: CheckerAdapter): SymbolAdapter | undefined {
+  const receiver = unwrapExpression(expression);
+  if (ts.isIdentifier(receiver)) return checker.getSymbolAtLocation(receiver);
+}
+
+// Where a callee that is an alias read its method from the module object; named imports never read it there.
+function aliasMemberRead(identifier: Expression, checker: CheckerAdapter): Node | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.valueDeclaration;
+  if (!declaration) return;
+  if (ts.isBindingElement(declaration)) return declaration;
+  if (!ts.isVariableDeclaration(declaration)) return;
+  const initializer = unwrapExpression(declaration.initializer);
+  if (!initializer) return;
+  return ts.isIdentifier(initializer) ? aliasMemberRead(initializer, checker) : declaration;
+}
+
+function topLevelReadPosition(read: Node): number | undefined {
+  if (ts.isCallExpression(read)) return isTopLevelCall(read) ? read.pos : undefined;
+  const declaration = ts.isBindingElement(read) ? read.parent.parent : read;
+  const statement = declaration.parent.parent;
+  if (ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent)) return declaration.pos;
+}
+
+// Only a read that provably runs before every replacement still holds the built-in method.
+function mayReadReplacement(read: Node, firstWrite: number): boolean {
+  const position = topLevelReadPosition(read);
+  return position === undefined || position >= firstWrite;
+}
+
 function checkChildProcesses(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   if (!sourceFile.text.includes('child_process') || isIgnoredSource(sourceFile, file)) return [];
-  const findings: Finding[] = [];
+  const requireBindings: RequireBindings = new Map();
+  // Only direct top-level statements establish order. Other writes can affect any call.
+  const firstMemberWrite = new Map<string, number>();
+  const calls: { call: CallExpression; member: string }[] = [];
   walkNodes(sourceFile, (node: Node) => {
-    if (!ts.isCallExpression(node)) return;
-    const member = spawnedMember(node, checker);
-    if (!member || !lacksErrorListener(node, checker)) return;
-    findings.push(findingAt(sourceFile, file, node, 'child-process-without-error-listener', failureMessage(member)));
+    if (ts.isCallExpression(node)) {
+      const member = spawnedMember(node, checker, requireBindings);
+      if (member) calls.push({ call: node, member });
+      return;
+    }
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+    const member = staticMemberName(node);
+    if (!member || (!alwaysEmitting.has(member) && !callbackAccepting.has(member))) return;
+    const position = memberWritePosition(node);
+    if (position === undefined) return;
+    const owner = memberWriteOwner(node.expression, checker, requireBindings, position);
+    if (owner?.module === 'child_process' && owner.exported === '*') {
+      firstMemberWrite.set(member, Math.min(firstMemberWrite.get(member) ?? position, position));
+    } else if (position === Number.NEGATIVE_INFINITY) {
+      // Different require bindings can share the namespace object before either is rebound.
+      const symbol = receiverSymbol(node.expression, checker);
+      if (symbol && requireBindings.get(symbol)?.binding.exported === '*') firstMemberWrite.set(member, position);
+    }
   });
+  const findings: Finding[] = [];
+  for (const { call, member } of calls) {
+    const callee = unwrapExpression(call.expression);
+    const read = ts.isIdentifier(callee) ? aliasMemberRead(callee, checker) : call;
+    const firstWrite = firstMemberWrite.get(member);
+    if (read && firstWrite !== undefined && mayReadReplacement(read, firstWrite)) continue;
+    if (!lacksErrorListener(call, checker)) continue;
+    findings.push(findingAt(sourceFile, file, call, 'child-process-without-error-listener', failureMessage(member)));
+  }
   return findings;
 }
 

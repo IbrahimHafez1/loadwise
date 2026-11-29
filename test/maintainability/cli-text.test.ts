@@ -1,15 +1,14 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 const cli = path.join(import.meta.dirname, '../../bin/loadwise.js');
 
 function runInWorkspace(context: TestContext, source: string, ...args: string[]) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'maintainability-text-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDirectory(context, 'maintainability-text-');
   fs.writeFileSync(path.join(directory, 'ledger.ts'), source);
   return spawnSync(process.execPath, [cli, 'maint', ...args], { cwd: directory, encoding: 'utf8' });
 }
