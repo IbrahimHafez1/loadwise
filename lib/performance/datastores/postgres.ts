@@ -33,6 +33,14 @@ const nonBatchableCommand =
   /^\s*(?:set|reset|begin|start|commit|end|abort|rollback|savepoint|release|create|drop|alter|truncate|explain|listen|unlisten|notify)\b/i;
 const rowObjectOptions = new Set(['text', 'values', 'name']);
 
+function queryMember(call: CallExpression) {
+  const access = ts.skipOuterExpressions(call.expression);
+  if (ts.isPropertyAccessExpression(access) && access.name.text === 'query') return access;
+  if (!ts.isElementAccessExpression(access)) return;
+  const key = ts.skipOuterExpressions(access.argumentExpression);
+  if (ts.isStringLiteralLike(key) && key.text === 'query') return access;
+}
+
 function literalQueryText(argument: Expression) {
   if (ts.isStringLiteralLike(argument)) return argument.text;
   if (!ts.isObjectLiteralExpression(argument)) return undefined;
@@ -82,31 +90,39 @@ function runsLoopItemAsSql(call: CallExpression, checker: CheckerAdapter) {
 }
 
 // A loop that applies raw SQL items in order (a migration runner) also writes its ledger row in
-// that order. Memoized per loop so many queries in one loop body do not each rescan it.
-const orderedStatementOwners = new WeakMap<RepeatOwner, boolean>();
+// that order. Each analysis context memoizes its own results because they depend on type information.
+const orderedStatementOwners = new WeakMap<PerformanceRuleContext, WeakMap<RepeatOwner, boolean>>();
 
-function appliesOrderedStatements(owner: RepeatOwner, checker: CheckerAdapter) {
-  let result = orderedStatementOwners.get(owner);
+function appliesOrderedStatements(owner: RepeatOwner, context: PerformanceRuleContext) {
+  let owners = orderedStatementOwners.get(context);
+  if (!owners) {
+    owners = new WeakMap();
+    orderedStatementOwners.set(context, owners);
+  }
+  let result = owners.get(owner);
   if (result === undefined) {
-    result = scansOrderedStatements(owner, checker);
-    orderedStatementOwners.set(owner, result);
+    result = scansOrderedStatements(owner, context);
+    owners.set(owner, result);
   }
   return result;
 }
 
-function scansOrderedStatements(owner: RepeatOwner, checker: CheckerAdapter) {
+function scansOrderedStatements(owner: RepeatOwner, context: PerformanceRuleContext) {
   const scope = ts.isFunctionLike(owner) ? owner.body : owner.statement;
   if (!scope) return false;
   return !!(function visit(node: Node): boolean | undefined {
     if (ts.isFunctionLike(node)) return false;
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'query' &&
-      node.arguments.length &&
-      runsLoopItemAsSql(node, checker)
-    )
-      return true;
+    if (ts.isCallExpression(node) && node.arguments.length) {
+      const method = queryMember(node);
+      // Preserve the existing dot-call heuristic and require pg type evidence for new call shapes.
+      if (
+        method &&
+        runsLoopItemAsSql(node, context.checker) &&
+        ((method === node.expression && ts.isPropertyAccessExpression(method)) ||
+          context.isPackageType(method.expression, PG_PACKAGES, PG_RECEIVERS))
+      )
+        return true;
+    }
     return ts.forEachChild(node, visit);
   })(scope);
 }
@@ -160,8 +176,8 @@ function readsProjectedField(queryArgument: Expression, projectionText: string, 
 }
 
 function checkPostgresCall(call: CallExpression, context: PerformanceRuleContext) {
-  const method = call.expression;
-  if (!ts.isPropertyAccessExpression(method) || method.name.text !== 'query' || !call.arguments.length) return;
+  const method = queryMember(call);
+  if (!method || !call.arguments.length) return;
 
   const repeated = context.isRepeated(call);
   const awaited = awaitedResult(call);
@@ -177,12 +193,12 @@ function checkPostgresCall(call: CallExpression, context: PerformanceRuleContext
     repeated &&
     !runsNonBatchableCommand(call.arguments[0]) &&
     !runsLoopItemAsSql(call, context.checker) &&
-    !(owner && appliesOrderedStatements(owner, context.checker)) &&
+    !(owner && appliesOrderedStatements(owner, context)) &&
     !isSequentialByDesign(call, owner) &&
     shouldReportLoopQuery(call, context.checker)
   ) {
     context.report(
-      method.name,
+      ts.isPropertyAccessExpression(method) ? method.name : method.argumentExpression,
       'pg-query-in-loop',
       'This pg query can run once per iteration, adding a round trip per item. Batch independent reads into one query such as `WHERE id = ANY($1)` and map rows by key; keep scope predicates and the transaction client.',
     );

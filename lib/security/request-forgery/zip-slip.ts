@@ -44,4 +44,4 @@ function checkArchiveWrite(call: CallExpression, context: SecurityRuleContext) {
   context.report(call, ruleId, message, hopReason(trace), { taint: trace });
 }
 
-export { ruleId, checkArchiveWrite };
+export { checkArchiveWrite };

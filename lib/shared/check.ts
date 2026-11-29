@@ -41,6 +41,8 @@ type CheckRun = ChildRun | undefined;
 
 const invalidInputCode = 2;
 const thresholdMetCode = 1;
+const missingBaseNote =
+  /^Note: (?:[^\r\n]+\(\d+,\d+\) )?(File '[^\r\n]+' not found\. Checked with this config's own settings until it is installed\.)\r?(?:\n|$)/gm;
 
 function parseCheckArgs(args: readonly string[]) {
   // Each checker takes --fix, so `loadwise --fix` is a natural guess; point it to the fix command instead of a parser error.
@@ -211,6 +213,20 @@ async function runInSequence(
   return runs;
 }
 
+// The source and maintainability checks can warn about the same base, with different locations.
+function dedupeMissingBaseNotes(runs: readonly CheckRun[]): CheckRun[] {
+  const reported = new Set<string>();
+  return runs.map((run) => {
+    if (!run?.stderr) return run;
+    const stderr = run.stderr.replaceAll(missingBaseNote, (note: string, message: string) => {
+      if (reported.has(message)) return '';
+      reported.add(message);
+      return note;
+    });
+    return stderr === run.stderr ? run : { ...run, stderr };
+  });
+}
+
 async function scanCheck({
   values,
   format,
@@ -234,9 +250,10 @@ async function scanCheck({
     workspaces: values.workspace,
     relative,
   });
-  return baselineOptions.writeBaseline
+  const runs = baselineOptions.writeBaseline
     ? await runInSequence(selected, optionsFor)
     : await runPillars(selected, optionsFor);
+  return dedupeMissingBaseNotes(runs);
 }
 
 async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
