@@ -290,3 +290,34 @@ test('native preserves TLS option order and local caller binding identity', { sk
   ]);
   assert.deepEqual(relevantKeys(native.result), relevantKeys(js.result));
 });
+
+test('native recognizes global evaluator bindings with finite arithmetic inputs', { skip: nativeSkip }, (context) => {
+  const directory = makeProject(context, {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { target: 'ES2022', lib: ['ES2022', 'DOM'], strict: true },
+      files: ['arithmetic.ts'],
+    }),
+    'arithmetic.ts': [
+      'type Arithmetic = "1 + 1" | "2 + 2";',
+      'export function globalMember(expression: Arithmetic) {',
+      '  return globalThis.eval(expression);',
+      '}',
+      'export function browserMember(expression: Arithmetic) {',
+      '  return window["eval"](expression);',
+      '}',
+      'export function sequenceMember(expression: Arithmetic) {',
+      '  return (void 0, eval)(expression);',
+      '}',
+    ].join('\n'),
+  });
+  const js = runCli(directory, 'js', ['--include-contextual']);
+  const native = runCli(directory, 'native', ['--include-contextual']);
+  const evaluatorFindings = (report: ParityReport) =>
+    reasonKeysOf(report).filter((key) => key.startsWith('code-injection:'));
+  assert.deepEqual(evaluatorFindings(js.result), [
+    'code-injection:arithmetic.ts:3:contextual',
+    'code-injection:arithmetic.ts:6:contextual',
+    'code-injection:arithmetic.ts:9:contextual',
+  ]);
+  assert.deepEqual(evaluatorFindings(native.result), evaluatorFindings(js.result));
+});
