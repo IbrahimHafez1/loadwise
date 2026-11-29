@@ -425,10 +425,6 @@ export function strandedImportRemovals(sourceFile: SourceFile, body: Node): Text
   return edits;
 }
 
-export function kebabCase(name: string): string {
-  return name.replaceAll(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
-}
-
 export function leadingDoc({ fn, sourceFile }: { fn: Node; sourceFile: SourceFile }): string {
   const comments = ts.getLeadingCommentRanges(sourceFile.text, fn.pos);
   return comments?.length ? sourceFile.text.slice(comments[0].pos, fn.getStart(sourceFile)) : '';
