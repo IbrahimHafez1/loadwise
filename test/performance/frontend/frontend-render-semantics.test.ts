@@ -224,3 +224,20 @@ test('react-component-defined-in-component follows local helpers only from reach
   assert.deepEqual(names(nested(unusedCycle)), []);
   assert.deepEqual(names(nested(unusedCycle.replace('return <ul />;', 'return <ul>{renderList()}</ul>;'))), ['Row']);
 });
+
+test('react-component-defined-in-component keeps a clearing assignment across inert statements only', () => {
+  const component = (intervening: string) => `
+    export function List() {
+      const Row = () => <li />;
+      let content = <Row />;
+      const restore = () => { content = <Row />; };
+      content = null;
+      ${intervening}
+      return content;
+    }
+  `;
+  assert.deepEqual(names(nested(component('void 0;'))), []);
+  assert.deepEqual(names(nested(component('void 0; ; void 1;'))), []);
+  assert.deepEqual(names(nested(component('void restore();'))), ['Row']);
+  assert.deepEqual(names(nested(component('content = <Row />;'))), ['Row']);
+});

@@ -21,6 +21,7 @@ import type {
   ObjectLiteralExpression,
   PropertyAssignment,
   ReturnStatement,
+  Statement,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
@@ -144,6 +145,13 @@ function isJsx(expression: Expression, checker: CheckerAdapter): boolean {
   );
 }
 
+function isInertStatement(statement: Statement): boolean {
+  if (statement.kind === ts.SyntaxKind.EmptyStatement) return true;
+  if (!ts.isExpressionStatement(statement)) return false;
+  const expression = unwrapExpression(statement.expression);
+  return ts.isVoidExpression(expression) && ts.isNumericLiteral(unwrapExpression(expression.expression));
+}
+
 function clearsReturnedLocal(
   returned: Identifier,
   statement: ReturnStatement,
@@ -152,7 +160,9 @@ function clearsReturnedLocal(
 ): boolean {
   if (!ts.isBlock(statement.parent)) return false;
   const statements = statement.parent.statements;
-  const preceding = statements[statements.indexOf(statement) - 1];
+  let previousIndex = statements.indexOf(statement) - 1;
+  while (previousIndex >= 0 && isInertStatement(statements[previousIndex])) previousIndex--;
+  const preceding = statements[previousIndex];
   if (!preceding || !ts.isExpressionStatement(preceding)) return false;
   const assignment = unwrapExpression(preceding.expression);
   if (
