@@ -166,6 +166,10 @@ for (const engine of ['js', 'native']) {
           '  localVm.runInNewContext = (input: string) => input;',
           '  return localVm.runInNewContext(value);',
           '}',
+          "const sourceVm = require('node:vm');",
+          'const aliasedVm = sourceVm;',
+          'aliasedVm.runInNewContext = (value: string) => value;',
+          'aliasedVm.runInNewContext(opaqueCode);',
         ].join('\n'),
       });
 
