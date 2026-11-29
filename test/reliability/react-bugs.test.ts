@@ -1262,6 +1262,22 @@ test('react-state-mutated-in-place follows only the switch and guard paths that 
   }
 });
 
+test('react-state-mutated-in-place keeps what both guard outcomes hold across three adjacent ifs', () => {
+  const push = 'items.push(item);';
+  assertMutationReports(
+    [
+      `if (item) ${push} if (!item) ${push} if (item) setItems(items);`,
+      `if (item) ${push} if (!item) ${push} if (!item) setItems(items);`,
+      `if (item) ${push} if (item) item.toFixed(); else ${push} if (item) setItems(items);`,
+      `if (item) ${push} if (item) item.toFixed(); else ${push} if (!item) setItems(items);`,
+    ],
+    [
+      `if (item) ${push} if (!item) item.toFixed(); if (!item) setItems(items);`,
+      `if (!item) ${push} if (item) item.toFixed(); if (item) setItems(items);`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place does not decide a case guard from an imported binding', () => {
   const reports = (declaration: string) =>
     ruleIds(`${reactImport}${declaration}

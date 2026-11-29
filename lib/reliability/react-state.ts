@@ -401,7 +401,7 @@ function guardOf(condition: Expression, root: Node, checker: CheckerAdapter): Gu
   return repeats ? undefined : { symbol, isNegated };
 }
 
-// What an `if` changed only when its guard binding was truthy, and only when it was falsy.
+// What is held after an `if` only when its guard binding was truthy, and only when it was falsy.
 interface GuardedFacts {
   statement: Node;
   symbol: object;
@@ -541,24 +541,24 @@ function walkRunningCode(
       lastGuarded?.statement.end === node.pos
         ? lastGuarded
         : undefined;
-    const added = new Map<boolean, Set<object>>();
+    // What each continuing outcome holds at its end, inherited changes included.
+    const held = new Map<boolean, Set<object>>();
     const arms = [first, second].map((arm, index) => () => {
       // Whether the guard binding is truthy in this arm.
       const isTruthy = (index === 0) !== guard?.isNegated;
       const excluded = guard && paired?.onlyWhen.get(!isTruthy);
-      const entering = new Set([...before].filter((symbol) => !excluded?.has(symbol)));
-      replaceMembers(mutated, entering);
+      replaceMembers(mutated, new Set([...before].filter((symbol) => !excluded?.has(symbol))));
       if (arm) walk(arm);
       if (arm && leavesFunction(arm)) return;
-      added.set(isTruthy, new Set([...mutated].filter((symbol) => !entering.has(symbol))));
+      held.set(isTruthy, new Set(mutated));
       for (const symbol of mutated) afterArms.add(symbol);
     });
     walkAlternatives(aliases, arms);
     replaceMembers(mutated, afterArms);
     if (!guard) return;
     const onlyWhen = new Map<boolean, Set<object>>();
-    for (const [isTruthy, facts] of added)
-      onlyWhen.set(isTruthy, new Set([...facts].filter((symbol) => !added.get(!isTruthy)?.has(symbol))));
+    for (const [isTruthy, facts] of held)
+      onlyWhen.set(isTruthy, new Set([...facts].filter((symbol) => !held.get(!isTruthy)?.has(symbol))));
     lastGuarded = { statement: node, symbol: guard.symbol, onlyWhen };
   }
 
