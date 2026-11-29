@@ -639,6 +639,15 @@
       "file": "index.js",
       "line": 3,
       "source": "Loadwise PR #7 review: overlapping whitespace quantifiers around a loop (generic pattern, no single advisory)"
+    },
+    {
+      "id": "loadwise-rule-docs-escape-cell",
+      "pillar": "sec",
+      "ruleId": "escape-replace-incomplete",
+      "project": "loadwise-rule-docs-escape-cell",
+      "file": "rule-docs.ts",
+      "line": 2,
+      "source": "Markdown table cell formatter with a literal delimiter replacement"
     }
   ]
 }
