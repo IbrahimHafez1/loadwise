@@ -263,3 +263,19 @@ test('fix distinguishes invalid project paths from misspelled checkers', (contex
   const selected = fix(directory, './perf', '--only', 'maint');
   assert.equal(selected.status, 0, selected.stderr);
 });
+
+test('fix validates every rule selection before scanning', (context) => {
+  const directory = tempProject(context, { 'source.ts': 'export const ok = true;\n' });
+  for (const flags of [
+    ['--rule', 'not-a-rule'],
+    ['--rule', 'stray-console,not-a-rule'],
+    ['--rule', 'stray-console', '--rule', 'not-a-rule'],
+  ]) {
+    const result = fix(directory, '--apply', '--only', 'maint', ...flags);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /Unknown Loadwise rule "not-a-rule"/);
+  }
+  const known = fix(directory, '--only', 'maint', '--rule', 'stray-console');
+  assert.equal(known.status, 0, known.stderr);
+  assert.equal(fs.readFileSync(path.join(directory, 'source.ts'), 'utf8'), 'export const ok = true;\n');
+});

@@ -1,3 +1,4 @@
+import { registeredRuleIds } from './reporting/pillar-rules.js';
 import fs from 'node:fs';
 import { fixScopeGuard, type FixScopeGuard } from './fix/fix-scope.js';
 import path from 'node:path';
@@ -158,6 +159,11 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
   const target = fixTarget(values, positionals);
   const rules = (values.rule ?? []).flatMap((entry) => entry.split(',').map((rule) => rule.trim()));
   if (rules.includes('')) throw new Error('--rule must be a nonempty rule ID for each selection.');
+  if (rules.length) {
+    const knownRules = registeredRuleIds();
+    const unknown = rules.find((rule) => !knownRules.has(rule));
+    if (unknown) throw new Error(`Unknown Loadwise rule "${unknown}" in --rule.`);
+  }
   // Remove mode flags by token index so option values and operands after "--" stay verbatim.
   const modeIndexes = new Set(
     tokens
