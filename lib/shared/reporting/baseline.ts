@@ -205,7 +205,7 @@ function writePillarBaseline(
   skippedFiles: readonly SkippedFile[],
 ): number {
   const document = readDocument(baselineFile);
-  if (document?.pillars[pillar] && skippedFiles.length)
+  if (document && skippedFiles.length && (document.pillars[pillar] || recordedEntries(document, pillar).length))
     throw new Error(
       `Cannot refresh the ${pillar} baseline because the scan skipped ${skippedFiles[0].file}. Resolve skipped files and retry.`,
     );

@@ -108,6 +108,12 @@ test('a baseline written before the reliability pillar still hides moved finding
   assert.deepEqual([reliability.findings.length, reliability.baselineHidden], [0, 1]);
   const performance: SourceReport = JSON.parse(loadwise(directory, 'perf', '--baseline', '--json').stdout);
   assert.deepEqual([performance.findings.length, performance.baselineHidden, performance.baselineStale], [0, 1, 0]);
+  const saved = fs.readFileSync(baselineFile, 'utf8');
+  fs.writeFileSync(path.join(directory, 'service.ts'), 'export function { , ;');
+  const partial = loadwise(directory, 'rel', '--write-baseline');
+  assert.equal(partial.code, 2, partial.stderr);
+  assert.match(partial.stderr, /Cannot refresh the reliability baseline.*service\.ts/);
+  assert.equal(fs.readFileSync(baselineFile, 'utf8'), saved);
 });
 
 test('perf --fix --only still applies a moved rule, with a note naming rel', (context) => {
