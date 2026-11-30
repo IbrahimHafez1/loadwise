@@ -121,12 +121,13 @@ function nestBindings(file: SourceFile) {
     if (module !== '@nestjs/common' && module !== '@nestjs/graphql') continue;
     const bindings = statement.importClause?.namedBindings;
     if (statement.importClause?.isTypeOnly || !bindings) continue;
-    if (ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
-    else {
-      for (const item of bindings.elements) {
-        if (!item.isTypeOnly && ROUTE_DECORATORS.has((item.propertyName ?? item.name).text))
-          aliases.add(item.name.text);
-      }
+    if (ts.isNamespaceImport(bindings)) {
+      namespaces.add(bindings.name.text);
+      continue;
+    }
+    for (const item of bindings.elements) {
+      if (item.isTypeOnly) continue;
+      if (ROUTE_DECORATORS.has((item.propertyName ?? item.name).text)) aliases.add(item.name.text);
     }
   }
   const result = { aliases, namespaces };
