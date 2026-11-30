@@ -375,7 +375,8 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (state.hops >= maxHops) return;
     const nextState = { ...state, hops: state.hops + 1 };
     const restFields = new Map<string, TaintResult>();
-    for (const call of summaries.callSites(fn)) {
+    const calls = state.defaultCall?.fn === fn ? [state.defaultCall.call] : summaries.callSites(fn);
+    for (const call of calls) {
       const argument = call.arguments[index];
       if (parameter.dotDotDotToken) {
         if (call.arguments.slice(0, index).some(ts.isSpreadElement)) continue;
@@ -388,7 +389,10 @@ function createTaint(program: ProgramAdapter): TaintApi {
       }
       const usesDefault = !argument || usesUndefined(argument, checker);
       const input = usesDefault && !call.arguments.some(ts.isSpreadElement) ? parameter.initializer : argument;
-      const result = resolve(input, nextState);
+      const result = resolve(
+        input,
+        input && input === parameter.initializer ? { ...nextState, defaultCall: { fn, call } } : nextState,
+      );
       if (result?.taint || result?.container || result?.sourceKind === 'archive-entry')
         return { ...result, steps: [...result.steps, step(call), step(parameter)] };
     }
@@ -417,7 +421,8 @@ function createTaint(program: ProgramAdapter): TaintApi {
       // A rest element keeps every remaining field.
       if (name === null) continue;
       if (result.container) {
-        const field = name === undefined ? result.container.element : result.container.fields?.[name];
+        const field =
+          name === undefined || /^\d+$/.test(name) ? result.container.element : result.container.fields?.[name];
         if (!field) return;
         result = field.taint
           ? {
@@ -463,6 +468,24 @@ function createTaint(program: ProgramAdapter): TaintApi {
     identifier: Identifier,
     state: TaintState,
   ): TaintResult | undefined {
+    if (!(declaration.parent.flags & ts.NodeFlags.Const)) {
+      const write = bindingWritesBefore(declaration, identifier, checker).at(-1);
+      if (write) {
+        const value = resolve(write.assignment.right, state);
+        const projected =
+          value &&
+          (value.objectFields ? objectField(value, write.field) : boundField(value, write.field, state.sinkKind));
+        const scope = ts.findAncestor(declaration, (node) => ts.isFunctionLike(node) || ts.isSourceFile(node));
+        if (
+          projected ||
+          (scope &&
+            !assignmentsTo(declaration, scope, checker).some(
+              (assignment) => assignment.pos > write.assignment.end && assignment.pos < identifier.pos,
+            ))
+        )
+          return withStep(projected, write.assignment);
+      }
+    }
     if (!declaration.initializer) {
       const loop = resolveLoopVariable(declaration, state);
       if (loop || declaration.parent.flags & ts.NodeFlags.Const) return withStep(loop, declaration);
@@ -475,12 +498,6 @@ function createTaint(program: ProgramAdapter): TaintApi {
     // `let` and `var`: any write in the same function can taint the variable.
     const scope = ts.findAncestor(declaration, (node: Node) => ts.isFunctionLike(node) || ts.isSourceFile(node));
     if (!scope) return;
-    for (const { assignment, field } of bindingWritesBefore(declaration, identifier, checker)) {
-      const value = resolve(assignment.right, state);
-      if (!value) continue;
-      const part = value.objectFields ? objectField(value, field) : boundField(value, field, state.sinkKind);
-      if (part) return withStep(part, assignment);
-    }
     for (const assignment of assignmentsTo(declaration, scope, checker)) {
       if (assignment.left === identifier) continue;
       const assigned = withStep(partOf(resolve(assignment.right, state), true), assignment);
@@ -675,7 +692,7 @@ function prependBindingPathSegment(
   pattern: BindingPattern,
 ): void {
   if (current.dotDotDotToken) names.unshift(null);
-  else if (ts.isArrayBindingPattern(pattern)) names.unshift(undefined);
+  else if (ts.isArrayBindingPattern(pattern)) names.unshift(String(pattern.elements.indexOf(current)));
   else {
     const property = current.propertyName ?? current.name;
     names.unshift(ts.isIdentifier(property) || ts.isStringLiteralLike(property) ? property.text : undefined);

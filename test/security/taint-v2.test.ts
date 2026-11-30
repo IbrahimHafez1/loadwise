@@ -129,6 +129,13 @@ test('request sources survive selected defaults, rest arguments and local destru
     ["function read(...parts: string[]) { exec(parts[0]); } read('local', req.body.label);", false],
     ['let label; ({ label } = { label: req.body.label }); exec(label);', true],
     ['let label; exec(label); ({ label } = { label: req.body.label });', false],
+    [
+      "function read(first: string, label = first) { exec(label); } read(req.body.label, 'local'); read('local');",
+      false,
+    ],
+    ["function read(...parts: string[]) { const [first] = parts; exec(first); } read('local', req.body.label);", false],
+    ["function read(...parts: string[]) { const [, next] = parts; exec(next); } read('local', req.body.label);", true],
+    ["let label; ({ label } = { label: req.body.label }); ({ label } = { label: 'local' }); exec(label);", false],
   ];
   for (const [body, expected] of cases)
     assert.deepEqual(routeLines(body, 'command-injection'), expected ? [6] : [], body);

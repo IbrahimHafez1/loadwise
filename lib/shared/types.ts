@@ -361,6 +361,7 @@ export interface TaintState {
   sinkKind: SinkKind;
   hops: number;
   summary?: SummaryState;
+  defaultCall?: { fn: ts.Node; call: ts.CallExpression };
 }
 
 /** The internal result of resolving an expression, before it becomes a public Trace. */
