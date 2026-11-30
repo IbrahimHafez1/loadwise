@@ -4,6 +4,7 @@ import { ts } from '../performance/engine/compiler.js';
 import { typeFromPackage } from '../performance/analysis/package-types.js';
 import { reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import { libraryCall } from './bindings.js';
+import { checkSsrfRedirectCall } from './redirect-settings.js';
 import { createFileContext } from './file-context.js';
 import { createTaint } from './taint/index.js';
 import { hotPathOf } from '../shared/analysis/hot-path-graph.js';
@@ -49,9 +50,6 @@ interface LocatedFinding extends Finding {
 const AUTH_CALL_PATTERN =
   /^(?:getSession|getServerSession|auth|currentUser|requireAuth|verifySession|getAuth|requireSession|requireUser|authenticate|authorize|validateSession|verifyAuth|ensureAuth|checkAuth|withAuth)$/i;
 const AUTH_HOC_PATTERN = /^(?:withAuth|authAction|authenticatedAction|protectedAction)$/i;
-const SSRF_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'request']);
-const URL_GUARD_PATTERN =
-  /(?:allow|whitelist|validateUrl|isAllowed|isValidUrl|isSafeUrl|assertSafe|checkUrl|allowedHost|ALLOWED_HOST)/i;
 const VM_UNSAFE_METHODS = new Set(['runInNewContext', 'runInThisContext', 'runInContext']);
 const VM2_CLASSES = new Set(['NodeVM', 'VM']);
 const JWT_WEAK_TOKENS = ['secret', 'password', 'changeme', '123456', 'default', 'testkey', 'qwerty'];
@@ -229,69 +227,6 @@ function checkServerActions(sourceFile: SourceFile, context: SecurityRuleContext
     }
     ts.forEachChild(node, visit);
   })(sourceFile);
-}
-
-function hasUrlValidationInScope(node: Node): boolean {
-  let current: Node | undefined = node.parent;
-  while (current && !ts.isSourceFile(current)) {
-    if (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current) || ts.isArrowFunction(current)) {
-      break;
-    }
-    current = current.parent;
-  }
-  const scope = current ?? node.getSourceFile();
-  return URL_GUARD_PATTERN.test(scope.getText());
-}
-
-function hasRedirectGuard(optionsExpr: Expression | undefined): boolean {
-  const unwrapped = unwrapExpr(optionsExpr);
-  if (!unwrapped || !ts.isObjectLiteralExpression(unwrapped)) return false;
-  const redirectVal = getStringLiteral(getProperty(unwrapped, 'redirect'));
-  if (redirectVal === 'manual' || redirectVal === 'error') return true;
-  const maxRedirects = unwrapExpr(getProperty(unwrapped, 'maxRedirects'));
-  if (maxRedirects && ts.isNumericLiteral(maxRedirects) && Number(maxRedirects.text) === 0) return true;
-  const followRedirect = getProperty(unwrapped, 'followRedirect');
-  if (isBooleanLiteral(followRedirect, false)) return true;
-  return false;
-}
-
-function checkSsrfRedirectCall(call: CallExpression, context: SecurityRuleContext): void {
-  const calleeName = getCalleeName(call);
-  const objName = getCalleeObjectName(call);
-  if (!calleeName) return;
-  let urlArg: Expression | undefined;
-  let optionsArg: Expression | undefined;
-
-  if (calleeName === 'fetch' && !objName) {
-    urlArg = call.arguments[0];
-    optionsArg = call.arguments[1];
-  } else if (
-    (calleeName === 'axios' && !objName) ||
-    (objName === 'axios' && SSRF_METHODS.has(calleeName)) ||
-    (calleeName === 'got' && !objName) ||
-    (objName === 'got' && SSRF_METHODS.has(calleeName)) ||
-    ((objName === 'http' || objName === 'https') && (calleeName === 'request' || calleeName === 'get'))
-  ) {
-    const first = unwrapExpr(call.arguments[0]);
-    if (first && ts.isObjectLiteralExpression(first)) {
-      urlArg = getProperty(first, 'url') ?? getProperty(first, 'href');
-      optionsArg = first;
-    } else {
-      urlArg = call.arguments[0];
-      optionsArg = call.arguments[1];
-    }
-  } else {
-    return;
-  }
-
-  if (!urlArg || isStaticStringLike(urlArg)) return;
-  if (hasRedirectGuard(optionsArg) || hasUrlValidationInScope(call)) return;
-  if (!context.taint.trace(urlArg, 'url')) return;
-  context.report(
-    call,
-    'ssrf-redirect-bypass',
-    'HTTP request with a dynamic URL does not disable HTTP redirects (`redirect: "manual"` / `"error"` or `maxRedirects: 0`), allowing SSRF allowlist bypasses via 3xx redirects.',
-  );
 }
 
 function resolveVmBinding(node: CallExpression | NewExpression, context: SecurityRuleContext) {
