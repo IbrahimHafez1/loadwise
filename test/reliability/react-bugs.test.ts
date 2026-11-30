@@ -2925,6 +2925,34 @@ test('react-state-mutated-in-place keeps aliases at the start of a settling reac
   );
 });
 
+test('react-state-mutated-in-place keeps a common withheld alias when all branches agree', () => {
+  const reports = (assignments: string, beforeMutation = '') =>
+    ruleIds(`${reactImport}declare function load(id: number): Promise<number>;
+      export function View() {
+        let [items, setItems] = useState<number[]>([]);
+        const [other] = useState<number[]>([]);
+        async function update(enabled: boolean) {
+          ${assignments}
+          await load(0)${beforeMutation}
+            .finally(() => { alias.push(1); })
+            .finally(() => { alias = []; setItems(items); });
+        }
+        return null;
+      }
+    `);
+  const same = 'let alias: number[]; if (enabled) alias = items; else alias = items;';
+  assert.deepEqual(reports(same), mutationRule);
+  assert.deepEqual(reports('let alias = items; if (enabled) alias = items;'), mutationRule);
+  for (const assignments of [
+    'let alias: number[]; if (enabled) alias = items; else alias = other;',
+    'let alias: number[]; if (enabled) alias = items; else alias = [];',
+    'let alias: number[]; if (enabled) alias = []; else alias = [];',
+    'let alias: number[] = []; if (enabled) alias = items;',
+  ])
+    assert.deepEqual(reports(assignments), [], assignments);
+  assert.deepEqual(reports(same, '.finally(() => { alias = []; })'), []);
+});
+
 test('react-state-mutated-in-place trusts a later setter write only when no earlier run is shown', () => {
   const mutation = 'items.push(item); setItems(items);';
   const replace = 'setItems = () => {};';
