@@ -57,11 +57,23 @@ const COMPLETING_OPERATORS = new Set([
   'takeUntilDestroyed',
   'take',
   'takeWhile',
-  'takeLast',
   'first',
-  'last',
   'single',
   'elementAt',
+]);
+const FLATTENING_OPERATORS = new Set([
+  'concatAll',
+  'concatMap',
+  'concatMapTo',
+  'exhaust',
+  'exhaustAll',
+  'exhaustMap',
+  'mergeAll',
+  'mergeMap',
+  'mergeMapTo',
+  'switchAll',
+  'switchMap',
+  'switchMapTo',
 ]);
 const ENDLESS_PACKAGES = ['@ngrx/store', '@angular/forms'];
 const COMPLETING_PACKAGES = ['@angular/common'];
@@ -79,6 +91,7 @@ const ON_PUSH_REASON =
   'OnPush skips checks for @Input objects that are mutated in place, so confirm the inputs are immutable or signal-driven first; zoneless apps do not need it.';
 
 type SubscriptionKind = 'endless' | 'unknown';
+type OperatorEffect = 'complete' | 'flatten';
 
 interface Leak {
   label: string;
@@ -88,28 +101,46 @@ interface Leak {
 // --- RxJS subscriptions
 // -------------------------------------------------------------------------------------
 
-// `source.pipe(a(), b()).asObservable()` -> the source expression plus the imported operator names
-// applied to it.
-function unwrapPipes(expression: Expression, checker: CheckerAdapter): { source: Expression; operatorNames: string[] } {
-  const operatorNames: string[] = [];
+// Keep the lifetime effects in pipeline order, including across separate pipe() calls.
+function unwrapPipes(
+  expression: Expression,
+  checker: CheckerAdapter,
+): { source: Expression; effects: OperatorEffect[] } {
+  const effects: OperatorEffect[] = [];
   let source = ts.skipOuterExpressions(expression);
   while (ts.isCallExpression(source) && ts.isPropertyAccessExpression(source.expression)) {
     const method = source.expression.name.text;
-    if (method === 'pipe') operatorNames.push(...importedOperatorNames(source.arguments, checker));
+    if (method === 'pipe') effects.unshift(...operatorEffects(source.arguments, checker));
     else if (method !== 'asObservable') break;
     source = ts.skipOuterExpressions(source.expression.expression);
   }
-  return { source, operatorNames };
+  return { source, effects };
 }
 
-function importedOperatorNames(pipeArguments: readonly Expression[], checker: CheckerAdapter): string[] {
-  const names: string[] = [];
+function operatorEffects(pipeArguments: readonly Expression[], checker: CheckerAdapter): OperatorEffect[] {
+  const effects: OperatorEffect[] = [];
   for (const argument of pipeArguments) {
     const operator = ts.skipOuterExpressions(argument);
-    const name = ts.isCallExpression(operator) && importedName(operator.expression, checker, RXJS_OPERATOR_MODULES);
-    if (name) names.push(name);
+    if (!ts.isCallExpression(operator)) continue;
+    const name = importedName(operator.expression, checker, RXJS_OPERATOR_MODULES);
+    if (!name) continue;
+    // RxJS implements a nonpositive takeLast count as an immediately completing stream.
+    if (COMPLETING_OPERATORS.has(name) || (name === 'takeLast' && isNonpositiveCount(operator.arguments[0]))) {
+      effects.push('complete');
+    } else if (FLATTENING_OPERATORS.has(name)) effects.push('flatten');
   }
-  return names;
+  return effects;
+}
+
+function isNonpositiveCount(argument: Expression | undefined): boolean {
+  if (!argument) return false;
+  const count = ts.skipOuterExpressions(argument);
+  if (ts.isNumericLiteral(count)) return Number(count.text) === 0;
+  return (
+    ts.isPrefixUnaryExpression(count) &&
+    count.operator === ts.SyntaxKind.MinusToken &&
+    ts.isNumericLiteral(count.operand)
+  );
 }
 
 function isRxjsSubject(source: Expression, checker: CheckerAdapter) {
@@ -142,9 +173,13 @@ function unmanagedSubscription(call: CallExpression, checker: CheckerAdapter): S
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'subscribe') return;
   if (!declaredInPackage(callee, checker, ['rxjs'])) return;
-  const { source, operatorNames } = unwrapPipes(callee.expression, checker);
-  if (operatorNames.some((name) => COMPLETING_OPERATORS.has(name))) return;
-  const kind = classifySource(source, checker);
+  const { source, effects } = unwrapPipes(callee.expression, checker);
+  let kind = classifySource(source, checker);
+  for (const effect of effects) {
+    if (effect === 'complete') kind = 'completing';
+    // Completing the outer stream can leave an active inner subscription.
+    else if (kind === 'completing') kind = 'unknown';
+  }
   return kind === 'completing' ? undefined : kind;
 }
 
@@ -433,7 +468,7 @@ function checkAngularClass(classNode: ClassDeclaration, context: PerformanceRule
     context.report(
       node,
       'angular-subscribe-without-cleanup',
-      'This RxJS `.subscribe()` inside an Angular component/directive has no `takeUntil` / `takeUntilDestroyed` operator and no `ngOnDestroy` unsubscribe, leaking memory and running callbacks after the component is destroyed. Prefer the `async` pipe, `toSignal()`, or `takeUntilDestroyed()`.',
+      'This RxJS `.subscribe()` inside an Angular component/directive can outlive the component. Prefer the `async` pipe, `toSignal()`, or place `takeUntilDestroyed()` after operators that create inner subscriptions.',
       kind === 'unknown' ? SUBSCRIBE_MAY_COMPLETE_REASON : undefined,
     );
   });
@@ -454,7 +489,16 @@ function scopeRegistersUnmount(scope: Node | undefined, checker: CheckerAdapter)
   walkAll(scope, (node: Node) => {
     if (!ts.isCallExpression(node)) return;
     const name = importedName(node.expression, checker, VUE_MODULES);
-    if (name === 'onUnmounted' || name === 'onBeforeUnmount' || name === 'onScopeDispose') registers = true;
+    if (name !== 'onUnmounted' && name !== 'onBeforeUnmount' && name !== 'onScopeDispose') return;
+    const cleanup = node.arguments[0] && ts.skipOuterExpressions(node.arguments[0]);
+    if (
+      cleanup &&
+      (ts.isArrowFunction(cleanup) || ts.isFunctionExpression(cleanup)) &&
+      ts.isBlock(cleanup.body) &&
+      cleanup.body.statements.every(ts.isEmptyStatement)
+    )
+      return;
+    if (cleanup) registers = true;
   });
   return registers;
 }
@@ -477,7 +521,7 @@ function checkVueMounted(call: CallExpression, context: PerformanceRuleContext) 
   context.report(
     call,
     'vue-watch-missing-cleanup',
-    `\`onMounted\` registers \`${leak.label}\` without a matching \`onUnmounted\` / \`onBeforeUnmount\` cleanup, leaking resources when the Vue component unmounts.`,
+    `\`onMounted\` registers \`${leak.label}\` without an apparent unmount cleanup, leaking resources when the Vue component unmounts. Release it with \`onUnmounted\` or \`onScopeDispose\`.`,
     leak.reason,
   );
 }
