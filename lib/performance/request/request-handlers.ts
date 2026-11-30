@@ -468,18 +468,31 @@ function isTransparent(node: Node): boolean {
   return TRANSPARENT_KINDS.some((kind) => ts[kind](node));
 }
 
-// True when `value` is returned from `handler` or passed to a response call, possibly after being
-// wrapped in an object or array, mapped, or stored in a local that is then returned. Stops at
-// nested callbacks.
-function reachesResponse(value: Node, handler: RequestHandlerFunction, depth = 0): boolean {
+function returnsFromHandler(parent: Node, value: Node, handler: RequestHandlerFunction): boolean {
+  if (ts.isReturnStatement(parent)) return ts.findAncestor(parent, ts.isFunctionLike) === handler;
+  return ts.isArrowFunction(parent) && parent.body === value && parent === handler;
+}
+
+function reachesResponse(value: Node, handler: RequestHandlerFunction): boolean {
   const fastify = fastifyRouteOption(handler) ?? fastifyHook(handler);
   if (fastify && FASTIFY_HOOKS_WITHOUT_REPLY.has(fastify)) return false;
   // Ordinary hooks continue the lifecycle on return. Only payload hooks forward a returned value.
   const sendsReturnValue = !fastify || fastify === 'handler' || FASTIFY_RESPONSE_TRANSFORMS.has(fastify);
+  return followsResponse(value, handler, sendsReturnValue, 0);
+}
+
+// True when `value` is returned from `handler` or passed to a response call, possibly after being
+// wrapped in an object or array, mapped, or stored in a local that is then returned. Stops at
+// nested callbacks.
+function followsResponse(
+  value: Node,
+  handler: RequestHandlerFunction,
+  sendsReturnValue: boolean,
+  depth: number,
+): boolean {
   let current = value;
   for (let parent = current.parent; parent; current = parent, parent = parent.parent) {
-    if (ts.isReturnStatement(parent)) return sendsReturnValue && ts.findAncestor(parent, ts.isFunctionLike) === handler;
-    if (ts.isArrowFunction(parent) && parent.body === current) return sendsReturnValue && parent === handler;
+    if (returnsFromHandler(parent, current, handler)) return sendsReturnValue;
     if (ts.isFunctionLike(parent)) return false;
     if (isTransparent(parent)) continue;
     if (ts.isConditionalExpression(parent) && parent.condition !== current) continue;
@@ -502,16 +515,25 @@ function reachesResponse(value: Node, handler: RequestHandlerFunction, depth = 0
       continue;
     }
     if (ts.isVariableDeclaration(parent) && parent.initializer === current) {
-      return ts.isIdentifier(parent.name) && depth < MAX_ALIAS_DEPTH && usesReachResponse(parent.name, handler, depth);
+      return (
+        ts.isIdentifier(parent.name) &&
+        depth < MAX_ALIAS_DEPTH &&
+        usesReachResponse(parent.name, handler, sendsReturnValue, depth)
+      );
     }
     return false;
   }
   return false;
 }
 
-function usesReachResponse(declaredName: Identifier, handler: RequestHandlerFunction, depth: number): boolean {
+function usesReachResponse(
+  declaredName: Identifier,
+  handler: RequestHandlerFunction,
+  sendsReturnValue: boolean,
+  depth: number,
+): boolean {
   return identifiersNamed(handler.body, declaredName.text, declaredName).some((use) =>
-    reachesResponse(use, handler, depth + 1),
+    followsResponse(use, handler, sendsReturnValue, depth + 1),
   );
 }
 
