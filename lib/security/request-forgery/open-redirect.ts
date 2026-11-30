@@ -138,7 +138,7 @@ function nestRedirectTarget(statement: ReturnStatement, context: SecurityRuleCon
 // A path that starts with one `/` and a literal character that is not `/` or `\` cannot leave the
 // site. A relative path such as `original?` also stays on the site: a scheme would need a `:`
 // before the first separator.
-const fixedPathStart = /^(?:\/[^/\\\t\r\n]|[\w.~-]+[/?#])/;
+const fixedPathStart = /^(?:\/[^/\\\t\r\n]|[^:/\\?#\s][^:/\\?#]*[/?#])/;
 const leadingSlashStrip = /^\^\[(?:\\?\/\\\\|\\\\\\?\/)\]\+/;
 const dependencyPath = /[\\/]node_modules[\\/]/;
 
@@ -186,6 +186,7 @@ function startsWithFixedConstant(template: TemplateExpression, context: Security
   if (!literal || !ts.isStringLiteralLike(literal)) return false;
   const prefix = literal.text + template.templateSpans[0].literal.text;
   if (fixedPathStart.test(prefix)) return true;
+  if (/^[a-z][a-z\d+.-]*:\/[^/\\\s]/i.test(prefix) && URL.canParse(prefix) && new URL(prefix).host === '') return true;
   const authority = /^[a-z][a-z\d+.-]*:\/\/(.*)$/is.exec(prefix);
   if (!authority || !URL.canParse(prefix)) return false;
   // In a custom deep link the first slash past an empty authority already starts its path.
