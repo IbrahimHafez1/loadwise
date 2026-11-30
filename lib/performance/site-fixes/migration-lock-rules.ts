@@ -1,7 +1,7 @@
 // Migration site-fix rules for indexes, constraints, transactions, lock timeouts and online
 // table rewrites.
 import { quoteIdentifier } from '../migrations/operations.js';
-import { parseMysqlStatements, tokenizeRange } from '../sql/mysql-tokens.js';
+import { mysqlOptionTokens, parseMysqlStatements, tokenizeRange } from '../sql/mysql-tokens.js';
 import { ts, ancestor, insertLinesBefore } from './helpers.js';
 import {
   IDENT,
@@ -192,9 +192,10 @@ function rewriteMysqlOptions(sql: string, separator: string): string | undefined
   let rewritten = sql;
   const missing: string[] = [];
   const replacements = [];
+  const options = mysqlOptionTokens(tokens);
   for (const [name, value, allowedValues] of ONLINE_MYSQL_OPTIONS) {
-    const option = tokens.findIndex((token) => token.type === 'word' && token.upper === name);
-    const current = tokens[option + (tokens[option + 1]?.value === '=' ? 2 : 1)];
+    const option = options.findIndex((token) => token.type === 'word' && token.upper === name);
+    const current = options[option + (options[option + 1]?.value === '=' ? 2 : 1)];
     if (option === -1) missing.push(`${name}=${value}`);
     else if (current?.type === 'word' && allowedValues.has(current.upper)) replacements.push({ ...current, value });
     else return;

@@ -450,4 +450,14 @@ describe('MySQL online DDL', () => {
     };
     assert.equal(build(finding, source), undefined);
   });
+
+  test('reads MySQL boundaries and keeps column expressions out of the option rewrite', () => {
+    const sql = 'ALTER TABLE orders ADD # reason; note\n COLUMN x INT, ADD CHECK (algorithm = copy);\n';
+    const { fixed } = fixSql(sql, 'migration-mysql-lock-unspecified', { dialect: 'mysql' });
+    assert.equal(
+      fixed,
+      'ALTER TABLE orders ADD # reason; note\n COLUMN x INT, ADD CHECK (algorithm = copy), ALGORITHM=INPLACE, LOCK=NONE;\n',
+    );
+    assert.deepEqual(ruleIds(checkSql(fixed, { dialect: 'mysql' })), []);
+  });
 });
