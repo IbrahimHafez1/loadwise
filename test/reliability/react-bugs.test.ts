@@ -2348,6 +2348,34 @@ test('react-state-mutated-in-place excludes deferred callback writes from finall
   );
 });
 
+test('react-state-mutated-in-place evaluates local instance fields at construction', () => {
+  const declaration = "class Local { size = items['push'](1); }";
+  assertFlowReports(
+    [`${declaration} new Local(); setItems(items);`, `${declaration} if (kind) { new Local(); setItems(items); }`],
+    [
+      `${declaration} setItems(items); new Local();`,
+      `${declaration} new Local(setItems(items));`,
+      `${declaration} setItems(items);`,
+      `new Local(); ${declaration} setItems(items);`,
+    ],
+  );
+});
+
+test('react-state-mutated-in-place does not move a forEach receiver failure past its callback', () => {
+  const getItem = 'const getItem = (): never => { throw 0; };';
+  const caught = (body: string) => `${getItem} try { ${body} } catch { setItems(items); }`;
+  assertFlowReports(
+    [
+      caught('[1].forEach(() => { items[0] = 1; throw 0; });'),
+      caught("items['push'](1); [getItem()].forEach(() => {});"),
+    ],
+    [
+      caught('[getItem()].forEach(() => { items[0] = 1; });'),
+      caught('[1].forEach(() => { items[0] = 1; }, getItem());'),
+    ],
+  );
+});
+
 test('react-state-mutated-in-place ignores what a caller rebinds after awaiting an async invocation', () => {
   const push = 'items.push(1);';
   const suspended = '(async () => { await 0; setItems(items); })()';

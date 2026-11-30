@@ -1,11 +1,11 @@
 // Which parts of a function run, in what order, and what may stop evaluation.
 import { ts } from '../performance/engine/compiler.js';
 import { immediateInvocation, neverEvaluatesRight, unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { memberSymbol, outermostWrapper } from './callback-completion.js';
+import { finishesAfterSingleForEachCallback, memberSymbol, outermostWrapper } from './callback-completion.js';
 import { readsGetter } from './react-state-aliases.js';
 import { isLoop, isStableBinding, mayThrow } from './react-state-setter.js';
 import { isAccess, isAssignmentOperator } from './source-helpers.js';
-import type { CallExpression, Expression, Node } from 'typescript';
+import type { CallExpression, Expression, NewExpression, Node } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
 
 // Whether evaluating `node` takes a value apart, as in `const { size } = value` or `[first] = list`.
@@ -35,6 +35,10 @@ function invokesPropertySetter(node: Node, checker: CheckerAdapter): boolean {
   const target = unwrapExpression(node.left);
   if (!isAccess(target)) return false;
   return memberSymbol(target, checker)?.declarations?.some(ts.isSetAccessorDeclaration) ?? false;
+}
+
+function mayThrowAfterEvaluation(node: Node, checker: CheckerAdapter): boolean {
+  return mayThrow(node) && !finishesAfterSingleForEachCallback(node, checker);
 }
 
 // Whether an operation reads a getter or evaluates an operand that can throw before the operation takes effect.
@@ -97,6 +101,29 @@ function forEachOperand(call: CallExpression, walk: (child: Node) => void) {
   for (const operand of operands) if (isFunction(operand)) walk(operand);
 }
 
+function localInstanceFieldInitializers(node: NewExpression, checker: CheckerAdapter): Expression[] {
+  const name = unwrapExpression(node.expression);
+  if (!ts.isIdentifier(name)) return [];
+  const declaration = checker.getSymbolAtLocation(name)?.declarations?.[0];
+  if (!declaration || !ts.isClassDeclaration(declaration) || !ts.isBlock(declaration.parent)) return [];
+  if (declaration.end > node.pos || declaration.heritageClauses?.length || declaration.modifiers?.length) return [];
+  const statement = ts.findAncestor(node, (ancestor) =>
+    ancestor.parent === declaration.parent ? true : ts.isFunctionLike(ancestor) ? 'quit' : undefined,
+  );
+  if (!statement || !isStableBinding(name, checker)) return [];
+  if (
+    declaration.members.some((member) => ts.isConstructorDeclaration(member) || member.modifiers?.some(ts.isDecorator))
+  )
+    return [];
+  return declaration.members.flatMap((member) =>
+    ts.isPropertyDeclaration(member) &&
+    member.initializer &&
+    !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static)
+      ? [member.initializer]
+      : [],
+  );
+}
+
 // A `for` increment runs after the body, although it is written before it.
 function forEachInRunningOrder(node: Node, walk: (child: Node) => void, checker: CheckerAdapter) {
   if (ts.isBinaryExpression(node) && neverEvaluatesRight(node, checker)) {
@@ -115,6 +142,8 @@ function forEachInRunningOrder(node: Node, walk: (child: Node) => void, checker:
   }
   if (!ts.isForStatement(node)) {
     ts.forEachChild(node, walk);
+    if (ts.isNewExpression(node))
+      for (const initializer of localInstanceFieldInitializers(node, checker)) walk(initializer);
     return;
   }
   for (const part of [node.initializer, node.condition, node.statement, node.incrementor]) if (part) walk(part);
@@ -170,6 +199,7 @@ export {
   guardOf,
   invokesPropertySetter,
   mayBeSkipped,
+  mayThrowAfterEvaluation,
   settlementMayThrowBeforeEffect,
 };
 export type { ExclusiveBranches };

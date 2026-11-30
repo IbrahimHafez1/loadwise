@@ -349,17 +349,40 @@ function isNeverCalled(callback: Node, checker: CheckerAdapter): boolean {
   return isBuiltInMethodCall(call, elementCallbackMethods, synchronousCallbackOwner, checker);
 }
 
+function literalForEachReceiver(call: CallExpression, checker: CheckerAdapter) {
+  if (call.flags & ts.NodeFlags.OptionalChain) return;
+  const callee = unwrapExpression(call.expression);
+  if (!isAccess(callee) || callee.flags & ts.NodeFlags.OptionalChain) return;
+  const receiver = unwrapExpression(callee.expression);
+  if (
+    ts.isArrayLiteralExpression(receiver) &&
+    isBuiltInMethodCall(call, arrayForEachMethods, synchronousCallbackOwner, checker)
+  )
+    return receiver;
+}
+
+function isPresentElement(element: Node): boolean {
+  return !ts.isOmittedExpression(element) && !ts.isSpreadElement(element);
+}
+
 // A built-in forEach over a literal containing an element calls its first argument before returning normally.
 function isCertainSynchronousCallback(callback: Node, checker: CheckerAdapter): boolean {
   const call = callReceivingCallback(callback);
-  if (!call || !isInvokedArgument(callback, call) || call.flags & ts.NodeFlags.OptionalChain) return false;
-  const callee = unwrapExpression(call.expression);
-  if (!isAccess(callee) || callee.flags & ts.NodeFlags.OptionalChain) return false;
-  const receiver = unwrapExpression(callee.expression);
+  if (!call || !isInvokedArgument(callback, call)) return false;
+  return literalForEachReceiver(call, checker)?.elements.some(isPresentElement) ?? false;
+}
+
+// Once the only callback returns, this forEach has no more elements to read or callbacks to invoke.
+function finishesAfterSingleForEachCallback(node: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isCallExpression(node)) return false;
+  const callback = unwrapExpression(node.arguments[0]);
+  if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return false;
+  const receiver = literalForEachReceiver(node, checker);
   return (
-    ts.isArrayLiteralExpression(receiver) &&
-    receiver.elements.some((element) => !ts.isOmittedExpression(element) && !ts.isSpreadElement(element)) &&
-    isBuiltInMethodCall(call, arrayForEachMethods, synchronousCallbackOwner, checker)
+    receiver?.elements.length === 1 &&
+    isPresentElement(receiver.elements[0]) &&
+    !isGenerator(callback) &&
+    !isAsync(callback)
   );
 }
 
@@ -613,6 +636,7 @@ export {
   callReceivingCallback,
   chainedReceiverOf,
   finishesBeforeCallerContinues,
+  finishesAfterSingleForEachCallback,
   fulfilledReceiverOf,
   isAsync,
   isAwaitedAsyncInvocation,

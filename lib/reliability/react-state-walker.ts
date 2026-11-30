@@ -34,6 +34,7 @@ import {
   guardOf,
   invokesPropertySetter,
   mayBeSkipped,
+  mayThrowAfterEvaluation,
   settlementMayThrowBeforeEffect,
 } from './react-state-order.js';
 import type { ExclusiveBranches } from './react-state-order.js';
@@ -451,7 +452,7 @@ function walkRunningCode(
       return;
     }
     // Before an `await` settles: when it rejects, what it was waiting for may not have run.
-    if (thrown && mayThrow(node)) for (const symbol of mutated) thrown.add(symbol);
+    if (thrown && mayThrowAfterEvaluation(node, checker)) for (const symbol of mutated) thrown.add(symbol);
     if (ts.isAwaitExpression(node)) settleAwait(node, outerPending);
     if (written) {
       mutated.add(written);
