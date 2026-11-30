@@ -64,6 +64,7 @@ function fixedVersion(vulnerabilities: OsvVulnerability[], name: string, install
     const entries = advisory.affected.filter((entry) => entry.name === name);
     if (!entries.length) return;
     for (const { ranges, versions } of entries) {
+      if (versions !== undefined && !Array.isArray(versions)) return;
       if (!ranges.length && !versions?.length) return;
       for (const version of versions ?? []) {
         const normalized = semver.valid(version);

@@ -500,6 +500,21 @@ test('dependency upgrades clear every OSV interval and explicit affected version
     assert.equal(finding.fixedVersion, undefined);
     assert.doesNotMatch(finding.message, /npm install|overrides/);
   }
+  const invalidVersions = vulnerability('INVALID-VERSIONS', {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        // The response and the disk cache are JSON outside the type system.
+        versions: JSON.parse('4'),
+        ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '2.5.0' }] }],
+      },
+    ],
+  });
+  const invalidOptions = scanOptionsFor(context, { 'alpha@1.0.0': [...records, invalidVersions] });
+  for (let read = 0; read < 2; read++) {
+    const report = await scanDependencies(root, invalidOptions);
+    assert.equal(findingOfPackage(report.findings, 'alpha').fixedVersion, undefined);
+  }
   const bounded = vulnerability('BOUNDED', {
     affected: [
       {
