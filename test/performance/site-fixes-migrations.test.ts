@@ -402,6 +402,22 @@ describe('lock timeouts', () => {
     );
     assert.deepEqual(ruleIds(checkCode(fixed)), []);
   });
+
+  test('places a timeout after a reset in the same TypeORM up()', () => {
+    const code = [
+      'export class M implements MigrationInterface {',
+      '  async up(queryRunner: QueryRunner): Promise<void> {',
+      `    await queryRunner.query("SET lock_timeout = '5s'"); await queryRunner.query('RESET lock_timeout'); await queryRunner.query('ALTER TABLE orders ADD COLUMN note text');`,
+      '  }',
+      '}',
+    ].join('\n');
+    const { fixed } = fixCode(code, 'migration-missing-lock-timeout');
+    assert.match(
+      fixed,
+      /RESET lock_timeout'\); await queryRunner\.query\("SET lock_timeout = '5s'"\); await queryRunner\.query\('ALTER TABLE/,
+    );
+    assert.deepEqual(ruleIds(checkCode(fixed)), []);
+  });
 });
 
 describe('MySQL online DDL', () => {

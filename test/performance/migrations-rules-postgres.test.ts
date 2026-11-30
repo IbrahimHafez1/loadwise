@@ -111,7 +111,7 @@ describe('Postgres locking rules', () => {
     assert.equal(findings.length, 1);
     assert.equal(findings[0].line, 2);
     assertFindingShape(findings[0]);
-    assert.match(findings[0].message, /Start the migration with `SET lock_timeout = '5s';`/);
+    assert.match(findings[0].message, /Before the affected DDL, run `SET lock_timeout = '5s';`/);
     assert.equal(findings[0].example.after, "SET lock_timeout = '5s'; ALTER TABLE orders ADD COLUMN note text");
   });
 
@@ -153,6 +153,119 @@ describe('Postgres locking rules', () => {
     const findings = checkSql(fixture('prisma-lock-timeout.sql'), 'prisma');
     assert.deepEqual(only(findings, 'migration-missing-lock-timeout'), []);
     assert.deepEqual(rules(findings), ['migration-index-not-concurrent']);
+  });
+
+  test('new-table suppression keeps qualified identifiers separate', () => {
+    for (const [created, altered] of [
+      ['staging.orders', 'public.orders'],
+      ['"sales.eu".orders', 'sales."eu.orders"'],
+      ['staging.orders', 'orders'],
+    ]) {
+      const create = `CREATE TABLE ${created} (old_val int);\n`;
+      const findings = checkSql(`${create}ALTER TABLE ${altered} DROP COLUMN old_val;`);
+      assert.deepEqual(rules(findings).sort(), ['migration-breaking-drop', 'migration-missing-lock-timeout']);
+      assert.deepEqual(rules(checkSql(`${create}ALTER TABLE ${created} DROP COLUMN old_val;`)), []);
+    }
+  });
+
+  test('schema-aware identity follows renames and keeps truncation local to the named table', () => {
+    assert.deepEqual(
+      rules(
+        checkSql(
+          'CREATE TABLE staging.orders (old_val int); ALTER TABLE staging.orders RENAME TO archive; ALTER TABLE staging.archive DROP COLUMN old_val;',
+        ),
+      ),
+      [],
+    );
+    const recreatedWrongSchema = checkSql(
+      withLockTimeout(
+        'BEGIN; ALTER TABLE public.orders RENAME TO archive; CREATE TABLE staging.orders (old_val int); COMMIT;',
+      ),
+    );
+    assert.equal(only(recreatedWrongSchema, 'migration-breaking-rename').length, 1);
+    const add = 'ALTER TABLE public.orders ADD COLUMN email text NOT NULL;';
+    assert.equal(
+      only(
+        checkSql(withLockTimeout(`BEGIN; TRUNCATE staging.orders; ${add} COMMIT;`)),
+        'migration-not-null-without-default',
+      ).length,
+      1,
+    );
+    assert.equal(
+      only(
+        checkSql(withLockTimeout(`BEGIN; TRUNCATE public.orders; ${add} COMMIT;`)),
+        'migration-not-null-without-default',
+      ).length,
+      0,
+    );
+    const changedSearchPath = checkSql(
+      'CREATE TABLE orders (old_val int); SET search_path TO public; ALTER TABLE orders DROP COLUMN old_val;',
+    );
+    assert.equal(only(changedSearchPath, 'migration-breaking-drop').length, 1);
+  });
+
+  test('diagnostic SQL quotes each component of a PostgreSQL relation', () => {
+    const [finding] = only(
+      checkSql(withLockTimeout('ALTER TABLE "sales.eu"."Order" ADD CONSTRAINT uq UNIQUE (id);')),
+      'migration-constraint-without-index',
+    );
+    assert.match(finding.example.after, /ON "sales.eu"\."Order"/);
+    assert.match(finding.example.after, /ALTER TABLE "sales.eu"\."Order"/);
+  });
+
+  test('multi-index and CASCADE drops retain the diagnostic without a concurrent rewrite', () => {
+    const specimens = [
+      'DROP INDEX IF EXISTS "sales.eu"."first.idx", sales."second idx";',
+      'DROP INDEX IF EXISTS sales."first.idx" CASCADE;',
+    ];
+    for (const sql of specimens) {
+      const [finding] = only(checkSql(sql), 'migration-index-not-concurrent');
+      assert.equal(finding.example.before, sql.slice(0, -1));
+      assert.doesNotMatch(finding.example.after, /DROP INDEX CONCURRENTLY IF EXISTS/);
+      assert.match(finding.suggestion, /maintenance window/);
+    }
+    const [single] = only(
+      checkSql('BEGIN; DROP INDEX IF EXISTS "sales.eu"."first.idx"; COMMIT;'),
+      'migration-index-not-concurrent',
+    );
+    assert.equal(single.example.after, 'DROP INDEX CONCURRENTLY IF EXISTS "sales.eu"."first.idx"');
+    assert.match(single.suggestion, /outside any `BEGIN/);
+  });
+
+  test('lock_timeout uses the effective value and transaction scope before each DDL', () => {
+    const alter = 'ALTER TABLE orders ADD COLUMN note text;';
+    for (const [configuration, line] of [
+      ["SET lock_timeout = '5s';\nRESET lock_timeout;", 3],
+      ["SET lock_timeout = '5s';\nSET lock_timeout TO DEFAULT;", 3],
+      ["SET lock_timeout = '5s';\nSELECT pg_catalog.set_config('lock_timeout', '0 min', false);", 3],
+      ["SELECT set_config('lock_timeout', '0', false);", 2],
+      ["SET LOCAL lock_timeout = '5s';", 2],
+      ["BEGIN;\nSET LOCAL lock_timeout = '5s';\nCOMMIT;", 4],
+      ["BEGIN;\nSET lock_timeout = '5s';\nROLLBACK;", 4],
+      ["BEGIN;\nSET LOCAL lock_timeout = '5s';\nCOMMIT AND CHAIN;", 4],
+      ["BEGIN;\nSAVEPOINT saved;\nSET LOCAL lock_timeout = '5s';\nROLLBACK TO saved;", 5],
+      ["SELECT 'set_config(''lock_timeout'', ''5s'', false)';", 2],
+    ] as const) {
+      assert.deepEqual(
+        only(checkSql(`${configuration}\n${alter}`), 'migration-missing-lock-timeout').map(({ line }) => line),
+        [line],
+        configuration,
+      );
+    }
+    for (const configuration of [
+      "SET lock_timeout = '5s';",
+      "SELECT pg_catalog.set_config('lock_timeout', '5s', false);",
+      "BEGIN;\nSET LOCAL lock_timeout = '5s';",
+      "BEGIN;\nSET lock_timeout = '5s';\nCOMMIT;",
+      "SET lock_timeout = '5s';\nBEGIN;\nSET LOCAL lock_timeout = 0;\nCOMMIT;",
+      "BEGIN;\nSET LOCAL lock_timeout = '5s';\nSAVEPOINT saved;\nSET LOCAL lock_timeout = 0;\nROLLBACK TO saved;",
+    ]) {
+      assert.deepEqual(
+        only(checkSql(`${configuration}\n${alter}`), 'migration-missing-lock-timeout'),
+        [],
+        configuration,
+      );
+    }
   });
 
   test('k12-style create-table-then-index is silent', () => {

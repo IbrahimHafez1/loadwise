@@ -2,14 +2,16 @@
 // caveat.
 
 import { containsPlaceholder, createFinding } from './operations.js';
+import { operationsWithoutLockTimeout } from './postgres-lock-timeout.js';
 import {
   createPostgresRegistry,
   hasValidatedNotNullCheck,
+  postgresTableIdentity,
   resolveDroppedIndexTable,
   recordOperation,
 } from './postgres-registry.js';
 import { notNullWithoutDefault, volatileDefault } from './rules-postgres-add-column.js';
-import { display, displaySql, holdsRows, isExistingTable } from './rules-postgres-shared.js';
+import { display, displaySql, displayTable, holdsRows, isExistingTable } from './rules-postgres-shared.js';
 import type {
   ColumnType,
   MigrationDialect,
@@ -87,7 +89,7 @@ function indexNotConcurrent(operation: MigrationOperation, unit: MigrationUnit):
   if (operation.kind === 'drop-index') return dropIndexNotConcurrent(operation, unit);
   if (operation.kind !== 'create-index' || operation.concurrent || operation.onlyParent) return null;
   if (!holdsRows(operation)) return null;
-  const table = display(operation.table);
+  const table = displayTable(operation);
   const label =
     '`' + (operation.builder ? displaySql(operation.sql) : displaySql(operation.sql).split(/\s+ON\s+/i)[0]) + '`';
   const fixedSql = concurrentIndexSql(operation);
@@ -107,23 +109,40 @@ function indexNotConcurrent(operation: MigrationOperation, unit: MigrationUnit):
 function dropIndexNotConcurrent(operation: MigrationOperation, unit: MigrationUnit): MigrationFinding | null {
   if (operation.concurrent || containsPlaceholder(operation.index)) return null;
   if (!isDropOfUnknownIndex(operation) && !holdsRows(operation)) return null;
-  const subject = operation.table ? `existing table \`${display(operation.table)}\`` : 'its table';
-  const fixedSql = operation.builder ? null : concurrentDropSql(operation);
-  const fix = operation.builder
-    ? builderConcurrentDropFix(unit.framework, operation)
-    : 'Use `' + displaySql(fixedSql) + '`';
+  const multiple = (operation.dropIndexes?.length ?? 0) > 1;
+  const subject = operation.table
+    ? `existing table \`${displayTable(operation)}\``
+    : multiple
+      ? 'the affected tables'
+      : 'its table';
+  const original = operation.sql?.trim().replace(/;$/, '') ?? '';
+  const fixedSql = concurrentDropSql(operation, original);
   const where = operation.inTransaction
     ? NON_TRANSACTIONAL_HOW[frameworkKey(unit.framework)]
     : 'in this migration, which already runs outside a transaction';
+  const fix = dropIndexAdvice(operation, unit.framework, fixedSql, where);
   return createFinding(operation, 'migration-index-not-concurrent', {
-    message: `\`${displaySql(operation.sql)}\` takes an ACCESS EXCLUSIVE lock on ${subject}, blocking reads and writes while it waits for running queries and while it drops. ${fix} ${where}. \`DROP INDEX CONCURRENTLY\` drops one index per statement and does not support \`CASCADE\`.`,
-    suggestion: `${fix} ${where}.`,
-    example: { before: displaySql(operation.sql), after: fixedSql ? displaySql(fixedSql) : fix },
+    message: `\`${original}\` takes an ACCESS EXCLUSIVE lock on ${subject}, blocking reads and writes while it waits for running queries and while it drops. ${fix}. \`DROP INDEX CONCURRENTLY\` drops one index per statement and does not support \`CASCADE\`.`,
+    suggestion: `${fix}.`,
+    example: { before: original, after: fixedSql ?? fix },
   });
 }
 
-function concurrentDropSql(operation: MigrationOperation): string | null {
-  return operation.sql === null ? null : operation.sql.replace(/^(\s*DROP\s+INDEX)\s+/i, '$1 CONCURRENTLY ');
+function concurrentDropSql(operation: MigrationOperation, sql: string): string | null {
+  if (operation.builder || operation.dropCascade || operation.dropIndexes?.length !== 1) return null;
+  const fixed = sql.replace(/^(DROP\s+INDEX)\s+/i, '$1 CONCURRENTLY ');
+  return fixed === sql ? null : fixed;
+}
+
+function dropIndexAdvice(
+  operation: MigrationOperation,
+  framework: string,
+  fixedSql: string | null,
+  where: string,
+): string {
+  if (operation.builder) return builderConcurrentDropFix(framework, operation) + ' ' + where;
+  if (fixedSql) return 'Use `' + fixedSql + '` ' + where;
+  return 'Review the affected indexes and plan the drop in a maintenance window';
 }
 
 function builderConcurrentDropFix(framework: string, operation: MigrationOperation): string {
@@ -133,7 +152,7 @@ function builderConcurrentDropFix(framework: string, operation: MigrationOperati
 }
 
 function builderConcurrentFix(framework: string, operation: MigrationOperation): string {
-  const table = display(operation.table);
+  const table = displayTable(operation);
   if (framework === 'sequelize')
     return "Pass `{ concurrently: true }` to `queryInterface.addIndex('" + operation.table + "', ...)`";
   if (framework === 'knex') return "Use `knex.raw('CREATE INDEX CONCURRENTLY ... ON " + table + " (...)')`";
@@ -186,25 +205,25 @@ function tableRewriteCommand(operation: MigrationOperation): MigrationFinding | 
 }
 
 function lockTimeoutFix(framework: string): string {
-  if (framework === 'typeorm') return `Start \`up()\` with \`await queryRunner.query("${LOCK_TIMEOUT_STATEMENT}")\``;
-  if (framework === 'knex') return `Start \`up()\` with \`await knex.raw("${LOCK_TIMEOUT_STATEMENT}")\``;
-  if (framework === 'mikro-orm') return `Start \`up()\` with \`this.addSql("${LOCK_TIMEOUT_STATEMENT}")\``;
+  if (framework === 'typeorm')
+    return `Before the affected DDL, run \`await queryRunner.query("${LOCK_TIMEOUT_STATEMENT}")\``;
+  if (framework === 'knex') return `Before the affected DDL, run \`await knex.raw("${LOCK_TIMEOUT_STATEMENT}")\``;
+  if (framework === 'mikro-orm') return `Before the affected DDL, run \`this.addSql("${LOCK_TIMEOUT_STATEMENT}")\``;
   if (framework === 'sequelize')
-    return `Start \`up()\` with \`await queryInterface.sequelize.query("${LOCK_TIMEOUT_STATEMENT}")\``;
-  return `Start the migration with \`${LOCK_TIMEOUT_STATEMENT}\``;
+    return `Before the affected DDL, run \`await queryInterface.sequelize.query("${LOCK_TIMEOUT_STATEMENT}")\``;
+  return `Before the affected DDL, run \`${LOCK_TIMEOUT_STATEMENT}\``;
 }
 
 // Once per file: the first statement that queues for a lock on an existing table with no
 // lock_timeout set before it.
 function missingLockTimeout(operations: MigrationOperation[], unit: MigrationUnit): MigrationFinding | null {
-  for (const operation of operations) {
-    if (operation.kind === 'set-lock-timeout') return null;
+  for (const operation of operationsWithoutLockTimeout(operations)) {
     if (!LOCK_TAKING_KINDS.has(operation.kind) || operation.concurrent) continue;
     if (!holdsRows(operation) && !isDropOfUnknownIndex(operation)) continue;
     const fix = lockTimeoutFix(unit.framework);
-    const lockTarget = operation.table ? `\`${display(operation.table)}\`` : 'its table';
+    const lockTarget = operation.table ? `\`${displayTable(operation)}\`` : 'its table';
     return createFinding(operation, 'migration-missing-lock-timeout', {
-      message: `\`${displaySql(operation.sql)}\` waits for a lock on ${lockTarget} with no \`lock_timeout\`, and every later query on that table queues behind the wait. ${fix} so a blocked DDL fails fast instead of queueing every query behind it, then retry. Skip this if the migration runner already sets \`lock_timeout\` on its connection.`,
+      message: `\`${displaySql(operation.sql)}\` waits for a lock on ${lockTarget} without a known positive \`lock_timeout\`, and every later query on that table queues behind the wait. ${fix} so a blocked DDL fails fast instead of queueing every query behind it, then retry. Verify the effective timeout on the connection that runs the DDL.`,
       suggestion: fix + '.',
       example: { before: displaySql(operation.sql), after: `${LOCK_TIMEOUT_STATEMENT} ${displaySql(operation.sql)}` },
     });
@@ -267,12 +286,12 @@ function columnTypeRewrite(
   if (operation.kind !== 'alter-column-type' || !holdsRows(operation)) return null;
   if (containsPlaceholder(operation.columnName) || containsPlaceholder(JSON.stringify(operation.type ?? null)))
     return null;
+  const tableIdentity = postgresTableIdentity(operation);
   const previous =
-    (operation.table === null ? undefined : registry.columnTypes.get(operation.table))?.get(operation.columnName) ??
-    null;
+    (tableIdentity === null ? undefined : registry.columnTypes.get(tableIdentity))?.get(operation.columnName) ?? null;
   const next = operation.type;
   if (previous && next && !operation.hasUsing && isSafeTypeChange(previous, next)) return null;
-  const table = display(operation.table);
+  const table = displayTable(operation);
   const column = display(operation.columnName);
   const change = previous && next ? ` from \`${typeText(previous)}\` to \`${typeText(next)}\`` : '';
   const label = operation.builder
@@ -302,8 +321,8 @@ function setNotNullScan(
 ): MigrationFinding | null {
   if (operation.kind !== 'set-not-null' || !holdsRows(operation)) return null;
   if (containsPlaceholder(operation.columnName)) return null;
-  if (hasValidatedNotNullCheck(registry, operation.table, operation.columnName)) return null;
-  const table = display(operation.table);
+  if (hasValidatedNotNullCheck(registry, operation)) return null;
+  const table = displayTable(operation);
   const column = display(operation.columnName);
   const constraint = display(`${operation.table}_${operation.columnName}_not_null`);
   const steps = `\`ALTER TABLE ${table} ADD CONSTRAINT ${constraint} CHECK (${column} IS NOT NULL) NOT VALID;\`, then in a later migration \`ALTER TABLE ${table} VALIDATE CONSTRAINT ${constraint};\` and \`SET NOT NULL\``;
@@ -331,7 +350,7 @@ function constraintLabel(operation: MigrationOperation): string {
 }
 
 function addedWithoutNotValid(operation: MigrationOperation): MigrationFinding {
-  const table = display(operation.table);
+  const table = displayTable(operation);
   const name = display(operation.constraintName ?? `${operation.table}_constraint`);
   const fix = operation.builder
     ? `Add it with a raw query ending in \`NOT VALID\`, then run \`ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};\` in a later migration`
@@ -382,7 +401,7 @@ function constraintNotValid(operation: MigrationOperation, unit: MigrationUnit):
 function constraintWithoutIndex(operation: MigrationOperation): MigrationFinding | null {
   if (operation.kind !== 'add-constraint' || operation.usingIndex || !holdsRows(operation)) return null;
   if (!operation.constraintType || !['unique', 'primary'].includes(operation.constraintType)) return null;
-  const table = display(operation.table);
+  const table = displayTable(operation);
   const kind = operation.constraintType === 'primary' ? 'PRIMARY KEY' : 'UNIQUE';
   const index = display(
     operation.constraintName ?? `${operation.table}_${operation.constraintType === 'primary' ? 'pkey' : 'key'}`,
@@ -404,7 +423,7 @@ function constraintWithoutIndex(operation: MigrationOperation): MigrationFinding
 }
 
 function dropTarget(operation: MigrationOperation, dialect: MigrationDialect): { label: string; subject: string } {
-  const table = display(operation.table, dialect);
+  const table = displayTable(operation, dialect);
   if (operation.kind === 'drop-table') return { label: `DROP TABLE ${table}`, subject: `\`${table}\`` };
   const column = display(operation.columnName, dialect);
   return { label: `DROP COLUMN ${column}`, subject: `\`${table}.${column}\`` };
@@ -429,7 +448,7 @@ function breakingRename(operation: MigrationOperation, unit: MigrationUnit): Mig
   if (!['rename-column', 'rename-table'].includes(operation.kind) || !isExistingTable(operation)) return null;
   if (operation.nameRecreatedInSameUnit) return null;
   const dialect = unit.dialect;
-  const table = display(operation.table, dialect);
+  const table = displayTable(operation, dialect);
   const isColumn = operation.kind === 'rename-column';
   const from = isColumn ? display(operation.columnName, dialect) : table;
   const to = display(operation.newName, dialect);

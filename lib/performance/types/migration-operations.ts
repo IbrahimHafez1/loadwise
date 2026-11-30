@@ -59,6 +59,9 @@ export interface OperationPosition {
 export interface OperationInit extends OperationPosition {
   kind: OperationKind;
   table?: string | null;
+  tableSchema?: string;
+  changesSearchPath?: boolean;
+  createIfAbsent?: boolean;
   columnName?: string | null;
   concurrent?: boolean;
   notValid?: boolean;
@@ -70,6 +73,14 @@ export interface OperationInit extends OperationPosition {
   sql?: string | null;
   newName?: string | null;
   index?: string | null;
+  indexSchema?: string;
+  dropIndexes?: { name: string; schema?: string }[];
+  dropCascade?: boolean;
+  lockTimeout?: { value: 'enabled' | 'disabled' | 'unknown'; scope: 'session' | 'local' | 'unknown' };
+  transactionRollback?: boolean;
+  transactionChain?: boolean;
+  savepointName?: string;
+  savepointAction?: 'create' | 'rollback' | 'release';
   unique?: boolean;
   constraintName?: string | null;
   constraintType?: ConstraintType | null;
