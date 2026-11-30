@@ -10,3 +10,5 @@ test/performance/integration/orms/verify.cjs
 .claude/
 # Test fixtures that must share the checkout's drive (see test/performance/index-coverage-migrations.test.ts)
 .test-tmp/
+# Local scratch artifacts and internal audit notes
+.scratch/

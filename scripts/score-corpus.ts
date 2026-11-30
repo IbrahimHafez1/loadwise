@@ -10,12 +10,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import * as perf from '../lib/performance/rule-ids.js';
-import * as rel from '../lib/reliability/rule-ids.js';
-import * as maint from '../lib/maintainability/rule-ids.js';
-import * as sec from '../lib/security/rule-ids.js';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
+import {
+  PILLARS,
+  registeredRules,
+  fixRuleIds,
+  classifyStatus,
+  buildScorecard,
+  formatCoverageSection,
+  formatScorecard,
+  formatScorecardFile,
+} from './scorecard.js';
+import type { LabelCounts } from './scorecard.js';
 
 const CORPUS_DIR = packagePath('bench', 'corpus');
 const MANIFEST_PATH = path.join(CORPUS_DIR, 'manifest.json');
@@ -23,32 +29,11 @@ const LABELS_DIR = path.join(CORPUS_DIR, 'labels');
 const SCORES_PATH = path.join(CORPUS_DIR, 'scores.json');
 const SCORECARD_PATH = path.join(CORPUS_DIR, 'scorecard.md');
 const FLOOR_EXCEPTIONS_PATH = path.join(CORPUS_DIR, 'precision-floor-exceptions.json');
-const LIB_DIR = path.join(import.meta.dirname, '..', 'lib');
 const PRECISION_FLOOR = 0.8;
 const MINIMUM_LABELS_FOR_FLOOR = 10;
-const MEASURED_LABEL_COUNT = 10;
-const PILLAR_LIB_DIRS: Record<string, string> = {
-  perf: path.join(LIB_DIR, 'performance'),
-  // The reliability rules the performance analyzer finds keep their fix builders beside it.
-  rel: path.join(LIB_DIR, 'performance'),
-  maint: path.join(LIB_DIR, 'maintainability'),
-  sec: path.join(LIB_DIR, 'security'),
-};
-const STATUS_ORDER = ['unmeasured', 'thin', 'measured'];
 const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 1024 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 30 * 1000;
-const PRETTIER_BIN = path.join(
-  path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json'))),
-  'bin',
-  'prettier.cjs',
-);
-const PILLARS: Record<string, string> = {
-  perf: 'performance',
-  rel: 'reliability',
-  maint: 'maintainability',
-  sec: 'security',
-};
 const CORPUS_PATH_MARKER = 'loadwise-corpus/';
 const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'concurrency', 'min-precision']);
 const RULE_COLUMN_WIDTH = 52;
@@ -143,32 +128,6 @@ interface ScanJob {
   name: string;
   repoDir: string;
   pillar: string;
-}
-
-interface LabelCounts {
-  tp: number;
-  fp: number;
-  missed: number;
-}
-
-type RuleStatus = 'unmeasured' | 'thin' | 'measured';
-
-interface RegisteredPillar {
-  ruleIds: string[];
-  impactByRule: Record<string, string>;
-}
-
-interface ScorecardRow {
-  pillar: string;
-  ruleId: string;
-  impact: string;
-  tp: number;
-  fp: number;
-  missed: number;
-  precision: number | null;
-  recall: number | null;
-  hasFix: boolean;
-  status: RuleStatus;
 }
 
 function parseArgs(argv: readonly string[]): ScoreOptions {
@@ -432,30 +391,6 @@ function readAllLabels(): Label[] {
     .flatMap((name) => readJson<Label[]>(path.join(LABELS_DIR, name)));
 }
 
-function registeredRules(): Record<string, RegisteredPillar> {
-  return {
-    perf: { ruleIds: [...perf.knownRules], impactByRule: perf.impactByRule },
-    rel: { ruleIds: [...rel.knownRules], impactByRule: rel.impactByRule },
-    maint: { ruleIds: [...maint.knownRules], impactByRule: maint.impactByRule },
-    sec: { ruleIds: sec.securityRules, impactByRule: sec.impactByRule },
-  };
-}
-
-// Fix builders are exported by rule id from each pillar's site-fixes modules (see
-// lib/*/site-fix.cjs).
-async function fixRuleIds(pillar: string): Promise<Set<string>> {
-  const directory = path.join(PILLAR_LIB_DIRS[pillar], 'site-fixes');
-  const ruleIds = new Set<string>();
-  for (const name of fs.readdirSync(directory).filter((file) => file.endsWith('.js'))) {
-    const loaded: { default?: Record<string, unknown> } = await import(pathToFileURL(path.join(directory, name)).href);
-    const builders = loaded.default ?? loaded;
-    for (const [ruleId, build] of Object.entries(builders)) {
-      if (typeof build === 'function') ruleIds.add(ruleId);
-    }
-  }
-  return ruleIds;
-}
-
 function countLabels(labels: readonly Label[]): Record<string, LabelCounts> {
   const counts: Record<string, LabelCounts> = {};
   for (const { pillar, ruleId, verdict } of labels) {
@@ -465,79 +400,6 @@ function countLabels(labels: readonly Label[]): Record<string, LabelCounts> {
   return counts;
 }
 
-function classifyStatus(labelTotal: number): RuleStatus {
-  if (labelTotal === 0) return 'unmeasured';
-  return labelTotal >= MEASURED_LABEL_COUNT ? 'measured' : 'thin';
-}
-
-function buildScorecard(
-  registry: Record<string, RegisteredPillar>,
-  labelCounts: Record<string, LabelCounts>,
-  storedRules: Record<string, Pick<RuleStats, 'precision' | 'recall'>>,
-  fixIdsByPillar: Record<string, ReadonlySet<string>>,
-): Record<string, ScorecardRow[]> {
-  const scorecard: Record<string, ScorecardRow[]> = {};
-  for (const [pillar, { ruleIds, impactByRule }] of Object.entries(registry)) {
-    scorecard[pillar] = ruleIds.map((ruleId) => {
-      const key = ruleKey(pillar, ruleId);
-      const { tp, fp, missed } = labelCounts[key] ?? { tp: 0, fp: 0, missed: 0 };
-      return {
-        pillar,
-        ruleId,
-        impact: impactByRule[ruleId] ?? '-',
-        tp,
-        fp,
-        missed,
-        precision: storedRules[key]?.precision ?? null,
-        recall: storedRules[key]?.recall ?? null,
-        hasFix: fixIdsByPillar[pillar].has(ruleId),
-        status: classifyStatus(tp + fp + missed),
-      };
-    });
-  }
-  return scorecard;
-}
-
-// Unmeasured rules first, then the lowest precision; rules without a precision follow the measured
-// ones.
-function compareScorecardRows(left: ScorecardRow, right: ScorecardRow): number {
-  const statusGap = Number(right.status === 'unmeasured') - Number(left.status === 'unmeasured');
-  if (statusGap !== 0) return statusGap;
-  const leftPrecision = left.precision ?? Infinity;
-  const rightPrecision = right.precision ?? Infinity;
-  if (leftPrecision !== rightPrecision) return leftPrecision < rightPrecision ? -1 : 1;
-  return left.ruleId.localeCompare(right.ruleId);
-}
-
-const percentText = (value: number | null): string => (value === null ? '-' : `${(value * 100).toFixed(0)}%`);
-
-function statusSummary(rows: readonly ScorecardRow[]): string {
-  const counts: Record<string, number> = Object.fromEntries(STATUS_ORDER.map((status) => [status, 0]));
-  for (const row of rows) counts[row.status]++;
-  return `${rows.length} rules: ${counts.measured} measured, ${counts.thin} thin, ${counts.unmeasured} unmeasured`;
-}
-
-function formatScorecard(scorecard: Record<string, ScorecardRow[]>): string {
-  const header = '| Rule | Impact | TP | FP | Missed | Precision | Recall | Fix | Status |';
-  const divider = '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |';
-  const sections = Object.entries(scorecard).map(([pillar, rows]) => {
-    const lines = [...rows].sort(compareScorecardRows).map((row) => {
-      const cells: (string | number)[] = [
-        row.ruleId,
-        row.impact,
-        row.tp,
-        row.fp,
-        row.missed,
-        percentText(row.precision),
-      ];
-      cells.push(percentText(row.recall), row.hasFix ? 'yes' : 'no', row.status);
-      return `| ${cells.join(' | ')} |`;
-    });
-    return [`## ${pillar}`, '', statusSummary(rows), '', header, divider, ...lines].join('\n');
-  });
-  return ['# Rule scorecard', '', ...sections].join('\n\n') + '\n';
-}
-
 async function writeScorecard(): Promise<number> {
   const registry = registeredRules();
   const entries = await Promise.all(
@@ -545,12 +407,14 @@ async function writeScorecard(): Promise<number> {
   );
   const fixIdsByPillar = Object.fromEntries(entries);
   const stored = readJson<StoredScores>(SCORES_PATH);
-  const scorecard = buildScorecard(registry, countLabels(readAllLabels()), stored.rules, fixIdsByPillar);
-  fs.writeFileSync(SCORECARD_PATH, formatScorecard(scorecard));
+  const manifest = readJson<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
+  const repoNames = manifest.repos.map((repo) => repo.name);
+  const scanned = stored.scanned ?? [];
+  const scorecard = buildScorecard(registry, countLabels(readAllLabels()), stored.rules, fixIdsByPillar, scanned);
+  fs.writeFileSync(SCORECARD_PATH, formatScorecard(scorecard, { repoNames, scanned }));
   // The project's own Prettier aligns the tables, so a fresh scorecard passes `npm run
   // format:check`.
-  const prettier = spawnSync(process.execPath, [PRETTIER_BIN, '--write', SCORECARD_PATH], { encoding: 'utf8' });
-  if (prettier.status !== 0) throw new Error(`prettier failed on the scorecard: ${prettier.stderr}`);
+  formatScorecardFile(SCORECARD_PATH);
   console.log(`Wrote ${path.relative(process.cwd(), SCORECARD_PATH)}`);
   return 0;
 }
@@ -680,6 +544,8 @@ export {
   labelStates,
   classifyStatus,
   buildScorecard,
+  formatCoverageSection,
+  formatScorecard,
   findBelowFloor,
   parseArgs,
   parseMinPrecision,

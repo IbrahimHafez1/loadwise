@@ -9,6 +9,7 @@ import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.
 const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
 const EVENT_REMOVE_METHODS = new Set(['off', 'removeListener', 'removeEventListener']);
 const LIFECYCLE_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'onMounted', 'onBeforeMount']);
+const UNMOUNT_HOOKS = new Set(['onBeforeUnmount', 'onUnmounted']);
 const REQUEST_SCOPED_EMITTERS = new Set([
   'req',
   '_req',
@@ -61,6 +62,20 @@ function hasListenerCleanup(scope: Node): boolean {
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
       EVENT_REMOVE_METHODS.has(node.expression.name.text),
+    false,
+  );
+}
+
+function hasUnmountCleanup(enclosingFn: Node): boolean {
+  return containsMatchingNode(
+    enclosingFn,
+    (node) => {
+      if (!ts.isCallExpression(node)) return false;
+      const callee = ts.skipOuterExpressions(node.expression);
+      if (!ts.isIdentifier(callee) || !UNMOUNT_HOOKS.has(callee.text)) return false;
+      const [callback] = node.arguments;
+      return callback !== undefined && hasListenerCleanup(callback);
+    },
     false,
   );
 }
@@ -179,6 +194,10 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   }
   const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);
   if (cleanupScope && hasListenerCleanup(cleanupScope)) return;
+  if (hook) {
+    const enclosingFn = ts.findAncestor(hook.parent, ts.isFunctionLike);
+    if (enclosingFn && hasUnmountCleanup(enclosingFn)) return;
+  }
   context.report(
     call,
     'node-event-listener-leak',

@@ -82,17 +82,46 @@ function respawnIfHeapTooSmall(commandArgs: readonly string[]): boolean {
   return true;
 }
 
-function runMain(commandArgs: readonly string[]): void {
+async function runMain(rawArgs: readonly string[]): Promise<void> {
+  const reportCrashesFlag = rawArgs.includes('--report-crashes');
+  const commandArgs = reportCrashesFlag ? rawArgs.filter((arg) => arg !== '--report-crashes') : rawArgs;
+  const command = commandArgs[0] ?? 'check';
+  const crashReportingRequested =
+    reportCrashesFlag ||
+    Boolean(process.env.LOADWISE_SENTRY_DSN) ||
+    process.env.LOADWISE_CRASH_REPORTS === '1' ||
+    process.env.LOADWISE_CRASH_REPORTS === 'true';
+
+  if (crashReportingRequested) {
+    const { installGlobalCrashHandlers, resolveCrashReportTarget } = await import('../lib/shared/system/sentry.js');
+    installGlobalCrashHandlers(command, resolveCrashReportTarget({ flagEnabled: reportCrashesFlag }));
+  }
+
   main(commandArgs)
     .then(async (code) => {
       process.exitCode = code;
       (await import('../lib/shared/agent/agent-session.js')).promptReview(commandArgs);
     })
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
       console.error(terminalSafe(error instanceof Error ? error.message : String(error)));
+      const { isExpectedCliError, reportCrash, resolveCrashReportTarget } =
+        await import('../lib/shared/system/sentry.js');
+      if (!isExpectedCliError(error)) {
+        const target = resolveCrashReportTarget({ flagEnabled: reportCrashesFlag });
+        if (target) {
+          const sent = await reportCrash(error, command, target);
+          if (sent) {
+            console.error('Sent a sanitized crash report to Loadwise (no source code or file paths).');
+          }
+        } else {
+          console.error(
+            'Unexpected Loadwise error. Re-run with --report-crashes (or LOADWISE_CRASH_REPORTS=1) to send a sanitized crash report (no source code or file paths).',
+          );
+        }
+      }
       process.exitCode = 2;
     });
 }
 
 const args = process.argv.slice(2);
-if (!respawnIfHeapTooSmall(args)) runMain(args);
+if (!respawnIfHeapTooSmall(args)) void runMain(args);

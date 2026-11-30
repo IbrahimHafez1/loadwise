@@ -49,6 +49,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
+        env:
+          LOADWISE_SENTRY_DSN: ${{ secrets.LOADWISE_SENTRY_DSN }}
 
   # Windows is the slowest runner, so its tests are split across three jobs. It runs the newest Node only; Node-version
   # differences already show on Ubuntu.
@@ -69,6 +71,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
+        env:
+          LOADWISE_SENTRY_DSN: ${{ secrets.LOADWISE_SENTRY_DSN }}
 
   # macOS has case-insensitive paths, /private/var temp folders and its own native TypeScript binary, so it runs the
   # whole suite, split across two jobs, and the native engine's performance tests in a third. Two shards rather than
@@ -90,6 +94,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/2
+        env:
+          LOADWISE_SENTRY_DSN: ${{ secrets.LOADWISE_SENTRY_DSN }}
 
   macos-native-engine:
     name: performance tests on the native engine (macos-latest)

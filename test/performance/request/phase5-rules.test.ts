@@ -335,6 +335,22 @@ test('node-event-listener-leak keeps findings when a sibling script can mutate a
   assert.equal(listenerFindings(`${setup} { ${list} ${register} }`).length, 0);
 });
 
+test('node-event-listener-leak ignores lifecycle hooks cleaned up by a sibling unmount hook in the same composable', () => {
+  const source = `declare function onMounted(fn: () => void): void;
+  declare function onBeforeUnmount(fn: () => void): void;
+  declare const scroller: { addEventListener(e: string, fn: () => void): void; removeEventListener(e: string, fn: () => void): void };
+  export function useScroller() {
+    const onScroll = () => {};
+    onMounted(() => {
+      scroller.addEventListener('scroll', onScroll);
+    });
+    onBeforeUnmount(() => {
+      scroller.removeEventListener('scroll', onScroll);
+    });
+  }`;
+  assert.equal(lint(source).filter((finding) => finding.ruleId === 'node-event-listener-leak').length, 0);
+});
+
 // --- 6. json-stringify-in-loop -------------------------------------------------------------------
 
 test('json-stringify-in-loop flags JSON.stringify inside statement and array loops', () => {
@@ -364,6 +380,24 @@ test('json-stringify-in-loop ignores per-item mapping, push and write output', (
     return lines;
   }`;
   assert.equal(lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop ignores per-item object/conditional mapping while flagging invariant fields', () => {
+  const perItem = `export function formatLogs(logs: { headers: unknown; body: unknown }[]) {
+    return logs.map((log) => ({
+      headers: JSON.stringify(log.headers),
+      body: log.body ? JSON.stringify(log.body) : null,
+    }));
+  }`;
+  assert.equal(lint(perItem).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+
+  const invariant = `export function attachShared(items: { id: string }[], shared: object) {
+    return items.map((item) => ({
+      id: item.id,
+      meta: JSON.stringify(shared),
+    }));
+  }`;
+  assert.equal(lint(invariant).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 1);
 });
 
 test('json-stringify-in-loop leaves locally shadowed JSON implementations alone', () => {

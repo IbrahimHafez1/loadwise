@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {
   MINIMUM_LABELS_FOR_FLOOR,
   PRECISION_FLOOR,
+  buildScorecard,
   classifyStatus,
   countDeltas,
   findBelowFloor,
   findBelowMinPrecision,
   findRegressions,
+  formatCoverageSection,
   labelStates,
   main,
   normalizeFile,
@@ -168,4 +173,73 @@ test('findBelowMinPrecision flags rules and overall precision below the threshol
   assert.deepEqual(findBelowMinPrecision(rules, 0.75), []);
   assert.deepEqual(findBelowMinPrecision(rules, 0.8), ['perf/b']);
   assert.deepEqual(findBelowMinPrecision(rules, 0.88), ['perf/b', 'overall']);
+});
+
+test('buildScorecard aligns active TP/FP/Missed with stored precision and marks not-scanned pillars', () => {
+  const scorecard = buildScorecard(
+    {
+      perf: {
+        ruleIds: ['reduce-copy-accumulator', 'unlabelled-rule'],
+        impactByRule: { 'reduce-copy-accumulator': 'medium', 'unlabelled-rule': 'low' },
+      },
+      rel: { ruleIds: ['pg-transaction-on-pool'], impactByRule: { 'pg-transaction-on-pool': 'critical' } },
+    },
+    {
+      'perf/reduce-copy-accumulator': { tp: 6, fp: 22, missed: 1 },
+      'rel/pg-transaction-on-pool': { tp: 2, fp: 0, missed: 0 },
+    },
+    {
+      'perf/reduce-copy-accumulator': { tp: 6, fp: 3, missed: 1, precision: 0.6667, recall: 0.8571 },
+    },
+    { perf: new Set(['reduce-copy-accumulator']), rel: new Set() },
+    ['demo.perf'],
+  );
+
+  assert.deepEqual(scorecard.perf[0], {
+    pillar: 'perf',
+    ruleId: 'reduce-copy-accumulator',
+    impact: 'medium',
+    tp: 6,
+    fp: 3,
+    missed: 1,
+    labels: 29,
+    precision: 0.6667,
+    recall: 0.8571,
+    hasFix: true,
+    status: 'measured',
+  });
+  assert.equal(scorecard.perf[1]?.status, 'unmeasured');
+  assert.equal(scorecard.rel[0]?.status, 'not-scanned');
+  assert.equal(scorecard.rel[0]?.labels, 2);
+  assert.equal(scorecard.rel[0]?.tp, 0);
+});
+
+test('formatCoverageSection reports all 5 checkers and skipped repos', () => {
+  const lines = formatCoverageSection(
+    ['repo-a', 'repo-b'],
+    ['repo-a.perf', 'repo-a.maint', 'repo-b.maint', 'repo-a.sec', 'repo-b.sec'],
+  );
+  const text = lines.join('\n');
+  assert.match(text, /\| perf \| 1\/2 \| repo-b \|/);
+  assert.match(text, /\| rel \| 0\/2 \| all \(checker not scanned in stored scores\.json\) \|/);
+  assert.match(text, /\| a11y \| 0\/2 \| all \(checker not scanned in stored scores\.json\) \|/);
+});
+
+test('main skips missing repos and wrong-commit checkouts in json mode', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-test-'));
+  const oldLog = console.log;
+  let captured = '';
+  console.log = (msg: unknown) => {
+    captured += String(msg);
+  };
+  try {
+    const code = await main(['--corpus', tmpDir, '--repos', 'cal.com', '--json']);
+    assert.equal(code, 0);
+    const parsed = JSON.parse(captured);
+    assert.deepEqual(parsed.scanned, []);
+    assert.match(parsed.skipped[0] ?? '', /cal\.com: HEAD unavailable differs from pin/);
+  } finally {
+    console.log = oldLog;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
