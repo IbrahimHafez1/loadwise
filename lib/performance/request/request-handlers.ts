@@ -1,6 +1,7 @@
 // Shared by the rules that only matter when the work happens for a request: which function is a
 // request handler, and whether a value ends up in its response.
 import { ts } from '../engine/compiler.js';
+import { isProvenFastifyReceiver } from './fastify-receivers.js';
 import type {
   CallExpression,
   Expression,
@@ -48,7 +49,21 @@ const USE_SERVER_DIRECTIVE = 'use server';
 const HONO_MODULE = /^@?hono(?:[/-]|$)/;
 const FASTIFY_MODULE = /^(?:fastify|@fastify\/|fastify-)/;
 const ROUTE_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'head', 'options', 'on', 'route']);
-const FASTIFY_HANDLER_OPTIONS = new Set(['handler', 'preHandler', 'onRequest', 'preValidation', 'preParsing']);
+const LEGACY_FASTIFY_OPTIONS = new Set(['handler', 'preHandler', 'onRequest', 'preValidation', 'preParsing']);
+const FASTIFY_REQUEST_HOOKS = new Set([
+  'onRequest',
+  'preParsing',
+  'preValidation',
+  'preHandler',
+  'preSerialization',
+  'onError',
+  'onSend',
+  'onResponse',
+  'onTimeout',
+  'onRequestAbort',
+]);
+const FASTIFY_RESPONSE_TRANSFORMS = new Set(['preSerialization', 'onSend']);
+const FASTIFY_HOOKS_WITHOUT_REPLY = new Set(['onError', 'onResponse', 'onTimeout', 'onRequestAbort']);
 const TYPED_REQUEST_PARAMETERS = new Set(['FastifyRequest', 'NextApiRequest']);
 const HONO_CONTEXT_NAME = 'c';
 const HONO_CONTEXT_MEMBERS = new Set(['req', 'json', 'text', 'html']);
@@ -97,13 +112,47 @@ function isFunctionLikeDeclaration(node: Node): node is FunctionLikeDeclaration 
   );
 }
 
-function hasDecoratorNamed(node: FunctionLikeDeclaration, names: ReadonlySet<string>): boolean {
-  return !!node.modifiers?.some(
-    (modifier) =>
-      ts.isDecorator(modifier) &&
-      ts.isCallExpression(modifier.expression) &&
-      ts.isIdentifier(modifier.expression.expression) &&
-      names.has(modifier.expression.expression.text),
+const nestRouteImports = new WeakMap<SourceFile, { aliases: Set<string>; namespaces: Set<string> }>();
+
+function nestBindings(file: SourceFile) {
+  const cached = nestRouteImports.get(file);
+  if (cached) return cached;
+  const aliases = new Set<string>();
+  const namespaces = new Set<string>();
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier)) continue;
+    const module = statement.moduleSpecifier.text;
+    if (module !== '@nestjs/common' && module !== '@nestjs/graphql') continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (statement.importClause?.isTypeOnly || !bindings) continue;
+    if (ts.isNamespaceImport(bindings)) {
+      namespaces.add(bindings.name.text);
+      continue;
+    }
+    for (const item of bindings.elements) {
+      if (item.isTypeOnly) continue;
+      if (ROUTE_DECORATORS.has((item.propertyName ?? item.name).text)) aliases.add(item.name.text);
+    }
+  }
+  const result = { aliases, namespaces };
+  nestRouteImports.set(file, result);
+  return result;
+}
+
+function isRouteDecorator(modifier: Node): boolean {
+  if (!ts.isDecorator(modifier) || !ts.isCallExpression(modifier.expression)) return false;
+  const callee = modifier.expression.expression;
+  if (ts.isIdentifier(callee) && ROUTE_DECORATORS.has(callee.text)) return true;
+  // File-level classes can use renamed or namespaced Nest imports without the packages being installed.
+  const declaration = modifier.parent.parent;
+  if (!ts.isClassDeclaration(declaration) || !ts.isSourceFile(declaration.parent)) return false;
+  const { aliases, namespaces } = nestBindings(declaration.parent);
+  if (ts.isIdentifier(callee)) return aliases.has(callee.text);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    namespaces.has(callee.expression.text) &&
+    ROUTE_DECORATORS.has(callee.name.text)
   );
 }
 
@@ -262,14 +311,25 @@ function isHonoHandler(node: Node): boolean {
   return looksLikeHono && usesHonoContext(node, contextName);
 }
 
-function isFastifyRouteOption(node: FunctionLikeDeclaration): boolean {
-  const property = ts.isMethodDeclaration(node) ? node : node.parent;
-  if (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) return false;
-  if (!ts.isIdentifier(property.name) || !FASTIFY_HANDLER_OPTIONS.has(property.name.text)) return false;
+function fastifyRouteOption(node: FunctionLikeDeclaration): string | undefined {
+  let value: Node = ts.isMethodDeclaration(node) ? node : node.parent;
+  const array = ts.isArrayLiteralExpression(value);
+  if (array) value = value.parent;
+  const property = value;
+  if (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) return;
+  if (!ts.isIdentifier(property.name) && !ts.isStringLiteralLike(property.name)) return;
+  if (!FASTIFY_REQUEST_HOOKS.has(property.name.text) && (array || property.name.text !== 'handler')) return;
   const options = property.parent;
   const call = ts.isObjectLiteralExpression(options) && options.parent;
-  if (!call || !isMemberCall(call)) return false;
-  return ROUTE_METHODS.has(call.expression.name.text) && isFastifyReceiver(call);
+  if (!call || !isMemberCall(call)) return;
+  if (!ROUTE_METHODS.has(call.expression.name.text)) return;
+  const name = property.name.text;
+  // New hook shapes need actual receiver evidence. The old route shapes keep their existing coverage.
+  const fastify =
+    array || !LEGACY_FASTIFY_OPTIONS.has(name)
+      ? isProvenFastifyReceiver(call.expression.expression)
+      : isFastifyReceiver(call);
+  return fastify ? name : undefined;
 }
 
 function isFastifyReceiver(call: MethodCall): boolean {
@@ -277,9 +337,22 @@ function isFastifyReceiver(call: MethodCall): boolean {
   return importsModule(call, FASTIFY_MODULE) || (ts.isIdentifier(receiver) && receiver.text === 'fastify');
 }
 
+function fastifyHook(node: FunctionLikeDeclaration): string | undefined {
+  const call = node.parent;
+  if (!isMemberCall(call) || call.expression.name.text !== 'addHook') return;
+  const [name, callback] = call.arguments;
+  return !!name &&
+    ts.isStringLiteralLike(name) &&
+    FASTIFY_REQUEST_HOOKS.has(name.text) &&
+    callback === node &&
+    isProvenFastifyReceiver(call.expression.expression)
+    ? name.text
+    : undefined;
+}
+
 function isFastifyHandler(node: Node): boolean {
   if (!isFunctionLikeDeclaration(node)) return false;
-  if (isFastifyRouteOption(node)) return true;
+  if (fastifyRouteOption(node) || fastifyHook(node)) return true;
   const call = routeCall(node);
   if (!call || !node.parameters.length || call.expression.name.text === 'use') return false;
   return hasRoutePath(call, node) && isFastifyReceiver(call);
@@ -337,7 +410,8 @@ const requestHandlerCache = new WeakMap<Node, boolean>();
 
 function computeIsRequestHandler(node: FunctionLikeDeclaration): boolean {
   if (!node.body) return false;
-  if (ts.isMethodDeclaration(node)) return hasDecoratorNamed(node, ROUTE_DECORATORS) || isFastifyRouteOption(node);
+  if (ts.isMethodDeclaration(node))
+    return node.modifiers?.some(isRouteDecorator) === true || fastifyRouteOption(node) !== undefined;
   const [first, second] = node.parameters.map(parameterName);
   if (first && REQUEST_PARAMETER.test(first)) {
     if (second && RESPONSE_PARAMETER.test(second)) return true;
@@ -394,14 +468,31 @@ function isTransparent(node: Node): boolean {
   return TRANSPARENT_KINDS.some((kind) => ts[kind](node));
 }
 
+function returnsFromHandler(parent: Node, value: Node, handler: RequestHandlerFunction): boolean {
+  if (ts.isReturnStatement(parent)) return ts.findAncestor(parent, ts.isFunctionLike) === handler;
+  return ts.isArrowFunction(parent) && parent.body === value && parent === handler;
+}
+
+function reachesResponse(value: Node, handler: RequestHandlerFunction): boolean {
+  const fastify = fastifyRouteOption(handler) ?? fastifyHook(handler);
+  if (fastify && FASTIFY_HOOKS_WITHOUT_REPLY.has(fastify)) return false;
+  // Ordinary hooks continue the lifecycle on return. Only payload hooks forward a returned value.
+  const sendsReturnValue = !fastify || fastify === 'handler' || FASTIFY_RESPONSE_TRANSFORMS.has(fastify);
+  return followsResponse(value, handler, sendsReturnValue, 0);
+}
+
 // True when `value` is returned from `handler` or passed to a response call, possibly after being
 // wrapped in an object or array, mapped, or stored in a local that is then returned. Stops at
 // nested callbacks.
-function reachesResponse(value: Node, handler: RequestHandlerFunction, depth = 0): boolean {
+function followsResponse(
+  value: Node,
+  handler: RequestHandlerFunction,
+  sendsReturnValue: boolean,
+  depth: number,
+): boolean {
   let current = value;
   for (let parent = current.parent; parent; current = parent, parent = parent.parent) {
-    if (ts.isReturnStatement(parent)) return ts.findAncestor(parent, ts.isFunctionLike) === handler;
-    if (ts.isArrowFunction(parent) && parent.body === current) return parent === handler;
+    if (returnsFromHandler(parent, current, handler)) return sendsReturnValue;
     if (ts.isFunctionLike(parent)) return false;
     if (isTransparent(parent)) continue;
     if (ts.isConditionalExpression(parent) && parent.condition !== current) continue;
@@ -424,16 +515,25 @@ function reachesResponse(value: Node, handler: RequestHandlerFunction, depth = 0
       continue;
     }
     if (ts.isVariableDeclaration(parent) && parent.initializer === current) {
-      return ts.isIdentifier(parent.name) && depth < MAX_ALIAS_DEPTH && usesReachResponse(parent.name, handler, depth);
+      return (
+        ts.isIdentifier(parent.name) &&
+        depth < MAX_ALIAS_DEPTH &&
+        usesReachResponse(parent.name, handler, sendsReturnValue, depth)
+      );
     }
     return false;
   }
   return false;
 }
 
-function usesReachResponse(declaredName: Identifier, handler: RequestHandlerFunction, depth: number): boolean {
+function usesReachResponse(
+  declaredName: Identifier,
+  handler: RequestHandlerFunction,
+  sendsReturnValue: boolean,
+  depth: number,
+): boolean {
   return identifiersNamed(handler.body, declaredName.text, declaredName).some((use) =>
-    reachesResponse(use, handler, depth + 1),
+    followsResponse(use, handler, sendsReturnValue, depth + 1),
   );
 }
 

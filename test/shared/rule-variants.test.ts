@@ -653,10 +653,6 @@ const table: RuleVariantSpec[] = [
       T3: noObjectKeys,
       T7: noImports,
     },
-    todo: todos(
-      ['T4 positive 0', 'T4 positive 1', 'T4 positive 2'],
-      "`process['env']` is not read as the environment (only the dot form `process.env` is), so expected 1 finding, got 0",
-    ),
   },
 ];
 

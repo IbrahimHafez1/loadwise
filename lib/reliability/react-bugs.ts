@@ -3,7 +3,7 @@
 // in a client component. Hooks are recognised by their import from react, never by name alone.
 import { ts } from '../performance/engine/compiler.js';
 import { walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
-import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { reactEffectCall, stableEffectCallback } from './react-effect-bindings.js';
 import { checkStateMutations } from './react-state.js';
 import { stateSetterCalledBy } from './react-state-setter.js';
@@ -323,7 +323,8 @@ function isLocalBinding(identifier: Expression, checker: CheckerAdapter): boolea
 
 function isProcessEnv(expression: Expression, checker: CheckerAdapter): boolean {
   const target = withoutParentheses(expression);
-  if (!ts.isPropertyAccessExpression(target) || target.name.text !== 'env') return false;
+  if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return false;
+  if (staticMemberName(target) !== 'env') return false;
   const owner = withoutParentheses(target.expression);
   return ts.isIdentifier(owner) && owner.text === 'process' && !isLocalBinding(owner, checker);
 }
@@ -414,6 +415,12 @@ function branchTaken(ancestor: Node, child: Node): { condition: Expression; bran
     if (child === ancestor.whenTrue) return { condition: ancestor.condition, branch: 'whenTrue' };
     if (child === ancestor.whenFalse) return { condition: ancestor.condition, branch: 'whenFalse' };
   }
+  if (ts.isBinaryExpression(ancestor) && child === ancestor.right) {
+    if (ancestor.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      return { condition: ancestor.left, branch: 'whenTrue' };
+    if (ancestor.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+      return { condition: ancestor.left, branch: 'whenFalse' };
+  }
 }
 
 // Server-only branches legitimately read secrets; the other branch of the same guard runs in the browser.
@@ -428,7 +435,7 @@ function isGuardedForServer(node: Node, checker: CheckerAdapter): boolean {
 }
 
 function checkClientEnvironment(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]) {
-  if (!isClientComponent(sourceFile) || !sourceFile.text.includes('process.env')) return;
+  if (!isClientComponent(sourceFile) || !sourceFile.text.includes('process')) return;
   walkNodes(sourceFile, (node: Node) => {
     for (const read of environmentReadsIn(node, checker)) {
       if (read.name !== undefined && browserSafeEnvironmentName.test(read.name)) continue;

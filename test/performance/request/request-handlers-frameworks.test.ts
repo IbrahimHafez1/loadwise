@@ -208,3 +208,69 @@ test('Express handlers keep working next to the new shapes', () => {
   ].join('\n');
   assert.deepEqual(reportedLines('main.ts', body), [2]);
 });
+
+test('Fastify hook options can send a response from an array of callbacks', () => {
+  const body = [
+    "import fastify from 'fastify';",
+    'const server: any = fastify();',
+    "server.get('/users', { preHandler: [async (incoming: any, reply: any) => reply.send(await prisma.user.findMany())] }, () => {});",
+    "server.addHook('preHandler', async (incoming: any, reply: any) => reply.send(await prisma.user.findMany()));",
+    "server.addHook('onReady', async () => { await prisma.user.findMany(); });",
+    "server.addHook('onRoute', () => prisma.user.findMany());",
+    "server.addHook('onResponse', async () => prisma.user.findMany());",
+    "server.addHook('preHandler', async () => { return prisma.user.findMany(); });",
+    "server.addHook('preSerialization', async () => prisma.user.findMany());",
+    "server.route({ method: 'GET', url: '/r', async onResponse() { return prisma.user.findMany(); }, async handler() { return prisma.user.findMany(); } });",
+    "server.addHook('notARequestHook', async (incoming: any, reply: any) => reply.send(await prisma.user.findMany()));",
+    'declare const bus: any;',
+    "bus.addHook('preSerialization', async (incoming: any) => prisma.user.findMany());",
+    "bus.get('/offline', { preSerialization: [async (incoming: any) => prisma.user.findMany()] });",
+    'function setupOffline(shadowedServer: any, shadowedFactory: any) {',
+    "  shadowedServer.addHook('preSerialization', async (incoming: any) => prisma.user.findMany());",
+    '  const queue = shadowedFactory();',
+    "  queue.addHook('preSerialization', async (incoming: any) => prisma.user.findMany());",
+    '}',
+  ].join('\n');
+  assert.deepEqual(reportedLines('main.ts', body, fastifyStub), [3, 4, 9, 10]);
+  const unrelated = [
+    'declare const bus: any;',
+    "bus.addHook('preSerialization', async (event: any) => prisma.user.findMany());",
+  ].join('\n');
+  assert.deepEqual(reportedLines('main.ts', unrelated), []);
+});
+
+test('Fastify request hooks recognize a CommonJS instance factory', () => {
+  const body = [
+    "const createServer = require('fastify');",
+    'const server: any = createServer();',
+    "server.addHook('preSerialization', async () => prisma.user.findMany());",
+  ].join('\n');
+  assert.deepEqual(reportedLines('main.ts', body, fastifyStub), [3]);
+  const shadowed = [
+    "import { fastify as factory } from 'fastify';",
+    'const instance: any = factory();',
+    'function configure(instance: any) {',
+    "  instance.addHook('preSerialization', async () => prisma.user.findMany());",
+    '}',
+  ].join('\n');
+  assert.deepEqual(reportedLines('main.ts', shadowed, fastifyStub), []);
+});
+
+test('Nest controllers recognize imported aliases and namespaces and ignore unrelated aliases', () => {
+  const body = [
+    "import { Get as HttpGet, Body as Input } from '@nestjs/common';",
+    "import * as Nest from '@nestjs/common';",
+    "import { Get as OtherGet } from './custom';",
+    'class Controller {',
+    '  @HttpGet() list() { return prisma.user.findMany(); }',
+    '  @Nest.Get() listMore() { return prisma.user.findMany(); }',
+    '  @Input() plain() { return prisma.user.findMany(); }',
+    '  @OtherGet() unrelated() { return prisma.user.findMany(); }',
+    '  helper() { return prisma.user.findMany(); }',
+    '}',
+    'function wrap(HttpGet: () => any) {',
+    '  class Local { @HttpGet() helper() { return prisma.user.findMany(); } }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(reportedLines('main.ts', body), [5, 6]);
+});

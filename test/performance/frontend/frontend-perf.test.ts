@@ -26,8 +26,13 @@ const packages = {
     export declare function interval(period: number): Observable<number>;
     export declare function of<T>(value: T): Observable<T>;
     export declare function first(): unknown;
+    export declare function last(): unknown;
+    export declare function takeLast(count: number): unknown;
+    export declare function switchMap<T>(project: () => Observable<T>): unknown;
+    export declare const EMPTY: Observable<never>;
   `,
   'node_modules/@angular/core/index.d.ts': 'export declare function Component(metadata: object): ClassDecorator;',
+  'node_modules/@angular/core/rxjs-interop/index.d.ts': 'export declare function takeUntilDestroyed(): unknown;',
   'node_modules/@angular/common/index.d.ts': `
     import { Observable } from 'rxjs';
     export declare class HttpClient { get<T>(url: string): Observable<T> }
@@ -213,6 +218,38 @@ test('angular-subscribe-without-cleanup stays quiet for HttpClient, completing o
   for (const source of [http, operator, destroyed]) assert.deepEqual(angular(source), []);
 });
 
+test('Angular subscription cleanup must cover the active inner stream', () => {
+  const source = `${ANGULAR_HEAD}import { EMPTY, last, of as finite, switchMap, takeLast } from 'rxjs';
+import { takeUntilDestroyed as untilDestroyed } from '@angular/core/rxjs-interop';
+@Component({})
+export class A {
+  constructor() {
+    interval(5).pipe(untilDestroyed(), switchMap(() => interval(1))).subscribe(() => {});
+    interval(5).pipe(switchMap(() => interval(1)), untilDestroyed()).subscribe(() => {});
+    interval(5).pipe(untilDestroyed()).pipe(switchMap(() => interval(1))).subscribe(() => {});
+    interval(5).pipe(switchMap(() => interval(1))).pipe(untilDestroyed()).subscribe(() => {});
+    interval(5).pipe(last()).subscribe(() => {});
+    interval(5).pipe(takeLast(2)).subscribe(() => {});
+    interval(5).pipe(takeLast(0)).subscribe(() => {});
+    interval(5).pipe(takeLast(-1)).subscribe(() => {});
+    interval(5).pipe(first(), switchMap(() => finite(1))).subscribe(() => {});
+    interval(5).pipe(first()).pipe(switchMap(function () { return EMPTY; })).subscribe(() => {});
+    interval(5).pipe(first(), switchMap(() => {
+      if (Math.random() > 0.5) return finite(1);
+      return interval(1);
+    })).subscribe(() => {});
+  }
+}`;
+  const found = angular(source);
+  assert.deepEqual(
+    found.map(({ node }) => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1),
+    [9, 11, 13, 14, 19],
+  );
+  assert.ok(found[0]?.contextualReason && found[1]?.contextualReason);
+  assert.equal(found[2]?.contextualReason, undefined);
+  assert.equal(found[3]?.contextualReason, undefined);
+});
+
 test('angular-subscribe-without-cleanup is contextual for unknown sources and ignores non-components', () => {
   const unknown = `${ANGULAR_HEAD}declare const route: { params: import('rxjs').Observable<string> };\n@Component({})\nexport class A { constructor() { route.params.subscribe(() => {}); } }`;
   const service = `${ANGULAR_HEAD}export class Plain { constructor() { interval(5).subscribe(() => {}); } }`;
@@ -284,13 +321,23 @@ test('vue-watch-missing-cleanup reports an unmatched window listener in onMounte
   assert.equal(only(leaky, 'vue-watch-missing-cleanup', 'setup.ts').length, 1);
 });
 
-test('vue-watch-missing-cleanup accepts unmount hooks and requires the vue import', () => {
+test('vue-watch-missing-cleanup ignores empty teardown callbacks', () => {
   const cleaned =
-    "import { onMounted, onUnmounted } from 'vue';\nexport function setup() { onMounted(() => { setInterval(() => {}, 1); }); onUnmounted(() => {}); }";
+    "import { onMounted, onUnmounted } from 'vue';\nexport function setup() { let timer: number; onMounted(() => { timer = setInterval(() => {}, 1); }); onUnmounted(() => clearInterval(timer)); }";
   const unrelated =
     'function onMounted(callback: () => void) { callback(); }\nexport function setup() { onMounted(() => { setInterval(() => {}, 1); }); }';
   assert.deepEqual(only(cleaned, 'vue-watch-missing-cleanup', 'setup.ts'), []);
   assert.deepEqual(only(unrelated, 'vue-watch-missing-cleanup', 'setup.ts'), []);
+  for (const cleanup of ['onUnmounted(() => {});', 'onUnmounted(function () { ; });']) {
+    const source = `import { onMounted, onUnmounted } from 'vue';
+    export function setup() {
+      onMounted(() => { setInterval(() => {}, 1); });
+      ${cleanup}
+    }`;
+    const [warning] = only(source, 'vue-watch-missing-cleanup', 'setup.ts');
+    assert.ok(warning);
+    assert.equal(warning.node.getSourceFile().getLineAndCharacterOfPosition(warning.node.getStart()).line + 1, 3);
+  }
 });
 
 test('vue-v-for-missing-key reports a keyless root h() and ignores keyed, nested, foreign, and opaque props', () => {
