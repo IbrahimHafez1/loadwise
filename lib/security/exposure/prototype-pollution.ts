@@ -1,6 +1,6 @@
 // prototype-pollution: request-controlled keys written into an object without filtering.
 import { ts } from '../../performance/engine/compiler.js';
-import { isGuardedByCondition } from '../taint/guards.js';
+import { isGuardedByCondition, isReassigned } from '../taint/guards.js';
 import { unwrap } from './literals.js';
 import { reportTraced } from './report.js';
 import type { BinaryExpression, CallExpression, Expression, ForInStatement, ForOfStatement, Node } from 'typescript';
@@ -42,8 +42,9 @@ function hasPrototypeKeyGuard(key: Expression, use: Node, checker: CheckerAdapte
   if (!ts.isIdentifier(binding)) return false;
   const symbol = checker.getSymbolAtLocation(binding);
   const declaration = symbol?.valueDeclaration;
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
-    return false;
+  if (!declaration || !ts.isVariableDeclaration(declaration)) return false;
+  const scope = ts.findAncestor(use, ts.isFunctionLike) ?? use.getSourceFile();
+  if (!(declaration.parent.flags & ts.NodeFlags.Const) && isReassigned(scope, symbol, checker)) return false;
   return prototypeKeys.every((excluded) =>
     isGuardedByCondition(use, (condition, truth) => {
       if (ts.isCallExpression(condition) && ts.isPropertyAccessExpression(condition.expression)) {
@@ -56,7 +57,7 @@ function hasPrototypeKeyGuard(key: Expression, use: Node, checker: CheckerAdapte
           return false;
         const options = unwrap(method.expression);
         if (!ts.isArrayLiteralExpression(options) || !options.elements.every(ts.isStringLiteralLike)) return false;
-        const contains = options.elements.some((option) => option.text === excluded);
+        const contains = options.elements.some((option) => ts.isStringLiteralLike(option) && option.text === excluded);
         return truth ? !contains : contains;
       }
       if (!ts.isBinaryExpression(condition)) return false;
@@ -158,6 +159,59 @@ function isWalkedPathVariable(expression: Expression, scope: Node) {
   return walked;
 }
 
+// A guarded path array must be the one used at every step of the walk. Decline aliases,
+// mutations and uses outside element reads, length checks and the membership tests themselves.
+function protectedPathArray(index: Expression, scope: Node, checker: CheckerAdapter) {
+  const entry = unwrap(index);
+  if (!ts.isElementAccessExpression(entry) || !ts.isIdentifier(entry.expression)) return false;
+  const symbol = checker.getSymbolAtLocation(entry.expression);
+  const parameter = symbol?.valueDeclaration;
+  if (
+    !parameter ||
+    !ts.isParameter(parameter) ||
+    !parameter.type ||
+    !ts.isArrayTypeNode(parameter.type) ||
+    isReassigned(scope, symbol, checker, true)
+  )
+    return false;
+  const declaredName = parameter.name;
+  function unchecked(node: Node): boolean | undefined {
+    if (ts.isIdentifier(node) && node !== declaredName && checker.getSymbolAtLocation(node) === symbol) {
+      const access = node.parent;
+      if (
+        ts.isPropertyAccessExpression(access) &&
+        access.expression === node &&
+        (access.name.text === 'length' ||
+          (access.name.text === 'includes' &&
+            ts.isCallExpression(access.parent) &&
+            access.parent.expression === access))
+      )
+        return false;
+      if (!ts.isElementAccessExpression(access) || access.expression !== node) return true;
+      return !prototypeKeys.every((key) =>
+        isGuardedByCondition(access, (test, truth) => {
+          if (
+            truth ||
+            !ts.isCallExpression(test) ||
+            test.arguments.length !== 1 ||
+            !ts.isPropertyAccessExpression(test.expression)
+          )
+            return false;
+          const arg = test.arguments[0];
+          return (
+            test.expression.name.text === 'includes' &&
+            checker.getSymbolAtLocation(test.expression.expression) === symbol &&
+            ts.isStringLiteralLike(arg) &&
+            arg.text === key
+          );
+        }),
+      );
+    }
+    return ts.forEachChild(node, (child) => unchecked(child) || undefined);
+  }
+  return !unchecked(scope);
+}
+
 // minimist's setKey: a key path handed in by the caller is walked and written with no `__proto__`
 // check. Whether the path is attacker-controlled depends on the callers, so this stays contextual.
 function checkParameterPathWrite(node: BinaryExpression, context: SecurityRuleContext) {
@@ -166,7 +220,11 @@ function checkParameterPathWrite(node: BinaryExpression, context: SecurityRuleCo
   const scope = ts.findAncestor(node, ts.isFunctionLike);
   if (!scope) return;
   if (!derivesFromParameter(target.argumentExpression, context.checker)) return;
-  if (!isWalkedPathVariable(target.expression, scope)) return;
+  if (
+    !isWalkedPathVariable(target.expression, scope) ||
+    protectedPathArray(target.argumentExpression, scope, context.checker)
+  )
+    return;
   context.report(node, ruleId, reportMessage({ label: 'the key path argument' }), parameterPathReason);
 }
 

@@ -58,7 +58,11 @@ test('a project-local recursive merge that does not guard its keys is reported',
     "if (key === 'prototype') continue;",
   ]) {
     const body = merge.replace('for (const key in source) {', 'for (const key in source) { ' + guard);
-    assert.equal(defaultFindingsOf(ruleId, route('deepMerge({}, req.body);', body), stubs.express).length, 1, guard);
+    assert.deepEqual(
+      defaultFindingsOf(ruleId, route('deepMerge({}, req.body);', body), stubs.express).map(({ line }) => line),
+      [10],
+      guard,
+    );
   }
   const allowed = merge.replace(
     'for (const key in source) {',
@@ -69,7 +73,8 @@ test('a project-local recursive merge that does not guard its keys is reported',
     'for (const key in source) {',
     "for (const key in source) { if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;",
   );
-  assert.equal(findingsOf(ruleId, route('deepMerge({}, req.body);', guarded), stubs.express).length, 0);
+  for (const body of [guarded, guarded.replace('const key in source', 'let key in source')])
+    assert.equal(findingsOf(ruleId, route('deepMerge({}, req.body);', body), stubs.express).length, 0);
 });
 
 test('guarded keys, literal keys, safe targets, copies and non-request data are clean', () => {
@@ -108,6 +113,13 @@ test('a walked parameter key path remains contextual after a partial key check',
   const [finding] = findingsOf(ruleId, walker(''), stubs.express);
   assert.match(finding.contextualReason ?? '', /key path is a function parameter/);
   assert.equal(findingsOf(ruleId, walker("if (keyPath.includes('__proto__')) return; "), stubs.express).length, 1);
+  const checked = walker('').replace(
+    'let current = target;',
+    "if (keyPath.includes('__proto__') || keyPath.includes('constructor') || keyPath.includes('prototype')) return; let current = target;",
+  );
+  assert.equal(findingsOf(ruleId, checked, stubs.express).length, 0);
+  const mutated = checked.replace('let current = target;', "keyPath.push('blue'); let current = target;");
+  assert.equal(findingsOf(ruleId, mutated, stubs.express).length, 1);
   const fixedTarget = 'function set(keyPath: string[]) { const target: any = {}; target[keyPath[0]] = 1; }';
   assert.equal(findingsOf(ruleId, fixedTarget, stubs.express).length, 0);
 });
