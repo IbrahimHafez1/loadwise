@@ -9,7 +9,12 @@ import {
 } from '../shared/analysis/ast-semantics.js';
 import { isBuiltInMember, memberSymbol } from './callback-completion.js';
 import { isSkippedByInitialValue } from './react-state-initial.js';
-import { assignedIdentifiers, isReboundBeforeReaction, writtenSymbol } from './react-state-setter.js';
+import {
+  assignedIdentifiers,
+  isReboundBeforeReaction,
+  isReboundOnlyFurtherAlong,
+  writtenSymbol,
+} from './react-state-setter.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isAssignmentOperator } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
@@ -46,6 +51,11 @@ const mutatingCollectionMethods = new Set(['set', 'add', 'delete', 'clear']);
 const collectionTypeNames = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
 // The default library interfaces that declare those methods.
 const collectionOwner = /^(?:Weak)?(?:Map|Set)$/;
+
+// A binding known until a different function can write it.
+class WithheldReferent {
+  constructor(readonly value: object) {}
+}
 
 function referentOf(symbol: object, aliases: Aliases): object | undefined {
   return aliases.referents.has(symbol) ? aliases.referents.get(symbol) : symbol;
@@ -149,7 +159,7 @@ function readsGetter(access: AccessExpression, checker: CheckerAdapter): boolean
 }
 
 // An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
-function stateSymbolOfRoot(expression: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
+function heldByRoot(expression: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
   let current = unwrapExpression(expression);
   while (isAccess(current)) {
     if (getterRead(current, checker) !== false) return;
@@ -158,6 +168,11 @@ function stateSymbolOfRoot(expression: Expression, checker: CheckerAdapter, alia
   const symbol = ts.isIdentifier(current) ? checker.getSymbolAtLocation(current) : undefined;
   const referent = symbol && referentOf(symbol, aliases);
   return referent === uncertainReferent ? undefined : referent;
+}
+
+function stateSymbolOfRoot(expression: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
+  const referent = heldByRoot(expression, checker, aliases);
+  return referent instanceof WithheldReferent ? undefined : referent;
 }
 
 // A method with no declaration, as a local class's index signature leaves it, is only trusted on a type that the default
@@ -201,11 +216,14 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
 // The state a mutation of `receiver` changes. A promise reaction reads an alias when it runs, which may be after
 // something else has given the alias another value.
 function mutatedStateOf(receiver: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
-  const referent = stateSymbolOfRoot(receiver, checker, aliases);
+  const referent = heldByRoot(receiver, checker, aliases);
   let root = unwrapExpression(receiver);
   while (isAccess(root)) root = unwrapExpression(root.expression);
   if (!referent || !ts.isIdentifier(root) || referent === checker.getSymbolAtLocation(root)) return referent;
-  return isReboundBeforeReaction(root, root, checker) ? undefined : referent;
+  if (isReboundBeforeReaction(root, root, checker)) return;
+  if (referent instanceof WithheldReferent)
+    return isReboundOnlyFurtherAlong(root, checker) ? referent.value : undefined;
+  return referent;
 }
 
 function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases): object | undefined {
@@ -299,14 +317,15 @@ function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writ
   if (!aliasSymbol) return;
   const named = unwrapExpression(value);
   const namedSymbol = ts.isIdentifier(named) ? checker.getSymbolAtLocation(named) : undefined;
-  const referent = namedSymbol && referentOf(namedSymbol, aliases);
+  const held = namedSymbol && referentOf(namedSymbol, aliases);
+  const referent = held instanceof WithheldReferent ? undefined : held;
   // Giving a binding its own value back is not an alias, so writes elsewhere do not matter to it.
   const isWithheld =
     referent !== undefined &&
     referent !== uncertainReferent &&
     referent !== aliasSymbol &&
     isWrittenByAnotherFunction(name, checker, writersByName);
-  assignReferent(aliases, aliasSymbol, isWithheld ? undefined : referent);
+  assignReferent(aliases, aliasSymbol, isWithheld ? new WithheldReferent(referent) : referent);
 }
 
 export {

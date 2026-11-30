@@ -294,6 +294,23 @@ function isWrittenFurtherAlong(target: Node, step: Node): boolean {
   );
 }
 
+// A later inline reaction on the same directly awaited chain cannot rebind the alias before this reaction reads it.
+function isReboundOnlyFurtherAlong(name: Identifier, checker: CheckerAdapter): boolean {
+  const declaration = checker.getSymbolAtLocation(name)?.declarations?.[0];
+  const declaringFunction = declaration && ts.findAncestor(declaration, ts.isFunctionLike);
+  const reaction = ts.findAncestor(name, ts.isFunctionLike);
+  const step = reaction && promiseStepOf(reaction, checker);
+  if (!declaringFunction || !step || ts.findAncestor(step, ts.isFunctionLike) !== declaringFunction) return false;
+  return writesOf(name, checker).every((target) => {
+    const owner = ts.findAncestor(target, ts.isFunctionLike);
+    if (owner === declaringFunction) return true;
+    const later = owner && promiseStepOf(owner, checker);
+    if (!later || sharesLoop(step, target) || !ts.isAwaitExpression(outermostWrapper(later).parent)) return false;
+    const callee = unwrapExpression(later.expression);
+    return isAccess(callee) && unwrapExpression(callee.expression) === step;
+  });
+}
+
 // A promise reaction never runs where it is registered. Even when the caller waits for it, whatever else that wait
 // evaluates runs first, such as `(items = [], other)` listed beside it. Writes in the reaction itself are left to the
 // walk, which reads them in order.
@@ -400,6 +417,7 @@ export {
   assignedIdentifiers,
   isLoop,
   isReboundBeforeReaction,
+  isReboundOnlyFurtherAlong,
   isStableBinding,
   mayBeReboundBeforeRunning,
   mayThrow,

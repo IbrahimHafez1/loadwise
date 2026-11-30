@@ -2877,6 +2877,21 @@ test('react-state-mutated-in-place follows an alias in a reaction only while it 
   );
 });
 
+test('react-state-mutated-in-place keeps an alias until a directly chained reaction rebinds it', () => {
+  const push = '() => alias.push(1)';
+  const replace = '() => { alias = []; setItems(items); }';
+  const chain = `load(0).finally(${push}).finally(${replace})`;
+  assertRebindableReports(
+    [`let alias = items; await ${chain};`],
+    [
+      `let alias = items; await load(0).finally(() => { alias = []; }).finally(${push}); setItems(items);`,
+      `let alias = items; await Promise.all([load(0).finally(${push}), load(1).finally(${replace})]);`,
+      `let alias = items; function reset() { alias = []; } reset(); await ${chain};`,
+      `let alias = items; await load(0).finally(${push}).finally((alias = [], ${replace}));`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place trusts a later setter write only when no earlier run is shown', () => {
   const mutation = 'items.push(item); setItems(items);';
   const replace = 'setItems = () => {};';
