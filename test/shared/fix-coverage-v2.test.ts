@@ -9,6 +9,7 @@ import jwtFixes from '../../lib/security/site-fixes/jwt.js';
 import frontendSecurity from '../../lib/security/site-fixes/frontend-security-fixes.js';
 import fileFixes from '../../lib/security/site-fixes/files.js';
 import frontendPerf from '../../lib/performance/site-fixes/frontend-fixes.js';
+import { addOptionsArgument } from '../../lib/performance/site-fixes/helpers.js';
 import backendPerf from '../../lib/performance/site-fixes/backend-mastery-fixes.js';
 import databasePerf from '../../lib/performance/site-fixes/database.js';
 import exportMaint from '../../lib/maintainability/site-fixes/exports.js';
@@ -252,6 +253,37 @@ test('security exposure, auth-crypto, jwt, frontend, and files fixers + idempote
     'Dockerfile',
   );
   assert.ok(dfAdd?.requiresReview && dfAdd.after.includes('RUN curl -fsSL'));
+});
+
+test('empty call options follow the opening parenthesis even when a comment contains one', () => {
+  const text = 'read /* ( retry */ ();';
+  const source = ts.createSourceFile('sample.ts', text, ts.ScriptTarget.Latest, true);
+  const statement = source.statements[0];
+  assert.ok(ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression));
+  const edit = addOptionsArgument(statement.expression, 'timeout: 500', text);
+  assert.equal(applyEdits(text, [edit]), 'read /* ( retry */ ({ timeout: 500 });');
+});
+
+test('fetch cleanup preserves existing bindings and requires review of cancellation handling', () => {
+  const rule = 'react-fetch-in-effect-no-abort';
+  for (const [call, expected] of [
+    [
+      'fetch(url /* keep, retry */,).then(render)',
+      'fetch(url /* keep, retry */, { signal: controller2.signal },).then(render)',
+    ],
+    [
+      "fetch(url, { method: 'GET' /* keep, retry */, })",
+      "fetch(url, { method: 'GET' /* keep, retry */, signal: controller2.signal, })",
+    ],
+  ]) {
+    const source = `function Panel(controller) { useEffect(() => { controller.abort(); ${call}; }, [url]); }`;
+    const fix = runBuilder(frontendPerf[rule], rule, source, 'fetch(');
+    assert.ok(fix?.requiresReview);
+    assert.ok(fix.after.includes('const controller2 = new AbortController();'));
+    assert.ok(fix.after.includes('controller.abort();'));
+    assert.ok(fix.after.includes(expected));
+    assert.ok(fix.after.includes('return () => controller2.abort();'));
+  }
 });
 
 test('performance & maintainability new fixers + idempotency + no-op', () => {

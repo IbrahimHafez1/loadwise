@@ -1,5 +1,14 @@
 // Auto-fix builders for frontend performance rules.
-import { requireReview, ts, ancestor, calleeCall, replaceNode, addOptionsArgument, addProperty } from './helpers.js';
+import {
+  requireReview,
+  ts,
+  ancestor,
+  calleeCall,
+  freshName,
+  replaceNode,
+  addOptionsArgument,
+  addProperty,
+} from './helpers.js';
 import type { CallExpression, ImportSpecifier, Node, SourceFile } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -102,18 +111,21 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
     /\bAbortController\b/.test(callback.body.getText(sourceFile))
   )
     return;
+  const controller = freshName(sourceFile, 'controller');
+  if (!controller) return;
+  const signal = `signal: ${controller}.signal`;
   const edits: TextEdit[] = [];
   const openBrace = callback.body.getStart(sourceFile) + 1;
-  edits.push({ start: openBrace, end: openBrace, text: '\n  const controller = new AbortController();' });
+  edits.push({ start: openBrace, end: openBrace, text: `\n  const ${controller} = new AbortController();` });
   if (fetchCall.arguments.length === 1) {
-    edits.push(addOptionsArgument(fetchCall, 'signal: controller.signal', text));
+    edits.push(addOptionsArgument(fetchCall, signal, text));
   } else {
     const opts = ts.skipOuterExpressions(fetchCall.arguments[1]);
     if (!ts.isObjectLiteralExpression(opts)) return;
-    edits.push(addProperty(opts, 'signal: controller.signal', text));
+    edits.push(addProperty(opts, signal, text));
   }
   const closeBrace = callback.body.end - 1;
-  edits.push({ start: closeBrace, end: closeBrace, text: '  return () => controller.abort();\n' });
+  edits.push({ start: closeBrace, end: closeBrace, text: `  return () => ${controller}.abort();\n` });
   return {
     edits,
     note: 'Creates an `AbortController`, passes `controller.signal` to `fetch()`, and aborts on unmount.',
@@ -193,7 +205,10 @@ export default {
     'OnPush skips change detection for @Input() objects mutated in place; confirm inputs are immutable or signal/observable-driven.',
     angularOnPushFix,
   ),
-  'react-fetch-in-effect-no-abort': reactFetchAbortFix,
+  'react-fetch-in-effect-no-abort': requireReview(
+    'Aborting the fetch during cleanup can reject its promise. Confirm the effect handles cancellation and preserves other errors.',
+    reactFetchAbortFix,
+  ),
   'dom-listener-without-cleanup': domListenerCleanupFix,
   'angular-subscribe-without-cleanup': requireReview(
     'Confirm `takeUntilDestroyed()` is called inside an injection context (constructor or field initializer).',
