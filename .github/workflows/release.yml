@@ -105,13 +105,23 @@ jobs:
               assets+=("$file")
             done
           done
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+          if manual_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft,author \
+            --jq '.isDraft and (.author.login != "github-actions[bot]")'); then
+            if [[ "$manual_draft" == true ]]; then
+              echo "A manually created draft exists for $GITHUB_REF_NAME. Publish it before retrying." >&2
+              exit 1
+            fi
             existing=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
             for file in "${assets[@]}"; do
               if ! grep -Fxq "$(basename "$file")" <<< "$existing"; then
                 gh release upload "$GITHUB_REF_NAME" "$file"
               fi
             done
+            # Creating a release with assets uses a temporary draft; a cancelled run can leave it behind.
+            draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft')
+            if [[ "$draft" == true ]]; then
+              gh release edit "$GITHUB_REF_NAME" --draft=false
+            fi
           elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
             gh release create "$GITHUB_REF_NAME" --generate-notes --prerelease "${assets[@]}"
           else

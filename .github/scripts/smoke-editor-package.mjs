@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { startLspClient } from '../../dist/test/editor/lsp-client.js';
 
 const extension = path.join(process.env.RUNNER_TEMP, 'loadwise-vsix', 'extension');
@@ -18,6 +19,23 @@ for (const dependency of ['vscode-languageclient/node', 'semver']) {
 
 const cli = path.join(extension, 'server', 'dist', 'bin', 'loadwise.js');
 const project = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'loadwise-vsix-smoke-'));
+const { projectCli } = await import(pathToFileURL(path.join(extension, 'project-cli.js')));
+const workspace = path.join(project, 'workspace');
+const member = path.join(workspace, 'packages', 'app');
+const independent = path.join(workspace, 'independent');
+const localPackage = path.join(workspace, 'node_modules', 'loadwise');
+const localCli = path.join(localPackage, 'checker.js');
+for (const directory of [member, independent, localPackage]) fs.mkdirSync(directory, { recursive: true });
+fs.writeFileSync(path.join(workspace, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }));
+fs.writeFileSync(path.join(member, 'package.json'), JSON.stringify({ name: 'workspace-app' }));
+fs.writeFileSync(
+  path.join(localPackage, 'package.json'),
+  JSON.stringify({ name: 'loadwise', version: '0.6.1', bin: { loadwise: 'checker.js' } }),
+);
+fs.writeFileSync(localCli, '');
+assert.equal(await projectCli(member), fs.realpathSync(localCli));
+assert.equal(await projectCli(independent), undefined);
+
 const python = path.join(project, 'scan.py');
 fs.writeFileSync(python, 'import re\nfor item in items:\n    re.compile("ab")\n');
 const scan = spawnSync(process.execPath, [cli, 'perf', 'polyglot', python, '--json'], {
