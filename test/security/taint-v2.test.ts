@@ -119,6 +119,21 @@ function routeLines(body: string, ruleId: string, preamble: string[] = []) {
     .map((finding) => finding.line);
 }
 
+test('request sources survive selected defaults, rest arguments and local destructuring writes', () => {
+  const cases: [string, boolean][] = [
+    ['const { label = req.body.label } = {}; exec(label);', true],
+    ["const { label = req.body.label } = { label: 'local' }; exec(label);", false],
+    ['function read(label = req.body.label) { exec(label); } read();', true],
+    ["function read(label = req.body.label) { exec(label); } read('local');", false],
+    ["function read(...parts: string[]) { exec(parts[1]); } read('local', req.body.label);", true],
+    ["function read(...parts: string[]) { exec(parts[0]); } read('local', req.body.label);", false],
+    ['let label; ({ label } = { label: req.body.label }); exec(label);', true],
+    ['let label; exec(label); ({ label } = { label: req.body.label });', false],
+  ];
+  for (const [body, expected] of cases)
+    assert.deepEqual(routeLines(body, 'command-injection'), expected ? [6] : [], body);
+});
+
 test('a local Number shadow does not make Number.isInteger a guard', () => {
   const shadowed = 'const Number = { isInteger: (_value: unknown) => true }; const cmd = String(req.query.cmd);';
   assert.equal(routeLines(`${shadowed} if (!Number.isInteger(cmd)) return; exec(cmd);`, 'command-injection').length, 1);

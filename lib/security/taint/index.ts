@@ -12,6 +12,7 @@ import { validatedField, schemaCall, schemaShape } from './validators.js';
 import { createSummaries, argumentValidations } from './summaries.js';
 import { assignmentsTo, fieldWritesTo, alwaysOverwrites } from './guards.js';
 import { createUrlControl, isUrlConstructor } from './url-parts.js';
+import { bindingWritesBefore, selectedBindingDefault, usesUndefined } from './binding-inputs.js';
 import { createResolutionCache } from './resolution-cache.js';
 import type {
   BinaryExpression,
@@ -120,7 +121,7 @@ function step(node: Node): TraceStep {
 function propertyName(access: PropertyAccessExpression | ElementAccessExpression): string | undefined {
   if (ts.isPropertyAccessExpression(access)) return access.name.text;
   const argument = strip(access.argumentExpression);
-  return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
+  return argument && (ts.isStringLiteralLike(argument) || ts.isNumericLiteral(argument)) ? argument.text : undefined;
 }
 
 function declarationOf(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
@@ -371,17 +372,35 @@ function createTaint(program: ProgramAdapter): TaintApi {
     // A whole Nest parameter keeps its declaration, so fields its DTO class validates can be pruned
     // on access.
     if (found) return { ...source(found.taint, found.label, parameter, state.hops), dto: parameter };
-    if (state.hops >= maxHops || parameter.dotDotDotToken) return;
+    if (state.hops >= maxHops) return;
+    const nextState = { ...state, hops: state.hops + 1 };
+    const restFields = new Map<string, TaintResult>();
     for (const call of summaries.callSites(fn)) {
       const argument = call.arguments[index];
-      const result = argument && resolve(argument, { ...state, hops: state.hops + 1 });
+      if (parameter.dotDotDotToken) {
+        if (call.arguments.slice(0, index).some(ts.isSpreadElement)) continue;
+        for (const [offset, item] of call.arguments.slice(index).entries()) {
+          if (ts.isSpreadElement(item)) break;
+          const part = withStep(partOf(resolve(item, nextState), true), call);
+          if (part) restFields.set(String(offset), part);
+        }
+        continue;
+      }
+      const usesDefault = !argument || usesUndefined(argument, checker);
+      const input = usesDefault && !call.arguments.some(ts.isSpreadElement) ? parameter.initializer : argument;
+      const result = resolve(input, nextState);
       if (result?.taint || result?.container || result?.sourceKind === 'archive-entry')
         return { ...result, steps: [...result.steps, step(call), step(parameter)] };
     }
+    const firstField = restFields.values().next().value;
+    if (firstField)
+      return withStep({ ...firstField, objectFields: restFields, objectSteps: firstField.steps.length }, parameter);
   }
 
   // `const { body: { name } } = req`: the property path below the bound value, outermost first.
   function resolveBinding(element: BindingElement, state: TaintState): TaintResult | undefined {
+    const fallback = selectedBindingDefault(element, checker);
+    if (fallback) return withStep(resolve(fallback, state), element);
     const names: BindingPathSegment[] = [];
     let current: BindingElement | ParameterDeclaration | VariableDeclaration = element;
     while (ts.isBindingElement(current)) {
@@ -456,6 +475,12 @@ function createTaint(program: ProgramAdapter): TaintApi {
     // `let` and `var`: any write in the same function can taint the variable.
     const scope = ts.findAncestor(declaration, (node: Node) => ts.isFunctionLike(node) || ts.isSourceFile(node));
     if (!scope) return;
+    for (const { assignment, field } of bindingWritesBefore(declaration, identifier, checker)) {
+      const value = resolve(assignment.right, state);
+      if (!value) continue;
+      const part = value.objectFields ? objectField(value, field) : boundField(value, field, state.sinkKind);
+      if (part) return withStep(part, assignment);
+    }
     for (const assignment of assignmentsTo(declaration, scope, checker)) {
       if (assignment.left === identifier) continue;
       const assigned = withStep(partOf(resolve(assignment.right, state), true), assignment);
