@@ -419,7 +419,7 @@ function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], 
   });
   if (preview) console.log(`\nPreview automatic fixes:\n${preview}`);
   else if (hasAutomaticFixes && complete)
-    console.log('\nUse the fix commands shown above to keep this scanâ€™s filters.');
+    console.log('\nUse the fix commands shown above to keep this scan’s filters.');
   else if (hasAutomaticFixes) console.log('\nResolve the incomplete scan before previewing automatic fixes.');
   else if (complete && exitCode === thresholdMetCode)
     console.log('\nReview the findings above. Run npx loadwise explain <rule-id> for rule details.');
