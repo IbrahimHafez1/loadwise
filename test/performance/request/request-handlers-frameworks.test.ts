@@ -217,6 +217,10 @@ test('Fastify hook options can send a response from an array of callbacks', () =
     "server.addHook('preHandler', async (incoming: any, reply: any) => reply.send(await prisma.user.findMany()));",
     "server.addHook('onReady', async () => { await prisma.user.findMany(); });",
     "server.addHook('onRoute', () => prisma.user.findMany());",
+    "server.addHook('onResponse', async () => prisma.user.findMany());",
+    "server.addHook('preHandler', async () => { return prisma.user.findMany(); });",
+    "server.addHook('preSerialization', async () => prisma.user.findMany());",
+    "server.route({ method: 'GET', url: '/r', async onResponse() { return prisma.user.findMany(); }, async handler() { return prisma.user.findMany(); } });",
     "server.addHook('notARequestHook', async (incoming: any, reply: any) => reply.send(await prisma.user.findMany()));",
     'declare const bus: any;',
     "bus.addHook('preHandler', async (incoming: any) => prisma.user.findMany());",
@@ -227,7 +231,7 @@ test('Fastify hook options can send a response from an array of callbacks', () =
     "  queue.addHook('preHandler', async (incoming: any) => prisma.user.findMany());",
     '}',
   ].join('\n');
-  assert.deepEqual(reportedLines('main.ts', body, fastifyStub), [3, 4]);
+  assert.deepEqual(reportedLines('main.ts', body, fastifyStub), [3, 4, 9, 10]);
   const unrelated = [
     'declare const bus: any;',
     "bus.addHook('preHandler', async (event: any) => prisma.user.findMany());",
@@ -239,7 +243,7 @@ test('Fastify request hooks recognize a CommonJS instance factory', () => {
   const body = [
     "const createServer = require('fastify');",
     'const server: any = createServer();',
-    "server.addHook('onRequest', async () => prisma.user.findMany());",
+    "server.addHook('preSerialization', async () => prisma.user.findMany());",
   ].join('\n');
   assert.deepEqual(reportedLines('main.ts', body, fastifyStub), [3]);
   const shadowed = [
