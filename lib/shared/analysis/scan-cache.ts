@@ -118,6 +118,7 @@ const installMarkers = [
 
 // Checkers read these from disk to select sources, so their contents count even when Git ignores them.
 const projectConfigNames = ['tsconfig.json', 'jsconfig.json', 'pnpm-workspace.yaml', 'lerna.json'];
+const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
 const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
 
 function addConfigDirectories(directories: Set<string>, directory: string): void {
@@ -220,7 +221,7 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
   hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names);
   const unindexedConfigs = new Set<string>();
   for (const directory of new Set([topLevel, path.resolve(cwd)])) {
-    for (const configName of ['loadwise-baseline.json', 'loadwise.config.json']) {
+    for (const configName of loadwiseConfigNames) {
       const candidate = path.join(directory, configName);
       if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) unindexedConfigs.add(candidate);
     }
@@ -299,14 +300,22 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
       continue;
     }
     const absolute = path.resolve(cwd, candidate);
-    const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
+    // The checker opens the named input and reads its target when it is a symlink.
+    let stat: fs.Stats | undefined;
+    try {
+      stat = fs.statSync(absolute, { throwIfNoEntry: false });
+    } catch {
+      return undefined;
+    }
     if (stat?.isDirectory() && !inputs.coversWorkspaces(absolute)) return undefined;
     const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
     const namedProject = flag === '-p' || flag === '--project';
-    if (stat?.isFile() || (namedProject && stat?.isSymbolicLink())) {
-      namedFiles.push(fileHash(absolute, stat, namedProject) ?? '');
-    } else {
-      namedFiles.push('');
+    namedFiles.push(stat?.isFile() ? (fileHash(absolute, stat, namedProject) ?? '') : '');
+    // A selected subproject may read an ignored config or baseline beside its tsconfig.
+    const projectDirectory = stat?.isDirectory() ? absolute : stat?.isFile() ? path.dirname(absolute) : undefined;
+    if (projectDirectory && projectDirectory !== directory) {
+      for (const name of loadwiseConfigNames)
+        namedFiles.push(projectConfigHash(path.join(projectDirectory, name)) ?? '');
     }
   }
   const parts = [formatVersion, loadwiseFingerprint(), directory, args, namedFiles, environment, inputs.fingerprint];
