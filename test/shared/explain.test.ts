@@ -38,4 +38,7 @@ test('explain renders the HTML example for accessibility rules', () => {
   assert.equal(output.status, 0);
   assert.match(output.stdout, /Example change[\s\S]*<img[^>]+alt=/);
   assert.match(output.stdout, /image submit button.*action/);
+  const button = run('explain', 'a11y-button-missing-type');
+  assert.equal(button.status, 0);
+  assert.match(button.stdout, /Example change[\s\S]*<button type="button" onclick="save\(\)">/);
 });
