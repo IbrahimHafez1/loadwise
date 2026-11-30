@@ -87,14 +87,19 @@ function publishNewFile(temporary: string, file: string): boolean {
   return false;
 }
 
+function assertCurrentTarget(file: string, expected: string | undefined): void {
+  if (realTarget(file) !== file || currentText(file) !== expected)
+    throw new Error('File changed while applying fixes: ' + file);
+}
+
 function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpdate[]): void {
   for (const update of staged) {
     const { file, before, temporary } = update;
-    if (currentText(file) !== before || realTarget(file) !== file)
-      throw new Error('File changed while applying fixes: ' + file);
     let linked = false;
-    if (before === undefined) linked = publishNewFile(temporary, file);
-    else renameWithRetry(temporary, file);
+    if (before === undefined) {
+      assertCurrentTarget(file, before);
+      linked = publishNewFile(temporary, file);
+    } else renameWithRetry(temporary, file, () => assertCurrentTarget(file, before));
     written.push(update);
     // Drop the staged name at once: later fixes refuse a file with two names. A failure here rolls the run back.
     if (linked) unlinkWithRetry(temporary);
@@ -108,8 +113,7 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
   try {
     for (const update of updates) {
       const { file, before } = update;
-      if (currentText(file) !== before || realTarget(file) !== file)
-        throw new Error('File changed while applying fixes: ' + file);
+      assertCurrentTarget(file, before);
       if (before === undefined) fs.mkdirSync(path.dirname(file), { recursive: true });
       else fs.accessSync(file, fs.constants.W_OK);
       const temporary = path.join(path.dirname(file), '.loadwise-' + randomUUID() + '.tmp');
@@ -126,13 +130,10 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
   } catch (error) {
     const unrestored: string[] = [];
     for (const { file, before, after, temporary } of written.reverse()) {
-      const hasChanged = (): boolean => realTarget(file) !== file || currentText(file) !== after;
+      const assertStillApplied = (): void => assertCurrentTarget(file, after);
       try {
-        if (hasChanged()) unrestored.push(file);
-        else if (before === undefined)
-          unlinkWithRetry(file, () => {
-            if (hasChanged()) throw new Error('File changed during rollback: ' + file);
-          });
+        assertStillApplied();
+        if (before === undefined) unlinkWithRetry(file, assertStillApplied);
         else {
           const mode = fs.statSync(file).mode;
           const descriptor = fs.openSync(temporary, 'wx', mode);
@@ -143,7 +144,7 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
           } finally {
             fs.closeSync(descriptor);
           }
-          renameWithRetry(temporary, file);
+          renameWithRetry(temporary, file, assertStillApplied);
         }
       } catch {
         unrestored.push(file);
