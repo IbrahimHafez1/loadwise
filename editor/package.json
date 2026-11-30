@@ -1,0 +1,88 @@
+{
+  "name": "loadwise",
+  "displayName": "Loadwise",
+  "description": "See Loadwise findings, explanations, and quick fixes as you edit.",
+  "publisher": "IbrahimHafez1",
+  "version": "0.6.2",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/IbrahimHafez1/loadwise.git",
+    "directory": "editor"
+  },
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "type": "module",
+  "main": "./extension.js",
+  "categories": [
+    "Linters"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Loadwise runs checkers and reads project configuration."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Loadwise",
+      "properties": {
+        "loadwise.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Scan this workspace folder."
+        },
+        "loadwise.project": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "TypeScript or JavaScript project config relative to the workspace folder. Leave empty for automatic detection."
+        },
+        "loadwise.cli": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Absolute path to a Loadwise CLI script. Leave empty to use a compatible project installation or the bundled checkers."
+        },
+        "loadwise.severity": {
+          "type": "string",
+          "default": "default",
+          "enum": [
+            "default",
+            "error",
+            "warning",
+            "information",
+            "hint"
+          ],
+          "scope": "resource",
+          "description": "Severity of Loadwise diagnostics."
+        },
+        "loadwise.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Show inline actions above findings."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "semver": "7.8.2",
+    "vscode-languageclient": "12.0.0"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1"
+  }
+}

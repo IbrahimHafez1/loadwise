@@ -1,0 +1,103 @@
+import os from 'node:os';
+import path from 'node:path';
+import { writeManagedConfig } from './managed-config.js';
+import type { EditorServerCommand } from './setup-server.js';
+
+type NativeEditor = 'nvim' | 'helix' | 'emacs';
+
+function configDirectory(editor: NativeEditor): string {
+  const windows = process.platform === 'win32';
+  if (editor === 'nvim') {
+    const base = process.env.XDG_CONFIG_HOME || (windows ? process.env.LOCALAPPDATA : undefined);
+    return path.join(
+      base || path.join(os.homedir(), windows ? 'AppData/Local' : '.config'),
+      process.env.NVIM_APPNAME || 'nvim',
+    );
+  }
+  const base = windows ? process.env.APPDATA : process.env.XDG_CONFIG_HOME;
+  return path.join(
+    base || path.join(os.homedir(), windows ? 'AppData/Roaming' : '.config'),
+    editor === 'helix' ? 'helix' : 'loadwise',
+  );
+}
+
+function luaString(value: string): string {
+  // Lua accepts three-digit decimal byte escapes on every supported runtime.
+  const escaped = value.replaceAll(/["\\\p{Cc}]/gu, (character) =>
+    Array.from(Buffer.from(character), (byte) => '\\' + String(byte).padStart(3, '0')).join(''),
+  );
+  return '"' + escaped + '"';
+}
+
+function nvimSetup(server: EditorServerCommand) {
+  const content = `if vim.fn.has('nvim-0.11') == 0 then return end
+if not vim.lsp.config.loadwise then
+  vim.lsp.config('loadwise', {
+    cmd = { ${[server.command, ...server.args].map(luaString).join(', ')} },
+    filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'html', 'vue', 'svelte', 'python', 'go', 'java', 'cs', 'rust' },
+    root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
+  })
+end
+vim.lsp.enable('loadwise')
+`;
+  return {
+    file: path.join(configDirectory('nvim'), 'plugin', 'loadwise.lua'),
+    comment: '--',
+    content,
+    next: 'Restart Neovim 0.11+ in your project and open a source file. Check :checkhealth vim.lsp.',
+  };
+}
+
+function helixSetup(server: EditorServerCommand) {
+  const serverTable = `[language-server.loadwise]
+command = ${JSON.stringify(server.command)}
+args = ${JSON.stringify(server.args)}`;
+  const languages = ['javascript', 'jsx', 'typescript', 'tsx'].map(
+    (name) => `[[language]]\nname = "${name}"\nlanguage-servers = ["typescript-language-server", "loadwise"]`,
+  );
+  return {
+    file: path.join(configDirectory('helix'), 'languages.toml'),
+    comment: '#',
+    content: [serverTable, ...languages, ''].join('\n\n'),
+    next: 'Restart Helix 23.10+ and open a JavaScript or TypeScript file. Check hx --health typescript.',
+    merge:
+      'Add the server table once and append "loadwise" to the enabled server lists for your languages. Keep each existing language table and its other servers.',
+  };
+}
+
+function emacsSetup(server: EditorServerCommand) {
+  const file = path.join(configDirectory('emacs'), 'loadwise-eglot.el');
+  const content = `(require 'eglot)
+
+(defun loadwise-eglot ()
+  "Start Loadwise with Eglot in this buffer's project."
+  (interactive)
+  (when (eglot-current-server)
+    (user-error "This buffer already has an Eglot server. Use M-x eglot-shutdown to switch"))
+  (let ((eglot-server-programs
+         (cons (cons major-mode '(${[server.command, ...server.args].map((value) => JSON.stringify(value)).join(' ')}))
+               eglot-server-programs)))
+    (call-interactively #'eglot)))
+
+(provide 'loadwise-eglot)
+`;
+  return {
+    file,
+    comment: ';;',
+    content,
+    next: `Add (load ${JSON.stringify(file)}) to your Emacs init file. Open a project file and run M-x loadwise-eglot with Eglot (bundled in Emacs 29+). Eglot uses one server per buffer. To switch an active buffer, use M-x eglot-shutdown first.`,
+  };
+}
+
+export function setupNativeEditor(editor: NativeEditor, server: EditorServerCommand): string {
+  const setup = editor === 'nvim' ? nvimSetup(server) : editor === 'helix' ? helixSetup(server) : emacsSetup(server);
+  const { file, comment, content, next } = setup;
+  const status = writeManagedConfig(file, comment, content);
+  if (status === 'unchanged') return `Already configured in ${file}.\n${next}`;
+  if (status === 'updated') return `Updated ${file}.\n${next}`;
+  if (status === 'conflict') {
+    const merge = 'merge' in setup ? setup.merge : 'Merge the following configuration manually.';
+    return `Existing configuration at ${file} requires a manual merge. ${merge}\n\n${content}\n${next}`;
+  }
+  return `Configured ${file}.\n${next}`;
+}

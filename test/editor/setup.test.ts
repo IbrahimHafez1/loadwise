@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { editorReleaseTarget } from '../../lib/editor/setup.js';
+import { detectEditor } from '../../lib/editor/editor-launcher.js';
+import { downloadVsix, vsixFilename } from '../../lib/editor/release-vsix.js';
+import { tempDirectory } from '../shared/temp-project.js';
+
+const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+
+function fakeEditor(root: string, product: 'code' | 'codium'): string {
+  const directory = path.join(root, product);
+  const bin = path.join(directory, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  if (process.platform === 'win32') {
+    const executable = path.join(directory, product === 'code' ? 'Code.exe' : 'VSCodium.exe');
+    fs.copyFileSync(process.execPath, executable, fs.constants.COPYFILE_FICLONE);
+    const script = path.join(directory, 'deadbeef/resources/app/out/cli.js');
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(
+      script,
+      `require('node:fs').writeFileSync(process.env.EDITOR_TEST_LOG,['${product}', ...process.argv.slice(2)].join('\\n'))`,
+    );
+    fs.writeFileSync(
+      path.join(bin, product + '.cmd'),
+      `"%~dp0..\\${path.basename(executable)}" "%~dp0..\\deadbeef\\resources\\app\\out\\cli.js" %*`,
+    );
+  } else {
+    fs.writeFileSync(path.join(bin, product), `#!/bin/sh\nprintf "%s\\n" ${product} "$@" > "$EDITOR_TEST_LOG"\n`, {
+      mode: 0o755,
+    });
+  }
+  return bin;
+}
+
+test('editor setup detects the terminal, requires a choice for two editors, and passes a local VSIX as one argument', (context) => {
+  const root = tempDirectory(context, 'loadwise-editor-setup-');
+  const directories = [fakeEditor(root, 'code'), fakeEditor(root, 'codium')];
+  fs.writeFileSync(path.join(directories[0], process.platform === 'win32' ? 'hx.exe' : 'hx'), '', { mode: 0o755 });
+  const log = path.join(root, 'arguments.txt');
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (
+      /^(?:path|VSCODE_.*|TERM_PROGRAM|__CFBundleIdentifier|NODE_OPTIONS|NVIM|VIM_TERMINAL|INSIDE_EMACS|TERMINAL_EMULATOR)$/i.test(
+        key,
+      )
+    )
+      delete env[key];
+  }
+  env.PATH = directories.join(path.delimiter);
+  env.EDITOR_TEST_LOG = log;
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, 'editor', ...args], { env, encoding: 'utf8', cwd: root, windowsHide: true });
+  const file = path.join(root, "demo & user's.vsix");
+  fs.writeFileSync(file, '');
+  assert.equal(run('setup', '--help').status, 0);
+  const mixed = run('setup');
+  assert.equal(mixed.status, 2, mixed.stderr);
+  assert.match(mixed.stderr, /Choose one of the detected editors/);
+  assert.match(mixed.stderr, /\bhelix\b/);
+  assert.match(mixed.stderr, /\bcodium\b/);
+  const ambiguous = run('setup', '--vsix', file);
+  assert.equal(ambiguous.status, 2);
+  assert.match(ambiguous.stderr, /Choose one of the detected editors/);
+  assert.doesNotMatch(ambiguous.stderr, /\bhelix\b/);
+  assert.ok(!fs.existsSync(log));
+  const explicit = run('setup', '--editor', 'code', '--vsix', file);
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trimEnd().split('\n'), ['code', '--install-extension', file]);
+  fs.unlinkSync(log);
+  env.VSCODE_GIT_ASKPASS_NODE = '/Applications/VSCodium.app/Contents/MacOS/Electron';
+  const detected = run('setup', '--vsix', file);
+  assert.equal(detected.status, 0, detected.stderr);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trimEnd().split('\n'), ['codium', '--install-extension', file]);
+  assert.equal(run('setup', '--editor', 'invalid', '--vsix', file).status, 2);
+});
+
+test('a single native executable in a plain terminal selects that integration', async (context) => {
+  const root = tempDirectory(context, 'loadwise-native-discovery-');
+  const program = path.join(root, process.platform === 'win32' ? 'nvim.exe' : 'nvim');
+  fs.writeFileSync(program, '', { mode: 0o755 });
+  const environment = process.env;
+  const isolatedEnv: NodeJS.ProcessEnv = { PATH: root };
+  process.env = isolatedEnv;
+  context.after(() => {
+    process.env = environment;
+  });
+  // Exclude real editors in /Applications and other machine-wide install folders.
+  const stat = fs.statSync;
+  context.mock.method(fs, 'statSync', (file: string) => (file === program ? stat(file) : undefined));
+  assert.equal(await detectEditor(false), 'nvim');
+  await assert.rejects(detectEditor(true), /full --editor list/);
+});
+
+test('setup downloads exactly the matching official asset and verifies its release digest', async (context) => {
+  const root = tempDirectory(context, 'loadwise-editor-release-');
+  const version = '1.2.3';
+  const bytes = Buffer.from('test VSIX archive');
+  const target = process.platform + (process.arch === 'arm64' ? '-x64' : '-arm64');
+  const name = vsixFilename(version, target);
+  const tag = 'v' + version;
+  const metadataUrl = 'https://api.github.com/repos/IbrahimHafez1/loadwise/releases/tags/' + tag;
+  const downloadUrl = `https://github.com/IbrahimHafez1/loadwise/releases/download/${tag}/${name}`;
+  const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+  const asset = { name, size: bytes.length, digest };
+  const metadata = { tag_name: tag, assets: [asset] };
+  const requests: string[] = [];
+  const request: typeof fetch = async (input) => {
+    const url = String(input);
+    requests.push(url);
+    if (url === metadataUrl) return Response.json(metadata);
+    assert.equal(url, downloadUrl);
+    return new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.enqueue(bytes.subarray(0, 4));
+          stream.enqueue(bytes.subarray(4));
+          stream.close();
+        },
+      }),
+    );
+  };
+  const output = path.join(root, 'verified.vsix');
+  await downloadVsix(output, version, target, request);
+  assert.deepEqual(requests, [metadataUrl, downloadUrl]);
+  assert.deepEqual(fs.readFileSync(output), bytes);
+  asset.digest = 'sha256:' + '1'.repeat(64);
+  await assert.rejects(
+    downloadVsix(path.join(root, 'mismatch.vsix'), version, target, request),
+    /integrity check failed/,
+  );
+  asset.digest = '';
+  const before = requests.length;
+  await assert.rejects(downloadVsix(path.join(root, 'missing.vsix'), version, target, request), /valid SHA-256 digest/);
+  assert.equal(requests.length, before + 1);
+  await assert.rejects(
+    downloadVsix(output, version, target, async () => new Response(null, { status: 404 })),
+    /HTTP 404.*--vsix/,
+  );
+});
+
+test('automatic setup targets the editor architecture and requires an explicit VSIX when a fork omits it', (context) => {
+  const root = tempDirectory(context, 'loadwise-editor-version-');
+  const script = path.join(root, 'version.cjs');
+  const launcher = { product: 'code' as const, executable: process.execPath, args: [script] };
+  const editorArch = process.arch === 'arm64' ? 'x64' : 'arm64';
+  fs.writeFileSync(
+    script,
+    `if(process.argv[2] !== '--version') process.exit(1);console.log('1.99.0\\ncommit\\n${editorArch}');`,
+  );
+  assert.equal(editorReleaseTarget(launcher), process.platform + '-' + editorArch);
+  fs.writeFileSync(script, "console.log('1.99.0');");
+  assert.throws(() => editorReleaseTarget(launcher), /--vsix <file> with a package matching your editor/);
+});

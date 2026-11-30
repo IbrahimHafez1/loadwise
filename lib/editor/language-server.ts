@@ -136,6 +136,7 @@ function startServer(connection: Connection): void {
   const documents = new TextDocuments(TextDocument);
   const openUris = new Map<string, string>();
   const savedVersions = new Map<string, number>();
+  const pendingDiskChecks = new Map<string, number>();
   const folders = new Map<string, FolderState>();
   // The latest workspace/configuration request per folder; an older answer arriving later is dropped.
   const settingsRequests = new Map<FolderState, number>();
@@ -155,7 +156,15 @@ function startServer(connection: Connection): void {
     const uri = openUris.get(key);
     const open = uri === undefined ? undefined : documents.get(uri);
     if (!open) return readDiskDocument(filename);
-    return createEditorDocument(filename, open.getText(), {
+    const text = open.getText();
+    const initialVersion = pendingDiskChecks.get(key);
+    if (initialVersion !== undefined) {
+      pendingDiskChecks.delete(key);
+      if (initialVersion === open.version && readDiskDocument(filename)?.getText() === text) {
+        savedVersions.set(key, initialVersion);
+      }
+    }
+    return createEditorDocument(filename, text, {
       languageId: open.languageId,
       version: open.version,
       isDirty: savedVersions.get(key) !== open.version,
@@ -360,22 +369,24 @@ function startServer(connection: Connection): void {
     });
   }
 
-  // An editor can open a buffer with unsaved edits, such as one restored from a previous session;
-  // only a buffer that matches the file on disk counts as saved.
+  // Editors can restore unsaved buffers. Check the unchanged initial version against disk when a
+  // finding needs it, so opening an unrelated document does not read it again.
   function documentOpened(document: TextDocument): void {
     const filename = filenameOf(document.uri);
     if (filename === undefined) return;
-    openUris.set(fileKey(filename), document.uri);
-    if (readDiskDocument(filename)?.getText() === document.getText())
-      savedVersions.set(fileKey(filename), document.version);
-    else savedVersions.delete(fileKey(filename));
+    const key = fileKey(filename);
+    openUris.set(key, document.uri);
+    pendingDiskChecks.set(key, document.version);
+    savedVersions.delete(key);
     foldersFor(filename).forEach(republish);
   }
   function documentClosed(uri: string): void {
     const filename = filenameOf(uri);
     if (filename === undefined) return;
-    openUris.delete(fileKey(filename));
-    savedVersions.delete(fileKey(filename));
+    const key = fileKey(filename);
+    openUris.delete(key);
+    pendingDiskChecks.delete(key);
+    savedVersions.delete(key);
     foldersFor(filename).forEach(republish);
   }
 
@@ -392,9 +403,10 @@ function startServer(connection: Connection): void {
   connection.onInitialize((params: InitializeParams): InitializeResult => {
     capabilities = params.capabilities;
     initialSettings = settingsFrom(params.initializationOptions);
-    const rootFilename = params.rootUri ? filenameOf(params.rootUri) : undefined;
-    const rootFolder =
-      params.rootUri && rootFilename ? [{ uri: params.rootUri, name: path.basename(rootFilename) }] : [];
+    const legacyRoot = params.rootPath && path.isAbsolute(params.rootPath) ? params.rootPath : undefined;
+    const rootUri = params.rootUri ?? (legacyRoot && pathToFileURL(legacyRoot).href);
+    const rootFilename = rootUri ? filenameOf(rootUri) : undefined;
+    const rootFolder = rootUri && rootFilename ? [{ uri: rootUri, name: path.basename(rootFilename) }] : [];
     const initialFolders = params.workspaceFolders ?? rootFolder;
     connection.onInitialized(async () => {
       // A client that advertises dynamic registration can still refuse it; the folders are scanned either way.
@@ -428,7 +440,9 @@ function startServer(connection: Connection): void {
   documents.onDidSave(({ document }) => {
     const filename = filenameOf(document.uri);
     if (filename === undefined) return;
-    savedVersions.set(fileKey(filename), document.version);
+    const key = fileKey(filename);
+    pendingDiskChecks.delete(key);
+    savedVersions.set(key, document.version);
     filesChanged([{ filename, type: FileChangeType.Changed }]);
   });
   connection.onDidChangeWatchedFiles(({ changes }) => filesChanged(watchedFileEvents(changes)));
@@ -447,10 +461,12 @@ function startServer(connection: Connection): void {
   });
 
   connection.onHover(({ textDocument, position }) => {
+    const findings = entriesFor(textDocument.uri);
+    if (!findings.length) return null;
     const filename = filenameOf(textDocument.uri);
     const document = filename === undefined ? undefined : documentFor(filename);
     if (!document) return null;
-    const hover = hoverFor(document, entriesFor(textDocument.uri), position);
+    const hover = hoverFor(document, findings, position);
     return hover ? { contents: { kind: 'markdown', value: hover.markdown }, range: hover.range } : null;
   });
   connection.onCodeAction(({ textDocument, range, context: actionContext }) =>

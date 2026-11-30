@@ -104,9 +104,16 @@ async function startServer(
   {
     initializationOptions,
     clientCapabilities = capabilities,
-  }: { initializationOptions?: unknown; clientCapabilities?: object } = {},
+    legacyRoot = false,
+    nodeArgs,
+  }: {
+    initializationOptions?: unknown;
+    clientCapabilities?: object;
+    legacyRoot?: boolean;
+    nodeArgs?: readonly string[];
+  } = {},
 ): Promise<LspClient> {
-  const client = startLspClient(workspace.root);
+  const client = startLspClient(workspace.root, undefined, nodeArgs);
   client.onRequest('workspace/configuration', () => [null]);
   client.onRequest('workspace/applyEdit', () => ({ applied: true }));
   context.after(async () => {
@@ -126,10 +133,11 @@ async function startServer(
   });
   await client.request('initialize', {
     processId: process.pid,
-    rootUri: workspace.uri,
+    ...(legacyRoot
+      ? { rootPath: workspace.root }
+      : { rootUri: workspace.uri, workspaceFolders: [{ uri: workspace.uri, name: path.basename(workspace.root) }] }),
     capabilities: clientCapabilities,
     initializationOptions: initializationOptions ?? { loadwise: { cli: workspace.cli } },
-    workspaceFolders: [{ uri: workspace.uri, name: path.basename(workspace.root) }],
   });
   client.notify('initialized', {});
   return client;
@@ -205,6 +213,13 @@ function seedOrders(workspace: Workspace): void {
     { file: 'orders.ts', line: 2, column: 1, ruleId: 'pg-dynamic-query-text', message: 'Dynamic SQL text.' },
   ]);
 }
+
+test('a client supplying only rootPath receives diagnostics without workspace capabilities', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  seedOrders(workspace);
+  const client = await startServer(context, workspace, { legacyRoot: true, clientCapabilities: {} });
+  await until(() => client.diagnostics.get(fileUri(workspace, 'orders.ts'))?.length === 4, 'legacy diagnostics');
+});
 
 test('diagnostics carry the checker, rule link, severity and related locations, with progress and logs', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
@@ -762,6 +777,58 @@ test('a severity change republishes without restarting the watcher; a project ch
     settings: { loadwise: { cli: workspace.cli, severity: 'hint', project: 'tsconfig.json' } },
   });
   await until(() => watchRuns() === 2, 'a new watcher for the new project setting');
+});
+
+test('only reads an opened text file from disk once a finding needs it', async (context) => {
+  const textFile = 'tracked notes.txt';
+  const contents = 'An arbitrary tracked file.\n';
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    [textFile]: contents,
+  });
+  const external = path.join(workspace.base, 'external.txt');
+  const tracked = path.join(workspace.root, textFile);
+  const probe = path.join(workspace.base, 'record-reads.cjs');
+  const reads = path.join(workspace.base, 'reads.log');
+  fs.writeFileSync(external, contents);
+  fs.writeFileSync(reads, '');
+  fs.writeFileSync(
+    probe,
+    `const fs = require('node:fs'); const read = fs.readFileSync;
+fs.readFileSync = (filename, ...rest) => {
+  if (filename === ${JSON.stringify(tracked)}) fs.appendFileSync(${JSON.stringify(reads)}, 'tracked\\n');
+  if (filename === ${JSON.stringify(external)}) fs.appendFileSync(${JSON.stringify(reads)}, 'external\\n');
+  return read(filename, ...rest);
+};`,
+  );
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probe] });
+  await until(
+    () => client.logs().some((line) => line.includes('loadwise sec — 0 finding')),
+    'the initial security scan',
+  );
+  for (const uri of [fileUri(workspace, textFile), pathToFileURL(external).href]) {
+    client.notify('textDocument/didOpen', {
+      textDocument: { uri, languageId: 'plaintext', version: 1, text: contents },
+    });
+    assert.equal(
+      await client.request('textDocument/hover', { textDocument: { uri }, position: { line: 0, character: 0 } }),
+      null,
+    );
+  }
+  assert.equal(fs.readFileSync(reads, 'utf8'), '');
+
+  writeReport(workspace, 'sec.json', [
+    { file: textFile, line: 1, column: 1, ruleId: 'committed-secret', message: 'Review this value.' },
+  ]);
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(workspace, 'tsconfig.json'), type: 2 }],
+  });
+  await until(
+    () => codes(client.diagnostics.get(fileUri(workspace, textFile))).includes('committed-secret'),
+    'the later finding',
+  );
+  assert.equal(fs.readFileSync(reads, 'utf8'), 'tracked\n');
 });
 
 test('a dismissal from a buffer opened with unsaved edits records the saved line', async (context) => {

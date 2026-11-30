@@ -1,0 +1,108 @@
+import { execFile } from 'node:child_process';
+import { access, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { packageManifest, packageRoot } from '../shared/package-root.js';
+
+const execute = promisify(execFile);
+
+export function editorDataDirectory(): string {
+  const home = os.homedir();
+  if (process.platform === 'win32')
+    return path.join(
+      absoluteSetting(process.env.LOCALAPPDATA) ?? path.join(home, 'AppData', 'Local'),
+      'loadwise',
+      'editor',
+    );
+  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'loadwise', 'editor');
+  return path.join(
+    absoluteSetting(process.env.XDG_DATA_HOME) ?? path.join(home, '.local', 'share'),
+    'loadwise',
+    'editor',
+  );
+}
+
+function absoluteSetting(value: string | undefined): string | undefined {
+  return value && path.isAbsolute(value) ? value : undefined;
+}
+
+async function npmCommand(): Promise<string[]> {
+  const currentNpm = absoluteSetting(process.env.npm_execpath);
+  if (currentNpm && path.basename(currentNpm) === 'npm-cli.js' && (await isFile(currentNpm)))
+    return [process.execPath, currentNpm];
+  if (process.platform !== 'win32') return ['npm'];
+  // Launch the npm JavaScript entry directly so paths never need cmd.exe quoting.
+  const directories = [
+    path.dirname(process.execPath),
+    ...(process.env.PATH || '').split(path.delimiter).filter(path.isAbsolute),
+  ];
+  const candidates = directories.map((directory) => path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+  for (const candidate of candidates) {
+    if (await isFile(candidate)) return [process.execPath, candidate];
+  }
+  throw new Error(
+    'Loadwise editor setup needs npm to prepare the language server. Install npm alongside Node.js and rerun setup.',
+  );
+}
+
+async function isFile(filename: string): Promise<boolean> {
+  return stat(filename).then(
+    (entry) => entry.isFile(),
+    () => false,
+  );
+}
+
+export interface EditorServerCommand {
+  command: string;
+  args: [string, 'lsp', '--stdio'];
+}
+
+export async function ensureEditorServer(): Promise<EditorServerCommand> {
+  const versions = path.join(editorDataDirectory(), 'servers');
+  const destination = path.join(versions, [packageManifest.version, process.platform, process.arch].join('-'));
+  const cli = path.join('node_modules', 'loadwise', 'dist', 'bin', 'loadwise.js');
+  const command: EditorServerCommand = {
+    command: process.execPath,
+    args: [path.join(destination, cli), 'lsp', '--stdio'],
+  };
+  if (await isFile(command.args[0])) return command;
+  await mkdir(versions, { recursive: true });
+  const stage = await mkdtemp(path.join(versions, '.install-'));
+  try {
+    const [executable, ...prefix] = await npmCommand();
+    // install-links packs the running distribution, including an unreleased checkout or npx install,
+    // into the destination instead of linking back to an evictable package cache.
+    await execute(
+      executable,
+      [
+        ...prefix,
+        'install',
+        '--prefix',
+        stage,
+        '--install-links',
+        '--global=false',
+        '--prefer-offline',
+        '--omit=dev',
+        '--include=optional',
+        '--ignore-scripts',
+        '--no-bin-links',
+        '--no-audit',
+        '--no-fund',
+        '--no-save',
+        packageRoot,
+      ],
+      { cwd: stage, windowsHide: true },
+    );
+    await access(path.join(stage, cli));
+    try {
+      await rename(stage, destination);
+    } catch (error) {
+      // Concurrent setups may finish the same immutable version while this one is preparing it.
+      if (!(await isFile(command.args[0]))) throw error;
+    }
+    return command;
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}

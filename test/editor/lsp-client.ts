@@ -36,8 +36,8 @@ function frame(message: object): string {
   return 'Content-Length: ' + Buffer.byteLength(body) + headerEnd + body;
 }
 
-function startLspClient(cwd: string): LspClient {
-  const child = spawn(process.execPath, [cli, 'lsp', '--stdio'], { cwd, windowsHide: true });
+function startLspClient(cwd: string, executable = cli, nodeArgs: readonly string[] = []): LspClient {
+  const child = spawn(process.execPath, [...nodeArgs, executable, 'lsp', '--stdio'], { cwd, windowsHide: true });
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   const handlers = new Map<string, ServerRequestHandler>();
   const notifications: Notification[] = [];

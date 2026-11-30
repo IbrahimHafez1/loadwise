@@ -1,0 +1,11 @@
+id = "loadwise"
+name = "Loadwise"
+version = "0.1.0"
+schema_version = 1
+authors = ["Ibrahim Hafez"]
+description = "Loadwise diagnostics and code actions"
+repository = "https://github.com/IbrahimHafez1/loadwise"
+
+[language_servers.loadwise]
+name = "Loadwise"
+languages = ["JavaScript", "JSX", "TypeScript", "TSX", "HTML", "Vue.js", "Svelte", "Python", "Go", "Java", "CSharp", "Rust"]

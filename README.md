@@ -110,18 +110,19 @@ Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `load
 
 ## Commands
 
-| Task                                  | Commands                                                                                                                                                                                                                                            |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scan a project or branch              | `loadwise check [directory]`, `loadwise check --uncommitted`, `loadwise check --changed-since origin/main`, `loadwise check --staged`                                                                                                               |
-| Understand a finding                  | `loadwise explain <rule-id>`                                                                                                                                                                                                                        |
-| Preview or apply edits                | `loadwise fix` previews automatic fixes. `loadwise fix --apply` writes them. `loadwise fix --id <finding-id>` writes one selected fix.                                                                                                              |
-| Focus on one checker                  | `loadwise check --only perf`. Choose from `perf`, `rel`, `maint`, `sec`, and `a11y`. Each also has a direct command for specialized options.                                                                                                        |
-| Review migrations or API changes      | `loadwise rel migrations`, `loadwise rel contracts`                                                                                                                                                                                                 |
-| Investigate slow database operations  | `loadwise perf db` for database inspection, `loadwise perf plan <file>` for an execution plan, `loadwise perf traces <file>` for an OTLP trace                                                                                                      |
-| Check dependencies or other languages | `loadwise sec deps --online`, or `polyglot` under `loadwise perf`, `loadwise rel`, or `loadwise sec`                                                                                                                                                |
-| Inspect module dependencies           | `loadwise maint --graph <file>`                                                                                                                                                                                                                     |
-| Connect an editor or coding agent     | `loadwise lsp`, `loadwise agent mcp --print-config`, `loadwise agent init`. Use `agent init --mode ask` or `--mode auto` to configure edit permissions. See `loadwise agent --help` for review prompts, pending reports, history, and verification. |
-| Report a false positive               | `loadwise report-fp --rule <rule-id>`                                                                                                                                                                                                               |
+| Task                                  | Commands                                                                                                                                                                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scan a project or branch              | `loadwise check [directory]`, `loadwise check --uncommitted`, `loadwise check --changed-since origin/main`, `loadwise check --staged`                                                                                               |
+| Understand a finding                  | `loadwise explain <rule-id>`                                                                                                                                                                                                        |
+| Preview or apply edits                | `loadwise fix` previews automatic fixes. `loadwise fix --apply` writes them. `loadwise fix --id <finding-id>` writes one selected fix.                                                                                              |
+| Focus on one checker                  | `loadwise check --only perf`. Choose from `perf`, `rel`, `maint`, `sec`, and `a11y`. Each also has a direct command for specialized options.                                                                                        |
+| Review migrations or API changes      | `loadwise rel migrations`, `loadwise rel contracts`                                                                                                                                                                                 |
+| Investigate slow database operations  | `loadwise perf db` for database inspection, `loadwise perf plan <file>` for an execution plan, `loadwise perf traces <file>` for an OTLP trace                                                                                      |
+| Check dependencies or other languages | `loadwise sec deps --online`, or `polyglot` under `loadwise perf`, `loadwise rel`, or `loadwise sec`                                                                                                                                |
+| Inspect module dependencies           | `loadwise maint --graph <file>`                                                                                                                                                                                                     |
+| Install editor diagnostics            | `loadwise editor setup` detects the editor or lets you select one. Use `--editor stdio` for a custom language client.                                                                                                               |
+| Connect a coding agent                | `loadwise agent mcp --print-config`, `loadwise agent init`. Use `agent init --mode ask` or `--mode auto` to configure edit permissions. See `loadwise agent --help` for review prompts, pending reports, history, and verification. |
+| Report a false positive               | `loadwise report-fp --rule <rule-id>`                                                                                                                                                                                               |
 
 Run `loadwise check --help` for scan options and `loadwise fix --help` for edit options. Bare `loadwise` runs the configured checks in the current directory. Use `--skip maint` to run every checker except maintainability. Both `--only` and `--skip` on `check` accept short and full checker names, such as `--only perf,security`.
 
@@ -358,58 +359,15 @@ The hook runs `loadwise check --staged` from the project folder, so every tool t
 
 ## Editor (language server)
 
-`loadwise lsp` shows findings as editor diagnostics, with hovers, fixes, dismissals and code lenses. For any editor with a custom stdio LSP client, see the [Node.js launch settings and editor examples](docs/editor.mdx#set-up-a-custom-stdio-lsp-client). Use the installed CLI path in place of `/absolute/path/to/loadwise.js` in the examples below.
+From your editor’s terminal, run:
 
-**Neovim 0.11+** (`init.lua`); with an older Neovim, register the same `cmd`, `filetypes` and root markers as a custom nvim-lspconfig server:
-
-```lua
-vim.lsp.config('loadwise', {
-  cmd = { 'node', '/absolute/path/to/loadwise.js', 'lsp', '--stdio' },
-  filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'python' },
-  root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
-  init_options = { loadwise = { severity = 'default' } },
-})
-vim.lsp.enable('loadwise')
+```sh
+npx loadwise editor setup
 ```
 
-**Helix** (`languages.toml`), added beside each language's own server:
+Setup installs the extension for VS Code, VSCodium, Cursor, Windsurf or Antigravity IDE, or prepares the language client for your editor. Use `--editor <name>` to choose explicitly. JetBrains, Zed, Sublime Text and some terminal editors have a plugin or configuration step. For another stdio client, `--editor stdio` prints its exact launch command. [Editor setup and verification](docs/editor.mdx)
 
-```toml
-[language-server.loadwise]
-command = "node"
-args = ["/absolute/path/to/loadwise.js", "lsp", "--stdio"]
-
-[[language]]
-name = "typescript"
-language-servers = ["typescript-language-server", "loadwise"]
-```
-
-**Zed**: follow the [extension-based setup](docs/editor.mdx#zed) if your installed extension registers Loadwise.
-
-**Sublime Text** with the LSP package (**Preferences > Package Settings > LSP > Settings**):
-
-```json
-{
-  "clients": {
-    "loadwise": {
-      "enabled": true,
-      "command": ["node", "/absolute/path/to/loadwise.js", "lsp", "--stdio"],
-      "selector": "source.js | source.jsx | source.ts | source.tsx | source.python"
-    }
-  }
-}
-```
-
-**Emacs** with eglot, which runs one server per buffer, so Loadwise takes the place of another server for these modes:
-
-```elisp
-(with-eval-after-load 'eglot
-  (add-to-list 'eglot-server-programs
-               '((js-mode js-ts-mode typescript-ts-mode tsx-ts-mode python-mode python-ts-mode)
-                 . ("node" "/absolute/path/to/loadwise.js" "lsp" "--stdio"))))
-```
-
-**VS Code and VSCodium**: follow the [Simple LSP Client workspace setup](docs/editor.mdx#vs-code-and-vscodium). For IntelliJ IDEA, see the [stdio server configuration](docs/editor.mdx#intellij-idea).
+If Loadwise is already on the editor's PATH, a custom client can launch `loadwise lsp --stdio` directly.
 
 **What you see.** Each finding is a diagnostic with its checker as the source (`loadwise perf`, `loadwise maint`, `loadwise sec`) and its rule as the code, linked to the rule's page, with related locations such as the other imports of a dependency cycle. Rule levels from `loadwise.config.json` decide the severity: by default declared contract violations are errors and other findings warnings. Live-database findings appear on the first line of `package.json`. Hovers show the recommendation, the finding and the before and after code. Code actions are **Apply fix: <rule>**, **Dismiss this finding**, **Dismiss <rule> in this file** and **Apply all Loadwise fixes in this file**, and code lenses put **Apply fix**, **Dismiss** and **Apply all** above fixable lines. Multi-file fixes apply all-or-nothing, never overwrite an existing file and refuse code that changed since the scan, including unsaved editor text. `source.fixAll.loadwise` applies every eligible fix in the file as one undoable edit and leaves fixes that need individual review for **Apply fix**. A dismissed finding stays hidden until its flagged line changes; dismissals are saved in `.loadwise/dismissed.json` at the workspace folder root, which you can commit to share them.
 

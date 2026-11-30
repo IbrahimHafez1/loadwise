@@ -1,0 +1,4 @@
+# The platform package exposes the same executable under two names. Loadwise resolves ast-grep directly.
+server/node_modules/@ast-grep/cli-*/sg
+server/node_modules/@ast-grep/cli-*/sg.exe
+**/.package-lock.json
