@@ -313,7 +313,12 @@ function isReboundBeforeReaction(node: Node, name: Identifier, checker: CheckerA
 }
 
 // A direct, synchronous reset in the same statement list can replace the state before the setter reads it.
-function isReboundByLocalReset(call: CallExpression, writes: Identifier[], checker: CheckerAdapter): boolean {
+function isReboundByLocalReset(
+  call: CallExpression,
+  binding: Node,
+  writes: Identifier[],
+  checker: CheckerAdapter,
+): boolean {
   const [target, ...others] = writes;
   if (!target || others.length > 0) return false;
   const assignment = target.parent;
@@ -333,9 +338,21 @@ function isReboundByLocalReset(call: CallExpression, writes: Identifier[], check
   if (!isStableBinding(reset.name, checker)) return false;
   const setter = outermostWrapper(call).parent;
   if (!ts.isExpressionStatement(setter) || !ts.isBlock(setter.parent)) return false;
+  const initialization = ts.findAncestor(binding, ts.isVariableDeclaration);
+  // A hoisted var can be reset before its declaration runs and installs the original state.
+  const initializesBeforeSetter =
+    initialization?.initializer &&
+    !(initialization.parent.flags & ts.NodeFlags.BlockScoped) &&
+    initialization.end <= setter.pos &&
+    ts.findAncestor(initialization, ts.isFunctionLike) === ts.findAncestor(setter, ts.isFunctionLike);
   return directCallsOf(reset, checker).some((invocation) => {
     const invoking = outermostWrapper(invocation).parent;
-    return ts.isExpressionStatement(invoking) && invoking.parent === setter.parent && invoking.end <= setter.pos;
+    return (
+      ts.isExpressionStatement(invoking) &&
+      invoking.parent === setter.parent &&
+      invoking.end <= setter.pos &&
+      (!initializesBeforeSetter || initialization.end <= invoking.pos)
+    );
   });
 }
 
@@ -348,7 +365,7 @@ function mayBeReboundBeforeRunning(call: CallExpression, state: Identifier, chec
   if (!declaration) return false;
   const writes = writesOf(state, checker);
   if (writes.length === 0) return false;
-  if (isReboundByLocalReset(call, writes, checker)) return true;
+  if (isReboundByLocalReset(call, declaration, writes, checker)) return true;
   if (isReboundBeforeReaction(call, state, checker)) return true;
   const deferred = ts.findAncestor(call, (node) => {
     // Callbacks around the declaration, such as a component passed to `memo`, do not capture it.

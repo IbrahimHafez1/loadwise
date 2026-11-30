@@ -2523,6 +2523,19 @@ test('react-state-mutated-in-place sees an earlier synchronous local reset of th
   );
 });
 
+test('react-state-mutated-in-place checks which side of state initialization a local reset runs on', () => {
+  const declare = 'var [items, setItems] = useState<number[]>([]);';
+  const push = "items['push'](1);";
+  const set = 'setItems(items);';
+  const reports = (body: string) =>
+    ruleIds(`${reactImport}export function View() { function reset() { items = []; } ${body} }`);
+  assert.deepEqual(reports(`reset(); ${declare} ${push} ${set}`), mutationRule);
+  assert.deepEqual(reports(`reset(); ${declare} ${push} reset(); ${set}`), []);
+  assert.deepEqual(reports(`${declare} ${push} reset(); ${set}`), []);
+  assert.deepEqual(reports(`function update() { ${push} reset(); ${set} } ${declare} update();`), []);
+  assert.deepEqual(reports(`reset(); ${declare.replace('var', 'let')} ${push} ${set}`), []);
+});
+
 test('react-state-mutated-in-place carries a throwing callback change through its rejection handler', () => {
   const loop = "for (const row of [1]) { items['push'](row); throw 0; }";
   const choice = "switch (kind) { case 1: items['push'](1); throw 0; }";
