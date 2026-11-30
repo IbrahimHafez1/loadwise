@@ -108,11 +108,14 @@ function localInstanceFieldInitializers(node: NewExpression, checker: CheckerAda
   if (!declaration || !ts.isClassDeclaration(declaration) || !ts.isBlock(declaration.parent)) return [];
   if (declaration.end > node.pos || declaration.heritageClauses?.length || declaration.modifiers?.length) return [];
   const statement = ts.findAncestor(node, (ancestor) =>
-    ancestor.parent === declaration.parent ? true : ts.isFunctionLike(ancestor) ? 'quit' : undefined,
+    ancestor.parent === declaration.parent ? true : ts.isFunctionLike(ancestor) ? 'quit' : false,
   );
   if (!statement || !isStableBinding(name, checker)) return [];
   if (
-    declaration.members.some((member) => ts.isConstructorDeclaration(member) || member.modifiers?.some(ts.isDecorator))
+    declaration.members.some(
+      (member) =>
+        ts.isConstructorDeclaration(member) || (ts.canHaveModifiers(member) && member.modifiers?.some(ts.isDecorator)),
+    )
   )
     return [];
   return declaration.members.flatMap((member) =>
