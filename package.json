@@ -77,6 +77,7 @@
     "polyglot/performance/",
     "polyglot/reliability/",
     "polyglot/security/",
+    "polyglot/shared-rules/",
     "schema/",
     "examples/",
     "docs/assets/cli-workflow.gif",

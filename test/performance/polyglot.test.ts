@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { packagePath } from '../../lib/shared/package-root.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -306,5 +308,29 @@ test(
     }
     fs.writeFileSync(csharp, conditional.replace('cached.IsMatch(value);', 'void ???;'));
     await assert.rejects(checkPolyglot([csharp]), /Read\.cs:.*invalid or unsupported syntax/);
+  },
+);
+
+test(
+  'every source pillar reports incomplete polyglot parses for an explicit file or mixed directory',
+  nativeOnly,
+  (context) => {
+    const directory = fixture(context, { 'broken.py': 'from (', 'clean.py': 'def ok(): return 1\n' });
+    for (const pillar of ['perf', 'rel', 'sec']) {
+      const scan = (target: string) =>
+        spawnSync(process.execPath, [packagePath('dist/bin/loadwise.js'), pillar, 'polyglot', target, '--json'], {
+          cwd: directory,
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+      for (const target of ['broken.py', '.']) {
+        const result = scan(target);
+        assert.equal(result.status, 2, pillar + ' ' + target);
+        assert.match(result.stderr, /broken\.py:1:1:.*invalid or unsupported syntax/);
+      }
+      const clean = scan('clean.py');
+      assert.equal(clean.status, 0, clean.stderr);
+      assert.deepEqual(JSON.parse(clean.stdout).findings, []);
+    }
   },
 );
