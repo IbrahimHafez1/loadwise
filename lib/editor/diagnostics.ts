@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as ts from 'typescript';
-import { innermostNodeAt } from '../shared/fix/fix-hunks.js';
 import { pathToFileURL } from 'node:url';
 import { DiagnosticSeverity } from 'vscode-languageserver';
 import type { Diagnostic, DiagnosticRelatedInformation, Position, Range } from 'vscode-languageserver';
@@ -403,30 +402,47 @@ function publishedFinding(
   return { filename: site.filename, uri: site.uri, diagnostic, anchor };
 }
 
-function enclosingNames(source: ts.SourceFile | undefined, line: number, column: number): string[] {
-  if (!source) return [];
-  const start = source.getLineStarts()[line - 1];
-  if (start === undefined) return [];
-  const names: string[] = [];
-  for (let node = innermostNodeAt(ts, source, start + column - 1); node; node = node.parent) {
-    if (
+type ScopeAt = (line: number, column: number) => readonly string[];
+
+// Walk a repeated-finding file once. Every named scope records its entry and exit offsets in
+// source order, so lookups never rescan all sibling declarations for each diagnostic.
+function indexScopes(file: string, text: string): ScopeAt {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+  const boundaries: { offset: number; names: readonly string[] }[] = [];
+  function visit(node: ts.Node, parents: readonly string[]): void {
+    const named =
       ts.isFunctionLike(node) ||
       ts.isClassLike(node) ||
       ts.isModuleDeclaration(node) ||
       ts.isVariableDeclaration(node) ||
-      ts.isPropertyAssignment(node)
-    ) {
-      if (node.name) names.push(node.name.getText(source));
-    }
+      ts.isPropertyAssignment(node);
+    const names = named && node.name ? [...parents, node.name.getText(source)] : parents;
+    if (names !== parents) boundaries.push({ offset: node.getStart(source), names });
+    ts.forEachChild(node, (child) => visit(child, names));
+    if (names !== parents) boundaries.push({ offset: node.end, names: parents });
   }
-  return names;
+  visit(source, []);
+  const starts = source.getLineStarts();
+  return (line, column) => {
+    const start = starts[line - 1];
+    if (start === undefined) return [];
+    const offset = start + column - 1;
+    let lower = 0;
+    let upper = boundaries.length;
+    while (lower < upper) {
+      const middle = Math.floor((lower + upper) / 2);
+      if (boundaries[middle].offset <= offset) lower = middle + 1;
+      else upper = middle;
+    }
+    return boundaries[lower - 1]?.names ?? [];
+  };
 }
 
 function identifyOccurrences(
   matches: DiagnosticAnchor[],
   options: PublishOptions,
   savedLines: Map<string, string[]>,
-  parsedSources: Map<string, ts.SourceFile>,
+  scopesByFile: Map<string, ScopeAt>,
 ): void {
   if (matches.length === 1) {
     matches[0].dismissal.occurrence = '1/1';
@@ -434,15 +450,15 @@ function identifyOccurrences(
   }
   matches.sort((left, right) => left.line - right.line || left.column - right.column);
   const file = matches[0].dismissal.file;
-  if (!parsedSources.has(file) && /\.[cm]?[jt]sx?$/i.test(file)) {
+  if (!scopesByFile.has(file) && /\.[cm]?[jt]sx?$/i.test(file)) {
     const document = options.documentFor(file);
     const text = document && !document.isDirty ? document.getText() : (savedLines.get(file) ?? []).join('\n');
-    parsedSources.set(file, ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+    scopesByFile.set(file, indexScopes(file, text));
   }
-  const source = parsedSources.get(file);
+  const scopesAt = scopesByFile.get(file);
   const contexts = matches.map(({ line, column }) =>
     JSON.stringify([
-      enclosingNames(source, line, column),
+      scopesAt?.(line, column),
       flaggedLineText(file, line - 1, options, savedLines),
       column,
       flaggedLineText(file, line + 1, options, savedLines),
@@ -482,8 +498,8 @@ function buildDiagnostics(
     if (matches) matches.push(anchor);
     else matchingLines.set(key, [anchor]);
   }
-  const parsedSources = new Map<string, ts.SourceFile>();
-  for (const matches of matchingLines.values()) identifyOccurrences(matches, options, savedLines, parsedSources);
+  const scopesByFile = new Map<string, ScopeAt>();
+  for (const matches of matchingLines.values()) identifyOccurrences(matches, options, savedLines, scopesByFile);
   return entries.filter(({ anchor }) => !options.isDismissed?.(anchor.dismissal));
 }
 
