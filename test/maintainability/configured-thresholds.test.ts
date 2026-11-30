@@ -73,13 +73,27 @@ test('maint applies config-relative thresholds, inclusive maxima and legacy fall
     assert.ok(result.stdout, result.stderr);
     return parseReport(result.stdout).findings;
   }
-  const allIds = Object.keys(strictRules).sort();
+  const expectedLocations = {
+    'deep-control-flow': [7, 14],
+    'high-branch-complexity': [6, 17],
+    'long-parameter-list': [6, 17],
+    'large-module': [1, 1],
+    'large-class': [1, 14],
+  };
   function verify(findings: Finding[]) {
-    assert.deepEqual(ruleIds(findings, 'strict.js'), allIds);
+    const strictFindings = findings.filter(
+      (finding) => finding.file === 'strict.js' && Object.hasOwn(strictRules, finding.ruleId),
+    );
+    assert.equal(strictFindings.length, Object.keys(expectedLocations).length);
+    assert.deepEqual(
+      Object.fromEntries(strictFindings.map((finding) => [finding.ruleId, [finding.line, finding.column]])),
+      expectedLocations,
+    );
     assert.deepEqual(ruleIds(findings, 'boundary.js'), []);
     const classFinding = findings.find(
       (finding) => finding.file === 'class-lines.js' && finding.ruleId === 'large-class',
     );
+    assert.deepEqual([classFinding?.line, classFinding?.column], [1, 14]);
     assert.match(classFinding?.message ?? '', /4 lines of code \(limit 3/);
   }
   verify(runCli());
