@@ -14,7 +14,7 @@ npm install --save-dev loadwise
 From the project root, print the installed CLI file. The path comes from your installed package's manifest.
 
 ```sh
-node -p "require('node:path').resolve('node_modules/loadwise', require('./node_modules/loadwise/package.json').bin.loadwise)"
+node -p "const path = require('node:path'); const manifest = require.resolve('loadwise/package.json'); path.resolve(path.dirname(manifest), require(manifest).bin.loadwise).split(path.sep).join('/')"
 ```
 
 Open that project folder in your editor and add a custom language server. Depending on your editor, this may require an LSP client extension.
@@ -27,7 +27,7 @@ Open that project folder in your editor and add a custom language server. Depend
 | Transport         | Standard input and output (stdio)                                                                                                                 |
 | File types        | Start with JavaScript and TypeScript. Add the language IDs or filename patterns you need, such as Python, Go, Java, C#, Rust, HTML, Vue or Svelte |
 
-In the examples below, replace `/absolute/path/to/loadwise.js` with your installed CLI path. On Windows, use forward slashes in JSON paths or escape backslashes. Launching Node directly also works on Windows when a client cannot spawn npm's `.cmd` shims.
+In the examples below, replace `/absolute/path/to/loadwise.js` with your installed CLI path. The command prints a path with forward slashes for every example below, including on Windows. Use forward slashes for any Windows Node.js executable path you enter as well. Launching Node directly also works on Windows when a client cannot spawn npm's `.cmd` shims.
 
 Let the editor start the server and open a matching file. To verify the setup, open `loadwise-demo.ts` from [the quickstart example](/quickstart#try-a-finding-and-a-fix). If your project config limits which files are scanned, put the demo in an included directory. Look for `array-repeated-membership` in the editor's diagnostics, hover the flagged line, and open the editor's quick-fix menu. Available actions depend on the client and the finding. For an editor without a custom stdio client, run `npx loadwise check` in its terminal.
 
@@ -48,7 +48,7 @@ Install [Simple LSP Client](https://open-vsx.org/extension/wdomitrz/simple-lsp-c
 }
 ```
 
-The example uses the npm package layout with `bin/loadwise.js`. If the printed path ends in `dist/bin/loadwise.js`, add `/dist` before `/bin` in the second `cmd` item. You can also use the absolute path printed above for a machine-local setting. The extension uses the first workspace folder as the working directory. Open a `.ts` file to start the server, then hover a diagnostic or use **Quick Fix** (`Ctrl+.` on Windows and Linux).
+When Loadwise is installed in the open folder, this example uses the npm package layout with `bin/loadwise.js`. If the printed path ends in `dist/bin/loadwise.js`, add `/dist` before `/bin` in the second `cmd` item. If the package is installed outside the open folder, such as in a hoisted npm workspace, use the printed absolute path as the second item. The extension uses the first workspace folder as the working directory. Open a `.ts` file to start the server, then hover a diagnostic or use **Quick Fix** (`Ctrl+.` on Windows and Linux).
 
 To opt into eligible fixes on explicit saves, add `"editor.codeActionsOnSave": { "source.fixAll.loadwise": "explicit" }` to your editor settings.
 
