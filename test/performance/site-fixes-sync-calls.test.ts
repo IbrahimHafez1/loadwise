@@ -451,7 +451,7 @@ export async function register(password: string) {
   });
 });
 
-test('a named bcrypt import is renamed with an import note', (context) => {
+test('a named bcrypt rewrite adds its async binding', (context) => {
   const { change, note } = changeFor(
     context,
     bcryptRule,
@@ -460,8 +460,10 @@ export async function register(password: string) {
   return hashSync(password, 10);
 }`,
   );
-  assert.deepEqual(change, { before: 'return hashSync(password, 10);', after: 'return await hash(password, 10);' });
-  assert.equal(note, "Import `hash` from 'bcrypt'.");
+  assert.ok(change);
+  assert.match(change.after, /import \{ hash \} from 'bcrypt';/);
+  assert.match(change.after, /return await hash\(password, 10\);/);
+  assert.equal(note, undefined);
 });
 
 test('no bcrypt fix in a sync request handler', (context) => {

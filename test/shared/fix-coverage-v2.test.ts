@@ -286,6 +286,19 @@ test('fetch cleanup preserves existing bindings and requires review of cancellat
   }
 });
 
+test('structured redaction preserves surrounding fields and does not discard effectful arguments', () => {
+  const rule = 'secret-in-log';
+  for (const [input, expected] of [
+    ['{ requestId, password }', "{ requestId, password: '[REDACTED]' }"],
+    ['{ requestId, password: value }', "{ requestId, password: '[REDACTED]' }"],
+  ])
+    assert.equal(
+      runBuilder(exposure[rule], rule, `logger.info(${input});`, 'password')?.after,
+      `logger.info(${expected});`,
+    );
+  assert.equal(runBuilder(exposure[rule], rule, 'logger.info(next() || password);', 'password'), undefined);
+});
+
 test('performance & maintainability new fixers + idempotency + no-op', () => {
   const fetchFix = runBuilder(
     frontendPerf['react-fetch-in-effect-no-abort'],

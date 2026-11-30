@@ -1,7 +1,6 @@
 // Rewrites a blocking `xSync(...)` call into its awaited counterpart, keeping the user's receiver
 // and arguments. Every builder returns undefined whenever the shape is not provably equivalent, so
 // the generic example is shown.
-import { isBuiltin } from 'node:module';
 import { requireReview, ts, calleeCall, nameTaken } from './helpers.js';
 import { importLinesEdit, moduleNameOf, requiredModuleName, swappedImportEdits } from './sync-imports.js';
 import type {
@@ -285,20 +284,6 @@ function neededImports(
   return [{ moduleName, importedName }];
 }
 
-// Notes telling the user which import the rewrite needs; undefined when the local name is already
-// taken by something else.
-function importNotes(
-  sourceFile: SourceFile,
-  localName: string,
-  moduleName: string,
-  importedName = localName,
-): string[] | undefined {
-  return neededImports(sourceFile, localName, moduleName, importedName)?.map((needed) => {
-    const specifier = isBuiltin(needed.moduleName) ? `node:${needed.moduleName}` : needed.moduleName;
-    return `Import \`${needed.importedName}\` from '${specifier}'.`;
-  });
-}
-
 function result(edits: TextEdit[], notes: readonly string[]): FixResult {
   return { edits, ...(notes.length ? { note: notes.join(' ') } : {}) };
 }
@@ -462,9 +447,19 @@ function fixBcrypt({ node, sourceFile }: SiteFixInput): FixResult | undefined {
     : [];
   if (callee.receiver)
     return result([...mapEdits, ...awaitedCallEdits(call, `${callee.receiver}.${promiseName}`)], mapNote);
-  const notes = importNotes(sourceFile, promiseName, callee.binding.moduleName);
-  if (!notes) return;
-  return result([...mapEdits, ...awaitedCallEdits(call, promiseName)], [...notes, ...mapNote]);
+  const imports = neededImports(sourceFile, promiseName, callee.binding.moduleName);
+  if (!imports) return;
+  const edits = [...mapEdits, ...awaitedCallEdits(call, promiseName)];
+  if (imports.length) {
+    const importEdit = importLinesEdit(
+      sourceFile,
+      callee.binding.statement,
+      new Map([[callee.binding.moduleName, new Set([promiseName])]]),
+    );
+    if (!importEdit) return;
+    edits.push(importEdit);
+  }
+  return result(edits, mapNote);
 }
 
 // A sync call directly inside a sync `.map(...)` callback that an async function runs.
