@@ -146,6 +146,7 @@ test('recognized parsers retain unconstrained outputs and distinguish known fiel
     tracedLabel(expressRoute('', `sink(${schema}.parse(req.body)${access});`), schemaFiles);
   assert.equal(parse('z.string().transform(text => text.trim())'), 'req.body');
   assert.equal(parse('z.number().transform(value => String(value))'), 'req.body');
+  assert.equal(parse('z.number().positive().multipleOf(2)'), null);
   for (const schema of ['z.looseObject({ count: z.number() })', 'z.object({ count: z.number() }).passthrough()']) {
     assert.equal(parse(schema, '.label'), 'req.body');
     assert.equal(parse(schema, '.count'), null);

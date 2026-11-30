@@ -262,6 +262,20 @@ const closedRefinements = new Set([
 ]);
 const patternRefinements = new Set(['regex', 'matches', 'pattern']);
 // Modifiers that keep the schema's output alphabet.
+const numericConstraints = new Set([
+  'positive',
+  'negative',
+  'nonpositive',
+  'nonnegative',
+  'multipleOf',
+  'step',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'finite',
+  'safe',
+]);
 const neutralModifiers = new Set([
   'min',
   'max',
@@ -432,6 +446,7 @@ function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShap
     return chainLibrary(receiver, checker) && closedRefinement(name, expression, checker)
       ? { kind: 'closed' }
       : undefined;
+  if (shape.kind === 'closed' && numericConstraints.has(name)) return shape;
   if (shape.kind === 'object' && name === 'passthrough') return { ...shape, keepsUnknownFields: true };
   if (shape.kind === 'object' && (name === 'strict' || name === 'strip'))
     return { ...shape, keepsUnknownFields: false };
