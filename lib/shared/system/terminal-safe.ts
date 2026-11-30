@@ -2,6 +2,8 @@
 // sequence in a pull request's file, would be run by the terminal instead of shown, so text output prints a
 // placeholder for each one. JSON, SARIF and saved reports keep the exact text.
 
+import { styleTerminalLine } from './terminal-style.js';
+
 // Every control character except a newline, a tab and the carriage return that ends a CRLF line. A carriage return
 // inside a line would let the rest of the line overwrite what precedes it.
 const controlCharacters = /\r(?!\n|$)|[^\P{Cc}\n\t\r]/gu;
@@ -11,11 +13,11 @@ function terminalSafe(text: string): string {
 }
 
 function terminalPrinter(print: (line: string) => void): (line: string) => void {
-  return (line) => print(terminalSafe(line));
+  return (line) => print(styleTerminalLine(terminalSafe(line)));
 }
 
 function printTerminalLine(line: string): void {
-  console.log(terminalSafe(line));
+  console.log(styleTerminalLine(terminalSafe(line)));
 }
 
 export { printTerminalLine, terminalPrinter, terminalSafe };

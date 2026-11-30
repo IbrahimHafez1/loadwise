@@ -9,6 +9,20 @@ body:
       description: The rule id from the report, for example `unused-import` or `a11y-img-missing-alt`.
     validations:
       required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The exact Loadwise command you ran, for example `npx loadwise check --only perf,rel --changed-since main`.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: What you expected Loadwise to report (for example, no warning, or contextual/advisory only).
+    validations:
+      required: true
   - type: textarea
     id: code
     attributes:

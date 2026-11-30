@@ -21,6 +21,7 @@ import {
 } from './workspaces.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
 import { terminalSafe } from './system/terminal-safe.js';
+import { styleSectionHeader, styleTerminalText } from './system/terminal-style.js';
 
 /** The values `loadwise check` reads from its command line. */
 interface CheckValues {
@@ -184,9 +185,9 @@ function producedNoResult(run: CheckRun, format: OutputFormat): boolean {
 
 function printSection(title: string, run: CheckRun, format: OutputFormat): void {
   if (!run) return;
-  console.log(`== ${title} ==`);
+  console.log(format === 'text' ? styleSectionHeader(title) : `== ${title} ==`);
   const noResultNote = `No result: the ${title.toLowerCase()} checker failed (exit code ${run.code}); see the notes below.\n`;
-  const output = format === 'text' ? terminalSafe(run.stdout) : run.stdout;
+  const output = format === 'text' ? styleTerminalText(terminalSafe(run.stdout)) : run.stdout;
   process.stdout.write(producedNoResult(run, format) ? noResultNote : output || 'Nothing to check.\n');
   process.stderr.write(format === 'text' ? terminalSafe(run.stderr) : run.stderr);
 }

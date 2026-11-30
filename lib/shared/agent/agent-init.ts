@@ -14,6 +14,7 @@ import { historyReport, enableHistory } from '../fix/fix-history.js';
 import { installHook } from './git-hook.js';
 import { runReviewMcp } from './review-mcp.js';
 import { pendingReviews } from './pending-review.js';
+import { runAgentPrompt } from './agent-prompt.js';
 
 const toolName = 'loadwise';
 const blockStart = `<!-- ${toolName}:agent:start -->`;
@@ -142,6 +143,7 @@ function withDefaultHookMode(args: readonly string[]): string[] {
 function runAgentCommand(args: string[]): number | Promise<number> {
   if (args[0] === 'mcp') return runMcp(args.slice(1));
   if (args[0] === 'pending') return runPending(args.slice(1));
+  if (args[0] === 'prompt') return runAgentPrompt(args.slice(1));
   if (args[0] === 'instructions') {
     const usage = 'Usage: loadwise agent instructions';
     if (args.length === 2 && ['-h', '--help'].includes(args[1])) console.log(usage);

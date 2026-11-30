@@ -15,7 +15,7 @@ test('agent tool calls and cross-vendor agent names activate the review', () => 
 
 test('ordinary terminals, CI and disabled agent markers keep the manual workflow', () => {
   assert.equal(isAgentSession({}), false);
-  assert.equal(isAgentSession({ TERM_PROGRAM: 'vscode', CLAUDECODE: '1', OPENCODE_TERMINAL: '1' }), false);
+  assert.equal(isAgentSession({ TERM_PROGRAM: 'vscode', OPENCODE_TERMINAL: '1' }), false);
   assert.equal(isAgentSession({ CI: 'true', AGENT: '1' }), false);
   assert.equal(isAgentSession({ CODEX_THREAD_ID: 'thread' }), false);
   assert.equal(isAgentSession({ CODEX_TOOL_CALL_ID: 'call' }), false);

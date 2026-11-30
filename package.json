@@ -2,7 +2,7 @@
   "name": "loadwise",
   "version": "0.6.2",
   "type": "module",
-  "description": "Pre-ship checks for TypeScript and JavaScript: N+1 queries and missing indexes, unsafe migrations, unhandled errors, React, Vue and Angular render bugs, security and accessibility, with reviewable fixes.",
+  "description": "Local static analysis for TypeScript & JavaScript: catches N+1 queries, PostgreSQL pool leaks, unsafe migrations, unhandled async errors, and security/a11y bugs ESLint misses.",
   "license": "Apache-2.0",
   "author": "Ibrahim Hafez",
   "repository": {

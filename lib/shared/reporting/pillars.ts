@@ -89,7 +89,7 @@ function spawnChecker(args: readonly string[], cwd: string): Promise<ChildRun> {
     const child = spawn(process.execPath, [...heapFlags, cli, ...args], {
       cwd,
       windowsHide: true,
-      env: { ...process.env, LOADWISE_AGENT: '0' },
+      env: { ...process.env, LOADWISE_AGENT: '0', NO_COLOR: '1', FORCE_COLOR: '0' },
     });
     const maxOutputBytes = 64 * 1024 * 1024;
     let stdout = '';

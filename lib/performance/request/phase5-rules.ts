@@ -282,6 +282,29 @@ function isSavedForOutput(declaration: VariableDeclaration, checker: CheckerAdap
   return references.length === 1 && isOutputArgument(enclosingText(references[0]));
 }
 
+// Unwraps returned object/array/conditional expressions inside a mapping callback so per-item
+// field serialization like `logs.map(log => ({ body: JSON.stringify(log.body) }))` is recognized.
+function enclosingMappedValue(node: Node): Node {
+  let value = enclosingText(node);
+  for (let parent = value.parent; parent; value = parent, parent = parent.parent) {
+    if (
+      ts.isParenthesizedExpression(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isAsExpression(parent) ||
+      ts.isSatisfiesExpression(parent) ||
+      ts.isTypeAssertionExpression(parent) ||
+      ts.isNonNullExpression(parent) ||
+      (ts.isConditionalExpression(parent) && (parent.whenTrue === value || parent.whenFalse === value))
+    ) {
+      continue;
+    }
+    return value;
+  }
+  return value;
+}
+
 // The value a pass produces: what a `map` or `flatMap` callback returns, or what it pushes or writes.
 // Serializing each item there cannot move out of the loop.
 function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapter): boolean {
@@ -293,8 +316,16 @@ function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapt
   if (!ts.isCallExpression(loop) || !ts.isPropertyAccessExpression(loop.expression)) return false;
   if (!MAPPING_METHODS.has(loop.expression.name.text)) return false;
   const callback = loop.arguments[0];
-  if (ts.isArrowFunction(callback) && callback.body === value) return true;
-  return ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === callback;
+  const mapped = enclosingMappedValue(call);
+  if (
+    ts.isArrowFunction(callback) &&
+    !ts.isBlock(callback.body) &&
+    ts.isExpression(mapped) &&
+    unwrapExpression(callback.body) === unwrapExpression(mapped)
+  ) {
+    return true;
+  }
+  return ts.isReturnStatement(mapped.parent) && ts.findAncestor(mapped.parent, ts.isFunctionLike) === callback;
 }
 
 // A `for` initializer and a `for...of` iterable are evaluated once, before the first pass.

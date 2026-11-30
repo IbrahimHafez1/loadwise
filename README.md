@@ -2,61 +2,112 @@
 
 [![npm](https://img.shields.io/npm/v/loadwise)](https://www.npmjs.com/package/loadwise) [![check](https://github.com/IbrahimHafez1/loadwise/actions/workflows/check.yml/badge.svg)](https://github.com/IbrahimHafez1/loadwise/actions/workflows/check.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/IbrahimHafez1/loadwise/badge)](https://scorecard.dev/viewer/?uri=github.com/IbrahimHafez1/loadwise) [![license](https://img.shields.io/npm/l/loadwise?cacheSeconds=3600)](LICENSE)
 
-**[npm package](https://www.npmjs.com/package/loadwise)** · **[Documentation](https://loadwise.mintlify.app/)** · **[Sponsor](https://github.com/sponsors/IbrahimHafez1)**
+**[npm package](https://www.npmjs.com/package/loadwise)** · **[Documentation](https://loadwise.mintlify.app/)** · **[Accuracy Scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md)** · **[Sponsor](https://github.com/sponsors/IbrahimHafez1)**
 
-Loadwise checks a TypeScript or JavaScript project before it ships. Its deepest coverage is backend and database code, and it also checks React, Next.js, Vue and Angular frontends. One CLI runs five checkers:
+[Quick Start](#install--quick-start) · [Commands](#commands) · [GitHub Action](#github-action) · [AI Agents & Editor](#use-with-ai-coding-agents) · [Rule Reference](#full-rule--checker-reference) · [Sponsors](#sponsors)
 
-- **Performance** (`loadwise perf`): repeated database work, ORM and query integrity, blocking calls, collection complexity, React, Vue and Angular rendering and cleanup work, schema-aware indexes, OpenTelemetry traces, executed query plans and an optional read-only database inspection.
-- **Reliability** (`loadwise rel`): unhandled rejections and swallowed errors, races and transaction-client escapes, missing timeouts and idempotency keys, React effect and state bugs, migration safety and breaking API changes.
-- **Maintainability** (`loadwise maint`): deep nesting, branch complexity, duplicate implementations, dependency cycles and the folder, placement and data-access rules a team declares.
-- **Security** (`loadwise sec`): request data reaching sensitive operations, authentication and cryptography, exposed credentials including secrets bundled into client code, unsafe HTML in JSX, Vue and Angular, `javascript:` URLs in JSX, Docker and Compose configuration, declared row scopes, and optionally dependency advisories.
-- **Accessibility** (`loadwise a11y`): images without alt text, unlabelled form controls, click handlers on non-interactive elements, invalid ARIA and missing page language in JSX, HTML, Vue, Svelte and Angular templates. Skipped on projects without frontend sources.
+![Loadwise CLI catching pg-transaction-on-pool, applying the fix, and rescanning clean](https://raw.githubusercontent.com/IbrahimHafez1/loadwise/main/docs/assets/demo-pg-transaction.svg)
 
-Each finding has a stable `#id` for review. Where a checker can generate an edit, it shows the diff and any assumptions to verify. Supported source rules accept a `loadwise-reviewed` comment with a reason for intentional code. Every rule has its own page under [docs/rules](docs/rules/), linked from the rule tables below.
+You already run `tsc`, ESLint, and CI. None of them stop a pull request that starts a PostgreSQL transaction on a connection pool and accidentally sends `BEGIN`, `UPDATE`, and `COMMIT` to different connections:
 
-> **Pre-1.0.** Loadwise is under active development. Until 1.0, rule ids, CLI flags, the JSON report and the config schema can change in a minor release. Every such change is listed in the [changelog](CHANGELOG.md), and a moved or renamed rule keeps accepting its old id where possible. False-positive reports are the most useful feedback: [open one](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml).
+```ts
+// transfer.ts — passes tsc and ESLint cleanly
+import type { Pool } from 'pg';
 
-## Install
+export async function transfer(pool: Pool, fromId: string, toId: string, amount: number) {
+  await pool.query('BEGIN');
+  await pool.query('UPDATE accounts SET balance = balance - $1 WHERE id = $2', [amount, fromId]);
+  await pool.query('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [amount, toId]);
+  await pool.query('COMMIT');
+}
+```
 
-Use Node.js 22 or later. From the project root, install Loadwise from npm and run a check.
+With **Node.js 22+**, run `npx loadwise check` locally—no config file, no API key, no network upload by default (opt-in crash reporting stays off unless you run `npx loadwise --report-crashes check`, set `LOADWISE_CRASH_REPORTS=1`, or configure a valid `LOADWISE_SENTRY_DSN`), and your source files stay untouched:
+
+```text
+$ npx loadwise check
+== Reliability ==
+[pg-transaction-on-pool] critical: Each pool.query() can run on a different connection, so BEGIN and COMMIT do not share one transaction. Use `const client = await pool.connect()`, run every statement on `client`, and call `client.release()` in finally. (2 findings)
+  transfer.ts:4:14 #245ca194d514
+    Fix (transfer.ts:4):
+      - await pool.query('BEGIN');
+      - await pool.query('UPDATE accounts SET balance = balance - $1 WHERE id = $2', [amount, fromId]);
+      - await pool.query('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [amount, toId]);
+      - await pool.query('COMMIT');
+      + // Loadwise pg-transaction-on-pool: The transaction statements share one
+      + // checked-out client, so they run on the same connection.
+      + const client = await pool.connect();
+      + try {
+      +   await client.query('BEGIN');
+      +   await client.query('UPDATE accounts SET balance = balance - $1 WHERE id = $2', [amount, fromId]);
+      +   await client.query('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [amount, toId]);
+      +   await client.query('COMMIT');
+      + } catch (error) {
+      +   await client.query('ROLLBACK');
+      +   throw error;
+      + } finally {
+      +   client.release();
+      + }
+    After individual review: npx loadwise rel -p . --engine js --fix --only 245ca194d514
+```
+
+Apply the reviewable fix (or check out a dedicated `client` in `try/finally`) and re-run:
+
+```text
+$ npx loadwise check
+== Performance ==
+1 file(s) checked, 0 finding(s).
+== Reliability ==
+1 file(s) checked, 0 finding(s).
+== Maintainability ==
+1 source file(s), 0 finding(s), 0 contract finding(s).
+== Security ==
+1 file(s) checked, 0 finding(s).
+```
+
+_(Verified on `loadwise@0.6.2`. Accessibility is skipped automatically when a project has no frontend templates.)_
+
+## Five Checkers in One CLI
+
+Loadwise checks TypeScript and JavaScript projects—deepest on backend and database code, plus React, Next.js, Vue, and Angular frontends:
+
+- **Performance** (`loadwise perf`): N+1 queries, ORM/SQL query integrity, blocking sync calls, quadratic collection loops, React/Vue/Angular render & cleanup issues, schema-aware indexes, OpenTelemetry traces, and optional read-only DB inspection.
+- **Reliability** (`loadwise rel`): transaction-client escapes (`pg`, Prisma, TypeORM), unreleased checkouts, unhandled rejections and swallowed errors, missing HTTP/pool timeouts, idempotency keys, migration lock risks, and breaking OpenAPI changes.
+- **Maintainability** (`loadwise maint`): deep nesting, branch complexity, duplicate implementations, dependency cycles, and declared architecture boundaries.
+- **Security** (`loadwise sec`): request-to-sink injection, auth/crypto flaws, exposed secrets (including client bundles), unsafe HTML/URLs, Docker/Compose checks, row-scope verification, and optional `--online` advisories.
+- **Accessibility** (`loadwise a11y`): missing alt text, unlabelled controls, non-interactive click handlers, invalid ARIA, and missing page language in JSX, HTML, Vue, Svelte, and Angular templates.
+
+See the **[corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md)** for measured precision and recall across 17 pinned open-source repositories, and **[docs/rules](https://github.com/IbrahimHafez1/loadwise/tree/main/docs/rules)** for per-rule documentation.
+
+> **Pre-1.0.** Loadwise is under active development. Rule IDs, CLI flags, the JSON report, and config schema can change in a minor release (see [CHANGELOG.md](https://github.com/IbrahimHafez1/loadwise/blob/main/CHANGELOG.md)). False-positive reports are the most useful feedback: [open one](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml).
+
+## Install & Quick Start
+
+Use **Node.js 22 or later**. Run without installing, or add as a dev dependency:
 
 ```sh
-npm install --save-dev loadwise
 npx loadwise check
+npx loadwise --version
+# or install in your repo:
+npm install --save-dev loadwise
+npx loadwise check --only perf,rel --changed-since origin/main --min-impact high --fail-on contract
 ```
 
-For a one-off scan, run `npx loadwise check` without adding a project dependency. Run `npx loadwise --version` to check the installed version. [Editor integration](docs/editor.mdx#set-up-a-custom-stdio-lsp-client) is optional.
-
-By default `loadwise check` runs all five checkers; see the [corpus rule scorecard](bench/corpus/scorecard.md) for measured precision and recall across real-world open-source backends.
-
-**Autofix example:** `npx loadwise fix --yes` rewrites eligible issues in place and verifies TypeScript projects with a post-edit typecheck:
-
-```diff
-- const names = visible.map((order) => customers.find((c) => c.id === order.customerId)?.name ?? 'Unknown');
-+ const customersById = new Map(customers.map((c) => [c.id, c] as const).reverse());
-+ const names = visible.map((order) => customersById.get(order.customerId)?.name ?? 'Unknown');
-```
-
-**With an AI coding agent**, say **“Run Loadwise”** in your project chat. The agent can run the installed CLI directly. It should check the findings against the code, explain what it would fix or leave alone and why, and let you choose before making edits. [Active-agent workflow and optional MCP setup](#using-loadwise-with-an-active-coding-agent)
+**With an AI coding agent**, say **“Run Loadwise”** in your project chat. The agent runs the installed CLI directly, verifies findings against callers and tests, and asks before making edits. [Active-agent workflow and optional MCP setup](#using-loadwise-with-an-active-coding-agent)
 
 ### Try a finding and a fix
 
-From a project where you ran `npm install --save-dev loadwise`, copy the bundled example to a disposable file and scan it. The copy command refuses to overwrite an existing file.
+From a project with `loadwise` installed, copy the bundled example to a disposable file and scan it:
 
 ```sh
 node -e "require('node:fs').copyFileSync('node_modules/loadwise/examples/slow.ts', 'loadwise-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
 npx loadwise perf loadwise-demo.ts
 npx loadwise explain array-repeated-membership
-```
-
-The sample reports three findings and exits 1. The membership finding shows repeated array searches for allowed customer IDs. Read its diff and note, then replace `FINDING_ID` below with the ID printed after `#` on that finding.
-
-```sh
 npx loadwise perf loadwise-demo.ts --fix --only FINDING_ID
 npx loadwise perf loadwise-demo.ts
 ```
 
-The second scan should report two findings. Remove the disposable copy when finished. In your own application, install its dependencies and generate any ORM client it uses, then run `npx loadwise check` from its root. Check the coverage notes for skipped inputs. Start with `--min-impact high` to triage a large report, then run without that filter to review the rest.
+Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `loadwise-demo.ts` when finished. In your own application, install dependencies and generate any ORM client (`npx prisma generate`) first, then check stderr coverage notes for any skipped inputs. Start with `--min-impact high` to triage large reports.
 
 ## Commands
 
@@ -71,8 +122,10 @@ The second scan should report two findings. Remove the disposable copy when fini
 | `loadwise sec [args...]`                                             | The full security checker; `loadwise sec --help` lists its flags. See [Security checker](#security-checker).                                          |
 | `loadwise a11y [args...]`                                            | The full accessibility checker; `loadwise a11y --help` lists its flags. See [Accessibility checker](#accessibility-checker).                          |
 | `loadwise explain <rule-id>`                                         | Shows the default impact, a description and an example change when available. Works offline.                                                          |
+| `loadwise report-fp --rule <rule-id> [--open]`                       | Builds a privacy-safe, pre-filled GitHub false-positive issue link (redacts paths, emails, tokens; `--open` launches your browser).                   |
 | `loadwise fix --yes`                                                 | Scans the current project once and applies eligible edits across the configured checkers.                                                             |
 | `loadwise agent init [--mode ask\|auto] [--hook [block\|warn\|off]]` | Writes project instructions for coding agents. Use `--hook` to configure a pre-commit hook.                                                           |
+| `loadwise agent prompt [--pr] [--checkers perf,rel] [--report-fp]`   | Prints a copy-pasteable prompt for any AI coding tool grounded in Loadwise's highest-signal workflow.                                                 |
 
 `check` accepts these flags and passes them to every selected checker:
 
@@ -255,6 +308,16 @@ To read or save the same brief yourself, use the checker names of the fix reques
 
 Ask the agent you are already working with to check the project with Loadwise. A shell-capable agent can run `npx loadwise check --json` and review the findings directly in the conversation. Ask it to verify findings against your code, suggest improvements, or implement the changes you choose. A check is read-only. A request to apply fixes can use `npx loadwise fix --yes --json` and review the actual edits and remaining findings in the same chat.
 
+To copy a ready-made prompt into any AI coding tool (Claude Code, Cursor, Codex, Copilot, Windsurf, or Gemini CLI), run `npx loadwise agent prompt`:
+
+```sh
+npx loadwise agent prompt --pr --checkers perf,rel --report-fp
+```
+
+- `--pr` scopes the prompt's scan to `--changed-since origin/main` (or pass `--changed-since <git-ref>` directly).
+- `--checkers <list>` picks the checkers to emphasize (default `perf,rel`).
+- `--report-fp` appends an opt-in step so the agent asks before running `npx loadwise report-fp --rule <rule-id> --command "<cmd>" --expected "<text>" --note "<generic reason>" [--open]`. `report-fp` never sends telemetry automatically and redacts paths, emails, credentialed URLs, `KEY=value` secret env vars, and common API/JWT tokens—GitHub receives the pre-filled text when `--open` loads the form. Omit `--open` to inspect the link locally before opening it.
+
 For an agent that uses Model Context Protocol (MCP), install Loadwise in the project, run `npx loadwise agent mcp --print-config`, and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
 
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
@@ -357,6 +420,11 @@ Settings go in the client's `initializationOptions` or its `loadwise` configurat
 | `cli`      | `""`        | Absolute path to another `dist/bin/loadwise.js`, such as a development build  |
 | `severity` | `"default"` | `error`, `warning`, `information` or `hint` shows every finding at that level |
 | `codeLens` | `true`      | Show the Apply fix and Dismiss code lenses                                    |
+
+## Full Rule & Checker Reference
+
+<details>
+<summary><strong>Expand all 5 checker references (Performance, Reliability, Maintainability, Security, Accessibility)</strong></summary>
 
 # Performance checker
 
@@ -986,9 +1054,15 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 
 <!-- loadwise:rules:end -->
 
+</details>
+
 # Verification and development
 
-[PERFORMANCE.md](PERFORMANCE.md) has the scan-time and memory measurements, and the [corpus rule scorecard](bench/corpus/scorecard.md) the measured precision and recall per rule. To develop Loadwise itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
+[PERFORMANCE.md](https://github.com/IbrahimHafez1/loadwise/blob/main/PERFORMANCE.md) has the scan-time and memory measurements, and the [corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md) the measured precision and recall per rule. To develop Loadwise itself, see [CONTRIBUTING.md](https://github.com/IbrahimHafez1/loadwise/blob/main/CONTRIBUTING.md).
+
+# Sponsors
+
+Error monitoring, uptime checks, and scheduled-job monitoring for Loadwise are sponsored by **[Sentry](https://sentry.io)** through the Sentry Open Source Program.
 
 # License
 

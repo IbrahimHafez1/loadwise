@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { test } from 'node:test';
+import { isAgentSession } from '../../lib/shared/agent/agent-session.js';
+import { buildFpIssueUrl, sanitizeFpText } from '../../lib/shared/report-fp.js';
+import { packageRoot } from '../../lib/shared/package-root.js';
+
+const binEntry = path.join(packageRoot, 'dist/bin/loadwise.js');
+
+test('loadwise agent prompt builds default and PR-scoped prompts with high-signal rules', () => {
+  const baseRun = spawnSync(process.execPath, [binEntry, 'agent', 'prompt'], { encoding: 'utf8' });
+  assert.equal(baseRun.status, 0);
+  const base = baseRun.stdout;
+  assert.ok(base.includes('npx loadwise check --only perf,rel --min-impact high --json'));
+  assert.ok(base.includes('pg-transaction-on-pool'));
+  assert.ok(base.includes('array-repeated-find'));
+  assert.ok(base.includes('if you do not have shell access'));
+  assert.ok(base.includes('For check-only requests, report recommended fixes vs. false positives'));
+  assert.ok(!base.includes('report-fp'));
+
+  const prRun = spawnSync(
+    process.execPath,
+    [binEntry, 'agent', 'prompt', '--pr', '--checkers', 'perf,rel,sec', '--report-fp'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(prRun.status, 0);
+  assert.ok(
+    prRun.stdout.includes(
+      'npx loadwise check --only perf,rel,sec --changed-since origin/main --min-impact high --json',
+    ),
+  );
+  assert.ok(prRun.stdout.includes('npx loadwise report-fp --rule'));
+});
+
+test('sanitizeFpText strips Windows/POSIX paths, tokens, credentialed URLs, and emails', () => {
+  const raw =
+    'Ran on C:\\Users\\alice\\secret-repo\\src\\db.ts and /home/alice/app/index.ts with postgres://user:pass@db.internal/prod Bearer secret123 ghp_1234567890abcdef alice@company.com';
+  const cleaned = sanitizeFpText(raw);
+  assert.ok(!cleaned.includes('alice'));
+  assert.ok(!cleaned.includes('secret-repo'));
+  assert.ok(!cleaned.includes('pass@db.internal'));
+  assert.ok(!cleaned.includes('secret123'));
+  assert.ok(!cleaned.includes('ghp_1234567890abcdef'));
+  assert.ok(cleaned.includes('<redacted-path>'));
+  assert.ok(cleaned.includes('<redacted-url>'));
+  assert.ok(cleaned.includes('<redacted-token>'));
+  assert.ok(cleaned.includes('<redacted-email>'));
+});
+
+test('buildFpIssueUrl validates rule id and populates false-positive template params safely', () => {
+  assert.throws(() => buildFpIssueUrl({ rule: 'not-a-real-rule-id' }), /Unknown rule/);
+
+  const rawUrl = buildFpIssueUrl({
+    rule: 'array-repeated-find',
+    command: 'npx loadwise check C:\\Users\\dev\\private-app --only perf',
+    note: 'Lookup runs on 3 fixed items inside /home/dev/private-app/config.ts',
+  });
+  const parsed = new URL(rawUrl);
+  assert.equal(parsed.origin + parsed.pathname, 'https://github.com/IbrahimHafez1/loadwise/issues/new');
+  assert.equal(parsed.searchParams.get('template'), 'false-positive.yml');
+  assert.equal(parsed.searchParams.get('rule'), 'array-repeated-find');
+  assert.ok(!parsed.searchParams.get('command')?.includes('private-app'));
+  assert.ok(!parsed.searchParams.get('why')?.includes('private-app'));
+  assert.ok(parsed.searchParams.get('code')?.includes('Replace with a minimal'));
+  assert.ok(parsed.searchParams.get('version')?.includes('Node'));
+});
+
+test('CLI smoke: loadwise agent prompt and loadwise report-fp run without network or browser', () => {
+  const promptRun = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--pr', '--report-fp'], {
+    encoding: 'utf8',
+  });
+  assert.equal(promptRun.status, 0);
+  assert.ok(promptRun.stdout.includes('--changed-since origin/main'));
+
+  const fpRun = spawnSync(
+    process.execPath,
+    [binEntry, 'report-fp', '--rule', 'array-repeated-find', '--note', 'Small fixed array'],
+    { encoding: 'utf8', env: { ...process.env, AI_AGENT: '1' } },
+  );
+  assert.equal(fpRun.status, 0);
+  assert.ok(fpRun.stdout.includes('https://github.com/IbrahimHafez1/loadwise/issues/new?'));
+  assert.ok(fpRun.stdout.includes('Re-run with --open'));
+  assert.equal(fpRun.stderr.trim(), '');
+
+  const missingRule = spawnSync(process.execPath, [binEntry, 'report-fp'], { encoding: 'utf8' });
+  assert.equal(missingRule.status, 2);
+
+  const helpRun = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--help'], { encoding: 'utf8' });
+  assert.equal(helpRun.status, 0);
+  assert.ok(helpRun.stdout.includes('Usage: loadwise agent prompt'));
+
+  const badCheckers = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--checkers', 'perf; rm -rf'], {
+    encoding: 'utf8',
+  });
+  assert.equal(badCheckers.status, 2);
+
+  const hotfixRef = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--changed-since', 'release/v1+hotfix'], {
+    encoding: 'utf8',
+  });
+  assert.equal(hotfixRef.status, 0);
+  assert.ok(hotfixRef.stdout.includes('--changed-since release/v1+hotfix'));
+
+  const badRef = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--changed-since', 'main && id'], {
+    encoding: 'utf8',
+  });
+  assert.equal(badRef.status, 2);
+});
+
+test('isAgentSession recognizes all supported AI coding tool markers', () => {
+  for (const key of ['CLAUDECODE', 'WINDSURF_AGENT', 'CLINE_ACTIVE', 'ROO_CODE', 'AIDER'] as const) {
+    assert.equal(isAgentSession({ [key]: '1' }), true);
+  }
+  assert.equal(isAgentSession({}), false);
+});
+
+test('sanitizeFpText redacts additional DB URLs, GitHub PATs, OpenAI keys, AWS/Slack/JWT, env vars, relative paths, and caps length', () => {
+  const raw = [
+    'mysql://admin:pw@rds.internal/app',
+    'mongodb://root:pw@mongo.local/db',
+    'redis://default:pw@cache.local:6379',
+    'https://tok:sec@git.internal/repo',
+    'github_pat_1234567890abcdef',
+    'sk-proj1234567890abcdef',
+    'AKIAIOSFODNN7EXAMPLE',
+    'xoxb-1234567890-abcdef',
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig',
+    'API_TOKEN=supersecret123',
+    '/Volumes/work/app/x.ts',
+    'src/billing/db.ts',
+    'x'.repeat(500),
+  ].join('\n');
+  const cleaned = sanitizeFpText(raw);
+  assert.ok(!cleaned.includes('\n'));
+  assert.ok(!cleaned.includes('pw@'));
+  assert.ok(!cleaned.includes('github_pat_'));
+  assert.ok(!cleaned.includes('sk-proj'));
+  assert.ok(!cleaned.includes('AKIAIOSFODNN7EXAMPLE'));
+  assert.ok(!cleaned.includes('xoxb-1234567890-abcdef'));
+  assert.ok(!cleaned.includes('eyJhbGciOiJIUzI1NiIs'));
+  assert.ok(!cleaned.includes('supersecret123'));
+  assert.ok(!cleaned.includes('/Volumes/work/app/x.ts'));
+  assert.ok(!cleaned.includes('src/billing/db.ts'));
+  assert.ok(cleaned.length <= 400);
+});

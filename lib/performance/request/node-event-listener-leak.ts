@@ -9,6 +9,7 @@ import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.
 const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
 const EVENT_REMOVE_METHODS = new Set(['off', 'removeListener', 'removeEventListener']);
 const LIFECYCLE_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'onMounted', 'onBeforeMount']);
+const UNMOUNT_HOOKS = new Set(['onBeforeUnmount', 'onUnmounted']);
 const REQUEST_SCOPED_EMITTERS = new Set([
   'req',
   '_req',
@@ -61,6 +62,51 @@ function hasListenerCleanup(scope: Node): boolean {
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
       EVENT_REMOVE_METHODS.has(node.expression.name.text),
+    false,
+  );
+}
+
+function matchesCleanupTarget(cleanupCall: CallExpression, registration: CallExpression): boolean {
+  const cleanCallee = ts.skipOuterExpressions(cleanupCall.expression);
+  const regCallee = ts.skipOuterExpressions(registration.expression);
+  if (!ts.isPropertyAccessExpression(cleanCallee) || !ts.isPropertyAccessExpression(regCallee)) return false;
+  if (!EVENT_REMOVE_METHODS.has(cleanCallee.name.text)) return false;
+  const cleanReceiver = ts.skipOuterExpressions(cleanCallee.expression).getText();
+  const regReceiver = ts.skipOuterExpressions(regCallee.expression).getText();
+  if (cleanReceiver !== regReceiver) return false;
+  const [cleanEvent, cleanHandler] = cleanupCall.arguments;
+  const [regEvent, regHandler] = registration.arguments;
+  if (!cleanEvent || !regEvent) return false;
+  const cleanupEvent = ts.skipOuterExpressions(cleanEvent);
+  const registrationEvent = ts.skipOuterExpressions(regEvent);
+  const sameEvent =
+    ts.isStringLiteralLike(cleanupEvent) && ts.isStringLiteralLike(registrationEvent)
+      ? cleanupEvent.text === registrationEvent.text
+      : cleanupEvent.getText() === registrationEvent.getText();
+  if (!sameEvent) return false;
+  if (cleanHandler && regHandler) {
+    return ts.skipOuterExpressions(cleanHandler).getText() === ts.skipOuterExpressions(regHandler).getText();
+  }
+  return true;
+}
+
+function hasUnmountCleanup(enclosingFn: Node, registration: CallExpression): boolean {
+  return containsMatchingNode(
+    enclosingFn,
+    (node) => {
+      if (!ts.isCallExpression(node)) return false;
+      const callee = ts.skipOuterExpressions(node.expression);
+      if (!ts.isIdentifier(callee) || !UNMOUNT_HOOKS.has(callee.text)) return false;
+      const [callback] = node.arguments;
+      return (
+        callback !== undefined &&
+        containsMatchingNode(
+          callback,
+          (inner) => ts.isCallExpression(inner) && matchesCleanupTarget(inner, registration),
+          false,
+        )
+      );
+    },
     false,
   );
 }
@@ -179,6 +225,10 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   }
   const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);
   if (cleanupScope && hasListenerCleanup(cleanupScope)) return;
+  if (hook) {
+    const enclosingFn = ts.findAncestor(hook.parent, ts.isFunctionLike);
+    if (enclosingFn && hasUnmountCleanup(enclosingFn, call)) return;
+  }
   context.report(
     call,
     'node-event-listener-leak',

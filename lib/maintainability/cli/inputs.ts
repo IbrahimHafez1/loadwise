@@ -200,15 +200,16 @@ function createResolver(
         allowJs: true,
       };
       if (config) {
-        const loaded = ts.readConfigFile(config, configHost.readFile);
+        const configFile = slash(config);
+        const loaded = ts.readConfigFile(configFile, configHost.readFile);
         const parsed = loaded.error
           ? undefined
           : ts.parseJsonConfigFileContent(
               loaded.config,
               configHost,
-              path.dirname(config),
+              slash(path.dirname(config)),
               undefined,
-              config,
+              configFile,
               undefined,
               undefined,
               extendedConfigs,

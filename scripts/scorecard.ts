@@ -1,0 +1,236 @@
+// Scorecard formatting and classification helpers for scripts/score-corpus.ts.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as perf from '../lib/performance/rule-ids.js';
+import * as rel from '../lib/reliability/rule-ids.js';
+import * as maint from '../lib/maintainability/rule-ids.js';
+import * as sec from '../lib/security/rule-ids.js';
+import * as a11y from '../lib/accessibility/rule-ids.js';
+
+const MEASURED_LABEL_COUNT = 10;
+const STATUS_ORDER = ['not-scanned', 'unmeasured', 'thin', 'measured'] as const;
+const LIB_DIR = path.join(import.meta.dirname, '..', 'lib');
+const PRETTIER_BIN = path.join(
+  path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json'))),
+  'bin',
+  'prettier.cjs',
+);
+const PILLAR_LIB_DIRS: Record<string, readonly string[]> = {
+  perf: [path.join(LIB_DIR, 'performance')],
+  // Reliability builders live in both reliability/site-fixes and performance/site-fixes.
+  rel: [path.join(LIB_DIR, 'reliability'), path.join(LIB_DIR, 'performance')],
+  maint: [path.join(LIB_DIR, 'maintainability')],
+  sec: [path.join(LIB_DIR, 'security')],
+  a11y: [path.join(LIB_DIR, 'accessibility')],
+};
+const PILLARS: Record<string, string> = {
+  perf: 'performance',
+  rel: 'reliability',
+  maint: 'maintainability',
+  sec: 'security',
+  a11y: 'accessibility',
+};
+
+type RuleStatus = 'unmeasured' | 'thin' | 'measured' | 'not-scanned';
+
+interface LabelCounts {
+  tp: number;
+  fp: number;
+  missed: number;
+}
+
+interface RegisteredPillar {
+  ruleIds: string[];
+  impactByRule: Record<string, string>;
+}
+
+interface ScorecardRow {
+  pillar: string;
+  ruleId: string;
+  impact: string;
+  tp: number;
+  fp: number;
+  missed: number;
+  labels: number;
+  precision: number | null;
+  recall: number | null;
+  hasFix: boolean;
+  status: RuleStatus;
+}
+
+interface StoredScoreRule {
+  tp?: number;
+  fp?: number;
+  missed?: number;
+  precision?: number | null;
+  recall?: number | null;
+}
+
+const ruleKey = (pillar: string, ruleId: string): string => `${pillar}/${ruleId}`;
+
+function registeredRules(): Record<string, RegisteredPillar> {
+  return {
+    perf: { ruleIds: [...perf.knownRules], impactByRule: perf.impactByRule },
+    rel: { ruleIds: [...rel.knownRules], impactByRule: rel.impactByRule },
+    maint: { ruleIds: [...maint.knownRules], impactByRule: maint.impactByRule },
+    sec: { ruleIds: sec.securityRules, impactByRule: sec.impactByRule },
+    a11y: { ruleIds: [...a11y.knownRules], impactByRule: a11y.impactByRule },
+  };
+}
+
+async function fixRuleIds(pillar: string): Promise<Set<string>> {
+  const ruleIds = new Set<string>();
+  for (const baseDir of PILLAR_LIB_DIRS[pillar] ?? []) {
+    const directory = path.join(baseDir, 'site-fixes');
+    if (!fs.existsSync(directory)) continue;
+    for (const name of fs.readdirSync(directory).filter((file) => file.endsWith('.js'))) {
+      const loaded: { default?: Record<string, unknown> } = await import(
+        pathToFileURL(path.join(directory, name)).href
+      );
+      const builders = loaded.default ?? loaded;
+      for (const [ruleId, build] of Object.entries(builders)) {
+        if (typeof build === 'function') ruleIds.add(ruleId);
+      }
+    }
+  }
+  return ruleIds;
+}
+
+function classifyStatus(labelTotal: number, pillarScanned = true): RuleStatus {
+  if (!pillarScanned) return 'not-scanned';
+  if (labelTotal === 0) return 'unmeasured';
+  return labelTotal >= MEASURED_LABEL_COUNT ? 'measured' : 'thin';
+}
+
+function buildScorecard(
+  registry: Record<string, RegisteredPillar>,
+  labelCounts: Record<string, LabelCounts>,
+  storedRules: Record<string, StoredScoreRule>,
+  fixIdsByPillar: Record<string, ReadonlySet<string>>,
+  scanned?: readonly string[],
+): Record<string, ScorecardRow[]> {
+  const scannedPillars = new Set(
+    (scanned ?? Object.keys(registry).map((pillar) => `default.${pillar}`)).map(
+      (entry) => entry.split('.').pop() ?? '',
+    ),
+  );
+  const scorecard: Record<string, ScorecardRow[]> = {};
+  for (const [pillar, { ruleIds, impactByRule }] of Object.entries(registry)) {
+    const pillarScanned = scannedPillars.has(pillar);
+    scorecard[pillar] = ruleIds.map((ruleId) => {
+      const key = ruleKey(pillar, ruleId);
+      const labelCount = labelCounts[key] ?? { tp: 0, fp: 0, missed: 0 };
+      const labels = labelCount.tp + labelCount.fp + labelCount.missed;
+      const stored = pillarScanned ? storedRules[key] : undefined;
+      return {
+        pillar,
+        ruleId,
+        impact: impactByRule[ruleId] ?? '-',
+        tp: stored?.tp ?? 0,
+        fp: stored?.fp ?? 0,
+        missed: stored?.missed ?? 0,
+        labels,
+        precision: stored?.precision ?? null,
+        recall: stored?.recall ?? null,
+        hasFix: fixIdsByPillar[pillar].has(ruleId),
+        status: classifyStatus(labels, pillarScanned),
+      };
+    });
+  }
+  return scorecard;
+}
+
+function compareScorecardRows(left: ScorecardRow, right: ScorecardRow): number {
+  const rank = (status: RuleStatus) => (status === 'not-scanned' ? 0 : status === 'unmeasured' ? 1 : 2);
+  const statusGap = rank(left.status) - rank(right.status);
+  if (statusGap !== 0) return statusGap;
+  const leftPrecision = left.precision ?? Infinity;
+  const rightPrecision = right.precision ?? Infinity;
+  if (leftPrecision !== rightPrecision) return leftPrecision < rightPrecision ? -1 : 1;
+  return left.ruleId.localeCompare(right.ruleId);
+}
+
+const percentText = (value: number | null): string => (value === null ? '-' : `${(value * 100).toFixed(0)}%`);
+
+function statusSummary(rows: readonly ScorecardRow[]): string {
+  const counts: Record<string, number> = Object.fromEntries(STATUS_ORDER.map((status) => [status, 0]));
+  for (const row of rows) counts[row.status]++;
+  const parts = [`${counts.measured} measured`, `${counts.thin} thin`, `${counts.unmeasured} unmeasured`];
+  if (counts['not-scanned'] > 0) parts.push(`${counts['not-scanned']} not-scanned`);
+  return `${rows.length} rules: ${parts.join(', ')}`;
+}
+
+function formatCoverageSection(repoNames: readonly string[], scanned: readonly string[]): string[] {
+  const scannedSet = new Set(scanned);
+  const lines = [
+    '## Corpus coverage & legend',
+    '',
+    `Manifest repositories: ${repoNames.length}`,
+    '',
+    '| Checker | Scanned | Skipped / Not Scanned |',
+    '| --- | ---: | --- |',
+  ];
+  for (const pillar of Object.keys(PILLARS)) {
+    const present = repoNames.filter((name) => scannedSet.has(`${name}.${pillar}`));
+    const missing = repoNames.filter((name) => !scannedSet.has(`${name}.${pillar}`));
+    const note =
+      missing.length === 0
+        ? 'none'
+        : missing.length === repoNames.length
+          ? 'all (checker not scanned in stored scores.json)'
+          : missing.join(', ');
+    lines.push(`| ${pillar} | ${present.length}/${repoNames.length} | ${note} |`);
+  }
+  lines.push(
+    '',
+    '- **TP / FP / Missed**: active true positives, active false positives, and known misses from the latest `bench/corpus/scores.json` scan, matching **Precision** (`TP / (TP + FP)`) and **Recall** (`TP / (TP + Missed)`).',
+    '- **Labels**: total hand-labelled examples in `bench/corpus/labels/*.json` (including historical FPs that have since been fixed).',
+    '- **Status**: `measured` (>= 10 labels), `thin` (1-9 labels), `unmeasured` (0 labels), `not-scanned` (checker did not run in `scores.json`).',
+  );
+  return lines;
+}
+
+function formatScorecard(
+  scorecard: Record<string, ScorecardRow[]>,
+  coverage?: { repoNames: readonly string[]; scanned: readonly string[] },
+): string {
+  const header = '| Rule | Impact | TP | FP | Missed | Labels | Precision | Recall | Fix | Status |';
+  const divider = '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |';
+  const sections = Object.entries(scorecard).map(([pillar, rows]) => {
+    const lines = [...rows].sort(compareScorecardRows).map((row) => {
+      const cells: (string | number)[] = [
+        row.ruleId,
+        row.impact,
+        row.tp,
+        row.fp,
+        row.missed,
+        row.labels,
+        percentText(row.precision),
+      ];
+      cells.push(percentText(row.recall), row.hasFix ? 'yes' : 'no', row.status);
+      return `| ${cells.join(' | ')} |`;
+    });
+    return [`## ${pillar}`, '', statusSummary(rows), '', header, divider, ...lines].join('\n');
+  });
+  const intro = coverage ? formatCoverageSection(coverage.repoNames, coverage.scanned).join('\n') : null;
+  return ['# Rule scorecard', ...(intro ? [intro] : []), ...sections].join('\n\n') + '\n';
+}
+
+function formatScorecardFile(scorecardPath: string): void {
+  const prettier = spawnSync(process.execPath, [PRETTIER_BIN, '--write', scorecardPath], { encoding: 'utf8' });
+  if (prettier.status !== 0) throw new Error(`prettier failed on the scorecard: ${prettier.stderr}`);
+}
+
+export {
+  PILLARS,
+  registeredRules,
+  fixRuleIds,
+  classifyStatus,
+  buildScorecard,
+  formatCoverageSection,
+  formatScorecard,
+  formatScorecardFile,
+};
+export type { LabelCounts };
