@@ -517,6 +517,16 @@ test('dependency upgrades clear every OSV interval and explicit affected version
     const report = await scanDependencies(root, invalidOptions);
     assert.equal(findingOfPackage(report.findings, 'alpha').fixedVersion, undefined);
   }
+  const nullRanges = vulnerability('NULL-RANGES', {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        versions: ['1.0.0'],
+        ranges: JSON.parse('null'),
+      },
+    ],
+  });
+  assert.equal((await scan([...records, nullRanges])).fixedVersion, undefined);
   const bounded = vulnerability('BOUNDED', {
     affected: [
       {

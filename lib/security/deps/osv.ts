@@ -178,7 +178,13 @@ function summarizeVulnerability(vulnerability: OsvRecord): OsvVulnerability {
     databaseSeverity: vulnerability.database_specific?.severity,
     affected: (vulnerability.affected ?? []).flatMap(({ package: affectedPackage, ranges, versions }) =>
       affectedPackage?.ecosystem === 'npm'
-        ? [{ name: affectedPackage.name, ranges: ranges ?? [], versions: versions === undefined ? [] : versions }]
+        ? [
+            {
+              name: affectedPackage.name,
+              ranges: ranges === undefined ? [] : ranges,
+              versions: versions === undefined ? [] : versions,
+            },
+          ]
         : [],
     ),
   };
