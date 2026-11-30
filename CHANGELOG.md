@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Combined fixes preserve type-only imports and aliases. Imports with attributes or incompatible bindings remain separate when merging would change their meaning.
 - Unified fixes recheck a file’s contents before each write or rollback retry so a concurrent save is preserved.
 - Keep the PostgreSQL checkout-to-pool fix from returning a client to the pool when the query may depend on session state, including advisory locks and notification subscriptions.
 - Unified fix previews show generated edits without loading the project’s Prettier. Applying fixes still honors the project’s formatting configuration.
