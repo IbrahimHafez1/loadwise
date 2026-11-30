@@ -45,6 +45,8 @@ test('a filename guard must establish a closed format for the exact value reachi
     );
   assert.equal(findings(byTest('/^[a-z]+$/')).length, 0);
   assert.equal(findings(byTest('/^[A-z]+$/')).length, 1);
+  assert.equal(findings(byTest('/^[a-z.]+$/')).length, 1);
+  assert.equal(findings(byTest('/^[a-z.]+\\.png$/')).length, 0);
   for (const pattern of ['/^[A-z]+$/', '/^[a-z]+.pdf$/', '/^[a-z]+$/m', '/[a-z]+$/', '/^a|b$/']) {
     assert.equal(findings(guarded(pattern)).length, 1, pattern);
   }
@@ -57,6 +59,18 @@ test('a filename guard must establish a closed format for the exact value reachi
   const changedName =
     'function open(name: string, other: string) { const match = /^[a-z]+$/.exec(name); if (!match) return; [name] = [other]; fs.readFileSync(name); }';
   assert.equal(findings(expressRoute('open(req.params.name, req.params.other);', changedName)).length, 1);
+});
+
+test('individual excluded strings do not establish a portable filename', () => {
+  for (const excluded of ['/', '\\', '..']) {
+    const literal = JSON.stringify(excluded);
+    for (const condition of [`name.includes(${literal})`, `name.indexOf(${literal}) !== -1`]) {
+      const source = expressRoute(
+        `const name = req.params.name; if (${condition}) return; await readFile(path.resolve('/srv', name));`,
+      );
+      assert.equal(findings(source).length, 1, condition);
+    }
+  }
 });
 
 test('a request value in an fs path or a rootless sendFile is reported', () => {

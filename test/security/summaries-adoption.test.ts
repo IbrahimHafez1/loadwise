@@ -102,13 +102,13 @@ test('without types the project helpers are still followed or the finding is kep
   assert.ok(result.length <= 1);
 });
 
-test('path-traversal: a file name holding a forward slash is rejected before the path is built', () => {
+test('path-traversal: rejecting a single separator does not prove a filename is safe', () => {
   const rejecting =
     "const name = req.params.name as string; if (name.includes('/')) return; await readFile(path.join('/srv', name));";
-  assert.equal(findings(fileRoute('', rejecting), 'path-traversal').length, 0);
+  assert.equal(findings(fileRoute('', rejecting), 'path-traversal').length, 1);
   const accepting =
     "const name = req.params.name as string; if (!name.includes('/')) { await readFile(path.join('/srv', name)); }";
-  assert.equal(findings(fileRoute('', accepting), 'path-traversal').length, 0);
+  assert.equal(findings(fileRoute('', accepting), 'path-traversal').length, 1);
   const other =
     "const name = req.params.name as string; if (name.includes('x')) return; await readFile(path.join('/srv', name));";
   assert.equal(findings(fileRoute('', other), 'path-traversal').length, 1);

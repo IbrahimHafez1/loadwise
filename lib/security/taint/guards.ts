@@ -5,7 +5,7 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isValidation } from '../pg-identifier-guards.js';
-import { filenameValidation, containsSeparator, lacksSeparator } from './filename-guard.js';
+import { filenameValidation } from './filename-guard.js';
 import type {
   BinaryExpression,
   CaseClause,
@@ -123,10 +123,7 @@ function confirms(node: Expression, guard: Guard): boolean {
       return confirms(condition.left, guard) || confirms(condition.right, guard);
     if (operator === ts.SyntaxKind.BarBarToken)
       return confirms(condition.left, guard) && confirms(condition.right, guard);
-    return (
-      pinningComparison(condition, guard.isSubject) === 'equal' ||
-      (Boolean(guard.filename) && lacksSeparator(condition, guard.isSubject))
-    );
+    return pinningComparison(condition, guard.isSubject) === 'equal';
   }
   if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken)
     return rejects(condition.operand, guard);
@@ -149,14 +146,11 @@ function rejects(node: Expression, guard: Guard): boolean {
       return rejects(condition.left, guard) || rejects(condition.right, guard);
     if (operator === ts.SyntaxKind.AmpersandAmpersandToken)
       return rejects(condition.left, guard) && rejects(condition.right, guard);
-    return (
-      pinningComparison(condition, guard.isSubject) === 'unequal' ||
-      (Boolean(guard.filename) && containsSeparator(condition, guard.isSubject))
-    );
+    return pinningComparison(condition, guard.isSubject) === 'unequal';
   }
   if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken)
     return confirms(condition.operand, guard);
-  return Boolean(guard.filename) && containsSeparator(condition, guard.isSubject);
+  return false;
 }
 
 function exits(statement: Statement): boolean {
