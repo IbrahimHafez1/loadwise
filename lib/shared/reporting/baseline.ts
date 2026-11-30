@@ -6,7 +6,7 @@ import path from 'node:path';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { impactRank } from './impact-levels.js';
 import { errorCode } from '../system/error-code.js';
-import type { Finding } from '../types.js';
+import type { Finding, SkippedFile } from '../types.js';
 import type {
   BaselineCount,
   BaselineDocument,
@@ -33,6 +33,7 @@ interface ApplyBaselineInput {
   options: BaselineRunOptions;
   pillar: PillarName;
   findings: Finding[];
+  skippedFiles?: readonly SkippedFile[];
   projectRoot: string;
   absoluteFileOf: (finding: Finding) => string;
   /** The folder the finding ids were computed against. */
@@ -274,6 +275,7 @@ function applyBaselineOptions({
   options,
   pillar,
   findings,
+  skippedFiles = [],
   projectRoot,
   absoluteFileOf,
   idRoot,
@@ -284,10 +286,14 @@ function applyBaselineOptions({
   const file = resolveBaselineFile(option, projectRoot);
   const findingKeys = createFindingKeys(file, absoluteFileOf, idRoot);
   if (options.writeBaseline) {
+    if (skippedFiles.length)
+      throw new Error(
+        `Cannot refresh the ${pillar} baseline because the scan skipped ${skippedFiles[0].file}. Resolve skipped files and retry.`,
+      );
     const isOutsideScan = createOutsideScan(file, pillar, options.scope, projectRoot);
     return { written: writePillarBaseline(file, pillar, findings, findingKeys, isOutsideScan), file };
   }
-  const partialScan = options.partialScan || limitedToPaths(file, options.scope);
+  const partialScan = options.partialScan || skippedFiles.length > 0 || limitedToPaths(file, options.scope);
   return filterPillarBaseline(file, pillar, findings, findingKeys, partialScan);
 }
 
