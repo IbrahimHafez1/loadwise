@@ -506,3 +506,34 @@ test('keeps potentially sole import.meta markers in top-level and nested functio
   assert.doesNotMatch(result.after, /function unused/);
   assert.equal(ts.isExternalModule(ts.createSourceFile('sample.ts', result.after, ts.ScriptTarget.Latest)), true);
 });
+
+test('batch fixes preserve import.meta when the other module marker can be deleted', (context) => {
+  const root = tempDirectory(context, 'unused-function-module-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+  fs.writeFileSync(path.join(root, 'dependency.ts'), 'export type Unused = string;\nexport const unusedValue = 1;\n');
+  const source = 'function unused() { return import.meta.url; }\nconst _private = 1;\n';
+  const typeOnly = path.join(root, 'types-only.ts');
+  const value = path.join(root, 'value-import.ts');
+  const bare = path.join(root, 'bare-import.ts');
+  const exported = path.join(root, 'explicit-export.ts');
+  fs.writeFileSync(typeOnly, "import type { Unused } from './dependency.js';\n" + source);
+  fs.writeFileSync(value, "import { unusedValue } from './dependency.js';\n" + source);
+  fs.writeFileSync(bare, "import './dependency.js';\n" + source);
+  fs.writeFileSync(exported, source + 'export {};\n');
+  const fix = (mode: string) => {
+    const run = spawnSync(process.execPath, [cli, 'fix', mode, 'maint', '--no-verify-types'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.stderr + run.stdout);
+  };
+  fix('--yes');
+  assert.equal(fs.readFileSync(typeOnly, 'utf8'), source);
+  assert.doesNotMatch(fs.readFileSync(bare, 'utf8'), /function unused/);
+  assert.doesNotMatch(fs.readFileSync(exported, 'utf8'), /function unused/);
+  fix('--all');
+  assert.equal(fs.readFileSync(value, 'utf8'), source);
+  for (const file of [typeOnly, value, bare, exported]) {
+    assert.ok(ts.isExternalModule(ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)));
+  }
+});

@@ -234,20 +234,19 @@ function needsStatementBoundary(declaration: ts.FunctionDeclaration, sourceFile:
   return /^(?:[([`/+\-<]|(?:as|satisfies)\b)/.test(next.getText(sourceFile));
 }
 
-const explicitModuleMarkers = new WeakMap<SourceFile, boolean>();
+const durableModuleMarkers = new WeakMap<SourceFile, boolean>();
 
-function hasExplicitModuleMarker(sourceFile: SourceFile): boolean {
-  const cached = explicitModuleMarkers.get(sourceFile);
+function hasDurableModuleMarker(sourceFile: SourceFile): boolean {
+  const cached = durableModuleMarkers.get(sourceFile);
   if (cached !== undefined) return cached;
+  // Bound imports and export modifiers can be removed by another fix in the same batch.
   const marked = sourceFile.statements.some(
     (statement) =>
-      ts.isImportDeclaration(statement) ||
-      (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) ||
+      (ts.isImportDeclaration(statement) && !statement.importClause) ||
       ts.isExportDeclaration(statement) ||
-      ts.isExportAssignment(statement) ||
-      hasModifier(statement, ts.SyntaxKind.ExportKeyword),
+      ts.isExportAssignment(statement),
   );
-  explicitModuleMarkers.set(sourceFile, marked);
+  durableModuleMarkers.set(sourceFile, marked);
   return marked;
 }
 
@@ -269,7 +268,7 @@ function functionRemovalRisks(declaration: ts.FunctionDeclaration, sourceFile: S
     if (typescript && ts.isIdentifier(node) && names.has(node.text)) mayElideImport = true;
     if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) containsImportMeta = true;
   });
-  return { mayElideImport, mayTurnModuleIntoScript: containsImportMeta && !hasExplicitModuleMarker(sourceFile) };
+  return { mayElideImport, mayTurnModuleIntoScript: containsImportMeta && !hasDurableModuleMarker(sourceFile) };
 }
 
 function removeUnusedFunction({ node, sourceFile }: SiteFixInput): FixResult | undefined {
