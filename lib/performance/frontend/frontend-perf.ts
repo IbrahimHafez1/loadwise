@@ -537,14 +537,15 @@ function angularTeardown(classNode: ClassDeclaration, checker: CheckerAdapter): 
     }
     if (!ts.isMethodDeclaration(member) || propertyName(member) !== 'ngOnDestroy') continue;
     for (const statement of member.body?.statements ?? []) {
+      const expression =
+        ts.isExpressionStatement(statement) || ts.isReturnStatement(statement) ? statement.expression : undefined;
+      if (expression && ts.isCallExpression(expression) && ts.isPropertyAccessExpression(expression.expression)) {
+        const callee = expression.expression;
+        const field = thisField(callee.expression);
+        if (field && callee.name.text === 'unsubscribe') teardown.subscriptions.add(field);
+        if (field && callee.name.text === 'next') teardown.notifiers.add(field);
+      }
       if (mayExit(statement)) break;
-      if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
-      const callee = statement.expression.expression;
-      if (!ts.isPropertyAccessExpression(callee)) continue;
-      const field = thisField(callee.expression);
-      if (!field) continue;
-      if (callee.name.text === 'unsubscribe') teardown.subscriptions.add(field);
-      if (callee.name.text === 'next') teardown.notifiers.add(field);
     }
   }
   return teardown;

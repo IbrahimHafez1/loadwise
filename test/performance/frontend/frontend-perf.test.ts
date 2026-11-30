@@ -185,6 +185,21 @@ test('a conditional disposer must release the interval on either branch', () => 
   assert.equal(only(effect('() => clearInterval(id)'), 'react-missing-cleanup').length, 0);
 });
 
+test('all reachable returns must dispose the timer using the actual timer API', () => {
+  const found = (body: string) =>
+    only(
+      `${REACT_IMPORT} export function P(flag: boolean, other: {clearInterval(id:number):void}) {
+    useEffect(() => { const id = setInterval(() => {}, 100); ${body} }, [flag]);
+  }`,
+      'react-missing-cleanup',
+    );
+  assert.deepEqual(found('return () => window.clearInterval(id);'), []);
+  assert.equal(found('return () => other.clearInterval(id);').length, 1);
+  assert.deepEqual(found('return () => { if (flag) clearInterval(id); else window.clearInterval(id); };'), []);
+  assert.deepEqual(found('if (flag) return () => clearInterval(id); return () => window.clearInterval(id);'), []);
+  assert.equal(found('if (flag) return; return () => clearInterval(id);').length, 1);
+});
+
 test('react-fetch-in-effect-no-abort is firm with dependencies and contextual with an empty array', () => {
   const withDeps = `${REACT_IMPORT}export function A(p: { id: string }) { useEffect(() => { fetch('/x/' + p.id); }, [p.id]); return null; }`;
   const once = `${REACT_IMPORT}export function A() { useEffect(() => { const load = async () => { await fetch('/x'); }; load(); }, []); return null; }`;
@@ -275,7 +290,7 @@ test('Angular teardown covers only its subscription field or its emitting notifi
     ),
     ['interval(10).subscribe()', 'interval(15).pipe(takeUntil(this.stop)).subscribe()'],
   );
-  assert.deepEqual(angular(source('this.stop.next(); this.second.unsubscribe();')), []);
+  assert.deepEqual(angular(source('this.stop.next(); return this.second.unsubscribe();')), []);
 });
 
 test('Angular subscription cleanup must cover the active inner stream', () => {

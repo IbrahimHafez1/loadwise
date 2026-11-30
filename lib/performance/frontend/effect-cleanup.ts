@@ -1,6 +1,6 @@
 import { ts } from '../engine/compiler.js';
-import { walkSkippingFunctions } from './frontend-helpers.js';
-import type { Expression, Node } from 'typescript';
+import { isBrowserGlobal, walkSkippingFunctions } from './frontend-helpers.js';
+import type { Expression, Node, ReturnStatement, Statement } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
 // Unknown options can run getters or change between registration and removal.
@@ -57,8 +57,9 @@ export function releases(acquisition: Node, method: string, release: Expression,
   if (!ts.isVariableDeclaration(owner) || !ts.isIdentifier(owner.name)) return false;
   if (method === 'clearInterval')
     return (
-      ts.isIdentifier(release.expression) &&
-      release.expression.text === method &&
+      ((ts.isIdentifier(release.expression) && release.expression.text === method) ||
+        (ts.isPropertyAccessExpression(release.expression) && release.expression.name.text === method)) &&
+      isBrowserGlobal(release.expression, checker) &&
       sameValue(owner.name, release.arguments[0], checker)
     );
   return (
@@ -69,9 +70,8 @@ export function releases(acquisition: Node, method: string, release: Expression,
 }
 
 export interface EffectCleanup {
-  lastEarlyReturn: number;
-  // An undefined branch delegates cleanup to an opaque helper.
-  branches: (Expression[] | undefined)[];
+  alwaysReturns: boolean;
+  returns: ReturnStatement[];
 }
 
 export function mayExit(node: Node): boolean {
@@ -83,35 +83,54 @@ export function mayExit(node: Node): boolean {
   );
 }
 
-function returnedDisposers(expression: Expression): EffectCleanup['branches'] {
+function alwaysReturns(node: Node): boolean {
+  if (ts.isReturnStatement(node)) return true;
+  if (ts.isIfStatement(node))
+    return !!node.elseStatement && alwaysReturns(node.thenStatement) && alwaysReturns(node.elseStatement);
+  return ts.isBlock(node) && node.statements.some(alwaysReturns);
+}
+
+// Work backwards so both arms of an if share the same continuation without enumerating paths.
+function disposesOnEveryPath(
+  statement: Statement,
+  continuation: boolean,
+  matches: (expression: Expression) => boolean,
+): boolean {
+  if (ts.isBlock(statement))
+    return statement.statements.reduceRight((next, child) => disposesOnEveryPath(child, next, matches), continuation);
+  if (ts.isIfStatement(statement))
+    return (
+      disposesOnEveryPath(statement.thenStatement, continuation, matches) &&
+      (statement.elseStatement ? disposesOnEveryPath(statement.elseStatement, continuation, matches) : continuation)
+    );
+  if (ts.isReturnStatement(statement)) return !!statement.expression && matches(statement.expression);
+  if (ts.isExpressionStatement(statement)) return continuation || matches(statement.expression);
+  return continuation && !mayExit(statement);
+}
+
+function returnedDisposes(expression: Expression | undefined, matches: (release: Expression) => boolean): boolean {
+  if (!expression) return false;
   const disposer = ts.skipOuterExpressions(expression);
   if (ts.isConditionalExpression(disposer))
-    return [...returnedDisposers(disposer.whenTrue), ...returnedDisposers(disposer.whenFalse)];
+    return returnedDisposes(disposer.whenTrue, matches) && returnedDisposes(disposer.whenFalse, matches);
   if (!ts.isArrowFunction(disposer) && !ts.isFunctionExpression(disposer)) {
-    const opaque =
+    // A helper can own the resource even if its implementation is outside this callback.
+    return (
       (ts.isIdentifier(disposer) && disposer.text !== 'undefined') ||
       ts.isCallExpression(disposer) ||
-      ts.isPropertyAccessExpression(disposer);
-    return [opaque ? undefined : []];
+      ts.isPropertyAccessExpression(disposer)
+    );
   }
-  if (!ts.isBlock(disposer.body)) return [[disposer.body]];
-  const expressions: Expression[] = [];
-  for (const statement of disposer.body.statements) {
-    if (ts.isExpressionStatement(statement)) expressions.push(statement.expression);
-    if (ts.isReturnStatement(statement) && statement.expression) expressions.push(statement.expression);
-    if (mayExit(statement)) break;
-  }
-  return [expressions];
+  return ts.isBlock(disposer.body) ? disposesOnEveryPath(disposer.body, false, matches) : matches(disposer.body);
 }
 
 export function effectCleanup(body: Node): EffectCleanup {
-  let lastEarlyReturn = -1;
-  const final = ts.isBlock(body) && body.statements.at(-1);
-  if (!final || !ts.isReturnStatement(final) || !final.expression) return { lastEarlyReturn, branches: [[]] };
-  walkSkippingFunctions(body, (node) => {
-    if (ts.isReturnStatement(node) && node !== final) lastEarlyReturn = Math.max(lastEarlyReturn, node.pos);
-  });
-  return { lastEarlyReturn, branches: returnedDisposers(final.expression) };
+  const cleanup: EffectCleanup = { alwaysReturns: alwaysReturns(body), returns: [] };
+  if (cleanup.alwaysReturns)
+    walkSkippingFunctions(body, (node) => {
+      if (ts.isReturnStatement(node)) cleanup.returns.push(node);
+    });
+  return cleanup;
 }
 
 export function effectDisposes(
@@ -119,5 +138,7 @@ export function effectDisposes(
   site: Node,
   matches: (expression: Expression) => boolean,
 ): boolean {
-  return site.end > cleanup.lastEarlyReturn && cleanup.branches.every((branch) => !branch || branch.some(matches));
+  if (!cleanup.alwaysReturns) return false;
+  const exits = cleanup.returns.filter((exit) => exit.end > site.end);
+  return exits.length > 0 && exits.every((exit) => returnedDisposes(exit.expression, matches));
 }
