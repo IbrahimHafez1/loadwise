@@ -1,5 +1,7 @@
 // Opt-in Sentry crash reporting sends diagnostic metadata about Loadwise itself.
 import crypto from 'node:crypto';
+import { errorMessage } from './error-code.js';
+import { terminalSafe } from './terminal-safe.js';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { packageManifest, packageRoot } from '../package-root.js';
@@ -213,12 +215,12 @@ async function reportCrash(
  */
 function installGlobalCrashHandlers(command: string, target: ParsedDsn | null = resolveCrashReportTarget()): void {
   if (!target) return;
-  process.once('uncaughtException', (error) => {
+  const handleCrash = (error: unknown) => {
+    console.error('Unexpected Loadwise error: ' + terminalSafe(errorMessage(error)));
     void reportCrash(error, command, target).finally(() => process.exit(2));
-  });
-  process.once('unhandledRejection', (reason) => {
-    void reportCrash(reason, command, target).finally(() => process.exit(2));
-  });
+  };
+  process.once('uncaughtException', handleCrash);
+  process.once('unhandledRejection', handleCrash);
 }
 
 export {
