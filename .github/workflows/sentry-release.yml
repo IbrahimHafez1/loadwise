@@ -20,10 +20,15 @@ permissions:
   contents: read
 
 jobs:
-  associate:
+  verify:
     if: github.repository == 'IbrahimHafez1/loadwise'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      release: ${{ steps.metadata.outputs.release }}
+      commit: ${{ steps.metadata.outputs.commit }}
+      previous: ${{ steps.metadata.outputs.previous }}
+      maps: ${{ steps.metadata.outputs.maps }}
     steps:
       - name: Check out workflow helpers
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,12 +58,47 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.tag }}
         run: node ../automation/.github/scripts/sentry-release.mjs
+  build:
+    needs: verify
+    if: needs.verify.outputs.maps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.maps.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Build matching source maps
-        if: steps.metadata.outputs.maps == 'true'
-        working-directory: source
         run: |
           npm ci --ignore-scripts
           npm run build:sentry
+      - id: maps
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sentry-maps-${{ needs.verify.outputs.commit }}-${{ github.run_attempt }}
+          path: dist/sentry/
+          if-no-files-found: error
+          retention-days: 1
+
+  associate:
+    needs: [verify, build]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      (needs.build.result == 'success' || needs.verify.outputs.maps == 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download this build's symbols
+        if: needs.verify.outputs.maps == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: symbols
       - name: Associate published release
         uses: getsentry/action-release@2e505a70ff06dac263413242aa3617fec90134e5 # v3.9.1
         env:
@@ -66,13 +106,12 @@ jobs:
           SENTRY_ORG: loadwise
           SENTRY_PROJECT: loadwise-cli
         with:
-          working_directory: source
-          release: ${{ steps.metadata.outputs.release }}
-          set_commits: ${{ steps.metadata.outputs.previous && 'manual' || 'skip' }}
+          release: ${{ needs.verify.outputs.release }}
+          set_commits: ${{ needs.verify.outputs.previous && 'manual' || 'skip' }}
           repo: ${{ github.repository }}
-          previous_commit: ${{ steps.metadata.outputs.previous }}
-          commit: ${{ steps.metadata.outputs.commit }}
-          sourcemaps: ${{ steps.metadata.outputs.maps == 'true' && 'dist/sentry' || '' }}
+          previous_commit: ${{ needs.verify.outputs.previous }}
+          commit: ${{ needs.verify.outputs.commit }}
+          sourcemaps: ${{ needs.verify.outputs.maps == 'true' && 'symbols' || '' }}
           url_prefix: app:///dist
           inject: false
           disable_telemetry: true
