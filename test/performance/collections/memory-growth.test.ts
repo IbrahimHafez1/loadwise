@@ -232,3 +232,22 @@ export function load(${parameter}: string) {
   assert.match(reasonOf(cacheFindings(source('script'))[0]), /configuration or code/);
   assert.equal(cacheFindings(source('workspaceId'))[0].contextualReason, undefined);
 });
+
+test('module cache evidence follows the binding across same-named properties and shadowing', () => {
+  const source = [
+    'const userCache = new Map<string, object>();',
+    'export function load(id: string) {',
+    '  const hit = userCache.get(id); if (hit) return hit;',
+    '  const value = { id }; userCache.set(id, value); return value;',
+    '}',
+  ].join('\n');
+  assert.equal(
+    cacheFindings(source + 'export const option = (config: { userCache: boolean }) => config.userCache;').length,
+    1,
+  );
+  assert.equal(
+    cacheFindings(source + 'export function reset(userCache: Map<string, object>) { userCache.clear(); }').length,
+    1,
+  );
+  assert.equal(cacheFindings(source + 'export const exposed = { userCache };').length, 0);
+});
