@@ -68,9 +68,31 @@ test('individual excluded strings do not establish a portable filename', () => {
       const source = expressRoute(
         `const name = req.params.name; if (${condition}) return; await readFile(path.resolve('/srv', name));`,
       );
-      assert.equal(findings(source).length, 1, condition);
+      assert.deepEqual(
+        findings(source).map(({ line }) => line),
+        [7],
+        condition,
+      );
     }
   }
+});
+
+test('a complete portable component check excludes path prefixes and special names', () => {
+  const rejected = [
+    "name.includes('/')",
+    String.raw`name.includes('\\')`,
+    "name.includes(':')",
+    "name === '.'",
+    "name === '..'",
+  ];
+  const check = (checks: string[]) =>
+    findings(
+      expressRoute(
+        `const name = req.params.name; if (${checks.join(' || ')}) return; await readFile(path.resolve('/srv', name));`,
+      ),
+    ).map(({ line }) => line);
+  assert.deepEqual(check(rejected), []);
+  for (const omitted of rejected) assert.deepEqual(check(rejected.filter((part) => part !== omitted)), [7], omitted);
 });
 
 test('a request value in an fs path or a rootless sendFile is reported', () => {

@@ -151,7 +151,7 @@ test('separator character classes do not exclude dot-only path components', () =
   assert.equal(routeLines(negated, 'path-traversal').length, 1);
   // `String.raw` keeps both backslashes, so the fixture's regex is the valid `/[/\\]/`.
   const positive = String.raw`const name = String(req.query.name); if (/[/\\]/.test(name)) return; fs.readFileSync(path.join("/srv", name));`;
-  assert.equal(routeLines(positive, 'path-traversal').length, 1);
+  assert.deepEqual(routeLines(positive, 'path-traversal'), [6]);
 });
 
 test('an allowlist guard on an outer binding does not cover a shadowing inner binding', () => {

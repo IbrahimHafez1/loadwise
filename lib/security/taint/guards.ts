@@ -5,7 +5,7 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isValidation } from '../pg-identifier-guards.js';
-import { filenameValidation } from './filename-guard.js';
+import { filenameValidation, excludedFilenameParts, excludesFilenamePart } from './filename-guard.js';
 import type {
   BinaryExpression,
   CaseClause,
@@ -377,6 +377,13 @@ function isGuardedUse(identifier: Identifier, use: Node, checker: CheckerAdapter
     )
       return !isReassigned(rewriteScope(declaration, body), symbol, checker);
   }
+  if (
+    filename &&
+    excludedFilenameParts.every((part) =>
+      isGuardedByCondition(use, (condition, truth) => excludesFilenamePart(condition, truth, part, guard.isSubject)),
+    )
+  )
+    return !isReassigned(rewriteScope(declaration, body), symbol, checker);
   return false;
 }
 

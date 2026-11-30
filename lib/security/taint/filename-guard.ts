@@ -71,4 +71,29 @@ function filenameValidation(condition: Expression, isSubject: SubjectTest, check
   );
 }
 
-export { filenameValidation };
+// A portable component cannot introduce a directory, drive prefix, or dot-only parent.
+const excludedFilenameParts = ['/', '\\', ':', '.', '..'];
+
+function excludesFilenamePart(condition: Expression, truth: boolean, part: string, isSubject: SubjectTest) {
+  if (!truth && ts.isCallExpression(condition) && ts.isPropertyAccessExpression(condition.expression)) {
+    const method = condition.expression;
+    const [argument] = condition.arguments;
+    return (
+      method.name.text === 'includes' &&
+      isSubject(method.expression) &&
+      condition.arguments.length === 1 &&
+      ts.isStringLiteralLike(argument) &&
+      (argument.text === part || (part === '..' && argument.text === '.'))
+    );
+  }
+  if (part !== '.' && part !== '..') return false;
+  if (!ts.isBinaryExpression(condition)) return false;
+  const expected = truth ? ts.SyntaxKind.ExclamationEqualsEqualsToken : ts.SyntaxKind.EqualsEqualsEqualsToken;
+  if (condition.operatorToken.kind !== expected) return false;
+  return [
+    [condition.left, condition.right],
+    [condition.right, condition.left],
+  ].some(([key, literal]) => isSubject(key) && ts.isStringLiteralLike(literal) && literal.text === part);
+}
+
+export { filenameValidation, excludedFilenameParts, excludesFilenamePart };
