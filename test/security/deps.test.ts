@@ -352,6 +352,19 @@ test('yarn.lock v1 and berry give resolved versions and skip workspace entries',
   }
 });
 
+test('grouped Classic and Berry descriptors retain the scoped registry name', (context) => {
+  const manifests = JSON.stringify({ dependencies: { '@demo/lib': '^1.0' } });
+  for (const lock of [
+    '"@demo/lib@^1", "@demo/lib@^1.0":\n  version "1.2.3"\n',
+    '"@demo/lib@npm:^1, @demo/lib@npm:^1.0":\n  version: 1.2.3\n',
+  ]) {
+    const root = project(context, { 'package.json': manifests, 'yarn.lock': lock });
+    const packages = packagesOf(root);
+    assert.deepEqual(Object.keys(packages), ['@demo/lib@1.2.3']);
+    assert.equal(packages['@demo/lib@1.2.3'].direct, true);
+  }
+});
+
 test('an npm alias retains its registry identity, manifest key and production use across managers', async (context) => {
   const dependencies = { pinned: 'npm:alpha@1.0.0' };
   const npm = JSON.stringify({
