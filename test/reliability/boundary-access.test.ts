@@ -169,6 +169,27 @@ test('a has check on another key does not guard the lookup', (context) => {
   assert.equal(analyze(context, body, false).findings.length, 1);
 });
 
+test('requires a present value on the path that reaches the read', (context) => {
+  const statements = [
+    'if (req.body.user) return; return req.body.user.email;',
+    'if (!req.body.user) { [1].forEach(() => { return; }); } return req.body.user.email;',
+    'if (!req.body.user) { if (flag) return; } return req.body.user.email;',
+    'if (!req.body.user) return req.body.user.email;',
+    'return req.body.user ?? req.body.user.email;',
+    'if (!req.body.user && flag) return; return req.body.user.email;',
+    'if (req.body.user == null) return; return req.body.user.email;',
+    'if (req.body.user != null) {} else return; return req.body.user.email;',
+    'if (!req.body.user) { if (flag) return; else throw Error(); } return req.body.user.email;',
+    'if (!req.body.user || flag) return; return req.body.user.email;',
+  ];
+  const cases = statements.map((body, index) => `export function case${index}(req: Req, flag:boolean) { ${body} }`);
+  const { findings } = analyze(context, cases.join('\n'), false);
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    cases.slice(0, 6).map((_, index) => prelude.split('\n').length + index),
+  );
+});
+
 test('skips values checked by a preceding assert, invariant or assert.ok', (context) => {
   const body = [
     'declare function assert(value: unknown): void;',
@@ -410,7 +431,6 @@ test('skips reads guarded inside the same expression', (context) => {
     'export function a(req: Req) { return req.body.user?.email ?? ""; }',
     'export function b(req: Req) { return req.body.user ? req.body.user.email : ""; }',
     'export function c(req: Req) { return !req.body.user || req.body.user.email; }',
-    'export function d(req: Req) { return req.body.user ?? req.body.user.email; }',
   ].join('\n');
   assert.deepEqual(analyze(context, body, false).findings, []);
 });
