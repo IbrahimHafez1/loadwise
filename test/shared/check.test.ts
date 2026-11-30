@@ -241,7 +241,14 @@ test('--json prints one key per checker', (context) => {
   const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
   const run = loadwise(root, '--json');
   const report = JSON.parse(run.stdout);
-  assert.deepEqual(Object.keys(report), ['performance', 'reliability', 'maintainability', 'security', 'accessibility']);
+  assert.deepEqual(Object.keys(report), [
+    'performance',
+    'reliability',
+    'maintainability',
+    'security',
+    'accessibility',
+    '_coverage',
+  ]);
   assert.equal(report.performance.findings.length, 3);
   assert.deepEqual(report.maintainability.findings, []);
   assert.deepEqual(report.security.findings, []);
@@ -300,10 +307,22 @@ test('--only and --skip select checkers, and --json keys follow the selection', 
   const keys = (...args: string[]) => Object.keys(JSON.parse(loadwise(root, '--json', ...args).stdout));
   assert.deepEqual(keys('--only', 'maint'), ['maintainability']);
   assert.deepEqual(keys('--only', 'maint,performance,maintainability'), ['performance', 'maintainability']);
-  assert.deepEqual(keys('--skip', 'performance'), ['reliability', 'maintainability', 'security', 'accessibility']);
+  assert.deepEqual(keys('--skip', 'performance'), [
+    'reliability',
+    'maintainability',
+    'security',
+    'accessibility',
+    '_coverage',
+  ]);
   assert.deepEqual(keys('--only', 'rel'), ['reliability']);
   assert.deepEqual(keys('--only', 'sec'), ['security']);
-  assert.deepEqual(keys('--skip', 'sec'), ['performance', 'reliability', 'maintainability', 'accessibility']);
+  assert.deepEqual(keys('--skip', 'sec'), [
+    'performance',
+    'reliability',
+    'maintainability',
+    'accessibility',
+    '_coverage',
+  ]);
   const maintOnly = loadwise(root, '--only', 'maint');
   assert.equal(maintOnly.code, 0, 'the performance findings are not checked');
   assert.doesNotMatch(maintOnly.stdout, /== Performance ==/);

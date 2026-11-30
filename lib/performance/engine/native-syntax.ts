@@ -1,6 +1,7 @@
 import { requireNative } from './native-runtime.js';
 import type * as TypeScript from 'typescript';
 import type {
+  BindingElement,
   CaseOrDefaultClause,
   HasDecorators,
   HasModifiers,
@@ -8,6 +9,7 @@ import type {
   Modifier,
   ModifierLike,
   Node,
+  OmittedExpression,
   OptionalChain,
   ParameterPropertyDeclaration,
   SourceFile,
@@ -149,6 +151,10 @@ const nativeSyntax: Partial<typeof TypeScript> = {
   SymbolFlags,
   TypeFlags,
   getCombinedModifierFlags,
+  // A skipped array binding slot is a nameless BindingElement in the native tree.
+  isOmittedExpression: (node: Node): node is OmittedExpression =>
+    guards.isOmittedExpression(node) || (guards.isBindingElement(node) && !node.name),
+  isBindingElement: (node: Node): node is BindingElement => guards.isBindingElement(node) && Boolean(node.name),
   isFunctionLike: guards.isFunctionLikeDeclaration,
   isClassLike: guards.isClassLikeDeclaration,
   isParameter: guards.isParameterDeclaration,

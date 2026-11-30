@@ -75,7 +75,20 @@ test('check --only a11y skips a backend-only project with a note and a null repo
   const result = run(directory, ['check', '.', '--only', 'a11y', '--json']);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /no frontend sources .* skipped the accessibility checker/);
-  assert.deepEqual(JSON.parse(result.stdout), { accessibility: null });
+  assert.deepEqual(JSON.parse(result.stdout), {
+    accessibility: null,
+    _coverage: { accessibility: { status: 'not-applicable', reason: 'no-frontend-sources' } },
+  });
+  fs.writeFileSync(path.join(directory, 'scan.json'), result.stdout);
+  fs.writeFileSync(path.join(directory, 'outcomes.json'), JSON.stringify({ outcomes: [] }));
+  const verified = run(directory, ['agent', 'verify', '--outcomes', 'outcomes.json', 'scan.json']);
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.deepEqual(JSON.parse(verified.stdout).notApplicable, [
+    { source: 'scan.json', checker: 'a11y', reason: 'no-frontend-sources' },
+  ]);
+  const unknownWorkspace = run(directory, ['check', '--only', 'a11y', '--json', '--workspace', 'missing']);
+  assert.equal(unknownWorkspace.status, 2, unknownWorkspace.stderr);
+  assert.equal(JSON.parse(unknownWorkspace.stdout)._coverage, undefined);
 });
 
 test('a11y on a backend-only project reports no findings', (context) => {

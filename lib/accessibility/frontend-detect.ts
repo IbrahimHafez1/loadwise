@@ -24,14 +24,15 @@ const frontendPackages: ReadonlySet<string> = new Set([
 ]);
 const dependencyFields = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 
-function dependsOnFrontendPackage(manifestFile: string): boolean {
+function mayDependOnFrontendPackage(manifestFile: string): boolean {
   let manifest: unknown;
   try {
     manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
   } catch {
-    return false;
+    // Unreadable dependencies cannot establish that accessibility is inapplicable.
+    return true;
   }
-  if (!isRecord(manifest)) return false;
+  if (!isRecord(manifest)) return true;
   return dependencyFields.some((field) => {
     const dependencies = manifest[field];
     return isRecord(dependencies) && Object.keys(dependencies).some((name) => frontendPackages.has(name));
@@ -83,7 +84,7 @@ function hasFrontendSources(directory: string): boolean {
   const found = listFrontendCandidateFiles(resolved).some(
     (file) =>
       frontendFilePattern.test(file) ||
-      (path.posix.basename(file) === 'package.json' && dependsOnFrontendPackage(path.join(resolved, file))),
+      (path.posix.basename(file) === 'package.json' && mayDependOnFrontendPackage(path.join(resolved, file))),
   );
   frontendByDirectory.set(resolved, found);
   return found;
@@ -98,7 +99,7 @@ function hasFrontendSourcesInWorkspaces(directory: string, selectors: readonly s
     return chosen.some((workspace) => hasFrontendSources(workspace.directory));
   } catch {
     // An unmatched selector is reported by the checker itself.
-    return hasFrontendSources(directory);
+    return true;
   }
 }
 

@@ -57,7 +57,7 @@ Scope and configuration
   --online                         Query OSV with lockfile package names and versions
 
 Reports and thresholds
-  --json                           Output JSON, grouped by checker
+  --json                           Output JSON grouped by checker, with _coverage for skipped or partial checks
   --format <text|json|sarif|github>  Choose a report format
   --include-contextual             Show contextual findings and their reasons
   --ignore <rule-id>                Hide findings for a rule (repeatable)
