@@ -248,6 +248,7 @@ test('security exposure, auth-crypto, jwt, frontend, and files fixers + idempote
     ['FROM node:20 AS base\nUSER 10001\nFROM base\nUSER root', 'USER root'],
     ['FROM node:20\nUSER app\nUSER root', 'USER root'],
     ['FROM node:20\nUSER 10001\nUSER root\nRUN build', 'USER root'],
+    ['# escape=`\nFROM node:20\nUSER 10001\nUSER root\nLABEL value=end``\nRUN build', 'USER root'],
     ['FROM node:20\nUSER 10001\nCOPY <<GUIDE /guide\nUSER root\nGUIDE', 'USER root'],
   ])
     assert.equal(rootFix(code, needle), undefined, code);

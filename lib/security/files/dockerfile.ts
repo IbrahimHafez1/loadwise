@@ -70,7 +70,9 @@ function heredocDelimiters(instruction: DockerInstruction): HeredocDelimiter[] {
   // Inspect whole shell words: a quoted or escaped "<<EOF" argument is literal text.
   const words = command.matchAll(/(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/g);
   for (const [word] of words) {
-    const marker = /^\d*<<(-?)([^<].*)$/.exec(word);
+    // BuildKit also joins a bare << operator with the following delimiter word.
+    const token = /^\d*<<$/.test(word) ? word + (words.next().value?.[0] ?? '') : word;
+    const marker = /^\d*<<(-?)([^<]+)$/.exec(token);
     if (!marker) continue;
     const name = marker[2].replaceAll(
       /'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/g,
@@ -104,7 +106,7 @@ function logicalInstructions(text: string) {
       }
     }
     if (trimmed.startsWith('#') || (!trimmed && !pending)) return;
-    const continued = trimmed.endsWith(escape);
+    const continued = trimmed.endsWith(escape) && trimmed.at(-2) !== escape;
     const content = continued ? trimmed.slice(0, -1) : trimmed;
     if (pending) pending.text += ' ' + content;
     else pending = { line: index + 1, text: content };

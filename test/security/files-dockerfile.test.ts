@@ -51,13 +51,18 @@ test('heredoc bodies are skipped through their exact delimiters, retaining physi
     'GUIDE',
   ];
   assert.deepEqual(rules(windowsDoc.join('\n')), []);
-  for (const header of ['RUN <<SCRIPT', 'ADD <<SCRIPT /file', 'ONBUILD COPY <<SCRIPT /file']) {
+  for (const header of ['RUN <<SCRIPT', "RUN << 'SCRIPT'", 'ADD <<SCRIPT /file', 'ONBUILD COPY <<SCRIPT /file']) {
     assert.deepEqual(rules(['FROM node:22', 'USER app', header, 'USER root', 'SCRIPT'].join('\n')), []);
   }
 });
 
 test('literal heredoc-looking arguments leave following instructions visible', () => {
-  for (const command of ['RUN echo "<<GUIDE"', 'COPY ["<<GUIDE", "/guide"]', 'ENV NOTE=<<GUIDE']) {
+  for (const command of [
+    'RUN echo "<<GUIDE"',
+    'RUN echo "<<" GUIDE',
+    'COPY ["<<GUIDE", "/guide"]',
+    'ENV NOTE=<<GUIDE',
+  ]) {
     assert.deepEqual(rules(['FROM node:22', 'USER app', command, 'USER root'].join('\n')), [
       'dockerfile-runs-as-root:4',
     ]);
