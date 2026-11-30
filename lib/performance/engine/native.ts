@@ -189,6 +189,8 @@ function scanNative({
   // Chosen once the native syntax is selected, because the default analyzer loads its rules lazily.
   let selectedAnalyzers: SourceAnalyzer[] = [];
   const visitedConfigs = new Set<string>();
+  let usesReferences = false;
+  const multipleProjects = [project].flat().length > 1;
   const notedRootFiles = new Set<string>();
   // Folders scanned with a config that leaves JavaScript out.
   const scopesWithoutJs = new Map<string, LeftOutScope>();
@@ -264,7 +266,8 @@ function scanNative({
         canonical(diagnostic.fileName),
       );
       const adapter = adaptProgram(program, options);
-      if (!files.length && !onlyFiles && visitedConfigs.size === 1) enableSchemaTooling(adapter);
+      if (!files.length && !onlyFiles && visitedConfigs.size > 0 && !usesReferences && !multipleProjects)
+        enableSchemaTooling(adapter);
       const localFiles = new Set<SourceFile>();
       for (const filename of inputs) {
         const source = program.getSourceFile(filename);
@@ -350,6 +353,7 @@ function scanNative({
       ),
     );
     const options = withWorkspaceSources(withoutBaseUrl(withoutEmitOptions(parsed.options)), path.dirname(filename));
+    if (parsed.projectReferences?.length) usesReferences = true;
     for (const reference of parsed.projectReferences ?? []) {
       visitConfig(resolveConfig(reference.path), projects, scope, false, explicit);
     }
