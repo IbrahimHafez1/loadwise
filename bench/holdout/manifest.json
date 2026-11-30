@@ -1,0 +1,188 @@
+[
+  {
+    "repository": "vercel/next.js",
+    "commit": "91488f9db32a19b02e6756a4bcdb34fa487ef52f",
+    "path": "packages/next/src/server/pipe-readable.ts",
+    "file": "next-pipe-readable.ts",
+    "sha256": "3e77310f0124376056df0019f22def29153e38df8db5bd60d034c08dac4c0013",
+    "checks": [
+      {
+        "rule": "node-event-listener-leak",
+        "line": 33,
+        "anchor": "res.on('drain', onDrain)",
+        "expected": 0,
+        "reason": "One listener is attached to the response and removed by its close callback."
+      }
+    ]
+  },
+  {
+    "repository": "microsoft/playwright",
+    "commit": "a804c193562095b0da20e5d4679fa87e4c8e5563",
+    "path": "packages/playwright-core/src/server/helper.ts",
+    "file": "playwright-helper.ts",
+    "sha256": "a21387efb84b9a6dd6e5b0775748d016f3b17a4723f1886476cb71d96a90ce28",
+    "checks": [
+      {
+        "rule": "node-event-listener-leak",
+        "line": 62,
+        "anchor": "eventsHelper.addEventListener",
+        "expected": 0,
+        "reason": "The scoped waiter tracks its registration and disposes it in finally when the race settles."
+      }
+    ]
+  },
+  {
+    "repository": "eslint/eslint",
+    "commit": "e369c141c215a3a2a981bad443c3c0199bc6c0a5",
+    "path": "lib/linter/source-code-visitor.js",
+    "file": "eslint-visitor.js",
+    "sha256": "c9602848d8327a95d9f811f432eb272138dbb90dd4d2da5c07cb42e74dad8b6f",
+    "checks": [
+      {
+        "rule": "unbounded-module-cache",
+        "line": 97,
+        "anchor": "#functions = new Map()",
+        "expected": 0,
+        "reason": "The visitor registry is an instance field. Its registrations belong to that visitor."
+      }
+    ]
+  },
+  {
+    "repository": "nodejs/node",
+    "commit": "215f24a88dfcb1fdd099a3560e46d5767d70c6cb",
+    "path": "lib/internal/child_process.js",
+    "file": "node-child-process.js",
+    "sha256": "8ebb4a4a01e70b807fdf47814ce8d4b526ede0541a445ec71182f977492683a8",
+    "checks": [
+      {
+        "rule": "node-event-listener-leak",
+        "line": 526,
+        "anchor": "stream.socket.on('close'",
+        "expected": 0,
+        "purpose": "regression",
+        "reason": "Each stdio iteration creates its own socket before registering the one close callback."
+      }
+    ]
+  },
+  {
+    "repository": "facebook/react",
+    "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
+    "path": "packages/react-dom-bindings/src/events/EventListener.js",
+    "file": "react-event-listener.js",
+    "sha256": "8e843db3051da6a90283fe119a8d63e2f4247585601ff909845b572e75847f41",
+    "coverage": "flow"
+  },
+  {
+    "repository": "sequelize/sequelize",
+    "commit": "6f4cca6a74639b5d057f3823359489b52902191e",
+    "path": "packages/core/src/hooks.ts",
+    "file": "sequelize-hooks.ts",
+    "sha256": "1e6fa3a72a95e559b764aaf0170f1251a7b3bef8d0a6ae463c9695203216b45e",
+    "checks": [
+      {
+        "rule": "node-event-listener-leak",
+        "line": 182,
+        "anchor": "this.addListener(hookName, listener)",
+        "expected": 0,
+        "baseline": 1,
+        "purpose": "regression",
+        "reason": "HookHandler deliberately registers user callbacks. Loadwise keeps the warning because the mutable list of hook names can contain duplicates."
+      },
+      {
+        "rule": "node-event-listener-leak",
+        "line": 184,
+        "anchor": "this.addListener(hookName, listener.callback, listener.name)",
+        "expected": 0,
+        "baseline": 1,
+        "purpose": "regression",
+        "reason": "Named hook registrations have a duplicate-name check. Loadwise does not infer unique iteration keys from the supplied mutable list."
+      }
+    ]
+  },
+  {
+    "repository": "sequelize/sequelize",
+    "commit": "6f4cca6a74639b5d057f3823359489b52902191e",
+    "path": "packages/core/src/model.js",
+    "file": "sequelize-model.js",
+    "sha256": "18616188139b9e5c0498ac1ae8a9de1f7682125c161f0884b745a3097e022e12",
+    "checks": [
+      {
+        "rule": "mongoose-missing-lean",
+        "line": 4258,
+        "anchor": "this.constructor.findOne(options)",
+        "expected": 0,
+        "reason": "The SQL ORM reload retrieves a Sequelize model instance through its own findOne API."
+      }
+    ]
+  },
+  {
+    "repository": "microsoft/vscode",
+    "commit": "7f699fc83cead2d9e0ceb501ca66340023907646",
+    "path": "src/vs/base/common/event.ts",
+    "file": "vscode-event.ts",
+    "sha256": "08fa522ce650388aabb19cbb659aebb8f6c079072625987a74dde0944df56270",
+    "checks": [
+      {
+        "rule": "node-event-listener-leak",
+        "line": 711,
+        "anchor": "emitter.on(eventName, fn)",
+        "expected": 0,
+        "reason": "The adapter adds the upstream listener when its first subscriber joins and removes it when the last leaves."
+      },
+      {
+        "rule": "node-event-listener-leak",
+        "line": 728,
+        "anchor": "emitter.addEventListener(eventName, fn)",
+        "expected": 0,
+        "reason": "The DOM adapter uses first-subscriber registration paired with last-subscriber removal."
+      }
+    ]
+  },
+  {
+    "repository": "VSCodium/vscodium",
+    "commit": "ca7f7b44b5e5c3faa663f6cdc043998f71936653",
+    "path": "build.sh",
+    "file": "vscodium-build.sh",
+    "sha256": "14231fc744d2c71b2aa06746885b2947ec71aba15b2300f7d3f52a7c2cb479a8",
+    "coverage": "packaging"
+  },
+  {
+    "repository": "nestjs/nest",
+    "commit": "48cae9f4515923fd06bf9e95f4108aec08c5dbc6",
+    "path": "sample/06-mongoose/src/cats/cats.service.ts",
+    "file": "nestjs-cats-service.ts",
+    "sha256": "d347733c3881c0180aa5b3a0f1c5433363c247caf027f928b2397c86963910d4",
+    "checks": [
+      {
+        "rule": "mongoose-missing-lean",
+        "line": 18,
+        "anchor": "return this.catModel.find().exec()",
+        "expected": 1,
+        "reason": "The read-only GET controller returns the query results directly. The service hydrates every result."
+      },
+      {
+        "rule": "mongoose-missing-lean",
+        "line": 22,
+        "anchor": "return this.catModel.findOne({ _id: id }).exec()",
+        "expected": 1,
+        "reason": "The single-cat GET controller also returns the hydrated result directly."
+      }
+    ]
+  },
+  {
+    "repository": "nestjs/graphql",
+    "commit": "1f0cdb183aa26b4e2cf4fe8ef94cfaf9d73fe557",
+    "path": "packages/apollo/tests/resolve-field-name/author/author.resolver.ts",
+    "file": "nestjs-graphql-author.ts",
+    "sha256": "d45990e0bf2910917d6c845dc1848d2c3713984ee75eac21e36169e89679f676",
+    "checks": [
+      {
+        "rule": "graphql-n-plus-one-resolver",
+        "line": 17,
+        "anchor": "resolveDisplayName(@Parent() author: Author)",
+        "expected": 0,
+        "reason": "The real framework test resolves the field with string interpolation from the parent id. No per-parent I/O occurs."
+      }
+    ]
+  }
+]

@@ -1,9 +1,17 @@
 import { ts } from '../engine/compiler.js';
+import { isBulkListenerRegistration } from './bulk-listener-registration.js';
+import { isFreshLoopSocket } from './fresh-loop-socket.js';
 import { enclosingRequestHandler } from './request-handlers.js';
 import { propertyName } from '../schema/ts-helpers.js';
-import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import { ARRAY_LOOP_METHODS, containsMatchingNode, enclosingLoop, valueSymbol } from './phase5-ast.js';
-import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import { resolveImportedBinding, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import {
+  ARRAY_LOOP_METHODS,
+  containsMatchingNode,
+  enclosingLoop,
+  isGlobalMethodCall,
+  valueSymbol,
+} from './phase5-ast.js';
+import type { CallExpression, Expression, Identifier, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
@@ -55,13 +63,14 @@ function enclosingHookCallback(node: Node): Node | undefined {
   return undefined;
 }
 
-function hasListenerCleanup(scope: Node): boolean {
+function hasListenerCleanup(scope: Node, registration?: CallExpression): boolean {
   return containsMatchingNode(
     scope,
     (node) =>
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
-      EVENT_REMOVE_METHODS.has(node.expression.name.text),
+      EVENT_REMOVE_METHODS.has(node.expression.name.text) &&
+      (!registration || matchesCleanupTarget(node, registration)),
     false,
   );
 }
@@ -84,10 +93,11 @@ function matchesCleanupTarget(cleanupCall: CallExpression, registration: CallExp
       ? cleanupEvent.text === registrationEvent.text
       : cleanupEvent.getText() === registrationEvent.getText();
   if (!sameEvent) return false;
-  if (cleanHandler && regHandler) {
-    return ts.skipOuterExpressions(cleanHandler).getText() === ts.skipOuterExpressions(regHandler).getText();
-  }
-  return true;
+  if (!cleanHandler || !regHandler) return false;
+  const cleanupHandler = ts.skipOuterExpressions(cleanHandler);
+  const registrationHandler = ts.skipOuterExpressions(regHandler);
+  if (ts.isArrowFunction(registrationHandler) || ts.isFunctionExpression(registrationHandler)) return false;
+  return cleanupHandler.getText() === registrationHandler.getText();
 }
 
 function hasUnmountCleanup(enclosingFn: Node, registration: CallExpression): boolean {
@@ -206,6 +216,49 @@ function repeatingLoop(node: Node, checker: CheckerAdapter): Node | undefined {
   return loop;
 }
 
+function isFreshReceiver(
+  callee: PropertyAccessExpression,
+  call: CallExpression,
+  hook: Node | undefined,
+  handler: Node | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  const receiver = callee.expression;
+  if (!ts.isIdentifier(receiver)) return false;
+  const declaration = valueSymbol(receiver, checker)?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isVariableStatement(declaration.parent.parent))
+    return false;
+  if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
+  const allocation = unwrapExpression(declaration.initializer);
+  if (!allocation || !ts.isCallExpression(allocation)) return false;
+  const loop = enclosingLoop(call);
+  if (callee.name.text === 'addEventListener') {
+    return (
+      !hook &&
+      loop !== undefined &&
+      enclosingLoop(declaration) === loop &&
+      isGlobalMethodCall(allocation, 'document', 'createElement', checker)
+    );
+  }
+  const binding = resolveImportedBinding(unwrapExpression(allocation.expression), checker, {
+    includeNamespaceImports: false,
+  });
+  // Watch mode creates each watcher for the matching configuration's lifetime.
+  if (binding?.module === 'rollup' && binding.exported === 'watch') {
+    return !hook && !handler && loop !== undefined && enclosingLoop(declaration) === loop;
+  }
+  // A multipart parser allocated by the request callback handles a single request.
+  return (
+    binding?.module === 'busboy' &&
+    (binding.exported === 'default' || binding.exported === '*') &&
+    !loop &&
+    !hook &&
+    handler !== undefined &&
+    ts.findAncestor(call, ts.isFunctionLike) === handler &&
+    ts.findAncestor(declaration, ts.isFunctionLike) === handler
+  );
+}
+
 function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRuleContext): void {
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || !EVENT_ADD_METHODS.has(callee.name.text)) return;
@@ -214,6 +267,12 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   const loop = repeatingLoop(call, context.checker);
   const handler = enclosingRequestHandler(call);
   if (!hook && !loop && !handler) return;
+  if (loop && !hook && !handler) {
+    if (isBulkListenerRegistration(call, loop, context.checker)) return;
+    if (callee.name.text !== 'addEventListener' && isFreshLoopSocket(callee.expression, call, loop, context.checker))
+      return;
+  }
+  if (isFreshReceiver(callee, call, hook, handler, context.checker)) return;
   if (
     handler &&
     !loop &&
@@ -224,7 +283,7 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
     return;
   }
   const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);
-  if (cleanupScope && hasListenerCleanup(cleanupScope)) return;
+  if (cleanupScope && hasListenerCleanup(cleanupScope, hook ? call : undefined)) return;
   if (hook) {
     const enclosingFn = ts.findAncestor(hook.parent, ts.isFunctionLike);
     if (enclosingFn && hasUnmountCleanup(enclosingFn, call)) return;

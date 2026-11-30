@@ -350,5 +350,261 @@
     "line": 454,
     "verdict": "tp",
     "note": "independent awaits in literal run serially"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "apps/activitypub/src/components/feed/feed-item.tsx",
+    "line": 428,
+    "verdict": "tp",
+    "note": "The first attachment displayed in the ActivityPub feed has no alternative text."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "apps/admin/src/settings/advanced/labs.tsx",
+    "line": 62,
+    "verdict": "tp",
+    "note": "The decorative Labs bubbles img omits empty alt text and is not hidden from assistive technology."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "apps/portal/src/app.jsx",
+    "line": 1509,
+    "verdict": "tp",
+    "note": "Recommendation click listeners on page-owned elements close over the mounted Portal instance and remain after its unmount, duplicating on a remount."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "loop-copy-accumulator",
+    "file": "koenig/kg-default-nodes/src/nodes/gallery/gallery-parser.ts",
+    "line": 58,
+    "verdict": "tp",
+    "note": "Importing adjacent Medium gallery blocks repeatedly copies every prior image before adding the next block’s images."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "dependency-cycle",
+    "file": "ghost/core/server/models/base/listeners.js",
+    "line": 3,
+    "verdict": "tp",
+    "note": "The listeners module requires the model index at line 3, and the index loads those listeners at line 84 before assigning its model exports."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "dependency-cycle",
+    "file": "ghost/core/server/services/members/middleware.js",
+    "line": 4,
+    "verdict": "tp",
+    "note": "Member middleware requires the service at line 4. The service exposes that middleware by requiring it at line 236, forming a direct CommonJS cycle."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "koenig/koenig-lexical/tsconfig.json",
+    "line": 8,
+    "verdict": "tp",
+    "note": "The editor package config explicitly disables strict mode and includes shipped editor source in src as well as the demo."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "ghost/core/frontend/services/data/entry-lookup.js",
+    "line": 20,
+    "verdict": "tp",
+    "note": "The frontend entry lookup requires Node’s url module and calls its legacy parse method before deriving the lookup path."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "ghost/core/frontend/services/routing/controllers/entry/canonical-url.ts",
+    "line": 11,
+    "verdict": "tp",
+    "note": "The canonical URL controller imports parse from node:url and uses it to derive the pathname from an entry URL."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "ghost/core/frontend/services/routing/controllers/rss.ts",
+    "line": 51,
+    "verdict": "tp",
+    "note": "The RSS controller imports node:url and calls the legacy parse method on the original request URL."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "apps/activitypub/src/components/modals/search.tsx",
+    "line": 289,
+    "verdict": "tp",
+    "note": "The account value passed to the actor card is asserted through unknown to ActorProperties without narrowing at that call."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "apps/comments-ui/test/unit/components/content-box.test.jsx",
+    "line": 2,
+    "verdict": "tp",
+    "note": "React is referenced only by this import. The package selects react-jsx and the test does not refer to the binding explicitly."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "ghost/test/unit/server/services/automations/database-automations-repository.test.ts",
+    "line": 44,
+    "verdict": "tp",
+    "note": "The automation repository test declares addHours but no test calls or reads that helper."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "apps/comments-ui/src/components/frame.tsx",
+    "line": 28,
+    "verdict": "fp",
+    "note": "The comments widget passes this head fragment to its iframe component, which portals it into the embedded document head. The host document controls normal page zoom."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "apps/portal/src/components/popup-modal.jsx",
+    "line": 336,
+    "verdict": "fp",
+    "note": "The membership popup supplies the metadata to the modal iframe head. Its embedded viewport cannot set the outer page scale."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "apps/signup-form/src/components/frame.tsx",
+    "line": 114,
+    "verdict": "fp",
+    "note": "The signup widget passes this head fragment to its iframe. The host document controls page zoom."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "apps/sodo-search/src/components/popup-modal.tsx",
+    "line": 692,
+    "verdict": "fp",
+    "note": "The search overlay supplies FrameHead to its popup iframe. The host document controls page zoom."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "apps/admin/index.html",
+    "line": 8,
+    "verdict": "tp",
+    "note": "The standalone administration app explicitly disables scaling and sets a maximum scale of 1."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "ghost/core/server/lib/mail/templates/invite-user.html",
+    "line": 2,
+    "verdict": "tp",
+    "note": "The account invitation email has English instructions and an activation link inside an HTML root without a language attribute."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "ghost/core/server/views/maintenance.html",
+    "line": 2,
+    "verdict": "tp",
+    "note": "The core server streams this user-facing maintenance document, whose root has no language attribute."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "ghost/test/utils/fixtures/admin-build/index.html",
+    "line": 1,
+    "verdict": "fp",
+    "note": "This canned admin-build fixture is stored under test utilities and is not the application document served to users."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "koenig/koenig-lexical/index.html",
+    "line": 6,
+    "verdict": "tp",
+    "note": "The standalone editor demo entry sets maximum-scale=1 directly on the page."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "throw-non-error",
+    "file": "apps/activitypub/src/api/activitypub.ts",
+    "line": 938,
+    "verdict": "tp",
+    "note": "A failed ActivityPub upload rejects with a plain message and status object without a stack."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "throw-non-error",
+    "file": "ghost/core/server/services/members/commenting/member-commenting-codec.ts",
+    "line": 33,
+    "verdict": "fp",
+    "note": "Missing stored disabledReason uses a local sentinel caught unconditionally to return the documented enabled fallback."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "throw-non-error",
+    "file": "ghost/core/server/services/members/commenting/member-commenting-codec.ts",
+    "line": 38,
+    "verdict": "fp",
+    "note": "Invalid stored dates use a sentinel caught in the same parser and reduced to the documented enabled fallback."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "throw-non-error",
+    "file": "koenig/kg-simplemde/src/js/simplemde.js",
+    "line": 271,
+    "verdict": "tp",
+    "note": "The SimpleMDE source helper rejects an invalid line shape by throwing concatenated text without a stack."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "apps/activitypub/src/views/feed/note.tsx",
+    "line": 246,
+    "verdict": "tp",
+    "note": "The thread parents map returns DeletedFeedItem without a key for each tombstone."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "apps/activitypub/src/views/feed/note.tsx",
+    "line": 248,
+    "verdict": "tp",
+    "note": "The live-note branch of the thread parents map returns FeedItem without a key despite having the note object ID."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "tools/gx/dev-up.ts",
+    "line": 68,
+    "verdict": "tp",
+    "note": "The detached development child has an exit observer and health polling, but no error event handler for a failed launch."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "tools/scripts/with-ghost-dev-env.ts",
+    "line": 109,
+    "verdict": "tp",
+    "note": "The command wrapper forwards signals and mirrors child exit status, but never observes a failed launch error event."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "apps/portal/src/components/pages/AccountHomePage/components/paid-account-actions.jsx",
+    "line": 38,
+    "verdict": "tp",
+    "note": "Paid account actions define and mount PlanLabel during rendering, giving React a new label type when the parent rerenders."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "koenig/koenig-lexical/src/components/ui/InputList.tsx",
+    "line": 96,
+    "verdict": "tp",
+    "note": "InputList creates Suggestions during render and mounts it while focused. Input updates that keep suggestions visible still replace the suggestions subtree."
   }
 ]

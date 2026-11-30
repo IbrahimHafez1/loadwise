@@ -590,5 +590,237 @@
     "line": 148,
     "verdict": "tp",
     "note": "@id @unique on id is a duplicate of the primary key"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "apps/remix/app/components/tables/admin-organisation-overview-table.tsx",
+    "line": 57,
+    "verdict": "tp",
+    "note": "The organisation name sort header uses a div instead of a keyboard-operable sort control."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "apps/remix/app/components/general/document/document-page-view-recipients.tsx",
+    "line": 201,
+    "verdict": "fp",
+    "note": "The wrapper click only clears its pulse hint. The actual copy action lives on the child CopyTextButton."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "apps/remix/app/components/general/envelope-editor/envelope-editor-title-input.tsx",
+    "line": 70,
+    "verdict": "tp",
+    "note": "The editable envelope title has only a placeholder and an unassociated sizing span."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "apps/remix/app/routes/embed+/playground.tsx",
+    "line": 412,
+    "verdict": "tp",
+    "note": "The token entry has a visible sibling label with no htmlFor or input id."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "apps/remix/app/routes/embed+/playground.tsx",
+    "line": 436,
+    "verdict": "tp",
+    "note": "The mode select is beside an unassociated Mode label and has no accessible name attribute."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "packages/ui/primitives/signature-pad/signature-pad-type.tsx",
+    "line": 28,
+    "verdict": "tp",
+    "note": "The signature input relies on the placeholder to convey what should be entered."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "packages/lib/server-only/ai/envelope/detect-recipients/index.ts",
+    "line": 220,
+    "verdict": "tp",
+    "note": "Each document chunk serializes the entire growing recipient list again into the retained conversation history."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "packages/prisma/seed/analytics-seed.ts",
+    "line": 909,
+    "verdict": "fp",
+    "note": "One-off seed summary logs the distinct document status counts for each team."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "apps/remix/app/components/general/envelope-editor/canvas/use-envelope-canvas-line-anchors.ts",
+    "line": 125,
+    "verdict": "fp",
+    "note": "The effect owns each Konva anchor and destroys the anchors on effect cleanup."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "apps/remix/app/components/general/envelope-editor/canvas/use-envelope-canvas-line-anchors.ts",
+    "line": 127,
+    "verdict": "fp",
+    "note": "The drag listener belongs to a fresh Konva anchor that the effect destroys on cleanup."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "apps/remix/app/components/general/envelope-editor/canvas/use-envelope-canvas-line-anchors.ts",
+    "line": 146,
+    "verdict": "fp",
+    "note": "The drag-end callback is attached to an effect-owned anchor that is destroyed on cleanup."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "loop-copy-accumulator",
+    "file": "packages/lib/server-only/template/create-document-from-template.ts",
+    "line": 728,
+    "verdict": "tp",
+    "note": "Document creation copies the growing fields array once per recipient before appending that recipient’s fields."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "apps/remix/app/components/embed/authoring/configure-document-context.tsx",
+    "line": 42,
+    "verdict": "tp",
+    "note": "The provider creates a fresh configuration object even when template flags and feature props stay the same."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "apps/remix/app/components/embed/embed-signing-context.tsx",
+    "line": 80,
+    "verdict": "tp",
+    "note": "The provider creates a fresh signing configuration object on every rerender with the same props."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "apps/remix/app/components/general/document-signing/document-signing-auth-provider.tsx",
+    "line": 186,
+    "verdict": "tp",
+    "note": "The auth provider passes a fresh context value even if the user and auth options are unchanged."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "apps/remix/app/components/general/document-signing/document-signing-provider.tsx",
+    "line": 71,
+    "verdict": "tp",
+    "note": "A new signing state wrapper causes context value identity to change even when the state has not changed."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "apps/remix/app/components/general/document-signing/document-signing-recipient-provider.tsx",
+    "line": 40,
+    "verdict": "tp",
+    "note": "The recipient provider creates a new wrapper even when the recipient and target signer references are unchanged."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "apps/remix/app/components/general/envelope-editor/content-settings-form-provider.tsx",
+    "line": 86,
+    "verdict": "tp",
+    "note": "The provider passes a fresh wrapper around content and readiness on each render."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "packages/lib/client-only/providers/session.tsx",
+    "line": 121,
+    "verdict": "tp",
+    "note": "A new context wrapper changes identity on rerenders even with the same session data and refresh function."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "packages/ui/primitives/form/form.tsx",
+    "line": 72,
+    "verdict": "tp",
+    "note": "The form item wraps its stable useId result in a fresh object each render."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "packages/lib/server-only/recipient/update-recipient-next-reminder.ts",
+    "line": 90,
+    "verdict": "tp",
+    "note": "An unpaginated envelope-recipient query is mapped to concurrent Prisma updates without a limiter."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "high-branch-complexity",
+    "file": "packages/ee/server-only/signing/csc/materialize-anchors.ts",
+    "line": 39,
+    "verdict": "tp",
+    "note": "materializeTspAnchorsForEnvelope scores 20 and interleaves envelope eligibility, existing-annotation detection, anchor creation, per-page stamp placement and persistence. It repeats the recipient-field page selection loop, which is a separable decision."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "index-redundant-prefix",
+    "file": "packages/prisma/schema.prisma",
+    "line": 384,
+    "verdict": "tp",
+    "note": "The PostgreSQL Session sessionToken field is already unique. The additional index repeats the same column with the default index options."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "list-query-overfetch",
+    "file": "packages/lib/server-only/team/find-team-members.ts",
+    "line": 106,
+    "verdict": "tp",
+    "note": "The paginated team list loads full nested group and team-group rows. Its mapping uses only role and type fields and filters team groups to the requested team after retrieval."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "apps/remix/server/api/ai/detect-fields.ts",
+    "line": 120,
+    "verdict": "tp",
+    "note": "The AI field detection HTTP handler writes the error directly to console before logging the same failure through the structured logger."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "apps/remix/app/components/general/template/template-page-view-documents-table.tsx",
+    "line": 178,
+    "verdict": "tp",
+    "note": "The status search value is cast through unknown to string before it is passed to the enum membership check."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "apps/remix/app/components/dialogs/webhook-create-dialog.tsx",
+    "line": 51,
+    "verdict": "tp",
+    "note": "The webhook dialog assigns the current team hook result to team but never reads that binding. This concerns the binding, independent of the hook call."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/lib/server-only/webhooks/zapier/validateApiToken.ts",
+    "line": 18,
+    "verdict": "tp",
+    "note": "Zapier token validation maps missing-token or lookup failures to a generic Error without linking the cause."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-request-url",
+    "file": "apps/remix/app/routes/_redirects+/ingest.$.tsx",
+    "line": 34,
+    "verdict": "fp",
+    "note": "The proxy replaces protocol, hostname, and port before fetching. The first-hop host is one of two hard-coded PostHog origins."
   }
 ]

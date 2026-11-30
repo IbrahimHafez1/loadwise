@@ -1,10 +1,27 @@
 import { ts } from '../engine/compiler.js';
-import { declaredInPackage } from '../schema/ts-helpers.js';
-import type { CallExpression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
-import type { PerformanceRuleContext } from '../../shared/types.js';
+import { outsideWrappers } from '../query-loops/query-results.js';
+import { declaredInPackage, symbolDeclarations } from '../schema/ts-helpers.js';
+import {
+  constInitializer,
+  staticMemberName,
+  staticPropertyName,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
+import { bindingUses, mayWriteLimit } from './http-options-writes.js';
+import type {
+  CallExpression,
+  Expression,
+  Node,
+  PropertyAccessExpression,
+  SourceFile,
+  VariableDeclaration,
+} from 'typescript';
+import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const MONGOOSE_PACKAGES = ['mongoose'];
 const MONGOOSE_FIND_METHODS = new Set(['find', 'findOne', 'findById']);
+const LEAN_OPTION = 'lean';
+const MAX_OPTIONS_DEPTH = 8;
 const MONGOOSE_QUERY_MODIFIERS = new Set([
   'select',
   'sort',
@@ -20,6 +37,7 @@ const MONGOOSE_QUERY_MODIFIERS = new Set([
   'maxTimeMS',
   'read',
   'batchSize',
+  'setOptions',
 ]);
 const MONGOOSE_MUTATION_METHODS = new Set(['save', 'markModified', 'remove', 'deleteOne']);
 const SERIALIZATION_METHODS = new Set(['json', 'send', 'jsonp']);
@@ -34,29 +52,75 @@ function hasMongooseImport(sourceFile: SourceFile): boolean {
   );
 }
 
-function isMongooseReadCall(
+function isModelRead(
   call: CallExpression,
   callee: PropertyAccessExpression,
   sourceFile: SourceFile,
-  context: PerformanceRuleContext,
+  checker: CheckerAdapter,
+  declarations?: readonly Node[],
 ): boolean {
   if (!MONGOOSE_FIND_METHODS.has(callee.name.text)) return false;
-  if (declaredInPackage(callee, context.checker, MONGOOSE_PACKAGES)) return true;
-  if (!hasMongooseImport(sourceFile)) return false;
+  if (declaredInPackage(callee, checker, MONGOOSE_PACKAGES)) return true;
+  if ((declarations ?? symbolDeclarations(callee, checker)).length !== 0 || !hasMongooseImport(sourceFile))
+    return false;
   const firstArg = call.arguments[0];
   if (firstArg && (ts.isArrowFunction(firstArg) || ts.isFunctionExpression(firstArg))) return false;
   return true;
 }
 
-function unwrapQueryChain(call: CallExpression): { outer: Node; hasLean: boolean } {
+function leanEnabled(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
+  const value = unwrapExpression(expression);
+  if (depth < MAX_OPTIONS_DEPTH && ts.isIdentifier(value)) {
+    const initializer = constInitializer(value, checker);
+    return initializer !== undefined && leanEnabled(initializer, checker, depth + 1);
+  }
+  return value.kind === ts.SyntaxKind.TrueKeyword || ts.isObjectLiteralExpression(value);
+}
+
+// Undefined means no override. Unknown writes, spreads or values cannot establish lean mode.
+function readLeanOption(expression: Expression | undefined, checker: CheckerAdapter, depth = 0): boolean | undefined {
+  if (!expression) return;
+  if (depth >= MAX_OPTIONS_DEPTH) return false;
+  let options = unwrapExpression(expression);
+  if (ts.isIdentifier(options)) {
+    const literal = constInitializer(options, checker);
+    if (
+      !literal ||
+      !ts.isObjectLiteralExpression(literal) ||
+      mayWriteLimit(literal, options, [LEAN_OPTION], [LEAN_OPTION], checker)
+    ) {
+      return false;
+    }
+    options = literal;
+  }
+  if (!ts.isObjectLiteralExpression(options)) return false;
+  for (const property of options.properties.toReversed()) {
+    if (ts.isSpreadAssignment(property)) {
+      const spreadLean = readLeanOption(property.expression, checker, depth + 1);
+      if (spreadLean !== undefined) return spreadLean;
+      continue;
+    }
+    const name = staticPropertyName(property.name);
+    if (name === undefined && property.name && ts.isComputedPropertyName(property.name)) return false;
+    if (name === LEAN_OPTION) return ts.isPropertyAssignment(property) && leanEnabled(property.initializer, checker);
+  }
+}
+
+function unwrapQueryChain(
+  call: CallExpression,
+  checker: CheckerAdapter,
+  modelRead = true,
+): { outer: Node; hasLean: boolean } {
   let current: Node = call;
-  let hasLean = false;
+  // The second model argument is projection, even for an object with a field named "lean".
+  let hasLean = modelRead && readLeanOption(call.arguments[2], checker) === true;
   while (current.parent) {
     if (!ts.isPropertyAccessExpression(current.parent) || current.parent.expression !== current) break;
     const nextCall = current.parent.parent;
     if (!nextCall || !ts.isCallExpression(nextCall) || nextCall.expression !== current.parent) break;
     const method = current.parent.name.text;
-    if (method === 'lean') hasLean = true;
+    if (method === LEAN_OPTION) hasLean = !nextCall.arguments[0] || leanEnabled(nextCall.arguments[0], checker);
+    if (method === 'setOptions') hasLean = readLeanOption(nextCall.arguments[0], checker) ?? hasLean;
     if (!MONGOOSE_QUERY_MODIFIERS.has(method)) break;
     current = nextCall;
   }
@@ -65,6 +129,60 @@ function unwrapQueryChain(call: CallExpression): { outer: Node; hasLean: boolean
     outer = outer.parent;
   }
   return { outer, hasLean };
+}
+
+function initializedVariable(initializer: Node) {
+  const parent = initializer.parent;
+  return parent && ts.isVariableDeclaration(parent) && parent.initializer === initializer ? parent : undefined;
+}
+
+// A repository method is distinct from a model. Report a wrapper only when its implementation
+// shows a hydrated model document that it immediately uses as a plain object.
+function convertsReadDocument(outer: Node, checker: CheckerAdapter): boolean {
+  const declaration = initializedVariable(outer);
+  if (!declaration) return false;
+  const converted = (value: Node): boolean => {
+    const document = initializedVariable(value);
+    if (!document) return false;
+    const uses = bindingUses(document, checker);
+    return (
+      uses.length > 0 &&
+      uses.every((use) => {
+        const reference = outsideWrappers(use);
+        const member = reference.parent;
+        return (
+          (ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member)) &&
+          member.expression === reference &&
+          staticMemberName(member) === 'toObject' &&
+          ts.isCallExpression(member.parent) &&
+          member.parent.expression === member
+        );
+      })
+    );
+  };
+  if (ts.isAwaitExpression(unwrapExpression(outer))) return converted(outer);
+  return bindingUses(declaration, checker).some((use) => {
+    const awaited = use.parent;
+    return ts.isAwaitExpression(awaited) && awaited.expression === use && converted(awaited);
+  });
+}
+
+function hasHydratingRepositoryRead(declarations: readonly Node[], checker: CheckerAdapter): boolean {
+  const implementation = declarations.find((node) => ts.isMethodDeclaration(node) && node.body);
+  if (!implementation || !ts.isMethodDeclaration(implementation) || !implementation.body) return false;
+  const sourceFile = implementation.getSourceFile();
+  function findRead(node: Node): true | undefined {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isCallExpression(node)) {
+      const callee = unwrapExpression(node.expression);
+      if (ts.isPropertyAccessExpression(callee) && isModelRead(node, callee, sourceFile, checker)) {
+        const { outer, hasLean } = unwrapQueryChain(node, checker);
+        if (!hasLean && convertsReadDocument(outer, checker)) return true;
+      }
+    }
+    return ts.forEachChild(node, findRead);
+  }
+  return ts.forEachChild(implementation.body, findRead) === true;
 }
 
 function isJsonSerializationCall(node: Node, argNode: Node): boolean {
@@ -90,76 +208,54 @@ function isDirectReadReturnOrSerialize(outer: Node): boolean {
   return false;
 }
 
-function isVariableReturnedOrSerialized(varName: string, scope: Node): boolean {
-  let mutated = false;
+function isVariableReturnedOrSerialized(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
   let returnedOrSerialized = false;
-  function visit(node: Node): void {
-    if (mutated) return;
+  for (const use of bindingUses(declaration, checker)) {
+    const result = outsideWrappers(use);
+    const parent = result.parent;
+    if (ts.isAssignmentTarget(result)) return false;
     if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === varName &&
-      MONGOOSE_MUTATION_METHODS.has(node.expression.name.text)
+      (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+      parent.expression === result
     ) {
-      mutated = true;
-      return;
-    }
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isPropertyAccessExpression(node.left) &&
-      ts.isIdentifier(node.left.expression) &&
-      node.left.expression.text === varName
-    ) {
-      mutated = true;
-      return;
-    }
-    if (
-      ts.isReturnStatement(node) &&
-      node.expression &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === varName
-    ) {
-      returnedOrSerialized = true;
-    }
-    if (ts.isCallExpression(node)) {
-      for (const arg of node.arguments) {
-        if (ts.isIdentifier(arg) && arg.text === varName && isJsonSerializationCall(node, arg)) {
-          returnedOrSerialized = true;
-        }
+      const member = outsideWrappers(parent);
+      const consumer = member.parent;
+      const method = staticMemberName(parent);
+      if (
+        ts.isAssignmentTarget(member) ||
+        ts.isDeleteExpression(consumer) ||
+        (ts.isCallExpression(consumer) &&
+          consumer.expression === member &&
+          method !== undefined &&
+          MONGOOSE_MUTATION_METHODS.has(method))
+      ) {
+        return false;
       }
     }
-    ts.forEachChild(node, visit);
+    if ((ts.isReturnStatement(parent) && parent.expression === result) || isJsonSerializationCall(parent, result)) {
+      returnedOrSerialized = true;
+    }
   }
-  visit(scope);
-  return !mutated && returnedOrSerialized;
+  return returnedOrSerialized;
 }
 
 function checkMongooseMissingLean(call: CallExpression, sourceFile: SourceFile, context: PerformanceRuleContext): void {
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee)) return;
-  if (!isMongooseReadCall(call, callee, sourceFile, context)) return;
-  const { outer, hasLean } = unwrapQueryChain(call);
+  if (!MONGOOSE_FIND_METHODS.has(callee.name.text)) return;
+  const { checker } = context;
+  const declarations = symbolDeclarations(callee, checker);
+  const modelRead = isModelRead(call, callee, sourceFile, checker, declarations);
+  if (!modelRead && (!hasMongooseImport(sourceFile) || !hasHydratingRepositoryRead(declarations, checker))) return;
+  const { outer, hasLean } = unwrapQueryChain(call, checker, modelRead);
   if (hasLean) return;
-  if (isDirectReadReturnOrSerialize(outer)) {
+  const declaration = initializedVariable(outer);
+  if (isDirectReadReturnOrSerialize(outer) || (declaration && isVariableReturnedOrSerialized(declaration, checker))) {
     context.report(
       call,
       'mongoose-missing-lean',
       'Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.',
     );
-    return;
-  }
-  const decl = outer.parent;
-  if (decl && ts.isVariableDeclaration(decl) && decl.initializer === outer && ts.isIdentifier(decl.name)) {
-    const scope = ts.findAncestor(decl, ts.isFunctionLike) ?? sourceFile;
-    if (isVariableReturnedOrSerialized(decl.name.text, scope)) {
-      context.report(
-        call,
-        'mongoose-missing-lean',
-        'Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.',
-      );
-    }
   }
 }
 

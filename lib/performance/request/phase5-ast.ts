@@ -6,7 +6,7 @@ import {
   staticMemberName,
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
-import type { Block, CallExpression, Expression, Identifier, Node } from 'typescript';
+import type { Block, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
 const ARRAY_LOOP_METHODS = new Set(['forEach', 'map', 'reduce', 'flatMap', 'filter']);
@@ -80,12 +80,11 @@ function constSource(identifier: Identifier, checker: CheckerAdapter): Expressio
   return initializer && !ts.isFunctionLike(initializer) ? initializer : undefined;
 }
 
-// One walk per block, however many of its declarations are looked up. The index holds syntax only,
-// so a watch build that reuses the block with a new checker cannot read stale symbols from it.
-const blockIdentifiers = new WeakMap<Block, Map<string, Identifier[]>>();
+// Cache syntax only so a watch build that reuses the tree with a new checker sees current symbols.
+const scopeIdentifiers = new WeakMap<Block | SourceFile, Map<string, Identifier[]>>();
 
-function identifiersByName(block: Block): Map<string, Identifier[]> {
-  const known = blockIdentifiers.get(block);
+function identifiersByName(scope: Block | SourceFile): Map<string, Identifier[]> {
+  const known = scopeIdentifiers.get(scope);
   if (known) return known;
   const byName = new Map<string, Identifier[]>();
   function visit(node: Node): void {
@@ -96,8 +95,8 @@ function identifiersByName(block: Block): Map<string, Identifier[]> {
     }
     ts.forEachChild(node, visit);
   }
-  visit(block);
-  blockIdentifiers.set(block, byName);
+  visit(scope);
+  scopeIdentifiers.set(scope, byName);
   return byName;
 }
 

@@ -52,21 +52,19 @@ The CLI and checkers are TypeScript (`.ts`) compiled by `npm run build` to ES mo
 
 ## Benchmarks
 
-The full development workflow, including the in-memory SQLite benchmark, needs Node.js 22.13+.
+For everyday development, use the focused regression tests above and run `npm run check` before submitting a change. Benchmarks run locally when a change raises a specific question.
 
-```sh
-npm run bench:patterns
-npm run bench:scan
-npm run bench:scan -- --large
-npm run bench:traces
-npm run bench:scorecard
-npm run bench:corpus
-npm run bench:recall
-```
+| Question                                                         | Local command                                                                                                                                                                                            |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Did a rule change affect a reviewed upstream location?           | Run `npm run bench:holdout -- --strict` on the cached pinned files. Add `--fetch` when hydrating a new manifest.                                                                                         |
+| Did the rule miss a known bug or mishandle a specialized input?  | Use `npm run bench:recall -- --case <id>` for a known bug, or `npm run bench:evidence` for migrations, API contracts and query plans.                                                                    |
+| How did accuracy change across projects?                         | Start with `npm run bench:corpus -- --repos directus,medusa --concurrency 1`, choosing repositories that exercise the rule. Use the full corpus for broad detector changes or a release accuracy review. |
+| Did the scanner slow down?                                       | Use `npm run bench:scan` for the scanner. Add `-- --large` for the 3,200-file workload. The `bench:security` and `bench:traces` commands isolate those subsystems.                                       |
+| Do the two engines agree, or does a suggested optimization help? | Use `npm run bench:parity -- <projectDir>` to compare engines on one project. Use `npm run bench:patterns` to compare application patterns with equal outputs.                                           |
 
-`bench:scorecard` rebuilds the scorecard from the stored scores and labels without scanning anything. `bench:corpus` scans each repository in `bench/corpus/manifest.json` from `../loadwise-corpus/<name>`, checked out at the pinned commit. A missing repository or one at another commit is skipped with a `skipped` line, so check that the run scanned what you expect.
+The public rule scorecard is a snapshot. `npm run bench:scorecard` renders it from saved scores and labels without scanning repositories. Refresh it when publishing new accuracy measurements. Read precision and recall alongside the sample counts and known misses.
 
-The benchmark commands verify their expected results. The pattern benchmark compares equal application outputs. The scan benchmarks measure the checker itself; the large one checks 3,200 generated source files and verifies expected diagnostics. Real request latency depends on the workload, instrumentation and database. `bench:scorecard` writes `bench/corpus/scorecard.md`, and `bench:corpus` fails when a default-level rule with at least 10 reported findings (true plus false positives) is under 80% precision, unless `bench/corpus/precision-floor-exceptions.json` lists it. `bench:recall` scans the known-vulnerable and known-slow snippets in `bench/recall/cases`, prints the recall, and exits 1 while any case in `bench/recall/manifest.json` is missed. [PERFORMANCE.md](https://github.com/IbrahimHafez1/loadwise/blob/main/PERFORMANCE.md) has the measurements and methodology.
+The corpus expects pinned checkouts from `bench/corpus/manifest.json` under `../loadwise-corpus/<name>`. Check the run's skipped-project list before interpreting results. The existing precision floor is 80% for default-level rules with at least ten reported findings, subject to the recorded exceptions. See [PERFORMANCE.md](https://github.com/IbrahimHafez1/loadwise/blob/main/PERFORMANCE.md) for the timing methodology.
 
 To repeat the optional six-package ORM declaration integration, run the commands below. The fixture typechecks the application, compares exact diagnostic locations and checks that clean controls stay quiet.
 
@@ -97,7 +95,8 @@ npm run bench:recall
 `npm run check` runs Prettier format checks, `oxlint --deny-warnings`, `tsc -p tsconfig.json`, and the full Node test suite.
 
 - Keep rules, autofixes, and `--help` docs in sync. Add a new rule page alongside that checker’s existing canonical pages, such as `docs/rules/performance/<rule-id>.md` for a performance rule. Copy a neighbouring canonical page for the frontmatter and sections, then run `npm run docs:rules` to refresh the rule index in `README.md` and the docs site (`test/shared/docs-sync.test.ts` enforces this).
-- Include focused positive and negative regression tests for any rule, parser, or autofix change.
+- For each detector or parser change, pair a small buggy example with its closest safe counterpart under `test/<checker>/`. When fixing a real report, reduce the original source to the smallest example that reproduces the mistake. Assert the rule ID and source location for the warning and check that the safe example has no warning from that rule. Keep these tests offline so they run in ordinary CI.
+- For an autofix, use the CLI to apply the edit and rescan the file. Check that the finding clears, compare the original and fixed behavior on representative inputs and edge cases, and verify that a second fix leaves the file byte-for-byte identical.
 - Insert a new rule id in sorted position in every rule registry list (`test/shared/registry-order.test.ts` enforces this), so parallel rule pull requests do not conflict.
 - Keep commits small and focused: one logical change per commit (a rule, a fix, a refactor, a docs update), with its tests in the same commit, and a [Conventional Commits](https://www.conventionalcommits.org/) message such as `fix(rel): ...` or `feat(a11y): ...`. Don't mix unrelated changes, formatting sweeps or dependency updates into a feature commit. Each commit should build and pass its tests.
 - Add a changelog fragment instead of editing `CHANGELOG.md`: one file `changes/<short-kebab-slug>.md` with `section: Added|Changed|Deprecated|Removed|Fixed|Security` in its frontmatter and the entry text as the body, written like a `CHANGELOG.md` bullet without the leading `- `. [changes/README.md](https://github.com/IbrahimHafez1/loadwise/blob/main/changes/README.md) has an example. This keeps open pull requests from conflicting over the same lines.

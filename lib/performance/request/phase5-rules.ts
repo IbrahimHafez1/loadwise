@@ -6,6 +6,8 @@
 // - node-event-listener-leak
 // - json-stringify-in-loop
 import { ts } from '../engine/compiler.js';
+import { standardInterface } from '../collections/repeated.js';
+import { isProjectFunction, signatureDeclaration } from '../query-loops/service-call-resolution.js';
 import { checkMongooseMissingLean } from './mongoose-lean.js';
 import { checkNodeEventListenerLeak } from './node-event-listener-leak.js';
 import { isTestSource } from '../analysis/review-context.js';
@@ -35,6 +37,7 @@ import type {
   MethodDeclaration,
   Node,
   ObjectLiteralExpression,
+  ParameterDeclaration,
   SourceFile,
   VariableDeclaration,
 } from 'typescript';
@@ -44,10 +47,13 @@ const MAPPING_METHODS = new Set(['map', 'flatMap']);
 const OUTPUT_METHODS = new Set(['push', 'write']);
 const GQL_ROOT_TYPES = new Set(['Query', 'Mutation', 'Subscription']);
 const GQL_DECORATORS = new Set(['ResolveField', 'ResolveProperty']);
+const GQL_PARENT_DECORATORS = new Set(['Parent', 'Root']);
 const DB_HTTP_METHODS = new Set([
   'findMany',
   'findUnique',
+  'findUniqueOrThrow',
   'findFirst',
+  'findFirstOrThrow',
   'findOne',
   'findById',
   'findByPk',
@@ -61,17 +67,19 @@ const DB_HTTP_METHODS = new Set([
   'patch',
   'delete',
 ]);
+const IN_MEMORY_COLLECTIONS = new Set(['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'WeakMap', 'WeakSet']);
 const HTTP_RECEIVERS = new Set(['axios', 'got', 'ky', 'undici', 'http', 'https']);
+const GET_CLIENT_PACKAGES = ['@nestjs/axios', 'better-sqlite3', '@types/better-sqlite3', 'sqlite3'];
 
 // --- Rule 3: graphql-n-plus-one-resolver ---------------------------------------------------------
 
-function hasResolveFieldDecorator(node: MethodDeclaration): boolean {
+function hasGraphqlDecorator(node: MethodDeclaration | ParameterDeclaration, names: ReadonlySet<string>): boolean {
   if (!node.modifiers) return false;
   for (const mod of node.modifiers) {
     if (!ts.isDecorator(mod)) continue;
     const expr = ts.skipOuterExpressions(mod.expression);
-    if (ts.isIdentifier(expr) && GQL_DECORATORS.has(expr.text)) return true;
-    if (ts.isCallExpression(expr) && ts.isIdentifier(expr.expression) && GQL_DECORATORS.has(expr.expression.text)) {
+    if (ts.isIdentifier(expr) && names.has(expr.text)) return true;
+    if (ts.isCallExpression(expr) && ts.isIdentifier(expr.expression) && names.has(expr.expression.text)) {
       return true;
     }
   }
@@ -106,7 +114,7 @@ function isResolverMapField(fn: MethodDeclaration | FunctionExpression | ArrowFu
 }
 
 function isGraphqlFieldResolver(node: Node): node is MethodDeclaration | FunctionExpression | ArrowFunction {
-  if (ts.isMethodDeclaration(node) && hasResolveFieldDecorator(node)) return true;
+  if (ts.isMethodDeclaration(node) && hasGraphqlDecorator(node, GQL_DECORATORS)) return true;
   if (ts.isMethodDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)) {
     return isResolverMapField(node);
   }
@@ -125,7 +133,7 @@ function usesDataLoader(fn: Node): boolean {
   );
 }
 
-function isDbOrHttpCall(node: Node): node is CallExpression {
+function isDbOrHttpCall(node: Node, context: PerformanceRuleContext): node is CallExpression {
   if (!ts.isCallExpression(node)) return false;
   const callee = ts.skipOuterExpressions(node.expression);
   if (ts.isIdentifier(callee)) return callee.text === 'fetch' || callee.text === 'knex';
@@ -136,8 +144,70 @@ function isDbOrHttpCall(node: Node): node is CallExpression {
     const firstArg = node.arguments[0];
     if (firstArg && (ts.isArrowFunction(firstArg) || ts.isFunctionExpression(firstArg))) return false;
   }
-  if (ts.isIdentifier(callee.expression) && HTTP_RECEIVERS.has(callee.expression.text)) return true;
-  return true;
+  if (method !== 'get' && method !== 'delete') return true;
+
+  const owner = standardInterface(node, context.checker);
+  if (owner !== undefined && IN_MEMORY_COLLECTIONS.has(owner)) return false;
+  if (method === 'delete') return true;
+
+  // A generic get can be an in-memory read. Require independent client or return-type evidence.
+  const receiver = unwrapExpression(callee.expression);
+  const name = ts.isPropertyAccessExpression(receiver) ? receiver.name : receiver;
+  return (
+    (ts.isIdentifier(name) && HTTP_RECEIVERS.has(name.text)) ||
+    context.isPackageType(receiver, GET_CLIENT_PACKAGES) ||
+    context.checker.getTypeAtLocation(node).getProperty('then') !== undefined
+  );
+}
+
+function callsProjectQuery(call: CallExpression, context: PerformanceRuleContext): boolean {
+  if (!ts.isPropertyAccessExpression(unwrapExpression(call.expression))) return false;
+  if (!context.checker.getTypeAtLocation(call).getProperty('then')) return false;
+  const method = signatureDeclaration(call, context.checker);
+  if (!isProjectFunction(method) || !ts.isMethodDeclaration(method) || usesDataLoader(method.body)) return false;
+
+  // Follow one call edge and stop at functions that the service method may never invoke.
+  return containsMatchingNode(method.body, (node) => isDbOrHttpCall(node, context));
+}
+
+function delegatedResolverQuery(
+  resolver: MethodDeclaration | FunctionExpression | ArrowFunction,
+  context: PerformanceRuleContext,
+): CallExpression | undefined {
+  if (!resolver.body) return;
+  const { checker } = context;
+  const parents =
+    ts.isMethodDeclaration(resolver) && hasGraphqlDecorator(resolver, GQL_DECORATORS)
+      ? resolver.parameters.filter((parameter) => hasGraphqlDecorator(parameter, GQL_PARENT_DECORATORS))
+      : resolver.parameters.slice(0, 1);
+  const symbols = new Set(
+    parents.flatMap((parameter) => bindingIdentifiers(parameter.name, [])).map((name) => valueSymbol(name, checker)),
+  );
+  symbols.delete(undefined);
+  if (symbols.size === 0) return;
+
+  function dependsOnParent(root: Node, depth = 0): boolean {
+    if (ts.isFunctionLike(root)) return false;
+    return containsMatchingNode(root, (candidate) => {
+      if (!ts.isIdentifier(candidate)) return false;
+      if (symbols.has(valueSymbol(candidate, checker))) return true;
+      const source = depth < MAX_SOURCE_DEPTH ? constSource(candidate, checker) : undefined;
+      return source !== undefined && dependsOnParent(source, depth + 1);
+    });
+  }
+
+  let query: CallExpression | undefined;
+  containsMatchingNode(resolver.body, (node) => {
+    if (
+      !ts.isCallExpression(node) ||
+      !node.arguments.some((argument) => dependsOnParent(argument)) ||
+      !callsProjectQuery(node, context)
+    )
+      return false;
+    query = node;
+    return true;
+  });
+  return query;
 }
 
 function checkGraphqlNPlusOneResolver(
@@ -149,13 +219,14 @@ function checkGraphqlNPlusOneResolver(
   let queryCall: CallExpression | undefined;
   function findQuery(current: Node): void {
     if (queryCall) return;
-    if (isDbOrHttpCall(current)) {
+    if (isDbOrHttpCall(current, context)) {
       queryCall = current;
       return;
     }
     ts.forEachChild(current, findQuery);
   }
   findQuery(node.body);
+  queryCall ??= delegatedResolverQuery(node, context);
   if (queryCall) {
     context.report(
       queryCall,
@@ -224,8 +295,14 @@ function dependsOnIteration(
   if (symbols.size === 0) return false;
   function resolvesToIteration(expression: Expression, depth = 0, allowObjectLiteral = false): boolean {
     const origin = unwrapExpression(expression);
-    if (ts.isPropertyAccessExpression(origin) || ts.isElementAccessExpression(origin))
-      return resolvesToIteration(origin.expression, depth);
+    if (ts.isPropertyAccessExpression(origin)) return resolvesToIteration(origin.expression, depth);
+    if (ts.isElementAccessExpression(origin))
+      return resolvesToIteration(origin.expression, depth) || resolvesToIteration(origin.argumentExpression, depth);
+    if (ts.isCallExpression(origin))
+      return (
+        resolvesToIteration(origin.expression, depth) ||
+        origin.arguments.some((argument) => resolvesToIteration(argument, depth))
+      );
     if (allowObjectLiteral && ts.isObjectLiteralExpression(origin)) {
       const names = origin.properties.map((property) => staticPropertyName(property.name));
       if (names.includes(undefined) || new Set(names).size !== names.length) return false;
@@ -334,13 +411,43 @@ function runsOncePerLoop(node: Node, loop: Node): boolean {
   return setup !== undefined && node.pos >= setup.pos && node.end <= setup.end;
 }
 
+function isEscapingThrow(call: CallExpression, loop: Node): boolean {
+  if (ts.isCallExpression(loop)) return false;
+  const statement = ts.findAncestor(call, (node) => ts.isThrowStatement(node) || ts.isFunctionLike(node));
+  if (!statement || !ts.isThrowStatement(statement)) return false;
+  for (let child: Node = statement; child.parent && !ts.isFunctionLike(child); child = child.parent) {
+    const parent = child.parent;
+    if (!ts.isTryStatement(parent)) continue;
+    if ((parent.tryBlock === child && parent.catchClause) || (parent.finallyBlock && parent.finallyBlock !== child))
+      return false;
+  }
+  return true;
+}
+
+function isJsonEquality(call: CallExpression): boolean {
+  const parent = enclosingText(call).parent;
+  return (
+    ts.isBinaryExpression(parent) &&
+    [
+      ts.SyntaxKind.EqualsEqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsEqualsToken,
+      ts.SyntaxKind.EqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsToken,
+    ].includes(parent.operatorToken.kind)
+  );
+}
+
 function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRuleContext, cliReason?: string): void {
   if (!isGlobalMethodCall(call, 'JSON', 'stringify', context.checker)) return;
   let loop = enclosingLoop(call);
   while (loop && runsOncePerLoop(call, loop)) loop = enclosingLoop(loop);
-  if (!loop) return;
+  if (!loop || isEscapingThrow(call, loop)) return;
   const [value] = call.arguments;
-  if (value && isPerItemOutput(call, loop, context.checker) && dependsOnIteration(value, call, loop, context.checker))
+  if (
+    value &&
+    (isPerItemOutput(call, loop, context.checker) || isJsonEquality(call)) &&
+    dependsOnIteration(value, call, loop, context.checker)
+  )
     return;
   context.report(
     call,

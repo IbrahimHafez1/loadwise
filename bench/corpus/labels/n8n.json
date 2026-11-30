@@ -366,5 +366,237 @@
     "line": 5,
     "verdict": "tp",
     "note": "userid index is prefix of unique (userid, resourceid, resourcetype)"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "packages/frontend/editor-ui/src/features/ndv/runData/components/BinaryDataDisplayEmbed.vue",
+    "line": 70,
+    "verdict": "tp",
+    "note": "The binary output image preview has no alternative text."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "array-repeated-membership",
+    "file": "packages/nodes-base/nodes/Adalo/Adalo.node.ts",
+    "line": 196,
+    "verdict": "tp",
+    "note": "Auto-map checks every incoming JSON key against a comma-separated list supplied by the node parameter. The lookup list is fixed during the filter and can be indexed once."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "array-repeated-membership",
+    "file": "packages/nodes-base/nodes/Baserow/Baserow.node.ts",
+    "line": 249,
+    "verdict": "tp",
+    "note": "Batch create checks every input key against a variable-length ignore list parsed once for the current item. The list remains unchanged throughout the inner loop."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "array-repeated-membership",
+    "file": "packages/nodes-base/nodes/Pipedrive/v1/GenericFunctions.ts",
+    "line": 294,
+    "verdict": "tp",
+    "note": "Multi-option mapping scans the selected-ID list for every available option. Both lists can vary, and the selected IDs are unchanged during the filter."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "packages/@n8n/db/tsconfig.json",
+    "line": 9,
+    "verdict": "tp",
+    "note": "The database package config inherits shared compiler settings and explicitly overrides strict mode to false."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "packages/cli/src/chat/chat-server.ts",
+    "line": 26,
+    "verdict": "tp",
+    "note": "The chat HTTP server imports Node url.parse as parseUrl and uses it on its incoming request URL."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "packages/cli/src/push/index.ts",
+    "line": 74,
+    "verdict": "tp",
+    "note": "The push router imports Node url.parse as parseUrl and tests the resulting request pathname."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "packages/nodes-base/nodes/Freshdesk/Freshdesk.node.ts",
+    "line": 1148,
+    "verdict": "fp",
+    "note": "The reported text is an inert inner comment in a wholly commented-out obsolete block. It does not suppress any active statement."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "packages/@n8n/scan-community-package/src/scanner.test.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "The scanner test imports Vitest’s beforeEach hook without registering it anywhere in the file."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "packages/workflow/test/native-evaluation-parity.test.ts",
+    "line": 434,
+    "verdict": "tp",
+    "note": "The parity test declares isLegacy but never calls it, passes it as a callback, or reads the binding."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "packages/frontend/@n8n/design-system/src/components/N8nHtmlPreview/HtmlPreview.vue",
+    "line": 34,
+    "verdict": "tp",
+    "note": "The design-system HTML preview exposes the srcdoc iframe without providing a title or accessible name."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "packages/frontend/editor-ui/src/app/components/WorkflowPreview.vue",
+    "line": 311,
+    "verdict": "tp",
+    "note": "The workflow preview displays a separate frame with no title or accessible name once the loading indicator clears."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "packages/nodes-base/nodes/SpreadsheetFile/test/spreadsheet.html",
+    "line": 1,
+    "verdict": "fp",
+    "note": "SpreadsheetFile.test.ts reads this HTML file as binary table-conversion input rather than rendering it as a user-facing page."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "packages/cli/src/active-executions.ts",
+    "line": 290,
+    "verdict": "tp",
+    "note": "Stream shutdown logs the execution ID and error message but drops the caught stack before continuing."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/cli/src/modules/dynamic-credentials.ee/services/credential-resolver-workflow.service.ts",
+    "line": 77,
+    "verdict": "tp",
+    "note": "Resolver configuration replaces decryption and parsing errors with one replacement that omits the caught cause."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/cli/src/services/import.service.ts",
+    "line": 1066,
+    "verdict": "tp",
+    "note": "The import error describes the migrations file as absent for every read failure and drops the filesystem cause."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "throw-non-error",
+    "file": "packages/cli/src/commands/execute.ts",
+    "line": 137,
+    "verdict": "fp",
+    "note": "The CLI deliberately reuses an existing execution error stack, and its catch logs that preserved stack."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "packages/node-dev/src/Build.ts",
+    "line": 81,
+    "verdict": "tp",
+    "note": "The build waits only for exit from the Node child. Spawn errors are asynchronous and bypass the surrounding try/catch."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "scripts/dev-metrics/setup.mjs",
+    "line": 305,
+    "verdict": "tp",
+    "note": "The event launcher intends best-effort behavior but only catches synchronous exceptions around spawn and unref."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "scripts/lint-parity/snapshot.mjs",
+    "line": 57,
+    "verdict": "tp",
+    "note": "The eslint snapshot helper collects output and waits for close. It does not handle the spawn error event for an unavailable pnpm command."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-roundtrip-clone",
+    "file": "packages/nodes-base/nodes/UProc/ToolDescription.ts",
+    "line": 109,
+    "verdict": "fp",
+    "note": "The UProc parameter round trip builds a static tool description at module initialization. The finished parameters are exported for reuse."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "packages/@n8n/workflow-sdk/src/generate-types/generate-types.ts",
+    "line": 1224,
+    "verdict": "tp",
+    "note": "This helper emits a quoted TypeScript property name and escapes quotes only. An original backslash is still interpreted as TypeScript string-literal syntax."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "packages/@n8n/workflow-sdk/src/generate-types/generate-types.ts",
+    "line": 2253,
+    "verdict": "tp",
+    "note": "Type declaration generation formats a property in a quoted TypeScript literal and only escapes its delimiter. It does not preserve literal backslashes in property names."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "packages/@n8n/workflow-sdk/src/generate-types/generate-zod-schemas.ts",
+    "line": 314,
+    "verdict": "tp",
+    "note": "The schema code generator writes property names as TypeScript string literals. Quote replacement alone can lose or reinterpret an original backslash."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "packages/frontend/editor-ui/src/app/utils/mappingUtils.ts",
+    "line": 30,
+    "verdict": "tp",
+    "note": "The editor inserts escaped names into quoted mapping expressions. Delimiter-only replacement can change field or node names containing a backslash."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "packages/nodes-base/nodes/MessageAnAgent/shared.ts",
+    "line": 526,
+    "verdict": "tp",
+    "note": "The node name is substituted into a quoted expression used for session lookup. The quote substitution does not preserve literal backslashes in the name."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "packages/nodes-base/nodes/Postgres/v2/helpers/utils.ts",
+    "line": 934,
+    "verdict": "tp",
+    "note": "The adapter constructs a PostgreSQL array text representation from arbitrary string values. It escapes element quotes and leaves backslashes to be interpreted by the array parser."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "packages/workflow/src/n8n-browser-oauth2-flow.ts",
+    "line": 163,
+    "verdict": "fp",
+    "note": "This helper processes an OAuth callback and sets a short-lived, path-scoped flow cookie. The apparent DELETE is URLSearchParams.delete, not an HTTP route."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "unbounded-module-cache",
+    "file": "packages/nodes-base/nodes/Egoi/GenericFunctions.ts",
+    "line": 62,
+    "verdict": "tp",
+    "note": "The E-goi node passes its per-item list ID into a module cache of field payloads. Entries persist across workflow runs without size checks, deletion or expiry."
   }
 ]

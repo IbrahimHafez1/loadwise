@@ -270,5 +270,69 @@
     "line": 92,
     "verdict": "tp",
     "note": "CSV stream piped to res with no error handler"
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "server/src/utils/storage.ts",
+    "line": 43,
+    "verdict": "tp",
+    "note": "The server storage path resolver emits a raw console warning when it falls back to an alternate backup state directory."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "server/src/emails/components/futo.layout.tsx",
+    "line": 3,
+    "verdict": "tp",
+    "note": "A bare ts-expect-error suppresses the email preset import error without explaining the module or declaration mismatch."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "server/src/dtos/memory.dto.ts",
+    "line": 105,
+    "verdict": "tp",
+    "note": "The mapper asserts persisted entity.data through unknown to MemoryData without validating the shape before returning it."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "web/src/app.html",
+    "line": 8,
+    "verdict": "tp",
+    "note": "The main SvelteKit web document sets maximum-scale=1 in the top-level viewport metadata."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "web/src/app.html",
+    "line": 2,
+    "verdict": "tp",
+    "note": "The main SvelteKit web document omits the language attribute. The server page transform substitutes fonts only."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "server/src/services/media.service.ts",
+    "line": 615,
+    "verdict": "tp",
+    "note": "The first transcode failure is logged as a message and handled through fallback or a failed job result without the stack."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "throw-non-error",
+    "file": "web/src/lib/utils/navigation.ts",
+    "line": 133,
+    "verdict": "tp",
+    "note": "Unrecognized navigation requests throw a template string rather than an Error, losing the stack from the invalid route."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "auth-route-without-rate-limit",
+    "file": "server/src/controllers/auth.controller.ts",
+    "line": 53,
+    "verdict": "fp",
+    "note": "Initial administrator registration is guarded by setup availability and closes after an administrator exists. It creates the first credential and has no existing credential verification loop."
   }
 ]

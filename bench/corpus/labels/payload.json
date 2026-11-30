@@ -174,5 +174,85 @@
     "line": 127,
     "verdict": "fp",
     "note": "caches one S3 client per configured storage bucket rather than unbounded user input"
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "packages/drizzle/tsconfig.json",
+    "line": 5,
+    "verdict": "tp",
+    "note": "The server-side Drizzle package config overrides shared strict mode to false and marks the setting for removal."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "packages/db-d1-sqlite/src/connect.ts",
+    "line": 63,
+    "verdict": "tp",
+    "note": "The SQLite connection uses a double cast to give pushDevSchema a DrizzleAdapter, bypassing a checked assignment from the connection object."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "packages/create-payload-app/src/lib/ast/utils.ts",
+    "line": 3,
+    "verdict": "tp",
+    "note": "existsSync appears only in its import; the AST utilities make no call or reference to that binding."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "packages/plugin-ecommerce/src/payments/adapters/stripe/initiatePayment.ts",
+    "line": 106,
+    "verdict": "tp",
+    "note": "Creating the transaction is intentional, but its returned value is bound to transaction and never read."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "packages/db-mongodb/src/findGlobal.ts",
+    "line": 40,
+    "verdict": "fp",
+    "note": "The third argument to Model.findOne is declared above with lean: true, so this read does not hydrate a document."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "packages/db-mongodb/src/queries/buildSearchParams.ts",
+    "line": 361,
+    "verdict": "fp",
+    "note": "The second argument is a projection. The hydrated rows are mapped to IDs for a predicate, while each returned result binding belongs to a different branch."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "packages/db-mongodb/src/updateMany.ts",
+    "line": 134,
+    "verdict": "fp",
+    "note": "The result read spreads findOptions. That object explicitly sets lean: true before adding only the sort for this call."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-roundtrip-clone",
+    "file": "packages/db-mongodb/src/findDistinct.ts",
+    "line": 281,
+    "verdict": "fp",
+    "note": "findDistinct serializes aggregation group keys for API output, converting Mongo ObjectIds nested in distinct relationship values. Keeping their BSON types would change the depth-zero relationship result."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-roundtrip-clone",
+    "file": "packages/db-mongodb/src/utilities/transform.ts",
+    "line": 165,
+    "verdict": "fp",
+    "note": "The round trip normalizes polymorphic join documents for API output where nested BSON fields are not known. The preceding branch explicitly performs equivalent string conversion for bare ObjectIds."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "packages/richtext-lexical/src/utilities/jsx/jsx.ts",
+    "line": 42,
+    "verdict": "fp",
+    "note": "The replacer runs inside JSON.stringify for array and object props. The final JSON string representation escapes backslashes and delimiters."
   }
 ]

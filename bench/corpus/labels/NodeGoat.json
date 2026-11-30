@@ -158,5 +158,45 @@
     "line": 78,
     "verdict": "tp",
     "note": "express-session with default MemoryStore in server.js"
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "app/data/research-dao.js",
+    "line": 15,
+    "verdict": "tp",
+    "note": "The research DAO declares searchCriteria but no call or reference uses the local helper."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "app/views/error-template.html",
+    "line": 2,
+    "verdict": "tp",
+    "note": "The standalone internal-error template presents readable text in an HTML document without a language attribute."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "app/views/tutorial/a4.html",
+    "line": 32,
+    "verdict": "tp",
+    "note": "The tutorial displays a legacy embedded YouTube player without a title or accessible name for its frame."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "app/views/tutorial/ssrf.html",
+    "line": 23,
+    "verdict": "tp",
+    "note": "The tutorial displays a separately configured HTTPS video frame with feature permissions and no accessible name."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "auth-route-without-rate-limit",
+    "file": "app/routes/index.js",
+    "line": 38,
+    "verdict": "tp",
+    "note": "The public signup POST provisions a user and session without a per-route or application-level request limiter in the shipped code. Signup is within the documented rule scope."
   }
 ]

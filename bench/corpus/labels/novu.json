@@ -726,5 +726,189 @@
     "line": 57,
     "verdict": "fp",
     "note": "passive listener, setState bails out when unchanged"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "packages/js/src/ui/components/Notification/DefaultNotification.tsx",
+    "line": 128,
+    "verdict": "tp",
+    "note": "The inbox notification avatar img has no alternative text or explicit decorative marker."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "apps/api/tsconfig.build.json",
+    "line": 7,
+    "verdict": "tp",
+    "note": "The API build config includes production source and disables noImplicitAny while retaining strictNullChecks."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "apps/inbound-mail/tsconfig.json",
+    "line": 8,
+    "verdict": "tp",
+    "note": "The inbound-mail app config includes src and explicitly overrides strictNullChecks to false."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "packages/novu/src/commands/init/helpers/is-online.ts",
+    "line": 30,
+    "verdict": "tp",
+    "note": "The CLI initialization helper imports Node’s url module and calls the deprecated parse method on proxy configuration."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "apps/api/admin/make-json-backup.ts",
+    "line": 16,
+    "verdict": "fp",
+    "note": "This administrative backup utility prints the newly written file name as its command progress output."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "apps/api/src/app/partner-integrations/usecases/create-vercel-integration/create-vercel-integration.spec.ts",
+    "line": 57,
+    "verdict": "tp",
+    "note": "A bare ts-ignore sits directly above the test environment assignment without explaining why the assignment needs suppression."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "apps/api/src/app/activity/dtos/workflow-runs-response.dto.ts",
+    "line": 4,
+    "verdict": "tp",
+    "note": "The workflow-runs DTO imports IsObject but does not use it on any field or expression."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "apps/dashboard/index.html",
+    "line": 53,
+    "verdict": "fp",
+    "note": "The zero-size noscript tracking iframe is explicitly hidden with display:none and visibility:hidden. It has no user-facing content that needs a name."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "libs/maily-render/src/meta.tsx",
+    "line": 59,
+    "verdict": "tp",
+    "note": "The title descriptor produces an unkeyed element in the tags array rendered under Head."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "libs/maily-render/src/meta.tsx",
+    "line": 63,
+    "verdict": "tp",
+    "note": "The charset descriptor produces an unkeyed element in the same rendered tags array."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "apps/inbound-mail/src/server/mailUtilities.ts",
+    "line": 104,
+    "verdict": "tp",
+    "note": "The DKIM verifier collects output and handles close, but does not observe an error if the configured interpreter cannot launch."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "apps/api/src/app/integrations/usecases/check-integration/check-integration.usecase.ts",
+    "line": 12,
+    "verdict": "tp",
+    "note": "The create and update endpoints pass the requested check flag and the integration channel. Non-email channels silently skip the requested verification."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "packages/novu/src/commands/connect/pipeline/chat-sdk/index.ts",
+    "line": 198,
+    "verdict": "fp",
+    "note": "The only caller loops over AUTOFIX_REQUIREMENT_ORDER, whose env, dev-script and package entries are exhaustively handled here."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/agent-mcp-server/agent-mcp-server.repository.ts",
+    "line": 44,
+    "verdict": "fp",
+    "note": "AgentMcpServerRepository inherits BaseRepositoryV2.find, which already invokes Mongoose .lean() before executing the query."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/conversation-activity/conversation-activity.repository.ts",
+    "line": 65,
+    "verdict": "fp",
+    "note": "The conversation activity list calls BaseRepositoryV2.find, which applies .lean() before executing the sorted and limited query."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/conversation/conversation.repository.ts",
+    "line": 55,
+    "verdict": "fp",
+    "note": "The platform-thread lookup delegates to BaseRepositoryV2.findOne, which already calls .lean() before execution."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/domain/domain.repository.ts",
+    "line": 20,
+    "verdict": "fp",
+    "note": "The domain lookup delegates to BaseRepositoryV2.findOne, which explicitly enables lean reads."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/domain-route/domain-route.repository.ts",
+    "line": 21,
+    "verdict": "fp",
+    "note": "The address lookup uses BaseRepositoryV2.findOne, which already applies .lean() to the Mongoose query."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/notification/notification.repository.ts",
+    "line": 54,
+    "verdict": "fp",
+    "note": "NotificationRepository inherits BaseRepository.find, whose builder applies .lean() before mapping the results."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/topic/topic.repository.ts",
+    "line": 115,
+    "verdict": "tp",
+    "note": "TopicRepository delegates to the legacy BaseRepository.findOne without lean options. The base method hydrates the topic, immediately calls toObject(), and returns the mapped entity."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "apps/human-dashboard/src/lib/onboarding.ts",
+    "line": 107,
+    "verdict": "tp",
+    "note": "The onboarding UI formats a displayed terminal command using the edited name. Escaping double quotes alone does not preserve literal backslashes when the argument is parsed."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/novu/src/commands/init/helpers/examples.ts",
+    "line": 72,
+    "verdict": "fp",
+    "note": "The scaffolding CLI downloads a tarball from a fixed GitHub archive origin in both callers. This helper is used during local CLI execution."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-request-url",
+    "file": "packages/novu/src/commands/init/helpers/examples.ts",
+    "line": 72,
+    "verdict": "fp",
+    "note": "Both callers supply a fixed GitHub archive origin to the local scaffolding CLI downloader. Repository selection only populates the archive path."
   }
 ]

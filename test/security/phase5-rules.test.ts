@@ -64,6 +64,17 @@ test('server-action-missing-auth: allows Server Actions with auth checks, HOCs, 
   assert.deepEqual(scan(nonExportedHelper, 'server-action-missing-auth'), []);
 });
 
+test('server-action-missing-auth: reports unauthenticated cache invalidation', () => {
+  const cacheRevalidationOnly = [
+    "'use server';",
+    'import { revalidatePath } from "next/cache";',
+    'export async function revalidateAvailabilityList() {',
+    '  revalidatePath("/availability");',
+    '}',
+  ].join('\n');
+  assert.equal(scan(cacheRevalidationOnly, 'server-action-missing-auth').length, 1);
+});
+
 test('ssrf-redirect-bypass: reports dynamic URL requests without redirect disabled', () => {
   assert.equal(scan("app.get('/p', async (req, res) => fetch(req.query.url));", 'ssrf-redirect-bypass').length, 1);
   assert.equal(scan("app.get('/p', async (req, res) => axios.get(req.query.url));", 'ssrf-redirect-bypass').length, 1);
