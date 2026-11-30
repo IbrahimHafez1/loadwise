@@ -303,12 +303,14 @@ test('click bindings that only stop propagation are not activation handlers', ()
     ['vue', '<div @click="$event.stopPropagation()">x</div>'],
     ['angular', '<div (click)="$event.stopPropagation()">x</div>'],
     ['svelte', '<div on:click={(event) => event.stopPropagation()}>x</div>'],
+    ['svelte', '<div on:click={(event) => { event.stopPropagation(); }}>x</div>'],
   ];
   for (const [dialect, markup] of silent) assert.deepEqual(clickableRuleIds(dialect, markup), [], markup);
   const flagged: [TemplateDialect, string][] = [
     ['vue', '<div @click="open">x</div>'],
     ['angular', '<div (click)="open()">x</div>'],
     ['svelte', '<div on:click={open}>x</div>'],
+    ['svelte', '<div on:click={(event) => { event.stopPropagation(); update(); }}>x</div>'],
     ['svelte', '<div on:click>x</div>'],
   ];
   for (const [dialect, markup] of flagged) {

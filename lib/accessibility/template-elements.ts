@@ -432,7 +432,7 @@ class TemplateParser {
     if (opener === '{' && this.dialect === 'svelte') {
       const close = this.closingBrace(index);
       const valueEnd = close === -1 ? this.end : close;
-      return { value: this.text.slice(index + 1, valueEnd), isBraced: true, next: valueEnd };
+      return { value: this.text.slice(index + 1, close === -1 ? valueEnd : close - 1), isBraced: true, next: valueEnd };
     }
     let valueEnd = index;
     while (valueEnd < this.end && !isWhitespace(this.text[valueEnd]) && this.text[valueEnd] !== '>') valueEnd++;

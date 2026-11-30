@@ -101,19 +101,21 @@ test('media-autoplay flags autoplay without muted', () => {
     'a11y-media-autoplay',
     [
       '<video autoPlay src="a.mp4" />',
+      '<video autoPlay muted={false} />',
+      '<video autoPlay controls={false} />',
       '<audio autoPlay />',
       '<video autoPlay={true} />',
       '<video autoPlay controls hidden />',
     ],
     [
       '<video autoPlay muted />',
+      '<video autoPlay controls hidden={false} />',
+      '<video autoPlay controls aria-hidden={false} />',
       '<video autoPlay controls />',
       '<video autoPlay muted={isMuted} />',
       '<video src="a.mp4" controls />',
       '<video autoPlay={false} />',
       '<video autoPlay={shouldPlay} />',
-      '<video autoPlay muted={false} />',
-      '<video autoPlay controls={false} />',
       '<Video autoPlay />',
       '<video autoPlay {...props} />',
     ],
@@ -269,4 +271,25 @@ test('heading-level-skipped flags a jump of more than one level within one root'
   assert.deepEqual(templateRuleIds('Page.vue', '<template><div><h2>A</h2><h5>B</h5></div></template>'), [
     'a11y-heading-level-skipped',
   ]);
+});
+
+test('document markup distinguishes blank autocomplete and zoom restrictions from explicit policies', () => {
+  const input = '<input name="email" type="email" aria-label="Your email"';
+  for (const [value, expected] of [
+    ['""', true],
+    ['"  "', true],
+    ['"email"', false],
+    ['"off"', false],
+  ] as const) {
+    assert.equal(
+      templateRuleIds('form.html', input + ' autocomplete=' + value + '>').includes('a11y-input-missing-autocomplete'),
+      expected,
+    );
+  }
+  assert.ok(!jsxRuleIds(input + ' autoComplete={token} />').includes('a11y-input-missing-autocomplete'));
+  assert.deepEqual(templateRuleIds('page.html', '<meta name="viewport" content="user-scalable = FALSE">'), [
+    'a11y-viewport-zoom-disabled',
+  ]);
+  assert.deepEqual(templateRuleIds('page.html', '<meta name="viewport" content="user-scalable=yes">'), []);
+  assert.deepEqual(templateRuleIds('page.html', '<video autoplay muted="false"></video>'), []);
 });

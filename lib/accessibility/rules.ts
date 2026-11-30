@@ -343,7 +343,7 @@ function viewportDirectives(content: string): Map<string, string> {
 
 function zoomRestriction(directives: ReadonlyMap<string, string>): string | undefined {
   const userScalable = directives.get('user-scalable');
-  if (userScalable === 'no' || userScalable === '0') return `user-scalable=${userScalable}`;
+  if (userScalable === 'no' || userScalable === '0' || userScalable === 'false') return `user-scalable=${userScalable}`;
   const maximumScaleText = directives.get('maximum-scale');
   const maximumScale = maximumScaleText === undefined ? Number.NaN : Number.parseFloat(maximumScaleText);
   if (maximumScale < minimumZoomLimit) return `maximum-scale=${maximumScaleText}`;
@@ -444,7 +444,9 @@ function isPersonalDataInput(element: MarkupElement): boolean {
 
 const inputMissingAutocomplete: ElementRule = (element, { document }) => {
   if (element.tagName !== 'input' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
-  if (hasAttribute(element, 'autocomplete') || hasAttribute(element, 'hidden')) return [];
+  const autocomplete = attributeNamed(element, 'autocomplete');
+  if (autocomplete?.value.kind === 'dynamic' || autocomplete?.value.text.trim() || hasAttribute(element, 'hidden'))
+    return [];
   if (hasAttribute(element, 'disabled') || hasAttribute(element, 'readonly')) return [];
   // A field that already holds a value edits existing data, such as a settings or admin form, not the visitor's own details.
   if (hasExistingValue(element)) return [];
