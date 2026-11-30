@@ -1929,6 +1929,22 @@ test('react-state-mutated-in-place checks method overrides on the full receiver 
   );
 });
 
+test('react-state-mutated-in-place reads the called method before assignments in its arguments', () => {
+  const override = 'work.forEach = () => {}';
+  const nested = 'work.rows.forEach = () => {}';
+  assertMutationReports(
+    [
+      `const work = [1]; work.forEach(() => items.push(item), (${override})); setItems(items);`,
+      `const work = { rows: [1] }; work.rows.forEach(() => {}, (${nested})); work.rows = [1];
+        work.rows.forEach(() => items.push(item)); setItems(items);`,
+    ],
+    [
+      `const work = [1]; ${override}; work.forEach(() => items.push(item), (${override})); setItems(items);`,
+      `const work = [1]; work.forEach(() => {}, (${override})); work.forEach(() => items.push(item)); setItems(items);`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place orders inline receiver replacements around the method override and call', () => {
   const work = 'const work = { first: { rows: [1] } };';
   const override = 'work.first.rows.forEach = () => {};';

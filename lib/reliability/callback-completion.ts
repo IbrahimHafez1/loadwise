@@ -201,8 +201,16 @@ function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): bo
   const { root, path } = member;
   const members = assignedMembers(access.getSourceFile(), checker).get(root);
   if (!members) return false;
-  const overrides = members.get(JSON.stringify(path));
-  if (!overrides) return false;
+  const writes = members.get(JSON.stringify(path));
+  if (!writes) return false;
+  const callee = outermostWrapper(access);
+  const call = callee.parent;
+  // The callee is already resolved when an argument writes the member.
+  const overrides =
+    ts.isCallExpression(call) && call.expression === callee
+      ? writes.filter((write) => write.pos < callee.end || write.end > call.end)
+      : writes;
+  if (!overrides.length) return false;
   if (path.length === 1) return true;
   const use = ts.findAncestor(access, (node) => (ts.isFunctionLike(node) ? 'quit' : ts.isStatement(node)));
   if (!use) return true;
