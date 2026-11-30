@@ -185,7 +185,7 @@ function removeUnusedLocal({ node, sourceFile }: SiteFixInput): FixResult | unde
   const declaration = ts.findAncestor(node, ts.isVariableDeclaration);
   const statement = declaration && onlyStatementOf(declaration);
   if (!declaration || !statement || !pureInitializer(declaration.initializer)) return;
-  const removal = statementRemoval(sourceFile, statement);
+  const removal = unusedDeclarationRemoval(sourceFile, statement);
   if (!removal) return { edits: [], note: sharedLineNote };
   if (mayAssertType(declaration)) {
     return {
@@ -217,21 +217,47 @@ function mayEraseStatement(statement: ts.Statement | undefined): boolean {
   );
 }
 
-function needsStatementBoundary(declaration: ts.FunctionDeclaration, sourceFile: SourceFile): boolean {
+type StatementScope = ts.Block | ts.SourceFile | ts.CaseClause;
+
+const retainedBoundaries = new WeakMap<StatementScope, ReadonlySet<ts.Statement>>();
+
+function boundariesIn(scope: StatementScope): ReadonlySet<ts.Statement> {
+  const cached = retainedBoundaries.get(scope);
+  if (cached) return cached;
+  const boundaries = new Set<ts.Statement>();
+  const typed = typescriptSource.test(scope.getSourceFile().fileName);
+  let needsBoundary = false;
+  // Look past whole runs of declarations, which can be erased by TypeScript or removed together by Loadwise.
+  for (let index = scope.statements.length - 1; index >= 0; index--) {
+    const statement = scope.statements[index];
+    if (
+      ts.isVariableStatement(statement) ||
+      ts.isFunctionDeclaration(statement) ||
+      (typed && mayEraseStatement(statement))
+    ) {
+      if (needsBoundary) boundaries.add(statement);
+      continue;
+    }
+    // Strings might enter the directive prologue. Some other expressions can join the preceding line via ASI.
+    needsBoundary =
+      ts.isExpressionStatement(statement) &&
+      (ts.isStringLiteral(statement.expression) || /^(?:[([`/+\-<]|(?:as|satisfies)\b)/.test(statement.getText()));
+  }
+  retainedBoundaries.set(scope, boundaries);
+  return boundaries;
+}
+
+function unusedDeclarationRemoval(
+  sourceFile: SourceFile,
+  declaration: ts.FunctionDeclaration | VariableStatement,
+): TextEdit | undefined {
+  const removal = statementRemoval(sourceFile, declaration);
+  if (!removal) return;
   const scope = declaration.parent;
-  if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return true;
-  const index = scope.statements.indexOf(declaration);
-  const previous = scope.statements[index - 1];
-  const next = scope.statements[index + 1];
-  // Retain the statement even if TypeScript erases an adjacent import, type, or declaration.
-  if (typescriptSource.test(sourceFile.fileName) && (mayEraseStatement(next) || mayEraseStatement(previous)))
-    return true;
-  if (!next || !ts.isExpressionStatement(next)) return false;
-  // Removing a function before a string literal can introduce a new directive, including use strict.
-  if (ts.isStringLiteral(next.expression)) return true;
-  if (!previous || sourceFile.text[previous.end - 1] === ';') return false;
-  // Keep an explicit separator before a following expression that might continue the previous statement.
-  return /^(?:[([`/+\-<]|(?:as|satisfies)\b)/.test(next.getText(sourceFile));
+  const ownsStatements = ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isCaseClause(scope);
+  return ownsStatements && boundariesIn(scope).has(declaration)
+    ? { start: declaration.getStart(sourceFile), end: declaration.end, text: ';' }
+    : removal;
 }
 
 const durableModuleMarkers = new WeakMap<SourceFile, boolean>();
@@ -279,9 +305,8 @@ function removeUnusedFunction({ node, sourceFile }: SiteFixInput): FixResult | u
   if (hasCommentBetween(sourceFile.text, declaration.getFullStart(), start)) {
     return { edits: [], note: 'Not applied: check the comment attached to this declaration before removing it.' };
   }
-  const removal = statementRemoval(sourceFile, declaration);
-  if (!removal) return { edits: [], note: sharedLineNote };
-  const edit = needsStatementBoundary(declaration, sourceFile) ? { start, end: declaration.end, text: ';' } : removal;
+  const edit = unusedDeclarationRemoval(sourceFile, declaration);
+  if (!edit) return { edits: [], note: sharedLineNote };
   const { mayElideImport, mayTurnModuleIntoScript } = functionRemovalRisks(declaration, sourceFile);
   // A batch of edits could remove every import.meta use. Without a durable marker, keep these declarations.
   if (mayTurnModuleIntoScript) {

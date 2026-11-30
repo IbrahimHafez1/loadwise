@@ -537,3 +537,29 @@ test('batch fixes preserve import.meta when the other module marker can be delet
     assert.ok(ts.isExternalModule(ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)));
   }
 });
+
+test('batch fixes preserve sloppy function behavior after removing consecutive declarations', (context) => {
+  const root = tempDirectory(context, 'unused-function-directive-');
+  const file = path.join(root, 'main.cjs');
+  const original = [
+    'function example() {',
+    '  function obsolete() {}',
+    '  const spare = 1;',
+    '  "use strict";',
+    '  return this === globalThis;',
+    '}',
+    'process.stdout.write(String(example()));',
+    '',
+  ].join('\n');
+  fs.writeFileSync(file, original);
+  const execute = () => spawnSync(process.execPath, [file], { cwd: root, encoding: 'utf8' });
+  const before = execute();
+  assert.equal(before.status, 0, before.stderr);
+  assert.equal(before.stdout, 'true');
+  const fix = spawnSync(process.execPath, [cli, 'fix', '--yes', 'maint'], { cwd: root, encoding: 'utf8' });
+  assert.equal(fix.status, 0, fix.stderr + fix.stdout);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /function obsolete|const spare/);
+  const after = execute();
+  assert.equal(after.status, 0, after.stderr);
+  assert.equal(after.stdout, before.stdout);
+});
