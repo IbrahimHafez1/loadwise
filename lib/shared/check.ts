@@ -214,7 +214,7 @@ function printSection(title: string, run: ChildRun, hideBulkFix: boolean): void 
 }
 
 function projectPath(directory: string): string {
-  return path.relative(process.cwd(), directory).split(path.sep).join('/') || '.';
+  return path.relative(realTarget(process.cwd()), realTarget(directory)).split(path.sep).join('/') || '.';
 }
 
 function printScanScope({ directory, selected, values }: CheckOptions, action?: string): void {
@@ -395,6 +395,31 @@ async function scanForFixes(
   });
 }
 
+function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], exitCode: number): void {
+  const { selected } = options;
+  const hasAutomaticFixes = runs.some((run) => run?.hasAutomaticFixes);
+  let complete = exitCode !== invalidInputCode && selected.every((pillar, index) => runs[index] || pillar.optional);
+  let preview = hasAutomaticFixes && complete ? previewCommand(options) : undefined;
+  if (preview && !hasCompleteFixCoverage(options)) {
+    complete = false;
+    preview = undefined;
+  }
+  let printedSection = false;
+  selected.forEach((pillar, index) => {
+    const run = runs[index];
+    if (!run) return;
+    if (printedSection) console.log();
+    printSection(pillar.title, run, Boolean(preview) || !complete);
+    printedSection = true;
+  });
+  if (preview) console.log(`\nPreview automatic fixes:\n${preview}`);
+  else if (hasAutomaticFixes && complete)
+    console.log('\nUse the fix commands shown above to keep this scan’s filters.');
+  else if (hasAutomaticFixes) console.log('\nResolve the incomplete scan before previewing automatic fixes.');
+  else if (complete && exitCode === thresholdMetCode)
+    console.log('\nReview the findings above. Run npx loadwise explain <rule-id> for rule details.');
+}
+
 async function runCheck(
   args: readonly string[],
   usage?: string,
@@ -417,27 +442,7 @@ async function runCheck(
   });
   const report = Object.fromEntries(reports);
   if (format === 'text') {
-    const hasAutomaticFixes = runs.some((run) => run?.hasAutomaticFixes);
-    let complete = exitCode !== invalidInputCode && selected.every((pillar, index) => runs[index] || pillar.optional);
-    let preview = hasAutomaticFixes && complete ? previewCommand(options) : undefined;
-    if (preview && !hasCompleteFixCoverage(options)) {
-      complete = false;
-      preview = undefined;
-    }
-    let printedSection = false;
-    selected.forEach((pillar, index) => {
-      const run = runs[index];
-      if (!run) return;
-      if (printedSection) console.log();
-      printSection(pillar.title, run, Boolean(preview) || !complete);
-      printedSection = true;
-    });
-    if (preview) console.log(`\nPreview automatic fixes:\n${preview}`);
-    else if (hasAutomaticFixes && complete)
-      console.log('\nUse the fix commands shown above to keep this scan’s filters.');
-    else if (hasAutomaticFixes) console.log('\nResolve the incomplete scan before previewing automatic fixes.');
-    else if (complete && exitCode === thresholdMetCode)
-      console.log('\nReview the findings above. Run npx loadwise explain <rule-id> for rule details.');
+    printCheckTextReport(options, runs, exitCode);
   } else {
     for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
     noteMissingResults(selected, runs, format);

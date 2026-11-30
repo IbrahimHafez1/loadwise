@@ -52,17 +52,18 @@ function preservesOutsideRanges(before: string, after: string, ranges: readonly 
 export function fixScopeGuard(scope: FixScope): FixScopeGuard | undefined {
   const roots = scopedWorkspaceRoots(scope);
   if (!roots && !scope.staged && scope.ref === undefined) return;
+  // Git reports paths relative to its working directory; fix targets use physical paths.
+  const directory = realTarget(scope.directory);
   function currentRanges() {
     if (!scope.staged && scope.ref === undefined) return;
-    const changed = collectChangedLines({ staged: scope.staged, ref: scope.ref, allFiles: true }, scope.directory);
+    const changed = collectChangedLines({ staged: scope.staged, ref: scope.ref, allFiles: true }, directory);
     if (scope.staged) {
       // Staged ranges use index coordinates; a partially staged working file can have different lines there.
       const unstaged = execFileSync('git', ['diff', '--relative', '--name-only', '--no-renames', '-z', '--', '.'], {
-        cwd: scope.directory,
+        cwd: directory,
         encoding: 'utf8',
       });
-      for (const name of unstaged.split('\0').filter(Boolean))
-        changed.delete(fileKey(path.resolve(scope.directory, name)));
+      for (const name of unstaged.split('\0').filter(Boolean)) changed.delete(fileKey(path.resolve(directory, name)));
     }
     return changed;
   }
@@ -72,7 +73,7 @@ export function fixScopeGuard(scope: FixScope): FixScopeGuard | undefined {
   }
   return {
     allowsChange(change) {
-      const file = realTarget(path.resolve(scope.directory, change.file));
+      const file = realTarget(path.resolve(directory, change.file));
       if (!inWorkspace(file)) return false;
       if (!ranges) return true;
       const [first, last] = hunkRange(change);

@@ -1,15 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import * as ts from 'typescript';
 import { applyFix } from '../../editor/apply-fix.js';
 import { realTarget } from '../system/real-target.js';
-import { introducedSyntaxError, refusalReason } from './fix-safety.js';
+import { introducedSyntaxError, refusalReason, validateSource } from './fix-safety.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
 import { formatUpdates } from './fix-presentation.js';
 import { coalesceImportChanges, isPureImportChange } from './fix-imports.js';
 import { checkStagedTypes } from './fix-typecheck.js';
 import { currentText, writeFixUpdates } from './project-file-access.js';
-import type { Declaration, Node } from 'typescript';
 import type { Finding, FixChange } from '../types.js';
 import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js';
 
@@ -92,33 +90,6 @@ function collectChanges(findings: readonly FixableFinding[], directory: string):
     }
   }
   return [...changes.values()];
-}
-
-function validateSource(file: string, text: string): void {
-  if (!/\.[cm]?[jt]sx?$/i.test(file)) return;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  ts.bindSourceFile(source, {});
-  const [diagnostic] = source.bindDiagnostics ?? [];
-  if (diagnostic)
-    throw new Error(`${file}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')} No fixes applied.`);
-  const hasBody = (declaration: Declaration): boolean =>
-    (ts.isFunctionDeclaration(declaration) ||
-      ts.isMethodDeclaration(declaration) ||
-      ts.isConstructorDeclaration(declaration)) &&
-    Boolean(declaration.body);
-  function duplicateImplementation(node: Node): string | undefined {
-    if (
-      (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)) &&
-      node.body &&
-      (node.symbol?.declarations?.filter((declaration) => declaration.kind === node.kind && hasBody(declaration))
-        .length ?? 0) > 1
-    ) {
-      return node.name?.getText(source) ?? 'constructor';
-    }
-    return ts.forEachChild(node, duplicateImplementation);
-  }
-  const duplicate = duplicateImplementation(source);
-  if (duplicate) throw new Error(`${file}: duplicate implementation of ${duplicate}. No fixes applied.`);
 }
 
 function stageFixes(

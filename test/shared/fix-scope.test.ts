@@ -196,3 +196,28 @@ test('--uncommitted checks and fixes staged, unstaged and untracked files, prese
   assert.equal(fs.readFileSync(path.join(root, 'unchanged.ts'), 'utf8'), example);
   assert.equal(git(root, 'show', ':staged.ts'), example);
 });
+
+test('a linked project directory uses physical Git ranges for changed, staged and partially staged files', (context) => {
+  const root = tempProject(context, { 'project/site.ts': 'old\nkeep\n' });
+  const project = path.join(root, 'project');
+  const linked = path.join(root, 'linked');
+  fs.symlinkSync(project, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  commitFixture(project);
+  const physicalFile = fs.realpathSync.native(path.join(linked, 'site.ts'));
+  assert.notEqual(physicalFile, path.join(linked, 'site.ts'));
+  const before = 'changed\nkeep\n';
+  fs.writeFileSync(physicalFile, before);
+  git(project, 'add', 'site.ts');
+  const change = { file: 'site.ts', line: 1, before: 'changed', after: 'fixed' };
+  for (const selection of [{ staged: true }, { ref: 'HEAD' }]) {
+    const guard = fixScopeGuard({ directory: linked, workspace: [], ...selection });
+    assert.ok(guard);
+    assert.equal(guard.allowsChange(change), true);
+    assert.equal(guard.allowsChange({ ...change, line: 2 }), false);
+    guard.validateUpdates([{ file: physicalFile, before, after: 'fixed\nkeep\n' }]);
+  }
+  fs.writeFileSync(physicalFile, 'changed\nunstaged\n');
+  const partiallyStaged = fixScopeGuard({ directory: linked, workspace: [], staged: true });
+  assert.ok(partiallyStaged);
+  assert.equal(partiallyStaged.allowsChange(change), false);
+});
