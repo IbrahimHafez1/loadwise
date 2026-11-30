@@ -252,6 +252,23 @@ test('the fix wraps the work after the acquisition in try/finally', async (conte
   assert.match(after, /\} finally \{\n\s+await handle\.close\(\);\n\s+\}/);
 });
 
+test('the fix keeps hoisted helpers visible to calls before or inside the acquisition', async (context) => {
+  const source = (before: string, filename: string) =>
+    lines(
+      "import { open } from 'node:fs/promises';",
+      'export async function head(path: string) {',
+      before,
+      `  const handle = await open(${filename}, 'r');`,
+      '  function helper() { return path; }',
+      '  await handle.stat();',
+      '  helper();',
+      '}',
+    );
+  assert.equal(await fixedHunks(context, source('  helper();', 'path')), undefined);
+  assert.equal(await fixedHunks(context, source('', 'helper()')), undefined);
+  assert.ok((await fixedHunks(context, source('', 'path')))?.changes.length);
+});
+
 test('the fix moves an existing close into finally', async (context) => {
   const source = lines(
     "import { chromium } from 'playwright';",
