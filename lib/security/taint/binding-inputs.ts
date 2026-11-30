@@ -1,17 +1,11 @@
+import { effectiveProperty, isUnshadowedGlobal, staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { ts } from '../../performance/engine/compiler.js';
 import type { BinaryExpression, BindingElement, Declaration, Expression, Node } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
-function staticName(node: Node | undefined) {
-  if (node && (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node))) return node.text;
-}
-
 function usesUndefined(value: Expression, checker: CheckerAdapter) {
   const node = ts.skipOuterExpressions(value);
-  if (ts.isVoidExpression(node)) return true;
-  if (!ts.isIdentifier(node) || node.text !== 'undefined') return false;
-  const declarations = checker.getSymbolAtLocation(node)?.declarations;
-  return !declarations?.length || declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile);
+  return ts.isVoidExpression(node) || isUnshadowedGlobal(node, 'undefined', checker);
 }
 
 // Only select the default when the literal itself establishes that the field is absent or undefined.
@@ -20,16 +14,21 @@ function selectedBindingDefault(element: BindingElement, checker: CheckerAdapter
   const declaration = element.parent.parent;
   if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
   const object = ts.skipOuterExpressions(declaration.initializer);
-  const name = staticName(element.propertyName ?? element.name);
-  if (!name || name in Object.prototype || !ts.isObjectLiteralExpression(object)) return;
-  for (let index = object.properties.length - 1; index >= 0; index--) {
-    const property = object.properties[index];
-    if (!staticName(property.name)) return;
-    if (staticName(property.name) === name)
-      return ts.isPropertyAssignment(property) && usesUndefined(property.initializer, checker)
-        ? element.initializer
-        : undefined;
-  }
+  const key = element.propertyName ?? element.name;
+  if (ts.isObjectBindingPattern(key) || ts.isArrayBindingPattern(key) || !ts.isObjectLiteralExpression(object)) return;
+  const name = staticPropertyName(key);
+  if (!name) return;
+  const property = effectiveProperty(object, name, { guardSpreadGetters: true });
+  if (property === 'unknown') return;
+  if (property)
+    return ts.isPropertyAssignment(property) && usesUndefined(property.initializer, checker)
+      ? element.initializer
+      : undefined;
+  if (
+    name in Object.prototype ||
+    object.properties.some((entry) => ts.isPropertyAssignment(entry) && staticPropertyName(entry.name) === '__proto__')
+  )
+    return;
   return element.initializer;
 }
 
@@ -60,7 +59,7 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
       )
         continue;
       for (const property of assignment.left.properties) {
-        const field = staticName(property.name);
+        const field = staticPropertyName(property.name);
         const symbol = ts.isShorthandPropertyAssignment(property)
           ? checker.getShorthandAssignmentValueSymbol(property)
           : ts.isPropertyAssignment(property) && ts.isIdentifier(property.initializer)
