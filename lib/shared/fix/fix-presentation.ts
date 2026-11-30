@@ -1,11 +1,12 @@
 // How an applied fix reads in the project: a one-line comment above the fixed statement says why it changed, and the
 // project's own Prettier reformats only the changed lines. Prettier's API is asynchronous while the fix paths are
 // not, so formatting runs once per fix run in a child process started from this file.
-import fs, { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import * as ts from 'typescript';
 import { pillarOfRule, rulesByPillar } from '../rule-registry.js';
+import { readFixText } from './read-fix-text.js';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { createWhyCommentTools, formatComment, withoutComment } from './fix-presentation-comments.js';
 import { formatInChild, formatRanges, missingPrettierNote, scriptFile } from './fix-presentation-prettier.js';
@@ -173,7 +174,7 @@ function createWriteTracker(): WriteTracker {
       const files = [...segmentsByFile].map(([file, segments]) => ({
         file,
         segments,
-        text: fs.readFileSync(file, 'utf8'),
+        text: readFixText(file),
         ranges: bottomFirst(rangesOf(segments)).map(({ start, end }): [number, number] => [start, end]),
       }));
       const stepsByFile = formatRanges(
@@ -189,7 +190,7 @@ function createWriteTracker(): WriteTracker {
           ? (steps.at(-1) ?? text)
           : matchFileStyle(loadTs, file, text, styleRegions(segments, beforeRowsOf));
         if (formattedText === text) continue;
-        if (fs.readFileSync(file, 'utf8') !== text) continue;
+        if (readFixText(file) !== text) continue;
         writeFileAtomic(file, formattedText);
         const formatted = ownedHunks(
           steps?.length ? followSteps(segments, text, steps) : segments,

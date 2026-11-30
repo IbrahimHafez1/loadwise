@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -260,4 +260,80 @@ test('transient EPERM errors during file replacement are retried before succeedi
   applyBulkFixes([finding('file.txt', 1, 'before', 'after')], directory);
   assert.equal(attempts, 3);
   assert.equal(read('file.txt'), 'after');
+});
+
+test('fix preview, apply and a checker-specific fix refuse lossy UTF-8 without writing source', (context) => {
+  const source =
+    'export const label = "PLACEHOLDER";\nexport function hasRows(rows: number[]) {\n  return rows.filter(row => row > 0).length > 0;\n}\n';
+  const { directory, run, read } = project(context, {
+    'tsconfig.json': '{"compilerOptions":{"target":"ES2022"},"include":["*.ts"]}',
+    'safe.ts': source,
+    'legacy.ts': source,
+  });
+  const legacy = path.join(directory, 'legacy.ts');
+  const [head, tail] = source.split('PLACEHOLDER');
+  const bytes = Buffer.concat([Buffer.from(head), Buffer.from([0xe9]), Buffer.from(tail)]);
+  fs.writeFileSync(
+    legacy,
+    Buffer.concat([
+      Buffer.from(head),
+      Buffer.from([0xe9]),
+      Buffer.from(tail.replace('rows.filter(row => row > 0).length > 0', 'rows.some(row => row > 0)')),
+    ]),
+  );
+  execFileSync('git', ['init', '-q'], { cwd: directory });
+  execFileSync('git', ['add', '.'], { cwd: directory });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'fixture',
+    ],
+    { cwd: directory },
+  );
+  fs.writeFileSync(legacy, bytes);
+  const scan = run('perf', '-p', '.', '--json');
+  const findings = JSON.parse(scan.stdout).findings.filter(
+    (finding: Finding) => finding.ruleId === 'filter-for-existence',
+  );
+  assert.equal(findings.length, 2);
+  const ids = findings.map((finding: Finding) => finding.id).join(',');
+  for (const mode of [[], ['--apply', '--uncommitted'], ['--apply'], ['--id', ids]]) {
+    const result = run('fix', '--only', 'perf', '--rule', 'filter-for-existence', '--json', ...mode);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Invalid UTF-8.*legacy\.ts/);
+    assert.deepEqual(fs.readFileSync(legacy), bytes);
+    assert.equal(read('safe.ts'), source);
+  }
+  const legacyId = findings.find((finding: Finding) => finding.file?.endsWith('legacy.ts')).id;
+  const selected = run('perf', '-p', '.', '--fix', '--only', legacyId, '--json');
+  assert.equal(selected.status, 2);
+  assert.match(JSON.parse(selected.stdout).failed[0].reason, /Invalid UTF-8.*legacy\.ts/);
+  assert.deepEqual(fs.readFileSync(legacy), bytes);
+
+  const valid = '\uFEFF' + source.replace('PLACEHOLDER', 'cafÃ© \uFFFD');
+  fs.writeFileSync(legacy, valid);
+  const accepted = run(
+    'fix',
+    '--apply',
+    '--only',
+    'perf',
+    '--rule',
+    'filter-for-existence',
+    '--no-comments',
+    '--no-format',
+    '--json',
+  );
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.deepEqual(
+    fs.readFileSync(legacy),
+    Buffer.from(valid.replace('rows.filter(row => row > 0).length > 0', 'rows.some(row => row > 0)')),
+  );
 });

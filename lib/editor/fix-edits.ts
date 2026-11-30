@@ -4,6 +4,8 @@
 // editor, so undo restores the original code.
 import fs from 'node:fs';
 import path from 'node:path';
+import { currentText } from '../shared/fix/read-fix-text.js';
+import { errorMessage } from '../shared/system/error-code.js';
 import { isChangeApplied, locateChange } from './apply-fix.js';
 import type { CreateFile, Range, TextDocumentEdit, TextEdit, WorkspaceEdit } from 'vscode-languageserver';
 import type { EditorDocument } from './editor-document.js';
@@ -182,8 +184,20 @@ function workspaceEdit(operations: readonly FixOperation[], workspace: FixWorksp
   return { edit: { changes: plainChanges(operations, workspace) }, createdFiles };
 }
 
+// The editor may supply a decoded buffer even if the original bytes cannot be saved as UTF-8.
+function fixTargetError(fixes: readonly WorkspaceFix[]): string | undefined {
+  const targets = new Set(fixes.flatMap((fix) => fix.changes.map((change) => change.filename)));
+  try {
+    for (const file of targets) currentText(file);
+  } catch (error) {
+    return errorMessage(error);
+  }
+}
+
 /** The edit applying one fix, or why it cannot apply. */
 function fixEdit(fix: WorkspaceFix, workspace: FixWorkspace): FixEditResult {
+  const error = fixTargetError([fix]);
+  if (error) return { error };
   const plan = planFix(fix, workspace);
   if (plan.operations === undefined) return plan;
   return workspaceEdit(plan.operations, workspace);
@@ -225,7 +239,9 @@ function bulkFixesFor(entries: readonly PublishedFinding[]): { eligible: Workspa
 function fixAllEdit(
   fixes: readonly WorkspaceFix[],
   workspace: FixWorkspace,
-): FixEdit & { applied: number; skipped: number } {
+): FixEdit & { applied: number; skipped: number; error?: string } {
+  const error = fixTargetError(fixes);
+  if (error) return { ...workspaceEdit([], workspace), applied: 0, skipped: fixes.length, error };
   const claimed = new Map<string, ClaimedFile>();
   const operations: FixOperation[] = [];
   let applied = 0;
