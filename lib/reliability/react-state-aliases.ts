@@ -94,11 +94,17 @@ function walkAlternatives(aliases: Aliases, paths: (() => void)[], keepWithheld 
   const outcomes = paths.map((walkPath) => tryPath(aliases, walkPath));
   for (const symbol of new Set(outcomes.flatMap((outcome) => [...outcome.keys()]))) {
     const unchanged = referentOf(symbol, aliases);
-    const referents = new Set(outcomes.map((outcome) => (outcome.has(symbol) ? outcome.get(symbol) : unchanged)));
+    const referents = outcomes.map((outcome) => (outcome.has(symbol) ? outcome.get(symbol) : unchanged));
     const [agreed] = referents;
+    // Two paths can wrap the same value independently. It still needs the same proof at the read.
+    const allAgree = referents.every(
+      (referent) =>
+        referent === agreed ||
+        (referent instanceof WithheldReferent && agreed instanceof WithheldReferent && referent.value === agreed.value),
+    );
     // A settling reaction can read its prefix again. An ordered read still has to prove it can use this value.
     const unavailable = keepWithheld && unchanged instanceof WithheldReferent ? unchanged : uncertainReferent;
-    assignReferent(aliases, symbol, referents.size === 1 ? agreed : unavailable);
+    assignReferent(aliases, symbol, allAgree ? agreed : unavailable);
   }
 }
 
