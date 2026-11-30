@@ -3,7 +3,7 @@
 // lenses over the Language Server Protocol on stdin and stdout.
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { packageManifest } from '../shared/package-root.js';
+import { packageManifest, packagePath } from '../shared/package-root.js';
 import {
   CodeActionKind,
   CodeLensRefreshRequest,
@@ -63,7 +63,7 @@ export interface ServerContext {
 }
 
 const usage = 'Usage: loadwise lsp [--stdio]';
-const defaultCli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+const defaultCli = packagePath('dist/bin/loadwise.js');
 const severities = new Set(['default', 'error', 'warning', 'information', 'hint']);
 const defaultSettings: LoadwiseSettings = { enabled: true, project: '', cli: '', severity: 'default', codeLens: true };
 // Only these change what the checkers report; severity and code lenses only change how it is shown.

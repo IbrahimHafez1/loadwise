@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import { Worker } from 'node:worker_threads';
+import { packagePath } from '../shared/package-root.js';
 import { listFiles, createResolver } from './cli/inputs.js';
 import { createDuplicateIndex } from './quality/duplicates.js';
 import { archivedCopies, sourceContext } from './analysis/snapshot-context.js';
@@ -62,7 +63,7 @@ async function analyzeInParallel(
   try {
     for (let index = 0; index < workerCount; index += 1) {
       const workerData: ScanWorkerData = { root, jsFiles, analysisOptions };
-      workers.push(new Worker(path.join(import.meta.dirname, 'scan-worker.js'), { workerData }));
+      workers.push(new Worker(packagePath('dist/lib/maintainability/scan-worker.js'), { workerData }));
     }
     await Promise.all(workers.map(drive));
   } finally {
