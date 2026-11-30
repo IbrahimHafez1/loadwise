@@ -106,3 +106,16 @@ test('maint applies config-relative thresholds, inclusive maxima and legacy fall
   fs.writeFileSync(filename, '{}');
   assert.deepEqual(ruleIds(runCli(), 'strict.js'), []);
 });
+
+test('a limit error on a later worker batch rejects the scan', async (context) => {
+  const root = tempDirectory(context, 'maint-worker-limits-');
+  // More than eight 16-file batches forces at least one follow-on dispatch.
+  const files = Array.from({ length: 130 }, (_, index) => `source-${String(index).padStart(3, '0')}.js`);
+  for (const file of files) fs.writeFileSync(path.join(root, file), 'export {};');
+  const policy = loadPolicy();
+  policy.limitsFor = (file) => {
+    if (file === files.at(-1)) throw new Error('Fixture threshold failure.');
+    return policy.limits;
+  };
+  await assert.rejects(scanChangedFiles(root, policy, files, { parallelFrom: 1 }), /Fixture threshold failure/);
+});

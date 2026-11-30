@@ -49,10 +49,15 @@ async function analyzeInParallel(
       function dispatch(): void {
         if (next >= jsFiles.length) return resolve();
         const first = next;
-        next = Math.min(jsFiles.length, next + BATCH_SIZE);
-        const files = jsFiles.slice(first, next);
-        const request: BatchRequest = { batch: first, files, limits: limitsFor && files.map(limitsFor) };
-        worker.postMessage(request);
+        const end = Math.min(jsFiles.length, first + BATCH_SIZE);
+        try {
+          const files = jsFiles.slice(first, end);
+          const request: BatchRequest = { batch: first, files, limits: limitsFor && files.map(limitsFor) };
+          worker.postMessage(request);
+          next = end;
+        } catch (error) {
+          reject(error);
+        }
       }
       worker.on('message', ({ batch, results: batchResults }: BatchReply) => {
         batchResults.forEach((result, offset) => (results[batch + offset] = result));
