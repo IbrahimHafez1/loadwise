@@ -25,7 +25,8 @@ function explainRule(ruleId: string): string {
   if (!pillar) throw new Error(`Unknown rule "${ruleId}". Use the rule name shown before the #finding-id.`);
   const { name, exampleFor: pillarExample } = explainedPillars[pillar];
   const { impactByRule, descriptionByRule } = rulesByPillar[pillar];
-  const language = /^(python|csharp|java|go|rust)-/.exec(ruleId)?.[1] ?? 'typescript';
+  const language =
+    pillar === 'accessibility' ? 'html' : (/^(python|csharp|java|go|rust)-/.exec(ruleId)?.[1] ?? 'typescript');
   const example = pillarExample(ruleId, language, '');
   const lines: string[] = [`${ruleId} (${name}, default impact ${impactByRule[ruleId]})`, descriptionByRule[ruleId]];
   if (example) lines.push('', 'Example change', example.code, '', example.note ?? '');

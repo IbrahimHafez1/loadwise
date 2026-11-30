@@ -32,3 +32,10 @@ test('CLI explains a rule, identifies an unknown rule and prints the installed v
   assert.equal(version.status, 0);
   assert.equal(version.stdout.trim(), packageManifest.version);
 });
+
+test('explain renders the HTML example for accessibility rules', () => {
+  const output = run('explain', 'a11y-img-missing-alt');
+  assert.equal(output.status, 0);
+  assert.match(output.stdout, /Example change[\s\S]*<img[^>]+alt=/);
+  assert.match(output.stdout, /image submit button.*action/);
+});
