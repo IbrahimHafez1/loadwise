@@ -48,7 +48,18 @@ const USE_SERVER_DIRECTIVE = 'use server';
 const HONO_MODULE = /^@?hono(?:[/-]|$)/;
 const FASTIFY_MODULE = /^(?:fastify|@fastify\/|fastify-)/;
 const ROUTE_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'head', 'options', 'on', 'route']);
-const FASTIFY_HANDLER_OPTIONS = new Set(['handler', 'preHandler', 'onRequest', 'preValidation', 'preParsing']);
+const FASTIFY_REQUEST_HOOKS = new Set([
+  'onRequest',
+  'preParsing',
+  'preValidation',
+  'preHandler',
+  'preSerialization',
+  'onError',
+  'onSend',
+  'onResponse',
+  'onTimeout',
+  'onRequestAbort',
+]);
 const TYPED_REQUEST_PARAMETERS = new Set(['FastifyRequest', 'NextApiRequest']);
 const HONO_CONTEXT_NAME = 'c';
 const HONO_CONTEXT_MEMBERS = new Set(['req', 'json', 'text', 'html']);
@@ -97,13 +108,46 @@ function isFunctionLikeDeclaration(node: Node): node is FunctionLikeDeclaration 
   );
 }
 
-function hasDecoratorNamed(node: FunctionLikeDeclaration, names: ReadonlySet<string>): boolean {
-  return !!node.modifiers?.some(
-    (modifier) =>
-      ts.isDecorator(modifier) &&
-      ts.isCallExpression(modifier.expression) &&
-      ts.isIdentifier(modifier.expression.expression) &&
-      names.has(modifier.expression.expression.text),
+const nestRouteImports = new WeakMap<SourceFile, { aliases: Set<string>; namespaces: Set<string> }>();
+
+function nestBindings(file: SourceFile) {
+  const cached = nestRouteImports.get(file);
+  if (cached) return cached;
+  const aliases = new Set<string>();
+  const namespaces = new Set<string>();
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier)) continue;
+    const module = statement.moduleSpecifier.text;
+    if (module !== '@nestjs/common' && module !== '@nestjs/graphql') continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (statement.importClause?.isTypeOnly || !bindings) continue;
+    if (ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+    else {
+      for (const item of bindings.elements) {
+        if (!item.isTypeOnly && ROUTE_DECORATORS.has((item.propertyName ?? item.name).text))
+          aliases.add(item.name.text);
+      }
+    }
+  }
+  const result = { aliases, namespaces };
+  nestRouteImports.set(file, result);
+  return result;
+}
+
+function isRouteDecorator(modifier: Node): boolean {
+  if (!ts.isDecorator(modifier) || !ts.isCallExpression(modifier.expression)) return false;
+  const callee = modifier.expression.expression;
+  if (ts.isIdentifier(callee) && ROUTE_DECORATORS.has(callee.text)) return true;
+  // File-level classes can use renamed or namespaced Nest imports without the packages being installed.
+  const declaration = modifier.parent.parent;
+  if (!ts.isClassDeclaration(declaration) || !ts.isSourceFile(declaration.parent)) return false;
+  const { aliases, namespaces } = nestBindings(declaration.parent);
+  if (ts.isIdentifier(callee)) return aliases.has(callee.text);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    namespaces.has(callee.expression.text) &&
+    ROUTE_DECORATORS.has(callee.name.text)
   );
 }
 
@@ -263,9 +307,13 @@ function isHonoHandler(node: Node): boolean {
 }
 
 function isFastifyRouteOption(node: FunctionLikeDeclaration): boolean {
-  const property = ts.isMethodDeclaration(node) ? node : node.parent;
+  let value: Node = ts.isMethodDeclaration(node) ? node : node.parent;
+  const array = ts.isArrayLiteralExpression(value);
+  if (array) value = value.parent;
+  const property = value;
   if (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) return false;
-  if (!ts.isIdentifier(property.name) || !FASTIFY_HANDLER_OPTIONS.has(property.name.text)) return false;
+  if (!ts.isIdentifier(property.name) && !ts.isStringLiteralLike(property.name)) return false;
+  if (!FASTIFY_REQUEST_HOOKS.has(property.name.text) && (array || property.name.text !== 'handler')) return false;
   const options = property.parent;
   const call = ts.isObjectLiteralExpression(options) && options.parent;
   if (!call || !isMemberCall(call)) return false;
@@ -277,9 +325,22 @@ function isFastifyReceiver(call: MethodCall): boolean {
   return importsModule(call, FASTIFY_MODULE) || (ts.isIdentifier(receiver) && receiver.text === 'fastify');
 }
 
+function isFastifyHook(node: FunctionLikeDeclaration): boolean {
+  const call = node.parent;
+  if (!isMemberCall(call) || call.expression.name.text !== 'addHook') return false;
+  const [name, callback] = call.arguments;
+  return (
+    !!name &&
+    ts.isStringLiteralLike(name) &&
+    FASTIFY_REQUEST_HOOKS.has(name.text) &&
+    callback === node &&
+    isFastifyReceiver(call)
+  );
+}
+
 function isFastifyHandler(node: Node): boolean {
   if (!isFunctionLikeDeclaration(node)) return false;
-  if (isFastifyRouteOption(node)) return true;
+  if (isFastifyRouteOption(node) || isFastifyHook(node)) return true;
   const call = routeCall(node);
   if (!call || !node.parameters.length || call.expression.name.text === 'use') return false;
   return hasRoutePath(call, node) && isFastifyReceiver(call);
@@ -337,7 +398,8 @@ const requestHandlerCache = new WeakMap<Node, boolean>();
 
 function computeIsRequestHandler(node: FunctionLikeDeclaration): boolean {
   if (!node.body) return false;
-  if (ts.isMethodDeclaration(node)) return hasDecoratorNamed(node, ROUTE_DECORATORS) || isFastifyRouteOption(node);
+  if (ts.isMethodDeclaration(node))
+    return node.modifiers?.some(isRouteDecorator) === true || isFastifyRouteOption(node);
   const [first, second] = node.parameters.map(parameterName);
   if (first && REQUEST_PARAMETER.test(first)) {
     if (second && RESPONSE_PARAMETER.test(second)) return true;
