@@ -320,6 +320,38 @@ func run() {
   assert.deepEqual(await reliabilityIds(directory), ['main.go:10:go-error-discarded', 'main.go:13:go-error-discarded']);
 });
 
+test('Go single-result error discards use standard package and SQL receiver evidence', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'store.go': `package example
+import ("database/sql"; "encoding/json"; "os")
+func run(rows *sql.Rows, data []byte, target any, path string, unrelated custom) error {
+  _ = json.Unmarshal(data, target)
+  _ = rows.Scan(target)
+  _ = os.WriteFile(path, data, 0644)
+  _ = unrelated.Unmarshal(data, target)
+  _ = unrelated.Scan(target)
+  _ = unrelated.WriteFile(path, data, 0644)
+  if err := json.Unmarshal(data, target); err != nil { return err }
+  { rows := unrelated; _ = rows.Scan(target) }
+  return nil
+}
+func shadowed(json custom, data []byte, target any) { _ = json.Unmarshal(data, target) }
+`,
+    'similar_names.go': `package example
+import ("example.com/json"; "example.com/os"; "example.com/sql")
+func run(rows *sql.Rows, data []byte, target any, path string) {
+  _ = json.Unmarshal(data, target)
+  _ = rows.Scan(target)
+  _ = os.WriteFile(path, data, 0644)
+}
+`,
+  });
+  assert.deepEqual(
+    await reliabilityIds(directory),
+    [4, 5, 6].map((line) => `store.go:${line}:go-error-discarded`),
+  );
+});
+
 test('regression: Java later try/finally, return and field assignment', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'Owned.java': `import java.io.*;

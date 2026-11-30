@@ -49,6 +49,46 @@ rule:
                 has:
                   field: field
                   regex: '^(Write|WriteString|Flush|Sync|Encode|Exec|ExecContext|Commit)$'
+    # A single discarded result from these standard APIs is an error. Require the matching
+    # import and, for Scan, a visible database/sql receiver type.
+    - all:
+        - pattern: _ = $PACKAGE.$METHOD($$$ARGS)
+        - any:
+            - all:
+                - pattern: _ = json.Unmarshal($$$ARGS)
+                - inside:
+                    {
+                      kind: source_file,
+                      stopBy: end,
+                      has: { kind: import_spec, regex: '^"encoding/json"$', stopBy: end },
+                    }
+            - all:
+                - pattern: _ = os.WriteFile($$$ARGS)
+                - inside: { kind: source_file, stopBy: end, has: { kind: import_spec, regex: '^"os"$', stopBy: end } }
+        - not:
+            inside:
+              any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
+              stopBy: end
+              has:
+                field: parameters
+                has: { kind: parameter_declaration, has: { field: name, pattern: $PACKAGE } }
+        - not:
+            follows: { stopBy: end, pattern: $PACKAGE := $$$VALUES }
+    - all:
+        - pattern: _ = $ROWS.Scan($$$ARGS)
+        - not:
+            follows: { stopBy: end, pattern: $ROWS := $$$VALUES }
+        - inside: { kind: source_file, stopBy: end, has: { kind: import_spec, regex: '^"database/sql"$', stopBy: end } }
+        - inside:
+            any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
+            stopBy: end
+            has:
+              field: parameters
+              has:
+                kind: parameter_declaration
+                all:
+                  - has: { field: name, pattern: $ROWS }
+                  - has: { field: type, regex: '^\*sql\.(Row|Rows)$' }
 
 ---
 id: go-defer-before-error-check
