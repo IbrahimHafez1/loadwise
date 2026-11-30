@@ -408,7 +408,7 @@ test('dismissing persists to .loadwise/dismissed.json, hides the diagnostic, and
   });
   const stored = path.join(workspace.root, '.loadwise', 'dismissed.json');
   assert.deepEqual(JSON.parse(fs.readFileSync(stored, 'utf8')), [
-    { file: 'orders.ts', ruleId: 'array-repeated-membership', lineText: 'one();' },
+    { file: 'orders.ts', ruleId: 'array-repeated-membership', lineText: 'one();', occurrence: '1/1' },
   ]);
   await until(() => client.diagnostics.get(uri)?.length === 3, 'the dismissed diagnostic to disappear');
   assert.equal(fs.readFileSync(path.join(workspace.root, 'orders.ts'), 'utf8'), ordersText, 'never written into code');

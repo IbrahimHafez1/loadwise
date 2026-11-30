@@ -6,6 +6,8 @@ export interface DismissalEntry {
   file: string;
   ruleId: string;
   lineText?: string | null;
+  /** Position among findings with the same file, rule, and line text (for example, '1/2'). */
+  occurrence?: string;
 }
 
 export interface Dismissals {

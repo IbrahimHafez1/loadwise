@@ -187,3 +187,44 @@ test('single and bulk workspace edits preserve invalid disk bytes, including cre
   assert.match(String(bulk.error), /Invalid UTF-8.*legacy\.ts/);
   assert.deepEqual(fs.readFileSync(legacy), Buffer.from([0x2f, 0x2f, 0xe9, 0x0a]));
 });
+
+test('editor dismissals distinguish repeated statements after reopening and unrelated line shifts', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-occurrence-');
+  const file = 'images.tsx';
+  const filename = path.join(root, file);
+  const ruleId = 'image-missing-alt';
+  const common = 'return <img src="icon" />;';
+  const distinct = 'return <img src="avatar" />;';
+  const source = [common, common, distinct]
+    .map((line, index) => 'function Icon' + index + '() {\n  ' + line + '\n}')
+    .join('\n');
+  let shift = 0;
+  function scan() {
+    const store = createDismissals(root, options);
+    const findings = [8, 5, 2].map((line) => ({ file, ruleId, line: line + shift, column: 3, message: 'Missing alt' }));
+    return buildDiagnostics(root, 'loadwise a11y', findings, { documentFor: readDiskDocument, isDismissed: store.has });
+  }
+  fs.writeFileSync(filename, source);
+  const first = scan().find(({ anchor }) => anchor.line === 2);
+  assert.ok(first);
+  await createDismissals(root, options).add(first.anchor.dismissal);
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [8, 5],
+  );
+  shift = 1;
+  fs.writeFileSync(filename, '// Header\n' + source);
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [9, 6],
+  );
+
+  const stored = path.join(root, dismissalsPath);
+  fs.writeFileSync(stored, JSON.stringify([common, distinct].map((lineText) => ({ file, ruleId, lineText }))));
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [6, 3],
+  );
+  await createDismissals(root, options).add({ file: filename, ruleId });
+  assert.deepEqual(scan(), []);
+});

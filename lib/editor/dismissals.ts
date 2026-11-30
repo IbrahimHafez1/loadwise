@@ -24,8 +24,8 @@ const dismissalsPath = path.join('.loadwise', 'dismissed.json');
 // dismissals anyone curates, and parsing it would stall the server.
 const maxDismissalBytes = 4 * 1024 * 1024;
 
-function keyOf({ file, ruleId, lineText }: DismissalEntry): string {
-  return JSON.stringify([file, ruleId, lineText ?? null]);
+function keyOf({ file, ruleId, lineText, occurrence }: DismissalEntry): string {
+  return JSON.stringify([file, ruleId, lineText ?? null, occurrence ?? null]);
 }
 
 function storedEntry(root: string, stored: unknown): DismissalEntry | undefined {
@@ -33,6 +33,10 @@ function storedEntry(root: string, stored: unknown): DismissalEntry | undefined 
   if (stored.file.includes('\0')) return;
   const entry: DismissalEntry = { file: path.resolve(root, stored.file), ruleId: stored.ruleId };
   if (typeof stored.lineText === 'string') entry.lineText = stored.lineText;
+  if (stored.occurrence !== undefined) {
+    if (entry.lineText === undefined || typeof stored.occurrence !== 'string') return;
+    entry.occurrence = stored.occurrence;
+  }
   return entry;
 }
 
@@ -51,9 +55,10 @@ function readEntries(filename: string, root: string): StoredDismissals {
 }
 
 function serialize(root: string, entries: readonly DismissalEntry[]): string {
-  const stored = entries.map(({ file, ruleId, lineText }) => ({
+  const stored = entries.map(({ file, ruleId, lineText, occurrence }) => ({
     file: path.relative(root, file).split(path.sep).join('/'),
     ruleId,
+    occurrence,
     ...(typeof lineText === 'string' ? { lineText } : {}),
   }));
   return JSON.stringify(stored, null, 2) + '\n';
@@ -101,7 +106,9 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
   return {
     entries: () => [...current],
     has(site) {
-      return keys.has(keyOf(site)) || keys.has(keyOf({ file: site.file, ruleId: site.ruleId }));
+      if (keys.has(keyOf(site)) || keys.has(keyOf({ file: site.file, ruleId: site.ruleId }))) return true;
+      // Older line-only entries are safe only when exactly one finding currently matches.
+      return site.occurrence === '1/1' && keys.has(keyOf({ ...site, occurrence: undefined }));
     },
     add(entry) {
       const key = keyOf(entry);

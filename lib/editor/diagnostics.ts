@@ -380,7 +380,6 @@ function publishedFinding(
         ? finding.target
         : undefined;
   const dismissal: DismissalEntry = { file: site.filename, ruleId: finding.ruleId, lineText };
-  if (options.isDismissed?.(dismissal)) return;
   const anchor: DiagnosticAnchor = {
     source,
     ruleId: finding.ruleId,
@@ -408,7 +407,21 @@ function buildDiagnostics(
   options: PublishOptions,
 ): PublishedFinding[] {
   const savedLines = new Map<string, string[]>();
-  return findings.flatMap((finding) => publishedFinding(rootPath, source, finding, options, savedLines) ?? []);
+  const entries = findings.flatMap((finding) => publishedFinding(rootPath, source, finding, options, savedLines) ?? []);
+  const matchingLines = new Map<string, DiagnosticAnchor[]>();
+  for (const { anchor } of entries) {
+    const { file, ruleId, lineText } = anchor.dismissal;
+    const key = JSON.stringify([file, ruleId, lineText]);
+    const matches = matchingLines.get(key);
+    if (matches) matches.push(anchor);
+    else matchingLines.set(key, [anchor]);
+  }
+  for (const matches of matchingLines.values()) {
+    matches.sort((left, right) => left.line - right.line || left.column - right.column);
+    // Include the count so removing one duplicate cannot transfer its dismissal to another.
+    for (const [index, anchor] of matches.entries()) anchor.dismissal.occurrence = index + 1 + '/' + matches.length;
+  }
+  return entries.filter(({ anchor }) => !options.isDismissed?.(anchor.dismissal));
 }
 
 // The editor renders hovers as markdown; finding text is shown literally.

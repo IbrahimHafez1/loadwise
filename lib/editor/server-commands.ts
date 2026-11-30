@@ -54,6 +54,7 @@ function dismissalArgument(context: ServerContext, value: unknown): FolderDismis
   if (!folder) return;
   const entry: DismissalEntry = { file: value.file, ruleId: value.ruleId };
   if (typeof value.lineText === 'string') entry.lineText = value.lineText;
+  if (typeof value.occurrence === 'string' && typeof value.lineText === 'string') entry.occurrence = value.occurrence;
   return { folder, entry };
 }
 
@@ -179,7 +180,17 @@ async function restore(context: ServerContext, restored: readonly FolderDismissa
 function describe({ folder, entry }: FolderDismissal, index: number): string {
   const file = path.relative(folder.root, entry.file).split(path.sep).join('/');
   const line = typeof entry.lineText === 'string' ? entry.lineText || '(blank line)' : 'Whole file';
-  return index + 1 + '. ' + entry.ruleId + ' — ' + file + ' — ' + line;
+  return (
+    index +
+    1 +
+    '. ' +
+    entry.ruleId +
+    ' — ' +
+    file +
+    ' — ' +
+    line +
+    (entry.occurrence && entry.occurrence !== '1/1' ? ' (' + entry.occurrence + ')' : '')
+  );
 }
 
 async function showDismissed(context: ServerContext): Promise<void> {
