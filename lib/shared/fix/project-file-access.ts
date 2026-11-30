@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { renameWithRetry, unlinkWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
+import { currentText, readFixText } from './read-fix-text.js';
 import { realTarget } from '../system/real-target.js';
 import type { FileUpdate } from '../types/fix-run.js';
 
@@ -54,13 +55,14 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
     assertCanFix: resolveSafe,
     readFile(file) {
       const { absolute, real } = resolveSafe(file);
-      const text = fs.readFileSync(real, 'utf8');
+      const text = readFixText(real);
       if (!text.startsWith(byteOrderMark)) return text;
       marked.add(absolute);
       return text.slice(1);
     },
     writeFile(file, text) {
       const { absolute, real } = resolveSafe(file);
+      currentText(real); // Recheck the target before replacing it, including files created since the plan.
       // A fix can create a file, such as a migration, in a folder that does not exist yet.
       fs.mkdirSync(path.dirname(real), { recursive: true });
       writeResolvedFileAtomic(real, (marked.has(absolute) ? byteOrderMark : '') + text);
@@ -70,15 +72,6 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
 
 interface StagedUpdate extends FileUpdate {
   temporary: string;
-}
-
-function currentText(filename: string): string | undefined {
-  try {
-    return fs.readFileSync(filename, 'utf8');
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT') return undefined;
-    throw error;
-  }
 }
 
 // A hard link makes the complete staged file appear at once and never replaces an existing one. The exclusive copy
