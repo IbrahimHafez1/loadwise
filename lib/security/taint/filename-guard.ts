@@ -75,16 +75,24 @@ function filenameValidation(condition: Expression, isSubject: SubjectTest, check
 const excludedFilenameParts = ['/', '\\', ':', '.', '..'];
 
 function excludesFilenamePart(condition: Expression, truth: boolean, part: string, isSubject: SubjectTest) {
-  if (!truth && ts.isCallExpression(condition) && ts.isPropertyAccessExpression(condition.expression)) {
-    const method = condition.expression;
-    const [argument] = condition.arguments;
+  function searches(expression: Expression, methodName: string) {
+    const call = ts.skipOuterExpressions(expression);
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
+    const method = call.expression;
+    const [argument] = call.arguments;
     return (
-      method.name.text === 'includes' &&
+      method.name.text === methodName &&
       isSubject(method.expression) &&
-      condition.arguments.length === 1 &&
+      call.arguments.length === 1 &&
       ts.isStringLiteralLike(argument) &&
       (argument.text === part || (part === '..' && argument.text === '.'))
     );
+  }
+  if (!truth && searches(condition, 'includes')) return true;
+  if (ts.isBinaryExpression(condition) && searches(condition.left, 'indexOf')) {
+    const comparison = condition.operatorToken.getText() + ts.skipOuterExpressions(condition.right).getText();
+    if (truth ? ['===-1', '==-1', '<0'].includes(comparison) : ['!==-1', '!=-1', '>=0', '>-1'].includes(comparison))
+      return true;
   }
   if (part !== '.' && part !== '..') return false;
   if (!ts.isBinaryExpression(condition)) return false;
