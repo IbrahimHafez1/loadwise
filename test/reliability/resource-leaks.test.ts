@@ -6,6 +6,8 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { checkResourceLeaks } from '../../lib/reliability/resource-leaks.js';
 import { buildFix, createFileCache, loadBuilders } from '../../lib/performance/site-fix.js';
+import { verifyFix } from '../shared/fix-verification.js';
+import { anyNodeModules } from '../shared/fixtures/fix-verification/package-stubs.js';
 import { withProgram } from '../performance/helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { tempDirectory } from '../shared/temp-project.js';
@@ -266,7 +268,13 @@ test('the fix keeps hoisted helpers visible to calls before or inside the acquis
     );
   assert.equal(await fixedHunks(context, source('  helper();', 'path')), undefined);
   assert.equal(await fixedHunks(context, source('', 'helper()')), undefined);
-  assert.ok((await fixedHunks(context, source('', 'path')))?.changes.length);
+  const safe = source('', 'path');
+  assert.deepEqual(ruleIds(safe), ['file-handle-not-closed']);
+  await verifyFix({
+    pillar: 'reliability',
+    ruleId: 'file-handle-not-closed',
+    files: { 'main.ts': safe, ...anyNodeModules },
+  });
 });
 
 test('the fix moves an existing close into finally', async (context) => {
