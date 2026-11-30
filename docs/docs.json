@@ -244,6 +244,8 @@
                   "rules/reliability/next-server-env-in-client",
                   "rules/reliability/parse-failure-resets-file",
                   "rules/reliability/payment-missing-idempotency-key",
+                  "rules/reliability/pg-advisory-lock-session",
+                  "rules/reliability/pg-listen-session",
                   "rules/reliability/pg-transaction-on-pool",
                   "rules/reliability/pool-without-connection-timeout",
                   "rules/reliability/prisma-dependent-writes",
@@ -1252,6 +1254,10 @@
       "destination": "/rules/reliability/payment-missing-idempotency-key"
     },
     {
+      "source": "/rules/pg-advisory-lock-session",
+      "destination": "/rules/reliability/pg-advisory-lock-session"
+    },
+    {
       "source": "/rules/pg-count-materialization",
       "destination": "/rules/performance/pg-count-materialization"
     },
@@ -1274,6 +1280,10 @@
     {
       "source": "/rules/pg-first-materialization",
       "destination": "/rules/performance/pg-first-materialization"
+    },
+    {
+      "source": "/rules/pg-listen-session",
+      "destination": "/rules/reliability/pg-listen-session"
     },
     {
       "source": "/rules/pg-query-in-loop",
