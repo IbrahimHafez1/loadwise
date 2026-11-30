@@ -355,9 +355,12 @@ function moduleLevelCaches(sourceFile: SourceFile, checker: CheckerAdapter): Cac
         caches.push({
           name: declaration.name.text,
           shape,
-          references: identifierReferences(sourceFile, declaration.name.text, declaration.name).filter(
-            (reference) => valueSymbol(reference, checker)?.valueDeclaration === declaration,
-          ),
+          references: identifierReferences(sourceFile, declaration.name.text, declaration.name).filter((reference) => {
+            const symbol = valueSymbol(reference, checker);
+            if (!symbol) return false;
+            const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+            return target?.valueDeclaration === declaration;
+          }),
         });
       }
     }

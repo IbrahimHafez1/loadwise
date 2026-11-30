@@ -37,7 +37,7 @@ function isChunkingLoop(loopNode: Node): boolean {
   );
 }
 
-function mappedTask(input: Expression): CallExpression | undefined {
+function mappedTask(input: Expression, checker: CheckerAdapter): CallExpression | undefined {
   if (
     !ts.isCallExpression(input) ||
     !ts.isPropertyAccessExpression(input.expression) ||
@@ -46,13 +46,23 @@ function mappedTask(input: Expression): CallExpression | undefined {
     return;
   const mapper = unwrapExpression(input.arguments[0]);
   if (!mapper || (!ts.isArrowFunction(mapper) && !ts.isFunctionExpression(mapper))) return;
-  const statement =
-    ts.isBlock(mapper.body) && mapper.body.statements.length === 1 ? mapper.body.statements[0] : undefined;
-  const result = ts.isBlock(mapper.body)
-    ? statement && ts.isReturnStatement(statement)
-      ? statement.expression
-      : undefined
-    : mapper.body;
+  let result: Expression | undefined;
+  if (ts.isBlock(mapper.body)) {
+    const setup = mapper.body.statements.slice(0, -1);
+    if (
+      !setup.every(
+        (statement) =>
+          ts.isVariableStatement(statement) &&
+          !containsMatchingNode(
+            statement,
+            (node) => ts.isCallExpression(node) && hasPromiseType(checker.getTypeAtLocation(node), checker),
+          ),
+      )
+    )
+      return;
+    const last = mapper.body.statements.at(-1);
+    if (last && ts.isReturnStatement(last)) result = last.expression;
+  } else result = mapper.body;
   let task = unwrapExpression(result);
   if (task && ts.isAwaitExpression(task)) task = unwrapExpression(task.expression);
   return task && ts.isCallExpression(task) ? task : undefined;
@@ -484,8 +494,14 @@ function checkUnboundedPromiseAll(call: CallExpression, context: PerformanceRule
     return;
   const loop = enclosingLoop(call);
   if (loop && isChunkingLoop(loop)) return;
-  const task = mappedTask(arg);
-  if (settled && (!task || !hasPromiseType(context.checker.getTypeAtLocation(task), context.checker))) return;
+  const task = mappedTask(arg, context.checker);
+  if (
+    settled &&
+    (!task ||
+      !hasPromiseType(context.checker.getTypeAtLocation(task), context.checker) ||
+      task.arguments.some((argument) => hasPromiseType(context.checker.getTypeAtLocation(argument), context.checker)))
+  )
+    return;
   if (task && schedulesLimitedWork(task, context.checker)) return;
   if (isDbQueryInMap(arg)) return;
   if (ts.isCallExpression(arg) && !isUnboundedCollection(arg, context.checker)) return;

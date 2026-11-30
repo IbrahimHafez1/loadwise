@@ -241,13 +241,15 @@ test('module cache evidence follows the binding across same-named properties and
     '  const value = { id }; userCache.set(id, value); return value;',
     '}',
   ].join('\n');
-  assert.equal(
-    cacheFindings(source + 'export const option = (config: { userCache: boolean }) => config.userCache;').length,
-    1,
-  );
-  assert.equal(
-    cacheFindings(source + 'export function reset(userCache: Map<string, object>) { userCache.clear(); }').length,
-    1,
-  );
+  for (const unrelated of [
+    'export const option = (config: { userCache: boolean }) => config.userCache;',
+    'export function reset(userCache: Map<string, object>) { userCache.clear(); }',
+  ])
+    assert.deepEqual(
+      cacheFindings(source + unrelated).map((finding) => finding.line),
+      [4],
+    );
+  assert.deepEqual(cacheFindings(source + 'export { userCache };'), []);
+  assert.deepEqual(cacheFindings(source + 'export { userCache as sharedCache };'), []);
   assert.equal(cacheFindings(source + 'export const exposed = { userCache };').length, 0);
 });
