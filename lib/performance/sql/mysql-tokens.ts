@@ -207,9 +207,10 @@ function splitTopLevelCommas(tokens: MysqlToken[]): MysqlToken[][] {
   const groups: MysqlToken[][] = [[]];
   let depth = 0;
   for (const token of tokens) {
-    if (token.value === '(') depth += 1;
-    else if (token.value === ')') depth -= 1;
-    if (token.value === ',' && depth === 0) groups.push([]);
+    const punctuation = token.type === 'punct' ? token.value : undefined;
+    if (punctuation === '(') depth += 1;
+    else if (punctuation === ')') depth -= 1;
+    if (punctuation === ',' && depth === 0) groups.push([]);
     else groups[groups.length - 1].push(token);
   }
   return groups.filter((group) => group.length > 0);

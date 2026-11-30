@@ -460,4 +460,11 @@ describe('MySQL online DDL', () => {
     );
     assert.deepEqual(ruleIds(checkSql(fixed, { dialect: 'mysql' })), []);
   });
+
+  test('quoted punctuation in a column name leaves active options readable', () => {
+    for (const column of ['regular', '(', ')', ',']) {
+      const sql = `ALTER TABLE orders ADD COLUMN \`${column}\` INT, ALGORITHM=INPLACE, LOCK=NONE;\n`;
+      assert.deepEqual(ruleIds(checkSql(sql, { dialect: 'mysql' })), [], column);
+    }
+  });
 });
