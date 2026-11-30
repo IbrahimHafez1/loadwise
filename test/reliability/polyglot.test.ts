@@ -411,3 +411,30 @@ fn check() { "1".parse::<i32>().unwrap(); }
   });
   assert.deepEqual(await reliabilityIds(directory), ['lib.rs:1:rust-unwrap-in-production']);
 });
+
+test(
+  'C# recognizes nullable event arguments and qualified or target-typed disposable resources',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Cases.cs': [
+        'class Cases {',
+        '  async void Event(object sender, System.EventArgs? args) {}',
+        '  async void NotAnEvent(object sender, int? value) {}',
+        '  void Read(string path) {',
+        '    var direct = new System.IO.FileStream(path, FileMode.Open);',
+        '    FileStream target = new(path, FileMode.Open);',
+        '    using System.IO.FileStream owned = new(path, FileMode.Open);',
+        '    var custom = new Example.FileStream(path);',
+        '    var other = new Example.StreamReader(path);',
+        '  }',
+        '}',
+      ].join('\n'),
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'Cases.cs:3:csharp-async-void',
+      'Cases.cs:5:csharp-disposable-without-using',
+      'Cases.cs:6:csharp-disposable-without-using',
+    ]);
+  },
+);
