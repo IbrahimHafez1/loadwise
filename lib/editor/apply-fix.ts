@@ -108,6 +108,7 @@ function mergeNamedImport(lines: readonly string[], change: FixChange): MergedIm
     if (!original.names.every((name) => current.names.includes(name))) continue;
     const added = wanted.names.filter((name) => !current.names.includes(name));
     if (!added.length) return { applied: true };
+    if (!current.names.length) return { row, line: current.head + wanted.namesText + current.tail };
     const trailingSpace = /\s*$/.exec(current.namesText)?.[0] ?? '';
     const keptNames = current.namesText.trimEnd().replace(/,$/, '');
     return { row, line: `${current.head}${keptNames}, ${added.join(', ')}${trailingSpace}${current.tail}` };
