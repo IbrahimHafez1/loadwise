@@ -257,7 +257,9 @@ test('npm resolves workspace declarations to local and hoisted packages', async 
   const packages = packagesOf(root);
   assert.deepEqual(Object.keys(packages).sort(), ['alpha@1.0.0', 'alpha@2.0.0', 'shared@1.0.0']);
   for (const key of ['alpha@2.0.0', 'shared@1.0.0'])
-    assert.deepEqual(packages[key].manifestDirectories, [path.join(root, 'packages/app')]);
+    assert.deepEqual(packages[key].declarations, [
+      { directory: path.join(root, 'packages/app'), name: packages[key].name },
+    ]);
   assert.match(text.split('\n')[packages['alpha@2.0.0'].line - 1], /packages\/app\/node_modules\/alpha/);
   const options = scanOptionsFor(context, {
     'alpha@2.0.0': [
@@ -307,7 +309,7 @@ test('a transitive alias does not become a project declaration', (context) => {
     const root = project(context, { 'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages }) });
     const entry = packagesOf(root)['alpha@1.0.0'];
     assert.equal(entry.direct, direct);
-    assert.equal(entry.aliases, undefined);
+    assert.ok(entry.declarations.every(({ name }) => name === 'alpha'));
   }
 });
 
@@ -399,6 +401,7 @@ snapshots:
     );
     assert.equal(findings.length, 1, filename);
     const [finding] = findings;
+    assert.equal(finding.ruleId, 'dependency-known-vulnerability');
     assert.deepEqual(finding.package, {
       name: 'alpha',
       version: '1.0.0',
@@ -411,7 +414,68 @@ snapshots:
     assert.equal(finding.contextualReason, undefined);
     assert.match(finding.message, /alias pinned/);
     assert.doesNotMatch(finding.message, /npm install|pnpm add|yarn add|overrides|resolutions/);
+    fs.writeFileSync(path.join(root, filename), text.replaceAll('1.0.0', '1.0.1'));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies: { pinned: 'npm:alpha@1.0.1' } }));
+    const safe = await scanDependencies(
+      root,
+      scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-alias')] }),
+    );
+    assert.deepEqual(safe.findings, []);
   }
+});
+
+test('a workspace alias and canonical root package retain their own manifest keys', async (context) => {
+  const rootManifest = { dependencies: { pinned: 'npm:beta@1', alpha: '^1' } };
+  const workspace = { dependencies: { pinned: 'npm:alpha@1' } };
+  const root = project(context, {
+    'package.json': JSON.stringify(rootManifest, null, 2),
+    'packages/app/package.json': JSON.stringify(workspace, null, 2),
+    'package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': rootManifest,
+        'packages/app': workspace,
+        'node_modules/alpha': { version: '1.0.0' },
+        'node_modules/pinned': { name: 'beta', version: '1.0.0' },
+        'packages/app/node_modules/pinned': { name: 'alpha', version: '1.0.0' },
+      },
+    }),
+  });
+  const result = await scanDependencies(
+    root,
+    scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-alpha')] }),
+  );
+  assert.equal(result.findings.length, 1);
+  const [finding] = result.findings;
+  const declaration = fs.readFileSync(finding.file, 'utf8').split('\n')[finding.line - 1];
+  assert.match(declaration, /"alpha": "\^1"|"pinned": "npm:alpha@1"/);
+  assert.match(finding.message, /\.\/package\.json \(alpha\)/);
+  assert.match(finding.message, /packages\/app\/package\.json \(pinned\)/);
+});
+
+test('grouped Yarn selectors retain the declared aliases and uncertain workspace reachability', async (context) => {
+  const root = project(context, {
+    'package.json': JSON.stringify({ devDependencies: { first: 'npm:alpha@^1', second: 'npm:alpha@^1' } }, null, 2),
+    'yarn.lock': `__metadata:
+  version: 8
+"alpha@npm:^1, first@npm:alpha@^1, second@npm:alpha@^1":
+  version: 1.0.0
+"app@workspace:packages/app":
+  version: 0.0.0-use.local
+  dependencies:
+    alpha: "npm:>=1 <2"
+`,
+  });
+  const result = await scanDependencies(
+    root,
+    scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-alpha')] }),
+  );
+  const [finding] = result.findings;
+  assert.equal(result.findings.length, 1);
+  assert.equal(finding.file, path.join(root, 'package.json'));
+  assert.equal(finding.line, 3);
+  assert.equal(finding.contextualReason, undefined);
+  assert.match(finding.message, /alias first, second/);
 });
 
 test('Yarn retains production-reachable versions and classifies dev-only releases by resolved edge', async (context) => {
@@ -442,6 +506,8 @@ test('Yarn retains production-reachable versions and classifies dev-only release
     scanOptionsFor(context, { 'alpha@2.0.0': [vulnerability('GHSA-yarn-edge')] }),
   );
   assert.equal(findings[0].file, path.join(root, 'yarn.lock'));
+  assert.equal(findings[0].ruleId, 'dependency-known-vulnerability');
+  assert.equal(lock.split('\n')[findings[0].line - 1], '"alpha@npm:^2":');
   assert.equal(findings[0].contextualReason, undefined);
   fs.writeFileSync(path.join(root, 'yarn.lock'), lock.replace('alpha: "npm:^2"', 'alpha: "npm:unknown"'));
   assert.equal(packagesOf(root)['alpha@1.0.0'].dev, false);

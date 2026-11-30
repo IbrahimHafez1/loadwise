@@ -1,4 +1,4 @@
-// Reads the packages a lockfile pins: [{ name, version, direct, dev, line, manifestDirectories }]
+// Reads the packages a lockfile pins: [{ name, version, direct, dev, line, declarations }]
 // with one entry per name@version. `dev` is true only when every occurrence is development-only, as
 // far as the lockfile says.
 import fs from 'node:fs';
@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
-import type { Lockfile, LockfilePackage } from '../types/lockfile.js';
+import type { Lockfile, LockfilePackage, ManifestDeclaration } from '../types/lockfile.js';
 import { yarnPackages } from './yarn-lock.js';
 
 /** The dependency groups a manifest or a lockfile entry lists by name. */
@@ -128,20 +128,15 @@ function manifestNames(manifest: DependencyFields | undefined, fields: readonly 
 }
 
 function addPackage(packages: Map<string, LockfilePackage>, entry: LockfilePackage) {
-  const { name, version, direct, dev, manifestDirectories } = entry;
+  const { name, version, direct, dev } = entry;
   const key = `${name}@${version}`;
   const known = packages.get(key);
   if (!known) {
-    packages.set(key, {
-      ...entry,
-      aliases: direct ? entry.aliases : undefined,
-      manifestDirectories: direct ? manifestDirectories : [],
-    });
+    packages.set(key, entry);
     return;
   }
   known.dev = known.dev && dev;
-  if (direct) known.manifestDirectories = [...new Set([...known.manifestDirectories, ...manifestDirectories])];
-  if (direct && entry.aliases) known.aliases = [...new Set([...(known.aliases ?? []), ...entry.aliases])];
+  known.declarations.push(...entry.declarations);
   known.direct = known.direct || direct;
 }
 
@@ -202,11 +197,10 @@ function parsePackageLock(text: string, { root, filename }: ParseContext): Lockf
     addPackage(packages, {
       name,
       version: entry.version,
-      ...(name === installed[1] ? {} : { aliases: [installed[1]] }),
       direct: manifestDirectories.length > 0,
       dev: entry.dev === true,
       line: lines.get(location) ?? 1,
-      manifestDirectories,
+      declarations: manifestDirectories.map((directory) => ({ directory, name: installed[1] })),
     });
   }
   return [...packages.values()];
@@ -308,15 +302,14 @@ function pnpmReference(name: string, version: string): string {
 function parsePnpmLock(text: string, { root }: ParseContext): LockfilePackage[] {
   const lock = parseYamlMaps(text);
   const importers = pnpmImporters(lock);
-  const declarations = new Map<string, { directories: string[]; aliases: string[] }>();
+  const declarations = new Map<string, ManifestDeclaration[]>();
   for (const { importer, node } of importers) {
     for (const { name, version } of importerDependencies(node)) {
       const parsed = splitPnpmKey(pnpmReference(name, version));
       if (!parsed) continue;
       const key = `${parsed.name}@${parsed.version}`;
-      const declaration = declarations.get(key) ?? { directories: [], aliases: [] };
-      declaration.directories.push(path.join(root, importer));
-      if (parsed.name !== name) declaration.aliases.push(name);
+      const declaration = declarations.get(key) ?? [];
+      declaration.push({ directory: path.join(root, importer), name });
       declarations.set(key, declaration);
     }
   }
@@ -337,8 +330,7 @@ function parsePnpmLock(text: string, { root }: ParseContext): LockfilePackage[] 
       direct: Boolean(declaration),
       dev,
       line: node.line,
-      manifestDirectories: declaration?.directories ?? [],
-      ...(declaration?.aliases.length ? { aliases: declaration.aliases } : {}),
+      declarations: declaration ?? [],
     });
   }
   return [...packages.values()];
@@ -357,9 +349,9 @@ function readLockfilePackages(lockfile: LockfileLocation): LockfilePackage[] {
 
 // The 1-based line of `"name":` in the package.json files that declare the dependency, or
 // undefined.
-function manifestLocation(directories: readonly string[], name: string): { file: string; line: number } | undefined {
-  const needle = `"${name}"`;
-  for (const directory of directories) {
+function manifestLocation(declarations: readonly ManifestDeclaration[]): { file: string; line: number } | undefined {
+  for (const { name, directory } of declarations) {
+    const needle = JSON.stringify(name);
     const filename = path.join(directory, 'package.json');
     let lines: string[];
     try {

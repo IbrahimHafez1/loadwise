@@ -77,7 +77,7 @@ function manifestSelectors(fields: Manifest | undefined, keys: readonly (keyof M
 export function yarnPackages(text: string, root: string, manifest: YarnManifest | undefined): LockfilePackage[] {
   const entries = yarnEntries(text);
   const bySelector = new Map<string, YarnEntry>();
-  const workspaceEdges: string[] = [];
+  const workspaceRoots: string[] = [];
   for (const entry of entries) {
     for (const selector of entry.selectors) {
       const parsed = packageSelector(selector);
@@ -85,13 +85,13 @@ export function yarnPackages(text: string, root: string, manifest: YarnManifest 
       bySelector.set(descriptor(parsed.name, parsed.range), entry);
       // A non-root workspace may introduce production edges absent from the root manifest.
       if (parsed.range.startsWith('workspace:') && parsed.range !== 'workspace:.')
-        workspaceEdges.push(...entry.dependencies);
+        workspaceRoots.push(descriptor(parsed.name, parsed.range));
     }
   }
   const productionRoots = manifestSelectors(manifest, ['dependencies', 'optionalDependencies', 'peerDependencies']);
   const devRoots = manifestSelectors(manifest, ['devDependencies']);
-  const directEntries = new Set([...productionRoots, ...devRoots].map((key) => bySelector.get(key)));
-  const production = reachable([...productionRoots, ...workspaceEdges], bySelector);
+  const declaredSelectors = new Set([...productionRoots, ...devRoots]);
+  const production = reachable([...productionRoots, ...workspaceRoots], bySelector);
   const development = reachable(devRoots, bySelector);
   // Classic lockfiles omit workspace declarations, so a root dev pin may also serve a workspace.
   const complete = production.complete && !(manifest?.workspaces && !/^__metadata:/m.test(text));
@@ -100,15 +100,18 @@ export function yarnPackages(text: string, root: string, manifest: YarnManifest 
     if (!parsed || !entry.version || /^(?:link|file|workspace|portal|patch|git|github|https?):/.test(parsed.range))
       return [];
     const aliasTarget = parsed.range.startsWith('npm:') ? packageSelector(parsed.range.slice(4)) : undefined;
+    const names = entry.selectors.flatMap((selector) => {
+      const declared = packageSelector(selector);
+      return declared && declaredSelectors.has(descriptor(declared.name, declared.range)) ? [declared.name] : [];
+    });
     return [
       {
         name: aliasTarget?.name ?? parsed.name,
         version: entry.version,
-        direct: directEntries.has(entry),
+        direct: names.length > 0,
         dev: complete && development.reached.has(entry) && !production.reached.has(entry),
         line: entry.line,
-        manifestDirectories: [root],
-        ...(aliasTarget ? { aliases: [parsed.name] } : {}),
+        declarations: [...new Set(names)].map((name) => ({ directory: root, name })),
       },
     ];
   });
