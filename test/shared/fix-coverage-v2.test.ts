@@ -286,6 +286,22 @@ test('fetch cleanup preserves existing bindings and requires review of cancellat
   }
 });
 
+test('listener cleanup preserves capture and withholds edits for mutable targets or unknown options', () => {
+  const rule = 'dom-listener-without-cleanup';
+  const fix = (site: string, rest = '') =>
+    runBuilder(frontendPerf[rule], rule, `useEffect(() => { ${site}; ${rest} }, []);`, 'addEventListener');
+  for (const options of ['true', '{ capture: true, passive: false }']) {
+    const edited = fix(`window.addEventListener('click', handler, ${options})`);
+    assert.ok(edited?.after.includes("window.removeEventListener('click', handler, true)"));
+  }
+  assert.equal(fix("ref.current.addEventListener('click', handler, true)", 'ref.current = replacement;'), undefined);
+  assert.equal(fix("window.addEventListener('click', handler, options)"), undefined);
+  assert.equal(
+    fix("window.addEventListener('click', handler)", "return () => window.removeEventListener('click', handler);"),
+    undefined,
+  );
+});
+
 test('performance & maintainability new fixers + idempotency + no-op', () => {
   const fetchFix = runBuilder(
     frontendPerf['react-fetch-in-effect-no-abort'],

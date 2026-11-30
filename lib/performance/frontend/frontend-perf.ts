@@ -11,6 +11,7 @@
 // frontend-render-perf.ts adds react-component-defined-in-component and angular-ngfor-missing-trackby.
 // Every rule rests on where a name comes from (its import), never on the name alone.
 import { ts } from '../engine/compiler.js';
+import { effectCleanup, effectDisposes, releases, type EffectCleanup } from './effect-cleanup.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { declaredInPackage, initializerOf, packageOf, propertyName } from '../schema/ts-helpers.js';
 import { checkComponentInComponent, checkNgForTrackBy, isFunctionNode } from './frontend-render-perf.js';
@@ -20,7 +21,6 @@ import {
   REACT_MODULES,
   VUE_MODULES,
   calleeName,
-  containsReturnValue,
   effectCallback,
   importedName,
   isBrowserGlobal,
@@ -39,7 +39,6 @@ import type {
   JsxAttributeLike,
   JsxOpeningLikeElement,
   JsxTagNameExpression,
-  MethodDeclaration,
   Node,
   NewExpression,
   ObjectLiteralExpression,
@@ -92,9 +91,15 @@ const ON_PUSH_REASON =
 
 type SubscriptionKind = 'endless' | 'unknown';
 type OperatorEffect = 'complete' | 'flatten';
+interface AngularTeardown {
+  subscriptions: Set<string>;
+  notifiers: Set<string>;
+  ownedNotifiers: Set<string>;
+}
 
 interface Leak {
   label: string;
+  release: string;
   reason?: string;
 }
 
@@ -105,25 +110,34 @@ interface Leak {
 function unwrapPipes(
   expression: Expression,
   checker: CheckerAdapter,
+  teardown?: AngularTeardown,
 ): { source: Expression; effects: OperatorEffect[] } {
   const effects: OperatorEffect[] = [];
   let source = ts.skipOuterExpressions(expression);
   while (ts.isCallExpression(source) && ts.isPropertyAccessExpression(source.expression)) {
     const method = source.expression.name.text;
-    if (method === 'pipe') effects.unshift(...operatorEffects(source.arguments, checker));
+    if (method === 'pipe') effects.unshift(...operatorEffects(source.arguments, checker, teardown));
     else if (method !== 'asObservable') break;
     source = ts.skipOuterExpressions(source.expression.expression);
   }
   return { source, effects };
 }
 
-function operatorEffects(pipeArguments: readonly Expression[], checker: CheckerAdapter): OperatorEffect[] {
+function operatorEffects(
+  pipeArguments: readonly Expression[],
+  checker: CheckerAdapter,
+  teardown?: AngularTeardown,
+): OperatorEffect[] {
   const effects: OperatorEffect[] = [];
   for (const argument of pipeArguments) {
     const operator = ts.skipOuterExpressions(argument);
     if (!ts.isCallExpression(operator)) continue;
     const name = importedName(operator.expression, checker, RXJS_OPERATOR_MODULES);
     if (!name) continue;
+    if (name === 'takeUntil' && teardown) {
+      const notifier = thisField(operator.arguments[0]);
+      if (notifier && teardown.ownedNotifiers.has(notifier) && !teardown.notifiers.has(notifier)) continue;
+    }
     // RxJS implements a nonpositive takeLast count as an immediately completing stream.
     if (COMPLETING_OPERATORS.has(name) || (name === 'takeLast' && isNonpositiveCount(operator.arguments[0]))) {
       effects.push('complete');
@@ -187,11 +201,15 @@ function classifySource(source: Expression, checker: CheckerAdapter): 'completin
 
 // undefined: not an RxJS subscription, or one that ends on its own. Otherwise 'endless' or
 // 'unknown'.
-function unmanagedSubscription(call: CallExpression, checker: CheckerAdapter): SubscriptionKind | undefined {
+function unmanagedSubscription(
+  call: CallExpression,
+  checker: CheckerAdapter,
+  teardown?: AngularTeardown,
+): SubscriptionKind | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'subscribe') return;
   if (!declaredInPackage(callee, checker, ['rxjs'])) return;
-  const { source, effects } = unwrapPipes(callee.expression, checker);
+  const { source, effects } = unwrapPipes(callee.expression, checker, teardown);
   let kind = classifySource(source, checker);
   for (const effect of effects) {
     if (effect === 'complete') kind = 'completing';
@@ -204,49 +222,62 @@ function unmanagedSubscription(call: CallExpression, checker: CheckerAdapter): S
 // --- React
 // ---------------------------------------------------------------------------------------------------
 
-function leakedEffectResource(body: Node, checker: CheckerAdapter): Leak | undefined {
-  let leak: Leak | undefined;
-  walkSkippingFunctions(body, (node: Node) => {
-    leak ??= leakOfNode(node, checker);
-  });
-  return leak;
-}
-
 function leakOfNode(node: Node, checker: CheckerAdapter): Leak | undefined {
   if (ts.isNewExpression(node)) return leakOfConstructor(node, checker);
   if (!ts.isCallExpression(node)) return;
   const name = calleeName(node);
-  if (name === 'setInterval' && isBrowserGlobal(node.expression, checker)) return { label: 'setInterval()' };
+  if (name === 'setInterval' && isBrowserGlobal(node.expression, checker))
+    return { label: 'setInterval()', release: 'clearInterval' };
   const callee = ts.skipOuterExpressions(node.expression);
   if (
     name === 'addEventListener' &&
     ts.isPropertyAccessExpression(callee) &&
     isGlobalEventTarget(callee.expression, checker)
   ) {
-    return { label: 'addEventListener()' };
+    return { label: 'addEventListener()', release: 'removeEventListener' };
   }
   const kind = unmanagedSubscription(node, checker);
-  if (kind) return { label: 'subscribe()', reason: kind === 'unknown' ? SUBSCRIBE_MAY_COMPLETE_REASON : undefined };
+  if (kind)
+    return {
+      label: 'subscribe()',
+      release: 'unsubscribe',
+      reason: kind === 'unknown' ? SUBSCRIBE_MAY_COMPLETE_REASON : undefined,
+    };
 }
 
 function leakOfConstructor(node: NewExpression, checker: CheckerAdapter): Leak | undefined {
   if (!ts.isIdentifier(node.expression) || !isBrowserGlobal(node.expression, checker)) return;
   const name = node.expression.text;
-  if (DEFINITE_LEAK_CONSTRUCTORS.has(name)) return { label: `new ${name}()` };
-  if (OBSERVER_CONSTRUCTORS.has(name)) return { label: `new ${name}()`, reason: OBSERVER_REASON };
+  if (DEFINITE_LEAK_CONSTRUCTORS.has(name)) return { label: `new ${name}()`, release: 'close' };
+  if (OBSERVER_CONSTRUCTORS.has(name))
+    return { label: `new ${name}()`, release: 'disconnect', reason: OBSERVER_REASON };
 }
 
-function findFetchWithoutAbort(body: Node, checker: CheckerAdapter): CallExpression | undefined {
-  let fetchCall: CallExpression | undefined;
-  let hasAbort = false;
-  walkAll(body, (node: Node) => {
-    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'AbortController') {
-      hasAbort = true;
-    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'fetch') {
-      if (isBrowserGlobal(node.expression, checker) && !passesSignal(node)) fetchCall ??= node;
-    }
+function cleanupInvalidatesFetch(cleanup: EffectCleanup, call: CallExpression, checker: CheckerAdapter): boolean {
+  // The stale-response flag belongs to this request only if its promise chain reads that flag.
+  let chain: Node = call;
+  while (
+    ts.isPropertyAccessExpression(chain.parent) &&
+    chain.parent.expression === chain &&
+    ts.isCallExpression(chain.parent.parent)
+  )
+    chain = chain.parent.parent;
+  return effectDisposes(cleanup, call, (expression) => {
+    if (
+      !ts.isBinaryExpression(expression) ||
+      expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isIdentifier(expression.left) ||
+      ![ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.TrueKeyword].includes(expression.right.kind)
+    )
+      return false;
+    const symbol = checker.getSymbolAtLocation(expression.left);
+    if (!symbol) return false;
+    let read = false;
+    walkAll(chain, (node) => {
+      if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) read = true;
+    });
+    return read;
   });
-  return hasAbort ? undefined : fetchCall;
 }
 
 function passesSignal(fetchCall: CallExpression): boolean {
@@ -288,18 +319,39 @@ function isFireAndForgetMutation(fetchCall: CallExpression): boolean {
 
 function checkReactEffect(call: CallExpression, context: PerformanceRuleContext) {
   const effect = effectCallback(call, context.checker);
-  if (!effect || containsReturnValue(effect.body)) return;
-  const leak = leakedEffectResource(effect.body, context.checker);
-  if (leak) {
+  if (!effect) return;
+  const cleanup = effectCleanup(effect.body);
+  walkSkippingFunctions(effect.body, (node) => {
+    const leak = leakOfNode(node, context.checker);
+    if (!leak || effectDisposes(cleanup, node, (release) => releases(node, leak.release, release, context.checker)))
+      return;
     context.report(
-      call,
+      node,
       'react-missing-cleanup',
-      `\`${effect.hook}\` allocates \`${leak.label}\` without returning a cleanup function, leaking listeners, timers, or subscriptions across remounts. Return a cleanup callback that disposes it.`,
+      `\`${effect.hook}\` allocates \`${leak.label}\` without matching teardown. Return a cleanup callback that disposes this resource.`,
       leak.reason,
     );
-  }
-  const fetchCall = findFetchWithoutAbort(effect.body, context.checker);
-  if (!fetchCall) return;
+  });
+  walkAll(effect.body, (node) => {
+    if (
+      !ts.isCallExpression(node) ||
+      !ts.isIdentifier(node.expression) ||
+      node.expression.text !== 'fetch' ||
+      !isBrowserGlobal(node.expression, context.checker) ||
+      passesSignal(node) ||
+      cleanupInvalidatesFetch(cleanup, node, context.checker)
+    )
+      return;
+    reportFetch(node, call, effect.hook, context);
+  });
+}
+
+function reportFetch(
+  fetchCall: CallExpression,
+  call: CallExpression,
+  hook: string,
+  context: PerformanceRuleContext,
+): void {
   const reason = isFireAndForgetMutation(fetchCall)
     ? 'Fire-and-forget mutating request whose response is unused.'
     : hasNonEmptyDependencies(call)
@@ -308,7 +360,7 @@ function checkReactEffect(call: CallExpression, context: PerformanceRuleContext)
   context.report(
     fetchCall,
     'react-fetch-in-effect-no-abort',
-    `\`fetch()\` inside \`${effect.hook}\` has no \`AbortController\` cleanup, so fast navigation or dependency changes can trigger race conditions and stale state updates. Pass \`signal: controller.signal\` and call \`controller.abort()\` in the cleanup function.`,
+    `\`fetch()\` inside \`${hook}\` has no \`AbortController\` cleanup, so fast navigation or dependency changes can trigger race conditions and stale state updates. Pass \`signal: controller.signal\` and call \`controller.abort()\` in the cleanup function.`,
     reason,
   );
 }
@@ -456,20 +508,46 @@ function checkAngularChangeDetection(classNode: ClassDeclaration, context: Perfo
   );
 }
 
-function destroyHookReleases(classNode: ClassDeclaration): boolean {
-  const hook = classNode.members.find(
-    (member): member is MethodDeclaration =>
-      ts.isMethodDeclaration(member) && ts.isIdentifier(member.name) && member.name.text === 'ngOnDestroy',
-  );
-  if (!hook?.body) return false;
-  let releases = false;
-  walkAll(hook.body, (node: Node) => {
-    if (ts.isCallExpression(node)) {
-      const name = calleeName(node);
-      if (name !== undefined && ['unsubscribe', 'next', 'complete'].includes(name)) releases = true;
+function thisField(expression: Expression | undefined): string | undefined {
+  return expression &&
+    ts.isPropertyAccessExpression(expression) &&
+    expression.expression.kind === ts.SyntaxKind.ThisKeyword
+    ? expression.name.text
+    : undefined;
+}
+
+function subscriptionField(call: CallExpression): string | undefined {
+  const parent = call.parent;
+  if (ts.isPropertyDeclaration(parent) && parent.initializer === call) return propertyName(parent);
+  if (ts.isBinaryExpression(parent) && parent.right === call && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    return thisField(parent.left);
+}
+
+function angularTeardown(classNode: ClassDeclaration, checker: CheckerAdapter): AngularTeardown {
+  const teardown: AngularTeardown = { subscriptions: new Set(), notifiers: new Set(), ownedNotifiers: new Set() };
+  for (const member of classNode.members) {
+    if (
+      ts.isPropertyDeclaration(member) &&
+      member.initializer &&
+      ts.isNewExpression(member.initializer) &&
+      importedName(member.initializer.expression, checker, ['rxjs'])?.endsWith('Subject')
+    ) {
+      const field = propertyName(member);
+      if (field) teardown.ownedNotifiers.add(field);
     }
-  });
-  return releases;
+    if (!ts.isMethodDeclaration(member) || propertyName(member) !== 'ngOnDestroy') continue;
+    for (const statement of member.body?.statements ?? []) {
+      if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) break;
+      if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
+      const callee = statement.expression.expression;
+      if (!ts.isPropertyAccessExpression(callee)) continue;
+      const field = thisField(callee.expression);
+      if (!field) continue;
+      if (callee.name.text === 'unsubscribe') teardown.subscriptions.add(field);
+      if (callee.name.text === 'next') teardown.notifiers.add(field);
+    }
+  }
+  return teardown;
 }
 
 function checkAngularClass(classNode: ClassDeclaration, context: PerformanceRuleContext) {
@@ -478,10 +556,12 @@ function checkAngularClass(classNode: ClassDeclaration, context: PerformanceRule
   const component = componentMetadata(classNode, context.checker);
   if (component) checkNgForTrackBy(component.metadata, context);
   if (!isAngularComponentOrDirective(classNode, context.checker)) return;
-  if (destroyHookReleases(classNode)) return;
+  const teardown = angularTeardown(classNode, context.checker);
   walkAll(classNode, (node: Node) => {
     if (!ts.isCallExpression(node)) return;
-    const kind = unmanagedSubscription(node, context.checker);
+    const field = subscriptionField(node);
+    if (field && teardown.subscriptions.has(field)) return;
+    const kind = unmanagedSubscription(node, context.checker, teardown);
     if (!kind) return;
     context.report(
       node,

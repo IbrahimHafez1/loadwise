@@ -9,6 +9,7 @@ import {
   addOptionsArgument,
   addProperty,
 } from './helpers.js';
+import { listenerCapture } from '../frontend/effect-cleanup.js';
 import type { CallExpression, ImportSpecifier, Node, SourceFile } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -132,13 +133,29 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   };
 }
 
+function containsReturn(node: Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  return ts.isReturnStatement(node) || (ts.forEachChild(node, (child) => containsReturn(child) || undefined) ?? false);
+}
+
 function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile) return;
   const call = calleeCall(node);
   if (!call || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'addEventListener')
     return;
   const [eventArg, handlerArg] = call.arguments;
-  if (!eventArg || !handlerArg || !ts.isIdentifier(handlerArg)) return;
+  const target = call.expression.expression;
+  if (
+    !eventArg ||
+    !ts.isStringLiteralLike(eventArg) ||
+    !handlerArg ||
+    !ts.isIdentifier(handlerArg) ||
+    !ts.isIdentifier(target) ||
+    !['window', 'document', 'globalThis'].includes(target.text)
+  )
+    return;
+  const capture = listenerCapture(call.arguments[2]);
+  if (capture === undefined) return;
   const effectCall = ts.findAncestor(
     call,
     (candidate): candidate is CallExpression =>
@@ -149,7 +166,12 @@ function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | 
   const callback = effectCall?.arguments[0];
   if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body))
     return;
-  if (callback.body.statements.some(ts.isReturnStatement)) return;
+  if (
+    !ts.isExpressionStatement(call.parent) ||
+    call.parent.parent !== callback.body ||
+    callback.body.statements.some(containsReturn)
+  )
+    return;
   const receiver = call.expression.expression.getText(sourceFile);
   const closeBrace = callback.body.end - 1;
   return {
@@ -157,7 +179,7 @@ function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | 
       {
         start: closeBrace,
         end: closeBrace,
-        text: `  return () => ${receiver}.removeEventListener(${eventArg.getText(sourceFile)}, ${handlerArg.text});\n`,
+        text: `  return () => ${receiver}.removeEventListener(${eventArg.getText(sourceFile)}, ${handlerArg.text}${capture ? ', true' : ''});\n`,
       },
     ],
     note: 'Adds a cleanup function that calls `removeEventListener` on unmount.',
