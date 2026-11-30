@@ -20,7 +20,8 @@ const overrideHints: Record<string, (name: string, fixed: string) => string> = {
 };
 
 function fixAdvice({ name, direct }: LockfilePackage, fixed: string | undefined, manager: string) {
-  if (!fixed) return 'No fixed version is published yet; review the advisories, or replace or remove the package.';
+  if (!fixed)
+    return 'The advisory records do not establish a fixed version; review the advisories, or replace or remove the package.';
   return direct
     ? `Fix: ${installCommands[manager]} ${name}@${fixed}`
     : `Fix: transitive dependency; ${overrideHints[manager](name, fixed)}`;
@@ -40,7 +41,7 @@ function buildFinding(
 ): DependencyFinding {
   const advisories = withoutAliasDuplicates(vulnerabilities);
   const severity = highestSeverity(advisories.map(severityLevel));
-  const fixed = fixedVersion(advisories, entry.name, entry.version);
+  const fixed = fixedVersion(vulnerabilities, entry.name, entry.version);
   const location = (entry.direct && manifestLocation(entry.manifestDirectories, entry.name)) || {
     file: lockfile.filename,
     line: entry.line,

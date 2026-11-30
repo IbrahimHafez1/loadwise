@@ -18,7 +18,7 @@ const maxBatchSize = 1000;
 const detailConcurrency = 8;
 const requestTimeoutMs = 30_000;
 const cacheLifetimeMs = 24 * 60 * 60 * 1000;
-const cacheFileName = 'osv-npm-v1.json';
+const cacheFileName = 'osv-npm-v2.json';
 
 function configuredOrigin() {
   const configured = process.env.LOADWISE_OSV_URL;
@@ -176,8 +176,8 @@ function summarizeVulnerability(vulnerability: OsvRecord): OsvVulnerability {
     withdrawn: Boolean(vulnerability.withdrawn),
     severity: vulnerability.severity ?? [],
     databaseSeverity: vulnerability.database_specific?.severity,
-    affected: (vulnerability.affected ?? []).flatMap(({ package: affectedPackage, ranges }) =>
-      affectedPackage?.ecosystem === 'npm' ? [{ name: affectedPackage.name, ranges: ranges ?? [] }] : [],
+    affected: (vulnerability.affected ?? []).flatMap(({ package: affectedPackage, ranges, versions }) =>
+      affectedPackage?.ecosystem === 'npm' ? [{ name: affectedPackage.name, ranges: ranges ?? [], versions }] : [],
     ),
   };
 }
