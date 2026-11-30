@@ -5,7 +5,6 @@ import requestForgery from '../../lib/security/site-fixes/request-forgery.js';
 import injection from '../../lib/security/site-fixes/injection.js';
 import exposure from '../../lib/security/site-fixes/exposure.js';
 import authCrypto from '../../lib/security/site-fixes/auth-crypto.js';
-import jwtFixes from '../../lib/security/site-fixes/jwt.js';
 import frontendSecurity from '../../lib/security/site-fixes/frontend-security-fixes.js';
 import fileFixes from '../../lib/security/site-fixes/files.js';
 import frontendPerf from '../../lib/performance/site-fixes/frontend-fixes.js';
@@ -208,14 +207,6 @@ test('security exposure, auth-crypto, jwt, frontend, and files fixers + idempote
     'createCipheriv',
   );
   assert.ok(cipher?.requiresReview && cipher.after.includes("'aes-256-gcm'"));
-
-  const jwt = runBuilder(
-    jwtFixes['jwt-decode-for-auth'],
-    'jwt-decode-for-auth',
-    'const p = jwt.decode(tok);\n',
-    'jwt.decode',
-  );
-  assert.ok(jwt?.requiresReview && jwt.after.includes('jwt.verify(tok,'));
 
   const html = runBuilder(
     frontendSecurity['react-dangerously-set-inner-html'],

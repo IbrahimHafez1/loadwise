@@ -3,6 +3,7 @@
 import { calleeName } from '../../performance/analysis/call-syntax.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { isEffectivelySet, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { signingAlgorithm } from './signing-algorithm.js';
 import { importedFrom } from '../bindings.js';
 import {
   fileMentions,
@@ -351,13 +352,16 @@ function checkJwtVerify(call: CallExpression, context: SecurityRuleContext) {
     )
       return;
   }
-  if (keyLooksAsymmetric(call.arguments[1], context))
-    return context.report(call, 'jwt-verify-without-algorithms', messages.verify);
+  const reason = keyLooksAsymmetric(call.arguments[1], context)
+    ? undefined
+    : 'The key is a shared secret, so an unpinned algorithm is less exploitable here.';
+  const algorithm = signingAlgorithm(call, context);
   context.report(
     call,
     'jwt-verify-without-algorithms',
     messages.verify,
-    'The key is a shared secret, so an unpinned algorithm is less exploitable here.',
+    reason,
+    algorithm ? { signingAlgorithm: algorithm } : undefined,
   );
 }
 

@@ -112,32 +112,56 @@ test('bcrypt-low-cost offers no fix for a constant shared with other code', (con
 test('jwt-verify-without-algorithms pins the algorithm the same key signs with', (context) => {
   const source = [
     "import jwt from 'jsonwebtoken';",
-    'export const issue = (id: string, secret: string) => jwt.sign({ id }, secret, { expiresIn: 60, algorithm: "HS512" });',
-    'export const check = (token: string, secret: string) => jwt.verify(token, secret);',
+    'declare const secret: string;',
+    'export const issue = (id: string) => jwt.sign({ id }, secret, { expiresIn: 60, algorithm: "HS512" });',
+    'export const check = (token: string) => jwt.verify(token, secret);',
     '',
   ].join('\n');
   const [finding] = fixesFor(context, 'jwt-verify-without-algorithms', source);
   assert.equal(fixOf(finding).requiresReview, true);
   assert.deepEqual(onlyChange(finding), {
-    before: 'export const check = (token: string, secret: string) => jwt.verify(token, secret);',
-    after:
-      "export const check = (token: string, secret: string) => jwt.verify(token, secret, { algorithms: ['HS512'] });",
+    before: 'export const check = (token: string) => jwt.verify(token, secret);',
+    after: "export const check = (token: string) => jwt.verify(token, secret, { algorithms: ['HS512'] });",
   });
 });
 
 test('jwt-verify-without-algorithms assumes HS256 when sign names no algorithm and extends existing options', (context) => {
   const source = [
     "import jwt from 'jsonwebtoken';",
-    'export const issue = (id: string, secret: string) => jwt.sign({ id }, secret, { expiresIn: 60 });',
-    'export const check = (token: string, secret: string) => jwt.verify(token, secret, { audience: "api" });',
+    'declare const secret: string;',
+    'export const issue = (id: string) => jwt.sign({ id }, secret, { expiresIn: 60 });',
+    'export const check = (token: string) => jwt.verify(token, secret, { audience: "api" });',
     '',
   ].join('\n');
   const [finding] = fixesFor(context, 'jwt-verify-without-algorithms', source);
   assert.deepEqual(onlyChange(finding), {
-    before: 'export const check = (token: string, secret: string) => jwt.verify(token, secret, { audience: "api" });',
+    before: 'export const check = (token: string) => jwt.verify(token, secret, { audience: "api" });',
     after:
-      'export const check = (token: string, secret: string) => jwt.verify(token, secret, { audience: "api", algorithms: [\'HS256\'] });',
+      'export const check = (token: string) => jwt.verify(token, secret, { audience: "api", algorithms: [\'HS256\'] });',
   });
+});
+
+test('independent JWT key parameters and unrelated sign methods give no algorithm evidence', (context) => {
+  assertNoFix(
+    context,
+    'jwt-verify-without-algorithms',
+    [
+      "import jwt from 'jsonwebtoken';",
+      'declare const key: string;',
+      'const other = { sign: (...args: unknown[]) => args };',
+      'export const issue = (key: string) => jwt.sign({}, key, {algorithm: "HS512"});',
+      'other.sign({}, key, {algorithm: "ES256"});',
+      'export const check = (token: string) => jwt.verify(token, key);',
+    ].join('\n'),
+  );
+});
+
+test('decode-for-auth keeps issuer and key selection manual for Nest and jsonwebtoken', (context) => {
+  for (const source of [
+    "import jwt from 'jsonwebtoken';\nexport function authenticate(token: string) { return jwt.decode(token); }",
+    "import { JwtService } from '@nestjs/jwt';\nexport class Guard { constructor(private jwt: JwtService) {} canActivate(token: string) { return this.jwt.decode(token); } }",
+  ])
+    assertNoFix(context, 'jwt-decode-for-auth', source);
 });
 
 test('jwt-verify-without-algorithms offers no fix when no sign call or conflicting sign calls exist', (context) => {
@@ -151,9 +175,10 @@ test('jwt-verify-without-algorithms offers no fix when no sign call or conflicti
     'jwt-verify-without-algorithms',
     [
       "import jwt from 'jsonwebtoken';",
-      'export const a = (secret: string) => jwt.sign({}, secret, { algorithm: "HS256", expiresIn: 1 });',
-      'export const b = (secret: string) => jwt.sign({}, secret, { algorithm: "HS512", expiresIn: 1 });',
-      'export const check = (token: string, secret: string) => jwt.verify(token, secret);',
+      'declare const secret: string;',
+      'export const a = () => jwt.sign({}, secret, { algorithm: "HS256", expiresIn: 1 });',
+      'export const b = () => jwt.sign({}, secret, { algorithm: "HS512", expiresIn: 1 });',
+      'export const check = (token: string) => jwt.verify(token, secret);',
       '',
     ].join('\n'),
   );
@@ -296,8 +321,9 @@ test('the timing-safe fix leaves loose equality, unproven operands, and runtime 
 test('jwt verification preview does not add a duplicate algorithms property', (context) => {
   const source = [
     "import jwt from 'jsonwebtoken';",
-    'export const issue = (secret: string) => jwt.sign({}, secret, { expiresIn: 60 });',
-    'export const check = (value: string, secret: string) => jwt.verify(value, secret, { ["algorithms"]: undefined });',
+    'declare const secret: string;',
+    'export const issue = () => jwt.sign({}, secret, { expiresIn: 60 });',
+    'export const check = (value: string) => jwt.verify(value, secret, { ["algorithms"]: undefined });',
     '',
   ].join('\n');
   assertNoFix(context, 'jwt-verify-without-algorithms', source);
