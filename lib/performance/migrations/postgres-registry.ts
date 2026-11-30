@@ -67,30 +67,50 @@ function renameIndexTable(
   }
 }
 
-// A plain DROP INDEX gets the table of the scanned migration that created the index, and that
-// table's unit context.
+function indexTargetContext(
+  { name, schema }: { name: string | null | undefined; schema?: string },
+  earlier: MigrationOperation[],
+  registry: PostgresRegistry,
+) {
+  const index = tableKey(name, 'postgres', schema);
+  // A bare name could resolve to a different index earlier in the server search path.
+  const table = index && registry.indexTables.get(index);
+  if (!table) return;
+  const tableIdentity = postgresTableIdentity(table);
+  // An unqualified index lookup refers to the search path in effect at this statement.
+  const recent = schema
+    ? earlier
+    : earlier.slice(earlier.findLastIndex((operation) => operation.changesSearchPath) + 1);
+  const transaction = recent.slice(recent.findLastIndex((operation) => operation.kind === 'transaction-end') + 1);
+  return {
+    table,
+    created: recent.some(
+      (previous) =>
+        (postgresTableIdentity(previous) === tableIdentity && previous.createdInSameUnit) ||
+        (previous.kind === 'create-index' && tableKey(previous.index, 'postgres', previous.indexSchema) === index),
+    ),
+    emptied: transaction.some(
+      (previous) =>
+        previous.kind === 'truncate' && postgresTableIdentity(previous) === tableIdentity && previous.inTransaction,
+    ),
+  };
+}
+
+// For multiple indexes, every target must be proven safe before the statement can be exempted.
 function resolveDroppedIndexTable(
   operation: MigrationOperation,
   unit: MigrationUnit,
   registry: PostgresRegistry,
 ): void {
-  if (operation.kind !== 'drop-index' || operation.table || (operation.dropIndexes?.length ?? 0) > 1) return;
-  const index = tableKey(operation.index, 'postgres', operation.indexSchema);
-  const table = index && registry.indexTables.get(index);
-  if (!table) return;
-  const tableIdentity = postgresTableIdentity(table);
+  if (operation.kind !== 'drop-index' || operation.table) return;
   const earlier = unit.operations.slice(0, unit.operations.indexOf(operation));
-  operation.table = table.table;
-  operation.tableSchema = table.tableSchema;
-  operation.createdInSameUnit = earlier.some(
-    (previous: MigrationOperation) =>
-      (postgresTableIdentity(previous) === tableIdentity && previous.createdInSameUnit) ||
-      (previous.kind === 'create-index' && tableKey(previous.index, 'postgres', previous.indexSchema) === index),
+  const targets = (operation.dropIndexes ?? [{ name: operation.index, schema: operation.indexSchema }]).map((target) =>
+    indexTargetContext(target, earlier, registry),
   );
-  operation.emptiedInSameUnit = earlier.some(
-    (previous) =>
-      previous.kind === 'truncate' && postgresTableIdentity(previous) === tableIdentity && previous.inTransaction,
-  );
+  if (targets.length === 0) return;
+  if (targets.length === 1 && targets[0]) Object.assign(operation, targets[0].table);
+  operation.createdInSameUnit = targets.every((target) => target?.created);
+  operation.emptiedInSameUnit = targets.every((target) => target?.created || target?.emptied);
 }
 
 function recordOperation(registry: PostgresRegistry, operation: MigrationOperation): void {

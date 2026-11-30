@@ -1,7 +1,7 @@
 // Migration site-fix rules for indexes, constraints, transactions, lock timeouts and online
 // table rewrites.
 import { quoteIdentifier } from '../migrations/operations.js';
-import { ts, ancestor, insertLinesBefore, lineStart } from './helpers.js';
+import { ts, ancestor, enclosingStatement, insertLinesBefore, lineStart } from './helpers.js';
 import {
   IDENT,
   alterParts,
@@ -152,10 +152,18 @@ function lockTimeoutInCode(context: MigrationContext): FixResult | undefined {
   if (!receiver || !context.node) return;
   const fn = upFunction(context.node);
   if (!fn) return;
-  const target = ancestor(context.node, (current): current is Node => current.parent === fn.body);
+  const target = enclosingStatement(context.node);
   const parameter = fn.parameters[0]?.name;
   const isAsync = (ts.getModifiers(fn) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
-  if (!target || !ts.isExpressionStatement(target) || !parameter || !ts.isIdentifier(parameter) || !isAsync) return;
+  if (
+    !target ||
+    target.parent !== fn.body ||
+    !ts.isExpressionStatement(target) ||
+    !parameter ||
+    !ts.isIdentifier(parameter) ||
+    !isAsync
+  )
+    return;
   const statement = `await ${parameter.text}${receiver}("${LOCK_TIMEOUT_SQL}");`;
   const start = target.getStart();
   const inline = Boolean(context.text.slice(lineStart(context.text, start), start).trim());

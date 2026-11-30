@@ -149,6 +149,21 @@ describe('Postgres locking rules', () => {
     );
   });
 
+  test('multi-index drops retain the exemption only when every target is proven new', () => {
+    const fresh =
+      'CREATE TABLE public.fresh (a int); CREATE INDEX i ON public.fresh (a); CREATE INDEX j ON public.fresh (a);';
+    assert.deepEqual(rules(checkSql(`${fresh} DROP INDEX public.i, public.j;`)), []);
+    assert.deepEqual(rules(checkSql(`${fresh} DROP INDEX public.i, old.j;`)), [
+      'migration-index-not-concurrent',
+      'migration-missing-lock-timeout',
+    ]);
+    // Without the actual search_path an unqualified reference cannot establish the same identity.
+    assert.deepEqual(rules(checkSql(`${fresh} DROP INDEX i;`)), [
+      'migration-index-not-concurrent',
+      'migration-missing-lock-timeout',
+    ]);
+  });
+
   test('masrmart-style file with SET lock_timeout is silent for that rule', () => {
     const findings = checkSql(fixture('prisma-lock-timeout.sql'), 'prisma');
     assert.deepEqual(only(findings, 'migration-missing-lock-timeout'), []);
@@ -239,6 +254,7 @@ describe('Postgres locking rules', () => {
       ["SET lock_timeout = '5s';\nSET lock_timeout TO DEFAULT;", 3],
       ["SET lock_timeout = '5s';\nSELECT pg_catalog.set_config('lock_timeout', '0 min', false);", 3],
       ["SELECT set_config('lock_timeout', '0', false);", 2],
+      ["SET lock_timeout = '500us';", 2],
       ["SET LOCAL lock_timeout = '5s';", 2],
       ["BEGIN;\nSET LOCAL lock_timeout = '5s';\nCOMMIT;", 4],
       ["BEGIN;\nSET lock_timeout = '5s';\nROLLBACK;", 4],
@@ -254,6 +270,7 @@ describe('Postgres locking rules', () => {
     }
     for (const configuration of [
       "SET lock_timeout = '5s';",
+      "SET lock_timeout = '900us';",
       "SELECT pg_catalog.set_config('lock_timeout', '5s', false);",
       "BEGIN;\nSET LOCAL lock_timeout = '5s';",
       "BEGIN;\nSET lock_timeout = '5s';\nCOMMIT;",
@@ -266,6 +283,28 @@ describe('Postgres locking rules', () => {
         configuration,
       );
     }
+  });
+
+  test('local timeout scope ends at its Knex transaction callback', () => {
+    const migration = (outer: string, local: string) =>
+      [
+        'export const config = { transaction: false };',
+        'export async function up(knex) {',
+        outer,
+        `  await knex.transaction(async (trx) => { await trx.raw("SET LOCAL lock_timeout = '${local}'"); });`,
+        "  await knex.transaction(async (trx) => { await trx.raw('ALTER TABLE orders ADD COLUMN note text'); });",
+        '}',
+      ].join('\n');
+    const timeoutRule = 'migration-missing-lock-timeout';
+    assert.deepEqual(
+      only(checkCode(migration('', '5s'), '20260101_setup.ts'), timeoutRule).map(({ line }) => line),
+      [5],
+    );
+    const ownSetting = migration('', '0').replace(
+      "await trx.raw('ALTER TABLE",
+      `await trx.raw("SET LOCAL lock_timeout = '2s'"); await trx.raw('ALTER TABLE`,
+    );
+    assert.deepEqual(only(checkCode(ownSetting, '20260101_setup.ts'), timeoutRule), []);
   });
 
   test('k12-style create-table-then-index is silent', () => {

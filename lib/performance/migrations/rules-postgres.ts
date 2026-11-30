@@ -82,7 +82,14 @@ function concurrentIndexSql(operation: MigrationOperation): string | null {
 
 // DROP INDEX names no table; it is only known when an earlier scanned migration created the index.
 function isDropOfUnknownIndex(operation: MigrationOperation): boolean {
-  return operation.kind === 'drop-index' && !operation.table && !operation.concurrent && Boolean(operation.index);
+  return (
+    operation.kind === 'drop-index' &&
+    !operation.table &&
+    !operation.concurrent &&
+    Boolean(operation.index) &&
+    !operation.createdInSameUnit &&
+    !operation.emptiedInSameUnit
+  );
 }
 
 function indexNotConcurrent(operation: MigrationOperation, unit: MigrationUnit): MigrationFinding | null {

@@ -98,6 +98,8 @@ export interface OperationInit extends OperationPosition {
   builder?: boolean;
   /** An explicit `BEGIN` or transaction wrapper in the migration itself. */
   explicitTransaction?: boolean;
+  /** Source position of the framework callback that owns this transaction. */
+  transactionScope?: number;
   onlyParent?: boolean;
   command?: string;
   subtype?: string;

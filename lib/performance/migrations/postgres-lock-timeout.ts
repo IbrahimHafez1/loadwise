@@ -41,7 +41,14 @@ function applySavepoint(
 export function* operationsWithoutLockTimeout(operations: MigrationOperation[]): Generator<MigrationOperation> {
   let settings: TimeoutSettings = { session: 'unknown' };
   let transaction: TimeoutTransaction | undefined;
+  let activeCallback: number | undefined;
   for (const operation of operations) {
+    if (operation.transactionScope !== activeCallback) {
+      // A separate callback may check out a different connection.
+      settings = { session: 'unknown' };
+      transaction = undefined;
+      activeCallback = operation.transactionScope;
+    }
     if (operation.kind === 'transaction-end' || !operation.inTransaction) {
       settings = operation.transactionRollback && transaction ? transaction.initial : { session: settings.session };
       transaction = undefined;

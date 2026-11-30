@@ -166,13 +166,12 @@ export function tableArgument(node: Node | undefined) {
   return stringArgument(value);
 }
 
-export function isInsideTransactionCallback(node: Node, upFunction: Node) {
+export function transactionCallbackScope(node: Node, upFunction: Node): number | undefined {
   for (let current: Node | undefined = node.parent; current && current !== upFunction; current = current.parent) {
     if (!isFunctionLike(current) || !ts.isCallExpression(current.parent)) continue;
     const parts = calleeParts(current.parent);
-    if (parts?.method === 'transaction') return true;
+    if (parts?.method === 'transaction') return current.getStart();
   }
-  return false;
 }
 
 // Parses a raw SQL default (TypeORM `default`, `Sequelize.literal`, `knex.raw`) into an expression

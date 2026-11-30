@@ -14,14 +14,32 @@ const MILLISECONDS_PER_UNIT: Record<string, number> = {
   d: 86400000,
 };
 
+const NEXT_SMALLER_UNIT_MS: Record<string, number | undefined> = {
+  ms: MILLISECONDS_PER_UNIT.us,
+  s: MILLISECONDS_PER_UNIT.ms,
+  min: MILLISECONDS_PER_UNIT.s,
+  h: MILLISECONDS_PER_UNIT.min,
+  d: MILLISECONDS_PER_UNIT.h,
+};
+const MAX_POSTGRES_INTEGER = 2_147_483_647;
+
+function roundToEven(value: number): number {
+  const floor = Math.floor(value);
+  return value - floor === 0.5 && floor % 2 === 0 ? floor : Math.round(value);
+}
+
 function timeoutValue(node: PgStatementNode | undefined): LockTimeout['value'] {
   const constant = node?.A_Const;
   const value = constant?.sval?.sval ?? constant?.fval?.fval ?? (constant?.ival ? String(constant.ival.ival ?? 0) : '');
   const duration = /^\s*([+-]?\d+(?:\.\d+)?)\s*(us|ms|s|min|h|d)?\s*$/.exec(value);
   if (!duration) return 'unknown';
-  const milliseconds = Number(duration[1]) * MILLISECONDS_PER_UNIT[duration[2] ?? 'ms'];
-  if (milliseconds === 0) return 'disabled';
-  return Number.isFinite(milliseconds) && milliseconds >= 1 ? 'enabled' : 'unknown';
+  const unit = duration[2];
+  const milliseconds = Number(duration[1]) * MILLISECONDS_PER_UNIT[unit ?? 'ms'];
+  const smallerUnit = unit && NEXT_SMALLER_UNIT_MS[unit];
+  const converted = smallerUnit ? roundToEven(milliseconds / smallerUnit) * smallerUnit : milliseconds;
+  const timeout = roundToEven(converted);
+  if (timeout === 0) return 'disabled';
+  return timeout > 0 && timeout <= MAX_POSTGRES_INTEGER ? 'enabled' : 'unknown';
 }
 
 export function variableSettings(statement: VariableSetStmt): Settings {
