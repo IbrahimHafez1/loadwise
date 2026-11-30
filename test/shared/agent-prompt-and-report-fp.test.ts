@@ -95,6 +95,12 @@ test('CLI smoke: loadwise agent prompt and loadwise report-fp run without networ
   });
   assert.equal(badCheckers.status, 2);
 
+  const hotfixRef = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--changed-since', 'release/v1+hotfix'], {
+    encoding: 'utf8',
+  });
+  assert.equal(hotfixRef.status, 0);
+  assert.ok(hotfixRef.stdout.includes('--changed-since release/v1+hotfix'));
+
   const badRef = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--changed-since', 'main && id'], {
     encoding: 'utf8',
   });

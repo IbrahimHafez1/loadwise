@@ -77,7 +77,13 @@ function matchesCleanupTarget(cleanupCall: CallExpression, registration: CallExp
   const [cleanEvent, cleanHandler] = cleanupCall.arguments;
   const [regEvent, regHandler] = registration.arguments;
   if (!cleanEvent || !regEvent) return false;
-  if (ts.skipOuterExpressions(cleanEvent).getText() !== ts.skipOuterExpressions(regEvent).getText()) return false;
+  const cleanupEvent = ts.skipOuterExpressions(cleanEvent);
+  const registrationEvent = ts.skipOuterExpressions(regEvent);
+  const sameEvent =
+    ts.isStringLiteralLike(cleanupEvent) && ts.isStringLiteralLike(registrationEvent)
+      ? cleanupEvent.text === registrationEvent.text
+      : cleanupEvent.getText() === registrationEvent.getText();
+  if (!sameEvent) return false;
   if (cleanHandler && regHandler) {
     return ts.skipOuterExpressions(cleanHandler).getText() === ts.skipOuterExpressions(regHandler).getText();
   }

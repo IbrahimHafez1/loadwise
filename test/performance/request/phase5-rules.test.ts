@@ -345,10 +345,11 @@ test('node-event-listener-leak ignores lifecycle hooks cleaned up by a sibling u
       scroller.addEventListener('scroll', onScroll);
     });
     onBeforeUnmount(() => {
-      scroller.removeEventListener('scroll', onScroll);
+      scroller.removeEventListener("scroll", onScroll);
     });
   }`;
   assert.equal(lint(source).filter((finding) => finding.ruleId === 'node-event-listener-leak').length, 0);
+  assert.equal(findingsFor(source.replace('"scroll"', '"resize"'), 'node-event-listener-leak').length, 1);
 
   const unrelatedCleanup = `declare function onMounted(fn: () => void): void;
   declare function onBeforeUnmount(fn: () => void): void;

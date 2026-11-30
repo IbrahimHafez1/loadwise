@@ -11,7 +11,7 @@ interface AgentPromptOptions {
 
 const promptUsage = 'Usage: loadwise agent prompt [--pr] [--changed-since git-ref] [--checkers perf,rel] [--report-fp]';
 const checkersRe = /^[a-z0-9]+(,[a-z0-9]+)*$/i;
-const changedSinceRe = /^[\w./~^@{}-]+$/;
+const changedSinceRe = /^[\w./~^@{}+-]+$/;
 
 /** Builds the copy-pasteable AI review prompt grounded in Loadwise's highest-signal workflow. */
 function buildAgentPrompt(options: AgentPromptOptions = {}): string {
