@@ -261,6 +261,7 @@ test('a replacement duplicate group cannot inherit a stale occurrence dismissal'
     assert.equal(scan(['A', 'B'], '// unrelated header\n').length, 1);
     assert.equal(scan(['B']).length, 1);
     assert.equal(scan(['B', 'C']).length, 2);
+    assert.equal(scan(['C', 'B']).length, 2);
     await store.remove(store.entries());
   }
 });

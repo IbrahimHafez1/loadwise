@@ -4,6 +4,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as ts from 'typescript';
+import { innermostNodeAt } from '../shared/fix/fix-hunks.js';
 import { pathToFileURL } from 'node:url';
 import { DiagnosticSeverity } from 'vscode-languageserver';
 import type { Diagnostic, DiagnosticRelatedInformation, Position, Range } from 'vscode-languageserver';
@@ -401,10 +403,30 @@ function publishedFinding(
   return { filename: site.filename, uri: site.uri, diagnostic, anchor };
 }
 
+function enclosingNames(source: ts.SourceFile | undefined, line: number, column: number): string[] {
+  if (!source) return [];
+  const start = source.getLineStarts()[line - 1];
+  if (start === undefined) return [];
+  const names: string[] = [];
+  for (let node = innermostNodeAt(ts, source, start + column - 1); node; node = node.parent) {
+    if (
+      ts.isFunctionLike(node) ||
+      ts.isClassLike(node) ||
+      ts.isModuleDeclaration(node) ||
+      ts.isVariableDeclaration(node) ||
+      ts.isPropertyAssignment(node)
+    ) {
+      if (node.name) names.push(node.name.getText(source));
+    }
+  }
+  return names;
+}
+
 function identifyOccurrences(
   matches: DiagnosticAnchor[],
   options: PublishOptions,
   savedLines: Map<string, string[]>,
+  parsedSources: Map<string, ts.SourceFile>,
 ): void {
   if (matches.length === 1) {
     matches[0].dismissal.occurrence = '1/1';
@@ -412,8 +434,15 @@ function identifyOccurrences(
   }
   matches.sort((left, right) => left.line - right.line || left.column - right.column);
   const file = matches[0].dismissal.file;
+  if (!parsedSources.has(file) && /\.[cm]?[jt]sx?$/i.test(file)) {
+    const document = options.documentFor(file);
+    const text = document && !document.isDirty ? document.getText() : (savedLines.get(file) ?? []).join('\n');
+    parsedSources.set(file, ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+  }
+  const source = parsedSources.get(file);
   const contexts = matches.map(({ line, column }) =>
     JSON.stringify([
+      enclosingNames(source, line, column),
       flaggedLineText(file, line - 1, options, savedLines),
       column,
       flaggedLineText(file, line + 1, options, savedLines),
@@ -453,7 +482,8 @@ function buildDiagnostics(
     if (matches) matches.push(anchor);
     else matchingLines.set(key, [anchor]);
   }
-  for (const matches of matchingLines.values()) identifyOccurrences(matches, options, savedLines);
+  const parsedSources = new Map<string, ts.SourceFile>();
+  for (const matches of matchingLines.values()) identifyOccurrences(matches, options, savedLines, parsedSources);
   return entries.filter(({ anchor }) => !options.isDismissed?.(anchor.dismissal));
 }
 
