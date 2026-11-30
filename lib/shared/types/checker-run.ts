@@ -8,6 +8,7 @@ export interface ChildRun {
   stdout: string;
   stderr: string;
   hasAutomaticFixes?: true;
+  notApplicable?: 'no-frontend-sources';
 }
 
 /** What `loadwise check` hands each pillar. */
@@ -25,8 +26,6 @@ export interface PillarDefinition {
   name: Pillar;
   title: string;
   jsonKey: PillarName;
-  /** Set when running nothing is normal for some projects, so a missing run is not a failed scan. */
-  optional?: boolean;
   ruleIds(): ReadonlySet<string>;
   /** The folder the checker's finding paths are relative to. */
   findingRoot(directory: string): string;

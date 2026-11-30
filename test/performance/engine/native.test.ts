@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { tempDirectory } from '../../shared/temp-project.js';
+import { tempDirectory, tempProject } from '../../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import type { Node } from 'typescript';
 import type { Finding } from '../../../lib/shared/types.js';
@@ -19,6 +19,32 @@ try {
 } catch {
   skip = 'optional native compiler is absent';
 }
+
+test('array binding holes preserve per-item and invariant JSON checks on both engines', { skip }, (context) => {
+  const directory = tempProject(context, {
+    'tsconfig.json': '{"compilerOptions":{"allowJs":true},"files":["rows.cjs"]}',
+    'rows.cjs': [
+      'exports.changed = (rows, expected) => rows.filter(([, value]) =>',
+      '  JSON.stringify(value) !==',
+      '  JSON.stringify(expected));',
+    ].join('\n'),
+  });
+  for (const engine of ['native', 'js']) {
+    const scan = spawnSync(process.execPath, [bin, 'perf', '--engine', engine, '--json'], {
+      cwd: directory,
+      encoding: 'utf8',
+    });
+    assert.equal(scan.status, 1, scan.stderr);
+    const report: { findings: Finding[]; skippedFiles?: unknown[] } = JSON.parse(scan.stdout);
+    assert.deepEqual(report.skippedFiles ?? [], []);
+    const findings = report.findings.filter((finding) => finding.ruleId === 'json-stringify-in-loop');
+    assert.deepEqual(
+      findings.map((finding) => finding.line),
+      [3],
+      engine,
+    );
+  }
+});
 
 // Nodes of the native SDK carry the index of their slot in the encoded syntax tree.
 function nativeIndexOf(node: Node): number {

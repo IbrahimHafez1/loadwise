@@ -213,8 +213,12 @@ const noFrontendNote = (directory: string): string =>
 // A project of plain markup has no tsconfig.json; the checker then reads its markup files alone.
 function runAccessibilityChecker(options: PillarRunOptions): Promise<ChildRun | undefined> {
   if (!hasFrontendSourcesInWorkspaces(options.directory, options.workspaces)) {
-    console.error(noFrontendNote(options.directory));
-    return Promise.resolve(undefined);
+    return Promise.resolve({
+      code: 0,
+      stdout: '',
+      stderr: noFrontendNote(options.directory) + '\n',
+      notApplicable: 'no-frontend-sources',
+    });
   }
   const { directory, flags, workspaces, relative } = options;
   const workspaceFlags = workspaces.flatMap((selector: string) => ['--workspace', selector]);
@@ -308,7 +312,6 @@ const pillars: PillarDefinition[] = [
     name: 'a11y',
     title: 'Accessibility',
     jsonKey: 'accessibility',
-    optional: true,
     ruleIds: () => rulesByPillar.accessibility.knownRules,
     findingRoot: () => process.cwd(),
     run: (options: PillarRunOptions) => runAccessibilityChecker(options),
@@ -454,7 +457,8 @@ async function runSharedSourceCheck(
     const report = envelope[pillar.jsonKey];
     if (!report) return undefined;
     const own: ChildRun = {
-      ...report,
+      code: report.code,
+      stdout: report.stdout,
       stderr: index ? '' : run.stderr,
       ...(!index && run.hasAutomaticFixes && { hasAutomaticFixes: true }),
     };

@@ -345,8 +345,8 @@ test('changed-line scans leave stale counts unknown for every checker', (context
       scan.stdout,
     );
     // Accessibility skips a project without frontend sources, which leaves its report null.
-    for (const report of Object.values(reports)) {
-      if (!report) continue;
+    for (const [checker, report] of Object.entries(reports)) {
+      if (checker === '_coverage' || !report) continue;
       assert.equal(report.baselineHidden, 0);
       assert.equal(report.baselineStale, null);
     }

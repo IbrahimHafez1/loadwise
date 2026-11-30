@@ -231,7 +231,11 @@ test('findings and skippedFiles survive a child that exits 2 for skipped files',
   const root = skippedFileProject(context);
   const json = loadwise(root, ['check', '--only', 'perf,sec', '--json']);
   assert.equal(json.code, 2, json.stderr);
-  const { performance, security } = JSON.parse(json.stdout);
+  const { performance, security, _coverage } = JSON.parse(json.stdout);
+  assert.deepEqual(_coverage, {
+    performance: { status: 'incomplete', exitCode: 2 },
+    security: { status: 'incomplete', exitCode: 2 },
+  });
   assert.ok(performance.findings.length >= 1);
   assert.equal(performance.skippedFiles.length, 1);
   assert.equal(performance.skippedFiles[0].file.endsWith('broken.ts'), true);

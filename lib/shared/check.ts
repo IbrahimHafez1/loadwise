@@ -358,7 +358,7 @@ async function scanForFixes(
   for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
   const projectRoot = realTarget(options.directory);
   return options.selected.flatMap((pillar, index) => {
-    if (!runs[index] && pillar.optional) return [];
+    if (runs[index]?.notApplicable) return [];
     if (!runs[index] && !projectConfig(options.directory)) {
       throw new Error(
         `No tsconfig.json or jsconfig.json in ${options.directory}, so the ${pillar.title} checker cannot run. Run loadwise fix from the project folder, or add a tsconfig.json or jsconfig.json there. No fixes applied.`,
@@ -399,7 +399,7 @@ async function scanForFixes(
 function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], exitCode: number): void {
   const { selected } = options;
   const hasAutomaticFixes = runs.some((run) => run?.hasAutomaticFixes);
-  let complete = exitCode !== invalidInputCode && selected.every((pillar, index) => runs[index] || pillar.optional);
+  let complete = exitCode !== invalidInputCode && runs.every((run) => run !== undefined && run !== null);
   let preview = hasAutomaticFixes && complete ? previewCommand(options) : undefined;
   if (preview && !hasCompleteFixCoverage(options)) {
     complete = false;
@@ -409,13 +409,17 @@ function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], 
   selected.forEach((pillar, index) => {
     const run = runs[index];
     if (!run) return;
+    if (run.notApplicable) {
+      process.stderr.write(terminalSafe(run.stderr));
+      return;
+    }
     if (printedSection) console.log();
     printSection(pillar.title, run, Boolean(preview) || !complete);
     printedSection = true;
   });
   if (preview) console.log(`\nPreview automatic fixes:\n${preview}`);
   else if (hasAutomaticFixes && complete)
-    console.log('\nUse the fix commands shown above to keep this scan’s filters.');
+    console.log('\nUse the fix commands shown above to keep this scanâ€™s filters.');
   else if (hasAutomaticFixes) console.log('\nResolve the incomplete scan before previewing automatic fixes.');
   else if (complete && exitCode === thresholdMetCode)
     console.log('\nReview the findings above. Run npx loadwise explain <rule-id> for rule details.');
@@ -436,12 +440,26 @@ async function runCheck(
   const runs = await scanCheck(options);
   const exitCode = combinedExitCode(runs);
   const parsedReports = format === 'text' ? [] : runs.map((run) => parsedReport(run));
-  const reports = selected.map((pillar, index): [string, ChildRun | CheckerReport | null] => {
-    if (format !== 'text') return [pillar.jsonKey, parsedReports[index]];
+  const reports: Record<string, ChildRun | CheckerReport | null> = {};
+  const coverage: Record<
+    string,
+    { status: 'not-applicable'; reason: string } | { status: 'incomplete'; exitCode: number }
+  > = {};
+  selected.forEach(({ jsonKey }, index) => {
     const run = runs[index];
-    return [pillar.jsonKey, run ? { code: run.code, stdout: run.stdout, stderr: run.stderr } : null];
+    if (run?.notApplicable) {
+      reports[jsonKey] = null;
+      coverage[jsonKey] = { status: 'not-applicable', reason: run.notApplicable };
+      return;
+    }
+    reports[jsonKey] =
+      format === 'text'
+        ? ((run && { code: run.code, stdout: run.stdout, stderr: run.stderr }) ?? null)
+        : parsedReports[index];
+    if (run && run.code === invalidInputCode && parsedReports[index])
+      coverage[jsonKey] = { status: 'incomplete', exitCode: run.code };
   });
-  const report = Object.fromEntries(reports);
+  const report = Object.keys(coverage).length ? { ...reports, _coverage: coverage } : reports;
   if (format === 'text') {
     printCheckTextReport(options, runs, exitCode);
   } else {

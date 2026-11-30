@@ -117,6 +117,50 @@ test('accounts for failed and previously applied IDs, clean scans, and unavailab
   assert.equal(project.run('scan.json', 'history.json').status, 0);
 });
 
+test('a legacy null or a partially analyzed report remains incomplete even when every known finding is reviewed', (context) => {
+  const project = fixture(context);
+  project.write('outcomes.json', { outcomes: [decisions[0]] });
+  const performance = { findings: [lookup] };
+  for (const [scan, checker] of [
+    [{ performance, accessibility: null }, 'a11y'],
+    [{ performance, _coverage: { performance: { status: 'incomplete', exitCode: 2 } } }, 'perf'],
+    [{ performance: { ...performance, skippedFiles: [{ file: 'routes.ts', reason: 'unreadable' }] } }, 'perf'],
+  ] as const) {
+    project.write('scan.json', scan);
+    const result = project.run('scan.json');
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.reviewed, 1);
+    assert.deepEqual(report.unavailable, [{ source: 'scan.json', checker }]);
+  }
+});
+
+test('standalone polyglot reports preserve numeric skipped file counts', (context) => {
+  const project = fixture(context);
+  project.write('outcomes.json', { outcomes: [] });
+  for (const skippedFiles of [0, 2]) {
+    project.write('scan.json', { checker: 'perf', findings: [], skippedFiles });
+    assert.equal(project.run('scan.json').status, skippedFiles ? 1 : 0);
+  }
+});
+
+test('unsupported skip reasons and coverage for missing or mismatched checkers fail validation', (context) => {
+  const project = fixture(context);
+  project.write('outcomes.json', { outcomes: [] });
+  const backend = { status: 'not-applicable', reason: 'no-frontend-sources' };
+  for (const report of [
+    { performance: { findings: [] }, _coverage: { accessibility: backend } },
+    { security: null, _coverage: { security: backend } },
+    { accessibility: null, _coverage: { accessibility: { ...backend, reason: 'failed' } } },
+    { accessibility: { findings: [] }, _coverage: { accessibility: backend } },
+    { accessibility: null, _coverage: null },
+    { accessibility: null, _coverage: { accessibility: { ...backend, exitCode: 2 } } },
+  ]) {
+    project.write('scan.json', report);
+    assert.equal(project.run('scan.json').status, 2);
+  }
+});
+
 test('unreadable inputs, wrong document shapes and ambiguous finding identifiers fail as input errors', (context) => {
   const project = fixture(context);
   project.write('outcomes.json', { outcomes: [] });

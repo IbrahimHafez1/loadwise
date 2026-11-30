@@ -175,6 +175,8 @@ export type NativeAst = Pick<TypeScriptModule, 'SyntaxKind' | 'NodeFlags' | 'Scr
  */
 export type NativeGuards = Pick<
   TypeScriptModule,
+  | 'isOmittedExpression'
+  | 'isBindingElement'
   | 'isBinaryExpression'
   | 'isPrefixUnaryExpression'
   | 'isPostfixUnaryExpression'

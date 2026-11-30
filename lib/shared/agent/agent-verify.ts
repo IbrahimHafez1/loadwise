@@ -33,6 +33,7 @@ interface HistoryEntry {
 
 interface VerifyState {
   expected: Map<string, ExpectedFinding>;
+  notApplicable: { source: string; checker: string; reason: string }[];
   unavailable: { source: string; checker: string }[];
   failedApplications: FailedApplication[];
   history: HistoryEntry[];
@@ -53,6 +54,7 @@ interface CoverageResult {
   unexpected: FindingIdentity[];
   invalid: InvalidOutcome[];
   unavailable: VerifyState['unavailable'];
+  notApplicable?: VerifyState['notApplicable'];
   failedApplications: FailedApplication[];
   history: HistoryEntry[];
   saved?: number;
@@ -175,7 +177,47 @@ function recordStandaloneScan(report: JsonRecord, source: string, state: VerifyS
     if (!checker || findings.some((finding: unknown) => checkerNamed(declaredChecker(finding)) === undefined))
       throw new Error(source + ' needs --checker perf|rel|maint|sec|a11y for an unlabelled standalone scan.');
   }
+  if (hasSkippedFiles(report, source)) state.unavailable.push({ source, checker });
   recordFindings(findings, source + '.findings', state, checker);
+}
+
+function hasSkippedFiles(report: JsonRecord, source: string): boolean {
+  const skipped = report.skippedFiles;
+  if (skipped === undefined) return false;
+  if (typeof skipped === 'number' && Number.isSafeInteger(skipped) && skipped >= 0) return skipped > 0;
+  if (Array.isArray(skipped)) return skipped.length > 0;
+  throw new Error(source + '.skippedFiles must be a nonnegative count or an array.');
+}
+
+function recordCombinedScan(report: JsonRecord, source: string, state: VerifyState): void {
+  const coverage = report._coverage === undefined ? {} : report._coverage;
+  if (!isRecord(coverage) || Object.keys(coverage).some((name) => !checkerNamed(name) || !Object.hasOwn(report, name)))
+    throw new Error(source + ' declares coverage for an unknown or absent checker.');
+  for (const [name, result] of Object.entries(report)) {
+    if (name === '_coverage') continue;
+    const checker = checkerNamed(name);
+    if (!checker) throw new Error(source + ' has an unrecognized checker: ' + name);
+    const detail = coverage[name];
+    if (detail !== undefined) {
+      if (!isRecord(detail)) throw new Error(source + ' has invalid coverage for ' + name);
+      if (
+        detail.status === 'not-applicable' &&
+        detail.reason === 'no-frontend-sources' &&
+        !('exitCode' in detail) &&
+        checker === 'a11y' &&
+        result === null
+      ) {
+        state.notApplicable.push({ source, checker, reason: detail.reason });
+        continue;
+      }
+      if (detail.status !== 'incomplete' || !Number.isInteger(detail.exitCode) || Number(detail.exitCode) < 2)
+        throw new Error(source + ' has invalid coverage for ' + name);
+    }
+    if (result === null || detail !== undefined || (isRecord(result) && hasSkippedFiles(result, source + '.' + name)))
+      state.unavailable.push({ source, checker });
+    if (result !== null)
+      recordFindings(isRecord(result) ? result.findings : undefined, source + '.' + name + '.findings', state, checker);
+  }
 }
 
 function recordReport(report: unknown, source: string, state: VerifyState, selectedChecker?: string): void {
@@ -186,6 +228,7 @@ function recordReport(report: unknown, source: string, state: VerifyState, selec
   const isStandalone = 'findings' in report;
   if ([isHistory, isFix, isScan, isStandalone].filter(Boolean).length !== 1)
     throw new Error(source + ' must contain one scan, fix or history report.');
+  if ('_coverage' in report && !isScan) throw new Error(source + ' declares coverage outside a combined scan.');
   if (isStandalone) {
     recordStandaloneScan(report, source, state, selectedChecker);
     return;
@@ -198,13 +241,7 @@ function recordReport(report: unknown, source: string, state: VerifyState, selec
     recordFixRun(report, source, state);
     return;
   }
-  for (const [name, result] of Object.entries(report)) {
-    const checker = checkerNamed(name);
-    if (!checker) throw new Error(source + ' has an unrecognized checker: ' + name);
-    if (result === null) state.unavailable.push({ source, checker });
-    else
-      recordFindings(isRecord(result) ? result.findings : undefined, source + '.' + name + '.findings', state, checker);
-  }
+  recordCombinedScan(report, source, state);
 }
 
 function hasEvidence(value: unknown): boolean {
@@ -251,6 +288,7 @@ function reviewCoverage(state: VerifyState, outcomes: readonly unknown[]): Cover
     unexpected,
     invalid,
     unavailable: state.unavailable,
+    ...(state.notApplicable.length > 0 && { notApplicable: state.notApplicable }),
     failedApplications: state.failedApplications,
     history: state.history,
   };
@@ -286,7 +324,13 @@ function runAgentVerify(args: string[]): number {
     isRecord(outcomesDocument) ? outcomesDocument.outcomes : undefined,
     values.outcomes + '.outcomes',
   );
-  const state: VerifyState = { expected: new Map(), unavailable: [], failedApplications: [], history: [] };
+  const state: VerifyState = {
+    expected: new Map(),
+    notApplicable: [],
+    unavailable: [],
+    failedApplications: [],
+    history: [],
+  };
   for (const report of positionals) recordReport(readJson(report), report, state, selectedChecker);
   const result = reviewCoverage(state, outcomes);
   if (values.save && result.complete) {
