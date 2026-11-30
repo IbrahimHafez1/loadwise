@@ -22,7 +22,7 @@ export async function transfer(pool: Pool, fromId: string, toId: string, amount:
 }
 ```
 
-With **Node.js 22+**, run `npx loadwise check` locally—no config file, no API key, no network upload by default (opt-in crash reporting stays off unless you run `npx loadwise --report-crashes check`, set `LOADWISE_CRASH_REPORTS=1`, or configure a valid `LOADWISE_SENTRY_DSN`), and your source files stay untouched. This excerpt focuses on the reliability checker.
+With **Node.js 22.13.0 or later**, run `npx loadwise check` locally—no config file, no API key, no network upload by default (opt-in crash reporting stays off unless you run `npx loadwise --report-crashes check`, set `LOADWISE_CRASH_REPORTS=1`, or configure a valid `LOADWISE_SENTRY_DSN`), and your source files stay untouched. This excerpt focuses on the reliability checker.
 
 ```text
 $ npx loadwise check --only rel
@@ -82,7 +82,7 @@ See the **[corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob
 
 ## Install & Quick Start
 
-Use Node.js 22 or later. Install Loadwise in the project with `npm install --save-dev loadwise`, or use `npx` for a one-off run.
+Use Node.js 22.13.0 or later. Install Loadwise in the project with `npm install --save-dev loadwise`, or use `npx` for a one-off run.
 
 ```sh
 npx loadwise check                            # scan the project
@@ -92,7 +92,7 @@ npx loadwise fix                              # preview automatic edits
 
 Run `npx loadwise fix --apply` to apply the automatic edits. To work on local changes only, use `npx loadwise check --uncommitted` and `npx loadwise fix --uncommitted`. Use `npx loadwise --version` to see the installed version.
 
-If Loadwise caught a bug in your project, [give it a star on GitHub](https://github.com/IbrahimHafez1/loadwise). If a warning missed the mark, [report the false positive](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml) with the rule ID and a small example. To contribute code or docs, [pick a good first issue](https://github.com/IbrahimHafez1/loadwise/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22).
+After your first scan, [share a useful finding or a false positive](https://github.com/IbrahimHafez1/loadwise/issues/203). One rule ID and a sentence about what you fixed or why the code was safe are enough. If Loadwise helped, [give it a star on GitHub](https://github.com/IbrahimHafez1/loadwise). To contribute code or docs, [pick a good first issue](https://github.com/IbrahimHafez1/loadwise/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22).
 
 **With an AI coding agent**, say **“Run Loadwise”** in your project chat. The agent runs the installed CLI directly, verifies findings against callers and tests, and asks before making edits. [Active-agent workflow and optional MCP setup](#using-loadwise-with-an-active-coding-agent)
 

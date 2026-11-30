@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Loadwise now requires Node.js 22.13.0 or later for the CLI and its bundled checkers.
 - The CLI groups everyday checks, fixes, and rule explanations in help. Unified fixes accept a project directory, project configuration, workspace selection, changed-line filters, and individual finding IDs. Bare `loadwise fix` previews automatic edits and prints a matching apply command. Use `--apply` to write automatic edits and `--uncommitted` on checks or fixes to select local changes since HEAD.
 
 - Human-readable checks show the active scope and separate finding locations from their explanations. Fix previews show line-numbered diffs, and summaries group proposed edits, applied edits, and findings that need review. The README demo follows a check, preview, apply, and rescan.
@@ -29,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Recognize Fastify request lifecycle hooks and aliased or namespaced NestJS route decorators in per-request checks. This lets existing diagnostics catch work such as loading an unbounded list on a request path.
 - Combined JSON reports identify accessibility checks that do not apply to a project without frontend sources. Agent verification accepts that skip and reports incomplete coverage when a checker fails or skips files.
 - The native performance checker handles omitted elements in array destructuring when analyzing JSON serialization in callbacks.
+- The numeric sort-to-reduction fix requires review because sparse arrays and NaN values can change the result.
 - Detect Angular RxJS subscriptions that can outlive component destruction when a flattening operator follows teardown. Keep Vue mount warnings visible when an unmount callback is empty.
 - The performance checker recognizes a fresh Node.js socket allocated for each loop iteration and deliberate bulk registrations in a listener registry, clearing false `node-event-listener-leak` warnings for these patterns.
 - Detect server-only environment reads in Next.js client files when the access uses optional chaining, whitespace or a static bracket key.

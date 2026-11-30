@@ -76,6 +76,39 @@ test('bare fix previews automatic edits and --apply writes them while listing in
   assert.deepEqual(report.pendingReview, []);
 });
 
+test('numeric sort suggestions require review before the reduction can be selected', (context) => {
+  const source = 'export function minimum(scores: number[]) { return [...scores].sort((a, b) => a - b)[0]; }';
+  const { run, read } = project(context, {
+    'tsconfig.json': '{"compilerOptions":{"strict":true,"target":"ES2022"},"files":["scores.ts"]}',
+    'scores.ts': source,
+  });
+  const rule = 'numeric-sort-for-extreme';
+  const options = ['fix', '--only', 'perf', '--rule', rule, '--json'];
+  const reportFor = (...args: string[]) => {
+    const result = run(...options, ...args);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(read('scores.ts'), source);
+    return JSON.parse(result.stdout);
+  };
+  const preview = reportFor();
+  assert.deepEqual(preview.applied, []);
+  assert.equal(preview.pendingReview.length, 1);
+  const [finding] = preview.pendingReview;
+  assert.equal(finding.ruleId, rule);
+  assert.equal(finding.fix.requiresReview, true);
+  assert.match(finding.fix.note, /holes.*NaN/);
+
+  const applied = reportFor('--apply');
+  assert.deepEqual(applied.applied, []);
+  assert.deepEqual(applied.pendingReview, preview.pendingReview);
+
+  const selected = reportFor('--id', finding.id, '--dry-run');
+  assert.equal(selected.dryRun, true);
+  assert.equal(selected.applied.length, 1);
+  assert.equal(selected.applied[0].id, finding.id);
+  assert.match(selected.applied[0].fix.changes[0].after, /scores\.reduce/);
+});
+
 test('a skipped or failed checker stops the batch before any source edit', (context) => {
   const brokenConfigs: { files: FileMap; reason: RegExp }[] = [
     {

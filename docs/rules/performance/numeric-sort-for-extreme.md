@@ -14,7 +14,7 @@ A numeric comparison sort on a private copy, or a nonmutating numeric sort, is u
 
 ## How to review or fix
 
-Preserve empty input, NaN, sparse inputs and signed-zero semantics when applicable.
+The suggested edit requires review. Confirm that every array slot holds a number and that no value is NaN before replacing the sort with a reduction. For example, a hole in the first slot can make the reduction return undefined even when the sorted copy starts with a number.
 
 ## Configuration
 
