@@ -83,7 +83,9 @@ function updatesOtherCounter(
     ts.isPropertyAccessExpression(counter) &&
     counter.expression.kind === ts.SyntaxKind.ThisKeyword &&
     counter.name.text !== receiver.name.text &&
-    !hasDeclaredAccessor(counter, checker)
+    !!checker.getSymbolAtLocation(counter.name)?.declarations?.length &&
+    !hasDeclaredAccessor(counter, checker) &&
+    (checker.getTypeAtLocation(counter).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike)) !== 0
   );
 }
 

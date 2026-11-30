@@ -63,13 +63,14 @@ function enclosingHookCallback(node: Node): Node | undefined {
   return undefined;
 }
 
-function hasListenerCleanup(scope: Node): boolean {
+function hasListenerCleanup(scope: Node, registration?: CallExpression): boolean {
   return containsMatchingNode(
     scope,
     (node) =>
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
-      EVENT_REMOVE_METHODS.has(node.expression.name.text),
+      EVENT_REMOVE_METHODS.has(node.expression.name.text) &&
+      (!registration || matchesCleanupTarget(node, registration)),
     false,
   );
 }
@@ -92,10 +93,11 @@ function matchesCleanupTarget(cleanupCall: CallExpression, registration: CallExp
       ? cleanupEvent.text === registrationEvent.text
       : cleanupEvent.getText() === registrationEvent.getText();
   if (!sameEvent) return false;
-  if (cleanHandler && regHandler) {
-    return ts.skipOuterExpressions(cleanHandler).getText() === ts.skipOuterExpressions(regHandler).getText();
-  }
-  return true;
+  if (!cleanHandler || !regHandler) return false;
+  const cleanupHandler = ts.skipOuterExpressions(cleanHandler);
+  const registrationHandler = ts.skipOuterExpressions(regHandler);
+  if (ts.isArrowFunction(registrationHandler) || ts.isFunctionExpression(registrationHandler)) return false;
+  return cleanupHandler.getText() === registrationHandler.getText();
 }
 
 function hasUnmountCleanup(enclosingFn: Node, registration: CallExpression): boolean {
@@ -232,6 +234,7 @@ function isFreshReceiver(
   const loop = enclosingLoop(call);
   if (callee.name.text === 'addEventListener') {
     return (
+      !hook &&
       loop !== undefined &&
       enclosingLoop(declaration) === loop &&
       isGlobalMethodCall(allocation, 'document', 'createElement', checker)
@@ -280,7 +283,7 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
     return;
   }
   const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);
-  if (cleanupScope && hasListenerCleanup(cleanupScope)) return;
+  if (cleanupScope && hasListenerCleanup(cleanupScope, hook ? call : undefined)) return;
   if (hook) {
     const enclosingFn = ts.findAncestor(hook.parent, ts.isFunctionLike);
     if (enclosingFn && hasUnmountCleanup(enclosingFn, call)) return;

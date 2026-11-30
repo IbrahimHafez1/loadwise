@@ -84,16 +84,18 @@
         "line": 182,
         "anchor": "this.addListener(hookName, listener)",
         "expected": 0,
+        "baseline": 1,
         "purpose": "regression",
-        "reason": "HookHandler registers user-supplied callbacks as its explicit purpose and implements scoped removal."
+        "reason": "HookHandler deliberately registers user callbacks. Loadwise keeps the warning because the mutable list of hook names can contain duplicates."
       },
       {
         "rule": "node-event-listener-leak",
         "line": 184,
         "anchor": "this.addListener(hookName, listener.callback, listener.name)",
         "expected": 0,
+        "baseline": 1,
         "purpose": "regression",
-        "reason": "Named hook registrations use the same registry with duplicate-name checking and explicit removal."
+        "reason": "Named hook registrations have a duplicate-name check. Loadwise does not infer unique iteration keys from the supplied mutable list."
       }
     ]
   },

@@ -430,6 +430,40 @@ test('graphql-n-plus-one-resolver ignores delegated lookups without a parent-dep
   assert.equal(findingsFor(resolver, 'graphql-n-plus-one-resolver').length, 0);
 });
 
+test('graphql-n-plus-one-resolver distinguishes collection deletes from delegated I/O', () => {
+  const resolver = `const entries = new Map<string, string>();
+const seen = new Set<string>();
+const weakEntries = new WeakMap<object, string>();
+const weakSeen = new WeakSet<object>();
+declare const http: { delete(path: string): Promise<unknown> };
+declare const db: { delete(filter: { id: string }): Promise<unknown> };
+class DetailsService {
+  async take(id: string, key: object) {
+    const entry = entries.get(id);
+    entries.delete(id);
+    seen.delete(id);
+    weakEntries.delete(key);
+    weakSeen.delete(key);
+    return entry;
+  }
+  async deleteViaHttp(id: string) { return http.delete('/entries/' + id); }
+  async deleteViaDb(id: string) { return db.delete({ id }); }
+}
+const details = new DetailsService();
+export const resolvers = {
+  User: {
+    cached: (parent: { id: string }) => details.take(parent.id, parent),
+    directCache: (parent: { id: string }) => entries.delete(parent.id),
+    remote: (parent: { id: string }) => details.deleteViaHttp(parent.id),
+    persisted: (parent: { id: string }) => details.deleteViaDb(parent.id),
+  },
+};`;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver').map(({ line }) => line),
+    [24, 25],
+  );
+});
+
 // --- 4. react-context-value-recreated ------------------------------------------------------------
 
 test('react-context-value-recreated flags inline object and array literals in Provider value', () => {
@@ -678,14 +712,19 @@ test('node-event-listener-leak recognizes a registry forwarding its caller-suppl
   type Entry = Callback | { callback: Callback; name: string };
   declare const shared: { addListener(name: string, callback: Callback): void };
   declare const backlog: Callback[];
-  class Registry {
-    callbacks = new Map<string, Map<string | Callback, Callback>>();
+  class ListenerStore {
+    entries: { event: string; key: string | Callback; callback: Callback }[] = [];
+    removeListener(event: string, key: string | Callback) {
+      const index = this.entries.findIndex(entry => entry.event === event && entry.key === key);
+      if (index >= 0) this.entries.splice(index, 1);
+    }
+  }
+  class Registry extends ListenerStore {
     addListener(event: string, callback: Callback, name?: string) {
-      this.callbacks.get(event)?.set(name || callback, callback);
+      this.entries.push({ event, key: name || callback, callback });
       return () => { this.removeListener(event, name || callback); };
     }
-    removeListener(event: string, callback: string | Callback) { this.callbacks.get(event)?.delete(callback); }
-    addListeners(batch: Record<string, Entry | Entry[]> & { fixed: Callback[] }) {
+    addListeners(batch: Record<string, Entry | Entry[]> & { fixed: Callback[] }, requestedEvents = ['close', 'close']) {
       for (const event of Object.keys(batch)) {
         const value = batch[event];
         const entries = Array.isArray(value) ? value : [value];
@@ -701,6 +740,13 @@ test('node-event-listener-leak recognizes a registry forwarding its caller-suppl
       for (const attempt of backlog) {
         for (const entry of batch.fixed) this.addListener('repeat', entry);
       }
+      for (const event of requestedEvents) {
+        const group = batch[event];
+        if (!Array.isArray(group)) continue;
+        for (const entry of group) {
+          if (typeof entry === 'function') this.addListener(event, entry);
+        }
+      }
     }
     attach(callbacks: Callback[]) {
       for (const entry of callbacks) this.addListener('ordinary', entry);
@@ -711,11 +757,11 @@ test('node-event-listener-leak recognizes a registry forwarding its caller-suppl
       for (const entry of batch.fixed) this.addListener('inherited', entry);
     }
   }
-  class WrongDisposer {
+  class WrongDisposer extends ListenerStore {
     addListener(event: string, callback: Callback) {
+      this.entries.push({ event, key: callback, callback });
       return () => this.removeListener('different', callback);
     }
-    removeListener(event: string, callback: Callback) {}
     addListeners(batch: Callback[]) {
       for (const entry of batch) this.addListener('wrong', entry);
     }
@@ -724,7 +770,7 @@ test('node-event-listener-leak recognizes a registry forwarding its caller-suppl
     lint(source)
       .filter((finding) => finding.ruleId === 'node-event-listener-leak')
       .map((finding) => finding.line),
-    [19, 20, 21, 24, 26, 30, 35, 44],
+    [24, 25, 26, 29, 31, 37, 42, 47, 56],
   );
 });
 
@@ -1017,7 +1063,7 @@ test('node-event-listener-leak distinguishes a fresh DOM element from a reused l
     for (const item of items) {
       const button = document.createElement('button');
       button.addEventListener('click', () => console.log(item));
-      shared.addEventListener('click', onClick);
+      shared.addEventListener('click', () => onClick());
     }
   }`;
   const findings = findingsFor(source, 'node-event-listener-leak');
@@ -1031,7 +1077,7 @@ test('node-event-listener-leak requires the same socket property to be freshly a
   const source = `const net = require('net');
 function openSocket(handle) { return net.Socket({ handle }); }
 function cachedSocket() { return socketPool.shared; }
-function connect(streams, ready, onClose) {
+function connect(this: { pid: number; pending: number }, streams, ready, onClose) {
   for (const stream of streams) {
     if (stream.handle) {
       stream.socket = openSocket(stream.handle);
@@ -1091,5 +1137,34 @@ function builtInAlias(streams, handleClose) {
       .filter((finding) => finding.ruleId === 'node-event-listener-leak')
       .map(({ line }) => line),
     [14, 16, 19, 23, 25, 31, 39, 49],
+  );
+});
+
+test('node-event-listener-leak preserves warnings across counter updates with observable coercion', () => {
+  const source = `import { Socket } from 'node:net';
+const shared = new Socket();
+class Watcher {
+  pending = { valueOf: () => { this.stream.socket = shared; return 0; } };
+  stream = { socket: shared };
+  attach(names: string[], listener: () => void) {
+    const stream = this.stream;
+    for (const name of names) {
+      stream.socket = new Socket();
+      this.pending++;
+      stream.socket.on(name, listener);
+    }
+  }
+}
+function unknown(this: { pending: any }, streams, listener) {
+  for (const stream of streams) {
+    stream.socket = new Socket();
+    this.pending++;
+    stream.socket.on('close', listener);
+  }
+}`;
+  const warnings = lint(source).filter((finding) => finding.ruleId === 'node-event-listener-leak');
+  assert.deepEqual(
+    warnings.map(({ line }) => line),
+    [11, 19],
   );
 });

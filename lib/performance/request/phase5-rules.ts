@@ -67,6 +67,7 @@ const DB_HTTP_METHODS = new Set([
   'patch',
   'delete',
 ]);
+const IN_MEMORY_COLLECTIONS = new Set(['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'WeakMap', 'WeakSet']);
 const HTTP_RECEIVERS = new Set(['axios', 'got', 'ky', 'undici', 'http', 'https']);
 const GET_CLIENT_PACKAGES = ['@nestjs/axios', 'better-sqlite3', '@types/better-sqlite3', 'sqlite3'];
 
@@ -143,11 +144,13 @@ function isDbOrHttpCall(node: Node, context: PerformanceRuleContext): node is Ca
     const firstArg = node.arguments[0];
     if (firstArg && (ts.isArrowFunction(firstArg) || ts.isFunctionExpression(firstArg))) return false;
   }
-  if (method !== 'get') return true;
+  if (method !== 'get' && method !== 'delete') return true;
+
+  const owner = standardInterface(node, context.checker);
+  if (owner !== undefined && IN_MEMORY_COLLECTIONS.has(owner)) return false;
+  if (method === 'delete') return true;
 
   // A generic get can be an in-memory read. Require independent client or return-type evidence.
-  const owner = standardInterface(node, context.checker);
-  if (owner === 'Map' || owner === 'ReadonlyMap') return false;
   const receiver = unwrapExpression(callee.expression);
   const name = ts.isPropertyAccessExpression(receiver) ? receiver.name : receiver;
   return (

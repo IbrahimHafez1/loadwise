@@ -1,6 +1,6 @@
 import { ts } from '../engine/compiler.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import { constSource, enclosingLoop, MAX_SOURCE_DEPTH, valueSymbol } from './phase5-ast.js';
+import { constSource, enclosingLoop, isGlobalMethodCall, MAX_SOURCE_DEPTH, valueSymbol } from './phase5-ast.js';
 import type {
   CallExpression,
   Expression,
@@ -108,14 +108,18 @@ export function isBulkListenerRegistration(call: CallExpression, loop: Node, che
   const entry = iterationEntry(loop);
   if (!entry) return false;
   const outer = enclosingLoop(loop);
-  const key = outer && ts.isForOfStatement(outer) ? iterationEntry(outer) : undefined;
+  if (outer && !ts.isForOfStatement(outer)) return false;
+  const key = outer && iterationEntry(outer);
   if (outer) {
-    // A keyed batch delegates each group to its own event. An enclosing retry or unrelated
-    // loop can add the same listeners repeatedly.
+    // Object.keys produces a fresh list with one entry per key. A supplied list can repeat a
+    // key and register every listener in that group more than once.
     const event = unwrapExpression(call.arguments[0]);
+    const keySource = unwrapExpression(outer.expression);
     if (
       !key ||
       enclosingLoop(outer) ||
+      !ts.isCallExpression(keySource) ||
+      !isGlobalMethodCall(keySource, 'Object', 'keys', checker) ||
       !event ||
       !ts.isIdentifier(event) ||
       valueSymbol(event, checker)?.valueDeclaration !== key

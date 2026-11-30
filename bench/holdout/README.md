@@ -1,6 +1,6 @@
 # Pinned upstream holdout checks
 
-The manifest records the full Git commit, source file, SHA-256 digest and expected outcome for each reviewed location. The runner checks the original files with the JavaScript engine without installing their dependencies or executing their code.
+The manifest records the full Git commit, source file, SHA-256 digest and expected outcome for each reviewed location. The runner scans a fresh snapshot of the verified bytes with the JavaScript engine without installing the projects' dependencies or executing their code.
 
 | Repository   | Reviewed example                                                 |
 | ------------ | ---------------------------------------------------------------- |
@@ -28,6 +28,6 @@ Run `npm run bench:holdout` to replay using the local cache. The runner only mak
 
 Ordinary mode reports all outcomes. `--ci` exits 1 for new mismatches. The manifest allows only the exact documented existing diagnostic counts at their pinned locations, and a repaired location passes immediately. `--strict` also exits 1 for those known accuracy gaps. Add `--json` to obtain the observed outcomes and finding IDs.
 
-When a location informs a rule change, mark its check with `"purpose": "regression"`, remove its repaired baseline allowance and add a small regression test to the ordinary suite. JSON results expose each check's purpose so accuracy estimates can use only untouched holdouts. The Node.js socket location and the two Sequelize hook registrations now serve as regressions.
+When a location informs a rule change, mark its check with `"purpose": "regression"`, remove any repaired baseline allowance and add a small regression test to the ordinary suite. JSON results expose each check's purpose so accuracy estimates can use only untouched holdouts. The Node.js socket location and the two Sequelize hook registrations informed this work. Sequelize remains a known gap because the checker cannot prove the supplied mutable list visits each event name once.
 
 When refreshing a pin, review the new upstream source and record the expected behavior before running Loadwise. Update the commit, hash, and line anchor together. Each manifest revision has its own cache directory, so `--fetch` can load new evidence while previous runs remain reproducible.

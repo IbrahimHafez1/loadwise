@@ -68,8 +68,12 @@ function isModelRead(
   return true;
 }
 
-function leanEnabled(expression: Expression): boolean {
+function leanEnabled(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
   const value = unwrapExpression(expression);
+  if (depth < MAX_OPTIONS_DEPTH && ts.isIdentifier(value)) {
+    const initializer = constInitializer(value, checker);
+    return initializer !== undefined && leanEnabled(initializer, checker, depth + 1);
+  }
   return value.kind === ts.SyntaxKind.TrueKeyword || ts.isObjectLiteralExpression(value);
 }
 
@@ -90,12 +94,6 @@ function readLeanOption(expression: Expression | undefined, checker: CheckerAdap
     options = literal;
   }
   if (!ts.isObjectLiteralExpression(options)) return false;
-  if (
-    options.properties.some(
-      (property) => ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property),
-    )
-  )
-    return false;
   for (const property of options.properties.toReversed()) {
     if (ts.isSpreadAssignment(property)) {
       const spreadLean = readLeanOption(property.expression, checker, depth + 1);
@@ -104,7 +102,7 @@ function readLeanOption(expression: Expression | undefined, checker: CheckerAdap
     }
     const name = staticPropertyName(property.name);
     if (name === undefined && property.name && ts.isComputedPropertyName(property.name)) return false;
-    if (name === LEAN_OPTION) return ts.isPropertyAssignment(property) && leanEnabled(property.initializer);
+    if (name === LEAN_OPTION) return ts.isPropertyAssignment(property) && leanEnabled(property.initializer, checker);
   }
 }
 
@@ -121,7 +119,7 @@ function unwrapQueryChain(
     const nextCall = current.parent.parent;
     if (!nextCall || !ts.isCallExpression(nextCall) || nextCall.expression !== current.parent) break;
     const method = current.parent.name.text;
-    if (method === LEAN_OPTION) hasLean = !nextCall.arguments[0] || leanEnabled(nextCall.arguments[0]);
+    if (method === LEAN_OPTION) hasLean = !nextCall.arguments[0] || leanEnabled(nextCall.arguments[0], checker);
     if (method === 'setOptions') hasLean = readLeanOption(nextCall.arguments[0], checker) ?? hasLean;
     if (!MONGOOSE_QUERY_MODIFIERS.has(method)) break;
     current = nextCall;
@@ -146,16 +144,21 @@ function convertsReadDocument(outer: Node, checker: CheckerAdapter): boolean {
   const converted = (value: Node): boolean => {
     const document = initializedVariable(value);
     if (!document) return false;
-    return bindingUses(document, checker).some((use) => {
-      const member = use.parent;
-      return (
-        ts.isPropertyAccessExpression(member) &&
-        member.expression === use &&
-        member.name.text === 'toObject' &&
-        ts.isCallExpression(member.parent) &&
-        member.parent.expression === member
-      );
-    });
+    const uses = bindingUses(document, checker);
+    return (
+      uses.length > 0 &&
+      uses.every((use) => {
+        const reference = outsideWrappers(use);
+        const member = reference.parent;
+        return (
+          (ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member)) &&
+          member.expression === reference &&
+          staticMemberName(member) === 'toObject' &&
+          ts.isCallExpression(member.parent) &&
+          member.parent.expression === member
+        );
+      })
+    );
   };
   if (ts.isAwaitExpression(unwrapExpression(outer))) return converted(outer);
   return bindingUses(declaration, checker).some((use) => {

@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const manifestUrl = new URL('manifest.json', import.meta.url);
 const cliPath = fileURLToPath(new URL('../../dist/bin/loadwise.js', import.meta.url));
-const cacheRoot = join(tmpdir(), 'AI-Work', 'loadwise-heldout-upstream');
+const workRoot = join(tmpdir(), 'AI-Work');
+const cacheRoot = join(workRoot, 'loadwise-heldout-upstream');
 const allowedOptions = new Set(['--fetch', '--ci', '--strict', '--json']);
 const maxFileBytes = 512 * 1024;
 const fetchTimeoutMs = 10_000;
@@ -45,6 +46,7 @@ async function download(entry) {
 }
 
 async function loadEvidence(entry, useNetwork, cacheDirectory) {
+  if (!/^[\w][\w.-]*$/.test(entry.file)) throw new Error(`Invalid cache filename: ${entry.file}`);
   const filePath = join(cacheDirectory, entry.file);
   let bytes;
   try {
@@ -70,13 +72,13 @@ async function loadEvidence(entry, useNetwork, cacheDirectory) {
       throw new Error(`Missing review anchor in ${entry.repository}/${entry.path} at line ${check.line}`);
     }
   }
-  return lines;
+  return { bytes, lines };
 }
 
-function scan(files, cacheDirectory) {
+function scan(files, scanDirectory) {
   const result = spawnSync(process.execPath, [cliPath, 'perf', ...files, '--engine', 'js', '--json'], {
-    cwd: cacheDirectory,
-    env: { ...process.env, LOADWISE_CRASH_REPORTS: '0', LOADWISE_SENTRY_DSN: '' },
+    cwd: scanDirectory,
+    env: { ...process.env, LOADWISE_CRASH_REPORTS: '0', LOADWISE_SENTRY_DSN: '', LOADWISE_NO_CACHE: '1' },
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
     timeout: scanTimeoutMs,
@@ -123,8 +125,8 @@ function resultFor(entry, check, findings) {
   };
 }
 
-function flowCoverage(entry, lines, cacheDirectory) {
-  const { data, status, stderr } = scan([entry.file], cacheDirectory);
+function flowCoverage(entry, lines, scanDirectory) {
+  const { data, status, stderr } = scan([entry.file], scanDirectory);
   const isFlowSource = lines.some((line) => line.includes('@flow'));
   const scanned = status !== 2 && data.scannedFiles === 1 && !data.skippedFiles?.length;
   const explicitlySkipped =
@@ -144,18 +146,12 @@ function flowCoverage(entry, lines, cacheDirectory) {
   };
 }
 
-async function main(args) {
-  if (args.some((option) => !allowedOptions.has(option))) {
-    throw new Error('Usage: npm run bench:holdout -- [--fetch] [--ci | --strict] [--json]');
-  }
-  const manifestBytes = await readFile(manifestUrl);
-  const manifest = JSON.parse(manifestBytes.toString('utf8'));
-  const cacheDirectory = join(cacheRoot, createHash('sha256').update(manifestBytes).digest('hex'));
+async function collectChecks(manifest, useNetwork, cacheDirectory, scanDirectory) {
   const diagnostics = [];
   const coverage = [];
   const sourceEntries = [];
   for (const entry of manifest) {
-    const lines = await loadEvidence(entry, args.includes('--fetch'), cacheDirectory);
+    const { bytes, lines } = await loadEvidence(entry, useNetwork, cacheDirectory);
     if (entry.coverage === 'packaging') {
       if (
         !lines.some((line) => line.includes('. prepare_vscode.sh')) ||
@@ -169,16 +165,17 @@ async function main(args) {
         path: entry.path,
         coverage: 'packaging-verified',
       });
-    } else if (entry.coverage === 'flow') {
-      coverage.push(flowCoverage(entry, lines, cacheDirectory));
     } else {
-      sourceEntries.push(entry);
+      // Scan the bytes we verified, even if another process changes the shared cache.
+      await writeFile(join(scanDirectory, entry.file), bytes, { flag: 'wx' });
+      if (entry.coverage === 'flow') coverage.push(flowCoverage(entry, lines, scanDirectory));
+      else sourceEntries.push(entry);
     }
   }
 
   const { data, status } = scan(
     sourceEntries.map((entry) => entry.file),
-    cacheDirectory,
+    scanDirectory,
   );
   if (status === 2 || data.scannedFiles !== sourceEntries.length || data.skippedFiles?.length) {
     throw new Error(`Expected ${sourceEntries.length} source files. Scanner checked ${data.scannedFiles ?? 0}.`);
@@ -187,7 +184,25 @@ async function main(args) {
     for (const check of entry.checks) diagnostics.push(resultFor(entry, check, data.findings));
   }
 
-  const json = { repositories: new Set(manifest.map((entry) => entry.repository)).size, diagnostics, coverage };
+  return { repositories: new Set(manifest.map((entry) => entry.repository)).size, diagnostics, coverage };
+}
+
+async function main(args) {
+  if (args.some((option) => !allowedOptions.has(option))) {
+    throw new Error('Usage: npm run bench:holdout -- [--fetch] [--ci | --strict] [--json]');
+  }
+  const manifestBytes = await readFile(manifestUrl);
+  const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  const cacheDirectory = join(cacheRoot, createHash('sha256').update(manifestBytes).digest('hex'));
+  await mkdir(workRoot, { recursive: true });
+  const scanDirectory = await mkdtemp(join(workRoot, 'loadwise-holdout-scan-'));
+  let json;
+  try {
+    json = await collectChecks(manifest, args.includes('--fetch'), cacheDirectory, scanDirectory);
+  } finally {
+    await rm(scanDirectory, { recursive: true, force: true });
+  }
+  const { diagnostics, coverage } = json;
   if (args.includes('--json')) {
     console.log(JSON.stringify(json, null, 2));
   } else {
