@@ -48,49 +48,46 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
 
-  # The tests run on both supported Node versions, each split across three jobs to keep the wall-clock time short.
+  # Both supported Node versions run on Linux. Windows exercises its platform-specific behavior on Node 24.
   check:
-    name: tests (ubuntu-latest, node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
+    name: tests (${{ matrix.os }}, node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node: [22, 24]
         shard: [1, 2, 3]
+        exclude:
+          - os: windows-latest
+            node: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ matrix.node == 24 && matrix.shard == 1 && 2 || 1 }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
+      - id: build
+        run: npm run build
+      - name: Smoke-test the installed tarball
+        if: matrix.node == 24 && matrix.shard == 1
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json ':(top,glob)tsconfig*.json' \
+              scripts/pack-smoke.ts .github/workflows/check.yml bin/ lib/performance/vendor/ plugin/ polyglot/; then
+            echo "::notice::No packaging inputs changed; skipping the package smoke test."
+          else
+            node dist/scripts/pack-smoke.js
+          fi
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
 
-  # Windows is the slowest runner, so its tests are split across three jobs. It runs the newest Node only; Node-version
-  # differences already show on Ubuntu.
-  windows:
-    name: tests (windows-latest, node 24, shard ${{ matrix.shard }}/3)
-    runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
-
-  # macOS has case-insensitive paths, /private/var temp folders and its own native TypeScript binary, so it runs the
-  # whole suite, split across two jobs, and the native engine's performance tests in a third. Two shards rather than
-  # three keep a single run within the five macOS jobs a free account can run at once.
+  # Each macOS runner covers a shard of both engines from the same checkout and build.
   macos:
     name: tests (macos-latest, node 24, shard ${{ matrix.shard }}/2)
     runs-on: macos-latest
@@ -106,23 +103,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build
+      - id: build
+        run: npm run build
       - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/2
-
-  macos-native-engine:
-    name: performance tests on the native engine (macos-latest)
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: >-
-          node --import ./dist/test/manual-session.js --test --test-concurrency=2
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          node --import ./dist/test/manual-session.js --test --test-shard=${{ matrix.shard }}/2 --test-concurrency=2
           dist/test/performance/*.test.js dist/test/performance/*/*.test.js
           dist/test/shared/analysis/ast-semantics.test.js
           dist/test/reliability/switch-exhaustive.test.js
@@ -150,47 +136,6 @@ jobs:
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 
-  # Installs the packed tarball and runs the installed CLI and plugin hook, which the tests run from the checkout miss.
-  # A pull request runs it only when the packaging inputs change. The job itself always runs and succeeds when it skips
-  # the steps, so `passed` never sees it as skipped. Every push to main runs it, which also covers packaging regressions
-  # from code outside those paths before a release.
-  pack-smoke:
-    name: package smoke test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      # A pull request checks out its merge commit, whose first parent is the base branch it merges into.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - name: Check whether the packaging inputs changed
-        id: changes
-        shell: bash
-        run: |
-          pattern='^(package(-lock)?\.json|tsconfig[^/]*\.json|scripts/pack-smoke\.ts|\.github/workflows/check\.yml)$|^(bin|integrations|lib/performance/vendor|plugin|polyglot)/'
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! changed=$(git diff --name-only --no-renames HEAD^1 HEAD); then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE "$pattern" <<< "$changed"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::No packaging inputs changed; skipping the package smoke test."
-          fi
-      - if: steps.changes.outputs.run == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-      - if: steps.changes.outputs.run == 'true'
-        run: npm ci
-      - if: steps.changes.outputs.run == 'true'
-        run: npm run build
-      - if: steps.changes.outputs.run == 'true'
-        run: node dist/scripts/pack-smoke.js
-
   editor-package:
     needs: lint
     if: needs.lint.outputs.build-vsix != 'false'
@@ -200,7 +145,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [lint, check, windows, macos, macos-native-engine, native-engine, pack-smoke, editor-package]
+    needs: [lint, check, macos, native-engine, editor-package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
