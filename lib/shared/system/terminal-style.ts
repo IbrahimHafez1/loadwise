@@ -34,7 +34,7 @@ function supportsColor(stream: { isTTY?: boolean } = process.stdout): boolean {
 function styleSectionHeader(title: string, enabled = supportsColor()): string {
   if (!enabled) return `== ${title} ==`;
   const bar = '━'.repeat(Math.max(4, 52 - title.length));
-  return `\n${ansi.boldCyan}━━ ${title} ${ansi.dimCyan}${bar}${ansi.reset}`;
+  return `${ansi.boldCyan}━━ ${title} ${ansi.dimCyan}${bar}${ansi.reset}`;
 }
 
 function styleSeverity(severity: string): string {
@@ -46,16 +46,19 @@ function styleSeverity(severity: string): string {
 
 function styleFindingHeader(line: string): string | undefined {
   // Single finding: `path:line:col [rule #id] severity: message`
-  const single = /^(\S+:\d+:\d+) (\[[^\]]+\]) (critical|high|medium|low): (.*)$/.exec(line);
+  const single = /^(\S.*:\d+(?::\d+)?) (\[[^\]]+\]) (critical|high|medium|low)(?:: (.*))?$/.exec(line);
   if (single) {
     const [, loc, rule, severity, message] = single;
-    return `${ansi.cyan}${loc}${ansi.reset} ${ansi.boldWhite}${rule}${ansi.reset} ${styleSeverity(severity)}${ansi.dim}:${ansi.reset} ${message}`;
+    const explanation = message === undefined ? '' : `${ansi.dim}:${ansi.reset} ${message}`;
+    return `${ansi.cyan}${loc}${ansi.reset} ${ansi.boldWhite}${rule}${ansi.reset} ${styleSeverity(severity)}${explanation}`;
   }
   // Grouped finding header: `[rule] severity: message (N findings)`
-  const grouped = /^(\[[^\]]+\]) (critical|high|medium|low): (.*)$/.exec(line);
+  const grouped = /^(\[[^\]]+\]) (critical|high|medium|low)(?: (\(\d+ findings\)))?(?:: (.*))?$/.exec(line);
   if (grouped) {
-    const [, rule, severity, message] = grouped;
-    return `${ansi.boldWhite}${rule}${ansi.reset} ${styleSeverity(severity)}${ansi.dim}:${ansi.reset} ${message}`;
+    const [, rule, severity, count, message] = grouped;
+    const explanation = message === undefined ? '' : `${ansi.dim}:${ansi.reset} ${message}`;
+    const total = count ? ` ${ansi.dim}${count}${ansi.reset}` : '';
+    return `${ansi.boldWhite}${rule}${ansi.reset} ${styleSeverity(severity)}${total}${explanation}`;
   }
   return undefined;
 }
@@ -68,7 +71,7 @@ function styleTerminalLine(line: string, enabled = supportsColor()): string {
   if (header) return header;
 
   // Grouped finding location line: `  path:line:col #id`
-  const groupedLoc = /^( {2})(\S+:\d+:\d+)( #[a-f0-9]+)?$/.exec(line);
+  const groupedLoc = /^( {2})(\S.*:\d+:\d+)( #[a-f0-9-]+)?$/.exec(line);
   if (groupedLoc) {
     const [, indent, loc, id = ''] = groupedLoc;
     return `${indent}${ansi.cyan}${loc}${ansi.reset}${ansi.magenta}${id}${ansi.reset}`;
@@ -86,21 +89,32 @@ function styleTerminalLine(line: string, enabled = supportsColor()): string {
   }
 
   // Labels (`  Fix (...)`, `  Example (...)`, `  Hot path: ...`, `  Note: ...`)
-  const labelLine = /^(\s*)(Fix \([^)]+\):|Example \([^)]+\):|Hot path:|Note:|Impact:)(.*)$/.exec(line);
+  const labelLine = /^(\s*)(Fix \([^)]+\):|Example \([^)]+\):|Hot path:|Note:|Impact:|Why:)(.*)$/.exec(line);
   if (labelLine) {
     const [, indent, label, rest] = labelLine;
     return `${indent}${ansi.dimCyan}${label}${ansi.reset}${rest}`;
   }
 
   // Checker summary lines
-  if (/^\d+ (?:source )?file\(s\).*\b0 finding\(s\)/.test(line)) {
+  if (/^\d+ (?:(?:source|graph) )?file(?:s|\(s\))?\b.*\b0 finding(?:s|\(s\))/.test(line)) {
     return `${ansi.boldGreen}✓ ${line}${ansi.reset}`;
   }
-  if (/^\d+ (?:source )?file\(s\).*\b[1-9]\d* finding\(s\)/.test(line)) {
+  if (/^\d+ (?:(?:source|graph) )?file(?:s|\(s\))?\b.*\b[1-9]\d* finding(?:s|\(s\))?/.test(line)) {
     return `${ansi.boldYellow}${line}${ansi.reset}`;
   }
 
   return line;
+}
+
+/** Colors a sanitized unified diff. Paths and source keep their markers in plain-text output. */
+function stylePatchLine(line: string, enabled = supportsColor()): string {
+  if (!enabled) return line;
+  let color: string = ansi.dim;
+  if (line.startsWith('--- ') || line.startsWith('+++ ')) color = ansi.boldWhite;
+  else if (line.startsWith('@@ ')) color = ansi.cyan;
+  else if (line.startsWith('+')) color = ansi.green;
+  else if (line.startsWith('-')) color = ansi.red;
+  return color + line + ansi.reset;
 }
 
 /** Applies TTY color to a multi-line already-sanitized text block, preserving trailing newline. */
@@ -112,4 +126,4 @@ function styleTerminalText(text: string, enabled = supportsColor()): string {
   return endsWithNewline ? styled + '\n' : styled;
 }
 
-export { styleSectionHeader, styleTerminalLine, styleTerminalText };
+export { stylePatchLine, styleSectionHeader, styleTerminalLine, styleTerminalText };

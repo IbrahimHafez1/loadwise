@@ -41,9 +41,22 @@ test('handoff lists every manual location, groups repeated messages, and exclude
   assert.match(formatHandoff([], []), /No manual findings/);
 });
 
+test('handoff follow-up commands preserve the directory, config, workspaces, ref and rule selection', () => {
+  const findings = [{ checker: 'sec', ruleId: 'rule-a', id: 'a1', message: 'Inspect this call.' }];
+  const args = ['./my project', '--config', 'policy file.json', '--workspace', 'api', '--changed-since', 'HEAD'];
+  const expected = "'./my project' --config 'policy file.json' --workspace api --changed-since HEAD";
+  assert.ok(formatHandoff(findings, ['sec'], args).includes(`loadwise check --only sec ${expected} --json`));
+  assert.ok(
+    formatHandoff(findings, ['sec'], args, new Set(['rule-a'])).includes(
+      `loadwise fix --handoff sec ${expected} --rule rule-a`,
+    ),
+  );
+});
+
 test('CLI handoff scans the selected checker and writes only its brief to stdout', (context) => {
   const directory = tempDirectory(context, 'loadwise-handoff-');
   const inputs = {
+    'custom config.json': '{}',
     'tsconfig.json': '{"files":["connection.ts","slow.ts"]}',
     'connection.ts': 'export const config = { ssl: { rejectUnauthorized: false as const } };',
     'slow.ts': fs.readFileSync(packagePath('examples/slow.ts'), 'utf8'),
@@ -57,14 +70,17 @@ test('CLI handoff scans the selected checker and writes only its brief to stdout
   assert.match(result.stdout, /connection\.ts:1:/);
   assert.doesNotMatch(result.stdout, /slow\.ts|## perf/);
   for (const mode of ['--yes', '--all']) {
-    const fixed = spawnSync(process.execPath, [bin, 'fix', mode, 'security'], {
+    const scope =
+      mode === '--all' ? ['.', '--config', 'custom config.json', '--rule', 'tls-verification-disabled'] : [];
+    const fixed = spawnSync(process.execPath, [bin, 'fix', mode, 'security', ...scope], {
       cwd: directory,
       encoding: 'utf8',
       env: { ...process.env, LOADWISE_AGENT: '1' },
     });
     assert.equal(fixed.status, 0, fixed.stderr);
     assert.match(fixed.stdout, /For the coding agent running this fix/);
-    assert.match(fixed.stdout, /loadwise fix --handoff sec`/);
+    const followUp = mode === '--all' ? " . --config 'custom config.json' --rule tls-verification-disabled" : '';
+    assert.ok(fixed.stdout.includes('loadwise fix --handoff sec' + followUp + '`'));
     assert.doesNotMatch(fixed.stdout, /slow\.ts|--handoff perf/);
   }
   for (const args of [['--yes'], ['--all'], ['--recipe', 'missing.cjs']]) {

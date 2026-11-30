@@ -7,4 +7,9 @@ function quoteArgument(argument: string) {
   return "'" + escaped + "'";
 }
 
-export { quoteArgument };
+// parseArgs treats a separate token starting with a dash as another option.
+function optionArguments(flag: string, value: string): string[] {
+  return value.startsWith('-') ? [`${flag}=${value}`] : [flag, value];
+}
+
+export { optionArguments, quoteArgument };

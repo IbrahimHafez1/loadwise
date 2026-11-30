@@ -674,6 +674,11 @@ test('syntax-refused deferred fixes do not use up the passes a valid fix needs',
   const invalid = ['first', 'second', 'third', 'fourth'].map((id) => rewrite(id, `export const ${id} = (;`));
   const valid = rewrite('valid', 'export const value = 2;');
 
+  assert.throws(
+    () => applyBulkFixes([...invalid, valid], root, { verifyTypes: false, requireAll: true }),
+    /Selected fixes could not all be applied/,
+  );
+  assert.equal(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), original);
   const result = applyBulkFixes([...invalid, valid], root, { verifyTypes: false });
 
   assert.deepEqual(

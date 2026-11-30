@@ -14,7 +14,9 @@ For a one-off scan, run `npx loadwise check` without adding a project dependency
 
 By default `loadwise check` runs all five checkers; see the [corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md) for measured precision and recall across real-world open-source backends.
 
-**Autofix example:** `npx loadwise fix --yes` rewrites eligible issues in place and verifies TypeScript projects with a post-edit typecheck:
+Use `npx loadwise explain <rule-id>` to understand a finding and `npx loadwise fix` to preview automatic edits. To focus on local changes, pass `--uncommitted` to both `check` and `fix`.
+
+**Autofix example:** `npx loadwise fix --apply` rewrites eligible issues in place and verifies TypeScript projects with a post-edit typecheck:
 
 ```diff
 - const names = visible.map((order) => customers.find((c) => c.id === order.customerId)?.name ?? 'Unknown');

@@ -199,7 +199,8 @@ test('--fix on check points to the fix command', (context) => {
   for (const args of [['--fix'], ['check', '--fix']]) {
     const run = loadwise(quietProject(context), args);
     assert.equal(run.code, 2);
-    assert.match(run.stderr, /From the project folder, run `loadwise fix --yes`/);
+    assert.doesNotMatch(run.stderr, /Unexpected Loadwise error/);
+    assert.match(run.stderr, /Run `loadwise fix` to preview automatic edits or `loadwise fix --apply` to apply them/);
   }
 });
 
@@ -240,6 +241,7 @@ test('findings and skippedFiles survive a child that exits 2 for skipped files',
   assert.equal(text.code, 2);
   assert.match(text.stdout, /flag\.ts/);
   assert.doesNotMatch(text.stdout, /No result/);
+  assert.doesNotMatch(text.stdout, /Preview automatic fixes/);
 });
 
 test('sarif and github formats keep findings and list skipped files', (context) => {

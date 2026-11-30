@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { styleSectionHeader, styleTerminalLine, styleTerminalText } from '../../lib/shared/system/terminal-style.js';
+import {
+  stylePatchLine,
+  styleSectionHeader,
+  styleTerminalLine,
+  styleTerminalText,
+} from '../../lib/shared/system/terminal-style.js';
 import { terminalSafe } from '../../lib/shared/system/terminal-safe.js';
+import { formatCheckText } from '../../lib/shared/reporting/check-text.js';
 
 const envKeys = [
   'NO_COLOR',
@@ -74,13 +80,32 @@ test('disabled styling preserves plain text byte-for-byte', () => {
   assert.equal(styleTerminalText(sample, false), sample);
 });
 
+test('combined explanations wrap with a hanging indent and leave exact edits and commands alone', () => {
+  const finding = 'src/a.ts:1:2 [array-repeated-find #abc] high: Use a lookup table to reuse entries in the loop.';
+  const details =
+    "    + const exactValue = 'two  spaces and a long line';\n  fix: npx loadwise perf --fix --only abc\n";
+  const display = formatCheckText(finding + '\n' + details, 28);
+  assert.equal(
+    display,
+    'src/a.ts:1:2 [array-repeated-find #abc] high\n  Why: Use a lookup table to\n       reuse entries in the\n       loop.\n' +
+      details,
+  );
+});
+
 test('enabled styling formats headers, severities, diffs, and clean summaries', () => {
+  assert.equal(stylePatchLine('-removed', false), '-removed');
+  assert.ok(stylePatchLine('-removed', true).startsWith('\x1b[31m'));
+  assert.ok(stylePatchLine('+added', true).startsWith('\x1b[32m'));
+  assert.ok(stylePatchLine('@@ -1,1 +1,1 @@', true).startsWith('\x1b[36m'));
   const header = styleSectionHeader('Reliability', true);
   assert.ok(header.includes('\x1b[1;36m━━ Reliability '));
 
   const finding = styleTerminalLine('src/tx.ts:4:14 [pg-transaction-on-pool #245ca194d514] critical: Pool tx', true);
   assert.ok(finding.includes('\x1b[36msrc/tx.ts:4:14\x1b[0m'));
   assert.ok(finding.includes('\x1b[1;31mcritical\x1b[0m'));
+  const checkFinding = styleTerminalLine('src/order service.ts:9 [array-repeated-find #abc123] medium', true);
+  assert.ok(checkFinding.includes('\x1b[36msrc/order service.ts:9\x1b[0m'));
+  assert.ok(checkFinding.endsWith('\x1b[1;33mmedium\x1b[0m'));
 
   assert.ok(styleTerminalLine('    - await pool.query("BEGIN");', true).startsWith('\x1b[31m'));
   assert.ok(styleTerminalLine('    + await client.query("BEGIN");', true).startsWith('\x1b[32m'));
@@ -93,6 +118,10 @@ test('enabled styling formats headers, severities, diffs, and clean summaries', 
     styleTerminalLine('1 file(s) checked, 2 finding(s).', true).includes(
       '\x1b[1;33m1 file(s) checked, 2 finding(s).\x1b[0m',
     ),
+  );
+  assert.equal(
+    styleTerminalLine('1 file checked, 0 findings.', true),
+    '\x1b[1;32m✓ 1 file checked, 0 findings.\x1b[0m',
   );
   assert.ok(
     styleTerminalLine('[unused-import] low: Unused import (2 findings)', true).includes('\x1b[2;36mlow\x1b[0m'),

@@ -39,7 +39,7 @@ function finding(file: string, line: number, before: string, after: string): Fix
   };
 }
 
-test('bulk fix requires explicit consent, applies source fixes and lists individual review sites', (context) => {
+test('bare fix previews automatic edits and --apply writes them while listing individual review sites', (context) => {
   const validation =
     "import { ValidationPipe } from '@nestjs/common';\ndeclare const app: any;\napp.useGlobalPipes(new ValidationPipe());\n";
   const { run, read } = project(context, {
@@ -49,12 +49,19 @@ test('bulk fix requires explicit consent, applies source fixes and lists individ
     'validation.ts': validation,
     'node_modules/@nestjs/common/index.d.ts': 'export declare class ValidationPipe { constructor(options?: object); }',
   });
-  assert.equal(run('fix').status, 2);
+  const preview = run('fix');
+  assert.equal(preview.status, 0, preview.stdout + preview.stderr);
+  assert.match(preview.stdout, /^Previewing fixes\nScope: \. \(all files\)\nCheckers: perf, rel, maint, sec, a11y\n/);
+  assert.match(preview.stdout, /^npx loadwise fix --apply$/m);
   assert.equal(read('slow.ts'), example);
-  const fixed = run('fix', '--yes');
+  const fixed = run('fix', '--apply');
   assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
-  assert.match(fixed.stdout, /Review individually: sec .*nest-validation-without-whitelist #[0-9a-f]+/);
-  assert.match(fixed.stdout, /3 automatic fix\(es\) in 1 file/);
+  assert.match(fixed.stdout, /^Applying fixes\nScope: \. \(all files\)\n/);
+  assert.match(
+    fixed.stdout,
+    /Requires individual review \(1\)\n  validation\.ts:\d+  sec\/nest-validation-without-whitelist  #[0-9a-f]+/,
+  );
+  assert.match(fixed.stdout, /3 automatic fixes in 1 file/);
   assert.equal(read('validation.ts'), validation);
   assert.notEqual(read('slow.ts'), example);
   assert.equal(run('perf', '-p', '.', '--json').status, 0);
@@ -96,6 +103,14 @@ test('bulk JSON keeps evidence of applied edits alongside findings left for the 
     'slow.ts': example,
     'connection.ts': connection,
   });
+  const preview = run('fix', '--dry-run', '--only', 'perf,sec', '--json');
+  assert.equal(preview.status, 0, preview.stderr);
+  const { manual, applied } = JSON.parse(preview.stdout);
+  const requested = [manual[0].id, applied[0].id].join(',');
+  const mixed = run('fix', '--only', 'perf,sec', '--id', requested);
+  assert.equal(mixed.status, 2);
+  assert.match(mixed.stderr, /has no generated fix/);
+  assert.equal(read('slow.ts'), example);
   const fixed = run('fix', '--yes', 'performance', 'security', '--json');
   assert.equal(fixed.status, 0, fixed.stderr);
   const report = JSON.parse(fixed.stdout);
@@ -151,6 +166,9 @@ test('a review-only hunk reserves its original lines against automatic fixes fro
   const partial = finding(path.join(directory, 'source.txt'), 1, 'one\ntwo', 'different change');
   partial.fix.changes.push(...finding('other.txt', 1, 'other', 'part of the same fix').fix.changes);
   const adjacent = finding('source.txt', 4, 'four', 'automatic change');
+  const filtered = applyBulkFixes([identical], directory, { reviewReservations: [identical, gated] });
+  assert.deepEqual(filtered.review, [identical]);
+  assert.equal(read('source.txt'), 'one\ntwo\nthree\nfour\n');
   const result = applyBulkFixes([identical, partial, adjacent, gated], directory);
   assert.deepEqual(result.review, [identical, partial, gated]);
   assert.deepEqual(result.automatic, [adjacent]);

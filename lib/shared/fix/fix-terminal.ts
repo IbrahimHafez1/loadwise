@@ -1,3 +1,4 @@
+import { changedRows, lineHunks } from './fix-presentation-rows.js';
 import * as readline from 'node:readline/promises';
 // A line of a diff: its marker and the line's text.
 type DiffRow = [marker: string, line: string];
@@ -66,4 +67,30 @@ function labelledLines(label: string, text: string, indentation = '  '): string[
   return wrapWords(text, terminalNoteWidth - head.length).map((line, index) => (index ? hanging : head) + line);
 }
 
-export { askChoice, diffLines, labelledLines, wrapWords };
+// Keep line terminators while comparing so the preview also shows a missing final newline.
+function* previewDiff(before: string, after: string): Generator<string> {
+  const lines = (text: string) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const removed = lines(before);
+  const added = lines(after);
+  let hunks = lineHunks(removed, added);
+  if (!hunks) {
+    const { first, beforeEnd, afterEnd } = changedRows(removed, added);
+    hunks = [{ start: first, end: beforeEnd, rows: added.slice(first, afterEnd) }];
+  }
+  let offset = 0;
+  for (const { start, end, rows } of hunks) {
+    const count = end - start;
+    yield `@@ -${start + Number(count > 0)},${count} +${start + offset + Number(rows.length > 0)},${rows.length} @@`;
+    yield* patchLines('-', removed.slice(start, end));
+    yield* patchLines('+', rows);
+    offset += rows.length - count;
+  }
+}
+
+function* patchLines(marker: string, lines: readonly string[]): Generator<string> {
+  for (const line of lines) {
+    yield marker + line.replace(/\r?\n$/, '');
+    if (!line.endsWith('\n')) yield '\\ No newline at end of file';
+  }
+}
+export { previewDiff, askChoice, diffLines, labelledLines, wrapWords };

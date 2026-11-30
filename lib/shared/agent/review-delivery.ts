@@ -5,7 +5,9 @@ import { prepareReviewRequest } from './review-request.js';
 async function saveHandoff(event: ReviewEvent): Promise<ReviewHandoffReceipt> {
   try {
     const receipt = await prepareReviewRequest(event, { pending: true });
-    console.error('Saved for this project. Run `loadwise agent pending` to list pending reports.');
+    console.error(
+      'Saved for this project. Run `loadwise agent pending` from the checked project directory to list pending reports.',
+    );
     return { file: receipt.file, id: path.basename(path.dirname(receipt.file)) };
   } catch (error) {
     console.error(

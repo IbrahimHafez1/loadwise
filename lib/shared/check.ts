@@ -1,8 +1,10 @@
 // `loadwise check`: runs the selected pillars in parallel, then prints their reports and merges their exit codes.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadSettings } from './config.js';
+import { isRecord } from './system/is-record.js';
 import { realTarget } from './system/real-target.js';
 import { selectPillars, runPillars } from './reporting/pillars.js';
 import { parseMinImpact } from './reporting/impact-levels.js';
@@ -21,7 +23,9 @@ import {
 } from './workspaces.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
 import { terminalSafe } from './system/terminal-safe.js';
+import { optionArguments, quoteArgument } from './system/shell-argument.js';
 import { styleSectionHeader, styleTerminalText } from './system/terminal-style.js';
+import { formatCheckText } from './reporting/check-text.js';
 
 /** The values `loadwise check` reads from its command line. */
 interface CheckValues {
@@ -49,12 +53,14 @@ const invalidInputCode = 2;
 const thresholdMetCode = 1;
 const missingBaseNote =
   /^Note: (?:[^\r\n]+\(\d+,\d+\) )?(File '[^\r\n]+' not found\. Checked with this config's own settings until it is installed\.)\r?(?:\n|$)/gm;
+const perCheckerBulkFix =
+  /^Fix all: npx loadwise (?:perf|rel|maint|sec|a11y) [^\r\n]*--fix --only [0-9a-f]{12}(?:-\d+)?(?:,[0-9a-f]{12}(?:-\d+)?)*\r?\n/gm;
 
 function parseCheckArgs(args: readonly string[]) {
   // Each checker takes --fix, so `loadwise --fix` is a natural guess; point it to the fix command instead of a parser error.
   if (args.includes('--fix')) {
     throw new Error(
-      'check never changes files. From the project folder, run `loadwise fix --yes` for automatic edits or `loadwise fix --all` to also apply edits marked for review; add checker names to limit either, as in `loadwise fix --all performance`.',
+      'check never changes source files. Run `loadwise fix` to preview automatic edits or `loadwise fix --apply` to apply them. Carry over the project directory, --only checker selection, --config, workspace and Git scope. Use the per-finding commands for more specialized scan filters.',
     );
   }
   const { args: checkArgs, ...baselineOptions } = extractBaselineFlags(args);
@@ -69,6 +75,7 @@ function parseCheckArgs(args: readonly string[]) {
       online: { type: 'boolean' },
       'include-contextual': { type: 'boolean' },
       staged: { type: 'boolean' },
+      uncommitted: { type: 'boolean' },
       'changed-since': { type: 'string' },
       'fail-on': { type: 'string' },
       'min-impact': { type: 'string' },
@@ -84,6 +91,8 @@ function parseCheckArgs(args: readonly string[]) {
     throw new Error('--fail-on must be all or contract.');
   }
   parseMinImpact(values['min-impact']);
+  if (values.uncommitted && (values.staged || values['changed-since'] !== undefined))
+    throw new Error('Choose one of --uncommitted, --staged, or --changed-since.');
   if (values.staged && values['changed-since'] !== undefined) {
     throw new Error('Choose either --staged or --changed-since.');
   }
@@ -91,11 +100,23 @@ function parseCheckArgs(args: readonly string[]) {
   const directory = path.resolve(positionals[0] ?? '.');
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory())
     throw new Error('Expected a project directory.');
+  if (values.uncommitted) {
+    const head = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], {
+      cwd: directory,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    if (head.error) throw head.error;
+    if (head.status !== 0) throw new Error('--uncommitted requires a Git repository with an existing HEAD commit.');
+    values['changed-since'] = 'HEAD';
+  }
   if (baselineOptions.baseline && baselineOptions.writeBaseline) {
     throw new Error('Choose either --baseline or --write-baseline.');
   }
   if (baselineOptions.writeBaseline && (values.staged || values['changed-since'] !== undefined)) {
-    throw new Error('--write-baseline records every finding; it cannot be combined with --staged or --changed-since.');
+    throw new Error(
+      '--write-baseline records every finding; it cannot be combined with --staged, --uncommitted, or --changed-since.',
+    );
   }
   const settings = loadSettings({ directory, explicit: values.config, ignore: values.ignore });
   // --only and --skip beat the config's default selection.
@@ -183,13 +204,56 @@ function producedNoResult(run: CheckRun, format: OutputFormat): boolean {
   return format === 'text' ? !run.stdout.trim() : !parsedReport(run);
 }
 
-function printSection(title: string, run: CheckRun, format: OutputFormat): void {
-  if (!run) return;
-  console.log(format === 'text' ? styleSectionHeader(title) : `== ${title} ==`);
+function printSection(title: string, run: ChildRun, hideBulkFix: boolean): void {
+  console.log(styleSectionHeader(title));
   const noResultNote = `No result: the ${title.toLowerCase()} checker failed (exit code ${run.code}); see the notes below.\n`;
-  const output = format === 'text' ? styleTerminalText(terminalSafe(run.stdout)) : run.stdout;
-  process.stdout.write(producedNoResult(run, format) ? noResultNote : output || 'Nothing to check.\n');
-  process.stderr.write(format === 'text' ? terminalSafe(run.stderr) : run.stderr);
+  const text = hideBulkFix ? run.stdout.replaceAll(perCheckerBulkFix, '') : run.stdout;
+  const output = styleTerminalText(formatCheckText(terminalSafe(text)));
+  process.stdout.write(producedNoResult(run, 'text') ? noResultNote : output || 'Nothing to check.\n');
+  process.stderr.write(terminalSafe(run.stderr));
+}
+
+function projectPath(directory: string): string {
+  return path.relative(realTarget(process.cwd()), realTarget(directory)).split(path.sep).join('/') || '.';
+}
+
+function printScanScope({ directory, selected, values }: CheckOptions, action?: string): void {
+  let scope = 'all files';
+  if (values.staged) scope = 'staged lines';
+  else if (values.uncommitted) scope = 'uncommitted changes';
+  else if (values['changed-since']) scope = `changed since ${values['changed-since']}`;
+  const workspace = values.workspace.length ? ` | Workspaces: ${values.workspace.join(', ')}` : '';
+  const config = values.config === undefined ? '' : ` | Config: ${values.config}`;
+  const scopeLine = `Scope: ${projectPath(directory)} (${scope})${workspace}${config}`;
+  if (action) console.log(action);
+  const printable = scopeLine.replaceAll('\r', '\\r').replaceAll('\n', '\\n').replaceAll('\t', '\\t');
+  console.log(terminalSafe(printable.replaceAll(/\p{Cf}/gu, '\uFFFD')));
+  console.log(`Checkers: ${selected.map(({ name }) => name).join(', ')}\n`);
+}
+
+function previewCommand({ directory, selected, values, baselineOptions }: CheckOptions): string | undefined {
+  if (
+    values.online ||
+    values['include-contextual'] ||
+    values['min-impact'] !== undefined ||
+    values.ignore.length ||
+    baselineOptions.baseline ||
+    baselineOptions.writeBaseline
+  )
+    return undefined;
+  const target = projectPath(directory);
+  const args = [];
+  if (target !== '.') args.push(target.startsWith('.') || path.isAbsolute(target) ? target : './' + target);
+  if (values.only !== undefined || values.skip !== undefined)
+    args.push('--only', selected.map(({ name }) => name).join(','));
+  if (values.config !== undefined) args.push(...optionArguments('--config', values.config));
+  for (const workspace of values.workspace) args.push(...optionArguments('--workspace', workspace));
+  if (values.staged) args.push('--staged');
+  else if (values.uncommitted) args.push('--uncommitted');
+  else if (values['changed-since'] !== undefined)
+    args.push(...optionArguments('--changed-since', values['changed-since']));
+  if (args.some((arg) => /[\p{Cc}\p{Cf}]/u.test(arg))) return undefined;
+  return ['npx', 'loadwise', 'fix', ...args.map(quoteArgument)].join(' ');
 }
 
 // Structured output has no room for a note, so a checker with a null report is named on stderr.
@@ -264,15 +328,35 @@ async function scanCheck({
   return dedupeMissingBaseNotes(runs);
 }
 
-async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
-  const options = parseCheckArgs(checkers ? ['--json', '--only', checkers.join(',')] : ['--json']);
+function requireFixCoverage(options: CheckOptions): void {
   if (options.selected.some(({ name }) => name !== 'maint') && !projectConfig(options.directory)) {
     // A package the scan skips could hold callers a fix breaks.
     requireCompleteWorkspaceSources(uncheckedWorkspaces(options.directory));
     requireCompleteConfiglessSources(options.directory);
   }
+}
+
+function hasCompleteFixCoverage(options: CheckOptions): boolean {
+  try {
+    requireFixCoverage(options);
+    return true;
+  } catch {
+    // The read-only report remains useful even when a fix run cannot proceed.
+    return false;
+  }
+}
+
+async function scanForFixes(
+  checkers?: readonly string[],
+  scopeArgs: readonly string[] = [],
+  action?: string,
+): Promise<Finding[]> {
+  const options = parseCheckArgs(['--json', ...scopeArgs, ...(checkers ? ['--only', checkers.join(',')] : [])]);
+  if (action) printScanScope(options, action);
+  requireFixCoverage(options);
   const runs = await scanCheck(options);
   for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
+  const projectRoot = realTarget(options.directory);
   return options.selected.flatMap((pillar, index) => {
     if (!runs[index] && pillar.optional) return [];
     if (!runs[index] && !projectConfig(options.directory)) {
@@ -284,8 +368,57 @@ async function scanForFixes(checkers?: readonly string[]): Promise<Finding[]> {
     if (!report || !Array.isArray(report.findings) || ![0, 1].includes(runs[index]?.code ?? invalidInputCode)) {
       throw new Error(`The ${pillar.title} scan did not complete. No fixes applied.`);
     }
-    return report.findings.map((finding: Finding) => ({ ...finding, checker: pillar.name }));
+    const reportRoot = pillar.findingRoot(options.directory);
+    const relativeFile = (file: string) =>
+      path.relative(projectRoot, path.resolve(reportRoot, file)).split(path.sep).join('/');
+    return report.findings.map((finding: Finding) => {
+      if (reportRoot === options.directory) return { ...finding, checker: pillar.name };
+      return {
+        ...finding,
+        checker: pillar.name,
+        ...(finding.file && { file: relativeFile(finding.file) }),
+        ...(finding.trace && { trace: finding.trace.map((step) => ({ ...step, file: relativeFile(step.file) })) }),
+        ...(Array.isArray(finding.related) && {
+          related: finding.related.map((location: unknown) =>
+            isRecord(location) && typeof location.file === 'string'
+              ? { ...location, file: relativeFile(location.file) }
+              : location,
+          ),
+        }),
+        ...(finding.fix && {
+          fix: {
+            ...finding.fix,
+            changes: finding.fix.changes.map((change) => ({ ...change, file: relativeFile(change.file) })),
+          },
+        }),
+      };
+    });
   });
+}
+
+function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], exitCode: number): void {
+  const { selected } = options;
+  const hasAutomaticFixes = runs.some((run) => run?.hasAutomaticFixes);
+  let complete = exitCode !== invalidInputCode && selected.every((pillar, index) => runs[index] || pillar.optional);
+  let preview = hasAutomaticFixes && complete ? previewCommand(options) : undefined;
+  if (preview && !hasCompleteFixCoverage(options)) {
+    complete = false;
+    preview = undefined;
+  }
+  let printedSection = false;
+  selected.forEach((pillar, index) => {
+    const run = runs[index];
+    if (!run) return;
+    if (printedSection) console.log();
+    printSection(pillar.title, run, Boolean(preview) || !complete);
+    printedSection = true;
+  });
+  if (preview) console.log(`\nPreview automatic fixes:\n${preview}`);
+  else if (hasAutomaticFixes && complete)
+    console.log('\nUse the fix commands shown above to keep this scan’s filters.');
+  else if (hasAutomaticFixes) console.log('\nResolve the incomplete scan before previewing automatic fixes.');
+  else if (complete && exitCode === thresholdMetCode)
+    console.log('\nReview the findings above. Run npx loadwise explain <rule-id> for rule details.');
 }
 
 async function runCheck(
@@ -299,15 +432,18 @@ async function runCheck(
     console.log(usage);
     return 0;
   }
+  if (format === 'text') printScanScope(options);
   const runs = await scanCheck(options);
+  const exitCode = combinedExitCode(runs);
   const parsedReports = format === 'text' ? [] : runs.map((run) => parsedReport(run));
-  const reports = selected.map((pillar, index): [string, ChildRun | CheckerReport | null] => [
-    pillar.jsonKey,
-    format === 'text' ? (runs[index] ?? null) : parsedReports[index],
-  ]);
+  const reports = selected.map((pillar, index): [string, ChildRun | CheckerReport | null] => {
+    if (format !== 'text') return [pillar.jsonKey, parsedReports[index]];
+    const run = runs[index];
+    return [pillar.jsonKey, run ? { code: run.code, stdout: run.stdout, stderr: run.stderr } : null];
+  });
   const report = Object.fromEntries(reports);
   if (format === 'text') {
-    selected.forEach((pillar, index) => printSection(pillar.title, runs[index], format));
+    printCheckTextReport(options, runs, exitCode);
   } else {
     for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
     noteMissingResults(selected, runs, format);
@@ -324,7 +460,6 @@ async function runCheck(
       if (output) console.log(output);
     }
   }
-  const exitCode = combinedExitCode(runs);
   if (values.review)
     await writeReviewHandoff(directory, 'check', {
       format: format === 'text' ? 'text' : 'json',

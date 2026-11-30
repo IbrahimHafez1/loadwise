@@ -1,4 +1,5 @@
 import * as ts from 'typescript';
+import type { Declaration, Node } from 'typescript';
 // Safety net for every generated fix: the new text of a JavaScript or TypeScript file must not parse worse than the
 // original did. A builder bug that leaves a stray token then refuses that file instead of breaking the project.
 
@@ -44,6 +45,33 @@ function introducedSyntaxError(
   }
 }
 
+function validateSource(file: string, text: string): void {
+  if (!javaScriptFile.test(file)) return;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  ts.bindSourceFile(source, {});
+  const [diagnostic] = source.bindDiagnostics ?? [];
+  if (diagnostic)
+    throw new Error(`${file}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')} No fixes applied.`);
+  const hasBody = (declaration: Declaration): boolean =>
+    (ts.isFunctionDeclaration(declaration) ||
+      ts.isMethodDeclaration(declaration) ||
+      ts.isConstructorDeclaration(declaration)) &&
+    Boolean(declaration.body);
+  function duplicateImplementation(node: Node): string | undefined {
+    if (
+      (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)) &&
+      node.body &&
+      (node.symbol?.declarations?.filter((declaration) => declaration.kind === node.kind && hasBody(declaration))
+        .length ?? 0) > 1
+    ) {
+      return node.name?.getText(source) ?? 'constructor';
+    }
+    return ts.forEachChild(node, duplicateImplementation);
+  }
+  const duplicate = duplicateImplementation(source);
+  if (duplicate) throw new Error(`${file}: duplicate implementation of ${duplicate}. No fixes applied.`);
+}
+
 function refusalReason(file: string, syntaxError: string): string {
   return `${file}: the fix would introduce a syntax error (${syntaxError}), so the file was not changed`;
 }
@@ -82,4 +110,4 @@ function applyFixSafely<Fix, Options extends unknown[], Result extends { error?:
   return result;
 }
 
-export { applyFixSafely, introducedSyntaxError, refusalReason };
+export { applyFixSafely, introducedSyntaxError, refusalReason, validateSource };

@@ -109,6 +109,12 @@ test('the slash command reviews candidates before targeted fixes and checks alre
   assert.match(command, /fix performance security` starts with `loadwise check --only perf,sec --json/);
   assert.match(command, /Evaluate both generated and manual findings against the actual code, callers and tests/);
   assert.match(command, /explicit flags/i);
+  assert.match(command, /any `fix --dry-run`.*`--apply`.*Show the proposed edits and stop/);
+  assert.match(command, /For `fix --apply`.*run the requested operation with its supplied scope/);
+  assert.match(
+    command,
+    /agent-guided `\/loadwise fix \[checker names\]` workflow, including a scope such as `--uncommitted`/,
+  );
   assert.match(command, /command the user already ran, inspect every applied hunk/);
   assert.match(command, /review-marked and manual findings even when none are manual/);
 });

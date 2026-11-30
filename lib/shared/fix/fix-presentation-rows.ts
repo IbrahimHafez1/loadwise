@@ -1,4 +1,4 @@
-import type { OwnedRange, Owner, RowRegion, RowSegment, StyleRegion } from '../types/fix-presentation.js';
+import type { LineHunk, OwnedRange, Owner, RowRegion, RowSegment, StyleRegion } from '../types/fix-presentation.js';
 import type { FormattedHunk, UpdateHunk } from '../types/fix-run.js';
 
 function splitRows(text: string): string[] {
@@ -32,6 +32,47 @@ function changedRows(beforeRows: readonly string[], afterRows: readonly string[]
   )
     same++;
   return { first, beforeEnd: beforeRows.length - same, afterEnd: afterRows.length - same };
+}
+
+const maxDiffCells = 4_000_000;
+
+// Line hunks `{ start, end, rows }` that turn `before` rows into `after` rows, or undefined when
+// the changed region is too large to compare.
+function lineHunks(before: readonly string[], after: readonly string[]): LineHunk[] | undefined {
+  const { first, beforeEnd, afterEnd } = changedRows(before, after);
+  const left = before.slice(first, beforeEnd);
+  const right = after.slice(first, afterEnd);
+  if ((left.length + 1) * (right.length + 1) > maxDiffCells) return;
+  // Longest common subsequence lengths of the suffixes left[i..] and right[j..].
+  const width = right.length + 1;
+  const common = new Uint32Array((left.length + 1) * width);
+  for (let i = left.length - 1; i >= 0; i--) {
+    for (let j = right.length - 1; j >= 0; j--) {
+      common[i * width + j] =
+        left[i] === right[j]
+          ? common[(i + 1) * width + j + 1] + 1
+          : Math.max(common[(i + 1) * width + j], common[i * width + j + 1]);
+    }
+  }
+  const hunks: LineHunk[] = [];
+  let open: LineHunk | undefined;
+  let i = 0;
+  let j = 0;
+  while (i < left.length || j < right.length) {
+    if (i < left.length && j < right.length && left[i] === right[j]) {
+      if (open) hunks.push(open);
+      open = undefined;
+      i++;
+      j++;
+      continue;
+    }
+    open ??= { start: first + i, end: first + i, rows: [] };
+    if (j < right.length && (i === left.length || common[i * width + j + 1] >= common[(i + 1) * width + j])) {
+      open.rows.push(right[j++]);
+    } else open.end = first + ++i;
+  }
+  if (open) hunks.push(open);
+  return hunks;
 }
 
 // Tracks which rows of a file each applied change owns while Prettier rewrites them. A segment is a
@@ -171,6 +212,7 @@ function styleRegions(
 }
 
 export {
+  lineHunks,
   bottomFirst,
   changedRows,
   followSteps,
