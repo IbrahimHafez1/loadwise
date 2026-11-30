@@ -375,8 +375,9 @@ test('jsx-javascript-url: only the branch proving the input protocol is guarded'
     for (const { condition, truthy, falsy } of cases) {
       const render = (left: string, right: string) =>
         declarations + `export const View = () => <a href={${condition} ? ${left} : ${right}}>Go</a>;`;
-      assert.equal(urlFindingsOf(render('target', "'/'")).length, truthy, condition);
-      assert.equal(urlFindingsOf(render("'/'", 'target')).length, falsy, condition);
+      const lines = (source: string) => urlFindingsOf(source).map(({ line }) => line);
+      assert.deepEqual(lines(render('target', "'/'")), truthy ? [3] : [], condition);
+      assert.deepEqual(lines(render("'/'", 'target')), falsy ? [3] : [], condition);
     }
   }
 });

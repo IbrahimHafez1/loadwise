@@ -31,13 +31,20 @@ test('redirect helpers need a fixed destination before the dynamic template part
   for (const [base, separator, expected] of [
     ['https://', '', 1],
     ['https://docs', '', 1],
+    ['app.example:///oauth', '', 0],
+    ['/ help', '', 0],
+    ['https:///docs', '', 1],
     ['https://docs.example', '/', 0],
     ['/docs', '?', 0],
     ['https://', 'docs.example/', 0],
   ] as const) {
     const preamble =
       'const BASE = ' + JSON.stringify(base) + '; const build = (value: string) => `${BASE}' + separator + '${value}`;';
-    assert.equal(findings('res.redirect(build(req.query.next as string));', preamble).length, expected, base);
+    const locations = findings('res.redirect(build(req.query.next as string));', preamble).map(({ line, column }) => [
+      line,
+      column,
+    ]);
+    assert.deepEqual(locations, expected ? [[4, 32]] : [], base);
   }
 });
 
