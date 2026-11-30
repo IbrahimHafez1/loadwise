@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { packageRoot } from '../../lib/shared/package-root.js';
@@ -8,8 +10,6 @@ import {
   parseSentryDsn,
   reportCrash,
   resolveCrashReportTarget,
-  sanitizeMessage,
-  sanitizeStack,
 } from '../../lib/shared/system/sentry.js';
 
 test('parseSentryDsn parses valid Sentry DSNs and rejects malformed ones', () => {
@@ -21,25 +21,11 @@ test('parseSentryDsn parses valid Sentry DSNs and rejects malformed ones', () =>
   assert.equal(parseSentryDsn('not-a-url'), null);
   assert.equal(parseSentryDsn('https://o1.ingest.sentry.io/123'), null);
   assert.equal(parseSentryDsn('https://key@o1.ingest.sentry.io/not-numeric'), null);
-});
-
-test('sanitizeMessage and sanitizeStack redact local paths while preserving loadwise frames', () => {
-  const msg = sanitizeMessage(
-    'Failed reading C:\\Users\\Alice\\secret-repo\\src\\index.ts, /workspace/app/db.ts, and file:///home/bob/a.ts',
-  );
-  assert.equal(msg, 'Failed reading <path> <path>, and <path>');
-
-  const loadwiseFile = path.join(packageRoot, 'dist', 'lib', 'shared', 'check.js');
-  const stack = [
-    'Error: boom',
-    `    at inner (${loadwiseFile}:42:10)`,
-    '    at outer (/Users/bob/private-project/dist/server.js:12:3)',
-  ].join('\n');
-  const frames = sanitizeStack(stack);
-  assert.deepEqual(frames, [
-    { filename: '<redacted>', function: 'outer' },
-    { filename: 'dist/lib/shared/check.js', function: 'inner', lineno: 42, colno: 10 },
-  ]);
+  assert.equal(parseSentryDsn('http://key@o1.ingest.sentry.io/123'), null);
+  assert.equal(parseSentryDsn('http://key@127.example.test/123'), null);
+  for (const host of ['localhost', '127.0.0.1', '127.0.0.2', '[::1]']) {
+    assert.equal(parseSentryDsn(`http://key@${host}:3000/123`)?.envelopeUrl, `http://${host}:3000/api/123/envelope/`);
+  }
 });
 
 test('isExpectedCliError filters user CLI usage and validation errors', () => {
@@ -61,17 +47,14 @@ test('isExpectedCliError filters user CLI usage and validation errors', () => {
   );
 });
 
-test('sanitizeMessage redacts arbitrary POSIX paths and paths with spaces', () => {
-  assert.equal(sanitizeMessage('Cannot open /data/alice/private-project/config.json'), 'Cannot open <path>');
-  assert.equal(sanitizeMessage('Missing /Volumes/Work/repo/tsconfig.json'), 'Missing <path>');
-  assert.equal(
-    sanitizeMessage('Cannot open /home/alice/My Project/secret.ts in workspace'),
-    'Cannot open <path> in workspace',
-  );
-});
-
-test('buildEnvelope emits a 3-line envelope with release and sanitized exception', () => {
+test('buildEnvelope emits a 3-line envelope with a built-in exception category and Loadwise locations', () => {
   const err = new TypeError('Bad config at C:\\Users\\Alice\\repo\\loadwise.config.json');
+  const loadwiseFile = path.join(packageRoot, 'dist', 'lib', 'shared', 'check.js');
+  err.stack = [
+    'TypeError: private exception detail',
+    `    at secretFunction (${loadwiseFile}:42:10)`,
+    '    at secretCaller (/Users/bob/private-project/dist/server.js:12:3)',
+  ].join('\n');
   const env = buildEnvelope(err, 'perf', '0.6.2', { environment: 'ci', eventId: '0123456789abcdef0123456789abcdef' });
   const lines = env.trim().split('\n');
   assert.equal(lines.length, 3);
@@ -87,7 +70,17 @@ test('buildEnvelope emits a 3-line envelope with release and sanitized exception
   assert.equal(payload.tags.command, 'perf');
   assert.equal(payload.server_name, undefined);
   assert.equal(payload.exception.values[0].type, 'TypeError');
-  assert.equal(payload.exception.values[0].value, 'Bad config at <path>');
+  assert.equal(payload.exception.values[0].value, 'Unexpected Loadwise error');
+  assert.deepEqual(payload.exception.values[0].stacktrace.frames, [
+    { filename: 'dist/lib/shared/check.js', lineno: 42, colno: 10 },
+  ]);
+  assert.doesNotMatch(env, /private|secret|Alice/);
+
+  const customError = new Error('local source detail');
+  customError.name = 'custom private name';
+  const customEnvelope = buildEnvelope(customError, 'check', '0.6.2');
+  assert.equal(JSON.parse(customEnvelope.split('\n')[2]).exception.values[0].type, 'Error');
+  assert.doesNotMatch(customEnvelope, /local source detail|custom private name/);
 });
 
 test('reportCrash returns false without making network calls when DSN is missing or invalid', async () => {
@@ -121,4 +114,44 @@ test('resolveCrashReportTarget stays off by default and enables bundled target o
     env: { LOADWISE_SENTRY_DSN: 'https://custom@o1.ingest.sentry.io/99' },
   });
   assert.equal(custom?.envelopeUrl, 'https://o1.ingest.sentry.io/api/99/envelope/');
+});
+
+test('crash reporting treats its opt-in as a global prefix and preserves subcommand arguments', () => {
+  const binEntry = path.join(packageRoot, 'dist', 'bin', 'loadwise.js');
+  const run = (args: string[]) => spawnSync(process.execPath, [binEntry, ...args], { encoding: 'utf8' });
+
+  assert.equal(run(['--report-crashes', '--version']).status, 0);
+
+  const positional = run(['check', '--only', 'a11y', '--', '--report-crashes']);
+  assert.equal(positional.status, 2);
+  assert.match(positional.stderr, /Expected a project directory/);
+
+  const ambiguous = run(['report-fp', '--rule', 'array-repeated-find', '--expected', '--report-crashes']);
+  assert.equal(ambiguous.status, 2);
+  assert.match(ambiguous.stderr, /argument is ambiguous/);
+
+  const explicit = run(['report-fp', '--rule', 'array-repeated-find', '--expected=--report-crashes']);
+  assert.equal(explicit.status, 0);
+  assert.match(explicit.stdout, /expected=--report-crashes/);
+});
+
+test('reportCrash never follows a redirect from the configured loopback endpoint', async (context) => {
+  const requests: (string | undefined)[] = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url);
+    if (request.url === '/api/123/envelope/') {
+      response.writeHead(307, { Location: '/other-destination' });
+    }
+    response.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  context.after(
+    () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+  );
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+
+  const sent = await reportCrash(new Error('loopback test'), 'check', `http://key@127.0.0.1:${address.port}/123`);
+  assert.equal(sent, false);
+  assert.deepEqual(requests, ['/api/123/envelope/']);
 });

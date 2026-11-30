@@ -22,7 +22,7 @@ export async function transfer(pool: Pool, fromId: string, toId: string, amount:
 }
 ```
 
-With **Node.js 22+**, run `npx loadwise check` locally—no config file, no API key, no network upload by default (opt-in crash reporting stays off unless you pass `--report-crashes` or set `LOADWISE_CRASH_REPORTS=1`), and your source files stay untouched:
+With **Node.js 22+**, run `npx loadwise check` locally—no config file, no API key, no network upload by default (opt-in crash reporting stays off unless you run `npx loadwise --report-crashes check` or set `LOADWISE_CRASH_REPORTS=1`), and your source files stay untouched:
 
 ```text
 $ npx loadwise check

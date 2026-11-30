@@ -4,6 +4,8 @@ import { terminalSafe } from '../lib/shared/system/terminal-safe.js';
 const { version } = packageManifest;
 import { respawnWithLargerHeap, shouldRespawnWithLargerHeap } from '../lib/shared/system/heap-limit.js';
 
+const crashReportOption = '--report-crashes';
+
 const usage = `Usage:
   loadwise [check] [directory] [--only perf,rel,maint,sec,a11y | --skip perf,rel,maint,sec,a11y] [--json | --format text|json|sarif|github] [--include-contextual] [--staged | --changed-since git-ref] [--fail-on contract|all] [--min-impact low|medium|high|critical] [--config loadwise.config.json] [--ignore rule-id] [--workspace name|path ...] [--online] [--baseline [file] | --write-baseline [file]]
   loadwise perf [args...]
@@ -45,6 +47,7 @@ Recognized coding-agent sessions receive review instructions automatically. agen
 An active agent can run check --json directly or use the loadwise_check MCP tool for a fresh offline report.
 Add --review to a combined check or bulk fix to keep its original report and print the same handoff for any coding agent. agent pending lists saved handoffs for this project.
 agent init --hook installs one git pre-commit hook that runs \`loadwise check --staged\`: block fails the commit on findings, warn only prints them, off removes the hook. --hook alone means warn.
+Prefix a command with \`${crashReportOption}\` to opt in to crash reporting, for example \`loadwise ${crashReportOption} check\`. Reports include Loadwise stack locations and version information.
 Exit codes: 0 passed, 1 a checker met its exit threshold, 2 invalid input or configuration in any checker.
 Documentation: ${packageManifest.homepage}`;
 
@@ -100,16 +103,7 @@ function normalizeCommandTag(rawCommand: string | undefined): string {
   return rawCommand && recognizedCommands.has(rawCommand) ? rawCommand : 'check';
 }
 
-function respawnIfHeapTooSmall(commandArgs: readonly string[]): boolean {
-  const firstCommand = commandArgs.find((arg) => arg !== '--report-crashes') ?? '';
-  if (!inProcessCheckers.has(firstCommand) || !shouldRespawnWithLargerHeap()) return false;
-  respawnWithLargerHeap(import.meta.filename, commandArgs);
-  return true;
-}
-
-async function runMain(rawArgs: readonly string[]): Promise<void> {
-  const reportCrashesFlag = rawArgs.includes('--report-crashes');
-  const commandArgs = reportCrashesFlag ? rawArgs.filter((arg) => arg !== '--report-crashes') : rawArgs;
+async function runMain(commandArgs: readonly string[], reportCrashesFlag: boolean): Promise<void> {
   const command = normalizeCommandTag(commandArgs[0]);
   const crashReportingRequested =
     reportCrashesFlag ||
@@ -136,11 +130,11 @@ async function runMain(rawArgs: readonly string[]): Promise<void> {
         if (target) {
           const sent = await reportCrash(error, command, target);
           if (sent) {
-            console.error('Sent a sanitized crash report to Loadwise (no source code or file paths).');
+            console.error('Sent a crash report with Loadwise diagnostic metadata.');
           }
         } else {
           console.error(
-            'Unexpected Loadwise error. Re-run with --report-crashes (or LOADWISE_CRASH_REPORTS=1) to send a sanitized crash report (no source code or file paths).',
+            'Unexpected Loadwise error. Prefix the command with --report-crashes (or set LOADWISE_CRASH_REPORTS=1) to send a crash report with Loadwise diagnostic metadata.',
           );
         }
       }
@@ -149,4 +143,10 @@ async function runMain(rawArgs: readonly string[]): Promise<void> {
 }
 
 const args = process.argv.slice(2);
-if (!respawnIfHeapTooSmall(args)) void runMain(args);
+const reportCrashesFlag = args[0] === crashReportOption;
+const commandArgs = reportCrashesFlag ? args.slice(1) : args;
+if (inProcessCheckers.has(commandArgs[0] ?? '') && shouldRespawnWithLargerHeap()) {
+  respawnWithLargerHeap(import.meta.filename, args);
+} else {
+  void runMain(commandArgs, reportCrashesFlag);
+}
