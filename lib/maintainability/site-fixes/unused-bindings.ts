@@ -234,7 +234,24 @@ function needsStatementBoundary(declaration: ts.FunctionDeclaration, sourceFile:
   return /^(?:[([`/+\-<]|(?:as|satisfies)\b)/.test(next.getText(sourceFile));
 }
 
-function mayElideImport(declaration: ts.FunctionDeclaration, sourceFile: SourceFile): boolean {
+const explicitModuleMarkers = new WeakMap<SourceFile, boolean>();
+
+function hasExplicitModuleMarker(sourceFile: SourceFile): boolean {
+  const cached = explicitModuleMarkers.get(sourceFile);
+  if (cached !== undefined) return cached;
+  const marked = sourceFile.statements.some(
+    (statement) =>
+      ts.isImportDeclaration(statement) ||
+      (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) ||
+      ts.isExportDeclaration(statement) ||
+      ts.isExportAssignment(statement) ||
+      hasModifier(statement, ts.SyntaxKind.ExportKeyword),
+  );
+  explicitModuleMarkers.set(sourceFile, marked);
+  return marked;
+}
+
+function functionRemovalRisks(declaration: ts.FunctionDeclaration, sourceFile: SourceFile) {
   const typescript = typescriptSource.test(sourceFile.fileName);
   const names = new Set<string>();
   for (const statement of sourceFile.statements) {
@@ -244,13 +261,15 @@ function mayElideImport(declaration: ts.FunctionDeclaration, sourceFile: SourceF
       if (!ts.isImportSpecifier(anchor) || !anchor.isTypeOnly) names.add(name);
     }
   }
-  let found = false;
+  let mayElideImport = false;
+  let containsImportMeta = false;
   walkNodes(declaration, (node) => {
     // JSX can reference a configured classic factory or introduce an automatic runtime import.
-    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) found = true;
-    if (typescript && ts.isIdentifier(node) && names.has(node.text)) found = true;
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) mayElideImport = true;
+    if (typescript && ts.isIdentifier(node) && names.has(node.text)) mayElideImport = true;
+    if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) containsImportMeta = true;
   });
-  return found;
+  return { mayElideImport, mayTurnModuleIntoScript: containsImportMeta && !hasExplicitModuleMarker(sourceFile) };
 }
 
 function removeUnusedFunction({ node, sourceFile }: SiteFixInput): FixResult | undefined {
@@ -264,7 +283,12 @@ function removeUnusedFunction({ node, sourceFile }: SiteFixInput): FixResult | u
   const removal = statementRemoval(sourceFile, declaration);
   if (!removal) return { edits: [], note: sharedLineNote };
   const edit = needsStatementBoundary(declaration, sourceFile) ? { start, end: declaration.end, text: ';' } : removal;
-  if (mayElideImport(declaration, sourceFile)) {
+  const { mayElideImport, mayTurnModuleIntoScript } = functionRemovalRisks(declaration, sourceFile);
+  // A batch of edits could remove every import.meta use. Without a durable marker, keep these declarations.
+  if (mayTurnModuleIntoScript) {
+    return { edits: [], note: 'Not applied: removing this import.meta could turn the module into a script.' };
+  }
+  if (mayElideImport) {
     return {
       edits: [edit],
       omitWhyComment: true,

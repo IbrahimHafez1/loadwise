@@ -482,3 +482,27 @@ test('review removals that may elide an implicit JSX dependency', () => {
   const ordinary = "import { active } from './register.js';\nfunction unused() { return 0; }\nexport { active };\n";
   assert.equal(fixed(ordinary, 'unused-local-function', 'sample.tsx')[0]?.requiresReview, false);
 });
+
+test('keeps potentially sole import.meta markers in top-level and nested functions', () => {
+  const source = 'function unused() { return import.meta.url; }\nconst _private = 1;\n';
+  assert.deepEqual(names(source), ['unused-local-function:unused']);
+  assert.deepEqual(fixed(source, 'unused-local-function'), [undefined]);
+
+  const nested = [
+    'function used() {',
+    '  function unused() { return import.meta.url; }',
+    '  return 1;',
+    '}',
+    'used();',
+    '',
+  ].join('\n');
+  assert.deepEqual(names(nested), ['unused-local-function:unused']);
+  assert.deepEqual(fixed(nested, 'unused-local-function'), [undefined]);
+
+  const explicit = source + 'export {};\n';
+  const [result] = fixed(explicit, 'unused-local-function');
+  assert.ok(result);
+  assert.equal(result.requiresReview, false);
+  assert.doesNotMatch(result.after, /function unused/);
+  assert.equal(ts.isExternalModule(ts.createSourceFile('sample.ts', result.after, ts.ScriptTarget.Latest)), true);
+});
