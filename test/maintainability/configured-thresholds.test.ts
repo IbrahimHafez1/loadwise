@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { parseReport } from '../types/cli-report.js';
 import { tempDirectory } from '../shared/temp-project.js';
 import { loadPolicy } from '../../lib/maintainability/project.js';
+import { scan } from '../../lib/maintainability/scan.js';
 import { scanChangedFiles } from '../../lib/maintainability/scan-changed.js';
 import { configuredLimits } from '../../lib/maintainability/quality/limits.js';
 import { loadSettings } from '../../lib/shared/config.js';
@@ -100,7 +102,8 @@ test('maint applies config-relative thresholds, inclusive maxima and legacy fall
   const policy = loadPolicy(undefined, policySection);
   policy.limitsFor = configuredLimits(loadSettings({ directory: project, explicit: filename }), project, policy.limits);
   verify((await scanChangedFiles(project, policy, files)).findings);
-  verify((await scanChangedFiles(project, policy, files, { parallelFrom: 1 })).findings);
+  context.mock.method(os, 'availableParallelism', () => 3);
+  verify((await scan(project, policy, { parallelFrom: 1 })).findings);
   fs.writeFileSync(filename, JSON.stringify({ maintainability: policySection }));
   assert.deepEqual(ruleIds(runCli(), 'strict.js'), ['long-parameter-list']);
   fs.writeFileSync(filename, '{}');
@@ -109,13 +112,14 @@ test('maint applies config-relative thresholds, inclusive maxima and legacy fall
 
 test('a limit error on a later worker batch rejects the scan', async (context) => {
   const root = tempDirectory(context, 'maint-worker-limits-');
-  // More than eight 16-file batches forces at least one follow-on dispatch.
-  const files = Array.from({ length: 130 }, (_, index) => `source-${String(index).padStart(3, '0')}.js`);
+  context.mock.method(os, 'availableParallelism', () => 3);
+  // Two workers exhaust their first 16-file batches before the final file is dispatched.
+  const files = Array.from({ length: 33 }, (_, index) => `source-${String(index).padStart(3, '0')}.js`);
   for (const file of files) fs.writeFileSync(path.join(root, file), 'export {};');
   const policy = loadPolicy();
   policy.limitsFor = (file) => {
     if (file === files.at(-1)) throw new Error('Fixture threshold failure.');
     return policy.limits;
   };
-  await assert.rejects(scanChangedFiles(root, policy, files, { parallelFrom: 1 }), /Fixture threshold failure/);
+  await assert.rejects(scan(root, policy, { parallelFrom: 1 }), /Fixture threshold failure/);
 });
