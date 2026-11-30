@@ -92,7 +92,7 @@ test('a complete portable component check excludes path prefixes and special nam
       ),
     ).map(({ line }) => line);
   assert.deepEqual(check(rejected), []);
-  assert.deepEqual(check(rejected.map((part) => part.replace(/includes\((.+)\)/, 'indexOf($1) !== -1'))), []);
+  assert.deepEqual(check(rejected.map((part) => part.replace(/includes\((.+)\)/, 'indexOf($1) !== - (1)'))), []);
   for (const omitted of rejected) assert.deepEqual(check(rejected.filter((part) => part !== omitted)), [7], omitted);
 });
 

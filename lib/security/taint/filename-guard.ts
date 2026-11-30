@@ -90,9 +90,22 @@ function excludesFilenamePart(condition: Expression, truth: boolean, part: strin
   }
   if (!truth && searches(condition, 'includes')) return true;
   if (ts.isBinaryExpression(condition) && searches(condition.left, 'indexOf')) {
-    const comparison = condition.operatorToken.getText() + ts.skipOuterExpressions(condition.right).getText();
-    if (truth ? ['===-1', '==-1', '<0'].includes(comparison) : ['!==-1', '!=-1', '>=0', '>-1'].includes(comparison))
-      return true;
+    const index = ts.skipOuterExpressions(condition.right);
+    const zero = ts.isNumericLiteral(index) && Number(index.text) === 0;
+    const operand =
+      ts.isPrefixUnaryExpression(index) && index.operator === ts.SyntaxKind.MinusToken
+        ? ts.skipOuterExpressions(index.operand)
+        : undefined;
+    const minusOne = operand && ts.isNumericLiteral(operand) && Number(operand.text) === 1;
+    const operator = condition.operatorToken.kind;
+    if (zero)
+      return truth ? operator === ts.SyntaxKind.LessThanToken : operator === ts.SyntaxKind.GreaterThanEqualsToken;
+    if (minusOne)
+      return truth
+        ? operator === ts.SyntaxKind.EqualsEqualsEqualsToken || operator === ts.SyntaxKind.EqualsEqualsToken
+        : operator === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+            operator === ts.SyntaxKind.ExclamationEqualsToken ||
+            operator === ts.SyntaxKind.GreaterThanToken;
   }
   if (part !== '.' && part !== '..') return false;
   if (!ts.isBinaryExpression(condition)) return false;
