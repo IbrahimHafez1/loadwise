@@ -202,14 +202,19 @@ function writePillarBaseline(
   findings: Finding[],
   findingKeys: FindingKeys,
   isOutsideScan: OutsideScan,
+  skippedFiles: readonly SkippedFile[],
 ): number {
+  const document = readDocument(baselineFile);
+  if (document?.pillars[pillar] && skippedFiles.length)
+    throw new Error(
+      `Cannot refresh the ${pillar} baseline because the scan skipped ${skippedFiles[0].file}. Resolve skipped files and retry.`,
+    );
   const counts = new Map<string, BaselineCount>();
   for (const { key } of findingKeys(findings)) {
     const entry = counts.get(keyText(key)) ?? { ...key, count: 0 };
     entry.count++;
     counts.set(keyText(key), entry);
   }
-  const document = readDocument(baselineFile);
   for (const entry of document?.pillars[pillar]?.findings ?? []) {
     if (isOutsideScan(entry) && !counts.has(keyText(entry))) counts.set(keyText(entry), entry);
   }
@@ -286,12 +291,8 @@ function applyBaselineOptions({
   const file = resolveBaselineFile(option, projectRoot);
   const findingKeys = createFindingKeys(file, absoluteFileOf, idRoot);
   if (options.writeBaseline) {
-    if (skippedFiles.length)
-      throw new Error(
-        `Cannot refresh the ${pillar} baseline because the scan skipped ${skippedFiles[0].file}. Resolve skipped files and retry.`,
-      );
     const isOutsideScan = createOutsideScan(file, pillar, options.scope, projectRoot);
-    return { written: writePillarBaseline(file, pillar, findings, findingKeys, isOutsideScan), file };
+    return { written: writePillarBaseline(file, pillar, findings, findingKeys, isOutsideScan, skippedFiles), file };
   }
   const partialScan = options.partialScan || skippedFiles.length > 0 || limitedToPaths(file, options.scope);
   return filterPillarBaseline(file, pillar, findings, findingKeys, partialScan);
