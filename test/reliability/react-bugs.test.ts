@@ -2892,6 +2892,19 @@ test('react-state-mutated-in-place keeps an alias until a directly chained react
   );
 });
 
+test('react-state-mutated-in-place can copy an alias before a later reaction rebinds it', () => {
+  const copy = '() => { const inner = alias; inner.push(1); }';
+  const replace = '() => { alias = []; setItems(items); }';
+  assertRebindableReports(
+    [`let alias = items; await load(0).finally(${copy}).finally(${replace});`],
+    [
+      `let alias = items; await load(0).finally(() => { alias = []; }).finally(${copy}); setItems(items);`,
+      `let alias = items; await load(0).finally(${copy}).finally((alias = [], ${replace}));`,
+      `let alias = items; await Promise.all([load(0).finally(${copy}), load(1).finally(${replace})]);`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place trusts a later setter write only when no earlier run is shown', () => {
   const mutation = 'items.push(item); setItems(items);';
   const replace = 'setItems = () => {};';

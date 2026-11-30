@@ -213,6 +213,11 @@ function isMutatingCall(callee: Expression, checker: CheckerAdapter): callee is 
   return isCollection(callee, checker) && isBuiltInMember(callee, collectionOwner, checker);
 }
 
+function withheldValueAt(name: Identifier, referent: WithheldReferent, checker: CheckerAdapter): object | undefined {
+  if (isReboundBeforeReaction(name, name, checker)) return;
+  return isReboundOnlyFurtherAlong(name, checker) ? referent.value : undefined;
+}
+
 // The state a mutation of `receiver` changes. A promise reaction reads an alias when it runs, which may be after
 // something else has given the alias another value.
 function mutatedStateOf(receiver: Expression, checker: CheckerAdapter, aliases: Aliases): object | undefined {
@@ -220,10 +225,8 @@ function mutatedStateOf(receiver: Expression, checker: CheckerAdapter, aliases: 
   let root = unwrapExpression(receiver);
   while (isAccess(root)) root = unwrapExpression(root.expression);
   if (!referent || !ts.isIdentifier(root) || referent === checker.getSymbolAtLocation(root)) return referent;
-  if (isReboundBeforeReaction(root, root, checker)) return;
-  if (referent instanceof WithheldReferent)
-    return isReboundOnlyFurtherAlong(root, checker) ? referent.value : undefined;
-  return referent;
+  if (referent instanceof WithheldReferent) return withheldValueAt(root, referent, checker);
+  return isReboundBeforeReaction(root, root, checker) ? undefined : referent;
 }
 
 function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Aliases): object | undefined {
@@ -316,9 +319,10 @@ function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writ
   const aliasSymbol = checker.getSymbolAtLocation(name);
   if (!aliasSymbol) return;
   const named = unwrapExpression(value);
-  const namedSymbol = ts.isIdentifier(named) ? checker.getSymbolAtLocation(named) : undefined;
+  const copied = ts.isIdentifier(named) ? named : undefined;
+  const namedSymbol = copied && checker.getSymbolAtLocation(copied);
   const held = namedSymbol && referentOf(namedSymbol, aliases);
-  const referent = held instanceof WithheldReferent ? undefined : held;
+  const referent = held instanceof WithheldReferent ? copied && withheldValueAt(copied, held, checker) : held;
   // Giving a binding its own value back is not an alias, so writes elsewhere do not matter to it.
   const isWithheld =
     referent !== undefined &&
