@@ -350,6 +350,25 @@ test('dependency thresholds use v4 scores, retain database precedence and identi
   assert.match(unknown.message, /severity unknown/);
 });
 
+test('malformed v4 records and lower v4 scores cannot mask a known v3 critical rating', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [
+      vulnerability('GHSA-mixed', {
+        database_specific: {},
+        severity: [
+          JSON.parse('{"type":"CVSS_V4"}'),
+          { type: 'CVSS_V4', score: 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N' },
+          { type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' },
+        ],
+      }),
+    ],
+  });
+  const critical = await captured(() => depsMain(['--online', '--min-impact', 'critical', '--json', root], options));
+  assert.equal(critical.code, 1);
+  assert.equal(JSON.parse(critical.lines[0]).findings[0].severity, 'critical');
+});
+
 test('shared and transitive advisory aliases retain the highest known severity for a preferred ID', async (context) => {
   const root = project(context, { 'package-lock.json': npmLock });
   const options = scanOptionsFor(context, {

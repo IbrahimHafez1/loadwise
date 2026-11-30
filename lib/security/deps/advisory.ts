@@ -101,18 +101,15 @@ function cvssV4Score(vector: string): number | undefined {
 function severityLevel(vulnerability: OsvVulnerability): ImpactLevel | undefined {
   const fromDatabase = databaseSeverityLevels[String(vulnerability.databaseSeverity).toUpperCase()];
   if (fromDatabase) return fromDatabase;
-  // Prefer a recognized v4 score, even when OSV also supplies a v3 assessment.
-  for (const { type, score } of vulnerability.severity) {
-    if (type !== 'CVSS_V4') continue;
-    const value = cvssV4Score(score);
-    if (value !== undefined) return levelForScore(value) ?? 'low';
+  const levels: ImpactLevel[] = [];
+  for (const entry of vulnerability.severity) {
+    if (typeof entry?.score !== 'string' || typeof entry.type !== 'string') continue;
+    let value: number | undefined;
+    if (entry.type === 'CVSS_V4') value = cvssV4Score(entry.score);
+    else if (entry.type.startsWith('CVSS_V3')) value = cvssV3BaseScore(entry.score);
+    if (value !== undefined) levels.push(levelForScore(value) ?? 'low');
   }
-  for (const { type, score } of vulnerability.severity) {
-    if (!type.startsWith('CVSS_V3')) continue;
-    const base = cvssV3BaseScore(String(score));
-    if (base !== undefined) return levelForScore(base) ?? 'low';
-  }
-  return undefined;
+  return highestSeverity(levels);
 }
 
 const severityRank: Record<ImpactLevel, number> = { critical: 3, high: 2, medium: 1, low: 0 };
