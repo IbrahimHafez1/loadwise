@@ -145,17 +145,31 @@ function isBreachRangePrefix(top: Node, context: SecurityRuleContext) {
   const declaration = current.parent;
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
   const scope = enclosingFunction(declaration) ?? context.sourceFile;
-  return referencesOf(declaration.name, scope, context.checker).some((reference) => {
+  if (
+    ts.canHaveModifiers(declaration.parent.parent) &&
+    ts.getModifiers(declaration.parent.parent)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  )
+    return false;
+  const uses = referencesOf(declaration.name, scope, context.checker);
+  let hasPrefix = false;
+  for (const reference of uses) {
     const access = reference.parent;
-    const call = access?.parent;
-    return (
-      ts.isPropertyAccessExpression(access) &&
-      !!call &&
-      ts.isCallExpression(call) &&
-      call.expression === access &&
-      isRangePrefixCall(call)
-    );
-  });
+    if (!ts.isPropertyAccessExpression(access) || access.expression !== reference) return false;
+    const call = access.parent;
+    if (!ts.isCallExpression(call) || call.expression !== access) return false;
+    if (isRangePrefixCall(call)) {
+      hasPrefix = true;
+      continue;
+    }
+    // The range API returns suffixes for local comparison with the remainder of the digest.
+    if (
+      !['slice', 'substring'].includes(access.name.text) ||
+      call.arguments.length !== 1 ||
+      call.arguments[0].getText() !== String(rangePrefixLength)
+    )
+      return false;
+  }
+  return hasPrefix;
 }
 
 function isKeyDerivationOrDigestAuth(top: Node, context: SecurityRuleContext) {

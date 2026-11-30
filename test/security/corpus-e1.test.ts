@@ -259,6 +259,27 @@ test('weak-password-hash: a SHA-1 prefix for the HaveIBeenPwned range API is not
   assert.deepEqual(ruleLines('weak-password-hash', source), [[8, 'D']]);
 });
 
+test('a breach prefix only excuses partial reads of the same digest', () => {
+  const source = [
+    "import { createHash } from 'crypto';",
+    'declare function save(value: unknown): void;',
+    'export function check(password: string) {',
+    "  const prefixOnly = createHash('sha1').update(password).digest('hex');",
+    '  save(prefixOnly.slice(0, 5));',
+    "  const mixed = createHash('sha1').update(password).digest('hex');",
+    '  save(mixed.slice(0, 5)); save(mixed);',
+    "  const shorthand = createHash('sha1').update(password).digest('hex');",
+    '  save(shorthand.substring(0, 5)); save({shorthand});',
+    "  const unused = createHash('sha1').update(password).digest('hex');",
+    '}',
+  ].join('\n');
+  assert.deepEqual(ruleLines('weak-password-hash', source), [
+    [6, 'D'],
+    [8, 'D'],
+    [10, 'D'],
+  ]);
+});
+
 test('weak-password-hash: a project MD5 helper is followed one call deep', () => {
   const helper = {
     'lib/insecurity.ts': [
