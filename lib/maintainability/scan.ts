@@ -30,14 +30,17 @@ const PARALLEL_FROM_FILES = 600;
 const MAXIMUM_WORKERS = 8;
 const BATCH_SIZE = 16;
 
-// Analyses files on worker threads. Results come back in file order, whichever thread finishes
-// first.
+type ScanAnalysisOptions = AnalysisOptions & Pick<MaintainabilityPolicy, 'limitsFor'>;
+
+// Resolve per-file settings on the main thread; only numeric limits cross the worker boundary.
+
 async function analyzeInParallel(
   root: string,
   jsFiles: readonly string[],
   workerCount: number,
-  analysisOptions: AnalysisOptions,
+  analysisOptions: ScanAnalysisOptions,
 ): Promise<SourceAnalysis[]> {
+  const { limitsFor, ...workerOptions } = analysisOptions;
   const results = Array.from<SourceAnalysis>({ length: jsFiles.length });
   let next = 0;
   const workers: Worker[] = [];
@@ -47,7 +50,8 @@ async function analyzeInParallel(
         if (next >= jsFiles.length) return resolve();
         const first = next;
         next = Math.min(jsFiles.length, next + BATCH_SIZE);
-        const request: BatchRequest = { batch: first, files: jsFiles.slice(first, next) };
+        const files = jsFiles.slice(first, next);
+        const request: BatchRequest = { batch: first, files, limits: limitsFor && files.map(limitsFor) };
         worker.postMessage(request);
       }
       worker.on('message', ({ batch, results: batchResults }: BatchReply) => {
@@ -61,7 +65,7 @@ async function analyzeInParallel(
   }
   try {
     for (let index = 0; index < workerCount; index += 1) {
-      const workerData: ScanWorkerData = { root, jsFiles, analysisOptions };
+      const workerData: ScanWorkerData = { root, jsFiles, analysisOptions: workerOptions };
       workers.push(new Worker(path.join(import.meta.dirname, 'scan-worker.js'), { workerData }));
     }
     await Promise.all(workers.map(drive));
@@ -76,12 +80,16 @@ async function analyzeInParallel(
 async function analyzeSequentially(
   root: string,
   jsFiles: readonly string[],
-  analysisOptions: AnalysisOptions,
+  analysisOptions: ScanAnalysisOptions,
 ): Promise<SourceAnalysis[]> {
   const resolve = createResolver(root, new Set(jsFiles));
   const entries = await readSourceFiles(root, jsFiles);
   return jsFiles.map((file, index) =>
-    analyzeSource(root, file, entries[index].text, resolve, { ...analysisOptions, disk: entries[index] }),
+    analyzeSource(root, file, entries[index].text, resolve, {
+      ...analysisOptions,
+      limits: analysisOptions.limitsFor?.(file) ?? analysisOptions.limits,
+      disk: entries[index],
+    }),
   );
 }
 
@@ -89,7 +97,7 @@ function analyzeFiles(
   root: string,
   jsFiles: readonly string[],
   parallelFrom: number,
-  analysisOptions: AnalysisOptions,
+  analysisOptions: ScanAnalysisOptions,
 ): Promise<SourceAnalysis[]> {
   const workerCount = Math.min(MAXIMUM_WORKERS, os.availableParallelism() - 1);
   return jsFiles.length >= parallelFrom && workerCount > 1
@@ -196,7 +204,7 @@ async function analyzeWithPolyglot(
   jsFiles: readonly string[],
   otherSources: readonly string[],
   parallelFrom: number,
-  options: AnalysisOptions,
+  options: ScanAnalysisOptions,
 ): Promise<{ analyses: SourceAnalysis[]; polyglot: PolyglotAnalysis }> {
   const polyglotPromise = analyzePolyglot({ root, files: otherSources });
   try {
@@ -245,6 +253,7 @@ async function scan(
   const { analyses, polyglot } = await analyzeWithPolyglot(root, jsFiles, otherSources, parallelFrom, {
     dataAccess: policy.dataAccess,
     limits: policy.limits,
+    limitsFor: policy.limitsFor,
     indexIdentifiers: identifierIndex !== undefined,
   });
   for (const [index, file] of jsFiles.entries()) {
