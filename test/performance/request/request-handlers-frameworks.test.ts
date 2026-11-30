@@ -223,18 +223,18 @@ test('Fastify hook options can send a response from an array of callbacks', () =
     "server.route({ method: 'GET', url: '/r', async onResponse() { return prisma.user.findMany(); }, async handler() { return prisma.user.findMany(); } });",
     "server.addHook('notARequestHook', async (incoming: any, reply: any) => reply.send(await prisma.user.findMany()));",
     'declare const bus: any;',
-    "bus.addHook('preHandler', async (incoming: any) => prisma.user.findMany());",
-    "bus.get('/offline', { preHandler: [async (incoming: any) => prisma.user.findMany()] });",
+    "bus.addHook('preSerialization', async (incoming: any) => prisma.user.findMany());",
+    "bus.get('/offline', { preSerialization: [async (incoming: any) => prisma.user.findMany()] });",
     'function setupOffline(shadowedServer: any, shadowedFactory: any) {',
-    "  shadowedServer.addHook('preHandler', async (incoming: any) => prisma.user.findMany());",
+    "  shadowedServer.addHook('preSerialization', async (incoming: any) => prisma.user.findMany());",
     '  const queue = shadowedFactory();',
-    "  queue.addHook('preHandler', async (incoming: any) => prisma.user.findMany());",
+    "  queue.addHook('preSerialization', async (incoming: any) => prisma.user.findMany());",
     '}',
   ].join('\n');
   assert.deepEqual(reportedLines('main.ts', body, fastifyStub), [3, 4, 9, 10]);
   const unrelated = [
     'declare const bus: any;',
-    "bus.addHook('preHandler', async (event: any) => prisma.user.findMany());",
+    "bus.addHook('preSerialization', async (event: any) => prisma.user.findMany());",
   ].join('\n');
   assert.deepEqual(reportedLines('main.ts', unrelated), []);
 });
@@ -250,7 +250,7 @@ test('Fastify request hooks recognize a CommonJS instance factory', () => {
     "import { fastify as factory } from 'fastify';",
     'const instance: any = factory();',
     'function configure(instance: any) {',
-    "  instance.addHook('onRequest', async () => prisma.user.findMany());",
+    "  instance.addHook('preSerialization', async () => prisma.user.findMany());",
     '}',
   ].join('\n');
   assert.deepEqual(reportedLines('main.ts', shadowed, fastifyStub), []);
