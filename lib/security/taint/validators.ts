@@ -446,6 +446,11 @@ function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShap
     return chainLibrary(receiver, checker) && closedRefinement(name, expression, checker)
       ? { kind: 'closed' }
       : undefined;
+  // Joi checks allowed references before its ordinary refinements. A sibling value admitted this
+  // way keeps its provenance even when the base and the following numeric rules look closed.
+  if (shape.kind === 'dynamic-allowlist') return shape;
+  if (name === 'allow' && chainLibrary(receiver, checker) === 'joi' && !literalArguments(expression))
+    return { kind: 'dynamic-allowlist' };
   if (shape.kind === 'closed' && numericConstraints.has(name)) return shape;
   if (shape.kind === 'object' && name === 'passthrough') return { ...shape, keepsUnknownFields: true };
   if (shape.kind === 'object' && (name === 'strict' || name === 'strip'))

@@ -160,6 +160,9 @@ test('recognized parsers retain unconstrained outputs and distinguish known fiel
   assert.equal(yupOutput('.uuid()'), null);
   assert.equal(yupOutput(''), 'req.body.id');
   assert.equal(parse('z.object({ count: z.number() })', '.label'), null);
+  const joi =
+    "const schema = Joi.object({ unsafe: Joi.string(), value: Joi.number().allow(Joi.ref('unsafe')).positive() });";
+  assert.equal(tracedLabel(expressRoute(joi, 'sink(schema.validate(req.body).value.value);'), schemaFiles), 'req.body');
   const transformed = 'z.string().transform(text => text.trim()).safeParse(req.body.label)';
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.data);`), schemaFiles), 'req.body.label');
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.success);`), schemaFiles), null);
