@@ -51,7 +51,7 @@ function runHook(root: string, relativeFile: string, environment: NodeJS.Process
   const input = JSON.stringify({
     cwd: root,
     tool_name: 'Edit',
-    tool_input: { file_path: path.join(root, relativeFile) },
+    tool_input: { file_path: path.resolve(root, relativeFile) },
   });
   return spawnSync(process.execPath, [hookScript], {
     input,
@@ -210,4 +210,20 @@ test('a crashing loadwise and invalid stdin both exit 0 silently', (context) => 
   const garbage = spawnSync(process.execPath, [hookScript], { input: 'not json', encoding: 'utf8' });
   assert.equal(garbage.status, 0);
   assert.equal(garbage.stdout, '');
+});
+
+test('the edit hook resolves equivalent workspace and file paths without following links outside the project', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const links = makeProject(context);
+  const alias = path.join(links, 'alias');
+  fs.symlinkSync(root, alias, 'junction');
+  for (const [cwd, file] of [
+    [alias, path.join(root, 'src/a.ts')],
+    [root, path.join(alias, 'src/a.ts')],
+  ]) {
+    assert.match(runHook(cwd, file).stdout, /#abc123/);
+  }
+  const outside = makeProject(context, FAKE_WITH_FINDINGS);
+  fs.symlinkSync(outside, path.join(root, 'external'), 'junction');
+  assert.equal(runHook(root, 'external/src/a.ts').stdout, '');
 });
