@@ -119,7 +119,8 @@ test('a walked parameter key path remains contextual after a partial key check',
   );
   assert.equal(findingsOf(ruleId, checked, stubs.express).length, 0);
   const mutated = checked.replace('let current = target;', "keyPath.push('blue'); let current = target;");
-  assert.equal(findingsOf(ruleId, mutated, stubs.express).length, 1);
+  assert.equal(findingsOf(ruleId, mutated, stubs.express).length, 0);
+  assert.equal(findingsOf(ruleId, mutated.replace("'blue'", 'String(value)'), stubs.express).length, 1);
   const fixedTarget = 'function set(keyPath: string[]) { const target: any = {}; target[keyPath[0]] = 1; }';
   assert.equal(findingsOf(ruleId, fixedTarget, stubs.express).length, 0);
 });

@@ -187,6 +187,17 @@ function protectedPathArray(index: Expression, scope: Node, checker: CheckerAdap
             access.parent.expression === access))
       )
         return false;
+      if (
+        ts.isPropertyAccessExpression(access) &&
+        access.expression === node &&
+        access.name.text === 'push' &&
+        ts.isCallExpression(access.parent) &&
+        access.parent.expression === access &&
+        access.parent.arguments.every(
+          (argument) => ts.isStringLiteralLike(argument) && !prototypeKeys.includes(argument.text),
+        )
+      )
+        return false;
       if (!ts.isElementAccessExpression(access) || access.expression !== node) return true;
       return !prototypeKeys.every((key) =>
         isGuardedByCondition(access, (test, truth) => {
