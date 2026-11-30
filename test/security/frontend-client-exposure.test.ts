@@ -361,26 +361,23 @@ test('jsx-javascript-url: negative substring starts retain the relative URL pref
     assert.equal(urlFindingsOf(render(expression)).length, 1, expression);
 });
 
-test('jsx-javascript-url: bracket protocol equality only guards the matching true branch', () => {
-  const conditions = [
-    { condition: "new URL(target, location.origin)['protocol'] === 'https:'", whenTrue: true },
-    { condition: "'http:' === new URL(target, location.origin)['protocol']", whenTrue: true },
-    { condition: "new URL(target, location.origin)['protocol'] !== 'https:'", whenTrue: false },
-    { condition: "new URL(target, location.origin)['protocol'] === 'mailto:'", whenTrue: false },
-    {
-      condition: "acceptProtocol(new URL(target, location.origin)['protocol'])",
-      whenTrue: false,
-    },
-  ];
-  for (const { condition, whenTrue } of conditions) {
-    const declarations =
-      reactHeader +
-      'declare function acceptProtocol(protocol: string): boolean;\n' +
-      'const target: string = location.hash.slice(1);\n';
-    const render = (truthy: string, falsy: string) =>
-      declarations + `export const View = () => <a href={${condition} ? ${truthy} : ${falsy}}>Go</a>;`;
-    assert.equal(urlFindingsOf(render('target', "'/'")).length, whenTrue ? 0 : 1, condition);
-    assert.equal(urlFindingsOf(render("'/'", 'target')).length, 1, condition);
+test('jsx-javascript-url: only the branch proving the input protocol is guarded', () => {
+  const declarations = reactHeader + 'const target = location.hash.slice(1);\n';
+  for (const member of ['.protocol', "['protocol']"]) {
+    const protocol = 'new URL(target, location.origin)' + member;
+    const cases = [
+      { condition: protocol + " === 'https:'", truthy: 0, falsy: 1 },
+      { condition: "'http:' !== " + protocol, truthy: 1, falsy: 0 },
+      { condition: protocol + " === 'mailto:'", truthy: 1, falsy: 1 },
+      { condition: protocol, truthy: 1, falsy: 1 },
+      { condition: protocol + " === 'http:' || location.search", truthy: 1, falsy: 1 },
+    ];
+    for (const { condition, truthy, falsy } of cases) {
+      const render = (left: string, right: string) =>
+        declarations + `export const View = () => <a href={${condition} ? ${left} : ${right}}>Go</a>;`;
+      assert.equal(urlFindingsOf(render('target', "'/'")).length, truthy, condition);
+      assert.equal(urlFindingsOf(render("'/'", 'target')).length, falsy, condition);
+    }
   }
 });
 

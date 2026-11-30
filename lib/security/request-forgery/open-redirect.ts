@@ -138,7 +138,7 @@ function nestRedirectTarget(statement: ReturnStatement, context: SecurityRuleCon
 // A path that starts with one `/` and a literal character that is not `/` or `\` cannot leave the
 // site. A relative path such as `original?` also stays on the site: a scheme would need a `:`
 // before the first separator.
-const fixedPathStart = /^(?:\/[^/\\]|[\w.~-]+[/?#])/;
+const fixedPathStart = /^(?:\/[^/\\\s]|[\w.~-]+[/?#])/;
 const leadingSlashStrip = /^\^\[(?:\\?\/\\\\|\\\\\\?\/)\]\+/;
 const dependencyPath = /[\\/]node_modules[\\/]/;
 
@@ -168,10 +168,10 @@ function startsWithFixedPath(node: Expression, context: SecurityRuleContext): bo
   return startsWithFixedPath(left, context) || (isBareSlash && stripsLeadingSlashes(value.right));
 }
 
-// `${MOBILE_REDIRECT}?...`: the template opens with a constant string, so the site is fixed in
-// code.
+// A literal base and the fixed text before the next substitution must reach a path, query or
+// fragment before the destination is fixed.
 function startsWithFixedConstant(template: TemplateExpression, context: SecurityRuleContext) {
-  if (!context || template.head.text !== '') return false;
+  if (template.head.text !== '') return false;
   const first = strip(template.templateSpans[0].expression);
   if (!ts.isIdentifier(first)) return false;
   const { checker } = context;
@@ -183,7 +183,15 @@ function startsWithFixedConstant(template: TemplateExpression, context: Security
       ? declaration.initializer
       : undefined;
   const literal = initializer && strip(initializer);
-  return Boolean(literal && ts.isStringLiteralLike(literal) && /^[^/\\]/.test(literal.text));
+  if (!literal || !ts.isStringLiteralLike(literal)) return false;
+  const prefix = literal.text + template.templateSpans[0].literal.text;
+  if (fixedPathStart.test(prefix)) return true;
+  // The URL parser also handles application deep links with an empty authority.
+  return (
+    /^[a-z][a-z\d+.-]*:\/\//i.test(prefix) &&
+    URL.canParse(prefix) &&
+    /[/?#]/.test(prefix.slice(prefix.indexOf('//') + 2).replace(/^\/+/, ''))
+  );
 }
 
 function returnedExpressions(declaration: SignatureDeclaration): (Expression | undefined)[] {
