@@ -1,0 +1,157 @@
+import { importedFrom } from './bindings.js';
+import { ts } from '../performance/engine/compiler.js';
+import { effectiveProperty, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { constantDeclaration } from './request-forgery/shared.js';
+import type {
+  CallExpression,
+  Expression,
+  Node,
+  ObjectLiteralExpression,
+  SourceFile,
+  VariableDeclaration,
+} from 'typescript';
+import type { SecurityRuleContext } from '../shared/types.js';
+
+const routes = new Set(['post', 'put', 'patch', 'delete']);
+const cookies = new Set(['cookie-parser', 'express-session', 'cookie-session', '@fastify/session', '@fastify/cookie']);
+
+function routerBinding(call: CallExpression, context: SecurityRuleContext) {
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
+  const declaration = constantDeclaration(callee.expression, context.checker);
+  const factory = declaration?.initializer && unwrapExpression(declaration.initializer);
+  if (!factory || !ts.isCallExpression(factory)) return;
+  const binding = context.libraryCall(factory);
+  if (!binding?.module || !['express', 'fastify'].includes(binding.module)) return;
+  if (!['*', 'default', 'Router', 'fastify'].includes(binding.method ?? binding.exported ?? '')) return;
+  return declaration;
+}
+
+function ownValue(object: ObjectLiteralExpression, key: string) {
+  const property = effectiveProperty(object, key, { guardSpreadGetters: true });
+  return property && property !== 'unknown' && ts.isPropertyAssignment(property)
+    ? unwrapExpression(property.initializer)
+    : undefined;
+}
+
+function strictCookie(options: Expression | undefined, sessionModule: string) {
+  if (!options || !ts.isObjectLiteralExpression(options)) return false;
+  const cookie = sessionModule === 'cookie-session' ? options : ownValue(options, 'cookie');
+  const value = cookie && ts.isObjectLiteralExpression(cookie) && ownValue(cookie, 'sameSite');
+  return !!value && ts.isStringLiteralLike(value) && value.text.toLowerCase() === 'strict';
+}
+
+// Recognize middleware factories by import and follow a local immutable middleware alias once.
+function middlewareFactory(argument: Expression, context: SecurityRuleContext) {
+  let value = unwrapExpression(argument);
+  if (ts.isIdentifier(value)) {
+    const initializer = constantDeclaration(value, context.checker)?.initializer;
+    if (initializer) value = unwrapExpression(initializer);
+  }
+  if (!ts.isCallExpression(value)) return;
+  const binding = context.libraryCall(value);
+  const method = binding?.method ?? binding?.exported;
+  if (!binding?.module) return;
+  if (
+    (binding.module === 'csurf' && ['default', '*'].includes(method ?? '')) ||
+    (binding.module === 'lusca' && method === 'csrf')
+  )
+    return 'csrf';
+  if (!cookies.has(binding.module) || !['*', 'default'].includes(method ?? '')) return;
+  if (binding.module !== 'cookie-parser' && strictCookie(value.arguments[0], binding.module)) return 'strict';
+  return 'cookie';
+}
+
+interface Mount {
+  prefix: string;
+  kind: 'cookie' | 'csrf' | 'csrf-plugin';
+}
+
+function mountedMiddleware(call: CallExpression, method: string, context: SecurityRuleContext): Mount[] {
+  const first = call.arguments[0];
+  if (!first) return [];
+  if (method === 'register') {
+    const module = importedFrom(first, context.checker)?.module;
+    if (module === '@fastify/csrf-protection' || module === 'fastify-csrf')
+      return [{ prefix: '/', kind: 'csrf-plugin' }];
+    if (module !== '@fastify/session' && module !== '@fastify/cookie') return [];
+    if (module === '@fastify/session' && strictCookie(call.arguments[1], module)) return [];
+    return [{ prefix: '/', kind: 'cookie' }];
+  }
+  const scoped = ts.isStringLiteralLike(first);
+  const prefix = scoped ? first.text.replace(/\/$/, '') || '/' : '/';
+  return call.arguments.slice(scoped ? 1 : 0).flatMap((argument) => {
+    const kind = middlewareFactory(argument, context);
+    return kind === 'cookie' || kind === 'csrf' ? [{ kind, prefix }] : [];
+  });
+}
+
+function fastifyHook(call: CallExpression, router: VariableDeclaration, context: SecurityRuleContext) {
+  const options = call.arguments[1];
+  if (!options || !ts.isObjectLiteralExpression(options)) return false;
+  return ['onRequest', 'preHandler'].some((key) => {
+    const hook = ownValue(options, key);
+    return (
+      !!hook &&
+      ts.isPropertyAccessExpression(hook) &&
+      hook.name.text === 'csrfProtection' &&
+      ts.isIdentifier(hook.expression) &&
+      constantDeclaration(hook.expression, context.checker) === router
+    );
+  });
+}
+
+function checkRegistration(
+  call: CallExpression,
+  apps: Map<VariableDeclaration, Mount[]>,
+  context: SecurityRuleContext,
+) {
+  if (!ts.isPropertyAccessExpression(call.expression)) return;
+  const method = call.expression.name.text;
+  const mount = method === 'use' || method === 'register';
+  if (!mount && !routes.has(method)) return;
+  const app = routerBinding(call, context);
+  if (!app) return;
+  const existing = apps.get(app) ?? [];
+  if (mount) {
+    existing.push(...mountedMiddleware(call, method, context));
+    apps.set(app, existing);
+    return;
+  }
+  const path = call.arguments[0];
+  if (!path || !ts.isStringLiteralLike(path)) return;
+  const kinds = new Set(
+    existing
+      .filter(({ prefix }) => prefix === '/' || path.text === prefix || path.text.startsWith(prefix + '/'))
+      .map(({ kind }) => kind),
+  );
+  for (const argument of call.arguments.slice(1, -1)) {
+    const kind = middlewareFactory(argument, context);
+    if (kind === 'cookie' || kind === 'csrf') kinds.add(kind);
+  }
+  if (!kinds.has('cookie') || kinds.has('csrf') || (kinds.has('csrf-plugin') && fastifyHook(call, app, context)))
+    return;
+  context.report(
+    call,
+    'express-cookie-auth-missing-csrf',
+    'This state-changing route has cookie middleware with no recognized CSRF check. Confirm that authentication uses these cookies and that requests are verified.',
+    'A gateway, custom middleware or another module may verify requests before this route.',
+  );
+}
+
+export function checkExpressCookieAuthCsrf(sourceFile: SourceFile, context: SecurityRuleContext) {
+  // Only a previous registration in the same block establishes a known middleware chain.
+  function visit(scope: Node): void {
+    if (ts.isSourceFile(scope) || ts.isBlock(scope)) {
+      const apps = new Map<VariableDeclaration, Mount[]>();
+      for (const statement of scope.statements) {
+        if (!ts.isExpressionStatement(statement)) continue;
+        const expression = unwrapExpression(statement.expression);
+        const call = ts.isAwaitExpression(expression) ? unwrapExpression(expression.expression) : expression;
+        if (ts.isCallExpression(call)) checkRegistration(call, apps, context);
+      }
+    }
+    ts.forEachChild(scope, visit);
+  }
+  visit(sourceFile);
+}

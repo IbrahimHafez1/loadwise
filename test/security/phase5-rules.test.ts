@@ -211,6 +211,7 @@ test('express-cookie-auth-missing-csrf: reports cookie auth with state-changing 
   assert.equal(scan(expressApp, 'express-cookie-auth-missing-csrf').length, 1);
 
   const sessionApp = [
+    "import express from 'express'; const app = express();",
     "import session from 'express-session';",
     "app.use(session({ secret: process.env.SESSION_SECRET, cookie: { sameSite: 'lax' } }));",
     "app.delete('/account', handler);",
@@ -231,6 +232,7 @@ test('express-cookie-auth-missing-csrf: allows CSRF middleware, sameSite strict,
   assert.deepEqual(scan(withCsrf, 'express-cookie-auth-missing-csrf'), []);
 
   const withStrict = [
+    "import express from 'express'; const app = express();",
     "import session from 'express-session';",
     "app.use(session({ secret: process.env.SESSION_SECRET, cookie: { sameSite: 'strict' } }));",
     "app.post('/login', handler);",
@@ -243,4 +245,45 @@ test('express-cookie-auth-missing-csrf: allows CSRF middleware, sameSite strict,
     "app.get('/health', (req, res) => res.send('ok'));",
   ].join('\n');
   assert.deepEqual(scan(readOnly, 'express-cookie-auth-missing-csrf'), []);
+});
+
+test('CSRF coverage follows the mounted middleware and actual router, ignoring comments and unrelated receivers', () => {
+  const setup = [
+    "import express from 'express'; import cookies from 'cookie-parser'; import protection from 'csurf';",
+    'const app = express(); const other = express();',
+    'app.use(cookies()); // verifyCsrf is planned',
+    "new Set().delete('not a route');",
+    'other.use(protection());',
+  ];
+  const scanRoutes = (...lines: string[]) => scan([...setup, ...lines].join('\n'), 'express-cookie-auth-missing-csrf');
+  assert.deepEqual(scanRoutes(), []);
+  assert.equal(scanRoutes("app.post('/x', handler);")[0]?.line, 6);
+  assert.deepEqual(scanRoutes("app.post('/x', protection(), handler);"), []);
+  assert.equal(scanRoutes("app.post('/x', handler);", 'app.use(protection());').length, 1);
+});
+
+test('cookie and CSRF mounts respect literal path scope and Fastify hook registration', () => {
+  const express = [
+    "import express from 'express'; import cookies from 'cookie-parser'; import csrf from 'csurf';",
+    'const router = express.Router();',
+    "router.use('/api', cookies()); router.use('/api/secure', csrf());",
+    "router.post('/api/write', handler);",
+    "router.post('/api/secure/write', handler);",
+    "router.post('/outside', handler);",
+  ].join('\n');
+  assert.deepEqual(
+    scan(express, 'express-cookie-auth-missing-csrf').map(({ line }) => line),
+    [4],
+  );
+  const fastify = [
+    "import fastify from 'fastify'; import cookie from '@fastify/cookie'; import protection from '@fastify/csrf-protection';",
+    'const app = fastify();',
+    'app.register(cookie); app.register(protection);',
+    "app.post('/a', handler);",
+    "app.post('/b', {onRequest: app.csrfProtection}, handler);",
+  ].join('\n');
+  assert.deepEqual(
+    scan(fastify, 'express-cookie-auth-missing-csrf').map(({ line }) => line),
+    [4],
+  );
 });
