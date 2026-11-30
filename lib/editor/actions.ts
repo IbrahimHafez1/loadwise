@@ -1,6 +1,7 @@
 // Code actions and code lenses for the published findings of one file.
 import { CodeActionKind } from 'vscode-languageserver';
 import type { CodeAction, CodeLens, Command, Diagnostic, Range } from 'vscode-languageserver';
+import { locateChange } from './apply-fix.js';
 import { bulkFixesFor, fixAllEdit, fixEdit, missingFolders } from './fix-edits.js';
 import type { FixWorkspace } from './fix-edits.js';
 import type { PublishedFinding, WorkspaceFix } from './diagnostics.js';
@@ -41,6 +42,24 @@ function applyFixAction(entry: PublishedFinding, fix: WorkspaceFix, workspace: F
     diagnostics: [entry.diagnostic],
     isPreferred: !fix.requiresReview,
   };
+  const shiftedLine = entry.diagnostic.range.start.line;
+  if (shiftedLine !== entry.anchor.line - 1) {
+    const [change] = fix.changes;
+    const document = workspace.documentFor(entry.filename);
+    const relativeLine = change ? entry.anchor.line - change.line : -1;
+    const lines = document?.getText().split(/\r?\n/);
+    if (
+      fix.changes.length !== 1 ||
+      change.create ||
+      workspace.keyOf(change.filename) !== workspace.keyOf(entry.filename) ||
+      relativeLine < 0 ||
+      relativeLine >= change.before.split(/\r?\n/).length ||
+      !lines ||
+      locateChange(lines, change) !== shiftedLine - relativeLine
+    ) {
+      return { ...action, disabled: { reason: 'Save and rescan to verify the edit target for this moved finding.' } };
+    }
+  }
   const result = fixEdit(fix, workspace);
   if (result.edit === undefined) action.disabled = { reason: result.error };
   // A new file in a missing folder goes through the command, which makes the folder first.
@@ -76,7 +95,7 @@ function quickFixes(
       dismissAction(entry, 'Dismiss ' + ruleId + ' in this file', { file: dismissal.file, ruleId: dismissal.ruleId }),
     );
   }
-  if (actions.length && bulkFixesFor(entries).eligible.length > 1) {
+  if (actions.length && !actions.some((action) => action.disabled) && bulkFixesFor(entries).eligible.length > 1) {
     actions.push({
       title: applyAllTitle,
       kind: CodeActionKind.QuickFix,
@@ -102,25 +121,17 @@ function findingsForAction(
   entries: readonly PublishedFinding[],
   range: Range,
   diagnostics: readonly Diagnostic[],
-  workspace: FixWorkspace,
 ): PublishedFinding[] {
   if (!diagnostics.length) return entries.filter((entry) => onLines(entry.diagnostic.range, range));
   const selected = new Map<PublishedFinding, PublishedFinding>();
   for (const diagnostic of diagnostics) {
     if (!onLines(diagnostic.range, range)) continue;
-    let matches = entries.filter(
+    const matches = entries.filter(
       ({ diagnostic: saved }) =>
         saved.source === diagnostic.source &&
         saved.code === diagnostic.code &&
         (diagnostic.data !== undefined ? diagnostic.data === saved.data : diagnostic.message === saved.message),
     );
-    if (diagnostic.data === undefined && matches.length > 1 && !workspace.documentFor(matches[0].filename)?.isDirty) {
-      matches = matches.filter(
-        ({ diagnostic: saved }) =>
-          saved.range.start.line === diagnostic.range.start.line &&
-          saved.range.start.character === diagnostic.range.start.character,
-      );
-    }
     // Without an echoed identity, identical diagnostics cannot safely identify a moved occurrence.
     if (matches.length !== 1) continue;
     const [entry] = matches;
@@ -139,7 +150,7 @@ function codeActions(
 ): CodeAction[] {
   const actions: CodeAction[] = [];
   if (kindRequested(only, CodeActionKind.QuickFix))
-    actions.push(...quickFixes(entries, findingsForAction(entries, range, diagnostics, workspace), uri, workspace));
+    actions.push(...quickFixes(entries, findingsForAction(entries, range, diagnostics), uri, workspace));
   // Building the fix-all edit reads files, so it runs only when the editor asks for that kind.
   if (only && kindRequested(only, fixAllKind)) actions.push(...fixAllActions(entries, uri, workspace));
   return actions;
