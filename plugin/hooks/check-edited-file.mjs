@@ -127,9 +127,13 @@ function main() {
   const parsedTimeout = Number(process.env.LOADWISE_HOOK_TIMEOUT_MS);
   const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
+  // Match the accessibility analyzer's inline Angular template prefilter for script extensions.
+  const checkAccessibility =
+    ACCESSIBILITY_EXTENSIONS.has(extension) ||
+    (isSourceFile && fs.readFileSync(absoluteFile, 'utf8').includes('@Component'));
   const findings = [
     ...(isSourceFile ? sourceFindings(local, relativeFile, safeRelativeFile, deadline) : []),
-    ...(ACCESSIBILITY_EXTENSIONS.has(extension)
+    ...(checkAccessibility
       ? findingsFor(
           runLoadwise(local.binary, ['a11y', safeRelativeFile, '--json'], local.projectRoot, deadline),
           relativeFile,

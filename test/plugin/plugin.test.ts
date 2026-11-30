@@ -119,6 +119,27 @@ test('the slash command reviews candidates before targeted fixes and checks alre
   assert.match(command, /review-marked and manual findings even when none are manual/);
 });
 
+test('the edit hook reports missing image text in Angular inline templates from TypeScript files', (context) => {
+  const cli = path.join(repositoryRoot, 'dist/bin/loadwise.js');
+  const root = makeProject(
+    context,
+    `
+    if (process.argv[2] === 'a11y') {
+      const result = require('node:child_process').spawnSync(process.execPath, [${JSON.stringify(cli)}, ...process.argv.slice(2)], {stdio: 'inherit'});
+      process.exit(result.status);
+    }
+    console.log(JSON.stringify({findings: []}));
+  `,
+  );
+  const component = (template: string) =>
+    "import { Component } from '@angular/core';\n@Component({template: '" + template + "'})\nexport class Icon {}\n";
+  const file = path.join(root, 'src/a.ts');
+  fs.writeFileSync(file, component('<img src="icon">'));
+  assert.match(runHook(root, 'src/a.ts').stdout, /a11y-img-missing-alt/);
+  fs.writeFileSync(file, component('<img src="icon" alt="Icon">'));
+  assert.equal(runHook(root, 'src/a.ts').stdout, '');
+});
+
 test('a non-TS/JS file is skipped silently', (context) => {
   const result = runHook(makeProject(context, FAKE_WITH_FINDINGS), 'src/notes.md');
   assert.equal(result.status, 0);
