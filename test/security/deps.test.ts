@@ -323,6 +323,56 @@ test('an alias CVE is not reported next to its GHSA and the CVSS calculator matc
   assert.equal(cvssV3BaseScore('CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N'), 6.1);
 });
 
+test('dependency thresholds use v4 scores, retain database precedence and identify unknown severity', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const vector = 'CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H';
+  const severity = [{ type: 'CVSS_V4', score: vector }];
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [vulnerability('GHSA-v4', { database_specific: {}, severity })],
+    '@scope/gamma@3.0.0': [vulnerability('GHSA-low', { database_specific: { severity: 'LOW' }, severity })],
+    'beta@2.0.0': [
+      vulnerability('GHSA-unscored', {
+        database_specific: {},
+        severity: [{ type: 'CVSS_V4', score: 'CVSS:4.0/AV:N' }],
+      }),
+    ],
+  });
+  const high = await captured(() => depsMain(['--online', '--min-impact', 'high', '--json', root], options));
+  assert.equal(high.code, 1);
+  const highFindings = JSON.parse(high.lines[0]).findings;
+  assert.equal(highFindings.length, 1);
+  assert.equal(highFindings[0].severity, 'critical');
+  const { findings } = await scanDependencies(root, options);
+  assert.equal(findingOfPackage(findings, '@scope/gamma').severity, 'low');
+  const unknown = findingOfPackage(findings, 'beta');
+  assert.equal(unknown.severity, 'unknown');
+  assert.equal(unknown.impactLevel, 'medium');
+  assert.match(unknown.message, /severity unknown/);
+});
+
+test('shared and transitive advisory aliases retain the highest known severity for a preferred ID', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [
+      vulnerability('CVE-1', { aliases: ['ABSENT-ID', 'LOCAL-1'], database_specific: {} }),
+      vulnerability('GHSA-preferred', { aliases: ['ABSENT-ID'], database_specific: {} }),
+      vulnerability('LOCAL-1', { database_specific: { severity: 'CRITICAL' } }),
+      vulnerability('UNRELATED', { database_specific: { severity: 'LOW' } }),
+    ],
+  });
+  const high = await captured(() => depsMain(['--online', '--min-impact', 'high', '--json', root], options));
+  assert.equal(high.code, 1);
+  const [finding] = JSON.parse(high.lines[0]).findings;
+  assert.equal(finding.severity, 'critical');
+  assert.deepEqual(
+    finding.advisories.map(({ id, severity }: { id: string; severity: string }) => [id, severity]),
+    [
+      ['GHSA-preferred', 'critical'],
+      ['UNRELATED', 'low'],
+    ],
+  );
+});
+
 test('requests are batched at 1000 packages and carry only names and versions', async (context) => {
   const entries = Array.from({ length: 2500 }, (_, index) => [`node_modules/pkg-${index}`, { version: '1.0.0' }]);
   const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': {}, ...Object.fromEntries(entries) } });
