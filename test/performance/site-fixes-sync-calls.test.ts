@@ -547,3 +547,14 @@ const { hashSync } = require('bcrypt'), result = (async () => hashSync('sample',
 export { result };`,
   );
 });
+
+test('withholds a separate bcrypt require after a sibling initializer calls a hoisted function', (context) => {
+  assertNoFix(
+    context,
+    bcryptRule,
+    `declare const require: (name: 'bcrypt') => typeof import('bcrypt');
+const { hashSync } = require('bcrypt'), result = run();
+async function run() { return hashSync('sample', 10); }
+export { result };`,
+  );
+});

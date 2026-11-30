@@ -451,7 +451,11 @@ function fixBcrypt({ node, sourceFile }: SiteFixInput): FixResult | undefined {
   if (!imports) return;
   const edits = [...mapEdits, ...awaitedCallEdits(call, promiseName)];
   if (imports.length) {
-    if (ts.isVariableStatement(callee.binding.statement) && call.getStart(sourceFile) < callee.binding.statement.end)
+    if (
+      ts.isVariableStatement(callee.binding.statement) &&
+      (callee.binding.statement.declarationList.declarations.length !== 1 ||
+        call.getStart(sourceFile) < callee.binding.statement.end)
+    )
       return;
     const importEdit = importLinesEdit(
       sourceFile,
