@@ -325,6 +325,8 @@ function excludedNullish(
 ): number {
   const value = withoutParentheses(expression);
   if (matchesSubject(value, subject, sourceFile)) return truthy ? nullish : 0;
+  if (truthy && isAccess(value) && value.questionDotToken)
+    return excludedNullish(value.expression, true, subject, sourceFile);
   if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken)
     return excludedNullish(value.operand, !truthy, subject, sourceFile);
   if (!ts.isBinaryExpression(value)) return 0;
@@ -405,6 +407,12 @@ function setsSubject(node: Node, subject: GuardSubject, sourceFile: SourceFile):
 function establishes(root: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
   if (ts.isParenthesizedExpression(root)) return establishes(root.expression, subject, sourceFile);
   if (ts.isBlock(root)) return root.statements.some((statement) => establishes(statement, subject, sourceFile));
+  if (ts.isIfStatement(root))
+    return (
+      !!root.elseStatement &&
+      (exitsEarly(root.thenStatement) || establishes(root.thenStatement, subject, sourceFile)) &&
+      (exitsEarly(root.elseStatement) || establishes(root.elseStatement, subject, sourceFile))
+    );
   if (ts.isExpressionStatement(root)) return setsSubject(root.expression, subject, sourceFile);
   return setsSubject(root, subject, sourceFile);
 }

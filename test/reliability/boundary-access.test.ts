@@ -462,3 +462,15 @@ test('does not report response data read through a client typed by an unresolved
   ].join('\n');
   assert.deepEqual(analyze(context, body, true).findings, []);
 });
+
+test('optional chains and nested fallback initializers prove presence on the matching paths', (context) => {
+  const source = [
+    'export function a(req: Req) { if (req.body.user?.email) return req.body.user.email; }',
+    'export function b(req: Req) { if (!req.body.user?.email) return req.body.user.email; }',
+    'export function c(req: Req, flag: boolean) { if (!req.body.user) { if (flag) req.body.user = {}; else req.body.user = {}; } return req.body.user.email; }',
+    'export function d(req: Req, flag: boolean) { if (!req.body.user) { if (flag) req.body.user = {}; } return req.body.user.email; }',
+  ].join('\n');
+  const { findings } = analyze(context, source, false);
+  const first = prelude.split('\n').length;
+  assert.deepEqual(lineCount(findings), [first + 1, first + 3]);
+});
