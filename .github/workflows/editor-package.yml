@@ -32,7 +32,8 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             editor/package-lock.json
-      - run: npm ci
+      # This checkout compiles JavaScript; the VSIX staging install includes and checks the native binaries.
+      - run: npm ci --omit=optional
       - run: npm ci --prefix editor
       - run: npm test --prefix editor
       - run: npm run editor:package

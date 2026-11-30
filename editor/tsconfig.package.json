@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "tsBuildInfoFile": "../dist/.editor.tsbuildinfo" },
+  "include": [
+    "../bin/**/*.ts",
+    "../lib/**/*.ts",
+    "../lib/**/*.cts",
+    "../polyglot/**/*.ts",
+    "../test/editor/lsp-client.ts"
+  ]
+}
