@@ -1,5 +1,7 @@
 // The accessibility rules over the shared element model; see markup.ts. Every rule favours silence: a spread, a dynamic
 // value or a component may supply what the source does not show.
+import path from 'node:path';
+import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
 import { attributeNamed, serverTemplateMarker, staticAttributeText, walkElements } from './markup.js';
@@ -284,14 +286,27 @@ const missingFormLabel: ElementRule = (element, context) => {
 const htmlMissingLang: ElementRule = (element, { document }) => {
   if (element.tagName !== 'html' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   if (staticAttributeText(element, 'lang')?.trim() === '' || !hasAttribute(element, 'lang')) {
-    return [
-      finding(
-        document,
-        element,
-        'a11y-html-missing-lang',
-        'The <html> element has no lang, so screen readers guess the language and may read the page with the wrong pronunciation. Add lang with the page language, such as lang="en".',
-      ),
-    ];
+    const result = finding(
+      document,
+      element,
+      'a11y-html-missing-lang',
+      'The <html> element has no lang, so screen readers guess the language and may read the page with the wrong pronunciation. Add lang with the page language, such as lang="en".',
+    );
+    if (plainHtmlFile.test(document.file)) {
+      const scopedPath = path.isAbsolute(document.file)
+        ? workspaceScopedPath(document.file)
+        : document.file.replaceAll('\\', '/');
+      const kind = testPathKind(scopedPath);
+      if (kind === 'fixture' && /(?:^|\/)(?:tests?|__tests__|specs?)\//i.test(scopedPath))
+        result.contextualReason = 'HTML fixture for tests; verify whether this document is served to users.';
+      else if (
+        kind === 'test-directory' &&
+        /<td\s[^>]*\bdata-t=/i.test(document.text) &&
+        /<title>SheetJS Table Export<\/title>/i.test(document.text)
+      )
+        result.contextualReason = 'Spreadsheet data exported as an HTML table for a test.';
+    }
+    return [result];
   }
   return [];
 };
@@ -360,7 +375,7 @@ const viewportZoomDisabled: ElementRule = (element, { document }) => {
       document,
       element,
       'a11y-viewport-zoom-disabled',
-      `The viewport meta tag sets ${restriction}, so people with low vision cannot pinch-zoom the page. Remove it, or allow a maximum-scale of at least 2.`,
+      `The viewport meta tag sets ${restriction}, which can limit pinch zoom in the document where it is rendered. Remove it, or allow a maximum-scale of at least 2.`,
     ),
   ];
 };
