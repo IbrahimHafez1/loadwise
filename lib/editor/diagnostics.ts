@@ -1,6 +1,7 @@
 // Turns checker reports into language server diagnostics and hovers. Each published diagnostic keeps
 // an anchor with what the code actions, code lenses and hovers need: the reported site, the
 // scanner's fix and the dismissal entry.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -315,6 +316,7 @@ function flaggedLineText(
   options: PublishOptions,
   savedLines: Map<string, string[]>,
 ): string {
+  if (line < 1) return '';
   const document = options.documentFor(filename);
   if (document && !document.isDirty) return line <= document.lineCount ? document.lineAt(line - 1).text.trim() : '';
   if (!savedLines.has(filename)) savedLines.set(filename, readSavedLines(filename));
@@ -399,6 +401,40 @@ function publishedFinding(
   return { filename: site.filename, uri: site.uri, diagnostic, anchor };
 }
 
+function identifyOccurrences(
+  matches: DiagnosticAnchor[],
+  options: PublishOptions,
+  savedLines: Map<string, string[]>,
+): void {
+  if (matches.length === 1) {
+    matches[0].dismissal.occurrence = '1/1';
+    return;
+  }
+  matches.sort((left, right) => left.line - right.line || left.column - right.column);
+  const file = matches[0].dismissal.file;
+  const contexts = matches.map(({ line, column }) =>
+    JSON.stringify([
+      flaggedLineText(file, line - 1, options, savedLines),
+      column,
+      flaggedLineText(file, line + 1, options, savedLines),
+    ]),
+  );
+  // Repeated surrounding code cannot identify a site after an edit. In this case a changed
+  // source snapshot reopens the findings rather than transferring a dismissal.
+  let snapshot = '';
+  if (new Set(contexts).size < matches.length) {
+    const document = options.documentFor(file);
+    const text = document && !document.isDirty ? document.getText() : (savedLines.get(file) ?? []).join('\n');
+    snapshot = createHash('sha256').update(text).digest('hex');
+  }
+  const group = createHash('sha256')
+    .update(JSON.stringify([contexts, snapshot]))
+    .digest('hex');
+  for (const [index, anchor] of matches.entries()) {
+    anchor.dismissal.occurrence = index + 1 + '/' + matches.length + '#' + group;
+  }
+}
+
 /** The diagnostics of one checker report, skipping findings outside the folder or dismissed. */
 function buildDiagnostics(
   rootPath: string,
@@ -416,11 +452,7 @@ function buildDiagnostics(
     if (matches) matches.push(anchor);
     else matchingLines.set(key, [anchor]);
   }
-  for (const matches of matchingLines.values()) {
-    matches.sort((left, right) => left.line - right.line || left.column - right.column);
-    // Include the count so removing one duplicate cannot transfer its dismissal to another.
-    for (const [index, anchor] of matches.entries()) anchor.dismissal.occurrence = index + 1 + '/' + matches.length;
-  }
+  for (const matches of matchingLines.values()) identifyOccurrences(matches, options, savedLines);
   return entries.filter(({ anchor }) => !options.isDismissed?.(anchor.dismissal));
 }
 

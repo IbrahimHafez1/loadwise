@@ -189,7 +189,7 @@ function describe({ folder, entry }: FolderDismissal, index: number): string {
     file +
     ' — ' +
     line +
-    (entry.occurrence && entry.occurrence !== '1/1' ? ' (' + entry.occurrence + ')' : '')
+    (entry.occurrence && entry.occurrence !== '1/1' ? ' (' + entry.occurrence.split('#')[0] + ')' : '')
   );
 }
 
