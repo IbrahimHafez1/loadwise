@@ -619,7 +619,19 @@ function runSinglePass(input: SinglePassInput): {
 export function writeFixes(
   findings: readonly FixableFinding[],
   directory: string,
-  { format, verifyTypes = true, dryRun = false }: { format: boolean; verifyTypes?: boolean; dryRun?: boolean },
+  {
+    format,
+    verifyTypes = true,
+    dryRun = false,
+    requireAll = false,
+    validateUpdates,
+  }: {
+    format: boolean;
+    verifyTypes?: boolean;
+    dryRun?: boolean;
+    requireAll?: boolean;
+    validateUpdates?: (updates: FileUpdate[]) => void;
+  },
 ): WrittenFixes {
   const virtualFiles = new Map<string, string>();
   const diskOriginals = new Map<string, string | undefined>();
@@ -646,11 +658,16 @@ export function writeFixes(
     pending = retryable;
   }
 
+  if (requireAll && allRefused.length) {
+    const reasons = allRefused.map(({ finding, reason }) => `#${finding.id}: ${reason}`);
+    throw new Error('Selected fixes could not all be applied. No files changed. ' + reasons.join('\n'));
+  }
   const finalUpdates: FileUpdate[] = [];
   for (const [file, before] of diskOriginals) {
     const after = virtualFiles.get(file);
     if (after !== undefined && after !== before) finalUpdates.push({ file, before, after });
   }
+  validateUpdates?.(finalUpdates);
   if (!dryRun && finalUpdates.length) writeFixUpdates(finalUpdates);
   return { applied: allApplied, refused: allRefused, changedFiles: finalUpdates.length, updates: finalUpdates };
 }

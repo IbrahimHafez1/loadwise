@@ -1,13 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { Node, SourceFile } from 'typescript';
-import { changedRows, splitRows } from './fix-presentation-rows.js';
+import { lineHunks, splitRows } from './fix-presentation-rows.js';
 import type {
   FormatFile,
   FormatOutput,
   FormatRequest,
   FormatSide,
-  LineHunk,
   PrettierApi,
   TypeScript,
 } from '../types/fix-presentation.js';
@@ -17,8 +16,6 @@ const scriptFile = /\.[cm]?[jt]sx?$/i;
 // Generous: a run formats every changed range of every touched file in one process.
 const formatTimeoutMs = 120_000;
 const formatOutputLimit = 1 << 30;
-// Comparing larger reformatted regions line by line costs more than formatting is worth.
-const maxDiffCells = 4_000_000;
 
 // Formats row ranges `[start, end)` of each file with the Prettier its folder resolves. Returns a
 // map from file to the text after each range, bottom range first, or undefined when no file could
@@ -59,45 +56,6 @@ function rangeOffsets(
   for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) starts.push(index + 1);
   const rangeEnd = endRow < starts.length ? starts[endRow] - 1 : text.length;
   return { rangeStart: starts[Math.min(startRow, starts.length - 1)], rangeEnd };
-}
-
-// Line hunks `{ start, end, rows }` that turn `before` rows into `after` rows, or undefined when
-// the changed region is too large to compare.
-function lineHunks(before: readonly string[], after: readonly string[]): LineHunk[] | undefined {
-  const { first, beforeEnd, afterEnd } = changedRows(before, after);
-  const left = before.slice(first, beforeEnd);
-  const right = after.slice(first, afterEnd);
-  if ((left.length + 1) * (right.length + 1) > maxDiffCells) return;
-  // Longest common subsequence lengths of the suffixes left[i..] and right[j..].
-  const width = right.length + 1;
-  const common = new Uint32Array((left.length + 1) * width);
-  for (let i = left.length - 1; i >= 0; i--) {
-    for (let j = right.length - 1; j >= 0; j--) {
-      common[i * width + j] =
-        left[i] === right[j]
-          ? common[(i + 1) * width + j + 1] + 1
-          : Math.max(common[(i + 1) * width + j], common[i * width + j + 1]);
-    }
-  }
-  const hunks: LineHunk[] = [];
-  let open: LineHunk | undefined;
-  let i = 0;
-  let j = 0;
-  while (i < left.length || j < right.length) {
-    if (i < left.length && j < right.length && left[i] === right[j]) {
-      if (open) hunks.push(open);
-      open = undefined;
-      i++;
-      j++;
-      continue;
-    }
-    open ??= { start: first + i, end: first + i, rows: [] };
-    if (j < right.length && (i === left.length || common[i * width + j + 1] >= common[(i + 1) * width + j])) {
-      open.rows.push(right[j++]);
-    } else open.end = first + ++i;
-  }
-  if (open) hunks.push(open);
-  return hunks;
 }
 
 function parseErrors(loadTs: () => TypeScript, file: string, source: string): number {

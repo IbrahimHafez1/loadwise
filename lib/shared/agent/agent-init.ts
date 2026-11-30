@@ -24,7 +24,21 @@ const agentsFile = 'AGENTS.md';
 const claudeFile = 'CLAUDE.md';
 const claudeImport = '@AGENTS.md';
 const modes = ['ask', 'auto'];
-const usage = 'Usage: loadwise agent init [--mode ask|auto] [--hook [block|warn|off]]';
+const initUsage = 'Usage: loadwise agent init [--mode ask|auto] [--hook [block|warn|off]]';
+const usage = `Usage: loadwise agent <command> [options]
+
+Setup
+  loadwise agent init          Set up project instructions and an optional Git hook
+  loadwise agent mcp           Start the MCP server or print its configuration
+
+Review
+  loadwise agent instructions  Read the review workflow
+  loadwise agent prompt        Print a prompt for a coding agent
+  loadwise agent pending       List saved handoff reports
+  loadwise agent history       Read past fixes and review decisions
+  loadwise agent verify        Verify that all findings were accounted for
+
+Run loadwise agent <command> --help for command options.`;
 
 function reviewInstructions(editPermission: string): string {
   return [
@@ -39,7 +53,7 @@ function reviewInstructions(editPermission: string): string {
     '- When multiple selected fixes from the same scan use the same checker and project settings, pass their approved ids in one comma-separated `--only <id>,<id>` argument. If overlapping changes need a rescan, rerun the original scoped check and review the updated fix before retrying.',
     '- For staged or changed lines, review every proposed hunk against the authorized range and current working tree. Maintainability accepts `--staged` or `--changed-since` with a targeted fix. Performance, reliability, security and accessibility use the ids from that filtered scan without those change flags in the fix command. Defer edits that exceed scope and leave the Git index untouched.',
     '- Keep intentional code and false positives with a reason. If a change needs a design or product decision, defer it and continue with independent findings. For `fix.requiresReview`, obtain approval for that individual fix unless already authorized. Keep thresholds, baselines and ignore rules intact. Only add a `// loadwise-reviewed <rule-id> -- <specific reason>` dismissal when requested.',
-    '- If the user explicitly requests `loadwise fix --yes` or `loadwise fix --all`, respect that operation and its checker selection. Capture the before/after hunks and per-finding outcomes with `--json` when compatible with the requested output. When manual findings remain in scope, read a fresh `loadwise fix --handoff` for the same checkers. Only edit manual findings when authorized.',
+    '- For an explicit CLI request, bare `loadwise fix` previews automatic edits. Preserve `--dry-run` whenever supplied, including with `--apply`, `--all` or `--id`. Show the preview and stop before making edits. When the user requests `loadwise fix --apply`, `--yes`, `--all` or an explicit `--id` without a preview, run the selected operation with its original scope, including `--uncommitted` when supplied. Capture the before/after hunks and per-finding outcomes with `--json` when compatible with the requested output. When manual findings remain in scope, read a fresh `loadwise fix --handoff` with the same scope. Only edit manual findings when authorized.',
     '- After any fix, including a command the user already ran, review every actual applied hunk against the code, callers and tests. Use the run report or the original diff/output and a fresh scoped scan. Evaluate applied, skipped, review-marked and manual findings even when zero manual findings remain. Correct only changes you can attribute to the fix within the authorized scope and preserve pre-existing edits.',
     '- When earlier evidence is unavailable, verify what the current code shows and state which old edits you could not identify. Ask for the original diff or output only if needed. Run the applicable tests or typecheck, then repeat the scoped check. After edits, match findings by rule, location and code when ids move. Verify the behavior and give a reason for each remaining finding.',
     '- Keep the original scoped JSON scan, the relevant history and the final rescan in local scratch space. For a file, id, staged, or workspace request, filter the reports and history to the authorized selection. Record an outcomes.json object with an outcomes array. Each entry needs checker, id, status (fixed, verified, intentional, false-positive or deferred), and evidence from the code or tests. Include findings that disappeared and ones left open. Before finishing, run `loadwise agent verify --outcomes outcomes.json before.json history.json after.json` with the applicable reports. Resolve missing entries and report skipped coverage. In detected agent sessions and initialized projects add `--save` to remember your decisions across sessions, unless the user requested no persistence. The verifier checks accounting; validate behavior separately with code and tests.',
@@ -141,6 +155,10 @@ function withDefaultHookMode(args: readonly string[]): string[] {
 // `agent init [--mode ask|auto] [--hook [block|warn|off]]`, shared by `loadwise`, `loadwise perf`
 // and `loadwise maint`.
 function runAgentCommand(args: string[]): number | Promise<number> {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+    console.log(usage);
+    return 0;
+  }
   if (args[0] === 'mcp') return runMcp(args.slice(1));
   if (args[0] === 'pending') return runPending(args.slice(1));
   if (args[0] === 'prompt') return runAgentPrompt(args.slice(1));
@@ -159,7 +177,10 @@ function runAgentCommand(args: string[]): number | Promise<number> {
   if (args[0] === 'verify') return runAgentVerify(args.slice(1));
   if (args[0] === 'history') {
     if (args.length === 2 && ['-h', '--help'].includes(args[1])) {
-      console.log('Usage: loadwise agent history [performance] [maintainability] [security]');
+      console.log(
+        'Usage: loadwise agent history [checkers...]\n' +
+          'Use short or full checker names separated by spaces or commas, for example perf,rel or performance reliability.',
+      );
       return 0;
     }
     console.log(JSON.stringify(historyReport(process.cwd(), args.slice(1))));
@@ -180,7 +201,7 @@ function runAgentInit(args: string[]): number {
     },
   });
   if (values.help) {
-    console.log(usage);
+    console.log(initUsage);
     return 0;
   }
   if (positionals.length) throw new Error('agent init accepts only --mode ask|auto and --hook block|warn|off.');

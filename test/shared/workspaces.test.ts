@@ -542,7 +542,7 @@ test('check analyses every package once, groups findings per package and keeps c
   assert.equal(run.code, 1, run.stderr);
   assert.match(run.stdout, /-- slow-pkg \(packages\/slow\) --\npackages\/slow\/index\.ts:\d+:\d+ /);
   assert.doesNotMatch(run.stdout, /quiet-pkg/);
-  assert.match(run.stdout, /2 file\(s\) checked, 3 finding\(s\)\./);
+  assert.match(run.stdout, /2 files checked, 3 findings\./);
 });
 
 test('--workspace limits the scan to a package name or path and can repeat', (context) => {
@@ -591,7 +591,7 @@ test("a root tsconfig keeps today's behaviour even when workspaces are declared"
   });
   const run = loadwise(root, 'check', '--only', 'perf');
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, /^== Performance ==\n2 file\(s\) checked, 0 finding\(s\)\./);
+  assert.match(run.stdout, /^== Performance ==\n2 files checked, 0 findings\./m);
 });
 
 test('maint --workspace keeps only the chosen packages, by name or path, in check and maint', (context) => {
@@ -796,6 +796,11 @@ test('fixes guard nested workspace containers within the selected scope', (conte
     ...packageFiles('packages/sibling', 'sibling', slowSource),
   });
   const sibling = path.join(root, 'packages/sibling/index.ts');
+  const check = loadwise(root, 'check', '--only', 'perf');
+  assert.equal(check.code, 1, check.stderr);
+  assert.match(check.stdout, /packages\/sibling\/index\.ts/);
+  assert.match(check.stdout, /Resolve the incomplete scan before previewing automatic fixes/);
+  assert.doesNotMatch(check.stdout, /Preview automatic fixes:|Fix all:/);
   for (const args of [
     ['fix', '--all', '--only', 'perf'],
     ['perf', '--fix', '--yes'],

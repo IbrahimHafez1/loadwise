@@ -29,6 +29,7 @@ const nested = [
 
 function fixture(context: TestContext) {
   const root = tempDirectory(context, 'loadwise-fix-selection-');
+  fs.mkdirSync(path.join(root, 'maintainability,security'));
   const files = {
     'package.json': '{}',
     'tsconfig.json': '{"files":["slow.ts","validation.ts"]}',
@@ -62,6 +63,44 @@ test('a single checker applies its edits and leaves other checkers untouched', (
   assert.doesNotMatch(result.stdout, /loadwise fix --handoff/);
   assert.equal(project.read('nested.cjs'), nested);
   assert.equal(project.read('validation.ts'), validation);
+});
+
+test('a standalone preview leaves files intact and exact IDs can select one reviewed edit', (context) => {
+  const project = fixture(context);
+  const preview = project.run('--only', 'perf,sec', '--dry-run', '--json');
+  assert.equal(preview.status, 0, preview.stderr);
+  const { applied, pendingReview } = JSON.parse(preview.stdout);
+  assert.ok(applied.length);
+  const { id } = pendingReview.find(
+    (finding: { ruleId: string }) => finding.ruleId === 'nest-validation-without-whitelist',
+  );
+  assert.equal(project.read('slow.ts'), slow);
+  assert.equal(project.read('validation.ts'), validation);
+
+  const textPreview = project.run('--only', 'sec', '--id', id, '--dry-run');
+  assert.equal(textPreview.status, 0, textPreview.stderr);
+  assert.match(textPreview.stdout, /^  validation\.ts:\d+  sec\/nest-validation-without-whitelist  #/m);
+  assert.ok(textPreview.stdout.includes('npx loadwise fix --only sec --id ' + id));
+  assert.match(textPreview.stdout, /^Preview: 1 proposed fix in 1 file/m);
+  assert.doesNotMatch(textPreview.stdout, /^Fixed[: ]/m);
+  assert.equal(project.read('validation.ts'), validation);
+  const unknown = project.run('--only', 'sec', '--id', id + ',missing-id');
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /missing-id/);
+  assert.equal(project.read('validation.ts'), validation);
+
+  const result = project.run('--only', 'perf,sec', '--id', id, '--id', id, '--json');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).applied.map((finding: { id: string }) => finding.id),
+    [id],
+  );
+  assert.match(project.read('validation.ts'), /whitelist:\s*true/);
+  assert.equal(project.read('slow.ts'), slow);
+
+  const stale = project.run('--only', 'sec', '--id', id);
+  assert.equal(stale.status, 2);
+  assert.match(stale.stderr, /absent from the selected scan/);
 });
 
 test('space-separated names skip unselected changes and keep reviewed edits opt-in', (context) => {
@@ -101,4 +140,44 @@ test('an unknown category mixed with valid categories fails before writing any e
     assert.equal(project.read('nested.cjs'), nested);
     assert.equal(project.read('validation.ts'), validation);
   }
+});
+
+test('an empty rule selection cannot widen an automatic fix to every rule', (context) => {
+  const project = fixture(context);
+  for (const rule of ['', '  ', 'array-repeated-membership,']) {
+    const result = project.run('--apply', '--only', 'perf', '--rule=' + rule);
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.match(result.stderr, /nonempty rule ID/);
+    assert.equal(project.read('slow.ts'), slow);
+  }
+});
+
+test('the preview apply command carries the original scope, review mode and recipe options', (context) => {
+  const project = fixture(context);
+  const preview = project.run(
+    '--all',
+    '--only',
+    'perf',
+    '--dry-run',
+    '--rule',
+    'array-repeated-membership',
+    '--recipe',
+    'verified-private-types',
+    '--no-format',
+    '--no-comments',
+    '--no-verify-types',
+    '--json',
+  );
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(project.read('slow.ts'), slow);
+  const report = JSON.parse(preview.stdout);
+  assert.ok(report.changedFiles);
+  assert.ok(
+    report.instructions.endsWith(
+      'npx loadwise fix --all --only perf --rule array-repeated-membership --recipe verified-private-types --no-format --no-comments --no-verify-types --json',
+    ),
+  );
+  const conflict = project.run('--apply', '--handoff');
+  assert.equal(conflict.status, 2);
+  assert.equal(project.read('slow.ts'), slow);
 });

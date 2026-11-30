@@ -10,6 +10,7 @@ import type { TestContext } from 'node:test';
 import { runChecker, runPillars, selectPillars } from '../../../lib/shared/reporting/pillars.js';
 import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
 import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
+import { packagePath } from '../../../lib/shared/package-root.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -68,6 +69,19 @@ test('an identical rerun replays the stored report byte for byte', async (contex
   const second = await runChecker(['maint', '.', '--json'], root);
   assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
   assert.ok([0, 1].includes(first.code), first.stderr);
+  assert.deepEqual(second, first);
+});
+
+test('cached text checker runs retain automatic fix availability outside stdout', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  fs.copyFileSync(packagePath('examples/slow.ts'), path.join(root, 'math.ts'));
+  const before = counts();
+  const first = await runChecker(['perf', '-p', '.'], root);
+  const second = await runChecker(['perf', '-p', '.'], root);
+  assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
+  assert.equal(first.hasAutomaticFixes, true, first.stdout + first.stderr);
+  assert.doesNotMatch(first.stdout, /loadwise:automatic-fixes-available/);
   assert.deepEqual(second, first);
 });
 

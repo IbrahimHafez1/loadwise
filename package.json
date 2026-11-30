@@ -76,6 +76,7 @@
     "polyglot/security/",
     "schema/",
     "examples/",
+    "docs/assets/cli-workflow.gif",
     "PERFORMANCE.md",
     "LICENSE"
   ],

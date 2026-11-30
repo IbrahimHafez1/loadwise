@@ -141,10 +141,14 @@ test('check uses the config checkers unless --only or --skip is given', (context
     'a.ts': 'export const one = 1;\n',
     'loadwise.config.json': { checkers: ['maint'] },
   });
-  assert.match(loadwise(root).stdout, /^== Maintainability ==/);
-  assert.match(loadwise(root, '--only', 'perf').stdout, /^== Performance ==/);
+  assert.match(
+    loadwise(root).stdout,
+    /^Checkers: maint\n\n== Maintainability ==\n1 source file, 0 findings, 0 contract findings\./m,
+  );
+  assert.match(loadwise(root, '--only', 'perf').stdout, /^Checkers: perf\n\n== Performance ==/m);
   const skipped = loadwise(root, '--skip', 'maint').stdout;
-  assert.match(skipped, /^== Performance ==/);
+  assert.match(skipped, /^Checkers: perf, rel, sec, a11y\n\n== Performance ==/m);
+  assert.match(skipped, /0 findings\.\n\n== Reliability ==/);
   assert.doesNotMatch(skipped, /Maintainability/);
 });
 

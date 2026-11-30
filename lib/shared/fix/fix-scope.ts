@@ -1,0 +1,93 @@
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { collectChangedLines, fileKey } from '../../performance/cli/changed-lines.js';
+import { discoverWorkspaces, isWithin, selectWorkspaces } from '../workspaces.js';
+import { realTarget } from '../system/real-target.js';
+import type { FixChange } from '../types.js';
+import type { FileUpdate } from '../types/fix-run.js';
+import { hunkRange } from './fix-convergence.js';
+
+interface FixScope {
+  directory: string;
+  workspace: readonly string[];
+  staged?: boolean;
+  ref?: string;
+}
+
+export interface FixScopeGuard {
+  allowsChange(change: FixChange): boolean;
+  validateUpdates(updates: FileUpdate[]): void;
+}
+
+function scopedWorkspaceRoots({ directory, workspace }: FixScope): string[] | undefined {
+  if (!workspace.length) return;
+  const { packages, withoutConfig } = discoverWorkspaces(directory);
+  return selectWorkspaces([...packages, ...withoutConfig], directory, workspace).map((entry) =>
+    realTarget(entry.directory),
+  );
+}
+
+// Every contiguous block of untouched original lines must survive in order. Anchor the first
+// and last blocks to their file boundaries. This also handles edits far apart in a large file.
+function preservesOutsideRanges(before: string, after: string, ranges: readonly [number, number][]): boolean {
+  const rows = before.split('\n');
+  const output = '\n' + after + '\n';
+  let originalRow = 0;
+  let outputOffset = 0;
+  for (const [start, end] of ranges) {
+    const nextRow = Math.min(start - 1, rows.length);
+    if (originalRow < nextRow) {
+      const block = '\n' + rows.slice(originalRow, nextRow).join('\n') + '\n';
+      const found = output.indexOf(block, outputOffset);
+      if (found < 0 || (originalRow === 0 && found !== 0)) return false;
+      outputOffset = found + block.length - 1;
+    }
+    originalRow = Math.max(originalRow, end);
+  }
+  if (originalRow >= rows.length) return true;
+  const suffix = '\n' + rows.slice(originalRow).join('\n') + '\n';
+  return output.endsWith(suffix) && output.length - suffix.length >= outputOffset;
+}
+
+export function fixScopeGuard(scope: FixScope): FixScopeGuard | undefined {
+  const roots = scopedWorkspaceRoots(scope);
+  if (!roots && !scope.staged && scope.ref === undefined) return;
+  function currentRanges() {
+    if (!scope.staged && scope.ref === undefined) return;
+    const changed = collectChangedLines({ staged: scope.staged, ref: scope.ref, allFiles: true }, scope.directory);
+    if (scope.staged) {
+      // Staged ranges use index coordinates; a partially staged working file can have different lines there.
+      const unstaged = execFileSync('git', ['diff', '--relative', '--name-only', '--no-renames', '-z', '--', '.'], {
+        cwd: scope.directory,
+        encoding: 'utf8',
+      });
+      for (const name of unstaged.split('\0').filter(Boolean))
+        changed.delete(fileKey(path.resolve(scope.directory, name)));
+    }
+    return changed;
+  }
+  const ranges = currentRanges();
+  function inWorkspace(file: string) {
+    return !roots || roots.some((root) => isWithin(root, file));
+  }
+  return {
+    allowsChange(change) {
+      const file = realTarget(path.resolve(scope.directory, change.file));
+      if (!inWorkspace(file)) return false;
+      if (!ranges) return true;
+      const [first, last] = hunkRange(change);
+      return (
+        !change.create && Boolean(ranges.get(fileKey(file))?.some(([start, end]) => start <= first && last <= end))
+      );
+    },
+    validateUpdates(updates) {
+      if (!updates.length || !ranges) return;
+      const latest = currentRanges();
+      for (const { file, before, after } of updates) {
+        const permitted = latest?.get(fileKey(file));
+        if (!permitted?.length || before === undefined || !preservesOutsideRanges(before, after, permitted))
+          throw new Error(`Final edits to ${file} extend outside the verified changed lines. No fixes applied.`);
+      }
+    },
+  };
+}

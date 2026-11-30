@@ -47,7 +47,12 @@ function parseChangedLines(diffText: string, directory: string): ChangedLines {
   const rangesByFile: ChangedLines = new Map();
   let ranges: ChangedRange[] | undefined;
   for (const line of diffText.split(/\r?\n/)) {
-    const header = addedFileHeader.exec(line);
+    if (line.startsWith('diff --git ')) {
+      ranges = undefined;
+      continue;
+    }
+    // Once the file header is known, added source lines cannot introduce another file.
+    const header = ranges === undefined ? addedFileHeader.exec(line) : undefined;
     const newPath = header && unquoteGitPath(header[1] ?? '');
     if (newPath?.startsWith('b/')) {
       const key = fileKey(path.join(directory, newPath.slice('b/'.length)));
@@ -71,6 +76,8 @@ function diffArguments(request: DiffRequest): string[] {
     'diff',
     '-U0',
     '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
     '--src-prefix=a/',
     '--dst-prefix=b/',
     '--diff-filter=ACMR',

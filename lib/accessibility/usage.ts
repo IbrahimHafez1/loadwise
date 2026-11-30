@@ -1,6 +1,14 @@
 const accessibilityUsage = `Usage:
-  loadwise a11y [-p tsconfig.json | -p monorepo-root [--workspace name|path ...] | file.tsx file.html file.vue ...] [--engine auto|native|js] [--loadwise-config loadwise.config.json] [--json | --format text|json|sarif|github] [--include-contextual] [--ignore rule-id] [--min-impact low|medium|high|critical] [--fail-on all|contract] [--baseline [file] | --write-baseline [file]] [--fix [--yes | --only id,...] [--no-comments] [--no-format]]
-  loadwise a11y [-p tsconfig.json] (--staged | --changed-since git-ref) [--json] [--include-contextual] [--ignore rule-id]
+  loadwise a11y [-p <project> | <files...>] [options]
+
+Scan options
+  -p <project>  --workspace <name|path>  --engine <auto|native|js>
+  --loadwise-config <file>  --ignore <rule-id>
+  --staged | --changed-since <git-ref>
+  --json | --format <text|json|sarif|github>  --include-contextual
+  --min-impact <low|medium|high|critical>  --fail-on <all|contract>
+  --baseline [file] | --write-baseline [file]
+  --fix [--yes | --only <ids>] [--no-comments] [--no-format]
 
 The accessibility checker finds markup that people using screen readers, keyboards or zoom cannot use: images without alt text, unlabelled form controls, click handlers on non-interactive elements, invalid ARIA, missing page language and similar.
 It reads JSX and inline Angular templates from the TypeScript program, and .html, .htm, .vue and .svelte files from the project folders (ignored folders, build output and the config's "ignore" paths are left out). Name markup files on the command line to check just those.

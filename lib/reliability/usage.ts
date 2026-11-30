@@ -1,9 +1,20 @@
 const reliabilityUsage = `Usage:
-  loadwise rel [-p tsconfig.json | -p monorepo-root [--workspace name|path ...] | file.ts file.js ...] [--engine auto|native|js] [--policy policy.json] [--loadwise-config loadwise.config.json] [--schema snapshot.json] [--json | --format text|json|sarif|github] [--include-contextual] [--ignore rule-id] [--min-impact low|medium|high|critical] [--fail-on all|contract] [--baseline [file] | --write-baseline [file]] [--fix [--yes | --only id,...] [--no-comments] [--no-format]]
-  loadwise rel [-p tsconfig.json] (--staged | --changed-since git-ref) [--json] [--include-contextual] [--ignore rule-id]
-  loadwise rel contracts [--changed-since git-ref] [--json]
-  loadwise rel migrations [paths...] [--changed-since git-ref] [--baseline file] [--write-baseline] [--dialect postgres|mysql] [--json] [--include-contextual] [--ignore rule-id]
-  loadwise rel polyglot <file-or-directory> ... [--json]
+  loadwise rel [-p <project> | <files...>] [options]
+
+Specialist commands
+  loadwise rel contracts [options]            Compare API contracts against a Git ref
+  loadwise rel migrations [paths...] [options] Check database migrations
+  loadwise rel polyglot <paths...>            Check non-JavaScript source files
+Run loadwise rel <command> --help for specialist command options.
+
+Source scan options
+  -p <project>  --workspace <name|path>  --engine <auto|native|js>
+  --loadwise-config <file>  --policy <file>  --schema <file>
+  --staged | --changed-since <git-ref>  --ignore <rule-id>
+  --json | --format <text|json|sarif|github>  --include-contextual
+  --min-impact <low|medium|high|critical>  --fail-on <all|contract>
+  --baseline [file] | --write-baseline [file]
+  --fix [--yes | --only <ids>] [--no-comments] [--no-format]
 
 The reliability checker finds code that fails at runtime or under concurrency: unhandled rejections, swallowed errors, races, missing timeouts and idempotency, transactions that escape their client, and unsafe migrations and API changes.
 It shares the source check of loadwise perf: the same project discovery, policy, config, engines, baselines and fix flags apply, and \`loadwise check\` type-checks the project once for both.
