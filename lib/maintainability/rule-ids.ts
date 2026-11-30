@@ -22,6 +22,7 @@ const knownRules = new Set<string>([
   'unreferenced-file',
   'unused-export',
   'unused-import',
+  'unused-local-function',
   'unused-local-variable',
 ]);
 
@@ -52,6 +53,7 @@ const impactByRule: Record<string, ImpactLevel> = {
   'unreferenced-file': 'low',
   'unused-export': 'low',
   'unused-import': 'low',
+  'unused-local-function': 'low',
   'unused-local-variable': 'low',
 };
 
@@ -82,6 +84,7 @@ const descriptionByRule: Record<string, string> = {
   'unreferenced-file': 'A source file that nothing imports and that is not an entry point.',
   'unused-export': 'An export that no scanned file imports.',
   'unused-import': 'An imported name is never used in the file.',
+  'unused-local-function': 'A private function declaration has no references.',
   'unused-local-variable': 'A local variable is assigned but never read.',
 };
 

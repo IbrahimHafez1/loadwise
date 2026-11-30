@@ -335,3 +335,93 @@ test('a local declaration sharing its line with another statement is not removed
   const [result] = fixed('export function f() { const x = 1; return 2; }\n', 'unused-local-variable');
   assert.ok(result === undefined || result.after === 'export function f() { const x = 1; return 2; }\n');
 });
+
+test('reports only private function declarations without any observed reference', () => {
+  const source = [
+    'function unused() {}',
+    'declare function ambient(): void;',
+    'export function publicApi() {',
+    '  function nestedUnused() {}',
+    '  function recursive() { return recursive(); }',
+    '  function throughShadow() {}',
+    '  function withShadow(throughShadow: Function) { throughShadow(); }',
+    '  withShadow(() => {});',
+    '  /** {@link frameworkCallback} */',
+    '  function frameworkCallback() {}',
+    '  if (true) { function blockLocal() {} }',
+    '}',
+    'function renamed() {}',
+    'export { renamed as alias };',
+    'function handler() {}',
+    'register(handler);',
+    'function _reserved() {}',
+  ].join('\n');
+  assert.deepEqual(names(source), ['unused-local-function:unused', 'unused-local-function:nestedUnused']);
+  assert.deepEqual(names('function globalFunction() {}'), []);
+  assert.deepEqual(names("function accessible() {}\nexport const value = eval('accessible');"), []);
+  assert.deepEqual(names(source, 'sample.ts', { noUnusedLocals: true }), []);
+  assert.deepEqual(names('/* @jsx makeJsx */\nfunction makeJsx() {}\nexport const view = <div />;', 'view.tsx'), []);
+});
+
+test('dropping the last runtime name of a mixed inline-type import requires review', () => {
+  const [mixed] = fixed("import { unused, type Used } from './effects';\nexport type Shape = Used;\n", 'unused-import');
+  assert.deepEqual(mixed, {
+    after: "import { type Used } from './effects';\nexport type Shape = Used;\n",
+    requiresReview: true,
+  });
+  const [typeOnly] = fixed(
+    "import { type Unused, type Used } from './types';\nexport type Shape = Used;\n",
+    'unused-import',
+  );
+  assert.equal(typeOnly?.requiresReview, false);
+});
+
+test('CLI function fixes preserve execution, imports, ASI and directive boundaries', (context) => {
+  const root = tempDirectory(context, 'unused-functions-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+  fs.writeFileSync(path.join(root, 'effects.js'), "export const start = process.stdout.write('start ');\n");
+  const file = path.join(root, 'main.js');
+  const before = [
+    "import './effects.js';",
+    'function entry() {',
+    '  function directiveMarker() {}',
+    "  'custom directive';",
+    '  function plainUnused() {}',
+    '  const marker = process.stdout.write.bind(process.stdout)',
+    "  marker('first ')",
+    '  function between() {}',
+    "  (() => marker('last'))()",
+    '}',
+    'entry();',
+    '',
+  ].join('\n');
+  fs.writeFileSync(file, before);
+  const execute = () => spawnSync(process.execPath, [file], { cwd: root, encoding: 'utf8' });
+  const baseline = execute();
+  assert.equal(baseline.status, 0, baseline.stderr);
+  assert.equal(baseline.stdout, 'start first last');
+  const fix = () =>
+    spawnSync(process.execPath, [cli, 'fix', '--yes', 'maint', '--rule', 'unused-local-function'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+  const first = fix();
+  assert.equal(first.status, 0, first.stderr + first.stdout);
+  const after = fs.readFileSync(file);
+  const edited = after.toString();
+  assert.doesNotMatch(edited, /function (?:plainUnused|between|directiveMarker)/);
+  assert.match(edited, /;\s*'custom directive'/);
+  assert.equal(execute().stdout, baseline.stdout);
+  const rescan = spawnSync(process.execPath, [cli, 'maint', '--json'], { cwd: root, encoding: 'utf8' });
+  assert.equal(rescan.status, 0, rescan.stderr + rescan.stdout);
+  assert.ok(!JSON.parse(rescan.stdout).findings.some((finding: Finding) => finding.ruleId === 'unused-local-function'));
+  const second = fix();
+  assert.equal(second.status, 0, second.stderr + second.stdout);
+  assert.deepEqual(fs.readFileSync(file), after);
+});
+
+test('review a function edit when TypeScript may elide an import after removal', () => {
+  const source = "import { setup } from './mod.js';\nfunction old() { setup(); }\nexport const used = 1;\n";
+  assert.equal(fixed(source, 'unused-local-function')[0]?.requiresReview, true);
+  assert.equal(fixed(source, 'unused-local-function', 'sample.js')[0]?.requiresReview, false);
+});

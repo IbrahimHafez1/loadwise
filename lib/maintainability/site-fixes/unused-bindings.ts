@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { hasCommentBetween } from '../../performance/site-fixes/helpers.js';
-import { unusedImportBindings } from '../unused/unused-bindings.js';
+import { importBindingsOf, unusedImportBindings } from '../unused/unused-bindings.js';
+import { walkNodes } from '../analysis/walk.js';
 import type { Node, SourceFile, VariableStatement } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -114,6 +115,21 @@ function removeUnusedImport({ node, sourceFile }: SiteFixInput): FixResult | und
   if (hasCommentBetween(sourceFile.text, edit.start, edit.end)) {
     return { edits: [], note: 'Not applied: the import clause contains comments that rewriting it would remove.' };
   }
+  const named = clause.namedBindings;
+  if (
+    !clause.isTypeOnly &&
+    named &&
+    ts.isNamedImports(named) &&
+    (!clause.name || unused.has(clause.name)) &&
+    named.elements.every((element) => unused.has(element) || element.isTypeOnly) &&
+    (clause.name || named.elements.some((element) => !element.isTypeOnly))
+  ) {
+    return {
+      edits: [edit],
+      requiresReview: true,
+      note: 'Removes the last value binding. Depending on the transpiler, the module may stop running for its side effects.',
+    };
+  }
   return { edits: [edit], note: 'Removes only the unused name from the import.' };
 }
 
@@ -183,8 +199,63 @@ function removeUnusedLocal({ node, sourceFile }: SiteFixInput): FixResult | unde
   };
 }
 
+function needsStatementBoundary(declaration: ts.FunctionDeclaration, sourceFile: SourceFile): boolean {
+  const scope = declaration.parent;
+  if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return true;
+  const index = scope.statements.indexOf(declaration);
+  const previous = scope.statements[index - 1];
+  const next = scope.statements[index + 1];
+  if (!next || !ts.isExpressionStatement(next)) return false;
+  // Removing a function before a string literal can introduce a new directive, including use strict.
+  if (ts.isStringLiteral(next.expression)) return true;
+  if (!previous || sourceFile.text[previous.end - 1] === ';') return false;
+  // Keep an explicit separator before a following expression that might continue the previous statement.
+  return /^(?:[([`/+\-<]|(?:as|satisfies)\b)/.test(next.getText(sourceFile));
+}
+
+function mayElideImport(declaration: ts.FunctionDeclaration, sourceFile: SourceFile): boolean {
+  if (!/\.[cm]?tsx?$/i.test(sourceFile.fileName)) return false;
+  const names = new Set<string>();
+  for (const statement of sourceFile.statements) {
+    if (ts.isImportEqualsDeclaration(statement) && !statement.isTypeOnly) names.add(statement.name.text);
+    if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
+    for (const { anchor, name } of importBindingsOf(statement)) {
+      if (!ts.isImportSpecifier(anchor) || !anchor.isTypeOnly) names.add(name);
+    }
+  }
+  if (!names.size) return false;
+  let found = false;
+  walkNodes(declaration, (node) => {
+    if (ts.isIdentifier(node) && names.has(node.text)) found = true;
+  });
+  return found;
+}
+
+function removeUnusedFunction({ node, sourceFile }: SiteFixInput): FixResult | undefined {
+  if (!node || !sourceFile) return;
+  const declaration = ts.findAncestor(node, ts.isFunctionDeclaration);
+  if (!declaration || declaration.name !== node || !declaration.body) return;
+  const start = declaration.getStart(sourceFile);
+  if (hasCommentBetween(sourceFile.text, declaration.getFullStart(), start)) {
+    return { edits: [], note: 'Not applied: check the comment attached to this declaration before removing it.' };
+  }
+  const removal = statementRemoval(sourceFile, declaration);
+  if (!removal) return { edits: [], note: sharedLineNote };
+  const edit = needsStatementBoundary(declaration, sourceFile) ? { start, end: declaration.end, text: ';' } : removal;
+  if (mayElideImport(declaration, sourceFile)) {
+    return {
+      edits: [edit],
+      omitWhyComment: true,
+      requiresReview: true,
+      note: 'Removing this function may cause the transpiler to elide an import and skip the imported module’s side effects.',
+    };
+  }
+  return { edits: [edit], omitWhyComment: true, note: 'Removes a private function with no references.' };
+}
+
 const builders: Record<string, SiteFixBuilder> = {
   'unused-import': removeUnusedImport,
+  'unused-local-function': removeUnusedFunction,
   'unused-local-variable': removeUnusedLocal,
 };
 
