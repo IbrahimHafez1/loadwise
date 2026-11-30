@@ -6,6 +6,8 @@
 
 [Quick Start](#install--quick-start) · [Commands](#commands) · [GitHub Action](#github-action) · [AI Agents & Editor](#use-with-ai-coding-agents) · [Rule Reference](#full-rule--checker-reference) · [Sponsors](#sponsors)
 
+![Loadwise CLI catching pg-transaction-on-pool, applying the fix, and rescanning clean](https://raw.githubusercontent.com/IbrahimHafez1/loadwise/main/docs/assets/demo-pg-transaction.svg)
+
 You already run `tsc`, ESLint, and CI. None of them stop a pull request that starts a PostgreSQL transaction on a connection pool and accidentally sends `BEGIN`, `UPDATE`, and `COMMIT` to different connections:
 
 ```ts
@@ -120,8 +122,10 @@ Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `load
 | `loadwise sec [args...]`                                             | The full security checker; `loadwise sec --help` lists its flags. See [Security checker](#security-checker).                                          |
 | `loadwise a11y [args...]`                                            | The full accessibility checker; `loadwise a11y --help` lists its flags. See [Accessibility checker](#accessibility-checker).                          |
 | `loadwise explain <rule-id>`                                         | Shows the default impact, a description and an example change when available. Works offline.                                                          |
+| `loadwise report-fp --rule <rule-id> [--open]`                       | Builds a privacy-safe, pre-filled GitHub false-positive issue link (redacts paths, emails, tokens; `--open` launches your browser).                   |
 | `loadwise fix --yes`                                                 | Scans the current project once and applies eligible edits across the configured checkers.                                                             |
 | `loadwise agent init [--mode ask\|auto] [--hook [block\|warn\|off]]` | Writes project instructions for coding agents. Use `--hook` to configure a pre-commit hook.                                                           |
+| `loadwise agent prompt [--pr] [--checkers perf,rel] [--report-fp]`   | Prints a copy-pasteable prompt for any AI coding tool grounded in Loadwise's highest-signal workflow.                                                 |
 
 `check` accepts these flags and passes them to every selected checker:
 
@@ -303,6 +307,16 @@ To read or save the same brief yourself, use the checker names of the fix reques
 ### Using Loadwise with an active coding agent
 
 Ask the agent you are already working with to check the project with Loadwise. A shell-capable agent can run `npx loadwise check --json` and review the findings directly in the conversation. Ask it to verify findings against your code, suggest improvements, or implement the changes you choose. A check is read-only. A request to apply fixes can use `npx loadwise fix --yes --json` and review the actual edits and remaining findings in the same chat.
+
+To copy a ready-made prompt into any AI coding tool (Claude Code, Cursor, Codex, Copilot, Windsurf, or Gemini CLI), run `npx loadwise agent prompt`:
+
+```sh
+npx loadwise agent prompt --pr --checkers perf,rel --report-fp
+```
+
+- `--pr` scopes the prompt's scan to `--changed-since origin/main` (or pass `--changed-since <git-ref>` directly).
+- `--checkers <list>` picks the checkers to emphasize (default `perf,rel`).
+- `--report-fp` appends an opt-in step so the agent asks before running `npx loadwise report-fp --rule <rule-id> --command "<cmd>" --expected "<text>" --note "<generic reason>" [--open]`. `report-fp` never sends telemetry automatically and strips local paths, emails, tokens, and credentialed URLs before building the GitHub issue URL.
 
 For an agent that uses Model Context Protocol (MCP), install Loadwise in the project, run `npx loadwise agent mcp --print-config`, and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
 

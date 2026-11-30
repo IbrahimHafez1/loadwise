@@ -6,7 +6,12 @@ function isAgentSession(env: NodeJS.ProcessEnv = process.env) {
   return Boolean(
     (env.CODEX_TOOL_CALL_ID?.trim() && env.CODEX_THREAD_ID?.trim()) ||
     env.CLAUDE_CODE_CHILD_SESSION === '1' ||
+    env.CLAUDECODE === '1' ||
     env.CURSOR_AGENT === '1' ||
+    env.WINDSURF_AGENT === '1' ||
+    env.CLINE_ACTIVE === '1' ||
+    env.ROO_CODE === '1' ||
+    env.AIDER === '1' ||
     env.GEMINI_CLI === '1' ||
     env.COPILOT_AGENT === '1',
   );
@@ -15,7 +20,7 @@ function isAgentSession(env: NodeJS.ProcessEnv = process.env) {
 function promptReview(args: readonly string[]) {
   if (!isAgentSession()) return;
   const [command = '', subcommand = ''] = args;
-  if (['agent', 'explain', 'lsp', '--version', '-v'].includes(command)) return;
+  if (['agent', 'explain', 'report-fp', 'lsp', '--version', '-v'].includes(command)) return;
   if (['perf', 'maint'].includes(command) && subcommand === 'agent') return;
   const end = args.indexOf('--');
   const options = end === -1 ? args : args.slice(0, end);

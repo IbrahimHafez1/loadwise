@@ -15,10 +15,12 @@ const usage = `Usage:
   loadwise fix --all [performance] [reliability] [maintainability] [security] [accessibility] [--json]
   loadwise fix --handoff [performance] [reliability] [maintainability] [security] [accessibility]
   loadwise explain <rule-id>
+  loadwise report-fp --rule <rule-id> [--command "<cmd>"] [--expected "<text>"] [--note "<generic reason>"] [--open]
   loadwise lsp [--stdio]
   loadwise --version
   loadwise agent init [--mode ask|auto] [--hook [block|warn|off]]
   loadwise agent instructions
+  loadwise agent prompt [--pr] [--changed-since git-ref] [--checkers perf,rel] [--report-fp]
   loadwise agent mcp [directory] [--print-config]
   loadwise agent pending
   loadwise agent history [performance] [reliability] [maintainability] [security] [accessibility]
@@ -57,6 +59,7 @@ async function main(args: readonly string[]): Promise<number> {
   if (command === 'a11y') return (await import('../lib/accessibility/cli.js')).main(rest);
   if (command === 'fix') return (await import('../lib/shared/fix.js')).runFix(rest);
   if (command === 'explain') return (await import('../lib/shared/explain.js')).runExplain(rest);
+  if (command === 'report-fp') return (await import('../lib/shared/report-fp.js')).runReportFp(rest);
   if (command === 'lsp') return (await import('../lib/editor/language-server.js')).runLanguageServer(rest);
   if (command === '--version' || command === '-v') {
     if (rest.length) throw new Error('Usage: loadwise --version');

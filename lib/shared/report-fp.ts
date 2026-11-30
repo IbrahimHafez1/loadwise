@@ -1,0 +1,110 @@
+// `loadwise report-fp`: builds a privacy-safe, pre-filled GitHub false-positive issue URL.
+// Never sends telemetry automatically and never embeds user source code or local file paths.
+import { spawn } from 'node:child_process';
+import { parseArgs } from 'node:util';
+import { packageManifest } from './package-root.js';
+import { pillarOfRule } from './rule-registry.js';
+
+interface FpIssueOptions {
+  rule: string;
+  command?: string;
+  expected?: string;
+  note?: string;
+}
+
+const fpRepoIssuesUrl = 'https://github.com/IbrahimHafez1/loadwise/issues/new';
+const fpUsage =
+  'Usage: loadwise report-fp --rule <rule-id> [--command "<cmd>"] [--expected "<text>"] [--note "<generic reason>"] [--open]';
+
+/** Redacts local paths, credentialed URLs, tokens, and emails before placing text in an issue URL. */
+function sanitizeFpText(text: string): string {
+  return text
+    .replaceAll(/\b(?:postgres|mysql|mongodb|redis|https?):\/\/[^/\s]+@[^\s]+/gi, '<redacted-url>')
+    .replaceAll(/\bBearer\s+\S+/gi, 'Bearer <redacted-token>')
+    .replaceAll(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,})\b/g, '<redacted-token>')
+    .replaceAll(/[A-Za-z]:\\[^\s'"`]+/g, '<redacted-path>')
+    .replaceAll(/(?:^|\s)\/(?:Users|home|var|tmp|opt|srv|workspace|root)\/[^\s'"`]+/g, ' <redacted-path>')
+    .replaceAll(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<redacted-email>')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
+    .slice(0, 400);
+}
+
+/** Validates `rule` and constructs a pre-filled `.github/ISSUE_TEMPLATE/false-positive.yml` URL. */
+function buildFpIssueUrl(options: FpIssueOptions): string {
+  const rule = options.rule.trim();
+  if (!rule || !pillarOfRule(rule)) {
+    throw new Error(
+      `Unknown rule "${options.rule}". Pass the rule id from the Loadwise report (for example, array-repeated-find).`,
+    );
+  }
+  const sanitizedCommand = sanitizeFpText(options.command ?? 'npx loadwise check') || 'npx loadwise check';
+  const sanitizedExpected =
+    sanitizeFpText(options.expected ?? 'No warning (code is safe or intentional)') ||
+    'No warning (code is safe or intentional)';
+  const sanitizedNote = options.note ? sanitizeFpText(options.note) : '';
+  const titleSuffix = sanitizedNote ? sanitizedNote.slice(0, 60) : 'false positive';
+
+  const params = new URLSearchParams({
+    template: 'false-positive.yml',
+    title: `[FP] ${rule}: ${titleSuffix}`,
+    rule,
+    command: sanitizedCommand,
+    expected: sanitizedExpected,
+    code: '// Replace with a minimal, anonymized 5-line repro (no proprietary code, file paths, or project names)',
+    why: sanitizedNote || 'Describe why this pattern is safe or intentional (without project internals).',
+    version: `${packageManifest.version} (Node ${process.version}, ${process.platform})`,
+  });
+  return `${fpRepoIssuesUrl}?${params.toString()}`;
+}
+
+function openUrlInBrowser(url: string): void {
+  const [command, args]: [string, string[]] =
+    process.platform === 'win32'
+      ? ['cmd', ['/c', 'start', '', url]]
+      : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+  const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+  child.on('error', (error: Error) => {
+    console.error(`Could not open browser: ${error.message}`);
+  });
+  child.unref();
+}
+
+function runReportFp(args: readonly string[]): number {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      help: { type: 'boolean', short: 'h' },
+      rule: { type: 'string' },
+      command: { type: 'string' },
+      expected: { type: 'string' },
+      note: { type: 'string' },
+      open: { type: 'boolean' },
+    },
+  });
+  if (values.help) {
+    console.log(fpUsage);
+    return 0;
+  }
+  if (positionals.length > 0 || !values.rule) throw new Error(fpUsage);
+
+  const url = buildFpIssueUrl({
+    rule: values.rule,
+    command: values.command,
+    expected: values.expected,
+    note: values.note,
+  });
+
+  console.log('Privacy-safe false-positive issue link (no local code or paths included):');
+  console.log(url);
+  if (values.open) {
+    openUrlInBrowser(url);
+    console.log('Opened in your default browser. Review and add a minimal anonymized snippet before submitting.');
+  } else {
+    console.log('Re-run with --open to launch this URL in your browser.');
+  }
+  return 0;
+}
+
+export { buildFpIssueUrl, runReportFp, sanitizeFpText };
