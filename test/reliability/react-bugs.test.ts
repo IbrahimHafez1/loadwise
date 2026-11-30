@@ -1955,8 +1955,21 @@ test('react-state-mutated-in-place preserves a method override across repeated c
     setItems(items);
   `;
   assertMutationReports(
-    [loop('', 'const work = [1];', 'work'), loop('const work = { rows: [1] };', 'work.rows = [1];', 'work.rows')],
+    [
+      loop('', 'const work = [1];', 'work'),
+      loop('', 'const work = { rows: [1] };', 'work.rows'),
+      loop('const work = { rows: [1] };', 'work.rows = [1];', 'work.rows'),
+    ],
     [loop('const work = [1];', '', 'work'), loop('const work = { rows: [1] };', '', 'work.rows')],
+  );
+});
+
+test('react-state-mutated-in-place counts a mutation on the first pass before an argument override takes effect', () => {
+  assert.deepEqual(
+    mutationReports(
+      'const work = [1]; for (let i = 0; i < 2; i++) { work.forEach(() => items.push(1), (work.forEach = () => {})); } setItems(items);',
+    ),
+    mutationRule,
   );
 });
 

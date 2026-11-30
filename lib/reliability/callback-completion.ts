@@ -135,18 +135,22 @@ function constValue(symbol: SymbolAdapter | undefined): Expression | undefined {
 
 // Only own data from a local const object literal identifies a nested receiver. A getter can return a different
 // object each time, and a computed or inherited field is not known here.
-function hasOwnDataPath(root: SymbolAdapter, fields: string[], checker: CheckerAdapter): boolean {
+function ownDataPath(
+  root: SymbolAdapter,
+  fields: string[],
+  checker: CheckerAdapter,
+): { value: Expression | undefined } | undefined {
   let value = constValue(root);
   for (const field of fields) {
-    if (!value || !ts.isObjectLiteralExpression(value)) return false;
+    if (!value || !ts.isObjectLiteralExpression(value)) return;
     const property = effectiveProperty(value, field, { guardSpreadGetters: true });
-    if (!property || property === 'unknown') return false;
+    if (!property || property === 'unknown') return;
     if (ts.isPropertyAssignment(property)) value = unwrapExpression(property.initializer);
     else if (ts.isShorthandPropertyAssignment(property))
       value = constValue(checker.getShorthandAssignmentValueSymbol(property));
-    else return false;
+    else return;
   }
-  return true;
+  return { value };
 }
 
 function memberPath(
@@ -167,7 +171,7 @@ function memberPath(
   const root = originSymbol(receiver, checker);
   if (!root) return;
   fields.reverse();
-  if (fields.length && !hasOwnDataPath(root, fields, checker)) return;
+  if (fields.length && !ownDataPath(root, fields, checker)) return;
   return { root, path: [...fields, member] };
 }
 
@@ -198,23 +202,60 @@ function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<o
   return assigned;
 }
 
-// An argument write can survive an earlier loop pass. A fresh local array in the loop body starts over on each pass.
-function mayRepeatCall(call: Node, freshRoot: SymbolAdapter | undefined): boolean {
-  const initial = constValue(freshRoot);
-  const freshBinding = initial && ts.isArrayLiteralExpression(initial) ? freshRoot?.declarations?.[0] : undefined;
-  return Boolean(
-    ts.findAncestor(call, (node) => {
-      if (ts.isFunctionLike(node)) return 'quit';
-      if (!ts.isIterationStatement(node, false)) return false;
-      const setup = ts.isForStatement(node)
-        ? node.initializer
-        : ts.isForInStatement(node) || ts.isForOfStatement(node)
-          ? node.expression
-          : undefined;
-      if (setup && setup.pos <= call.pos && call.end <= setup.end) return false;
-      return !freshBinding || freshBinding.pos < node.statement.pos || freshBinding.end > node.statement.end;
-    }),
-  );
+// An argument write across loop passes only hides the builtin when its earlier callback has no effects.
+function argumentOverridePersists(
+  call: CallExpression,
+  writes: BinaryExpression[],
+  initial: Expression | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  const statement = outermostWrapper(call).parent;
+  if (!ts.isExpressionStatement(statement) || !ts.isBlock(statement.parent)) return false;
+  const body = statement.parent;
+  const loop = body.parent;
+  if (!ts.isForStatement(loop) || loop.statement !== body) return false;
+  // An array literal evaluated inside this loop is new each pass, including one reached through own data fields.
+  if (initial && ts.isArrayLiteralExpression(initial) && body.pos <= initial.pos && initial.end <= body.end)
+    return false;
+  if (body.statements.length !== 1) return false;
+  const initializer = loop.initializer;
+  if (!initializer || !ts.isVariableDeclarationList(initializer) || initializer.declarations.length !== 1) return false;
+  const [{ name, initializer: start }] = initializer.declarations;
+  if (!ts.isIdentifier(name) || !start || !ts.isNumericLiteral(start)) return false;
+  const counter = checker.getSymbolAtLocation(name);
+  if (!counter) return false;
+  const limit = comparisonNumber(loop.condition, ts.SyntaxKind.LessThanToken, counter, checker);
+  const increment = loop.incrementor;
+  if (limit === undefined || !increment || !ts.isPostfixUnaryExpression(increment)) return false;
+  if (increment.operator !== ts.SyntaxKind.PlusPlusToken || checker.getSymbolAtLocation(increment.operand) !== counter)
+    return false;
+  if (call.arguments.length !== 2) return false;
+  const callback = unwrapExpression(call.arguments[0]);
+  const write = unwrapExpression(call.arguments[1]);
+  if (!ts.isArrowFunction(callback) || callback.parameters.length || !ts.isBlock(callback.body)) return false;
+  if (!ts.isBinaryExpression(write) || !writes.includes(write)) return false;
+  const override = unwrapExpression(write.right);
+  if (!ts.isArrowFunction(override) || override.parameters.length || !ts.isBlock(override.body)) return false;
+  if (override.body.statements.length !== 0 || callback.body.statements.length !== 1) return false;
+  const [guard] = callback.body.statements;
+  if (!ts.isIfStatement(guard) || guard.elseStatement) return false;
+  const first = Number(start.text);
+  const guardedPass = comparisonNumber(guard.expression, ts.SyntaxKind.EqualsEqualsEqualsToken, counter, checker);
+  return first < limit && guardedPass !== undefined && guardedPass !== first;
+}
+
+function comparisonNumber(
+  expression: Expression | undefined,
+  operator: number,
+  symbol: SymbolAdapter,
+  checker: CheckerAdapter,
+): number | undefined {
+  const value = unwrapExpression(expression);
+  if (!value || !ts.isBinaryExpression(value) || value.operatorToken.kind !== operator) return;
+  const left = unwrapExpression(value.left);
+  const right = unwrapExpression(value.right);
+  if (ts.isIdentifier(left) && ts.isNumericLiteral(right) && checker.getSymbolAtLocation(left) === symbol)
+    return Number(right.text);
 }
 
 function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): boolean {
@@ -234,7 +275,9 @@ function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): bo
       : writes;
   const hasPriorOverride = () =>
     overrides.length > 0 ||
-    (overrides.length < writes.length && mayRepeatCall(call, path.length === 1 ? root : undefined));
+    (overrides.length < writes.length &&
+      ts.isCallExpression(call) &&
+      argumentOverridePersists(call, writes, ownDataPath(root, path.slice(0, -1), checker)?.value, checker));
   if (path.length === 1) return hasPriorOverride();
   const use = ts.findAncestor(access, (node) => (ts.isFunctionLike(node) ? 'quit' : ts.isStatement(node)));
   if (!use) return hasPriorOverride();
