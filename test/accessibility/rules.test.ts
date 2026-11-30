@@ -303,14 +303,14 @@ test('button type fix works on html text and rejects a position that is not a bu
 test('aria-hidden-focus locates exposed native keyboard stops inside hidden subtrees', () => {
   const target = 'a11y-aria-hidden-focus';
   const samples = [
-    '<button type="button" aria-hidden="true">Close</button>',
-    '<section aria-hidden="true"><a href="/help">Help</a></section>',
-    '<div aria-hidden={true}><div aria-hidden="false"><input aria-label="Name" /></div></div>',
-  ];
-  for (const sample of samples)
+    ['<button type="button" aria-hidden="true">Close</button>', 1, 15],
+    ['<section aria-hidden="true">\n  <a href="/help">Help</a></section>', 2, 3],
+    ['<div aria-hidden={true}><div aria-hidden="false">\n    <input aria-label="Name" /></div></div>', 2, 5],
+  ] as const;
+  for (const [sample, expectedLine, expectedColumn] of samples)
     assert.deepEqual(
-      check(sample).map(({ ruleId }) => ruleId),
-      [target],
+      check(sample).map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [[target, expectedLine, expectedColumn]],
     );
   for (const control of [
     '<button disabled>Save</button>',
@@ -318,6 +318,9 @@ test('aria-hidden-focus locates exposed native keyboard stops inside hidden subt
     '<a>Help</a>',
     '<input type="hidden" />',
     '<span>Decoration</span>',
+    '<button popover="auto">Help</button>',
+    '<div popover><button>Help</button></div>',
+    '<datalist><button>Help</button></datalist>',
     '<div inert><button>Save</button></div>',
     '<div hidden><button>Save</button></div>',
     '<fieldset disabled><button>Save</button></fieldset>',
