@@ -92,6 +92,8 @@ npx loadwise fix                              # preview automatic edits
 
 Run `npx loadwise fix --apply` to apply the automatic edits. To work on local changes only, use `npx loadwise check --uncommitted` and `npx loadwise fix --uncommitted`. Use `npx loadwise --version` to see the installed version.
 
+If Loadwise caught a bug in your project, [give it a star on GitHub](https://github.com/IbrahimHafez1/loadwise). If a warning missed the mark, [report the false positive](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml) with the rule ID and a small example. To contribute code or docs, [pick a good first issue](https://github.com/IbrahimHafez1/loadwise/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22).
+
 **With an AI coding agent**, say **“Run Loadwise”** in your project chat. The agent runs the installed CLI directly, verifies findings against callers and tests, and asks before making edits. [Active-agent workflow and optional MCP setup](#using-loadwise-with-an-active-coding-agent)
 
 ### Try a finding and a fix
