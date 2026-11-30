@@ -41,6 +41,21 @@ function nosqlLines(source: string, files = packages) {
     .map((finding: LocatedFinding) => [finding.line, finding.contextualReason ? 'C' : 'D']);
 }
 
+test('known operator positions distinguish an element query from an equality value', () => {
+  const source = route(
+    'const $where = String(req.body.label);',
+    'User.find({ $where });',
+    'User.find({ entries: { $elemMatch: { title: req.body.label } } });',
+    'User.find({ entries: { $elemMatch: { title: { $eq: req.body.label } } } });',
+    'User.find({ entries: { $eq: { title: req.body.label } } });',
+    'User.find({ entries: { title: req.body.label } });',
+  );
+  assert.deepEqual(nosqlLines(source), [
+    [6, 'D'],
+    [7, 'D'],
+  ]);
+});
+
 test('body and query values used as filter values, whole filters and $match stages are reported', () => {
   const source = route(
     'User.findOne({ email: req.body.email, password: req.body.password });',
