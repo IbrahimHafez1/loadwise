@@ -537,3 +537,13 @@ export async function seed(keys: string[]) {
 }`,
   );
 });
+
+test('withholds a bcrypt require insertion after an immediately invoked initializer in the same declaration', (context) => {
+  assertNoFix(
+    context,
+    bcryptRule,
+    `declare const require: (name: 'bcrypt') => typeof import('bcrypt');
+const { hashSync } = require('bcrypt'), result = (async () => hashSync('sample', 10))();
+export { result };`,
+  );
+});
