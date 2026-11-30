@@ -1,5 +1,6 @@
 import { ts } from '../engine/compiler.js';
 import { findRepeatOwner, outerExpression } from '../collections/repeated.js';
+import { isSessionIndependentCheckoutQuery } from './pg-integrity.js';
 import { resolveImportedBinding, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type {
   ArrowFunction,
@@ -213,10 +214,14 @@ function checkLostCheckout(query: CallExpression, callee: PropertyAccessExpressi
     !context.isPackageType(client, pg, ['PoolClient'])
   )
     return;
+  const advice = isSessionIndependentCheckoutQuery(query)
+    ? 'Call `pool.query()` so the pool manages the checkout.'
+    : 'Keep the checked-out client for the operation and any session cleanup. Release it in finally after cleanup, or discard it if cleanup fails.';
   context.report(
     connect,
     'pg-unreleased-checkout',
-    'This checkout discards the client after one query(), so it can never be released and leaks a pooled connection. Call `pool.query()` for a single statement, or keep `client` and call `client.release()` in finally.',
+    'This checkout discards the client after query(), so it cannot be released and leaks a pooled connection. ' +
+      advice,
   );
 }
 

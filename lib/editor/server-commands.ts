@@ -133,6 +133,7 @@ async function applyAllFixes(context: ServerContext, value: unknown): Promise<vo
   const { eligible, reviewCount } = bulkFixesFor(typeof value === 'string' ? context.entriesFor(value) : []);
   if (!eligible.length && !reviewCount) return window.showInformationMessage('Loadwise has no fixes for this file.');
   const planned = fixAllEdit(eligible, context.fixWorkspace());
+  if (planned.error) return window.showWarningMessage(planned.error);
   const { applied, skipped } = planned;
   if (applied && !(await applyEdit(context, planned, 'Loadwise could not apply the selected fixes.'))) return;
   const summary = 'Loadwise applied ' + applied + ' fix(es)';

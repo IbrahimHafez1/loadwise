@@ -301,3 +301,29 @@ test('performance --fix --only fails a fix outside the project and still applies
   assert.equal(fs.readFileSync(path.join(outside, 'outside.ts'), 'utf8'), before + '\n');
   assert.equal(fs.readFileSync(path.join(root, 'inside.ts'), 'utf8'), after + '\n');
 });
+
+test('strict fix reads distinguish a missing target and invalid bytes that appeared after planning', (context) => {
+  const root = fs.realpathSync.native(folder(context, 'loadwise-file-access-'));
+  const good = path.join(root, 'existing.ts');
+  const invalid = path.join(root, 'legacy.ts');
+  const created = path.join(root, 'new.ts');
+  const bytes = Buffer.from([0x80]);
+  fs.writeFileSync(good, 'safe');
+  fs.writeFileSync(invalid, 'before');
+  const access = projectFileAccess([root]);
+  assert.equal(access.readFile('legacy.ts'), 'before');
+  fs.writeFileSync(invalid, bytes);
+  assert.throws(() => access.writeFile('legacy.ts', 'after'), /Invalid UTF-8.*legacy\.ts/);
+  assert.throws(
+    () =>
+      writeFixUpdates([
+        { file: good, before: 'safe', after: 'updated' },
+        { file: created, before: undefined, after: 'created' },
+        { file: invalid, before: '\uFFFD', after: 'after' },
+      ]),
+    /Invalid UTF-8.*legacy\.ts/,
+  );
+  assert.deepEqual(fs.readFileSync(invalid), bytes);
+  assert.equal(fs.readFileSync(good, 'utf8'), 'safe');
+  assert.equal(fs.existsSync(created), false);
+});

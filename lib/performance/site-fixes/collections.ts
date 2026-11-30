@@ -1,5 +1,4 @@
-// Site fixes for collection rules. Each builder returns undefined unless the rewrite provably keeps
-// behavior.
+// Site fixes for collection rules.
 import { membershipFix } from './collection-membership.js';
 import { findFix } from './collection-find.js';
 import { filterExistenceFix, sortExtremeFix } from './collection-existence.js';

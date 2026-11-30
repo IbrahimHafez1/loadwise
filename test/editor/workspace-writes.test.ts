@@ -166,3 +166,24 @@ test('the files the security checker reads without a config are inputs that resc
   assert.ok(watchedGlobs.includes('**/*{Dockerfile,dockerfile}*'));
   assert.ok(watchedGlobs.includes('**/.env*'));
 });
+
+test('single and bulk workspace edits preserve invalid disk bytes, including create targets', (context) => {
+  const root = tempDirectory(context, 'loadwise-encoded-edit-');
+  const safe = path.join(root, 'safe.ts');
+  const legacy = path.join(root, 'legacy.ts');
+  fs.writeFileSync(safe, 'one();\n');
+  fs.writeFileSync(legacy, Buffer.from([0x2f, 0x2f, 0xe9, 0x0a]));
+  const fix = (filename: string): WorkspaceFix => ({
+    note: undefined,
+    requiresReview: false,
+    changes: [{ file: path.basename(filename), filename, line: 1, before: 'one();', after: 'two();' }],
+  });
+  const invalid = fix(legacy);
+  assert.match(String(fixEdit(invalid, diskWorkspace()).error), /Invalid UTF-8.*legacy\.ts/);
+  const create = { ...invalid, changes: invalid.changes.map((change) => ({ ...change, create: true as const })) };
+  assert.match(String(fixEdit(create, diskWorkspace()).error), /Invalid UTF-8.*legacy\.ts/);
+  const bulk = fixAllEdit([fix(safe), invalid], diskWorkspace());
+  assert.equal(bulk.applied, 0);
+  assert.match(String(bulk.error), /Invalid UTF-8.*legacy\.ts/);
+  assert.deepEqual(fs.readFileSync(legacy), Buffer.from([0x2f, 0x2f, 0xe9, 0x0a]));
+});

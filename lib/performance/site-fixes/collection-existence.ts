@@ -203,6 +203,7 @@ export function sortExtremeFix({ node }: SiteFixInput): FixResult | undefined {
         text: `${array}.reduce((${best}, value) => (value ${comparison} ${best} ? value : ${best}), ${array}[0])`,
       },
     ],
-    note: 'One pass, no copy and no spread limit; an empty array still gives undefined. Like the sort, this assumes plain numbers without NaN or holes.',
+    requiresReview: true,
+    note: 'Confirm the array has no holes or NaN values. The reduction can return a different result for either input.',
   };
 }

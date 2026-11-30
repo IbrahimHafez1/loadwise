@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -72,6 +73,74 @@ test('fix-imports: coalesces same-module imports in 1 pass without line-1 collis
   assert.doesNotMatch(namespaceMerge, /\* as ns,\s*\{/);
   assert.match(namespaceMerge, /import \* as ns from 'mod';/);
   assert.match(namespaceMerge, /import \{ foo \} from 'mod';/);
+});
+
+test('import coalescing preserves inline types and leaves incompatible declarations separate', () => {
+  const source = "import { type Shape as Local, draw } from 'm';\n";
+  assert.equal(
+    applyImportEdits(source, [{ moduleSpecifier: 'm', named: ['paint'] }]),
+    "import { type Shape as Local, draw, paint } from 'm';\n",
+  );
+  const attributed = `import config from './data.json' with { type: 'json' };`;
+  assert.throws(
+    () => applyImportEdits(attributed, [{ moduleSpecifier: './data.json', defaultName: 'other' }]),
+    /import attributes/,
+  );
+  assert.equal(
+    applyImportEdits("import one from 'm';", [{ moduleSpecifier: 'm', defaultName: 'two' }]),
+    "import one from 'm';\nimport two from 'm';",
+  );
+  assert.equal(
+    applyImportEdits('', [
+      { moduleSpecifier: 'm', namespaceName: 'first' },
+      { moduleSpecifier: 'm', namespaceName: 'second' },
+    ]),
+    "import * as first from 'm';\nimport * as second from 'm';\n",
+  );
+});
+
+test('fix --apply keeps an existing inline type import when two compression fixes need promisify', (context) => {
+  const root = fixture(context, {
+    'package.json': '{"private":true}',
+    'tsconfig.json':
+      '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"verbatimModuleSyntax":true}}',
+    'types.d.ts': `declare module 'util' {
+  export interface InspectOptions { depth?: number }
+  export function format(value: unknown): string;
+  export function promisify(fn: unknown): (value: string) => Promise<string>;
+}
+declare module 'zlib' {
+  const zlib: { gzipSync(input: string): string; gzip(input: string, done: () => void): void };
+  export default zlib;
+}`,
+    'pack.ts': `import zlib from 'zlib';
+import { type InspectOptions, format } from 'util';
+export async function packOne(buffer: string, options: InspectOptions) {
+  format(options);
+  return zlib.gzipSync(buffer);
+}
+export async function packTwo(buffer: string) {
+  return zlib.gzipSync(buffer);
+}
+`,
+  });
+  const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+  const run = (args: string[]) =>
+    JSON.parse(
+      execFileSync(process.execPath, [cli, 'fix', ...args, '--json'], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
+    );
+  const readSource = () => fs.readFileSync(path.join(root, 'pack.ts'), 'utf8');
+  const before = readSource();
+  assert.equal(run([]).applied.length, 2);
+  assert.equal(readSource(), before);
+  assert.equal(run(['--apply']).applied.length, 2);
+  const updated = readSource();
+  assert.match(updated, /^import \{ type InspectOptions, format, promisify \} from 'util';$/m);
+  assert.equal(updated.match(/promisify\(zlib\.gzip\)/g)?.length, 2);
 });
 
 test('fix convergence: multi-pass loop converges overlapping-range fixes in one transaction', (context) => {

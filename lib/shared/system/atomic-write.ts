@@ -26,8 +26,11 @@ function retryTransientErrors(operation: () => void): void {
   }
 }
 
-function renameWithRetry(from: string, to: string): void {
-  retryTransientErrors(() => fs.renameSync(from, to));
+function renameWithRetry(from: string, to: string, assertStillReplaceable?: () => void): void {
+  retryTransientErrors(() => {
+    assertStillReplaceable?.();
+    fs.renameSync(from, to);
+  });
 }
 
 // The file can change during a backoff, so `assertStillRemovable` runs before every retry and throws to keep it.

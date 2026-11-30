@@ -230,3 +230,60 @@ test('a linked file with both names blocked is reported as not restored', (conte
   assert.equal(fs.readFileSync(file, 'utf8'), newText);
   assert.equal(fs.statSync(file).nlink, 2);
 });
+
+for (const concurrentSave of [false, true]) {
+  test('a commit retries a transient lock and preserves a concurrent save: ' + concurrentSave, (context) => {
+    const root = folder(context);
+    const updates = ['first.txt', 'second.txt'].map((name) => ({
+      file: path.join(root, name),
+      before: 'original',
+      after: 'fixed',
+    }));
+    const [first, second] = updates;
+    for (const { file, before } of updates) fs.writeFileSync(file, before);
+    const rename = fs.renameSync;
+    let attempts = 0;
+    context.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+      if (to === second.file && ++attempts === 1) {
+        if (concurrentSave) fs.writeFileSync(second.file, 'editor save');
+        throw systemError('EBUSY');
+      }
+      rename(from, to);
+    });
+    if (concurrentSave) {
+      assert.throws(() => writeFixUpdates(updates), /File changed while applying fixes: .*second\.txt/);
+      assert.equal(fs.readFileSync(first.file, 'utf8'), first.before);
+      assert.equal(fs.readFileSync(second.file, 'utf8'), 'editor save');
+      assert.equal(attempts, 1);
+    } else {
+      writeFixUpdates(updates);
+      assert.equal(fs.readFileSync(first.file, 'utf8'), first.after);
+      assert.equal(fs.readFileSync(second.file, 'utf8'), second.after);
+      assert.equal(attempts, 2);
+    }
+    assert.deepEqual(fs.readdirSync(root).sort(), ['first.txt', 'second.txt']);
+  });
+}
+
+test('rollback preserves an editor save made during a transient restore lock', (context) => {
+  const root = folder(context);
+  const file = path.join(root, 'existing.txt');
+  const creation = { file: path.join(root, 'created.txt'), before: undefined, after: 'new' };
+  fs.writeFileSync(file, 'original');
+  const rename = fs.renameSync;
+  let attempts = 0;
+  context.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+    if (to === file && ++attempts === 2) {
+      fs.writeFileSync(file, 'editor save');
+      throw systemError('EBUSY');
+    }
+    rename(from, to);
+  });
+  assert.throws(
+    () => writeFixUpdates([{ file, before: 'original', after: 'fixed' }, creation, creation]),
+    /created\.txt.*Review files that could not be restored: .*existing\.txt/,
+  );
+  assert.equal(attempts, 2);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'editor save');
+  assert.deepEqual(fs.readdirSync(root), ['existing.txt']);
+});

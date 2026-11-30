@@ -174,7 +174,7 @@ function addProperty(literal: ObjectLiteralExpression, property: string, text: s
   if (!last) return { start: literal.getStart(), end: literal.end, text: `{ ${property} }` };
   const trailingComma = literal.properties.hasTrailingComma;
   const multiline = spansLines(text, literal.getStart(), last.getStart());
-  const commaEnd = trailingComma ? text.indexOf(',', last.end) + 1 : last.end;
+  const commaEnd = literal.properties.end;
   if (multiline) {
     const indentation = indentationAt(text, last.getStart());
     const lineText = `\n${indentation}${property}`;
@@ -188,12 +188,11 @@ function addOptionsArgument(call: CallExpression, property: string, text: string
   const options = `{ ${property} }`;
   const [last] = call.arguments.slice(-1);
   if (!last) {
-    const open = text.indexOf('(', call.expression.end);
-    const insertAt = open === -1 ? call.end - 1 : open + 1;
+    const insertAt = call.arguments.pos;
     return { start: insertAt, end: insertAt, text: options };
   }
   const trailingComma = call.arguments.hasTrailingComma;
-  const commaEnd = trailingComma ? text.indexOf(',', last.end) + 1 : last.end;
+  const commaEnd = call.arguments.end;
   if (spansLines(text, call.expression.end, last.getStart())) {
     const lineText = `\n${indentationAt(text, last.getStart())}${options}`;
     return { start: commaEnd, end: commaEnd, text: trailingComma ? `${lineText},` : `,${lineText}` };

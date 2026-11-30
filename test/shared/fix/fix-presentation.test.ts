@@ -315,12 +315,14 @@ test('--no-comments and --no-format are refused without a fix run', (context) =>
     ['perf', '--no-comments'],
     ['sec', '--no-format'],
     ['maint', '.', '--no-comments'],
-    ['fix', '--handoff', '--no-format'],
   ]) {
     const result = run(...args);
     assert.equal(result.status, 2, args.join(' ') + result.stdout);
-    assert.match(result.stderr, /--no-comments and --no-format/);
+    assert.match(result.stderr, /--no-comments and --no-format are only valid with --fix/);
   }
+  const handoff = run('fix', '--handoff', '--no-format');
+  assert.equal(handoff.status, 2, handoff.stdout);
+  assert.match(handoff.stderr, /--handoff cannot be combined with .*--no-format/);
 });
 
 const unformatted = [

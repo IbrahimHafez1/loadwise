@@ -187,6 +187,29 @@ test('pg unreleased checkout becomes a pool query', (context) => {
   assert.equal(beginFinding.fix, undefined);
 });
 
+test('pg unreleased checkout keeps the client when the SQL may need a session', (context) => {
+  const source = [
+    "import { Pool } from 'pg';",
+    'declare const pool: Pool, statement: string;',
+    'export async function run(key: number) {',
+    "  await (await pool.connect()).query('SELECT pg_advisory_lock($1)', [key]);",
+    "  await (await pool.connect()).query('SELECT pg_advisory_unlock($1)', [key]);",
+    "  await (await pool.connect()).query('LISTEN job_ready');",
+    "  await (await pool.connect()).query('UNLISTEN job_ready');",
+    "  await (await pool.connect()).query('SELECT 1; LISTEN job_ready');",
+    "  await (await pool.connect()).query({ text: 'LISTEN job_ready' });",
+    '  await (await pool.connect()).query(statement);',
+    '}',
+  ].join('\n');
+  const findings = findingsFor(context, 'pg-unreleased-checkout', source, pgStub);
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [4, 5, 6, 7, 8, 9, 10],
+  );
+  assert.ok(findings.every((finding) => finding.fix === undefined));
+  assert.ok(findings.every((finding) => !finding.message.includes('Call `pool.query()`')));
+});
+
 const poolStubs = {
   ...pgStub,
   'node_modules/redis/index.d.ts': 'export function createClient(): {connect(): Promise<void>; quit(): Promise<void>}',

@@ -6,6 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
+### Added
+
+- Add opt-in crash reporting for unexpected Loadwise errors with sanitized diagnostics. Expected input errors still explain what to correct and exit with the same status.
+- Add terminal styling, an agent review prompt, and a command that builds a pre-filled false-positive report.
+- Show active finding counts and scan coverage for all five checkers in the corpus scorecard.
+- `loadwise editor setup` installs the bundled extension for VS Code-compatible editors or prepares the language client for Neovim, Vim, Helix, Emacs, JetBrains IDEs, Sublime Text and Zed. Other configurable LSP clients can use the executable and arguments from `loadwise editor setup --editor stdio`.
+- Associate opt-in CLI crash reports with the published npm release and its Git commits. Matching release builds upload source maps for Loadwise stack frames.
+- Report scheduled OpenSSF Scorecard workflow starts and outcomes to Sentry cron monitoring.
+- Detect unused private function declarations and remove standalone declarations when safe. Removing the last runtime binding in a mixed import now requires review.
+
+### Changed
+
+- Loadwise now requires Node.js 22.13.0 or later for the CLI and its bundled checkers.
+- The CLI groups everyday checks, fixes, and rule explanations in help. Unified fixes accept a project directory, project configuration, workspace selection, changed-line filters, and individual finding IDs. Bare `loadwise fix` previews automatic edits and prints a matching apply command. Use `--apply` to write automatic edits and `--uncommitted` on checks or fixes to select local changes since HEAD.
+
+- Human-readable checks show the active scope and separate finding locations from their explanations. Fix previews show line-numbered diffs, and summaries group proposed edits, applied edits, and findings that need review. The README demo follows a check, preview, apply, and rescan.
+
+### Fixed
+
+- Combined fixes preserve type-only imports and aliases. Imports with attributes or incompatible bindings remain separate when merging would change their meaning.
+- Unified fixes recheck a file’s contents before each write or rollback retry so a concurrent save is preserved.
+- Keep the PostgreSQL checkout-to-pool fix from returning a client to the pool when the query may depend on session state, including advisory locks and notification subscriptions.
+- Unified fix previews show generated edits without loading the project’s Prettier. Applying fixes still honors the project’s formatting configuration.
+- React fetch cleanup suggestions now require review of cancellation handling and preserve existing variable bindings. Generated option edits place arguments and properties outside adjacent comments.
+- CLI and editor fixes refuse files containing invalid UTF-8 bytes and identify the affected file. Valid UTF-8 files retain their byte order mark and Unicode text.
+- Recognize Fastify request lifecycle hooks and aliased or namespaced NestJS route decorators in per-request checks. This lets existing diagnostics catch work such as loading an unbounded list on a request path.
+- Combined JSON reports identify accessibility checks that do not apply to a project without frontend sources. Agent verification accepts that skip and reports incomplete coverage when a checker fails or skips files.
+- The native performance checker handles omitted elements in array destructuring when analyzing JSON serialization in callbacks.
+- The numeric sort-to-reduction fix requires review because sparse arrays and NaN values can change the result.
+- Detect Angular RxJS subscriptions that can outlive component destruction when a flattening operator follows teardown. Keep Vue mount warnings visible when an unmount callback is empty.
+- The performance checker recognizes a fresh Node.js socket allocated for each loop iteration and deliberate bulk registrations in a listener registry, clearing false `node-event-listener-leak` warnings for these patterns.
+- Detect server-only environment reads in Next.js client files when the access uses optional chaining, whitespace or a static bracket key.
+
+### Security
+
+- Update the VSIX packager's development dependency on minimatch to address GHSA-g3hv-75wg-m249.
+
 ## [0.6.2] - 2026-11-30
 
 ### Added

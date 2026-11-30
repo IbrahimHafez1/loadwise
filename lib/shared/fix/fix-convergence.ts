@@ -611,7 +611,14 @@ export function writeFixes(
   let pending: FixableFinding[] = [...findings];
 
   for (let pass = 1; pass <= MAX_FIX_PASSES && pending.length; pass++) {
-    const passResult = runSinglePass({ pending, directory, format, verifyTypes, virtualFiles, diskOriginals });
+    const passResult = runSinglePass({
+      pending,
+      directory,
+      format: format && !dryRun,
+      verifyTypes,
+      virtualFiles,
+      diskOriginals,
+    });
     allApplied.push(...passResult.applied);
     allRefused.push(...passResult.refused);
     if (!passResult.deferred.length || pass === MAX_FIX_PASSES) {
