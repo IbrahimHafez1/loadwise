@@ -29,12 +29,15 @@ test('reports cleanup after a rejecting wait when the test call has timeout or o
     ['node:test', `test('serves', {timeout: 10_000}, ${body})`],
   ];
   for (const [runner, call] of tests) {
-    const source = `import {test} from '${runner}'; import http from 'node:http'; ${call};`;
+    const source = `import {test} from '${runner}';\nimport http from 'node:http';\n${call};`;
+    const expectedColumn = call.indexOf('server.close()') + 1;
     assert.deepEqual(
-      findings(source).map(({ ruleId }) => ruleId),
-      [ruleId],
+      findings(source).map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [[ruleId, 3, expectedColumn]],
       source,
     );
+    const safe = source.replace('await ready(); server.close();', 'try { await ready(); } finally { server.close(); }');
+    assert.deepEqual(findings(safe), [], safe);
   }
   const unrelated = `import http from 'node:http'; declare function test(name: string, run: () => Promise<void>, timeout: number): void; test('serves', ${body}, 10_000);`;
   assert.deepEqual(findings(unrelated), []);
