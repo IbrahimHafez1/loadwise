@@ -1945,6 +1945,21 @@ test('react-state-mutated-in-place reads the called method before assignments in
   );
 });
 
+test('react-state-mutated-in-place preserves a method override across repeated calls', () => {
+  const loop = (setup: string, body: string, receiver: string) => `
+    ${setup}
+    for (let i = 0; i < 2; i++) {
+      ${body}
+      ${receiver}.forEach(() => { if (i === 1) items.push(item); }, (${receiver}.forEach = () => {}));
+    }
+    setItems(items);
+  `;
+  assertMutationReports(
+    [loop('', 'const work = [1];', 'work'), loop('const work = { rows: [1] };', 'work.rows = [1];', 'work.rows')],
+    [loop('const work = [1];', '', 'work'), loop('const work = { rows: [1] };', '', 'work.rows')],
+  );
+});
+
 test('react-state-mutated-in-place orders inline receiver replacements around the method override and call', () => {
   const work = 'const work = { first: { rows: [1] } };';
   const override = 'work.first.rows.forEach = () => {};';

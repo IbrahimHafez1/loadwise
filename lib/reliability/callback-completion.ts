@@ -149,7 +149,10 @@ function hasOwnDataPath(root: SymbolAdapter, fields: string[], checker: CheckerA
   return true;
 }
 
-function memberPath(access: AccessExpression, checker: CheckerAdapter): { root: object; path: string[] } | undefined {
+function memberPath(
+  access: AccessExpression,
+  checker: CheckerAdapter,
+): { root: SymbolAdapter; path: string[] } | undefined {
   const member = staticMemberName(access);
   if (member === undefined) return;
   const fields: string[] = [];
@@ -195,6 +198,25 @@ function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<o
   return assigned;
 }
 
+// An argument write can survive an earlier loop pass. A fresh local array in the loop body starts over on each pass.
+function mayRepeatCall(call: Node, freshRoot: SymbolAdapter | undefined): boolean {
+  const initial = constValue(freshRoot);
+  const freshBinding = initial && ts.isArrayLiteralExpression(initial) ? freshRoot?.declarations?.[0] : undefined;
+  return Boolean(
+    ts.findAncestor(call, (node) => {
+      if (ts.isFunctionLike(node)) return 'quit';
+      if (!ts.isIterationStatement(node, false)) return false;
+      const setup = ts.isForStatement(node)
+        ? node.initializer
+        : ts.isForInStatement(node) || ts.isForOfStatement(node)
+          ? node.expression
+          : undefined;
+      if (setup && setup.pos <= call.pos && call.end <= setup.end) return false;
+      return !freshBinding || freshBinding.pos < node.statement.pos || freshBinding.end > node.statement.end;
+    }),
+  );
+}
+
 function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): boolean {
   const member = memberPath(access, checker);
   if (!member) return false;
@@ -210,10 +232,12 @@ function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): bo
     ts.isCallExpression(call) && call.expression === callee
       ? writes.filter((write) => write.pos < callee.end || write.end > call.end)
       : writes;
-  if (!overrides.length) return false;
-  if (path.length === 1) return true;
+  const hasPriorOverride = () =>
+    overrides.length > 0 ||
+    (overrides.length < writes.length && mayRepeatCall(call, path.length === 1 ? root : undefined));
+  if (path.length === 1) return hasPriorOverride();
   const use = ts.findAncestor(access, (node) => (ts.isFunctionLike(node) ? 'quit' : ts.isStatement(node)));
-  if (!use) return true;
+  if (!use) return hasPriorOverride();
   let replacement: ExpressionStatement | undefined;
   for (let i = 1; i < path.length; i++) {
     const writes = members.get(JSON.stringify(path.slice(0, i))) ?? [];
@@ -228,7 +252,7 @@ function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): bo
         replacement = statement;
     }
   }
-  if (!replacement) return true;
+  if (!replacement) return hasPriorOverride();
   // A standalone replacement before this use clears earlier overrides on this execution path, including conditional
   // ones. An assignment in another function does not share that source order.
   const owner = ts.findAncestor(use, ts.isFunctionLike);
