@@ -121,6 +121,18 @@ test('regex escaping sanitizes only the escaped part and only for regex sinks', 
   assert.equal(traced(partial, stubs.express, 'regex')?.label, 'req.query.term');
 });
 
+test('structuredClone preserves whole-object provenance only for the actual global binding', () => {
+  const whole = (body: string) => traced(expressRoute(body), stubs.express, 'mass-assignment')?.whole;
+  assert.equal(whole('sink(structuredClone(req.body));'), true);
+  assert.equal(whole('sink(globalThis.structuredClone(req.body));'), true);
+  assert.equal(whole('sink(structuredClone(req.body.name));'), false);
+  assert.equal(whole('const structuredClone = () => "local"; sink(structuredClone(req.body));'), undefined);
+  assert.equal(
+    whole('const globalThis = {structuredClone: () => "local"}; sink(globalThis.structuredClone(req.body));'),
+    undefined,
+  );
+});
+
 test('a spread request body is whole and an unknown sink kind is rejected', () => {
   assert.equal(traced(expressRoute('sink({ ...req.body });'), stubs.express, 'mass-assignment')?.whole, true);
   const unknownKind = 'xpath';

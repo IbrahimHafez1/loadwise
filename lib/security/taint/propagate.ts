@@ -46,12 +46,19 @@ const stringResultMethodNames = new Set(stringResultMethods);
 
 // Global functions whose result carries their first argument's taint. `String` is a sanitizer for
 // NoSQL filters.
-const globalFunctions = new Set(['String', 'decodeURI', 'decodeURIComponent', 'encodeURI', 'structuredClone']);
+const globalFunctions = new Map<string, PropagationSource>([
+  ['String', 'first'],
+  ['decodeURI', 'first'],
+  ['decodeURIComponent', 'first'],
+  ['encodeURI', 'first'],
+  ['structuredClone', 'keep'],
+]);
 
 // Module or global namespaces: exported function -> 'first' (argument 0), 'any' (any argument), or
 // 'keep' (argument 0 with its `whole` flag kept, for copies of the whole object).
 const namespaceFunctions: Record<string, Record<string, PropagationSource>> = {
   // Parsing a whole body yields a whole object, which a Mongo filter can take as operators.
+  globalThis: { structuredClone: 'keep' },
   JSON: { parse: 'keep', stringify: 'first' },
   Buffer: { from: 'first' },
   Promise: { resolve: 'keep', all: 'first', allSettled: 'first', race: 'first' },
@@ -63,7 +70,7 @@ const namespaceFunctions: Record<string, Record<string, PropagationSource>> = {
   qs: { parse: 'first' },
   lodash: { get: 'first', pick: 'first', omit: 'keep', clone: 'keep', cloneDeep: 'keep' },
 };
-const globalNamespaces = new Set(['JSON', 'Buffer', 'Object', 'Promise', 'Array']);
+const globalNamespaces = new Set(['JSON', 'Buffer', 'Object', 'Promise', 'Array', 'globalThis']);
 
 function isGlobal(identifier: Identifier, checker: CheckerAdapter) {
   const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
@@ -92,7 +99,8 @@ function ignoresElement(callback: Expression | undefined): boolean {
 function propagation(call: CallExpression, checker: CheckerAdapter): Propagation | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
   if (ts.isIdentifier(callee)) {
-    if (globalFunctions.has(callee.text) && isGlobal(callee, checker)) return { from: 'first', name: callee.text };
+    const from = globalFunctions.get(callee.text);
+    if (from && isGlobal(callee, checker)) return { from, name: callee.text };
     const binding = importedFrom(callee, checker);
     const exported = binding?.exported;
     const mode = binding && exported !== undefined ? namespaceFunctions[binding.module]?.[exported] : undefined;
