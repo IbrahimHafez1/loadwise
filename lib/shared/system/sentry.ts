@@ -31,6 +31,8 @@ interface ParsedDsn {
 
 interface StackFrame {
   filename: string;
+  abs_path: string;
+  in_app: true;
   lineno: number;
   colno: number;
 }
@@ -101,6 +103,8 @@ function parseFrame(line: string): StackFrame | null {
   if (!PACKAGE_FRAME_RE.test(relative)) return null;
   return {
     filename: relative,
+    abs_path: 'app:///' + relative,
+    in_app: true,
     lineno: Number(locMatch[2]),
     colno: Number(locMatch[3]),
   };

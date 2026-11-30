@@ -160,3 +160,11 @@ jobs:
           git tag -f v0
           # The lease fails the push if another job moved v0 after the fetch above.
           git push --force-with-lease="refs/tags/v0:$current" origin refs/tags/v0
+
+  sentry-release:
+    needs: github-release
+    uses: ./.github/workflows/sentry-release.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}

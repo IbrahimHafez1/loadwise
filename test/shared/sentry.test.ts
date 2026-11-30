@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
+import fs from 'node:fs';
+import { SourceMap } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { packageRoot } from '../../lib/shared/package-root.js';
+import { tempDirectory } from './temp-project.js';
 import {
   buildEnvelope,
   isExpectedCliError,
@@ -72,7 +75,13 @@ test('buildEnvelope emits a 3-line envelope with a built-in exception category a
   assert.equal(payload.exception.values[0].type, 'TypeError');
   assert.equal(payload.exception.values[0].value, 'Unexpected Loadwise error');
   assert.deepEqual(payload.exception.values[0].stacktrace.frames, [
-    { filename: 'dist/lib/shared/check.js', lineno: 42, colno: 10 },
+    {
+      filename: 'dist/lib/shared/check.js',
+      abs_path: 'app:///dist/lib/shared/check.js',
+      in_app: true,
+      lineno: 42,
+      colno: 10,
+    },
   ]);
   assert.doesNotMatch(env, /private|secret|Alice/);
 
@@ -81,6 +90,52 @@ test('buildEnvelope emits a 3-line envelope with a built-in exception category a
   const customEnvelope = buildEnvelope(customError, 'check', '0.6.2');
   assert.equal(JSON.parse(customEnvelope.split('\n')[2]).exception.values[0].type, 'Error');
   assert.doesNotMatch(customEnvelope, /local source detail|custom private name/);
+});
+
+test('release maps resolve the shipped JavaScript coordinates to the original Loadwise source', (context) => {
+  const scratch = tempDirectory(context, 'loadwise-sentry-map-');
+  const modulePath = 'lib/shared/system/heap-limit';
+  const source = path.join(packageRoot, modulePath + '.ts');
+  const generated = modulePath + '.js';
+  const config = path.join(scratch, 'tsconfig.json');
+  fs.writeFileSync(
+    config,
+    JSON.stringify({
+      extends: path.join(packageRoot, 'tsconfig.sentry.json'),
+      compilerOptions: {
+        outDir: scratch,
+        tsBuildInfoFile: path.join(scratch, 'build.info'),
+        typeRoots: [path.join(packageRoot, 'node_modules/@types')],
+      },
+      include: [],
+      files: [source],
+    }),
+  );
+  const compile = spawnSync(
+    process.execPath,
+    [path.join(packageRoot, 'node_modules/typescript/bin/tsc'), '-p', config],
+    { encoding: 'utf8' },
+  );
+  assert.equal(compile.status, 0, compile.stdout + compile.stderr);
+
+  const shipped = fs.readFileSync(path.join(packageRoot, 'dist', generated), 'utf8');
+  const artifact = fs.readFileSync(path.join(scratch, generated), 'utf8');
+  assert.equal(artifact.replace(/\/\/# sourceMappingURL=[^\n]*\n?$/, ''), shipped);
+  const rawMap = JSON.parse(fs.readFileSync(path.join(scratch, generated + '.map'), 'utf8'));
+  assert.equal(rawMap.sourceRoot + rawMap.sources[0], 'app:///' + modulePath + '.ts');
+  const original = fs.readFileSync(source, 'utf8');
+  assert.deepEqual(rawMap.sourcesContent, [original]);
+  const token = 'v8.getHeapStatistics()';
+  const position = (text: string) => {
+    const lines = text.split(/\r?\n/);
+    const index = lines.findIndex((line) => line.includes(token));
+    assert.ok(index >= 0);
+    return { line: index + 1, column: lines[index].indexOf(token) + 1 };
+  };
+  const compiled = position(shipped);
+  const mapped = new SourceMap(rawMap).findOrigin(compiled.line, compiled.column);
+  assert.ok('lineNumber' in mapped);
+  assert.deepEqual({ line: mapped.lineNumber, column: mapped.columnNumber }, position(original));
 });
 
 test('reportCrash returns false without making network calls when DSN is missing or invalid', async () => {

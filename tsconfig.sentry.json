@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist/sentry",
+    "tsBuildInfoFile": "dist/.sentry.tsbuildinfo",
+    "sourceMap": true,
+    "inlineSources": true,
+    "sourceRoot": "app:///"
+  },
+  "include": ["bin/**/*.ts", "lib/**/*.ts", "lib/**/*.cts", "polyglot/**/*.ts"]
+}

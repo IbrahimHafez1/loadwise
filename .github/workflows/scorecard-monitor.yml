@@ -1,0 +1,43 @@
+name: Scorecard cron monitoring
+
+on:
+  workflow_run:
+    workflows: [scorecard]
+    types: [in_progress, completed]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check-in:
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.path == '.github/workflows/scorecard.yml' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: scorecard-check-in-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+      cancel-in-progress: false
+    steps:
+      # Use trusted observer code from the default branch. No upstream artifacts or source are needed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check whether a delayed start notification is still current
+        id: current
+        if: github.event.action == 'in_progress'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT" --jq '.status')
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Report the scheduled run to Sentry
+        if: github.event.action == 'completed' || steps.current.outputs.status == 'in_progress'
+        env:
+          LOADWISE_SENTRY_DSN: ${{ secrets.LOADWISE_SENTRY_DSN }}
+        run: node .github/scripts/scorecard-check-in.mjs
