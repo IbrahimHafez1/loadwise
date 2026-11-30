@@ -194,8 +194,7 @@ async function main(args) {
   const manifestBytes = await readFile(manifestUrl);
   const manifest = JSON.parse(manifestBytes.toString('utf8'));
   const cacheDirectory = join(cacheRoot, createHash('sha256').update(manifestBytes).digest('hex'));
-  await mkdir(workRoot, { recursive: true });
-  const scanDirectory = await mkdtemp(join(workRoot, 'loadwise-holdout-scan-'));
+  const scanDirectory = await mkdtemp(join(tmpdir(), 'loadwise-holdout-scan-'));
   let json;
   try {
     json = await collectChecks(manifest, args.includes('--fetch'), cacheDirectory, scanDirectory);

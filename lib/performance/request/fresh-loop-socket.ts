@@ -1,4 +1,5 @@
 import { ts } from '../engine/compiler.js';
+import { typeParts } from '../collections/collection-bindings.js';
 import { resolveImportedBinding, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { identifiersByName, valueSymbol } from './phase5-ast.js';
 import type { CallExpression, Expression, Node, PropertyAccessExpression, Statement } from 'typescript';
@@ -85,7 +86,9 @@ function updatesOtherCounter(
     counter.name.text !== receiver.name.text &&
     !!checker.getSymbolAtLocation(counter.name)?.declarations?.length &&
     !hasDeclaredAccessor(counter, checker) &&
-    (checker.getTypeAtLocation(counter).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike)) !== 0
+    typeParts(checker.getTypeAtLocation(counter)).every(
+      (member) => (member.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike)) !== 0,
+    )
   );
 }
 

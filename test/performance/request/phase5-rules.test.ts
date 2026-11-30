@@ -1161,10 +1161,24 @@ function unknown(this: { pending: any }, streams, listener) {
     this.pending++;
     stream.socket.on('close', listener);
   }
+}
+function numericUnion(this: { pending: 0 | 1 | 2n }, streams, listener) {
+  for (const stream of streams) {
+    stream.socket = new Socket();
+    this.pending++;
+    stream.socket.on('close', listener);
+  }
+}
+function mixed(this: { pending: number | { valueOf(): number } }, streams, listener) {
+  for (const stream of streams) {
+    stream.socket = new Socket();
+    this.pending++;
+    stream.socket.on('close', listener);
+  }
 }`;
   const warnings = lint(source).filter((finding) => finding.ruleId === 'node-event-listener-leak');
   assert.deepEqual(
     warnings.map(({ line }) => line),
-    [11, 19],
+    [11, 19, 33],
   );
 });
