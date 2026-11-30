@@ -85,7 +85,7 @@ export function fixScopeGuard(scope: FixScope): FixScopeGuard | undefined {
       if (!updates.length || !ranges) return;
       const latest = currentRanges();
       for (const { file, before, after } of updates) {
-        const permitted = latest?.get(fileKey(file));
+        const permitted = latest?.get(fileKey(realTarget(file)));
         if (!permitted?.length || before === undefined || !preservesOutsideRanges(before, after, permitted))
           throw new Error(`Final edits to ${file} extend outside the verified changed lines. No fixes applied.`);
       }

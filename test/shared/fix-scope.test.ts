@@ -215,6 +215,7 @@ test('a linked project directory uses physical Git ranges for changed, staged an
     assert.equal(guard.allowsChange(change), true);
     assert.equal(guard.allowsChange({ ...change, line: 2 }), false);
     guard.validateUpdates([{ file: physicalFile, before, after: 'fixed\nkeep\n' }]);
+    guard.validateUpdates([{ file: path.join(linked, 'site.ts'), before, after: 'fixed\nkeep\n' }]);
   }
   fs.writeFileSync(physicalFile, 'changed\nunstaged\n');
   const partiallyStaged = fixScopeGuard({ directory: linked, workspace: [], staged: true });
