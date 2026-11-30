@@ -78,8 +78,9 @@ try {
     range: diagnostic.range,
     context: { diagnostics: [diagnostic], only: ['quickfix'] },
   });
+  const quickFix = actions.find((action) => action.title === 'Apply fix: array-repeated-membership');
   assert.ok(
-    actions.some((action) => action.title === 'Apply fix: array-repeated-membership' && action.edit),
+    quickFix?.edit?.changes?.[uri]?.some((edit) => edit.newText.includes('.has(')),
     JSON.stringify(actions),
   );
   await Promise.race([
