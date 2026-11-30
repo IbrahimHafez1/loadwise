@@ -425,3 +425,60 @@ test('review a function edit when TypeScript may elide an import after removal',
   assert.equal(fixed(source, 'unused-local-function')[0]?.requiresReview, true);
   assert.equal(fixed(source, 'unused-local-function', 'sample.js')[0]?.requiresReview, false);
 });
+
+test('keeps emitted directive boundaries when TypeScript erases intervening declarations', () => {
+  const source = [
+    'export function run(value = 1) {',
+    '  function unused() {}',
+    '  type Local = number;',
+    '  "use strict";',
+    '  return value;',
+    '}',
+    'process.stdout.write(String(run()));',
+    '',
+  ].join('\n');
+  const [result] = fixed(source, 'unused-local-function');
+  assert.ok(result);
+  assert.doesNotMatch(result.after, /function unused/);
+  const execute = (text: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        ts.transpileModule(text, {
+          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+        }).outputText,
+      ],
+      { encoding: 'utf8' },
+    );
+  for (const input of [source, result.after]) {
+    const run = execute(input);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, '1');
+  }
+});
+
+test('keeps case-insensitive classic JSX factory and runtime pragmas', () => {
+  for (const pragma of ['@jsx', '@JSX']) {
+    const source = `/* ${pragma} h */\nexport const view = <div />;\nfunction h() { return null; }\n`;
+    assert.deepEqual(names(source, 'sample.tsx', { jsx: ts.JsxEmit.React }), []);
+    assert.deepEqual(names('/* @JSXRUNTIME classic */\n' + source, 'sample.tsx', { jsx: ts.JsxEmit.ReactJSX }), []);
+  }
+  const fragment =
+    '/* @JSXFRAG makeFragment */\nexport const view = <></>;\nfunction makeFragment() { return null; }\n';
+  assert.deepEqual(names(fragment, 'sample.tsx', { jsx: ts.JsxEmit.React }), []);
+});
+
+test('review removals that may elide an implicit JSX dependency', () => {
+  const jsx = 'function unused() { return <div />; }\nexport const value = 1;\n';
+  for (const source of [
+    "import React from './register.js';\n" + jsx,
+    "/* @jsx widgets.element */\nimport * as widgets from './register.js';\n" + jsx,
+    jsx,
+  ]) {
+    assert.equal(fixed(source, 'unused-local-function', 'sample.tsx')[0]?.requiresReview, true);
+  }
+  const ordinary = "import { active } from './register.js';\nfunction unused() { return 0; }\nexport { active };\n";
+  assert.equal(fixed(ordinary, 'unused-local-function', 'sample.tsx')[0]?.requiresReview, false);
+});

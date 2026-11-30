@@ -12,7 +12,7 @@ fixable: inline
 
 The rule finds named function declarations in module scope or directly inside a function body when their name appears only at the declaration. Exports, script globals, overloads, recursive functions, functions referenced by JSX or JSDoc, and ambiguous same-name references are left alone. A name starting with an underscore marks an intentionally retained declaration.
 
-The fix removes standalone declarations and retains a separator where needed to preserve automatic semicolon insertion and directive behavior. The fix leaves declarations with attached comments for manual editing. If removing the function could cause TypeScript to stop emitting an import, the edit requires review.
+The fix removes standalone declarations and retains a separator where needed to preserve automatic semicolon insertion and directive behavior. The fix leaves declarations with attached comments for manual editing. An edit requires review if the function contains JSX or may be keeping a TypeScript import from being elided.
 
 ## Configuration
 

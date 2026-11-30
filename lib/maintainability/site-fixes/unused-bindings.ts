@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { hasCommentBetween } from '../../performance/site-fixes/helpers.js';
 import { importBindingsOf, unusedImportBindings } from '../unused/unused-bindings.js';
 import { walkNodes } from '../analysis/walk.js';
+import { hasModifier } from '../quality/modifiers.js';
 import type { Node, SourceFile, VariableStatement } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -199,12 +200,32 @@ function removeUnusedLocal({ node, sourceFile }: SiteFixInput): FixResult | unde
   };
 }
 
+const typescriptSource = /\.[cm]?tsx?$/i;
+
+function mayEraseStatement(statement: ts.Statement | undefined): boolean {
+  return (
+    !!statement &&
+    (ts.isInterfaceDeclaration(statement) ||
+      ts.isTypeAliasDeclaration(statement) ||
+      ts.isImportDeclaration(statement) ||
+      ts.isImportEqualsDeclaration(statement) ||
+      ts.isExportDeclaration(statement) ||
+      ts.isModuleDeclaration(statement) ||
+      ts.isEnumDeclaration(statement) ||
+      (ts.isFunctionDeclaration(statement) && !statement.body) ||
+      hasModifier(statement, ts.SyntaxKind.DeclareKeyword))
+  );
+}
+
 function needsStatementBoundary(declaration: ts.FunctionDeclaration, sourceFile: SourceFile): boolean {
   const scope = declaration.parent;
   if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return true;
   const index = scope.statements.indexOf(declaration);
   const previous = scope.statements[index - 1];
   const next = scope.statements[index + 1];
+  // Retain the statement even if TypeScript erases an adjacent import, type, or declaration.
+  if (typescriptSource.test(sourceFile.fileName) && (mayEraseStatement(next) || mayEraseStatement(previous)))
+    return true;
   if (!next || !ts.isExpressionStatement(next)) return false;
   // Removing a function before a string literal can introduce a new directive, including use strict.
   if (ts.isStringLiteral(next.expression)) return true;
@@ -214,7 +235,7 @@ function needsStatementBoundary(declaration: ts.FunctionDeclaration, sourceFile:
 }
 
 function mayElideImport(declaration: ts.FunctionDeclaration, sourceFile: SourceFile): boolean {
-  if (!/\.[cm]?tsx?$/i.test(sourceFile.fileName)) return false;
+  const typescript = typescriptSource.test(sourceFile.fileName);
   const names = new Set<string>();
   for (const statement of sourceFile.statements) {
     if (ts.isImportEqualsDeclaration(statement) && !statement.isTypeOnly) names.add(statement.name.text);
@@ -223,10 +244,11 @@ function mayElideImport(declaration: ts.FunctionDeclaration, sourceFile: SourceF
       if (!ts.isImportSpecifier(anchor) || !anchor.isTypeOnly) names.add(name);
     }
   }
-  if (!names.size) return false;
   let found = false;
   walkNodes(declaration, (node) => {
-    if (ts.isIdentifier(node) && names.has(node.text)) found = true;
+    // JSX can reference a configured classic factory or introduce an automatic runtime import.
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) found = true;
+    if (typescript && ts.isIdentifier(node) && names.has(node.text)) found = true;
   });
   return found;
 }
@@ -247,7 +269,7 @@ function removeUnusedFunction({ node, sourceFile }: SiteFixInput): FixResult | u
       edits: [edit],
       omitWhyComment: true,
       requiresReview: true,
-      note: 'Removing this function may cause the transpiler to elide an import and skip the imported module’s side effects.',
+      note: 'Removing this function may elide an import or JSX runtime dependency and skip the imported module’s side effects.',
     };
   }
   return { edits: [edit], omitWhyComment: true, note: 'Removes a private function with no references.' };

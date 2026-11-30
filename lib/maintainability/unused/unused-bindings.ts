@@ -97,13 +97,13 @@ function jsxFactoryNames(sourceFile: SourceFile, options: CompilerOptions): Set<
     const root = factory?.split('.')[0];
     if (root) names.add(root);
   }
-  for (const pragma of sourceFile.text.matchAll(/@jsx(?:Frag)?\s+([\w$]+)/g)) names.add(pragma[1]);
+  for (const pragma of sourceFile.text.matchAll(/@jsx(?:Frag)?\s+([\w$]+)/gi)) names.add(pragma[1]);
   return names;
 }
 
 function usesClassicJsx(sourceFile: SourceFile, options: CompilerOptions, facts: FileFacts): boolean {
   if (!facts.hasJsx) return false;
-  return !automaticJsxRuntimes.includes(options.jsx) || /@jsxRuntime\s+classic/.test(sourceFile.text);
+  return !automaticJsxRuntimes.includes(options.jsx) || /@jsxRuntime\s+classic/i.test(sourceFile.text);
 }
 
 function importBindingsOf(declaration: ts.ImportDeclaration): ImportBinding[] {
