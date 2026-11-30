@@ -138,12 +138,16 @@ function addPackage(packages: Map<string, LockfilePackage>, entry: LockfilePacka
   const key = `${name}@${version}`;
   const known = packages.get(key);
   if (!known) {
-    packages.set(key, { ...entry, manifestDirectories: direct ? manifestDirectories : [] });
+    packages.set(key, {
+      ...entry,
+      aliases: direct ? entry.aliases : undefined,
+      manifestDirectories: direct ? manifestDirectories : [],
+    });
     return;
   }
   known.dev = known.dev && dev;
   if (direct) known.manifestDirectories = [...new Set([...known.manifestDirectories, ...manifestDirectories])];
-  if (entry.aliases) known.aliases = [...new Set([...(known.aliases ?? []), ...entry.aliases])];
+  if (direct && entry.aliases) known.aliases = [...new Set([...(known.aliases ?? []), ...entry.aliases])];
   known.direct = known.direct || direct;
 }
 

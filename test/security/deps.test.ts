@@ -295,6 +295,21 @@ test('npm shrinkwrap has precedence, including when its format is unsupported', 
   assert.throws(() => packagesOf(root), /npm-shrinkwrap\.json lockfileVersion 1/);
 });
 
+test('a transitive alias does not become a project declaration', (context) => {
+  const nested = { name: 'alpha', version: '1.0.0' };
+  for (const direct of [false, true]) {
+    const packages = {
+      '': { dependencies: direct ? { alpha: '1' } : {} },
+      'node_modules/parent/node_modules/compat': nested,
+      ...(direct && { 'node_modules/alpha': { version: '1.0.0' } }),
+    };
+    const root = project(context, { 'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages }) });
+    const entry = packagesOf(root)['alpha@1.0.0'];
+    assert.equal(entry.direct, direct);
+    assert.equal(entry.aliases, undefined);
+  }
+});
+
 test('a workspace alias points to its declared key and avoids a root-level install command', async (context) => {
   const manifest = { dependencies: { compat: 'npm:alpha@1.0.0' } };
   const packages = { '': {}, 'packages/app': manifest, 'node_modules/compat': { name: 'alpha', version: '1.0.0' } };
