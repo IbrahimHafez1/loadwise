@@ -264,6 +264,26 @@ test('a nested field write that may not run keeps the initializer taint, a plain
   assert.equal(routeLines(overwritten, 'command-injection').length, 0);
 });
 
+test('local record field updates preserve order and unknown spread fields', () => {
+  const cases: [string, boolean][] = [
+    ["const row = { nested: { title: 'local' } }; row.nested.title = req.body.label; exec(row.nested.title);", true],
+    ['const row = Object.create(null); row.title = req.body.label; exec(row.title);', true],
+    ["const row = { title: req.body.label }; row.title = 'local'; exec(row.title);", false],
+    ["const row = { title: req.body.label }; if (req.query.keep) row.title = 'local'; exec(row.title);", true],
+    ["const row = { title: req.body.label }; exec(row.title); row.title = 'local';", true],
+    ["const row = { ...req.body, title: 'local' }; exec(row.title);", false],
+    ["const row = { ...req.body, title: 'local' }; exec(row.other);", true],
+    ["const row = { title: 'local', ...req.body }; exec(row.title);", true],
+    [
+      "const row = { title: req.body.label }; const alias = row; row.title = 'local'; configure(alias); exec(row.title);",
+      true,
+    ],
+    ["const row = { ...req.body, title: 'local' }; const alias = row; configure(alias); exec(row.title);", true],
+  ];
+  for (const [body, expected] of cases)
+    assert.deepEqual(routeLines(body, 'command-injection'), expected ? [6] : [], body);
+});
+
 test('a let reassignment keeps nested fields from both an earlier field write and the new literal', () => {
   const body =
     'let record: Record<string, Record<string, string>> = {}; record.nested = { other: String(req.query.other) }; record = { nested: { cmd: String(req.query.cmd) } }; exec(record.nested.cmd);';

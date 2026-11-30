@@ -3,6 +3,7 @@
 // exactly these three functions.
 import { stripExpression as strip } from '../bindings.js';
 import path from 'node:path';
+import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { parameterSource, h3SourceCall } from './sources.js';
 import { archiveParameter, archiveLoopEntry } from './archive-sources.js';
@@ -108,7 +109,16 @@ function eitherField(earlier: TaintResult | undefined, written: TaintResult): Ta
   if (!written.objectFields) return written;
   const fields = new Map(earlier.objectFields);
   for (const [name, field] of written.objectFields) fields.set(name, eitherField(fields.get(name), field));
-  return { ...written, objectFields: fields };
+  const unknownObjectField = earlier.unknownObjectField ?? written.unknownObjectField;
+  const cleanObjectFields = new Set(
+    [...(earlier.cleanObjectFields ?? []), ...(written.cleanObjectFields ?? [])].filter(
+      (name) =>
+        !fields.has(name) &&
+        (!earlier.unknownObjectField || earlier.cleanObjectFields?.has(name)) &&
+        (!written.unknownObjectField || written.cleanObjectFields?.has(name)),
+    ),
+  );
+  return { ...written, objectFields: fields, unknownObjectField, cleanObjectFields };
 }
 
 function step(node: Node): TraceStep {
@@ -300,14 +310,26 @@ function createTaint(program: ProgramAdapter): TaintApi {
   function resolveObject(expression: ObjectLiteralExpression, next: ResolveNext): TaintResult | undefined {
     const fields = new Map<string, TaintResult>();
     let whole: TaintResult | undefined;
+    let unknownField: TaintResult | undefined;
+    const clean = new Set<string>();
     for (const property of expression.properties) {
       if (ts.isSpreadAssignment(property)) {
         const spread = partOf(next(property.expression), true);
         if (!spread) continue;
-        // A spread with unknown fields taints every field, so later properties add nothing.
-        if (!spread.objectFields) return spread;
+        if (!spread.objectFields || spread.unknownObjectField) {
+          fields.clear();
+          clean.clear();
+          unknownField = spread.unknownObjectField ?? spread;
+        }
         whole ??= { ...spread, objectFields: undefined };
-        for (const [name, field] of spread.objectFields) fields.set(name, field);
+        for (const name of spread.cleanObjectFields ?? []) {
+          fields.delete(name);
+          clean.add(name);
+        }
+        for (const [name, field] of spread.objectFields ?? []) {
+          fields.set(name, field);
+          clean.delete(name);
+        }
         continue;
       }
       const value = ts.isPropertyAssignment(property)
@@ -320,21 +342,34 @@ function createTaint(program: ProgramAdapter): TaintApi {
       if (!result) {
         // A clean later property overrides the same field of an earlier spread. A getter or method
         // is not modelled, so the spread's taint for that field stays.
-        if (value && name !== undefined) fields.delete(name);
+        if (value && name !== undefined) {
+          fields.delete(name);
+          clean.add(name);
+        }
         continue;
       }
       whole ??= partOf(result);
       if (name === undefined) return whole;
       fields.set(name, result);
+      clean.delete(name);
     }
-    return whole && { ...whole, objectFields: fields, objectSteps: whole.steps.length };
+    return (
+      whole && {
+        ...whole,
+        objectFields: fields,
+        unknownObjectField: unknownField,
+        cleanObjectFields: clean,
+        objectSteps: whole.steps.length,
+      }
+    );
   }
 
   // A field of an object literal result, with the steps taken since the literal (call, parameter)
   // appended.
   function objectField(receiver: TaintResult, name: string | undefined): TaintResult | undefined {
     if (name === undefined) return partOf(receiver);
-    const field = receiver.objectFields?.get(name);
+    if (receiver.cleanObjectFields?.has(name) && !receiver.objectFields?.has(name)) return;
+    const field = receiver.objectFields?.get(name) ?? receiver.unknownObjectField;
     return field && { ...field, steps: [...field.steps, ...receiver.steps.slice(receiver.objectSteps)] };
   }
 
@@ -449,7 +484,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       const loop = resolveLoopVariable(declaration, state);
       if (loop || declaration.parent.flags & ts.NodeFlags.Const) return withStep(loop, declaration);
     } else {
-      const initial = withFieldWrites(resolve(declaration.initializer, state), declaration, state);
+      const initial = withFieldWrites(resolve(declaration.initializer, state), declaration, identifier, state);
       if (declaration.parent.flags & ts.NodeFlags.Const) return withStep(initial, declaration);
       if (initial?.objectFields) return withStep(withLaterFields(initial, declaration, identifier, state), declaration);
       if (initial) return withStep(initial, declaration);
@@ -474,42 +509,112 @@ function createTaint(program: ProgramAdapter): TaintApi {
   ): TaintResult | undefined {
     const scope = ts.findAncestor(declaration, (node: Node) => ts.isFunctionLike(node) || ts.isSourceFile(node));
     if (!scope || !initial.objectFields) return initial;
-    const fields = new Map(initial.objectFields);
+    let result = initial;
     for (const assignment of assignmentsTo(declaration, scope, checker)) {
       if (assignment.left === identifier) continue;
       const assigned = partOf(resolve(assignment.right, state), true);
-      // `record = req.body`: a value with unknown fields taints every field.
       if (assigned && !assigned.objectFields) return withStep(assigned, assignment);
-      for (const [name, field] of assigned?.objectFields ?? []) fields.set(name, eitherField(fields.get(name), field));
+      if (assigned) result = eitherField(result, assigned);
     }
-    return { ...initial, objectFields: fields };
+    return result;
   }
 
   // `const record = {}; record.name = req.body.name`: the literal is not the whole value once a field
   // is written, so each tainted write adds its field. A tainted computed-key write taints every
   // field. A value tainted as a whole already covers every field.
+  function escapedBefore(declaration: VariableDeclaration, scope: Node, use: Identifier) {
+    function escaped(node: Node): boolean | undefined {
+      if (node.pos >= use.pos) return;
+      if (
+        ts.isIdentifier(node) &&
+        node !== declaration.name &&
+        node.text === use.text &&
+        declarationOf(node, checker) === declaration
+      ) {
+        const parent = node.parent;
+        if (
+          (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+          parent.expression === node
+        )
+          return;
+        if (ts.isBinaryExpression(parent) && parent.left === node) return;
+        return true;
+      }
+      return ts.forEachChild(node, escaped);
+    }
+    return !!escaped(scope);
+  }
+
   function withFieldWrites(
     initial: TaintResult | undefined,
     declaration: VariableDeclaration,
+    use: Identifier,
     state: TaintState,
   ): TaintResult | undefined {
     if (initial && !initial.objectFields) return initial;
     const initializer = strip(declaration.initializer);
-    if (!initializer || !ts.isObjectLiteralExpression(initializer)) return initial;
+    const nullRecord =
+      initializer &&
+      ts.isCallExpression(initializer) &&
+      ts.isPropertyAccessExpression(initializer.expression) &&
+      initializer.expression.name.text === 'create' &&
+      isUnshadowedGlobal(initializer.expression.expression, 'Object', checker) &&
+      initializer.arguments.length === 1 &&
+      strip(initializer.arguments[0]).kind === ts.SyntaxKind.NullKeyword;
+    if (!initializer || (!ts.isObjectLiteralExpression(initializer) && !nullRecord)) return initial;
     const scope = ts.findAncestor(declaration, (node: Node) => ts.isFunctionLike(node) || ts.isSourceFile(node));
     if (!scope) return initial;
+    let escaped: boolean | undefined;
+    const mayEscape = () => (escaped ??= escapedBefore(declaration, scope, use));
     let result = initial;
-    for (const { name, assignment } of fieldWritesTo(declaration, scope, checker)) {
+    if (result?.unknownObjectField && result.cleanObjectFields?.size && mayEscape())
+      result = { ...result, cleanObjectFields: undefined };
+    for (const { path, assignment } of fieldWritesTo(declaration, scope, checker)) {
+      const sequential = alwaysOverwrites(assignment, declaration);
+      if (
+        sequential &&
+        assignment.pos >= use.end &&
+        ts.findAncestor(use, (node) => ts.isBlock(node) || ts.isSourceFile(node)) === assignment.parent.parent
+      )
+        continue;
       const written = withStep(partOf(resolve(assignment.right, state), true), assignment);
-      if (!written) continue;
-      if (name === undefined) return partOf(written);
-      const base = result ?? partOf(written);
-      if (!base) continue;
-      const fields = new Map(result?.objectFields);
-      fields.set(name, alwaysOverwrites(assignment, declaration) ? written : eitherField(fields.get(name), written));
-      result = { ...base, objectFields: fields, objectSteps: result?.objectSteps ?? base.steps.length };
+      const replace = sequential && assignment.end <= use.pos && (written !== undefined || !mayEscape());
+      if (!written && !replace) continue;
+      result = updateField(result, path, written, replace);
     }
     return result;
+  }
+
+  function updateField(
+    previous: TaintResult | undefined,
+    path: (string | undefined)[],
+    value: TaintResult | undefined,
+    replace: boolean,
+  ): TaintResult | undefined {
+    const [name, ...remaining] = path;
+    if (name === undefined) return value ? partOf(value) : previous;
+    const unknownObjectField = previous?.objectFields ? previous.unknownObjectField : previous;
+    const existing =
+      previous?.objectFields?.get(name) ?? (previous?.cleanObjectFields?.has(name) ? undefined : unknownObjectField);
+    const updated = remaining.length ? updateField(existing, remaining, value, replace) : value;
+    const base = previous ?? (updated && partOf(updated));
+    if (!base) return;
+    const fields = new Map(previous?.objectFields);
+    const clean = new Set(previous?.cleanObjectFields);
+    if (updated) {
+      fields.set(name, replace ? updated : eitherField(existing, updated));
+      clean.delete(name);
+    } else if (replace) {
+      fields.delete(name);
+      clean.add(name);
+    }
+    return {
+      ...base,
+      objectFields: fields,
+      cleanObjectFields: clean,
+      unknownObjectField,
+      objectSteps: previous?.objectSteps ?? base.steps.length,
+    };
   }
 
   function resolveCall(call: CallExpression, state: TaintState): TaintResult | undefined {
