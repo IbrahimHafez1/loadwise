@@ -262,7 +262,7 @@ function cleanupInvalidatesFetch(cleanup: EffectCleanup, call: CallExpression, c
     ts.isCallExpression(chain.parent.parent)
   )
     chain = chain.parent.parent;
-  return effectDisposes(cleanup, call, (expression) => {
+  return effectDisposes(cleanup, call, checker, (expression) => {
     if (
       !ts.isBinaryExpression(expression) ||
       expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
@@ -323,7 +323,12 @@ function checkReactEffect(call: CallExpression, context: PerformanceRuleContext)
   const cleanup = effectCleanup(effect.body);
   walkSkippingFunctions(effect.body, (node) => {
     const leak = leakOfNode(node, context.checker);
-    if (!leak || effectDisposes(cleanup, node, (release) => releases(node, leak.release, release, context.checker)))
+    if (
+      !leak ||
+      effectDisposes(cleanup, node, context.checker, (release) =>
+        releases(node, leak.release, release, context.checker),
+      )
+    )
       return;
     context.report(
       node,

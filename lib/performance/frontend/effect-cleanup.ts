@@ -136,9 +136,36 @@ export function effectCleanup(body: Node): EffectCleanup {
 export function effectDisposes(
   cleanup: EffectCleanup,
   site: Node,
+  checker: CheckerAdapter,
   matches: (expression: Expression) => boolean,
 ): boolean {
   if (!cleanup.alwaysReturns) return false;
+  const activeHelpers = new Set<Node>();
+  function matchesCleanup(expression: Expression): boolean {
+    if (matches(expression)) return true;
+    if (!ts.isCallExpression(expression) || expression.arguments.length || !ts.isIdentifier(expression.expression))
+      return false;
+    const declaration = checker.getSymbolAtLocation(expression.expression)?.valueDeclaration;
+    if (!declaration || declaration.getSourceFile() !== site.getSourceFile()) return false;
+    const helper =
+      ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const && declaration.initializer
+        ? ts.skipOuterExpressions(declaration.initializer)
+        : declaration;
+    if (
+      (!ts.isArrowFunction(helper) && !ts.isFunctionExpression(helper) && !ts.isFunctionDeclaration(helper)) ||
+      !helper.body ||
+      helper.asteriskToken ||
+      helper.parameters.length ||
+      activeHelpers.has(helper)
+    )
+      return false;
+    activeHelpers.add(helper);
+    const result = ts.isBlock(helper.body)
+      ? disposesOnEveryPath(helper.body, false, matchesCleanup)
+      : matchesCleanup(helper.body);
+    activeHelpers.delete(helper);
+    return result;
+  }
   const exits = cleanup.returns.filter((exit) => exit.end > site.end);
-  return exits.length > 0 && exits.every((exit) => returnedDisposes(exit.expression, matches));
+  return exits.length > 0 && exits.every((exit) => returnedDisposes(exit.expression, matchesCleanup));
 }

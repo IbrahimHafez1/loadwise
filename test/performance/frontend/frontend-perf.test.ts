@@ -194,10 +194,15 @@ test('all reachable returns must dispose the timer using the actual timer API', 
       'react-missing-cleanup',
     );
   assert.deepEqual(found('return () => window.clearInterval(id);'), []);
-  assert.equal(found('return () => other.clearInterval(id);').length, 1);
+  const timers = (body: string) => found(body).map((finding) => finding.node.getText());
+  const timer = ['setInterval(() => {}, 100)'];
+  assert.deepEqual(timers('return () => other.clearInterval(id);'), timer);
+  assert.deepEqual(timers('const dispose = () => clearInterval(id); return () => dispose();'), []);
+  assert.deepEqual(timers('const dispose = () => clearInterval(42); return () => dispose();'), timer);
+  assert.deepEqual(timers('function dispose() { dispose(); } return () => dispose();'), timer);
   assert.deepEqual(found('return () => { if (flag) clearInterval(id); else window.clearInterval(id); };'), []);
   assert.deepEqual(found('if (flag) return () => clearInterval(id); return () => window.clearInterval(id);'), []);
-  assert.equal(found('if (flag) return; return () => clearInterval(id);').length, 1);
+  assert.deepEqual(timers('if (flag) return; return () => clearInterval(id);'), timer);
 });
 
 test('react-fetch-in-effect-no-abort is firm with dependencies and contextual with an empty array', () => {
