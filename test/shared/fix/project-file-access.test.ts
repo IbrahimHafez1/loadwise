@@ -303,7 +303,7 @@ test('performance --fix --only fails a fix outside the project and still applies
 });
 
 test('strict fix reads distinguish a missing target and invalid bytes that appeared after planning', (context) => {
-  const root = folder(context, 'loadwise-file-access-');
+  const root = fs.realpathSync.native(folder(context, 'loadwise-file-access-'));
   const good = path.join(root, 'existing.ts');
   const invalid = path.join(root, 'legacy.ts');
   const created = path.join(root, 'new.ts');
