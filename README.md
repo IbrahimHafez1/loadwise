@@ -18,15 +18,14 @@ Each finding has a stable `#id` for review. Where a checker can generate an edit
 
 ## Install
 
-Use Node.js 22 or later. Run directly with `npx` or install as a devDependency:
+Use Node.js 22 or later. From the project root, install Loadwise from npm and run a check.
 
 ```sh
-npx loadwise check
-
-# or install in your project:
 npm install --save-dev loadwise
-npx loadwise --version
+npx loadwise check
 ```
+
+For a one-off scan, run `npx loadwise check` without adding a project dependency. Run `npx loadwise --version` to check the installed version. [Editor integration](docs/editor.mdx#set-up-a-custom-stdio-lsp-client) is optional.
 
 By default `loadwise check` runs all five checkers; see the [corpus rule scorecard](bench/corpus/scorecard.md) for measured precision and recall across real-world open-source backends.
 
@@ -39,8 +38,6 @@ By default `loadwise check` runs all five checkers; see the [corpus rule scoreca
 ```
 
 **With an AI coding agent**, say **“Run Loadwise”** in your project chat. The agent can run the installed CLI directly. It should check the findings against the code, explain what it would fix or leave alone and why, and let you choose before making edits. [Active-agent workflow and optional MCP setup](#using-loadwise-with-an-active-coding-agent)
-
-**Working manually**, run `npx loadwise check` to see recommendations or `npx loadwise fix --yes` to apply eligible fixes. In any editor with a language server client, `loadwise lsp` shows findings as diagnostics with hovers and fixes. [Editor setup](#editor-language-server)
 
 ### Try a finding and a fix
 
@@ -285,13 +282,13 @@ The hook runs `loadwise check --staged` from the project folder, so every tool t
 
 ## Editor (language server)
 
-`loadwise lsp` is a language server for any editor with a Language Server Protocol client. It shows findings from all five checkers as diagnostics, with hovers, fixes, dismissals and code lenses. It needs Node.js 22+ and this package in the project (`npm install --save-dev loadwise`) or on the PATH. Every editor starts it with `npx loadwise lsp --stdio` (`npx.cmd` on Windows where the editor does not resolve `npx` itself). The snippets below attach it to JavaScript, TypeScript and Python; the checkers also read Go, Java, C#, Rust, HTML, Vue and Svelte.
+`loadwise lsp` shows findings as editor diagnostics, with hovers, fixes, dismissals and code lenses. For any editor with a custom stdio LSP client, see the [Node.js launch settings and editor examples](docs/editor.mdx#set-up-a-custom-stdio-lsp-client). Use the installed CLI path in place of `/absolute/path/to/loadwise.js` in the examples below.
 
 **Neovim 0.11+** (`init.lua`); with an older Neovim, register the same `cmd`, `filetypes` and root markers as a custom nvim-lspconfig server:
 
 ```lua
 vim.lsp.config('loadwise', {
-  cmd = { 'npx', 'loadwise', 'lsp', '--stdio' },
+  cmd = { 'node', '/absolute/path/to/loadwise.js', 'lsp', '--stdio' },
   filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'python' },
   root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
   init_options = { loadwise = { severity = 'default' } },
@@ -303,15 +300,15 @@ vim.lsp.enable('loadwise')
 
 ```toml
 [language-server.loadwise]
-command = "npx"
-args = ["loadwise", "lsp", "--stdio"]
+command = "node"
+args = ["/absolute/path/to/loadwise.js", "lsp", "--stdio"]
 
 [[language]]
 name = "typescript"
 language-servers = ["typescript-language-server", "loadwise"]
 ```
 
-**Zed** (`settings.json`) starts only language servers that an extension registers; with one that registers `loadwise`, set `"lsp": { "loadwise": { "binary": { "path": "npx", "arguments": ["loadwise", "lsp", "--stdio"] } } }` and add `"loadwise"` to each language's `language_servers` after `"..."`.
+**Zed**: follow the [extension-based setup](docs/editor.mdx#zed) if your installed extension registers Loadwise.
 
 **Sublime Text** with the LSP package (**Preferences > Package Settings > LSP > Settings**):
 
@@ -320,7 +317,7 @@ language-servers = ["typescript-language-server", "loadwise"]
   "clients": {
     "loadwise": {
       "enabled": true,
-      "command": ["npx", "loadwise", "lsp", "--stdio"],
+      "command": ["node", "/absolute/path/to/loadwise.js", "lsp", "--stdio"],
       "selector": "source.js | source.jsx | source.ts | source.tsx | source.python"
     }
   }
@@ -333,10 +330,10 @@ language-servers = ["typescript-language-server", "loadwise"]
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs
                '((js-mode js-ts-mode typescript-ts-mode tsx-ts-mode python-mode python-ts-mode)
-                 . ("npx" "loadwise" "lsp" "--stdio"))))
+                 . ("node" "/absolute/path/to/loadwise.js" "lsp" "--stdio"))))
 ```
 
-**VS Code and VSCodium**: install a generic Language Server Protocol client extension from Open VSX and set its server command to `npx loadwise lsp --stdio`. To apply eligible fixes on save, add `"editor.codeActionsOnSave": { "source.fixAll.loadwise": "explicit" }` to your settings.
+**VS Code and VSCodium**: follow the [Simple LSP Client workspace setup](docs/editor.mdx#vs-code-and-vscodium). For IntelliJ IDEA, see the [stdio server configuration](docs/editor.mdx#intellij-idea).
 
 **What you see.** Each finding is a diagnostic with its checker as the source (`loadwise perf`, `loadwise maint`, `loadwise sec`) and its rule as the code, linked to the rule's page, with related locations such as the other imports of a dependency cycle. Rule levels from `loadwise.config.json` decide the severity: by default declared contract violations are errors and other findings warnings. Live-database findings appear on the first line of `package.json`. Hovers show the recommendation, the finding and the before and after code. Code actions are **Apply fix: <rule>**, **Dismiss this finding**, **Dismiss <rule> in this file** and **Apply all Loadwise fixes in this file**, and code lenses put **Apply fix**, **Dismiss** and **Apply all** above fixable lines. Multi-file fixes apply all-or-nothing, never overwrite an existing file and refuse code that changed since the scan, including unsaved editor text. `source.fixAll.loadwise` applies every eligible fix in the file as one undoable edit and leaves fixes that need individual review for **Apply fix**. A dismissed finding stays hidden until its flagged line changes; dismissals are saved in `.loadwise/dismissed.json` at the workspace folder root, which you can commit to share them.
 
