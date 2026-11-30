@@ -334,3 +334,46 @@ test(
     }
   },
 );
+
+test('explicit polyglot scans report unavailable coverage when the optional scanner is absent', (context) => {
+  const directory = fixture(context, {
+    'clean.py': 'def ok(): return 1\n',
+    'without-scanner.mjs':
+      "import { register } from 'node:module'; register('./missing-scanner.mjs', import.meta.url);",
+    'missing-scanner.mjs': [
+      'export async function resolve(specifier, context, nextResolve) {',
+      "  if (specifier === '@ast-grep/cli/postinstall.js') {",
+      "    throw Object.assign(new Error('Optional scanner omitted'), { code: 'ERR_MODULE_NOT_FOUND' });",
+      '  }',
+      '  return nextResolve(specifier, context);',
+      '}',
+    ].join('\n'),
+  });
+  for (const pillar of ['perf', 'rel', 'sec']) {
+    const run = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        './without-scanner.mjs',
+        packagePath('dist/bin/loadwise.js'),
+        pillar,
+        'polyglot',
+        'clean.py',
+        '--json',
+      ],
+      {
+        cwd: directory,
+        encoding: 'utf8',
+        windowsHide: true,
+      },
+    );
+    assert.equal(run.status, 2, run.stderr);
+    const report = JSON.parse(run.stdout);
+    assert.equal(report.scannedFiles, 0);
+    assert.deepEqual(report.findings, []);
+    assert.equal(report.skippedFiles.length, 1);
+    assert.equal(report.skippedFiles[0].file, 'clean.py');
+    assert.match(report.skippedFiles[0].reason, /@ast-grep\/cli/);
+    assert.match(run.stderr, /npm install --include=optional/);
+  }
+});
