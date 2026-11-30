@@ -426,4 +426,16 @@ describe('MySQL online DDL', () => {
     assert.match(requireNote(result), /gh-ost/);
     assert.deepEqual(ruleIds(checkSql(fixed, { dialect: 'mysql' })), []);
   });
+
+  test('inserts active options before trailing comments and preserves neighboring SQL', () => {
+    for (const comment of ['-- ALGORITHM=COPY, LOCK=SHARED', '# keep this; comment', '/* keep this */']) {
+      const sql = `ALTER TABLE orders ALGORITHM=COPY, ADD INDEX by_id (id) ${comment}\r\n;\r\nSELECT 1;\r\n`;
+      const { fixed } = fixSql(sql, 'migration-mysql-table-copy', { dialect: 'mysql' });
+      assert.equal(
+        fixed,
+        `ALTER TABLE orders ALGORITHM=INPLACE, ADD INDEX by_id (id), LOCK=NONE ${comment}\r\n;\r\nSELECT 1;\r\n`,
+      );
+      assert.deepEqual(ruleIds(checkSql(fixed, { dialect: 'mysql' })), []);
+    }
+  });
 });
