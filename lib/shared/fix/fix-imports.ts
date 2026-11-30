@@ -1,5 +1,6 @@
 import * as ts from 'typescript';
-import type { FixChange } from '../types.js';
+import { applyEdits, hunksFor, lineStartsOf } from './fix-hunks.js';
+import type { FixChange, TextEdit } from '../types.js';
 
 export interface ImportEdit {
   moduleSpecifier: string;
@@ -105,7 +106,11 @@ function newImportInsertion(
  * without creating duplicate imports.
  */
 export function applyImportEdits(text: string, edits: readonly ImportEdit[], fileName = 'file.ts'): string {
-  if (!edits.length) return text;
+  return applyEdits(text, importTextEdits(text, edits, fileName));
+}
+
+function importTextEdits(text: string, edits: readonly ImportEdit[], fileName: string): TextEdit[] {
+  if (!edits.length) return [];
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
   const existingImports = source.statements.filter(ts.isImportDeclaration);
   const matchedReplacements = new Map<ts.ImportDeclaration, ParsedImportLine>();
@@ -151,11 +156,7 @@ export function applyImportEdits(text: string, edits: readonly ImportEdit[], fil
     const insertion = newImportInsertion(text, source, existingImports, newImports.map(formatImport));
     textEdits.push({ start: insertion.start, end: insertion.start, text: insertion.text });
   }
-  let result = text;
-  for (const rep of textEdits.sort((a, b) => b.start - a.start)) {
-    result = result.slice(0, rep.start) + rep.text + result.slice(rep.end);
-  }
-  return result;
+  return textEdits.filter((edit) => text.slice(edit.start, edit.end) !== edit.text);
 }
 
 function parsePureImportBlock(text: string): ImportEdit[] | undefined {
@@ -245,27 +246,10 @@ export function coalesceImportChanges(
         continue;
       }
     }
-    const updated = applyImportEdits(existingText, edits, file);
-    if (updated === existingText) continue;
-    const existingLines = existingText.replaceAll('\r\n', '\n').split('\n');
-    const updatedLines = updated.replaceAll('\r\n', '\n').split('\n');
-    // Retain only the changed lines so another finding can edit an earlier import independently.
-    let suffix = 0;
-    while (
-      suffix < existingLines.length &&
-      suffix < updatedLines.length &&
-      existingLines[existingLines.length - 1 - suffix] === updatedLines[updatedLines.length - 1 - suffix]
-    ) {
-      suffix++;
-    }
-    const beforeEnd = existingLines.length - suffix;
-    const afterEnd = updatedLines.length - suffix;
-    let start = 0;
-    // Keep an existing line as an insertion anchor when there is no replaced line.
-    while (start + 1 < beforeEnd && start < afterEnd && existingLines[start] === updatedLines[start]) start++;
-    const before = existingLines.slice(start, beforeEnd).join('\n');
-    const after = updatedLines.slice(start, afterEnd).join('\n');
-    coalesced.push({ file, line: start + 1, before, after });
+    const textEdits = importTextEdits(existingText, edits, file);
+    coalesced.push(
+      ...hunksFor({ filename: file, text: existingText, lineStarts: lineStartsOf(existingText) }, textEdits, 0),
+    );
   }
   return coalesced;
 }

@@ -305,12 +305,12 @@ test('combining import edits leaves independently edited intervening imports out
   const source = [first, middle, last].join('\n');
   const changes = coalesceImportChanges(
     [
-      { file, line: 1, before: first, after: first + "\nimport { added } from 'c';" },
+      { file, line: 1, before: first, after: "import { a, more } from 'a';\nimport { added } from 'c';" },
       { file, line: 2, before: middle, after: "import { next } from 'b';" },
     ],
     () => source,
   );
   assert.deepEqual(applyChangesToText(source, changes), {
-    text: [first, "import { next } from 'b';", "import { c, added } from 'c';"].join('\n'),
+    text: ["import { a, more } from 'a';", "import { next } from 'b';", "import { c, added } from 'c';"].join('\n'),
   });
 });
