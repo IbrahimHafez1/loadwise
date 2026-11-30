@@ -7,6 +7,7 @@ import path from 'node:path';
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
 import type { Lockfile, LockfilePackage } from '../types/lockfile.js';
+import { yarnPackages } from './yarn-lock.js';
 
 /** The dependency groups a manifest or a lockfile entry lists by name. */
 interface DependencyFields {
@@ -37,12 +38,6 @@ interface YamlNode {
   indent: number;
   line: number;
   value: string | undefined;
-}
-
-/** The first line of a yarn.lock block: the specifiers it covers. */
-interface YarnHeader {
-  specifiers: string[];
-  line: number;
 }
 
 /** A direct dependency one pnpm importer declares. */
@@ -83,7 +78,6 @@ const manifestDependencyFields: readonly DependencyField[] = [
   'optionalDependencies',
   'peerDependencies',
 ];
-const productionFields: readonly DependencyField[] = ['dependencies', 'optionalDependencies', 'peerDependencies'];
 // Versions that are not registry releases cannot be looked up in the advisory database.
 const nonRegistryVersion = /^(?:link|file|workspace|portal|patch|git|github|https?):/;
 
@@ -286,7 +280,7 @@ function pnpmProductionKeys(lock: YamlNode, importers: readonly PnpmImporter[]):
   const pending: string[] = [];
   for (const { node } of importers) {
     for (const { name, version, field } of importerDependencies(node)) {
-      if (field !== 'devDependencies') pending.push(`${name}@${version}`);
+      if (field !== 'devDependencies') pending.push(pnpmReference(name, version));
     }
   }
   for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
@@ -302,19 +296,28 @@ function pnpmProductionKeys(lock: YamlNode, importers: readonly PnpmImporter[]):
 
 function queuePnpmDependencies(snapshot: YamlNode | undefined, field: string, pending: string[]) {
   for (const [name, node] of snapshot?.children.get(field)?.children ?? []) {
-    if (node.value) pending.push(`${name}@${node.value}`);
+    if (node.value) pending.push(pnpmReference(name, node.value));
   }
+}
+
+function pnpmReference(name: string, version: string): string {
+  const reference = version.replace(/^npm:/, '');
+  return splitPnpmKey(reference) ? reference.replace(/^\//, '') : `${name}@${reference}`;
 }
 
 function parsePnpmLock(text: string, { root }: ParseContext): LockfilePackage[] {
   const lock = parseYamlMaps(text);
   const importers = pnpmImporters(lock);
-  const manifestDirectoriesByName = new Map<string, string[]>();
+  const declarations = new Map<string, { directories: string[]; aliases: string[] }>();
   for (const { importer, node } of importers) {
-    for (const { name } of importerDependencies(node)) {
-      const directories = manifestDirectoriesByName.get(name) ?? [];
-      directories.push(path.join(root, importer));
-      manifestDirectoriesByName.set(name, directories);
+    for (const { name, version } of importerDependencies(node)) {
+      const parsed = splitPnpmKey(pnpmReference(name, version));
+      if (!parsed) continue;
+      const key = `${parsed.name}@${parsed.version}`;
+      const declaration = declarations.get(key) ?? { directories: [], aliases: [] };
+      declaration.directories.push(path.join(root, importer));
+      if (parsed.name !== name) declaration.aliases.push(name);
+      declarations.set(key, declaration);
     }
   }
   const productionKeys = pnpmProductionKeys(lock, importers);
@@ -328,56 +331,22 @@ function parsePnpmLock(text: string, { root }: ParseContext): LockfilePackage[] 
     const dev = productionKeys
       ? !productionVersions.has(`${parsed.name}@${parsed.version}`)
       : node.children.get('dev')?.value === 'true';
+    const declaration = declarations.get(`${parsed.name}@${parsed.version}`);
     addPackage(packages, {
       ...parsed,
-      direct: manifestDirectoriesByName.has(parsed.name),
+      direct: Boolean(declaration),
       dev,
       line: node.line,
-      manifestDirectories: manifestDirectoriesByName.get(parsed.name) ?? [],
+      manifestDirectories: declaration?.directories ?? [],
+      ...(declaration?.aliases.length ? { aliases: declaration.aliases } : {}),
     });
   }
   return [...packages.values()];
 }
 
-// yarn v1 headers read `name@^1.0.0", name@^1.2.0:`; berry's read `"name@npm:^1.0.0":`. Both give
-// the resolved version on a `version` line inside the block.
 function parseYarnLock(text: string, { root }: ParseContext): LockfilePackage[] {
-  const manifest = readManifest(root);
-  const directNames = manifestNames(manifest, manifestDependencyFields);
-  const productionNames = manifestNames(manifest, productionFields);
   const packages = new Map<string, LockfilePackage>();
-  let header: YarnHeader | undefined;
-  text.split(/\r?\n/).forEach((lineText, index) => {
-    if (/^\S.*:$/.test(lineText) && !lineText.startsWith('#')) {
-      header = {
-        specifiers: lineText
-          .slice(0, -1)
-          .split(',')
-          .map((part) => unquote(part.trim())),
-        line: index + 1,
-      };
-      return;
-    }
-    if (!header) return;
-    const versionMatch = /^ {2}version:? "?([^"\s]+)"?$/.exec(lineText);
-    if (!versionMatch) return;
-    const [firstSpecifier] = header.specifiers;
-    const { line: headerLine } = header;
-    const nameEnd = firstSpecifier.indexOf('@', 1);
-    if (nameEnd < 0) return;
-    const name = firstSpecifier.slice(0, nameEnd);
-    const specifierRange = firstSpecifier.slice(name.length + 1);
-    header = undefined;
-    if (nonRegistryVersion.test(specifierRange.replace(/^npm:/, ''))) return;
-    addPackage(packages, {
-      name,
-      version: versionMatch[1],
-      direct: directNames.has(name),
-      dev: directNames.has(name) && !productionNames.has(name),
-      line: headerLine,
-      manifestDirectories: [root],
-    });
-  });
+  for (const entry of yarnPackages(text, root, readManifest(root))) addPackage(packages, entry);
   return [...packages.values()];
 }
 

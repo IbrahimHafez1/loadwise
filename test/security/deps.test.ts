@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { scanDependencies } from '../../lib/security/deps/scan.js';
@@ -349,6 +350,88 @@ test('yarn.lock v1 and berry give resolved versions and skip workspace entries',
     assert.deepEqual([packages['beta@2.0.0'].direct, packages['beta@2.0.0'].dev], [true, true]);
     assert.equal(packages['@scope/gamma@3.0.0'].direct, false);
   }
+});
+
+test('an npm alias retains its registry identity, manifest key and production use across managers', async (context) => {
+  const dependencies = { pinned: 'npm:alpha@1.0.0' };
+  const npm = JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      '': { dependencies },
+      'node_modules/pinned': { name: 'alpha', version: '1.0.0' },
+    },
+  });
+  const yarn = '"pinned@npm:alpha@1.0.0":\n  version: 1.0.0\n  resolution: "alpha@npm:1.0.0"\n';
+  const pnpm = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      pinned:
+        specifier: npm:alpha@1.0.0
+        version: alpha@1.0.0
+packages:
+  alpha@1.0.0: {}
+snapshots:
+  alpha@1.0.0: {}
+`;
+  for (const [filename, text] of [
+    ['package-lock.json', npm],
+    ['pnpm-lock.yaml', pnpm],
+    ['yarn.lock', yarn],
+  ]) {
+    const root = project(context, { 'package.json': JSON.stringify({ dependencies }, null, 2), [filename]: text });
+    const { findings } = await scanDependencies(
+      root,
+      scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-alias')] }),
+    );
+    assert.equal(findings.length, 1, filename);
+    const [finding] = findings;
+    assert.deepEqual(finding.package, {
+      name: 'alpha',
+      version: '1.0.0',
+      direct: true,
+      dev: false,
+      aliases: ['pinned'],
+    });
+    assert.equal(finding.file, path.join(root, 'package.json'));
+    assert.equal(finding.line, 3);
+    assert.equal(finding.contextualReason, undefined);
+    assert.match(finding.message, /alias pinned/);
+    assert.doesNotMatch(finding.message, /npm install|pnpm add|yarn add|overrides|resolutions/);
+  }
+});
+
+test('Yarn retains production-reachable versions and classifies dev-only releases by resolved edge', async (context) => {
+  const declarations = { dependencies: { runtime: '^1' }, devDependencies: { alpha: '^1', tool: '^1' } };
+  const lock = `"runtime@npm:^1":
+  version: 1.0.0
+  dependencies:
+    alpha: "npm:^2"
+    shared: "npm:^3"
+"alpha@npm:^1":
+  version: 1.0.0
+"alpha@npm:^2":
+  version: 2.0.0
+"tool@npm:^1":
+  version: 1.1.0
+  dependencies:
+    shared: "npm:^3"
+"shared@npm:^3":
+  version: 3.1.0
+`;
+  const root = project(context, { 'package.json': JSON.stringify(declarations, null, 2), 'yarn.lock': lock });
+  const packages = packagesOf(root);
+  assert.deepEqual([packages['alpha@2.0.0'].direct, packages['alpha@2.0.0'].dev], [false, false]);
+  assert.deepEqual([packages['alpha@1.0.0'].direct, packages['alpha@1.0.0'].dev], [true, true]);
+  assert.deepEqual([packages['shared@3.1.0'].direct, packages['shared@3.1.0'].dev], [false, false]);
+  const { findings } = await scanDependencies(
+    root,
+    scanOptionsFor(context, { 'alpha@2.0.0': [vulnerability('GHSA-yarn-edge')] }),
+  );
+  assert.equal(findings[0].file, path.join(root, 'yarn.lock'));
+  assert.equal(findings[0].contextualReason, undefined);
+  fs.writeFileSync(path.join(root, 'yarn.lock'), lock.replace('alpha: "npm:^2"', 'alpha: "npm:unknown"'));
+  assert.equal(packagesOf(root)['alpha@1.0.0'].dev, false);
 });
 
 test('a vulnerable direct dependency is one finding at its package.json line with an install command', async (context) => {
