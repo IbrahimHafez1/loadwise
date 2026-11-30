@@ -1,6 +1,6 @@
 // Runs the test suite: `npm test` and each CI shard share this one list of test files.
-// Usage: node dist/scripts/run-tests.js [node --test options ...], for example --test-shard=1/3. The options go before
-// the files because node --test ignores options that follow them.
+// Full-suite CI uses --ci-shard=1/3 for stable file assignments. Other options, including Node's
+// --test-shard, are forwarded before the test files so Node parses them as options.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

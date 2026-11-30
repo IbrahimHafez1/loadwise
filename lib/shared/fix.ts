@@ -142,9 +142,9 @@ function fixOptions(args: string[]) {
     throw new Error('--handoff is read-only. Use it separately from --apply, --yes, --all and --recipe.');
   if (values.handoff && values.json)
     throw new Error('--handoff prints Markdown. Use check --json for a read-only JSON report.');
-  if (values.handoff && values.review) throw new Error('--review requires a fix run with --yes or --all.');
+  if (values.handoff && values.review) throw new Error('--review cannot be combined with --handoff.');
   if (values.handoff && (values.comments || values['no-comments'] || values['no-format']))
-    throw new Error('--comments, --no-comments and --no-format apply to a fix run with --yes or --all.');
+    throw new Error('--handoff cannot be combined with --comments, --no-comments or --no-format.');
   const ids = values.id?.flatMap((entry) => entry.split(',').map((id) => id.trim()));
   if (ids?.includes('')) throw new Error('--id must be a nonempty finding ID for each selection.');
   if (ids && values.handoff) throw new Error('--id cannot be combined with --handoff.');
