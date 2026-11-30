@@ -25,7 +25,10 @@ function findAncestor<Match extends Node>(
 function findAncestor(node: Node | undefined, predicate: (candidate: Node) => boolean | 'quit'): Node | undefined;
 function findAncestor(node: Node | undefined, predicate: (candidate: Node) => boolean | 'quit'): Node | undefined {
   for (let ancestor = node; ancestor; ancestor = ancestor.parent) {
-    if (predicate(ancestor)) return ancestor;
+    const verdict = predicate(ancestor);
+    // As in TypeScript, 'quit' ends the walk without a match even though the string is truthy.
+    if (verdict === 'quit') return;
+    if (verdict) return ancestor;
   }
 }
 

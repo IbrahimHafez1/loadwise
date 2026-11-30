@@ -6,8 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
-import { executable } from '../../../lib/performance/engine/native-runtime.js';
+import { executable, requireNative } from '../../../lib/performance/engine/native-runtime.js';
+import { withSyntax } from '../../../lib/performance/engine/compiler.js';
+import { adaptProgram } from '../../../lib/performance/engine/native-checker.js';
+import { checkReactBugs } from '../../../lib/reliability/react-bugs.js';
 import { packageRoot } from '../../../lib/shared/package-root.js';
+import { requireNativeSourceFile } from '../../types/native-program.js';
+import { withProgram } from '../helpers.js';
 
 const [major, minor] = process.versions.node.split('.').map(Number);
 let skip: string | false = major < 22 || (major === 22 && minor < 13) ? 'native requires Node 22.13+' : false;
@@ -85,4 +90,111 @@ test('every ts member a rule reads exists on the native syntax adapter', { skip 
       missing.push(`${relative}:${line} ${member}`);
   }
   assert.deepEqual(missing, []);
+});
+
+test('findAncestor treats false, true and quit as TypeScript does', { skip }, async () => {
+  const { default: nativeSyntax } = await import('../../../lib/performance/engine/native-syntax.js');
+  const sourceFile = ts.createSourceFile('sample.ts', 'value;', ts.ScriptTarget.Latest, true);
+  const [statement] = sourceFile.statements;
+  assert.ok(statement && ts.isExpressionStatement(statement));
+  for (const verdict of [false, true, 'quit'] as const) {
+    const walk = (findAncestor: typeof ts.findAncestor): { match: ts.Node | undefined; visited: ts.Node[] } => {
+      const visited: ts.Node[] = [];
+      const match: ts.Node | undefined = findAncestor(statement.expression, (node): boolean | 'quit' => {
+        visited.push(node);
+        return node === statement ? verdict : false;
+      });
+      return { match, visited };
+    };
+    assert.deepEqual(walk(nativeSyntax.findAncestor), walk(ts.findAncestor), `verdict ${verdict}`);
+  }
+});
+
+test('react-state-mutated-in-place judges joined writes and empty lists alike on both engines', { skip }, async () => {
+  const { default: nativeSyntax } = await import('../../../lib/performance/engine/native-syntax.js');
+  const root = path.join(packageRoot, 'test/performance/virtual-project');
+  const main = path.join(root, 'main.ts');
+  const view = (statements: string): string => `import { useState } from 'react';
+    declare function load(id: number): Promise<number>;
+    export function View() {
+      const [items, setItems] = useState<number[]>([]);
+      async function update() { ${statements} }
+      return update;
+    }`;
+  const react = 'export declare function useState<T>(initial: T): [T, (value: T) => void];';
+  const nativeRules = (source: string): string[] => {
+    const { API, ModuleKind, ModuleResolutionKind } = requireNative('typescript/sync');
+    const { ScriptTarget } = requireNative('typescript/ast');
+    const { createFileSystemWithLib } = requireNative('typescript/fs');
+    const api = new API();
+    try {
+      const snapshot = api.createSnapshot({
+        fileSystem: createFileSystemWithLib([
+          [main, source],
+          [path.join(root, 'node_modules/react/index.d.ts'), react],
+        ]),
+        createPrograms: [
+          {
+            rootFiles: [main],
+            compilerOptions: {
+              target: ScriptTarget.ES2022,
+              module: ModuleKind.NodeNext,
+              moduleResolution: ModuleResolutionKind.NodeNext,
+              strict: true,
+              skipLibCheck: true,
+              types: [],
+              lib: ['es2022'],
+            },
+          },
+        ],
+      });
+      try {
+        const program = snapshot.operation.createdPrograms[0];
+        try {
+          const checker = adaptProgram(program, { strict: true }).getTypeChecker();
+          const sourceFile = requireNativeSourceFile(program, main);
+          return withSyntax(nativeSyntax, () =>
+            checkReactBugs(sourceFile, 'main.ts', checker).map(({ ruleId }) => ruleId),
+          );
+        } finally {
+          program.dispose();
+        }
+      } finally {
+        snapshot.dispose();
+      }
+    } finally {
+      api.close();
+    }
+  };
+  const bundledRules = (source: string): string[] =>
+    withProgram(source, { 'node_modules/react/index.d.ts': react }, (program, sourceFile) =>
+      checkReactBugs(sourceFile, 'main.ts', program.getTypeChecker()).map(({ ruleId }) => ruleId),
+    );
+  const all = 'await Promise.all([load(0).then(() => items.push(0))]);';
+  const inTry = (work: string): string => `try { ${work} } catch { setItems(items); }`;
+  const expected: [string, number][] = [
+    [inTry('await (async () => { await load(1); items.push(1); })(); await Promise.reject(2);'), 1],
+    [inTry('await load(1).then(() => items.push(1)); await Promise.reject(2);'), 1],
+    [inTry('load(1).then(() => items.push(1)); await Promise.reject(2);'), 0],
+    [inTry('await Promise.all([Promise.reject(0), load(1).then(() => items.push(1))]);'), 0],
+    [inTry(`${all} await load(2);`), 1],
+    [inTry('for (const row of [1]) { if (row) throw new Error(); items.push(row); }'), 1],
+    ['[1].forEach(() => items!.push(1)); setItems(items);', 1],
+    ['[].forEach(() => items!.push(1)); setItems(items);', 0],
+    ['([] as number[]).map(() => items.push(1)); setItems(items);', 0],
+    ['for (const row of [1, 2]) { if (row) { items.push(row); continue; } setItems(items); }', 1],
+    ['rows: for (const row of [1]) { switch (row) { case 1: items.push(row); continue rows; } setItems(items); }', 0],
+    ['try { await load(1); } catch { items.push(1); return; } finally {} setItems(items);', 0],
+    ['false ?? items.push(1); true || items.push(1); setItems(items);', 0],
+    ['null ?? items.push(1); setItems(items);', 1],
+    [
+      'const kind = await load(1); switch (kind) { case 1: case 2: if (kind === 1) items.push(1); if (kind === 1) break; case 3: setItems(items); }',
+      0,
+    ],
+  ];
+  for (const [statements, count] of expected) {
+    const rules = Array<string>(count).fill('react-state-mutated-in-place');
+    assert.deepEqual(bundledRules(view(statements)), rules, `bundled: ${statements}`);
+    assert.deepEqual(nativeRules(view(statements)), rules, `native: ${statements}`);
+  }
 });

@@ -2,11 +2,13 @@
 // async effect callback, state mutated in place, list items without a key, and server-only environment variables read
 // in a client component. Hooks are recognised by their import from react, never by name alone.
 import { ts } from '../performance/engine/compiler.js';
-import { REACT_MODULES, importedName, walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
+import { walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
 import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { reactEffectCall, stableEffectCallback } from './react-effect-bindings.js';
+import { checkStateMutations } from './react-state.js';
+import { stateSetterCalledBy } from './react-state-setter.js';
 import { walkNodes } from './walk.js';
-import { isAccess, isAssignmentOperator, isIgnoredSource, withoutParentheses } from './source-helpers.js';
+import { findingAt, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type {
   ArrowFunction,
   Block,
@@ -22,26 +24,6 @@ import type { CheckerAdapter, Finding } from '../shared/types.js';
 type FunctionWithBody = ArrowFunction | FunctionExpression | (FunctionDeclaration & { body: Block });
 type ServerBranch = 'whenTrue' | 'whenFalse';
 
-interface StateSetter {
-  setterSymbol: object;
-  stateSymbol: object | undefined;
-}
-
-// Array methods that change the array they are called on.
-const mutatingArrayMethods = new Set([
-  'push',
-  'pop',
-  'shift',
-  'unshift',
-  'splice',
-  'sort',
-  'reverse',
-  'fill',
-  'copyWithin',
-]);
-// Map and Set methods that change the collection they are called on.
-const mutatingCollectionMethods = new Set(['set', 'add', 'delete', 'clear']);
-const collectionTypeNames = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
 const jsxImportSourcePragma = /@jsxImportSource\s+(\S+)/;
 // Calls that always hand back a new array, so a setter given one gets a new value on every render.
 const freshArrayMethods = new Set(['map', 'filter', 'slice', 'concat', 'flat', 'flatMap', 'toSorted', 'toReversed']);
@@ -51,11 +33,6 @@ const clientDirective = 'use client';
 // Next.js inlines these into the browser bundle.
 const browserSafeEnvironmentName = /^(?:NEXT_PUBLIC_|NODE_ENV$|NEXT_RUNTIME$)/;
 const serverGlobals = new Set(['window', 'document']);
-
-function findingAt(sourceFile: SourceFile, file: string, node: Node, ruleId: string, message: string): Finding {
-  const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-  return { file, line: position.line + 1, column: position.character + 1, ruleId, message };
-}
 
 function hasBlockBody(declaration: FunctionDeclaration): declaration is FunctionDeclaration & { body: Block } {
   return declaration.body !== undefined;
@@ -82,33 +59,6 @@ function functionBodyOf(node: Expression | undefined, checker: CheckerAdapter): 
   return initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
     ? initializer
     : undefined;
-}
-
-// --- state setters ---
-
-// `const [items, setItems] = useState(...)` -> the symbols of `items` and `setItems`.
-function stateSetterOf(declaration: Node, checker: CheckerAdapter): StateSetter | undefined {
-  if (!ts.isVariableDeclaration(declaration) || !ts.isArrayBindingPattern(declaration.name)) return;
-  const initializer = declaration.initializer && withoutParentheses(declaration.initializer);
-  if (!initializer || !ts.isCallExpression(initializer)) return;
-  if (importedName(initializer.expression, checker, REACT_MODULES) !== 'useState') return;
-  const [stateElement, setterElement] = declaration.name.elements;
-  if (!setterElement || !ts.isBindingElement(setterElement) || !ts.isIdentifier(setterElement.name)) return;
-  const setterSymbol = checker.getSymbolAtLocation(setterElement.name);
-  if (!setterSymbol) return;
-  const stateName = stateElement && ts.isBindingElement(stateElement) ? stateElement.name : undefined;
-  const stateSymbol = stateName && ts.isIdentifier(stateName) ? checker.getSymbolAtLocation(stateName) : undefined;
-  return { setterSymbol, stateSymbol };
-}
-
-function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): StateSetter | undefined {
-  const callee = withoutParentheses(call.expression);
-  if (!ts.isIdentifier(callee)) return;
-  const symbol = checker.getSymbolAtLocation(callee);
-  // The symbol's declaration is the binding element; the useState call hangs off the declaration two levels up.
-  const declaration = symbol?.declarations?.[0]?.parent?.parent;
-  const setter = declaration && stateSetterOf(declaration, checker);
-  return setter && setter.setterSymbol === symbol ? setter : undefined;
 }
 
 // --- react-async-effect-callback ---
@@ -262,175 +212,6 @@ function checkEffectLoops(
   }
 }
 
-// --- react-state-mutated-in-place ---
-
-// An alias is followed back to the state it points at, so `const alias = items; alias.push(x)` changes `items`.
-function stateSymbolOfRoot(
-  expression: Expression,
-  checker: CheckerAdapter,
-  aliases: Map<object, object>,
-): object | undefined {
-  let current = withoutParentheses(expression);
-  while (isAccess(current)) current = withoutParentheses(current.expression);
-  const symbol = ts.isIdentifier(current) ? checker.getSymbolAtLocation(current) : undefined;
-  return symbol && (aliases.get(symbol) ?? symbol);
-}
-
-function isCollection(receiver: Expression, checker: CheckerAdapter): boolean {
-  const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
-  const name = type.getSymbol()?.name;
-  return name !== undefined && collectionTypeNames.has(name);
-}
-
-function isMutatingCall(callee: Expression, checker: CheckerAdapter): boolean {
-  if (!ts.isPropertyAccessExpression(callee)) return false;
-  if (mutatingArrayMethods.has(callee.name.text)) return true;
-  return mutatingCollectionMethods.has(callee.name.text) && isCollection(callee.expression, checker);
-}
-
-function mutatedSymbolOf(node: Node, checker: CheckerAdapter, aliases: Map<object, object>): object | undefined {
-  if (ts.isCallExpression(node)) {
-    const callee = withoutParentheses(node.expression);
-    // A call result in the chain (`items.map(...).sort()`) is a copy, and the root lookup finds no state behind it.
-    return isMutatingCall(callee, checker) && ts.isPropertyAccessExpression(callee)
-      ? stateSymbolOfRoot(callee.expression, checker, aliases)
-      : undefined;
-  }
-  if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-    const target = withoutParentheses(node.left);
-    return isAccess(target) ? stateSymbolOfRoot(target, checker, aliases) : undefined;
-  }
-  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-    const isStep = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
-    const target = withoutParentheses(node.operand);
-    return isStep && isAccess(target) ? stateSymbolOfRoot(target, checker, aliases) : undefined;
-  }
-}
-
-// `const alias = items` makes `alias` another name for the same state value.
-function recordAlias(node: Node, checker: CheckerAdapter, aliases: Map<object, object>) {
-  if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
-  const source = stateSymbolOfRoot(node.initializer, checker, aliases);
-  const initializer = withoutParentheses(node.initializer);
-  const aliasSymbol = checker.getSymbolAtLocation(node.name);
-  if (source && aliasSymbol && ts.isIdentifier(initializer)) aliases.set(aliasSymbol, source);
-}
-
-function isCallbackArgument(node: Node): boolean {
-  return (
-    (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
-    ts.isCallExpression(node.parent) &&
-    node.parent.arguments.some((argument) => argument === node)
-  );
-}
-
-// Callbacks passed straight to a call (`items.forEach(...)`) run as part of the function; a nested helper that is
-// only declared does not, and is checked as a function of its own.
-// Two branches of one `if` or `?:` never both run, so each is walked with the facts known before the branch.
-function walkRunningCode(root: Node, visit: (node: Node) => void, branches: BranchTracker) {
-  (function walk(node: Node): void {
-    if (node !== root && ts.isFunctionLike(node) && !isCallbackArgument(node)) return;
-    const exclusive = exclusiveBranches(node);
-    if (exclusive) {
-      walk(exclusive.condition);
-      branches.begin();
-      walk(exclusive.first);
-      branches.next(leavesFunction(exclusive.first));
-      if (exclusive.second) walk(exclusive.second);
-      branches.end(exclusive.second !== undefined && leavesFunction(exclusive.second));
-    } else {
-      ts.forEachChild(node, walk);
-    }
-    // A node takes effect after its operands run: `items.push((setItems(items), 1))` calls the setter first.
-    visit(node);
-  })(root);
-}
-
-function exclusiveBranches(node: Node): { condition: Node; first: Node; second: Node | undefined } | undefined {
-  if (ts.isIfStatement(node))
-    return { condition: node.expression, first: node.thenStatement, second: node.elseStatement };
-  if (ts.isConditionalExpression(node))
-    return { condition: node.condition, first: node.whenTrue, second: node.whenFalse };
-}
-
-// A branch that returns or throws never reaches the code after the `if`, so its facts must not flow there.
-function leavesFunction(branch: Node): boolean {
-  const statements = ts.isBlock(branch) ? branch.statements : [branch];
-  return statements.some((statement) => ts.isReturnStatement(statement) || ts.isThrowStatement(statement));
-}
-
-interface BranchTracker {
-  begin(): void;
-  next(firstLeaves: boolean): void;
-  end(secondLeaves: boolean): void;
-}
-
-// Mutations made before a branch stay visible inside it; after it, a mutation from either branch counts.
-function branchTrackerFor(mutated: Set<object>): BranchTracker {
-  const open: { before: Set<object>; fromBranches: Set<object> }[] = [];
-  const closeBranch = (frame: { fromBranches: Set<object> }, leaves: boolean) => {
-    if (leaves) return;
-    for (const symbol of mutated) frame.fromBranches.add(symbol);
-  };
-  return {
-    begin: () => open.push({ before: new Set(mutated), fromBranches: new Set() }),
-    next(firstLeaves) {
-      const frame = open[open.length - 1];
-      if (!frame) return;
-      closeBranch(frame, firstLeaves);
-      mutated.clear();
-      for (const symbol of frame.before) mutated.add(symbol);
-    },
-    end(secondLeaves) {
-      const frame = open.pop();
-      if (!frame) return;
-      closeBranch(frame, secondLeaves);
-      mutated.clear();
-      for (const symbol of frame.fromBranches) mutated.add(symbol);
-    },
-  };
-}
-
-function checkStateMutations(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]) {
-  // A call sits inside every function that encloses it, so each is reported once.
-  const reported = new Set<Node>();
-  walkNodes(sourceFile, (node: Node) => {
-    if (!ts.isFunctionLike(node) || !('body' in node) || !node.body) return;
-    const mutated = new Set<object>();
-    const aliases = new Map<object, object>();
-    const setterCalls: { call: CallExpression; setter: StateSetter }[] = [];
-    // Source order puts the mutation before the setter call it feeds; a mutation after the call is another update.
-    walkRunningCode(
-      node.body,
-      (inner: Node) => {
-        recordAlias(inner, checker, aliases);
-        const symbol = mutatedSymbolOf(inner, checker, aliases);
-        if (symbol) mutated.add(symbol);
-        if (!ts.isCallExpression(inner)) return;
-        const setter = stateSetterCalledBy(inner, checker);
-        const argument = inner.arguments[0] && withoutParentheses(inner.arguments[0]);
-        if (!setter?.stateSymbol || !argument || !ts.isIdentifier(argument)) return;
-        if (checker.getSymbolAtLocation(argument) === setter.stateSymbol && mutated.has(setter.stateSymbol))
-          setterCalls.push({ call: inner, setter });
-      },
-      branchTrackerFor(mutated),
-    );
-    for (const { call } of setterCalls) {
-      if (reported.has(call)) continue;
-      reported.add(call);
-      findings.push(
-        findingAt(
-          sourceFile,
-          file,
-          call,
-          'react-state-mutated-in-place',
-          'This state value is changed in place and then passed back to its own setter. React compares by reference, sees the same object and skips the re-render. Set a copy instead, such as `setItems([...items, item])`.',
-        ),
-      );
-    }
-  });
-}
-
 // --- react-list-missing-key ---
 
 function jsxAttributes(element: Expression) {
@@ -575,8 +356,8 @@ function environmentReadsIn(node: Node, checker: CheckerAdapter): EnvironmentRea
 }
 
 function isServerTypeofCheck(operand: Expression, checker: CheckerAdapter): boolean {
-  const target = withoutParentheses(operand);
-  const subject = ts.isTypeOfExpression(target) ? withoutParentheses(target.expression) : undefined;
+  const target = unwrapExpression(operand);
+  const subject = ts.isTypeOfExpression(target) ? unwrapExpression(target.expression) : undefined;
   // A parameter or variable named `window` is not the browser global, so a typeof check on it says nothing.
   return (
     subject !== undefined &&
@@ -587,7 +368,7 @@ function isServerTypeofCheck(operand: Expression, checker: CheckerAdapter): bool
 }
 
 function isUndefinedLiteral(operand: Expression): boolean {
-  const target = withoutParentheses(operand);
+  const target = unwrapExpression(operand);
   return ts.isStringLiteralLike(target) && target.text === 'undefined';
 }
 
@@ -597,10 +378,16 @@ function flipped(branch: ServerBranch | undefined): ServerBranch | undefined {
 }
 
 // Which branch of `condition` only runs on the server (`typeof window === 'undefined'` is true there, `!==` is false).
-function serverBranchOf(condition: Expression, checker: CheckerAdapter): ServerBranch | undefined {
-  const target = withoutParentheses(condition);
+function serverBranchOf(
+  condition: Expression,
+  checker: CheckerAdapter,
+  isWithinAssertion = false,
+): ServerBranch | undefined {
+  const target = unwrapExpression(condition);
+  // The `isServer` name alone is weak evidence, so an asserted flag does not get the benefit of it.
+  const isAsserted = isWithinAssertion || target !== withoutParentheses(condition);
   if (ts.isPrefixUnaryExpression(target) && target.operator === ts.SyntaxKind.ExclamationToken)
-    return flipped(serverBranchOf(target.operand, checker));
+    return flipped(serverBranchOf(target.operand, checker, isAsserted));
   if (ts.isBinaryExpression(target)) {
     const kind = target.operatorToken.kind;
     const isEquals = kind === ts.SyntaxKind.EqualsEqualsEqualsToken || kind === ts.SyntaxKind.EqualsEqualsToken;
@@ -614,7 +401,7 @@ function serverBranchOf(condition: Expression, checker: CheckerAdapter): ServerB
     return isNotEquals ? 'whenFalse' : undefined;
   }
   const flag = ts.isPropertyAccessExpression(target) ? target.name : target;
-  const isServerFlag = ts.isIdentifier(flag) && flag.text === 'isServer';
+  const isServerFlag = !isAsserted && ts.isIdentifier(flag) && flag.text === 'isServer';
   return isServerFlag || target.getText() === 'import.meta.env.SSR' ? 'whenTrue' : undefined;
 }
 

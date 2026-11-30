@@ -164,6 +164,7 @@ export interface CheckerAdapter {
   typeToString(type: TypeAdapter, enclosingDeclaration?: ts.Node, flags?: number): string;
   getBaseTypes(type: TypeAdapter): TypeAdapter[];
   getNonNullableType(type: TypeAdapter): TypeAdapter;
+  getPropertyOfType(type: TypeAdapter, name: string): SymbolAdapter | undefined;
   getAwaitedType(type: TypeAdapter): TypeAdapter | undefined;
   isArrayType(type: TypeAdapter): boolean;
   isTupleType?(type: TypeAdapter): boolean;
