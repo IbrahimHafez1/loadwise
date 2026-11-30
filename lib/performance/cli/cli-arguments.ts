@@ -3,14 +3,25 @@ import { parseArgs } from 'node:util';
 import type { ParseArgsConfig } from 'node:util';
 
 const usage = `Usage:
-  loadwise perf [-p tsconfig.json | -p monorepo-root [--workspace name|path ...] | file.ts file.js ...] [--engine auto|native|js] [--policy policy.json] [--loadwise-config loadwise.config.json] [--schema snapshot.json] [--json | --format text|json|sarif|github] [--include-contextual] [--ignore rule-id] [--min-impact low|medium|high|critical] [--fail-on all|contract] [--baseline [file] | --write-baseline [file]] [--fix [--yes | --only id,...] [--no-comments] [--no-format]]
-  loadwise perf [-p tsconfig.json] (--staged | --changed-since git-ref) [--json] [--include-contextual] [--ignore rule-id]
-  loadwise perf --watch [-p tsconfig.json] [--policy policy.json] [--schema snapshot.json] [--include-contextual] [--ignore rule-id]
-  loadwise perf db [--url-env DATABASE_URL] [--env-file .env] [--engine postgres|mysql|mongo] [--schema-snapshot out.json] [--top 20] [--queries file.sql] [--analyze] [--measure --i-understand-this-locks-tables] [--runs 5] [--json] [--ignore rule-id]
-  loadwise perf traces trace.json [--threshold 5] [--json]
-  loadwise perf plan explain.json [--json]
-  loadwise perf polyglot <file-or-directory> ... [--json]
-  loadwise perf agent init [--mode ask|auto] [--hook [block|warn|off]]
+  loadwise perf [-p <project> | <files...>] [options]
+  loadwise perf --watch [-p <project>]
+
+Specialist commands
+  loadwise perf db [options]               Inspect a live database
+  loadwise perf traces <trace.json>        Find repeated queries in an OTLP trace
+  loadwise perf plan <explain.json>        Inspect a query plan
+  loadwise perf polyglot <paths...>        Check non-JavaScript source files
+  loadwise perf agent init [options]       Set up a coding agent
+Run loadwise perf <command> --help for specialist command options.
+
+Source scan options
+  -p <project>  --workspace <name|path>  --engine <auto|native|js>
+  --loadwise-config <file>  --policy <file>  --schema snapshot.json
+  --staged | --changed-since <git-ref>  --ignore <rule-id>
+  --json | --format <text|json|sarif|github>  --include-contextual
+  --min-impact <low|medium|high|critical>  --fail-on <all|contract>
+  --baseline [file] | --write-baseline [file]
+  --fix [--yes | --only <ids>] [--no-comments] [--no-format]
 
 With no arguments, check tsconfig.json or jsconfig.json in the current directory.
 In a monorepo root without one, every workspace package (package.json "workspaces", pnpm-workspace.yaml or lerna.json) with its own tsconfig.json or jsconfig.json is checked in one report; --workspace limits it to the named packages or folders.

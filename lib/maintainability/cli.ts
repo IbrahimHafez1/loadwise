@@ -13,6 +13,7 @@ import { fixLines } from './cli/fix-text.js';
 import { loadSettings } from '../shared/config.js';
 import { extractBaselineFlags } from '../shared/reporting/baseline-flags.js';
 import { resolveFormat, renderReports } from '../shared/formats/index.js';
+import { reportAutomaticFixes } from '../shared/reporting/automatic-fix-signal.js';
 import { contractRules } from '../shared/formats/contract-rules.js';
 import { quoteArgument } from '../shared/system/shell-argument.js';
 import { exitCodeWithSkips } from '../performance/cli/scan-outcome.js';
@@ -94,11 +95,17 @@ interface PrintContext extends TextReportContext {
 }
 
 const help = `Usage:
-  loadwise maint [directory] [--config policy.json] [--loadwise-config loadwise.config.json] [--workspace name|path ...] [--ignore rule-id] [--json | --format text|json|sarif|github] [--include-contextual] [--fail-on contract|all] [--min-impact low|medium|high|critical] [--baseline [file] | --write-baseline [file]]
-  loadwise maint [directory] [--config policy.json] [--include-contextual] --fix [--yes | --only id,...] [--no-comments] [--no-format]
-  loadwise maint agent init [--mode ask|auto] [--hook [block|warn|off]]
-  loadwise maint [directory] (--staged | --changed-since <git-ref>) [--json] [--fix --only id,...]
-  loadwise maint [directory] --graph modules.json [--config policy.json] [--json]
+  loadwise maint [directory] [options]
+  loadwise maint [directory] --graph <modules.json> [options]
+  loadwise maint agent init [options]
+
+Scan options
+  --workspace <name|path>  --config <policy-file>  --loadwise-config <file>
+  --staged | --changed-since <git-ref>  --ignore <rule-id>
+  --json | --format <text|json|sarif|github>  --include-contextual
+  --min-impact <low|medium|high|critical>  --fail-on <all|contract>
+  --baseline [file] | --write-baseline [file]
+  --fix [--yes | --only <ids>] [--no-comments] [--no-format]
 
 A loadwise.config.json in the directory also applies: its "maintainability" section holds the policy (--config names a policy file instead), and its ignore, rules and overrides filter the findings; --loadwise-config names another file. --ignore drops a rule's findings.
 The default directory is the current folder. Source mode discovers supported files.
@@ -448,6 +455,7 @@ async function printScanReport(report: MaintainabilityReport, options: PrintCont
       for (const line of baselineNoteLines(baseline)) console.log(line);
     }
   } else await printTextReport(report, options);
+  if (format === 'text') reportAutomaticFixes(report.findings);
 }
 
 async function main(args: string[]): Promise<number> {

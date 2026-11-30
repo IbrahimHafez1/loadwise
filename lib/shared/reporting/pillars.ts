@@ -15,6 +15,7 @@ import type { PillarName } from '../types/pillar-name.js';
 import type { ChildRun, PillarDefinition, PillarRunOptions } from '../types/checker-run.js';
 import { cachedRun, withSharedInputFingerprint } from '../analysis/scan-cache.js';
 import { isRecord } from '../system/is-record.js';
+import { automaticFixSignal, collectFixSignals } from './automatic-fix-signal.js';
 import { rulesByPillar } from '../rule-registry.js';
 import { hasInfrastructureFiles } from '../../security/files/index.js';
 import { hasFrontendSourcesInWorkspaces } from '../../accessibility/frontend-detect.js';
@@ -86,16 +87,28 @@ function spawnChecker(args: readonly string[], cwd: string): Promise<ChildRun> {
     // The parent owns the review and its scope, including when several checkers run in child
     // processes.
     const heapFlags = childHeapFlags();
+    const collect = pillarNames.includes(args[0]) && !args.includes('--json');
     const child = spawn(process.execPath, [...heapFlags, cli, ...args], {
       cwd,
       windowsHide: true,
-      env: { ...process.env, LOADWISE_AGENT: '0', NO_COLOR: '1', FORCE_COLOR: '0' },
+      stdio: ['pipe', 'pipe', 'pipe', collect ? 'ipc' : 'ignore'],
+      env: {
+        ...process.env,
+        LOADWISE_AGENT: '0',
+        NO_COLOR: '1',
+        FORCE_COLOR: '0',
+        [collectFixSignals]: collect ? '1' : '0',
+      },
     });
     const maxOutputBytes = 64 * 1024 * 1024;
     let stdout = '';
     let stderr = '';
     let overflowed = false;
-    child.stdout.setEncoding('utf8').on('data', (text: string) => {
+    let hasAutomaticFixes = false;
+    child.on('message', (message) => {
+      if (message === automaticFixSignal) hasAutomaticFixes = true;
+    });
+    child.stdout?.setEncoding('utf8').on('data', (text: string) => {
       if (stdout.length + text.length > maxOutputBytes) {
         overflowed = true;
         child.kill('SIGKILL');
@@ -103,7 +116,7 @@ function spawnChecker(args: readonly string[], cwd: string): Promise<ChildRun> {
       }
       stdout += text;
     });
-    child.stderr.setEncoding('utf8').on('data', (text: string) => {
+    child.stderr?.setEncoding('utf8').on('data', (text: string) => {
       if (stderr.length + text.length <= maxOutputBytes) stderr += text;
     });
     child.on('error', (error: Error) =>
@@ -118,7 +131,12 @@ function spawnChecker(args: readonly string[], cwd: string): Promise<ChildRun> {
         resolve({ code: invalidInputCode, stdout: '', stderr: heapExhaustionMessage(args, heapFlags) });
         return;
       }
-      resolve({ code: code ?? invalidInputCode, stdout, stderr });
+      resolve({
+        code: code ?? invalidInputCode,
+        stdout,
+        stderr,
+        ...(hasAutomaticFixes && { hasAutomaticFixes: true }),
+      });
     });
   });
 }
@@ -142,7 +160,7 @@ function mergeContractReport(
     : Math.max(source.code, contracts.code);
   const stderr = source.stderr + contracts.stderr;
   if (contracts.code === invalidInputCode) return { ...source, code, stderr };
-  if (!contractFlags?.includes('--json')) return { code, stdout: source.stdout + contracts.stdout, stderr };
+  if (!contractFlags?.includes('--json')) return { ...source, code, stdout: source.stdout + contracts.stdout, stderr };
   let sourceReport: FindingsReport;
   let contractReport: FindingsReport;
   try {
@@ -300,14 +318,14 @@ const pillars: PillarDefinition[] = [
 const pillarNames: readonly string[] = pillars.map(({ name }) => name);
 
 function namesIn(list: string, flag: string): Set<string> {
-  const names = new Set(
-    list
-      .split(',')
-      .map((name: string) => name.trim())
-      .filter(Boolean),
-  );
-  for (const name of names) {
-    if (!pillarNames.includes(name)) throw new Error(`Unknown ${flag} name "${name}"; use ${pillarNames.join(', ')}.`);
+  const names = new Set<string>();
+  for (const selector of list
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)) {
+    const checker = pillars.find(({ name, jsonKey }) => selector === name || selector === jsonKey);
+    if (!checker) throw new Error(`Unknown ${flag} name "${selector}"; use ${pillarNames.join(', ')}.`);
+    names.add(checker.name);
   }
   return names;
 }
@@ -431,11 +449,15 @@ async function runSharedSourceCheck(
       reports: Object.fromEntries(keys.map((key, index) => [key, index ? { ...failed, stderr: '' } : failed])),
     };
   }
-  // The child's warnings belong to the run once, so they print with the first report.
+  // The child's warnings and combined fix signal belong to the run once.
   const reports = shared.map((pillar, index): ChildRun | undefined => {
     const report = envelope[pillar.jsonKey];
     if (!report) return undefined;
-    const own: ChildRun = { ...report, stderr: index ? '' : run.stderr };
+    const own: ChildRun = {
+      ...report,
+      stderr: index ? '' : run.stderr,
+      ...(!index && run.hasAutomaticFixes && { hasAutomaticFixes: true }),
+    };
     return pillar.name === 'rel' ? mergeContractReport(own, contracts, contractOptions?.contractFlags) : own;
   });
   return { reports: Object.fromEntries(keys.map((key, index) => [key, reports[index]])) };

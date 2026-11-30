@@ -20,8 +20,26 @@ jobs:
     name: format and lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      build-vsix: ${{ steps.vsix.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Select editor package checks
+        id: vsix
+        run: |
+          # Only skip pull requests whose entire diff is outside the VSIX inventory.
+          # Unknown paths and unavailable merge parents take the full build path.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)docs/**' ':(exclude)changes/**' \
+              ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' ':(exclude)SECURITY.md' \
+              ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md'; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Documentation-only changes; skipping the VSIX matrix."
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -154,7 +172,7 @@ jobs:
         id: changes
         shell: bash
         run: |
-          pattern='^(package(-lock)?\.json|tsconfig[^/]*\.json|scripts/pack-smoke\.ts|\.github/workflows/check\.yml)$|^(bin|lib/performance/vendor|plugin|polyglot)/'
+          pattern='^(package(-lock)?\.json|tsconfig[^/]*\.json|scripts/pack-smoke\.ts|\.github/workflows/check\.yml)$|^(bin|integrations|lib/performance/vendor|plugin|polyglot)/'
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! changed=$(git diff --name-only --no-renames HEAD^1 HEAD); then
             echo "run=true" >> "$GITHUB_OUTPUT"
           elif grep -qE "$pattern" <<< "$changed"; then
@@ -174,13 +192,28 @@ jobs:
       - if: steps.changes.outputs.run == 'true'
         run: node dist/scripts/pack-smoke.js
 
+  editor-package:
+    needs: lint
+    if: needs.lint.outputs.build-vsix != 'false'
+    uses: ./.github/workflows/editor-package.yml
+
   # The one check the main branch requires, so jobs can be added, split or renamed without editing the ruleset.
   passed:
     name: CI passed
     if: always()
-    needs: [lint, check, windows, macos, macos-native-engine, native-engine, pack-smoke]
+    needs: [lint, check, windows, macos, macos-native-engine, native-engine, pack-smoke, editor-package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
-        run: exit 1
+      - name: Verify required job results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node <<'NODE'
+          const results = JSON.parse(process.env.RESULTS);
+          const skipEditor = results.lint.outputs['build-vsix'] === 'false';
+          for (const [job, { result }] of Object.entries(results)) {
+            const expected = job === 'editor-package' && skipEditor ? 'skipped' : 'success';
+            if (result !== expected) throw new Error(`${job}: expected ${expected}, received ${result}`);
+          }
+          NODE

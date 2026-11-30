@@ -7,6 +7,7 @@ export interface ChildRun {
   code: number;
   stdout: string;
   stderr: string;
+  hasAutomaticFixes?: true;
 }
 
 /** What `loadwise check` hands each pillar. */

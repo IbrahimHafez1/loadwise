@@ -1,3 +1,4 @@
+import { previewDiff } from '../../../lib/shared/fix/fix-terminal.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -439,7 +440,7 @@ test('loadwise fix comments and formats each applied fix by default; --no-commen
   assert.equal(plain.status, 0, plain.stderr);
   assert.match(
     plain.stdout,
-    /^Fixed: perf slow\.ts:\d+ \[array-repeated-membership #\w+\]\n {2}Why: A Set answers each membership test in constant time, where includes scanned the whole array.\n/m,
+    /^  slow\.ts:\d+  perf\/array-repeated-membership  #\w+\n {4}Why: A Set answers each membership test in constant time, where includes scanned the whole\s+array\.\n/m,
     'each applied fix says why it changed the code',
   );
   const plainSource = fs.readFileSync(path.join(directory, 'slow.ts'), 'utf8');
@@ -494,7 +495,16 @@ test('loadwise fix says why once for fixes of the same rule and keeps each fix n
   assert.equal(result.status, 0, result.stderr);
   assert.match(
     result.stdout,
-    /^Fixed 2 \[array-repeated-membership\]:\n {2}Why: A Set answers each membership test .*\n {2}perf slow\.ts:6 #\w+\n {4}Note: .*`allowed`[^]*\n {2}perf slow\.ts:14 #\w+\n {4}Note: .*`blocked`/m,
+    /^  perf\/array-repeated-membership  \(2 fixes\)\n {4}Why: A Set answers each membership test [^]*?\n {4}slow\.ts:6  #\w+\n {6}Note: .*`allowed`[^]*\n {4}slow\.ts:14  #\w+\n {6}Note: .*`blocked`/m,
   );
   assert.equal(result.stdout.match(/Why: A Set answers each membership test/g)?.length, 1);
+});
+
+test('preview diff shows line numbers and skips unchanged rows between edits', () => {
+  assert.deepEqual(
+    [...previewDiff('first\nsame\nlast\n', 'one\ntwo\nsame\nend')],
+    ['@@ -1,1 +1,2 @@', '-first', '+one', '+two', '@@ -3,1 +4,1 @@', '-last', '+end', '\\ No newline at end of file'],
+  );
+  assert.deepEqual([...previewDiff('', 'new\n')], ['@@ -0,0 +1,1 @@', '+new']);
+  assert.deepEqual([...previewDiff('old\n', '')], ['@@ -1,1 +0,0 @@', '-old']);
 });

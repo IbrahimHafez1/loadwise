@@ -1,0 +1,57 @@
+name: Editor extension
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  vsix:
+    name: VSIX (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+          - { os: windows-latest, target: win32-x64 }
+          - { os: windows-11-arm, target: win32-arm64 }
+          - { os: macos-15-intel, target: darwin-x64 }
+          - { os: macos-latest, target: darwin-arm64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            editor/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix editor
+      - run: npm test --prefix editor
+      - run: npm run editor:package
+      - name: Smoke test the packaged extension
+        id: verified
+        shell: bash
+        env:
+          VSIX_TARGET: ${{ matrix.target }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          filename="loadwise-$version-$VSIX_TARGET.vsix"
+          unzip -q "editor/dist/$filename" -d "$RUNNER_TEMP/loadwise-vsix"
+          node .github/scripts/smoke-editor-package.mjs
+          echo "filename=$filename" >> "$GITHUB_OUTPUT"
+      - name: Downloadable editor extension
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.verified.outputs.filename }}
+          path: editor/dist/${{ steps.verified.outputs.filename }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true

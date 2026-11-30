@@ -94,7 +94,9 @@ test('ask and auto instructions assess all findings and verify actual changes wi
       text,
       /Performance, reliability, security and accessibility use the ids from that filtered scan without those change flags/,
     );
-    assert.match(text, /explicitly requests `loadwise fix --yes` or `loadwise fix --all`/);
+    assert.match(text, /bare `loadwise fix` previews automatic edits/);
+    assert.match(text, /Preserve `--dry-run`.*Show the preview and stop before making edits/);
+    assert.match(text, /`loadwise fix --apply`.*original scope.*`--uncommitted`/);
     assert.match(text, /before\/after hunks and per-finding outcomes with `--json`/);
     assert.match(text, /command the user already ran, review every actual applied hunk/);
     assert.match(text, /even when zero manual findings remain/);

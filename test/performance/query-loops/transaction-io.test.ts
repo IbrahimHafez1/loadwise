@@ -271,7 +271,7 @@ test('fix --yes leaves both sides of a transaction boundary intact', (context) =
   const cli = path.join(import.meta.dirname, '../../../bin/loadwise.js');
   const result = spawnSync(process.execPath, [cli, 'fix', '--yes'], { cwd: root, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /0 automatic fix\(es\) in 0 file\(s\), 0 manual, 2 requiring individual review/);
+  assert.match(result.stdout, /Applied: 0 automatic fixes in 0 files\.\s+Requires individual review \(2\)/);
   assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), source);
 });
 

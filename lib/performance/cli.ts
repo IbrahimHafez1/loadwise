@@ -12,7 +12,8 @@ import { checkCode } from './cli/cli-scan.js';
 
 async function checkPlan(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseCommand(args, { json: { type: 'boolean' } });
-  if (values.help) return showHelp();
+  if (values.help)
+    return showHelp('Usage: loadwise perf plan <explain.json> [--json]\nInspect an executed query plan.');
   if (positionals.length !== 1) throw new Error('Pass exactly one executed query plan to plan.');
   const result = (await import('./evidence/plans.js')).inspectPlan(readJsonFile(positionals[0], 'Plan'));
   if (values.json) console.log(JSON.stringify(result, null, 2));
@@ -30,7 +31,11 @@ async function checkTraces(args: readonly string[]): Promise<number> {
     json: { type: 'boolean' },
     threshold: { type: 'string', default: '5' },
   });
-  if (values.help) return showHelp();
+  if (values.help)
+    return showHelp(
+      'Usage: loadwise perf traces <trace.json> [--threshold <count>] [--json]\n' +
+        'Find repeated sibling database calls in an OTLP JSON trace. The default threshold is 5.',
+    );
   if (positionals.length !== 1) throw new Error('Pass exactly one OTLP JSON file to traces.');
   const threshold = Number(values.threshold);
   if (!/^\d+$/.test(values.threshold) || !Number.isSafeInteger(threshold) || threshold < 2) {
@@ -65,7 +70,13 @@ async function runPolyglot(
     'min-impact': { type: 'string' },
     'loadwise-config': { type: 'string' },
   });
-  if (values.help) return showHelp();
+  if (values.help) {
+    const checker = pillar === 'reliability' ? 'rel' : 'perf';
+    return showHelp(
+      `Usage: loadwise ${checker} polyglot <paths...> [--json] [--min-impact <level>] [--loadwise-config <file>]\n` +
+        'Check non-JavaScript files or directories. Requires the optional ast-grep binary.',
+    );
+  }
   parseMinImpact(values['min-impact']);
   if (!positionals.length) throw new Error('Pass at least one file or directory to polyglot.');
   const result = await (await import('./polyglot.js')).checkPolyglot(positionals, pillar);

@@ -40,10 +40,21 @@ import type * as Projects from '../performance/projects.js';
 import type * as Cli from '../performance/cli.js';
 
 const usage = `Usage:
-  loadwise sec [-p tsconfig.json | -p monorepo-root [--workspace name|path ...] | file.ts file.js ...] [--engine auto|native|js] [--policy policy.json] [--loadwise-config loadwise.config.json] [--json | --format text|json|sarif|github] [--min-impact low|medium|high|critical] [--baseline [file] | --write-baseline [file]] [--include-contextual] [--ignore rule-id] [--fail-on all|contract] [--fix [--yes | --only id,...] [--no-comments] [--no-format]]
-  loadwise sec deps [--online] [directory] [--format text|json] [--json] [--include-contextual] [--ignore rule-id]
-  loadwise sec polyglot <file-or-directory> ... [--loadwise-config loadwise.config.json] [--json | --format text|json|sarif|github] [--min-impact low|medium|high|critical]
-  loadwise sec [-p tsconfig.json] (--staged | --changed-since git-ref) [--json] [--include-contextual] [--ignore rule-id]
+  loadwise sec [-p <project> | <files...>] [options]
+
+Specialist commands
+  loadwise sec deps --online [directory] [options]  Check lockfile advisories
+  loadwise sec polyglot <paths...> [options]         Check non-JavaScript sources
+Run loadwise sec <command> --help for specialist command options.
+
+Source scan options
+  -p <project>  --workspace <name|path>  --engine <auto|native|js>
+  --loadwise-config <file>  --policy <file>  --online
+  --staged | --changed-since <git-ref>  --ignore <rule-id>
+  --json | --format <text|json|sarif|github>  --include-contextual
+  --min-impact <low|medium|high|critical>  --fail-on <all|contract>
+  --baseline [file] | --write-baseline [file]
+  --fix [--yes | --only <ids>] [--no-comments] [--no-format]
 
 With no arguments, check tsconfig.json or jsconfig.json in the current directory. File checks can run without either.
 Security checks read prismaScopes and drizzleScopes from the "performance" section of loadwise.config.json, or from the file named by --policy.

@@ -13,6 +13,7 @@ import type { OutputFormat } from '../types/report-formats.js';
 import type { SourceReportPillar, SourceReportResult, SourceReportValues } from '../types/source-report.js';
 import { findProjectRoot } from '../../performance/schema/context.js';
 import { terminalPrinter } from '../system/terminal-safe.js';
+import { reportAutomaticFixes } from './automatic-fix-signal.js';
 import { assignFindingIds as assignFindingIdsFindingIds } from '../../performance/cli/finding-ids.js';
 import { keepChangedFindings } from '../../performance/cli/changed-lines.js';
 import { attachExample, printFindings, findingLabel } from '../../performance/cli/finding-text.js';
@@ -122,6 +123,7 @@ function printSourceReport(
   } else if (values.changedLines) printChangedFindings(result.findings, values.fixCommand, terminalPrinter(print));
   else printTextSummary(result, values, terminalPrinter(print));
   if (format === 'text') {
+    reportAutomaticFixes(result.findings);
     if (baseline) for (const line of baselineNoteLines(baseline)) print(line);
     const warningNote = values.settings?.warningNote(result.findings);
     if (warningNote && !values.changedLines) print(warningNote);

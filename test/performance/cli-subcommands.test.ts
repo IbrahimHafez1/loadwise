@@ -60,6 +60,18 @@ test('usage lists the new commands and the schema flag', () => {
   assert.match(help.stdout, /--schema snapshot\.json/);
 });
 
+test('file-based specialist help shows options for the selected command', () => {
+  const traces = run(['traces', '--help']);
+  assert.equal(traces.status, 0, traces.stderr);
+  assert.match(traces.stdout, /^Usage: loadwise perf traces .*--threshold/);
+  const plan = run(['plan', '--help']);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, /^Usage: loadwise perf plan .*--json/);
+  const polyglot = run(['polyglot', '--help'], [], 'rel');
+  assert.equal(polyglot.status, 0, polyglot.stderr);
+  assert.match(polyglot.stdout, /^Usage: loadwise rel polyglot .*--loadwise-config/);
+});
+
 test('--ignore accepts index, migration, database and new source rule ids', () => {
   for (const ruleId of [
     'index-missing-foreign-key',

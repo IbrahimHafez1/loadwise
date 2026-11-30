@@ -20,9 +20,15 @@ const root = packageRoot;
 const binEntry = path.join(root, 'dist/bin/loadwise.js');
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
 const packageJson: { files: string[] } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const helpText = spawnSync(process.execPath, [binEntry, '--help'], { encoding: 'utf8' }).stdout;
 
-test('every loadwise --help flag and command is in the README', () => {
+test('the README covers the commands in root, scan, fix, and agent help', () => {
+  const helpText = [[], ['check'], ['fix'], ['agent']]
+    .map((command) => {
+      const result = spawnSync(process.execPath, [binEntry, ...command, '--help'], { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    })
+    .join('\n');
   const flags = new Set(helpText.match(/--[a-z][a-z-]*/g));
   const commands = new Set([...helpText.matchAll(/^ {2}(loadwise(?: [a-z]+)+)/gm)].map((match) => match[1]));
   assert.ok(flags.size >= 8 && commands.size >= 4, 'could not parse --help');
@@ -163,10 +169,14 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   const parsed: { files?: { path: string }[] }[] = JSON.parse(pack.stdout);
   const packedPaths = (parsed[0]?.files ?? []).map((entry) => entry.path);
   assert.ok(packedPaths.length > 0, 'npm pack reported no files');
+  assert.ok(packedPaths.includes('docs/assets/cli-workflow.gif'), 'npm pack should include the README demo');
   assert.ok(packedPaths.includes('examples/slow.ts'), 'npm pack should include examples/slow.ts');
   assert.ok(packedPaths.includes('examples/indexed.ts'), 'npm pack should include examples/indexed.ts');
   assert.ok(packedPaths.includes('plugin/hooks/check-edited-file.mjs'), 'npm pack should include the plugin hook');
   assert.ok(packedPaths.includes('plugin/hooks/hooks.json'), 'npm pack should include the plugin hook manifest');
+  for (const template of ['sublime/plugin.py', 'zed/extension.toml', 'zed/Cargo.toml', 'zed/src/lib.rs']) {
+    assert.ok(packedPaths.includes(`integrations/${template}`), `npm pack should include ${template}`);
+  }
   const ctsSources = packedPaths.filter((filePath) => filePath.endsWith('.cts'));
   assert.deepEqual(ctsSources, [], `npm pack should not include .cts sources: ${ctsSources.join(', ')}`);
   const implTsSources = packedPaths.filter(

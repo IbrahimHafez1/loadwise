@@ -293,7 +293,8 @@ function isStoredRun(value: unknown): value is ChildRun {
     'stdout' in value &&
     typeof value.stdout === 'string' &&
     'stderr' in value &&
-    typeof value.stderr === 'string'
+    typeof value.stderr === 'string' &&
+    (!('hasAutomaticFixes' in value) || value.hasAutomaticFixes === true)
   );
 }
 
@@ -314,7 +315,7 @@ function readEntry(filename: string): ChildRun | undefined {
 function writeEntry(filename: string, run: ChildRun): void {
   try {
     fs.mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
-    writeFileAtomic(filename, JSON.stringify({ code: run.code, stdout: run.stdout, stderr: run.stderr }), 0o600);
+    writeFileAtomic(filename, JSON.stringify(run), 0o600);
     prune(path.dirname(filename));
   } catch {
     // Ignored on purpose; see above.

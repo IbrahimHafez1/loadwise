@@ -188,16 +188,34 @@ test('plain loadwise checks the current folder with every checker in titled sect
   assert.doesNotMatch(run.stderr, /agent instructions/);
   assert.match(
     run.stdout,
-    /^== Performance ==\n1 file\(s\) checked, 0 finding\(s\)\.\n== Reliability ==\n1 file\(s\) checked, 0 finding\(s\)\.\n== Maintainability ==\n.*\n== Security ==\n1 file\(s\) checked, 0 finding\(s\)\.\n$/,
+    /^Scope: \. \(all files\)\nCheckers: perf, rel, maint, sec, a11y\n\n== Performance ==\n1 file checked, 0 findings\.\n\n== Reliability ==\n1 file checked, 0 findings\.\n\n== Maintainability ==\n1 source file, 0 findings, 0 contract findings\.\n\n== Security ==\n1 file checked, 0 findings\.\n$/,
   );
   assert.deepEqual(loadwise(root, 'check', '.'), run);
 });
 
-test('a performance finding exits 1 and prints the per-checker fix command instead of fixing', (context) => {
-  const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
+test('a performance finding exits 1 and ends with one automatic fix preview', (context) => {
+  const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource, '-scan config.json': '{}' });
   const run = loadwise(root, 'check');
   assert.equal(run.code, 1, run.stderr);
-  assert.match(run.stdout, /Fix all: npx loadwise perf -p \. --engine js --fix --only [0-9a-f,]+\n/);
+  assert.match(run.stdout, /^a\.ts:6:\d+ \[array-repeated-membership #[0-9a-f]+\] medium\n  Why: Each includes\(\)/m);
+  assert.match(run.stdout, /\n\na\.ts:7:\d+ \[array-repeated-find /);
+  assert.match(run.stdout, /\n\n1 file checked, 3 findings\.\n\n== Reliability ==/);
+  assert.match(run.stdout, /Preview automatic fixes:\nnpx loadwise fix\n$/);
+  assert.doesNotMatch(run.stdout, /^Fix all:/m);
+  assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), slowSource);
+
+  const filtered = loadwise(root, 'check', '--only', 'perf', '--ignore', 'array-repeated-membership');
+  assert.equal(filtered.code, 1, filtered.stderr);
+  assert.match(filtered.stdout, /^Checkers: perf$/m);
+  assert.match(filtered.stdout, /^Fix all: npx loadwise perf .* --fix --only [0-9a-f,]+$/m);
+  assert.doesNotMatch(filtered.stdout, /^npx loadwise fix/m);
+
+  const scoped = loadwise(root, 'check', '--only', 'perf', '--config=-scan config.json');
+  assert.equal(scoped.code, 1, scoped.stderr);
+  assert.match(scoped.stdout, /\nnpx loadwise fix --only perf '--config=-scan config\.json'\n$/);
+  const preview = loadwise(root, 'fix', '--only', 'perf', '--config=-scan config.json');
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.match(preview.stdout, /^Previewing fixes\nScope: \. \(all files\) \| Config: -scan config\.json\n/);
   assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), slowSource);
 });
 
@@ -281,8 +299,8 @@ test('--only and --skip select checkers, and --json keys follow the selection', 
   const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
   const keys = (...args: string[]) => Object.keys(JSON.parse(loadwise(root, '--json', ...args).stdout));
   assert.deepEqual(keys('--only', 'maint'), ['maintainability']);
-  assert.deepEqual(keys('--only', 'maint,perf,maint'), ['performance', 'maintainability']);
-  assert.deepEqual(keys('--skip', 'perf'), ['reliability', 'maintainability', 'security', 'accessibility']);
+  assert.deepEqual(keys('--only', 'maint,performance,maintainability'), ['performance', 'maintainability']);
+  assert.deepEqual(keys('--skip', 'performance'), ['reliability', 'maintainability', 'security', 'accessibility']);
   assert.deepEqual(keys('--only', 'rel'), ['reliability']);
   assert.deepEqual(keys('--only', 'sec'), ['security']);
   assert.deepEqual(keys('--skip', 'sec'), ['performance', 'reliability', 'maintainability', 'accessibility']);
@@ -361,6 +379,20 @@ test('changed-only scans use the selected project repository and keep caller-rel
       [relative('Dockerfile')],
     );
   }
+  const text = loadwise(caller, 'check', selected, '--skip', 'rel,maint,a11y', '--staged');
+  assert.equal(text.code, 1, text.stderr);
+  assert.match(text.stdout, /^Scope: \.\.\/loadwise-check-\S+ \(staged lines\)\nCheckers: perf, sec\n/);
+  assert.match(
+    text.stdout,
+    /app with spaces\.ts:6 \[array-repeated-membership #[0-9a-f]+\] medium\n  Why: Each includes\(\)/,
+  );
+  assert.match(text.stdout, /\n1 new finding in changed lines\./);
+  assert.match(text.stdout, /\nnpx loadwise fix \.\.\/loadwise-check-\S+ --only 'perf,sec' --staged\n$/);
+
+  const manual = loadwise(caller, 'check', selected, '--only', 'sec', '--staged');
+  assert.equal(manual.code, 1, manual.stderr);
+  assert.match(manual.stdout, /Run npx loadwise explain <rule-id> for rule details/);
+  assert.doesNotMatch(manual.stdout, /Preview automatic fixes/);
 });
 
 test('perf, maint and sec pass their arguments to the full checker CLIs', (context) => {
@@ -378,11 +410,49 @@ test('perf, maint and sec pass their arguments to the full checker CLIs', (conte
   assert.equal(loadwise(root, 'maint', '.').code, 0);
 });
 
-test('--help documents check, every checker command and the selection flags', () => {
+test('root help leads with common workflows and points to specialist help', () => {
   const run = loadwise(os.tmpdir(), '--help');
-  assert.equal(run.code, 0);
-  for (const text of ['loadwise perf', 'loadwise maint', 'loadwise sec', 'loadwise agent init', '--only', '--skip']) {
+  assert.equal(run.code, 0, run.stderr);
+  for (const text of [
+    'loadwise check',
+    'loadwise check --uncommitted',
+    'loadwise fix --apply',
+    'loadwise explain',
+    'loadwise agent --help',
+    'loadwise perf --help',
+    'loadwise rel --help',
+    'loadwise maint --help',
+    'loadwise sec --help',
+    'loadwise a11y --help',
+  ]) {
     assert.ok(run.stdout.includes(text), text);
+  }
+  assert.match(run.stdout, /^  loadwise fix +Preview automatic fixes$/m);
+  assert.doesNotMatch(run.stdout, /--write-baseline/);
+});
+
+test('check help covers scan options without loading project settings', (context) => {
+  const root = project(context, { 'loadwise.config.json': '{' });
+  const run = loadwise(root, 'check', '--help');
+  assert.equal(run.code, 0, run.stderr);
+  assert.equal(loadwise(root, 'check', '-h').stdout, run.stdout);
+  assert.match(run.stdout, /^Usage: loadwise check /);
+  for (const flag of ['--only', '--skip', '--uncommitted', '--changed-since', '--review', '--write-baseline']) {
+    assert.ok(run.stdout.includes(flag), flag);
+  }
+  assert.doesNotMatch(run.stdout, /loadwise agent verify/);
+});
+
+test('agent help lists all agent subcommands and works through the existing aliases', () => {
+  const run = loadwise(os.tmpdir(), 'agent', '--help');
+  assert.equal(run.code, 0, run.stderr);
+  for (const command of ['init', 'instructions', 'prompt', 'mcp', 'pending', 'history', 'verify']) {
+    assert.ok(run.stdout.includes(`loadwise agent ${command}`), command);
+  }
+  for (const checker of ['perf', 'maint']) {
+    const alias = loadwise(os.tmpdir(), checker, 'agent', '-h');
+    assert.equal(alias.code, 0, alias.stderr);
+    assert.equal(alias.stdout, run.stdout);
   }
 });
 
