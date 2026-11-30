@@ -21,7 +21,10 @@ function parseImportStatement(statement: ts.ImportDeclaration): ParsedImportLine
   if (!ts.isStringLiteral(statement.moduleSpecifier)) return;
   const moduleSpecifier = statement.moduleSpecifier.text;
   const clause = statement.importClause;
-  if (!clause) return { moduleSpecifier, named: [], isTypeOnly: false };
+  // Leave declarations with attributes, comments, or a nonstandard phase intact. Only declarations represented losslessly
+  // below may be formatted again.
+  if (!clause || statement.attributes || statement.modifiers?.length || /\/[/*]/.test(statement.getText())) return;
+  if (clause.phaseModifier !== undefined && clause.phaseModifier !== ts.SyntaxKind.TypeKeyword) return;
   const isTypeOnly = Boolean(clause.isTypeOnly);
   const defaultName = clause.name?.text;
   const named: string[] = [];
@@ -32,9 +35,9 @@ function parseImportStatement(statement: ts.ImportDeclaration): ParsedImportLine
     } else if (ts.isNamedImports(clause.namedBindings)) {
       for (const element of clause.namedBindings.elements) {
         const imported = element.propertyName
-          ? `${element.propertyName.text} as ${element.name.text}`
+          ? `${element.propertyName.getText()} as ${element.name.text}`
           : element.name.text;
-        named.push(imported);
+        named.push((element.isTypeOnly ? 'type ' : '') + imported);
       }
     }
   }
@@ -43,12 +46,25 @@ function parseImportStatement(statement: ts.ImportDeclaration): ParsedImportLine
 
 function formatImport(entry: ParsedImportLine): string {
   const prefix = entry.isTypeOnly ? 'import type ' : 'import ';
+  const literal = /^[\w@./#:-]+$/.test(entry.moduleSpecifier)
+    ? `'${entry.moduleSpecifier}'`
+    : JSON.stringify(entry.moduleSpecifier);
   const parts: string[] = [];
   if (entry.defaultName) parts.push(entry.defaultName);
   if (entry.namespaceName) parts.push(`* as ${entry.namespaceName}`);
   if (entry.named.length) parts.push(`{ ${[...new Set(entry.named)].join(', ')} }`);
-  if (!parts.length) return `${prefix}'${entry.moduleSpecifier}';`;
-  return `${prefix}${parts.join(', ')} from '${entry.moduleSpecifier}';`;
+  if (!parts.length) return `${prefix}${literal};`;
+  return `${prefix}${parts.join(', ')} from ${literal};`;
+}
+
+function acceptsImportEdit(target: ParsedImportLine, edit: ImportEdit): boolean {
+  if (target.moduleSpecifier !== edit.moduleSpecifier || target.isTypeOnly !== Boolean(edit.isTypeOnly)) return false;
+  if (target.defaultName && edit.defaultName && target.defaultName !== edit.defaultName) return false;
+  if (target.namespaceName && edit.namespaceName && target.namespaceName !== edit.namespaceName) return false;
+  const hasNamed = target.named.length || edit.named?.length;
+  const hasNamespace = target.namespaceName || edit.namespaceName;
+  if (hasNamed && hasNamespace) return false;
+  return !(target.isTypeOnly && (target.defaultName || edit.defaultName) && (hasNamed || hasNamespace));
 }
 
 function mergeEditIntoParsed(target: ParsedImportLine, edit: ImportEdit): void {
@@ -93,41 +109,37 @@ export function applyImportEdits(text: string, edits: readonly ImportEdit[], fil
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
   const existingImports = source.statements.filter(ts.isImportDeclaration);
   const matchedReplacements = new Map<ts.ImportDeclaration, ParsedImportLine>();
-  const mergedNew = new Map<string, ParsedImportLine>();
+  const parsedImports = existingImports.map((declaration) => ({
+    declaration,
+    parsed: parseImportStatement(declaration),
+  }));
+  const newImports: ParsedImportLine[] = [];
 
   for (const edit of edits) {
-    const wantsNamed = Boolean(edit.named?.length);
-    const wantsNamespace = Boolean(edit.namespaceName);
-    const match = existingImports.find((decl) => {
-      if (
-        !ts.isStringLiteral(decl.moduleSpecifier) ||
-        decl.moduleSpecifier.text !== edit.moduleSpecifier ||
-        Boolean(decl.importClause?.isTypeOnly) !== Boolean(edit.isTypeOnly)
-      ) {
-        return false;
-      }
-      const bindings = decl.importClause?.namedBindings;
-      const hasNamespace = Boolean(bindings && ts.isNamespaceImport(bindings));
-      const hasNamed = Boolean(bindings && ts.isNamedImports(bindings));
-      // JS/TS forbids combining `* as ns` and `{ named }` in one import declaration.
-      if (wantsNamed && hasNamespace) return false;
-      if (wantsNamespace && hasNamed) return false;
-      return true;
-    });
-    const parsed = match ? (matchedReplacements.get(match) ?? parseImportStatement(match)) : undefined;
-    if (match && parsed) {
-      mergeEditIntoParsed(parsed, edit);
-      matchedReplacements.set(match, parsed);
+    const match = parsedImports.find(({ parsed }) => parsed && acceptsImportEdit(parsed, edit));
+    if (match?.parsed) {
+      mergeEditIntoParsed(match.parsed, edit);
+      matchedReplacements.set(match.declaration, match.parsed);
       continue;
     }
-    const key = `${edit.isTypeOnly ? 'type:' : ''}${wantsNamespace ? 'ns:' : ''}${edit.moduleSpecifier}`;
-    const current = mergedNew.get(key) ?? {
-      moduleSpecifier: edit.moduleSpecifier,
-      named: [],
-      isTypeOnly: Boolean(edit.isTypeOnly),
-    };
+    // Import attributes affect module loading. A plain requested import cannot safely inherit or omit them.
+    if (
+      existingImports.some(
+        (declaration) =>
+          declaration.attributes &&
+          ts.isStringLiteral(declaration.moduleSpecifier) &&
+          declaration.moduleSpecifier.text === edit.moduleSpecifier,
+      )
+    )
+      throw new Error(
+        `Cannot combine a generated import with import attributes for ${edit.moduleSpecifier}. No fixes applied.`,
+      );
+    let current = newImports.find((entry) => acceptsImportEdit(entry, edit));
+    if (!current) {
+      current = { moduleSpecifier: edit.moduleSpecifier, named: [], isTypeOnly: Boolean(edit.isTypeOnly) };
+      newImports.push(current);
+    }
     mergeEditIntoParsed(current, edit);
-    mergedNew.set(key, current);
   }
 
   const textEdits = [...matchedReplacements.entries()].map(([decl, parsed]) => ({
@@ -135,8 +147,8 @@ export function applyImportEdits(text: string, edits: readonly ImportEdit[], fil
     end: decl.getEnd(),
     text: formatImport(parsed),
   }));
-  if (mergedNew.size) {
-    const insertion = newImportInsertion(text, source, existingImports, [...mergedNew.values()].map(formatImport));
+  if (newImports.length) {
+    const insertion = newImportInsertion(text, source, existingImports, newImports.map(formatImport));
     textEdits.push({ start: insertion.start, end: insertion.start, text: insertion.text });
   }
   let result = text;
