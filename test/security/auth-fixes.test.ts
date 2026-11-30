@@ -27,6 +27,33 @@ function assertNoFix(context: TestContext, ruleId: string, source: string) {
   assertReportedWithoutFix(fixesFor(context, ruleId, source));
 }
 
+test('React HTML previews require a visible runtime DOMPurify import at the affected element', (context) => {
+  const rule = 'react-dangerously-set-inner-html';
+  const base = "import * as React from 'react';\n";
+  const element = 'return <div dangerouslySetInnerHTML={{__html: location.hash}} />;';
+  const component = 'export function Panel(){' + element + '}';
+  const imported = "import DOMPurify from 'dompurify';\n";
+  const [usable] = fixesFor(context, rule, base + imported + component, 'panel.tsx');
+  assert.equal(fixOf(usable).requiresReview, true);
+  assert.match(onlyChange(usable)?.after ?? '', /DOMPurify\.sanitize\(location\.hash\)/);
+  assert.deepEqual(
+    fixesFor(
+      context,
+      rule,
+      base + imported + component.replace('location.hash', 'DOMPurify.sanitize(location.hash)'),
+      'panel.tsx',
+    ),
+    [],
+  );
+  for (const source of [
+    '// DOMPurify is under consideration.\n' + component,
+    "import DOMPurify from 'other-package';\n" + component,
+    "import type DOMPurify from 'dompurify';\n" + component,
+    imported + 'export function Panel(DOMPurify: unknown){' + element + '}',
+  ])
+    assertReportedWithoutFix(fixesFor(context, rule, base + source, 'panel.tsx'));
+});
+
 test('database TLS literal opt-outs have a reviewed edit; type assertions stay manual', (context) => {
   const findings = fixesFor(
     context,

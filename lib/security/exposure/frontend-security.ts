@@ -10,6 +10,7 @@
 // field; other dynamic values are contextual.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import { hasDomPurifyAt, isJsonScript } from './react-html.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
@@ -374,12 +375,13 @@ interface SinkReport {
   ruleId: string;
   sink: string;
   advice: string;
+  hasDomPurify?: boolean;
 }
 
 function reportAssessment(
   node: Node,
   context: SecurityRuleContext,
-  { ruleId, sink, advice }: SinkReport,
+  { ruleId, sink, advice, hasDomPurify }: SinkReport,
   assessment: Assessment | undefined,
 ) {
   if (!assessment) return;
@@ -388,6 +390,7 @@ function reportAssessment(
     ruleId,
     `${assessment.label} reaches ${sink} unsanitized, which allows XSS if it holds attacker-controlled input. ${advice}`,
     assessment.reason,
+    hasDomPurify ? { hasDomPurify } : undefined,
   );
 }
 
@@ -620,21 +623,6 @@ function isReactAttribute(attribute: JsxAttribute, context: SecurityRuleContext)
   return typedByReact || importsPackage(attribute.getSourceFile(), REACT_PACKAGES);
 }
 
-// `<script type="application/ld+json" dangerouslySetInnerHTML=... />` carries data, not markup.
-function isJsonScript(attribute: JsxAttribute) {
-  const element = attribute.parent.parent;
-  if (!ts.isIdentifier(element.tagName) || element.tagName.text !== 'script') return false;
-  return element.attributes.properties.some(
-    (property) =>
-      ts.isJsxAttribute(property) &&
-      ts.isIdentifier(property.name) &&
-      property.name.text === 'type' &&
-      !!property.initializer &&
-      ts.isStringLiteral(property.initializer) &&
-      property.initializer.text.includes('json'),
-  );
-}
-
 function htmlProperty(object: ObjectLiteralExpression) {
   return object.properties.find(
     (property): property is PropertyAssignment | ShorthandPropertyAssignment =>
@@ -658,6 +646,7 @@ function checkJsxAttribute(attribute: JsxAttribute, context: SecurityRuleContext
   reportDynamicValue(attribute, context, {
     ruleId: 'react-dangerously-set-inner-html',
     sink: '`dangerouslySetInnerHTML`',
+    hasDomPurify: hasDomPurifyAt(attribute, context.checker),
     value: ts.isShorthandPropertyAssignment(property) ? property.name : property.initializer,
     advice: 'Sanitize with `DOMPurify.sanitize(...)` or render JSX elements instead.',
   });

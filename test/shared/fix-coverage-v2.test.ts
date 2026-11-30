@@ -5,7 +5,6 @@ import requestForgery from '../../lib/security/site-fixes/request-forgery.js';
 import injection from '../../lib/security/site-fixes/injection.js';
 import exposure from '../../lib/security/site-fixes/exposure.js';
 import authCrypto from '../../lib/security/site-fixes/auth-crypto.js';
-import frontendSecurity from '../../lib/security/site-fixes/frontend-security-fixes.js';
 import fileFixes from '../../lib/security/site-fixes/files.js';
 import frontendPerf from '../../lib/performance/site-fixes/frontend-fixes.js';
 import { addOptionsArgument } from '../../lib/performance/site-fixes/helpers.js';
@@ -218,25 +217,6 @@ test('security exposure, auth-crypto, jwt, frontend, and files fixers + idempote
     'createCipheriv',
   );
   assert.ok(cipher?.requiresReview && cipher.after.includes("'aes-256-gcm'"));
-
-  const html = runBuilder(
-    frontendSecurity['react-dangerously-set-inner-html'],
-    'react-dangerously-set-inner-html',
-    "import DOMPurify from 'dompurify';\nconst x = <div dangerouslySetInnerHTML={{ __html: raw }} />;\n",
-    'dangerouslySetInnerHTML',
-    'a.tsx',
-  );
-  assert.ok(html?.requiresReview && html.after.includes('DOMPurify.sanitize(raw)'));
-  assert.equal(
-    runBuilder(
-      frontendSecurity['react-dangerously-set-inner-html'],
-      'react-dangerously-set-inner-html',
-      html?.after ?? '',
-      'dangerouslySetInnerHTML',
-      'a.tsx',
-    ),
-    undefined,
-  );
 
   const rootFix = (code: string, needle: string) =>
     runBuilder(fileFixes['dockerfile-runs-as-root'], 'dockerfile-runs-as-root', code, needle, 'Dockerfile');
