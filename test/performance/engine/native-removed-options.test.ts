@@ -28,8 +28,8 @@ const source = [
   '}',
 ].join('\n');
 
-function run(directory: string, engine: string) {
-  return spawnSync(process.execPath, [bin, 'perf', '--engine', engine, '-p', 'tsconfig.json', '--json'], {
+function run(directory: string, engine: string, ...options: string[]) {
+  return spawnSync(process.execPath, [bin, 'perf', '--engine', engine, '-p', 'tsconfig.json', '--json', ...options], {
     cwd: directory,
     encoding: 'utf8',
   });
@@ -149,13 +149,14 @@ test('native keeps the project runtime evidence when translating node10 resoluti
       '}',
     ].join('\n'),
   );
-  for (const engine of ['native', 'js']) {
-    const result = run(directory, engine);
+  const classifications = ['native', 'js'].map((engine) => {
+    const result = run(directory, engine, '--include-contextual');
     assert.doesNotMatch(result.stderr, /Note:|Unknown compiler option/);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
-    assert.ok(
-      findings.some((finding) => finding.ruleId === 'unbounded-module-cache'),
-      engine,
-    );
-  }
+    const cache = findings.filter((finding) => finding.ruleId === 'unbounded-module-cache');
+    assert.equal(cache.length, 1, engine);
+    assert.equal(cache[0].contextualReason, undefined, engine);
+    return { file: cache[0].file, line: cache[0].line, column: cache[0].column };
+  });
+  assert.deepEqual(classifications[0], classifications[1]);
 });
