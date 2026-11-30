@@ -159,6 +159,24 @@ test('the last shell setting wins across spreads, aliases and later field writes
   ]);
 });
 
+test('shell option resolution respects constant values, shorthand and unknown overrides', () => {
+  const source = route(
+    'const shell = true; const enabled = shell; let mutable = true;',
+    "spawn('tool', [req.body.value], { shell });",
+    "spawn('tool', [req.body.value], { shell: enabled });",
+    "spawn('tool', [req.body.value], { shell: '' });",
+    "spawn('tool', [req.body.value], { shell: mutable });",
+    "spawn('tool', [req.body.value], { shell, ...req.body.options });",
+    "spawn('tool', [req.body.value], { ...req.body.options, shell });",
+    "spawn('tool', [req.body.value], { shell: false });",
+  );
+  assert.deepEqual(commandFindings(source), [
+    [10, 'D'],
+    [11, 'D'],
+    [15, 'D'],
+  ]);
+});
+
 test('a literal spread passes its elements in order, so a later element is not the command', () => {
   const source = route("exec(...['echo fixed', { cwd: req.body.dir }]);", "exec(...[req.body.command, { cwd: '/' }]);");
   assert.deepEqual(commandFindings(source), [[10, 'D']]);

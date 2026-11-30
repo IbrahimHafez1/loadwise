@@ -3,6 +3,7 @@
 // `execFile` and execa only with a `shell` option or an explicit `sh -c`. Argument injection into a
 // fixed executable is out of scope.
 import { ts } from '../../performance/engine/compiler.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
 import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf } from '../pg-identifier-guards.js';
@@ -69,9 +70,16 @@ function optionsOf(args: readonly Expression[], context: SecurityRuleContext) {
   return undefined;
 }
 
-function isShellValue(expression: Expression) {
-  const value = ts.skipOuterExpressions(expression);
-  return value.kind === ts.SyntaxKind.TrueKeyword || ts.isStringLiteralLike(value);
+function isShellValue(expression: Expression, context: SecurityRuleContext) {
+  let value = ts.skipOuterExpressions(expression);
+  const seen = new Set<Node>();
+  while (ts.isIdentifier(value)) {
+    const initializer = initializerOf(value, context.checker);
+    if (!initializer || seen.has(initializer)) return false;
+    seen.add(initializer);
+    value = initializer;
+  }
+  return value.kind === ts.SyntaxKind.TrueKeyword || (ts.isStringLiteralLike(value) && value.text.length > 0);
 }
 
 // The `shell` setting of an options value: true for `{ shell: true }` or `{ shell: '/bin/bash' }`,
@@ -80,15 +88,15 @@ function isShellValue(expression: Expression) {
 // the current path, so a cycle stops without hiding a value spread twice.
 function shellSetting(expression: Expression, context: SecurityRuleContext, resolving: Set<Node>): boolean | undefined {
   const value = ts.skipOuterExpressions(expression);
-  if (resolving.has(value)) return;
+  if (resolving.has(value)) return false;
   resolving.add(value);
   try {
     if (ts.isObjectLiteralExpression(value)) return literalShellSetting(value, context, resolving);
-    if (!ts.isIdentifier(value)) return;
+    if (!ts.isIdentifier(value)) return false;
     const initializer = initializerOf(value, context.checker);
-    let setting = initializer ? shellSetting(initializer, context, resolving) : undefined;
+    let setting = initializer ? shellSetting(initializer, context, resolving) : false;
     for (const { name, assignment } of fieldWritesOf(value, context.checker))
-      if (name === 'shell') setting = isShellValue(assignment.right);
+      if (name === 'shell') setting = isShellValue(assignment.right, context);
     return setting;
   } finally {
     resolving.delete(value);
@@ -106,10 +114,15 @@ function literalShellSetting(
       setting = shellSetting(property.expression, context, resolving) ?? setting;
       continue;
     }
-    if (!ts.isPropertyAssignment(property)) continue;
-    if (!(ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) || property.name.text !== 'shell')
-      continue;
-    setting = isShellValue(property.initializer);
+    const name = staticPropertyName(property.name);
+    if (name === undefined || name === 'shell') {
+      const value = ts.isPropertyAssignment(property)
+        ? property.initializer
+        : ts.isShorthandPropertyAssignment(property)
+          ? property.name
+          : undefined;
+      setting = name === 'shell' && value !== undefined && isShellValue(value, context);
+    }
   }
   return setting;
 }
