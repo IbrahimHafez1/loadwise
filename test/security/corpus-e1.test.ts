@@ -265,7 +265,7 @@ test('a breach prefix only excuses partial reads of the same digest', () => {
     'declare function save(value: unknown): void;',
     'export function check(password: string) {',
     "  const prefixOnly = createHash('sha1').update(password).digest('hex');",
-    '  save(prefixOnly.slice(0, 5));',
+    '  const prefix: typeof prefixOnly = prefixOnly.slice(0, 5); save(prefix);',
     "  const mixed = createHash('sha1').update(password).digest('hex');",
     '  save(mixed.slice(0, 5)); save(mixed);',
     "  const shorthand = createHash('sha1').update(password).digest('hex');",

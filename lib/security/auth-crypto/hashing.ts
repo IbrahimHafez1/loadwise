@@ -153,6 +153,7 @@ function isBreachRangePrefix(top: Node, context: SecurityRuleContext) {
   const uses = referencesOf(declaration.name, scope, context.checker);
   let hasPrefix = false;
   for (const reference of uses) {
+    if (ts.findAncestor(reference, ts.isTypeQueryNode)) continue;
     const access = reference.parent;
     if (!ts.isPropertyAccessExpression(access) || access.expression !== reference) return false;
     const call = access.parent;
