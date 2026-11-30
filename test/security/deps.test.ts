@@ -344,6 +344,17 @@ test('pnpm-lock.yaml v9 and v6 give packages, direct flags and dev-only reachabi
   assert.deepEqual([v6['alpha@1.0.0'].dev, v6['beta@2.0.0'].dev], [false, true]);
 });
 
+test('pnpm peer variants retain one importer declaration per manifest key', (context) => {
+  const lock = pnpmV9Lock.replace(
+    '  alpha@1.0.0:\n    resolution:',
+    '  alpha@1.0.0(peer@1.0.0): {}\n  alpha@1.0.0(peer@2.0.0):\n    resolution:',
+  );
+  const root = project(context, { 'pnpm-lock.yaml': lock });
+  const entry = packagesOf(root)['alpha@1.0.0'];
+  assert.deepEqual(entry.declarations, [{ directory: root, name: 'alpha' }]);
+  assert.equal(entry.dev, false);
+});
+
 test('yarn.lock v1 and berry give resolved versions and skip workspace entries', (context) => {
   for (const lock of [yarnV1Lock, yarnBerryLock]) {
     const packages = packagesOf(project(context, { 'yarn.lock': lock }));

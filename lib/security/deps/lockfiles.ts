@@ -136,7 +136,8 @@ function addPackage(packages: Map<string, LockfilePackage>, entry: LockfilePacka
     return;
   }
   known.dev = known.dev && dev;
-  known.declarations.push(...entry.declarations);
+  // Peer variants in a pnpm lockfile share one importer declaration list.
+  if (known.declarations !== entry.declarations) known.declarations = known.declarations.concat(entry.declarations);
   known.direct = known.direct || direct;
 }
 
