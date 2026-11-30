@@ -42,3 +42,25 @@ test('Vim setup preserves a user-owned plugin and the vimrc', (context) => {
   assert.equal(fs.readFileSync(filename, 'utf8'), existing);
   assert.equal(fs.readFileSync(vimrc, 'utf8'), existing);
 });
+
+test('rerunning Vim setup preserves edits beneath the generated header', (context) => {
+  const directory = tempDirectory(context, 'loadwise-vim-edited-');
+  const server: EditorServerCommand = { command: process.execPath, args: ['server.js', 'lsp', '--stdio'] };
+  const filename = writeVimPlugin(directory, server);
+  const edited = fs.readFileSync(filename, 'utf8') + '" User customizations\n';
+  fs.writeFileSync(filename, edited);
+  assert.throws(() => writeVimPlugin(directory, server), /user-managed/);
+  assert.equal(fs.readFileSync(filename, 'utf8'), edited);
+});
+
+test('an untouched Vim plugin from setup before checksums is upgraded', (context) => {
+  const directory = tempDirectory(context, 'loadwise-vim-legacy-');
+  const server: EditorServerCommand = { command: process.execPath, args: ['server.js', 'lsp', '--stdio'] };
+  const filename = writeVimPlugin(directory, server);
+  const generated = fs.readFileSync(filename, 'utf8');
+  const legacy = generated.replace(/ sha256=[a-f0-9]{64}\n/, '\n');
+  assert.notEqual(legacy, generated);
+  fs.writeFileSync(filename, legacy);
+  writeVimPlugin(directory, server);
+  assert.equal(fs.readFileSync(filename, 'utf8'), generated);
+});
