@@ -150,6 +150,14 @@ test('recognized parsers retain unconstrained outputs and distinguish known fiel
     assert.equal(parse(schema, '.label'), 'req.body');
     assert.equal(parse(schema, '.count'), null);
   }
+  assert.equal(parse("z.looseObject({ ['count']: z.number() })", '.count'), null);
+  const yupOutput = (modifier: string) =>
+    tracedLabel(
+      expressRoute('', `sink(yup.string().transform(value => value.trim())${modifier}.validateSync(req.body.id));`),
+      schemaFiles,
+    );
+  assert.equal(yupOutput('.uuid()'), null);
+  assert.equal(yupOutput(''), 'req.body.id');
   assert.equal(parse('z.object({ count: z.number() })', '.label'), null);
   const transformed = 'z.string().transform(text => text.trim()).safeParse(req.body.label)';
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.data);`), schemaFiles), 'req.body.label');

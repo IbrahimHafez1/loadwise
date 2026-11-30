@@ -2,6 +2,7 @@
 // ValidationPipe, and zod, joi, yup and valibot schemas. Everything is read from project syntax and
 // import bindings, never from package types, so a project without node_modules gets the same
 // sanitizers.
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { isClosedAnchoredRegex } from '../pg-identifier-guards.js';
@@ -360,7 +361,9 @@ function objectFields(literal: Node | undefined, checker: CheckerAdapter): Map<s
   for (const property of value.properties) {
     if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return;
     const node = ts.isPropertyAssignment(property) ? property.initializer : property.name;
-    fields.set(property.name.getText().replaceAll(/^['"]|['"]$/g, ''), node);
+    const name = staticPropertyName(property.name);
+    if (name === undefined) return;
+    fields.set(name, node);
   }
   return fields;
 }
@@ -425,7 +428,10 @@ function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShap
     ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'coerce' ? receiver.expression : receiver;
   if (ts.isIdentifier(root) && schemaLibrary(root, checker)) return baseShape(name, expression, checker, depth);
   const shape = schemaShape(receiver, checker, depth + 1);
-  if (!shape) return;
+  if (!shape)
+    return chainLibrary(receiver, checker) && closedRefinement(name, expression, checker)
+      ? { kind: 'closed' }
+      : undefined;
   if (shape.kind === 'object' && name === 'passthrough') return { ...shape, keepsUnknownFields: true };
   if (shape.kind === 'object' && (name === 'strict' || name === 'strip'))
     return { ...shape, keepsUnknownFields: false };
