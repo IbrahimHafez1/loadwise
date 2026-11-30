@@ -303,6 +303,7 @@ test('button type fix works on html text and rejects a position that is not a bu
 test('aria-hidden-focus locates exposed native keyboard stops inside hidden subtrees', () => {
   const target = 'a11y-aria-hidden-focus';
   const samples = [
+    ['<div aria-hidden="true" tabIndex={0}>Widget</div>', 1, 15],
     ['<button type="button" aria-hidden="true">Close</button>', 1, 15],
     ['<section aria-hidden="true">\n  <a href="/help">Help</a></section>', 2, 3],
     ['<div aria-hidden={true}><div aria-hidden="false">\n    <input aria-label="Name" /></div></div>', 2, 5],
@@ -313,6 +314,9 @@ test('aria-hidden-focus locates exposed native keyboard stops inside hidden subt
       [[target, expectedLine, expectedColumn]],
     );
   for (const control of [
+    '<div tabIndex={-1}>Widget</div>',
+    '<div tabIndex={value}>Widget</div>',
+    '<div>Widget</div>',
     '<button disabled>Save</button>',
     '<button tabIndex={-1}>Save</button>',
     '<a>Help</a>',

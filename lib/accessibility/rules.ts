@@ -124,10 +124,11 @@ function isCertainlyHidden(element: MarkupElement): boolean {
 
 const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
 
-function isNativeTabStop(element: MarkupElement): boolean {
+function isKnownTabStop(element: MarkupElement): boolean {
   const tabindex = attributeNamed(element, 'tabindex');
   if (tabindex && (tabindex.value.kind !== 'static' || !/^\+?\d+$/.test(tabindex.value.text.trim()))) return false;
-  if (element.tagName === 'a') return staticAttributeText(element, 'href') !== undefined;
+  if (nonInteractiveTags.has(element.tagName)) return tabindex !== undefined;
+  if (element.tagName === 'a') return tabindex !== undefined || staticAttributeText(element, 'href') !== undefined;
   if (!tabbableControls.has(element.tagName) || hasAttribute(element, 'disabled')) return false;
   if (element.tagName !== 'input') return true;
   const type = attributeNamed(element, 'type');
@@ -154,7 +155,7 @@ function hasStaticAriaHidden(element: MarkupElement): boolean {
 }
 
 function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleContext): Finding[] {
-  if (!isNativeTabStop(element) || mayPreventTabFocus(element)) return [];
+  if (!isKnownTabStop(element) || mayPreventTabFocus(element)) return [];
   if (!hasStaticAriaHidden(element) && !ancestors.some(hasStaticAriaHidden)) return [];
   if (ancestors.some(mayPreventTabFocus)) return [];
   return [

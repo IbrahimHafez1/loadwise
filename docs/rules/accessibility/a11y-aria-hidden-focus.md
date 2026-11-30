@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A native keyboard control has `aria-hidden="true"` on itself or an ancestor. For example, a button inside `<div aria-hidden="true">` still receives Tab focus, but a screen reader cannot announce it.
+A native keyboard control or a normally non-interactive element with a static nonnegative tabindex has `aria-hidden="true"` on itself or an ancestor. For example, a button inside `<div aria-hidden="true">` still receives Tab focus, but a screen reader cannot announce it.
 
 ## How to review or fix
 
