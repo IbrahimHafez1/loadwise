@@ -141,6 +141,21 @@ test('zod output is clean for numeric, enum, uuid and closed-regex fields and ta
   assert.equal(tracedLabel(expressRoute(zodQuery, safe('id')), schemaFiles), null);
 });
 
+test('recognized parsers retain unconstrained outputs and distinguish known fields from extra fields', () => {
+  const parse = (schema: string, access = '') =>
+    tracedLabel(expressRoute('', `sink(${schema}.parse(req.body)${access});`), schemaFiles);
+  assert.equal(parse('z.string().transform(text => text.trim())'), 'req.body');
+  assert.equal(parse('z.number().transform(value => String(value))'), 'req.body');
+  for (const schema of ['z.looseObject({ count: z.number() })', 'z.object({ count: z.number() }).passthrough()']) {
+    assert.equal(parse(schema, '.label'), 'req.body');
+    assert.equal(parse(schema, '.count'), null);
+  }
+  assert.equal(parse('z.object({ count: z.number() })', '.label'), null);
+  const transformed = 'z.string().transform(text => text.trim()).safeParse(req.body.label)';
+  assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.data);`), schemaFiles), 'req.body.label');
+  assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.success);`), schemaFiles), null);
+});
+
 test('a schema imported from a project file is read the same way', () => {
   const source = expressRoute(
     "import { Query } from './schemas';",

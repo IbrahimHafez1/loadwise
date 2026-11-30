@@ -381,7 +381,7 @@ function baseShape(
   if (closedBases.has(name)) return { kind: 'closed' };
   if (name === 'object' || name === 'strictObject' || name === 'looseObject') {
     const fields = call.arguments.length ? objectFields(call.arguments[0], checker) : new Map<string, Expression>();
-    return fields && { kind: 'object', fields };
+    return fields && { kind: 'object', fields, keepsUnknownFields: name === 'looseObject' };
   }
   if (name === 'array') {
     const element = call.arguments[0] && schemaShape(call.arguments[0], checker, depth + 1);
@@ -411,7 +411,7 @@ function baseShape(
 }
 
 // { kind: 'open' }, { kind: 'closed' }, { kind: 'object', fields }, or undefined when the schema is
-// not understood (which the caller treats as clean, like any unknown call).
+// not understood. A recognized parser then propagates the input conservatively.
 function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShape | undefined {
   if (depth > maxSchemaDepth) return;
   const expression = schemaExpression(node, checker);
@@ -425,11 +425,14 @@ function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShap
     ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'coerce' ? receiver.expression : receiver;
   if (ts.isIdentifier(root) && schemaLibrary(root, checker)) return baseShape(name, expression, checker, depth);
   const shape = schemaShape(receiver, checker, depth + 1);
-  if (!shape || shape.kind === 'closed') return shape;
+  if (!shape) return;
+  if (shape.kind === 'object' && name === 'passthrough') return { ...shape, keepsUnknownFields: true };
+  if (shape.kind === 'object' && (name === 'strict' || name === 'strip'))
+    return { ...shape, keepsUnknownFields: false };
   if (closedRefinement(name, expression, checker)) return { kind: 'closed' };
   if (shape.kind === 'object' && (name === 'extend' || name === 'keys' || name === 'shape')) {
     const added = objectFields(expression.arguments[0], checker);
-    return added && { kind: 'object', fields: new Map<string, Node>([...(shape.fields ?? []), ...added]) };
+    return added && { ...shape, fields: new Map<string, Node>([...(shape.fields ?? []), ...added]) };
   }
   return neutralModifiers.has(name) || patternRefinements.has(name) ? shape : undefined;
 }
