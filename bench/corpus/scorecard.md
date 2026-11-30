@@ -131,9 +131,9 @@ Manifest repositories: 17
 | api-removed-operation                | critical |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | api-required-input                   | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | api-type-changed                     | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
-| assignment-in-condition              | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
+| assignment-in-condition              | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | async-route-unhandled-rejection      | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
-| browser-not-closed                   | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
+| browser-not-closed                   | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | check-then-update-race               | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | child-process-without-error-listener | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | crlf-unsafe-line-split               | medium   |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
@@ -142,10 +142,10 @@ Manifest repositories: 17
 | drizzle-write-preflight              | medium   |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | error-logged-without-stack           | low      |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | error-rethrown-without-cause         | low      |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
-| file-handle-not-closed               | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
+| file-handle-not-closed               | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | interval-not-cleared                 | medium   |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
-| invalid-typeof-comparison            | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
-| loop-index-past-length               | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
+| invalid-typeof-comparison            | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
+| loop-index-past-length               | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | migration-breaking-drop              | critical |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | migration-breaking-rename            | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | migration-column-type-rewrite        | critical |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
@@ -162,7 +162,7 @@ Manifest repositories: 17
 | migration-unparsed                   | low      |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | migration-volatile-default           | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | mongoose-aggregate-uncast-id         | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
-| nan-comparison                       | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
+| nan-comparison                       | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | next-server-env-in-client            | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | parse-failure-resets-file            | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | payment-missing-idempotency-key      | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
@@ -171,7 +171,7 @@ Manifest repositories: 17
 | prisma-dependent-writes              | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | prisma-read-modify-write             | critical |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | prisma-transaction-client-escape     | critical |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
-| query-runner-not-released            | critical |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
+| query-runner-not-released            | critical |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | react-async-effect-callback          | medium   |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | react-effect-sets-state-every-render | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | react-list-missing-key               | medium   |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
@@ -187,8 +187,8 @@ Manifest repositories: 17
 | typeorm-transaction-client-escape    | critical |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | unbounded-promise-all                | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | uncaught-exception-continues         | high     |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
-| unguarded-boundary-access            | medium   |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
-| unreachable-code                     | medium   |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
+| unguarded-boundary-access            | medium   |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
+| unreachable-code                     | medium   |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | upload-without-size-limit            | high     |   0 |   0 |      0 |      0 |         - |      - | yes | unmeasured |
 | webhook-missing-idempotency-check    | medium   |   0 |   0 |      0 |      0 |         - |      - | no  | unmeasured |
 | floating-promise                     | high     |  10 |   1 |      1 |     15 |       91% |    91% | yes | measured   |

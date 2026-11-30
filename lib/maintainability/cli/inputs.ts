@@ -200,14 +200,14 @@ function createResolver(
         allowJs: true,
       };
       if (config) {
-        const configFile = config.replaceAll('\\', '/');
+        const configFile = slash(config);
         const loaded = ts.readConfigFile(configFile, configHost.readFile);
         const parsed = loaded.error
           ? undefined
           : ts.parseJsonConfigFileContent(
               loaded.config,
               configHost,
-              path.dirname(config).replaceAll('\\', '/'),
+              slash(path.dirname(config)),
               undefined,
               configFile,
               undefined,

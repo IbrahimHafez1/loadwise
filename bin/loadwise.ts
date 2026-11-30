@@ -78,9 +78,31 @@ async function main(args: readonly string[]): Promise<number> {
 // projects. One re-spawn with a larger limit keeps their output and exit code the same; a limit the
 // user set is never replaced.
 const inProcessCheckers = new Set(['perf', 'rel', 'maint', 'sec', 'a11y']);
+const recognizedCommands = new Set([
+  'check',
+  'perf',
+  'rel',
+  'maint',
+  'sec',
+  'a11y',
+  'fix',
+  'explain',
+  'report-fp',
+  'lsp',
+  'agent',
+  '--version',
+  '-v',
+  '--help',
+  '-h',
+]);
+
+function normalizeCommandTag(rawCommand: string | undefined): string {
+  return rawCommand && recognizedCommands.has(rawCommand) ? rawCommand : 'check';
+}
 
 function respawnIfHeapTooSmall(commandArgs: readonly string[]): boolean {
-  if (!inProcessCheckers.has(commandArgs[0]) || !shouldRespawnWithLargerHeap()) return false;
+  const firstCommand = commandArgs.find((arg) => arg !== '--report-crashes') ?? '';
+  if (!inProcessCheckers.has(firstCommand) || !shouldRespawnWithLargerHeap()) return false;
   respawnWithLargerHeap(import.meta.filename, commandArgs);
   return true;
 }
@@ -88,7 +110,7 @@ function respawnIfHeapTooSmall(commandArgs: readonly string[]): boolean {
 async function runMain(rawArgs: readonly string[]): Promise<void> {
   const reportCrashesFlag = rawArgs.includes('--report-crashes');
   const commandArgs = reportCrashesFlag ? rawArgs.filter((arg) => arg !== '--report-crashes') : rawArgs;
-  const command = commandArgs[0] ?? 'check';
+  const command = normalizeCommandTag(commandArgs[0]);
   const crashReportingRequested =
     reportCrashesFlag ||
     Boolean(process.env.LOADWISE_SENTRY_DSN) ||

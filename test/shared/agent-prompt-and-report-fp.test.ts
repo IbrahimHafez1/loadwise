@@ -89,6 +89,16 @@ test('CLI smoke: loadwise agent prompt and loadwise report-fp run without networ
   const helpRun = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--help'], { encoding: 'utf8' });
   assert.equal(helpRun.status, 0);
   assert.ok(helpRun.stdout.includes('Usage: loadwise agent prompt'));
+
+  const badCheckers = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--checkers', 'perf; rm -rf'], {
+    encoding: 'utf8',
+  });
+  assert.equal(badCheckers.status, 2);
+
+  const badRef = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--changed-since', 'main && id'], {
+    encoding: 'utf8',
+  });
+  assert.equal(badRef.status, 2);
 });
 
 test('isAgentSession recognizes all supported AI coding tool markers', () => {
@@ -98,7 +108,7 @@ test('isAgentSession recognizes all supported AI coding tool markers', () => {
   assert.equal(isAgentSession({}), false);
 });
 
-test('sanitizeFpText redacts additional DB URLs, GitHub PATs, OpenAI keys, and caps length', () => {
+test('sanitizeFpText redacts additional DB URLs, GitHub PATs, OpenAI keys, AWS/Slack/JWT, env vars, relative paths, and caps length', () => {
   const raw = [
     'mysql://admin:pw@rds.internal/app',
     'mongodb://root:pw@mongo.local/db',
@@ -106,6 +116,12 @@ test('sanitizeFpText redacts additional DB URLs, GitHub PATs, OpenAI keys, and c
     'https://tok:sec@git.internal/repo',
     'github_pat_1234567890abcdef',
     'sk-proj1234567890abcdef',
+    'AKIAIOSFODNN7EXAMPLE',
+    'xoxb-1234567890-abcdef',
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig',
+    'API_TOKEN=supersecret123',
+    '/Volumes/work/app/x.ts',
+    'src/billing/db.ts',
     'x'.repeat(500),
   ].join('\n');
   const cleaned = sanitizeFpText(raw);
@@ -113,5 +129,11 @@ test('sanitizeFpText redacts additional DB URLs, GitHub PATs, OpenAI keys, and c
   assert.ok(!cleaned.includes('pw@'));
   assert.ok(!cleaned.includes('github_pat_'));
   assert.ok(!cleaned.includes('sk-proj'));
+  assert.ok(!cleaned.includes('AKIAIOSFODNN7EXAMPLE'));
+  assert.ok(!cleaned.includes('xoxb-1234567890-abcdef'));
+  assert.ok(!cleaned.includes('eyJhbGciOiJIUzI1NiIs'));
+  assert.ok(!cleaned.includes('supersecret123'));
+  assert.ok(!cleaned.includes('/Volumes/work/app/x.ts'));
+  assert.ok(!cleaned.includes('src/billing/db.ts'));
   assert.ok(cleaned.length <= 400);
 });

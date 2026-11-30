@@ -21,9 +21,14 @@ function sanitizeFpText(text: string): string {
   return text
     .replaceAll(/\b(?:postgres|mysql|mongodb|redis|https?):\/\/[^/\s]+@[^\s]+/gi, '<redacted-url>')
     .replaceAll(/\bBearer\s+\S+/gi, 'Bearer <redacted-token>')
-    .replaceAll(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,})\b/g, '<redacted-token>')
+    .replaceAll(
+      /\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*)\b/g,
+      '<redacted-token>',
+    )
+    .replaceAll(/\b[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|DSN|AUTH)[A-Z0-9_]*=[^\s'"]+/gi, '<redacted-env>')
     .replaceAll(/[A-Za-z]:\\[^\s'"`]+/g, '<redacted-path>')
-    .replaceAll(/(?:^|\s)\/(?:Users|home|var|tmp|opt|srv|workspace|root)\/[^\s'"`]+/g, ' <redacted-path>')
+    .replaceAll(/(?<![:\w])\/(?:[^\s'"`/]+\/)+[^\s'"`]+/g, '<redacted-path>')
+    .replaceAll(/\b(?![0-9]+\/[0-9]+)[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\.[A-Za-z0-9]{1,10}\b/g, '<redacted-path>')
     .replaceAll(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<redacted-email>')
     .replaceAll(/\s+/g, ' ')
     .trim()
@@ -61,7 +66,7 @@ function buildFpIssueUrl(options: FpIssueOptions): string {
 function openUrlInBrowser(url: string): void {
   const [command, args]: [string, string[]] =
     process.platform === 'win32'
-      ? ['cmd', ['/c', 'start', '', url]]
+      ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
       : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
   const child = spawn(command, args, { detached: true, stdio: 'ignore' });
   child.on('error', (error: Error) => {
@@ -96,7 +101,7 @@ function runReportFp(args: readonly string[]): number {
     note: values.note,
   });
 
-  console.log('Privacy-safe false-positive issue link (no local code or paths included):');
+  console.log('Privacy-safe false-positive issue link (review the form for any private details before submitting):');
   console.log(url);
   if (values.open) {
     openUrlInBrowser(url);

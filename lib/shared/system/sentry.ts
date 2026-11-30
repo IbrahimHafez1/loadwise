@@ -14,10 +14,9 @@ const STACK_LOC_RE = /^(.*):(\d+):(\d+)$/;
 const NORMALIZED_PACKAGE_ROOT = `${packageRoot.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
 const FILE_URI_RE = /file:\/\/\/[^\s"')]+/g;
 const WINDOWS_PATH_RE = /[A-Za-z]:\\[^\s"')]+/g;
-const POSIX_USER_PATH_RE =
-  /\/(?:Users|home|tmp|var|opt|srv|root|private|workspace|app|mnt|code|src|build|github)\/[^\s"')]+/g;
+const POSIX_USER_PATH_RE = /(?<![:\w])\/(?:[A-Za-z0-9._~@-]+(?: [A-Za-z0-9._~@-]+)*\/)+[A-Za-z0-9._~@-]+/g;
 const EXPECTED_CLI_ERROR_RE =
-  /^(?:Usage:|Unknown (?:option|.*rule|--)|Choose either |Option '[^']+' argument|Pass one checker name|Expected (?:an existing|a project directory|a project-relative path|a nonempty)|--[a-z][a-z-]* (?:must be|is only valid|cannot be combined|supports|accepts|is read-only|apply to)|Invalid |Cannot (?:combine|load|find) |No (?:tsconfig|inputs were found|supported source files|package-lock\.json)|Baseline not found:|ENOENT:|error TS\d+:|Option '[^']+' must be|Unsupported |.* must be an array\.|check never changes files\.|Workspace packages are missing|Trace file contains invalid JSON|Initialize local review history|The (?:Performance|Reliability|Maintainability|Security|Accessibility) scan did not complete|.*\.findings contains a finding)/;
+  /^(?:Usage:|Unknown (?:option|.*rule|--)|Choose either |Option '[^']+' argument|Pass one checker name|Expected (?:an existing|a project directory|a project-relative path|a nonempty)|--[a-z][a-z-]* (?:must be|is only valid|cannot be combined|supports|accepts|is read-only|apply to)|Invalid |Cannot (?:combine|load) |Cannot find (?:tsconfig|jsconfig|config|project|file|directory)\b|No (?:tsconfig|inputs were found|supported source files|package-lock\.json)|Baseline not found:|ENOENT:|error TS\d+:|Option '[^']+' must be|Unsupported |.* must be an array\.|check never changes files\.|Workspace packages are missing|Trace file contains invalid JSON|Initialize local review history|The (?:Performance|Reliability|Maintainability|Security|Accessibility) scan did not complete|.*\.findings contains a finding)/;
 
 interface ParsedDsn {
   envelopeUrl: string;

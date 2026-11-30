@@ -66,7 +66,25 @@ function hasListenerCleanup(scope: Node): boolean {
   );
 }
 
-function hasUnmountCleanup(enclosingFn: Node): boolean {
+function matchesCleanupTarget(cleanupCall: CallExpression, registration: CallExpression): boolean {
+  const cleanCallee = ts.skipOuterExpressions(cleanupCall.expression);
+  const regCallee = ts.skipOuterExpressions(registration.expression);
+  if (!ts.isPropertyAccessExpression(cleanCallee) || !ts.isPropertyAccessExpression(regCallee)) return false;
+  if (!EVENT_REMOVE_METHODS.has(cleanCallee.name.text)) return false;
+  const cleanReceiver = ts.skipOuterExpressions(cleanCallee.expression).getText();
+  const regReceiver = ts.skipOuterExpressions(regCallee.expression).getText();
+  if (cleanReceiver !== regReceiver) return false;
+  const [cleanEvent, cleanHandler] = cleanupCall.arguments;
+  const [regEvent, regHandler] = registration.arguments;
+  if (!cleanEvent || !regEvent) return false;
+  if (ts.skipOuterExpressions(cleanEvent).getText() !== ts.skipOuterExpressions(regEvent).getText()) return false;
+  if (cleanHandler && regHandler) {
+    return ts.skipOuterExpressions(cleanHandler).getText() === ts.skipOuterExpressions(regHandler).getText();
+  }
+  return true;
+}
+
+function hasUnmountCleanup(enclosingFn: Node, registration: CallExpression): boolean {
   return containsMatchingNode(
     enclosingFn,
     (node) => {
@@ -74,7 +92,14 @@ function hasUnmountCleanup(enclosingFn: Node): boolean {
       const callee = ts.skipOuterExpressions(node.expression);
       if (!ts.isIdentifier(callee) || !UNMOUNT_HOOKS.has(callee.text)) return false;
       const [callback] = node.arguments;
-      return callback !== undefined && hasListenerCleanup(callback);
+      return (
+        callback !== undefined &&
+        containsMatchingNode(
+          callback,
+          (inner) => ts.isCallExpression(inner) && matchesCleanupTarget(inner, registration),
+          false,
+        )
+      );
     },
     false,
   );
@@ -196,7 +221,7 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   if (cleanupScope && hasListenerCleanup(cleanupScope)) return;
   if (hook) {
     const enclosingFn = ts.findAncestor(hook.parent, ts.isFunctionLike);
-    if (enclosingFn && hasUnmountCleanup(enclosingFn)) return;
+    if (enclosingFn && hasUnmountCleanup(enclosingFn, call)) return;
   }
   context.report(
     call,

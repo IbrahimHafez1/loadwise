@@ -17,13 +17,13 @@ const PRETTIER_BIN = path.join(
   'bin',
   'prettier.cjs',
 );
-const PILLAR_LIB_DIRS: Record<string, string> = {
-  perf: path.join(LIB_DIR, 'performance'),
-  // The reliability rules the performance analyzer finds keep their fix builders beside it.
-  rel: path.join(LIB_DIR, 'performance'),
-  maint: path.join(LIB_DIR, 'maintainability'),
-  sec: path.join(LIB_DIR, 'security'),
-  a11y: path.join(LIB_DIR, 'accessibility'),
+const PILLAR_LIB_DIRS: Record<string, readonly string[]> = {
+  perf: [path.join(LIB_DIR, 'performance')],
+  // Reliability builders live in both reliability/site-fixes and performance/site-fixes.
+  rel: [path.join(LIB_DIR, 'reliability'), path.join(LIB_DIR, 'performance')],
+  maint: [path.join(LIB_DIR, 'maintainability')],
+  sec: [path.join(LIB_DIR, 'security')],
+  a11y: [path.join(LIB_DIR, 'accessibility')],
 };
 const PILLARS: Record<string, string> = {
   perf: 'performance',
@@ -81,14 +81,18 @@ function registeredRules(): Record<string, RegisteredPillar> {
 }
 
 async function fixRuleIds(pillar: string): Promise<Set<string>> {
-  const directory = path.join(PILLAR_LIB_DIRS[pillar], 'site-fixes');
   const ruleIds = new Set<string>();
-  if (!fs.existsSync(directory)) return ruleIds;
-  for (const name of fs.readdirSync(directory).filter((file) => file.endsWith('.js'))) {
-    const loaded: { default?: Record<string, unknown> } = await import(pathToFileURL(path.join(directory, name)).href);
-    const builders = loaded.default ?? loaded;
-    for (const [ruleId, build] of Object.entries(builders)) {
-      if (typeof build === 'function') ruleIds.add(ruleId);
+  for (const baseDir of PILLAR_LIB_DIRS[pillar] ?? []) {
+    const directory = path.join(baseDir, 'site-fixes');
+    if (!fs.existsSync(directory)) continue;
+    for (const name of fs.readdirSync(directory).filter((file) => file.endsWith('.js'))) {
+      const loaded: { default?: Record<string, unknown> } = await import(
+        pathToFileURL(path.join(directory, name)).href
+      );
+      const builders = loaded.default ?? loaded;
+      for (const [ruleId, build] of Object.entries(builders)) {
+        if (typeof build === 'function') ruleIds.add(ruleId);
+      }
     }
   }
   return ruleIds;
@@ -124,9 +128,9 @@ function buildScorecard(
         pillar,
         ruleId,
         impact: impactByRule[ruleId] ?? '-',
-        tp: stored?.tp ?? (pillarScanned ? labelCount.tp : 0),
-        fp: stored?.fp ?? (pillarScanned ? labelCount.fp : 0),
-        missed: stored?.missed ?? (pillarScanned ? labelCount.missed : 0),
+        tp: stored?.tp ?? 0,
+        fp: stored?.fp ?? 0,
+        missed: stored?.missed ?? 0,
         labels,
         precision: stored?.precision ?? null,
         recall: stored?.recall ?? null,

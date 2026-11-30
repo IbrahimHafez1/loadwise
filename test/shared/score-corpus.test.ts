@@ -222,6 +222,8 @@ test('formatCoverageSection reports all 5 checkers and skipped repos', () => {
   const text = lines.join('\n');
   assert.match(text, /\| perf \| 1\/2 \| repo-b \|/);
   assert.match(text, /\| rel \| 0\/2 \| all \(checker not scanned in stored scores\.json\) \|/);
+  assert.match(text, /\| maint \| 2\/2 \| none \|/);
+  assert.match(text, /\| sec \| 2\/2 \| none \|/);
   assert.match(text, /\| a11y \| 0\/2 \| all \(checker not scanned in stored scores\.json\) \|/);
 });
 

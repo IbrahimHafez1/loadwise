@@ -294,6 +294,8 @@ function enclosingMappedValue(node: Node): Node {
       ts.isArrayLiteralExpression(parent) ||
       ts.isAsExpression(parent) ||
       ts.isSatisfiesExpression(parent) ||
+      ts.isTypeAssertionExpression(parent) ||
+      ts.isNonNullExpression(parent) ||
       (ts.isConditionalExpression(parent) && (parent.whenTrue === value || parent.whenFalse === value))
     ) {
       continue;

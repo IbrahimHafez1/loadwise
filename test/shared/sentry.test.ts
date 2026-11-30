@@ -27,7 +27,7 @@ test('sanitizeMessage and sanitizeStack redact local paths while preserving load
   const msg = sanitizeMessage(
     'Failed reading C:\\Users\\Alice\\secret-repo\\src\\index.ts, /workspace/app/db.ts, and file:///home/bob/a.ts',
   );
-  assert.equal(msg, 'Failed reading <path> <path> and <path>');
+  assert.equal(msg, 'Failed reading <path> <path>, and <path>');
 
   const loadwiseFile = path.join(packageRoot, 'dist', 'lib', 'shared', 'check.js');
   const stack = [
@@ -55,6 +55,19 @@ test('isExpectedCliError filters user CLI usage and validation errors', () => {
   assert.equal(isExpectedCliError(new Error('Expected an existing JS or TS source file: foo')), true);
   assert.equal(isExpectedCliError(new Error('--fail-on must be all or contract.')), true);
   assert.equal(isExpectedCliError(new TypeError("Cannot read properties of undefined (reading 'foo')")), false);
+  assert.equal(
+    isExpectedCliError(new Error("Cannot find module './missing.js' imported from /app/bin/loadwise.js")),
+    false,
+  );
+});
+
+test('sanitizeMessage redacts arbitrary POSIX paths and paths with spaces', () => {
+  assert.equal(sanitizeMessage('Cannot open /data/alice/private-project/config.json'), 'Cannot open <path>');
+  assert.equal(sanitizeMessage('Missing /Volumes/Work/repo/tsconfig.json'), 'Missing <path>');
+  assert.equal(
+    sanitizeMessage('Cannot open /home/alice/My Project/secret.ts in workspace'),
+    'Cannot open <path> in workspace',
+  );
 });
 
 test('buildEnvelope emits a 3-line envelope with release and sanitized exception', () => {
@@ -78,9 +91,20 @@ test('buildEnvelope emits a 3-line envelope with release and sanitized exception
 });
 
 test('reportCrash returns false without making network calls when DSN is missing or invalid', async () => {
-  assert.equal(await reportCrash(new Error('ignored'), 'check', undefined), false);
-  assert.equal(await reportCrash(new Error('ignored'), 'check', ''), false);
-  assert.equal(await reportCrash(new Error('ignored'), 'check', 'invalid-dsn'), false);
+  const prevDsn = process.env.LOADWISE_SENTRY_DSN;
+  const prevReports = process.env.LOADWISE_CRASH_REPORTS;
+  delete process.env.LOADWISE_SENTRY_DSN;
+  delete process.env.LOADWISE_CRASH_REPORTS;
+  try {
+    assert.equal(await reportCrash(new Error('ignored'), 'check', undefined), false);
+    assert.equal(await reportCrash(new Error('ignored'), 'check', ''), false);
+    assert.equal(await reportCrash(new Error('ignored'), 'check', 'invalid-dsn'), false);
+  } finally {
+    if (prevDsn === undefined) delete process.env.LOADWISE_SENTRY_DSN;
+    else process.env.LOADWISE_SENTRY_DSN = prevDsn;
+    if (prevReports === undefined) delete process.env.LOADWISE_CRASH_REPORTS;
+    else process.env.LOADWISE_CRASH_REPORTS = prevReports;
+  }
 });
 
 test('resolveCrashReportTarget stays off by default and enables bundled target on opt-in', () => {

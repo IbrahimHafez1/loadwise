@@ -9,8 +9,17 @@ const envKeys = [
   'TERM',
   'LOADWISE_AGENT',
   'AI_AGENT',
+  'CODEX_TOOL_CALL_ID',
+  'CODEX_THREAD_ID',
+  'CLAUDE_CODE_CHILD_SESSION',
   'CLAUDECODE',
   'CURSOR_AGENT',
+  'WINDSURF_AGENT',
+  'CLINE_ACTIVE',
+  'ROO_CODE',
+  'AIDER',
+  'GEMINI_CLI',
+  'COPILOT_AGENT',
 ] as const;
 
 test('default styling respects NO_COLOR, TERM=dumb, FORCE_COLOR, and AI agent sessions', () => {

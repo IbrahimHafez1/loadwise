@@ -349,6 +349,21 @@ test('node-event-listener-leak ignores lifecycle hooks cleaned up by a sibling u
     });
   }`;
   assert.equal(lint(source).filter((finding) => finding.ruleId === 'node-event-listener-leak').length, 0);
+
+  const unrelatedCleanup = `declare function onMounted(fn: () => void): void;
+  declare function onBeforeUnmount(fn: () => void): void;
+  declare const scroller: { addEventListener(e: string, fn: () => void): void; removeEventListener(e: string, fn: () => void): void };
+  declare const other: { removeEventListener(e: string, fn: () => void): void };
+  export function useScroller() {
+    const onScroll = () => {};
+    onMounted(() => {
+      scroller.addEventListener('scroll', onScroll);
+    });
+    onBeforeUnmount(() => {
+      other.removeEventListener('resize', onScroll);
+    });
+  }`;
+  assert.equal(lint(unrelatedCleanup).filter((finding) => finding.ruleId === 'node-event-listener-leak').length, 1);
 });
 
 // --- 6. json-stringify-in-loop -------------------------------------------------------------------
@@ -582,4 +597,11 @@ test('json-stringify-in-loop stays quiet outside loops and in test files', () =>
     return items.map((item) => JSON.stringify(item));
   }`;
   assert.equal(findingsFor(inTestFile, 'json-stringify-in-loop', {}, 'sample.test.ts').length, 0);
+
+  const wrappedReturn = `export function serializeWrapped(items: { body: unknown }[]) {
+    return items.map((item) => {
+      return (<string>JSON.stringify(item.body))!;
+    });
+  }`;
+  assert.equal(findingsFor(wrappedReturn, 'json-stringify-in-loop').length, 0);
 });
