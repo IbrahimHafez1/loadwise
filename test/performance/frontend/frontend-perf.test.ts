@@ -698,3 +698,16 @@ export class X {}`;
   const tailSource = `${header}@Component({ selector: 'x', template: ${unterminated} })\nexport class X {}`;
   assert.deepEqual(only(tailSource, 'angular-ngfor-missing-trackby', 'x.ts'), []);
 });
+
+test('barrel import reasons are package-specific and type-only MUI imports stay quiet', () => {
+  const source =
+    "import { unix } from 'moment';\nimport * as icons from '@mui/icons-material';\nimport { type Icon } from '@mui/icons-material';\nexport const Panel = () => <div>{String(unix)}{String(icons)}</div>;";
+  const found = only(source, 'frontend-barrel-heavy-import');
+  assert.deepEqual(
+    found.map((finding) => [finding.node.getText(), finding.contextualReason]),
+    [
+      ["import { unix } from 'moment';", undefined],
+      ["import * as icons from '@mui/icons-material';", undefined],
+    ],
+  );
+});
