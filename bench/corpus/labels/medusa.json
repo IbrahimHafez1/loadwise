@@ -414,5 +414,149 @@
     "line": 171,
     "verdict": "tp",
     "note": "handleFileChange awaited in watcher callback with no catch"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "packages/admin/dashboard/src/routes/products/product-image-variants-edit/product-image-variants-edit.tsx",
+    "line": 52,
+    "verdict": "tp",
+    "note": "The product image being assigned to variants has no alternative text in the drawer."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "packages/admin/dashboard/tsconfig.json",
+    "line": 23,
+    "verdict": "tp",
+    "note": "The admin dashboard config enables strict mode generally but explicitly disables noImplicitAny for its src tree."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "packages/core/js-sdk/tsconfig.esm.json",
+    "line": 21,
+    "verdict": "tp",
+    "note": "The SDK ESM config includes the package source and disables strict mode while enabling only strictNullChecks separately."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "packages/cli/medusa-cli/src/commands/new.ts",
+    "line": 416,
+    "verdict": "tp",
+    "note": "The CLI command imports Node’s url module and uses its deprecated parse method on rootPath."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "packages/medusa/src/commands/start.ts",
+    "line": 253,
+    "verdict": "tp",
+    "note": "The start command imports parse from Node’s url module and calls it to get the request pathname."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "packages/core/framework/src/http/middlewares/authenticate-middleware.ts",
+    "line": 228,
+    "verdict": "tp",
+    "note": "The HTTP authentication middleware logs the exception directly to console before returning null from the API key path."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "integration-tests/http/__tests__/claims/claims.spec.ts",
+    "line": 1351,
+    "verdict": "tp",
+    "note": "A bare ts-ignore silences the createOrders call in the claims integration test without describing any expected type mismatch."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "packages/cli/create-medusa-app/src/utils/create-db.ts",
+    "line": 11,
+    "verdict": "tp",
+    "note": "The CLI helper imports getCurrentOs but never calls it or uses it as a type."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "packages/design-system/ui/src/blocks/data-table/components/data-table-column-visibility-menu.tsx",
+    "line": 8,
+    "verdict": "tp",
+    "note": "The column visibility component imports clx but no expressions or types refer to that utility."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "packages/medusa/src/subscribers/configurable-notifications.ts",
+    "line": 76,
+    "verdict": "tp",
+    "note": "The notification subscriber deliberately continues after a delivery failure and logs the event and message but no stack."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "packages/modules/index/src/utils/create-partitions.ts",
+    "line": 99,
+    "verdict": "tp",
+    "note": "Index creation proceeds to the next command after logging only the caught error message."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/admin/dashboard/src/components/data-grid/hooks/use-data-grid-form-handlers.tsx",
+    "line": 137,
+    "verdict": "tp",
+    "note": "The data-grid JSON coercion replaces the parser error and drops its diagnostic details."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/admin/dashboard/src/routes/login/components/cloud-auth-login.tsx",
+    "line": 192,
+    "verdict": "tp",
+    "note": "The callback hides the original exception, including the explicit verification-required case, behind a replacement error with no cause."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/core/modules-sdk/src/loaders/module-provider-loader.ts",
+    "line": 59,
+    "verdict": "tp",
+    "note": "Module loading masks all import failures with an install suggestion, losing the actual load exception."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "packages/cli/create-medusa-app/src/utils/nextjs-utils.ts",
+    "line": 82,
+    "verdict": "tp",
+    "note": "The Next.js starter starts exec without a callback or error observer. Optional stdout and stderr piping cannot handle a failed launch."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "packages/cli/create-medusa-app/src/utils/start-medusa.ts",
+    "line": 16,
+    "verdict": "tp",
+    "note": "The Medusa development starter pipes output and returns without attaching an exec callback or error observer."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "packages/medusa-telemetry/src/util/create-flush.js",
+    "line": 17,
+    "verdict": "tp",
+    "note": "This optional telemetry helper forks and unreferences the child without observing launch errors, so those errors can reach the parent."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "packages/admin/dashboard/src/routes/orders/order-detail/components/order-activity-section/order-timeline.tsx",
+    "line": 1133,
+    "verdict": "tp",
+    "note": "The order activity timeline defines ItemChangeDetails in the enclosing component and mounts it for added and removed items, so rerenders replace those child component types."
   }
 ]

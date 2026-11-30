@@ -334,5 +334,181 @@
     "line": 342,
     "verdict": "tp",
     "note": "source stream piped to res; only disconnect handled, not source error"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "app/src/layouts/kanban/kanban.vue",
+    "line": 235,
+    "verdict": "tp",
+    "note": "The Kanban card displays a configured record image without alternative text."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "app/src/interfaces/input-rich-text-html/drawers/image-drawer.vue",
+    "line": 34,
+    "verdict": "tp",
+    "note": "The image preview does not use the editable alternative text already present in selection.alt."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "api/src/controllers/assets.ts",
+    "line": 439,
+    "verdict": "fp",
+    "note": "The asset request opens its own source stream and destroys it on client disconnect or stream error."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "api/src/controllers/files.ts",
+    "line": 62,
+    "verdict": "fp",
+    "note": "The multipart middleware creates a fresh Busboy parser for this request before adding its field listener."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "api/src/services/assets.ts",
+    "line": 143,
+    "verdict": "fp",
+    "note": "Each archive entry owns its own file stream, which removes itself from the pending set on close and is destroyed on abort."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "app/src/interfaces/input-block-editor/alignment.ts",
+    "line": 91,
+    "verdict": "fp",
+    "note": "Each alignment button is newly created for this render before receiving a single click handler."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "app/src/interfaces/input-block-editor/plugins.ts",
+    "line": 208,
+    "verdict": "fp",
+    "note": "Each tune gets a fresh DOM element created inside the loop before its click listener is attached."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "packages/extensions-sdk/src/cli/commands/build.ts",
+    "line": 477,
+    "verdict": "fp",
+    "note": "Watch mode creates one Rollup watcher per build config and subscribes to each watcher once for its intended lifetime."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "api/src/websocket/controllers/base.ts",
+    "line": 124,
+    "verdict": "tp",
+    "note": "The WebSocket controller imports parse from Node’s url module and calls it to split the incoming request into pathname and query."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "api/src/database/seeds/run.ts",
+    "line": 75,
+    "verdict": "tp",
+    "note": "A bare ts-ignore suppresses the dynamic column-builder call and has no nearby explanation of the type error."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "sdk/tests/fields.test-d.ts",
+    "line": 67,
+    "verdict": "fp",
+    "note": "The immediately preceding comment explains that the first argument to json must be a JSON field. The following assertType call deliberately supplies a non-JSON field."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "app/index.html",
+    "line": 7,
+    "verdict": "tp",
+    "note": "The standalone admin entry document specifies maximum-scale=1.0, which limits zoom even though user-scalable is enabled."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "app/src/interfaces/input-rich-text-html/extensions/media-node-view.vue",
+    "line": 43,
+    "verdict": "tp",
+    "note": "The rich-text editor displays this media preview iframe without a name. Its pointer-event and tab-order settings keep it in the accessibility tree."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "throw-non-error",
+    "file": "packages/storage-driver-s3/src/index.ts",
+    "line": 404,
+    "verdict": "tp",
+    "note": "After exhausted S3 part-count retries, chunk finalization rejects with a status and body object that carries no Error stack."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "api/src/database/errors/translate.ts",
+    "line": 24,
+    "verdict": "tp",
+    "note": "getDatabaseClient explicitly returns redshift for Client_Redshift. The translation switch sends an undefined error to its filter for that client."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "api/src/auth/drivers/ldap.ts",
+    "line": 483,
+    "verdict": "fp",
+    "note": "The password login route validates supplied credentials and only then sets a cookie. It does not authorize the operation using an existing cookie."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "api/src/auth/drivers/local.ts",
+    "line": 106,
+    "verdict": "fp",
+    "note": "The login handler authenticates supplied credentials before issuing a refresh or session cookie. The cookie is an output of this route."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "api/src/auth/drivers/oauth2.ts",
+    "line": 390,
+    "verdict": "fp",
+    "note": "The highlighted cookie stores a signed OAuth verifier. This router’s callback POST redirects to the callback handler, which verifies the cookie before login."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "api/src/auth/drivers/openid.ts",
+    "line": 474,
+    "verdict": "fp",
+    "note": "The highlighted cookie carries a signed, expiring OpenID flow verifier. The callback POST forwards parameters to the handler for the authenticated flow."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "api/src/auth/drivers/saml.ts",
+    "line": 213,
+    "verdict": "tp",
+    "note": "This cookie-session router has a POST logout that consumes the current session cookie. Shared cookie options default to Lax, with no explicit CSRF middleware on the route."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "api/src/controllers/auth.ts",
+    "line": 141,
+    "verdict": "tp",
+    "note": "POST refresh accepts the current credential from an ambient cookie. Its cookie options are shared and default to Lax, with no explicit CSRF check on the route."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "api/src/controllers/shares.ts",
+    "line": 54,
+    "verdict": "tp",
+    "note": "The router issues session cookies and also exposes authenticated state-changing share routes. Shared session cookie options default to Lax, with no explicit CSRF check on those routes."
   }
 ]

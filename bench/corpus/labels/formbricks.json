@@ -270,5 +270,77 @@
     "line": 143,
     "verdict": "tp",
     "note": "Prisma distinct on value deduplicates in memory"
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "packages/vite-plugins/copy-compiled-assets/index.ts",
+    "line": 61,
+    "verdict": "fp",
+    "note": "This is a Vite plugin diagnostic for a missing distribution directory during asset packaging. It is not a production server log."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "packages/database/migration/20250326111101_move_api_keys_to_api_keys_new/migration.ts",
+    "line": 20,
+    "verdict": "tp",
+    "note": "A bare ts-expect-error suppresses the migration result length access without documenting why that type is inaccurate."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "apps/web/app/(app)/account/settings/notifications/page.tsx",
+    "line": 28,
+    "verdict": "tp",
+    "note": "Notification settings are cast through unknown to a nested boolean dictionary before a dynamic survey lookup."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "apps/web/scripts/docker/verify-tls.mjs",
+    "line": 227,
+    "verdict": "fp",
+    "note": "The standalone TLS verification CLI prints a terse final failure and sets exit code 1 rather than continuing."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-roundtrip-clone",
+    "file": "packages/database/migration/20260119123112_migrate_legacy_validation_to_rules/migration.ts",
+    "line": 61,
+    "verdict": "fp",
+    "note": "The clone runs in a one-off database migration, where it protects the original survey blocks before an in-place migration. This is outside the request path."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-roundtrip-clone",
+    "file": "packages/database/migration/20260204174943_migrate_storage_urls_to_relative/migration.ts",
+    "line": 90,
+    "verdict": "fp",
+    "note": "Welcome-card URL conversion runs during a one-off data migration. The redundant JSON round trip is outside the request path that this rule describes."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-roundtrip-clone",
+    "file": "packages/database/migration/20260204174943_migrate_storage_urls_to_relative/migration.ts",
+    "line": 207,
+    "verdict": "fp",
+    "note": "The project styling clone belongs to the project-table branch of the one-off storage URL migration, outside request handling."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-roundtrip-clone",
+    "file": "packages/database/migration/20260204174943_migrate_storage_urls_to_relative/migration.ts",
+    "line": 262,
+    "verdict": "fp",
+    "note": "Cloning organization whitelabel settings is part of the one-time migration before the row update, outside request handling."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-roundtrip-clone",
+    "file": "packages/database/migration/20260204174943_migrate_storage_urls_to_relative/migration.ts",
+    "line": 315,
+    "verdict": "fp",
+    "note": "The response clone runs while batching historic rows in a one-off data migration, outside request handling."
   }
 ]

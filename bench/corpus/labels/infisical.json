@@ -110,5 +110,21 @@
     "line": 228,
     "verdict": "fp",
     "note": "certificate discovery connects without verification on purpose to read the peer certificate"
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "backend/src/db/migrations/20240226094411_instance-id.ts",
+    "line": 2,
+    "verdict": "tp",
+    "note": "The migration disables checking file-wide with ts-nocheck. The adjacent ESLint suppression explains no TypeScript issue."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "backend/e2e-test/setup/reset-shared-org-flags.ts",
+    "line": 30,
+    "verdict": "fp",
+    "note": "This beforeAll hook is in the dedicated e2e-test setup tree. Its narrow global testDb cast is test harness code, which the rule intends to skip."
   }
 ]

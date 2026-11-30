@@ -56,8 +56,9 @@ function findingsFor(source: string, ruleId: string, files: FileMap = {}, fileNa
 const mongooseStub: FileMap = {
   'node_modules/mongoose/index.d.ts': `
     export interface Query<T> {
-      lean(): Promise<T>;
+      lean(enabled?: boolean): Promise<T>;
       select(fields: string): Query<T>;
+      setOptions(options: unknown): Query<T>;
       sort(arg: unknown): Query<T>;
       limit(n: number): Query<T>;
       exec(): Promise<T>;
@@ -66,11 +67,12 @@ const mongooseStub: FileMap = {
       name: string;
       save(): Promise<this>;
       markModified(path: string): void;
+      toObject(): { name: string };
     }
     export interface Model<T> {
-      find(filter?: unknown): Query<T[]>;
-      findOne(filter?: unknown): Query<T | null>;
-      findById(id: unknown): Query<T | null>;
+      find(filter?: unknown, projection?: unknown, options?: unknown): Query<T[]>;
+      findOne(filter?: unknown, projection?: unknown, options?: unknown): Query<T | null>;
+      findById(id: unknown, projection?: unknown, options?: unknown): Query<T | null>;
     }
   `,
 };
@@ -155,6 +157,114 @@ test('mongoose-missing-lean stays quiet with .lean(), document mutation, or Arra
   assert.equal(findingsFor(arrayFind, 'mongoose-missing-lean').length, 0);
 });
 
+test('mongoose-missing-lean reads effective lean query options without treating projections as options', () => {
+  const source = `import type { Model, Doc } from 'mongoose';
+  declare const User: Model<Doc>;
+  declare const unknownOptions: Record<string, unknown>;
+  const leanOptions = { lean: true };
+  function directOptions() { return User.find({}, null, { lean: true }); }
+  function namedOptions() { return User.findOne({}, null, leanOptions); }
+  function spreadOptions() { return User.findById('id', null, { ...leanOptions, sort: 'name' }); }
+  function projection() { return User.find({}, { lean: true }); }
+  function overridden() { return User.find({}, null, { ...leanOptions, lean: false }); }
+  function unknownOverride() { return User.find({}, null, { lean: true, ...unknownOptions }); }
+  function disabledChain() { return User.find({}, null, { lean: true }).lean(false); }
+  function mutatedOptions() {
+    const options = { lean: true };
+    options.lean = false;
+    return User.find({}, null, options);
+  }
+  function disabledOptions() { return User.find({}, null, { lean: true }).setOptions({ lean: false }); }
+  function chainedOptions() { return User.find({}).setOptions({ lean: true }); }`;
+  assert.deepEqual(
+    findingsFor(source, 'mongoose-missing-lean', mongooseStub).map(({ line }) => line),
+    [8, 9, 10, 11, 15, 17],
+  );
+});
+
+test('mongoose-missing-lean distinguishes local repository methods from hydrated Mongoose reads', () => {
+  const source = `import type { Model, Doc } from 'mongoose';
+  declare const User: Model<Doc>;
+  class LeanRepository {
+    find() { return User.find({}).lean(); }
+    findOne(query: object): Promise<Doc | null>;
+    findOne(query: object) { return this.findOneProjected(query); }
+    private findOneProjected(query: object) { return User.findOne(query).lean(); }
+  }
+  class LeanCaller extends LeanRepository {
+    readMany() { return this.find(); }
+    readOne() { return this.findOne({}); }
+  }
+  class HydratedRepository {
+    async findOne() {
+      const query = User.findOne({});
+      const document = await query;
+      return document?.toObject();
+    }
+    readOne() { return this.findOne(); }
+  }
+  function unrelated() {
+    const store = { findOne: () => ({ name: 'value' }) };
+    return store.findOne();
+  }`;
+  assert.deepEqual(
+    findingsFor(source, 'mongoose-missing-lean', mongooseStub).map(({ line }) => line),
+    [19],
+  );
+});
+
+test('mongoose-missing-lean follows the query result binding when another branch uses the same name', () => {
+  const source = `import type { Model, Doc } from 'mongoose';
+  declare const User: Model<Doc>;
+  async function buildFilter(includeUsers: boolean) {
+    if (includeUsers) {
+      const result = await User.find({}, { lean: true });
+      return result.map((user) => user.name);
+    }
+    const result = ['fallback'];
+    return result;
+  }`;
+  assert.equal(findingsFor(source, 'mongoose-missing-lean', mongooseStub).length, 0);
+});
+
+test('mongoose-missing-lean keeps documents used through bracket writes or document methods hydrated', () => {
+  const source = `import type { Model, Doc } from 'mongoose';
+  declare const User: Model<Doc>;
+  async function serialize(key: 'name', res: { json(value: unknown): void }) {
+    const clean = await User.findOne({});
+    const renamed = await User.findOne({});
+    const saved = await User.findOne({});
+    const deleted = await User.findOne({});
+    if (renamed) renamed[key] += '!';
+    if (saved) await saved['save']();
+    if (deleted) delete (deleted as Partial<Doc>).name;
+    res.json(clean); res.json(renamed); res.json(saved); res.json(deleted);
+  }`;
+  assert.deepEqual(
+    findingsFor(source, 'mongoose-missing-lean', mongooseStub).map(({ line }) => line),
+    [4],
+  );
+});
+
+test('mongoose-missing-lean leaves repository consumers without a Mongoose import quiet', () => {
+  const source = `import { UserRepository } from './repository.js';
+  export function resolveUser(repository: UserRepository) {
+    return repository.findOne();
+  }`;
+  const repository = `import type { Model, Doc } from 'mongoose';
+  declare const User: Model<Doc>;
+  export class UserRepository {
+    async findOne() {
+      const document = await User.findOne({});
+      return document?.toObject();
+    }
+  }`;
+  assert.equal(
+    findingsFor(source, 'mongoose-missing-lean', { ...mongooseStub, 'repository.ts': repository }).length,
+    0,
+  );
+});
+
 // --- 3. graphql-n-plus-one-resolver --------------------------------------------------------------
 
 test('graphql-n-plus-one-resolver flags @ResolveField and resolver map field queries without DataLoader', () => {
@@ -198,6 +308,126 @@ test('graphql-n-plus-one-resolver stays quiet with DataLoader .load() or root Qu
     },
   };`;
   assert.equal(findingsFor(rootQuery, 'graphql-n-plus-one-resolver').length, 0);
+});
+
+test('graphql-n-plus-one-resolver ignores in-memory get calls and still reports the following repository query', () => {
+  const resolver = `declare function ResolveField(): MethodDecorator;
+  class RuntimeSettings {
+    get<Key extends 'enabled'>(key: Key): { enabled: boolean }[Key] {
+      return { enabled: true }[key];
+    }
+  }
+  export class UserResolver {
+    constructor(
+      private readonly settings: RuntimeSettings,
+      private readonly repository: { findOne(id: string): Promise<unknown> },
+    ) {}
+    @ResolveField()
+    enabled() {
+      return this.settings.get('enabled');
+    }
+    @ResolveField()
+    async details(user: { id: string }) {
+      if (!this.settings.get('enabled')) return undefined;
+      return this.repository.findOne(user.id);
+    }
+  }`;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver').map(({ line }) => line),
+    [19],
+  );
+});
+
+test('graphql-n-plus-one-resolver distinguishes an async client get from a cached promise', () => {
+  const resolver = `declare function ResolveField(): MethodDecorator;
+  export class UserResolver {
+    constructor(
+      private readonly client: { get(path: string): Promise<unknown> },
+      private readonly cache: Map<string, Promise<unknown>>,
+    ) {}
+    @ResolveField()
+    details(user: { id: string }) {
+      return this.client.get('/details/' + user.id);
+    }
+    @ResolveField()
+    cachedDetails(user: { id: string }) {
+      return this.cache.get(user.id);
+    }
+  }`;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver').map(({ line }) => line),
+    [9],
+  );
+});
+
+test('graphql-n-plus-one-resolver keeps typed HTTP clients whose get does not return a promise', () => {
+  const resolver = `import type { HttpService } from '@nestjs/axios';
+  declare function ResolveField(): MethodDecorator;
+  export class UserResolver {
+    constructor(private readonly transport: HttpService) {}
+    @ResolveField()
+    details(user: { id: string }) {
+      return this.transport.get('/details/' + user.id);
+    }
+  }`;
+  const packages = {
+    'node_modules/@nestjs/axios/index.d.ts': 'export interface HttpService { get(url: string): { subscribe(): void } }',
+  };
+  assert.equal(findingsFor(resolver, 'graphql-n-plus-one-resolver', packages).length, 1);
+});
+
+test('graphql-n-plus-one-resolver reports a project method that directly queries for the parent', () => {
+  const resolver = `declare function ResolveField(): MethodDecorator;
+  declare function Parent(): ParameterDecorator;
+  class DetailsService {
+    constructor(private readonly repository: { findUniqueOrThrow(id: string): Promise<unknown> }) {}
+    readDetails(id: string) {
+      return this.repository.findUniqueOrThrow(id);
+    }
+    async readCached(id: string) {
+      const lazyQuery = () => this.repository.findUniqueOrThrow(id);
+      return { id };
+    }
+  }
+  export class UserResolver {
+    constructor(private readonly detailsService: DetailsService) {}
+    @ResolveField()
+    details(@Parent() user: { id: string }) {
+      const input = { id: user.id };
+      return this.detailsService.readDetails(input.id);
+    }
+    @ResolveField()
+    cachedDetails(@Parent() user: { id: string }) {
+      return this.detailsService.readCached(user.id);
+    }
+  }`;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver').map(({ line }) => line),
+    [18],
+  );
+});
+
+test('graphql-n-plus-one-resolver ignores delegated lookups without a parent-dependent argument', () => {
+  const resolver = `declare function ResolveField(): MethodDecorator;
+  declare function Parent(): ParameterDecorator;
+  class SettingsService {
+    constructor(private readonly repository: { findMany(q: unknown): Promise<unknown[]> }) {}
+    listSettings(filter: unknown) {
+      return this.repository.findMany(filter);
+    }
+  }
+  export class InfraResolver {
+    constructor(private readonly settings: SettingsService) {}
+    @ResolveField()
+    config(args: { category: string }) {
+      return this.settings.listSettings(args);
+    }
+    @ResolveField()
+    globalConfig(@Parent() infra: { id: string }) {
+      return this.settings.listSettings({ category: 'global' });
+    }
+  }`;
+  assert.equal(findingsFor(resolver, 'graphql-n-plus-one-resolver').length, 0);
 });
 
 // --- 4. react-context-value-recreated ------------------------------------------------------------
@@ -294,6 +524,82 @@ test('node-event-listener-leak stays quiet for req/res listeners, cleanup, or { 
   assert.equal(findingsFor(withOnce, 'node-event-listener-leak').length, 0);
 });
 
+test('node-event-listener-leak distinguishes a request-local parser from a shared receiver', () => {
+  const source = `import makeParser from 'busboy';
+  const shared = makeParser({ headers: {} });
+  export function handleUpload(req: unknown, res: unknown) {
+    const parser = makeParser({ headers: {} });
+    parser.on('field', () => {});
+    shared.on('field', () => {});
+    for (const field of ['a', 'b'].filter(String)) {
+      parser.on(field, () => {});
+    }
+  }`;
+  const findings = findingsFor(source, 'node-event-listener-leak');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [6, 8],
+  );
+});
+
+test('node-event-listener-leak distinguishes per-config Rollup watchers from a shared watcher', () => {
+  const source = `import { watch as watchBundle } from 'rollup';
+  export function bind(configs: unknown[]) {
+    const shared = watchBundle({});
+    for (const config of configs) {
+      const watcher = watchBundle(config);
+      watcher.on('event', () => {});
+      shared.on('event', () => {});
+    }
+  }`;
+  const findings = findingsFor(source, 'node-event-listener-leak');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [7],
+  );
+});
+
+test('node-event-listener-leak reports listeners on fresh circles retained by a persistent layer', () => {
+  const source = `import Canvas from 'konva';
+  declare function useEffect(fn: () => void): void;
+  declare const layer: { add(circle: unknown): void };
+  export function bind(items: unknown[]) {
+    useEffect(() => {
+      for (const item of items) {
+        const circle = new Canvas.Circle();
+        layer.add(circle);
+        circle.on('dragmove', () => console.log(item));
+      }
+    });
+  }`;
+  const findings = findingsFor(source, 'node-event-listener-leak');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [9],
+  );
+});
+
+test('node-event-listener-leak keeps findings for factories with the same names from custom modules', () => {
+  const source = `import makeParser from './cached-parser.js';
+  import { watch as watchBundle } from './cached-watch.js';
+  import Canvas from './cached-canvas.js';
+  export function handler(req: unknown, res: unknown) {
+    const parser = makeParser({ headers: {} });
+    parser.on('field', () => {});
+    for (const config of getConfigs()) {
+      const watcher = watchBundle(config);
+      const circle = new Canvas.Circle();
+      watcher.on('event', () => {});
+      circle.on('dragmove', () => {});
+    }
+  }`;
+  const findings = findingsFor(source, 'node-event-listener-leak');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [6, 10, 11],
+  );
+});
+
 test('node-event-listener-leak distinguishes fixed registration lists from repeated or mutable lists', () => {
   const setup = `export {};
     declare const emitter: { on(event: string, listener: () => void): void };
@@ -365,6 +671,61 @@ test('node-event-listener-leak ignores lifecycle hooks cleaned up by a sibling u
     });
   }`;
   assert.equal(lint(unrelatedCleanup).filter((finding) => finding.ruleId === 'node-event-listener-leak').length, 1);
+});
+
+test('node-event-listener-leak recognizes a registry forwarding its caller-supplied batch', () => {
+  const source = `type Callback = () => void;
+  type Entry = Callback | { callback: Callback; name: string };
+  declare const shared: { addListener(name: string, callback: Callback): void };
+  declare const backlog: Callback[];
+  class Registry {
+    callbacks = new Map<string, Map<string | Callback, Callback>>();
+    addListener(event: string, callback: Callback, name?: string) {
+      this.callbacks.get(event)?.set(name || callback, callback);
+      return () => { this.removeListener(event, name || callback); };
+    }
+    removeListener(event: string, callback: string | Callback) { this.callbacks.get(event)?.delete(callback); }
+    addListeners(batch: Record<string, Entry | Entry[]> & { fixed: Callback[] }) {
+      for (const event of Object.keys(batch)) {
+        const value = batch[event];
+        const entries = Array.isArray(value) ? value : [value];
+        for (const entry of entries) {
+          if (typeof entry === 'function') this.addListener(event, entry);
+          else this.addListener(event, entry.callback, entry.name);
+          this.addListener(event, () => console.log(event));
+          shared.addListener(event, () => console.log(event));
+          if (typeof entry === 'function') this.addListener('constant', entry);
+        }
+      }
+      for (const entry of backlog) this.addListener('global', entry);
+      for (const attempt of backlog) {
+        for (const entry of batch.fixed) this.addListener('repeat', entry);
+      }
+    }
+    attach(callbacks: Callback[]) {
+      for (const entry of callbacks) this.addListener('ordinary', entry);
+    }
+  }
+  class Inherited extends Registry {
+    addListeners(batch: Record<string, Callback[]>) {
+      for (const entry of batch.fixed) this.addListener('inherited', entry);
+    }
+  }
+  class WrongDisposer {
+    addListener(event: string, callback: Callback) {
+      return () => this.removeListener('different', callback);
+    }
+    removeListener(event: string, callback: Callback) {}
+    addListeners(batch: Callback[]) {
+      for (const entry of batch) this.addListener('wrong', entry);
+    }
+  }`;
+  assert.deepEqual(
+    lint(source)
+      .filter((finding) => finding.ruleId === 'node-event-listener-leak')
+      .map((finding) => finding.line),
+    [19, 20, 21, 24, 26, 30, 35, 44],
+  );
 });
 
 // --- 6. json-stringify-in-loop -------------------------------------------------------------------
@@ -605,4 +966,130 @@ test('json-stringify-in-loop stays quiet outside loops and in test files', () =>
     });
   }`;
   assert.equal(findingsFor(wrappedReturn, 'json-stringify-in-loop').length, 0);
+
+  const equalityAndThrow = `export function diffAttrs(pairs: { a: unknown; b: unknown; id: string }[]) {
+    for (const pair of pairs) {
+      if (JSON.stringify(pair.a) === JSON.stringify(pair.b)) continue;
+      if (!pair.a) throw new Error(JSON.stringify(pair.id));
+    }
+  }`;
+  assert.equal(findingsFor(equalityAndThrow, 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop reports serialization in throws caught within the loop', () => {
+  const source = `export function inspect(items: unknown[]) {
+    for (const item of items) {
+      try {
+        throw new Error(JSON.stringify(item));
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }`;
+  assert.equal(findingsFor(source, 'json-stringify-in-loop').length, 1);
+});
+
+test('json-stringify-in-loop ignores serialization on a path that throws out of a while loop', () => {
+  const source = `export function inspect(read: () => { failed: boolean }) {
+    while (true) {
+      const result = read();
+      if (result.failed) throw new Error(JSON.stringify(result));
+    }
+  }`;
+  assert.equal(findingsFor(source, 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop follows aliases indexed by the iteration for equality', () => {
+  const source = `export function compare(left: unknown[], right: { child(index: number): unknown }) {
+    for (let index = 0; index < left.length; index++) {
+      const oldValue = left[index];
+      const newValue = right.child(index);
+      if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) return false;
+    }
+    return true;
+  }`;
+  assert.equal(findingsFor(source, 'json-stringify-in-loop').length, 0);
+});
+
+test('node-event-listener-leak distinguishes a fresh DOM element from a reused loop receiver', () => {
+  const source = `export function render(items: string[], onClick: () => void) {
+    const shared = document.createElement('button');
+    for (const item of items) {
+      const button = document.createElement('button');
+      button.addEventListener('click', () => console.log(item));
+      shared.addEventListener('click', onClick);
+    }
+  }`;
+  const findings = findingsFor(source, 'node-event-listener-leak');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [6],
+  );
+});
+
+test('node-event-listener-leak requires the same socket property to be freshly allocated on every path', () => {
+  const source = `const net = require('net');
+function openSocket(handle) { return net.Socket({ handle }); }
+function cachedSocket() { return socketPool.shared; }
+function connect(streams, ready, onClose) {
+  for (const stream of streams) {
+    if (stream.handle) {
+      stream.socket = openSocket(stream.handle);
+      if (ready && this.pid !== 0) {
+        this.pending++;
+        stream.socket.on('close', onClose);
+      }
+    }
+    stream.socket = cachedSocket();
+    stream.socket.on('close', onClose);
+    if (ready) stream.socket = openSocket(stream.handle);
+    stream.socket.on('close', onClose);
+    stream.socket = openSocket(stream.handle);
+    for (const name of stream.events) {
+      stream.socket.on(name, onClose);
+    }
+    stream.socket = openSocket(stream.handle);
+    stream.socket = socketPool.shared;
+    stream.socket.on('close', onClose);
+    stream.other = openSocket(stream.handle);
+    stream.socket.on('close', onClose);
+  }
+}
+function customDriver(streams, net) {
+  for (const stream of streams) {
+    stream.socket = net.Socket();
+    stream.socket.on('close', handleClose);
+  }
+}
+function replacedFactory() { return net.Socket(); }
+replacedFactory = cachedSocket;
+function reusedFactory(streams, handleClose) {
+  for (const stream of streams) {
+    stream.socket = replacedFactory();
+    stream.socket.on('close', handleClose);
+  }
+}
+class SharedStream {
+  get socket() { return socketPool.shared; }
+  set socket(value) {}
+}
+function accessors(streams: SharedStream[], handleClose) {
+  for (const stream of streams) {
+    stream.socket = net.Socket();
+    stream.socket.on('close', handleClose);
+  }
+}
+function builtInAlias(streams, handleClose) {
+  const { Socket } = require('node:net');
+  for (const stream of streams) {
+    stream.socket = new Socket();
+    stream.socket.on('close', handleClose);
+  }
+}`;
+  assert.deepEqual(
+    lint(source)
+      .filter((finding) => finding.ruleId === 'node-event-listener-leak')
+      .map(({ line }) => line),
+    [14, 16, 19, 23, 25, 31, 39, 49],
+  );
 });

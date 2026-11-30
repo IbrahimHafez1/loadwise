@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { testFiles } from '../../scripts/test-files.js';
 import { globExpression } from '../../lib/shared/system/glob.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
@@ -56,29 +56,63 @@ test('every runner glob matches an existing test file', () => {
   assert.deepEqual(stale, []);
 });
 
-test('the runner executes fixtures from every glob when invoked through a directory link', (context) => {
+function runnerFixture(context: TestContext) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-test-runner-'));
   context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const compiledScripts = path.join(packageRoot, 'dist', 'scripts');
   const linkedScripts = path.join(directory, 'linked-scripts');
   fs.symlinkSync(compiledScripts, linkedScripts, process.platform === 'win32' ? 'junction' : 'dir');
-  const fixtures = testFiles.map((glob, index) => ({ glob, name: `linked runner fixture ${index + 1}` }));
-  for (const { glob, name } of fixtures) {
-    const file = path.join(directory, glob.replaceAll('*', 'runner-fixture'));
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `require('node:test')(${JSON.stringify(name)}, () => {});`);
+  const fixtures = testFiles.map((glob, index) => ({
+    glob,
+    name: `linked runner fixture ${index + 1}`,
+    file: glob.replaceAll('*', 'runner-fixture'),
+  }));
+  for (const { file, name } of fixtures) {
+    const compiled = path.join(directory, file);
+    fs.mkdirSync(path.dirname(compiled), { recursive: true });
+    fs.writeFileSync(compiled, `require('node:test')(${JSON.stringify(name)}, () => {});`);
   }
   fs.writeFileSync(path.join(directory, 'dist', 'test', 'manual-session.js'), '');
 
-  const run = spawnSync(process.execPath, [path.join(linkedScripts, 'run-tests.js'), '--test-reporter=tap'], {
-    cwd: directory,
-    encoding: 'utf8',
-    env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-    timeout: 10_000,
-  });
+  const runTests = () =>
+    spawnSync(process.execPath, [path.join(linkedScripts, 'run-tests.js'), '--test-reporter=tap'], {
+      cwd: directory,
+      encoding: 'utf8',
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+      timeout: 10_000,
+    });
+  return { directory, fixtures, runTests };
+}
+
+test('the runner executes fixtures from every glob when invoked through a directory link', (context) => {
+  const { fixtures, runTests } = runnerFixture(context);
+  const run = runTests();
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);
   for (const { glob, name } of fixtures) {
     assert.match(run.stdout, new RegExp(`^ok \\d+ - ${name}$`, 'm'), glob);
   }
+});
+
+test('an incremental build ignores orphaned tests and reports missing output for current sources', (context) => {
+  const { directory, fixtures, runTests } = runnerFixture(context);
+  for (const { file } of fixtures) {
+    const source = path.join(directory, file.slice('dist/'.length).replace(/\.js$/, '.ts'));
+    fs.mkdirSync(path.dirname(source), { recursive: true });
+    fs.writeFileSync(source, '');
+  }
+  fs.writeFileSync(path.join(directory, 'test', 'manual-session.ts'), '');
+  fs.writeFileSync(path.join(directory, 'dist', 'test', 'shared', 'moved.test.js'), 'throw Error("orphan ran");');
+  const run = runTests();
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  for (const { glob, name } of fixtures) {
+    assert.match(run.stdout, new RegExp(`^ok \\d+ - ${name}$`, 'm'), glob);
+  }
+
+  fs.writeFileSync(path.join(directory, 'test', 'shared', 'new.test.ts'), '');
+  const missing = runTests();
+  assert.ifError(missing.error);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Missing compiled test .*new\.test\.js/);
 });

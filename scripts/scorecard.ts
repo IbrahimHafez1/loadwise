@@ -154,6 +154,44 @@ function compareScorecardRows(left: ScorecardRow, right: ScorecardRow): number {
 
 const percentText = (value: number | null): string => (value === null ? '-' : `${(value * 100).toFixed(0)}%`);
 
+const CONFIDENCE_ALPHA = 0.05;
+const CONFIDENCE_SEARCH_STEPS = 40;
+
+// Invert the binomial upper tail for the one-sided Clopper–Pearson lower bound.
+function lowerConfidenceBound(successes: number, total: number): number | null {
+  if (total === 0) return null;
+  if (successes === 0) return 0;
+  if (successes === total) return CONFIDENCE_ALPHA ** (1 / total);
+
+  let logCoefficient = 0;
+  for (let index = 1; index <= successes; index++) {
+    logCoefficient += Math.log(total - successes + index) - Math.log(index);
+  }
+
+  let lower = 0;
+  let upper = 1;
+  for (let step = 0; step < CONFIDENCE_SEARCH_STEPS; step++) {
+    const probability = (lower + upper) / 2;
+    const logProbability = Math.log(probability);
+    const logComplement = Math.log1p(-probability);
+    let logMass = logCoefficient + successes * logProbability + (total - successes) * logComplement;
+    let tail = Math.exp(logMass);
+    for (let observed = successes; observed < total; observed++) {
+      logMass += Math.log(total - observed) - Math.log(observed + 1) + logProbability - logComplement;
+      tail += Math.exp(logMass);
+    }
+    if (tail < CONFIDENCE_ALPHA) lower = probability;
+    else upper = probability;
+  }
+  return (lower + upper) / 2;
+}
+
+function formatEstimate(value: number | null, successes: number, total: number): [string, string] {
+  return value === null || total === 0
+    ? ['-', '-']
+    : [`${percentText(value)} (${total})`, percentText(lowerConfidenceBound(successes, total))];
+}
+
 function statusSummary(rows: readonly ScorecardRow[]): string {
   const counts: Record<string, number> = Object.fromEntries(STATUS_ORDER.map((status) => [status, 0]));
   for (const row of rows) counts[row.status]++;
@@ -185,7 +223,8 @@ function formatCoverageSection(repoNames: readonly string[], scanned: readonly s
   }
   lines.push(
     '',
-    '- **TP / FP / Missed**: active true positives, active false positives, and known misses from the latest `bench/corpus/scores.json` scan, matching **Precision** (`TP / (TP + FP)`) and **Recall** (`TP / (TP + Missed)`).',
+    '- **TP / FP / Missed**: reviewed true positives, reviewed false positives, and known misses recorded in the saved `bench/corpus/scores.json` snapshot. The ratios are **Precision** (`TP / (TP + FP)`) and **Recall** (`TP / (TP + Missed)`). Unreviewed findings and unknown misses are outside these denominators.',
+    '- **Precision (n) / Recall (n)** show the active sample sizes. The adjacent columns use exact one-sided 95% binomial lower bounds, displayed as whole percentages. The selected examples help compare results on this corpus. Population-level confidence would require independent, representative sampling.',
     '- **Labels**: total hand-labelled examples in `bench/corpus/labels/*.json` (including historical FPs that have since been fixed).',
     '- **Status**: `measured` (>= 10 labels), `thin` (1-9 labels), `unmeasured` (0 labels), `not-scanned` (checker did not run in `scores.json`).',
   );
@@ -196,8 +235,9 @@ function formatScorecard(
   scorecard: Record<string, ScorecardRow[]>,
   coverage?: { repoNames: readonly string[]; scanned: readonly string[] },
 ): string {
-  const header = '| Rule | Impact | TP | FP | Missed | Labels | Precision | Recall | Fix | Status |';
-  const divider = '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |';
+  const header =
+    '| Rule | Impact | TP | FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status |';
+  const divider = '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |';
   const sections = Object.entries(scorecard).map(([pillar, rows]) => {
     const lines = [...rows].sort(compareScorecardRows).map((row) => {
       const cells: (string | number)[] = [
@@ -207,9 +247,11 @@ function formatScorecard(
         row.fp,
         row.missed,
         row.labels,
-        percentText(row.precision),
+        ...formatEstimate(row.precision, row.tp, row.tp + row.fp),
+        ...formatEstimate(row.recall, row.tp, row.tp + row.missed),
+        row.hasFix ? 'yes' : 'no',
+        row.status,
       ];
-      cells.push(percentText(row.recall), row.hasFix ? 'yes' : 'no', row.status);
       return `| ${cells.join(' | ')} |`;
     });
     return [`## ${pillar}`, '', statusSummary(rows), '', header, divider, ...lines].join('\n');

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import type { Finding } from '../../lib/shared/types.js';
 import type { FileMap } from '../types/project-files.js';
@@ -34,18 +35,45 @@ test('CLI detects all sample problems and accepts the indexed implementation', (
   const result = parseReport(slow.stdout);
   assert.equal(result.scannedFiles, 1);
   assert.deepEqual(
-    result.findings.map((item) => item.ruleId),
-    ['array-repeated-membership', 'array-repeated-find', 'reduce-copy-accumulator'],
+    result.findings.map(({ ruleId, file, line, column }) => ({ ruleId, file, line, column })),
+    [
+      { ruleId: 'array-repeated-membership', file: 'examples/slow.ts', line: 6, column: 50 },
+      { ruleId: 'array-repeated-find', file: 'examples/slow.ts', line: 7, column: 48 },
+      { ruleId: 'reduce-copy-accumulator', file: 'examples/slow.ts', line: 8, column: 52 },
+    ],
   );
-  assert.ok(result.findings.every((item) => item.file === 'examples/slow.ts' && item.line && item.column));
   const clean = run(['examples/indexed.ts']);
   assert.equal(clean.status, 0, clean.stderr);
   assert.match(clean.stdout, /0 finding/);
 });
 
-test('examples agree on duplicate keys, missing customers, NaN and empty inputs', () => {
-  const implementations = ['slow', 'indexed'].map((name) => {
-    const code = fs.readFileSync(path.join(root, 'examples', name + '.ts'), 'utf8');
+function applyAndVerifyAutomaticFixes(directory: string, filename: string, expectedFixes: number): Buffer {
+  const sample = path.join(directory, filename);
+  const fixArguments = [filename, '--fix', '--yes', '--engine', 'js'];
+  const firstRun = run(fixArguments, directory);
+  assert.equal(firstRun.status, 0, firstRun.stderr);
+  assert.ok(
+    firstRun.stdout.includes(`Applied ${expectedFixes} of ${expectedFixes} automatic fix(es).`),
+    firstRun.stdout,
+  );
+  const fixed = fs.readFileSync(sample);
+
+  const rescan = run([filename, '--json', '--engine', 'js'], directory);
+  assert.equal(rescan.status, 0, rescan.stderr);
+  assert.deepEqual(parseReport(rescan.stdout).findings, []);
+
+  const secondRun = run(fixArguments, directory);
+  assert.equal(secondRun.status, 0, secondRun.stderr);
+  assert.deepEqual(fs.readFileSync(sample), fixed, 'a second fix run must preserve every byte');
+  return fixed;
+}
+
+test('collection autofixes preserve example results and converge after one CLI run', (context) => {
+  const original = fs.readFileSync(path.join(root, 'examples/slow.ts'), 'utf8');
+  const indexed = fs.readFileSync(path.join(root, 'examples/indexed.ts'), 'utf8');
+  const directory = fixture(context, { 'sample.ts': original });
+  const fixed = applyAndVerifyAutomaticFixes(directory, 'sample.ts', 3);
+  const implementations = [original, indexed, fixed.toString('utf8')].map((code) => {
     const compiled = ts.transpileModule(code, {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
@@ -57,11 +85,12 @@ test('examples agree on duplicate keys, missing customers, NaN and empty inputs'
     assert.ok(exports.visibleNames, 'expected the example to export visibleNames');
     return exports.visibleNames;
   });
-  const ids = [2, 7, Number.NaN, 2, 5, 11];
+  const ids = [2, 7, Number.NaN, 2, 5, 11, -0];
   const customers = [
     { id: 2, name: 'first' },
     { id: 2, name: 'later' },
     { id: Number.NaN, name: 'skip' },
+    { id: 0, name: 'zero' },
   ];
   for (const visible of implementations) {
     assert.deepEqual(visible([], [], { body: { allowed: [] } }), []);
@@ -69,10 +98,29 @@ test('examples agree on duplicate keys, missing customers, NaN and empty inputs'
       visible(
         ids.map((customerId, id) => ({ id, customerId })),
         customers,
-        { body: { allowed: [2, 7, Number.NaN] } },
+        { body: { allowed: [2, 7, Number.NaN, 0] } },
       ),
-      ['first', 'Unknown', 'Unknown', 'first'],
+      ['first', 'Unknown', 'Unknown', 'first', 'zero'],
     );
+  }
+});
+
+test('async file-read autofix preserves UTF-8 text and missing-file rejection', async (context) => {
+  const source = `import * as disk from 'node:fs';
+export async function readText(filename) {
+  return disk.readFileSync(filename, 'utf8');
+}
+`;
+  const text = 'A multilingual file: café · مرحبا\n';
+  const directory = fixture(context, { 'original.mjs': source, 'fixed.mjs': source, 'data.txt': text });
+  applyAndVerifyAutomaticFixes(directory, 'fixed.mjs', 1);
+
+  for (const filename of ['original.mjs', 'fixed.mjs']) {
+    const { readText }: { readText: (filename: string) => Promise<string> } = await import(
+      pathToFileURL(path.join(directory, filename)).href
+    );
+    assert.equal(await readText(path.join(directory, 'data.txt')), text);
+    await assert.rejects(readText(path.join(directory, 'missing.txt')), { code: 'ENOENT' });
   }
 });
 

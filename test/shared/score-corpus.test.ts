@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { formatScorecard } from '../../scripts/scorecard.js';
 import {
   MINIMUM_LABELS_FOR_FLOOR,
   PRECISION_FLOOR,
@@ -244,4 +245,27 @@ test('main skips missing repos and wrong-commit checkouts in json mode', async (
     console.log = oldLog;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('scorecard displays active denominators and exact one-sided lower confidence bounds', () => {
+  const row = (ruleId: string, tp: number, fp: number, missed: number) => ({
+    pillar: 'perf',
+    ruleId,
+    impact: 'medium',
+    tp,
+    fp,
+    missed,
+    labels: 60,
+    precision: tp + fp ? tp / (tp + fp) : null,
+    recall: tp + missed ? tp / (tp + missed) : null,
+    hasFix: false,
+    status: 'measured' as const,
+  });
+  const markdown = formatScorecard({
+    perf: [row('small', 10, 0, 10), row('larger', 59, 0, 0), row('all-fp', 0, 3, 0), row('empty', 0, 0, 0)],
+  });
+  assert.match(markdown, /small .*\| 100% \(10\) \| 74% \| 50% \(20\) \| 30% \|/);
+  assert.match(markdown, /larger .*\| 100% \(59\) \| 95% \| 100% \(59\) \| 95% \|/);
+  assert.match(markdown, /all-fp .*\| 0% \(3\) \| 0% \| - \| - \|/);
+  assert.match(markdown, /empty .*\| - \| - \| - \| - \|/);
 });

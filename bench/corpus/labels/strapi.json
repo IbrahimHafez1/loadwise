@@ -62,5 +62,29 @@
     "line": 114,
     "verdict": "fp",
     "note": "alias and column come from builder metadata"
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "tests/api/core/review-workflows/review-workflows-stage-permissions.test.api.ts",
+    "line": 2,
+    "verdict": "tp",
+    "note": "Only the authenticated request helper is used; the co-imported createRequest binding is never read in this test."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "tests/api/core/strapi/components/repeatable-not-required-min-max.test.api.js",
+    "line": 666,
+    "verdict": "tp",
+    "note": "The delete call still runs, but both subsequent references to deleteRes are commented-out assertions."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "packages/plugins/documentation/server/src/public/login.html",
+    "line": 2,
+    "verdict": "tp",
+    "note": "The documentation login page contains visible labels and instructions inside an HTML root with no language attribute."
   }
 ]

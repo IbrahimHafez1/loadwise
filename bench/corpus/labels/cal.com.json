@@ -494,5 +494,717 @@
     "line": 80,
     "verdict": "tp",
     "note": "fetch in useEffect without AbortController cleanup"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "apps/web/components/apps/installation/AccountsStepCard.tsx",
+    "line": 43,
+    "verdict": "tp",
+    "note": "The account installation card only invokes its selection callback from a div click."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "apps/web/modules/apps/components/AllApps.tsx",
+    "line": 102,
+    "verdict": "tp",
+    "note": "The All category filter uses a list item click without a keyboard activation path."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "apps/web/modules/bookings/components/DryRunMessage.tsx",
+    "line": 13,
+    "verdict": "tp",
+    "note": "The dismissible dry-run notice changes visibility only when its div is clicked."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "apps/web/modules/bookings/components/event-meta/Duration.tsx",
+    "line": 121,
+    "verdict": "tp",
+    "note": "The duration option is an unfocusable list item that sets the selected duration on click."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "apps/web/modules/webhooks/components/WebhookForm.tsx",
+    "line": 564,
+    "verdict": "tp",
+    "note": "The webhook template variable is inserted by clicking a div with no key handler."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "packages/app-store/giphy/components/SearchDialog.tsx",
+    "line": 93,
+    "verdict": "tp",
+    "note": "The Giphy search mode tab is a div that changes the mode on click."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "apps/web/components/dialog/__tests__/EditLocationDialog.test.tsx",
+    "line": 162,
+    "verdict": "fp",
+    "note": "This select is a test-only replacement for LocationSelect and is never shipped to users."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "packages/emails/src/components/BookingConfirmationForm.tsx",
+    "line": 41,
+    "verdict": "tp",
+    "note": "The separate reason label has no htmlFor and the rejection textarea has no id or accessible name attribute."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "packages/ui/components/editor/plugins/ToolbarPlugin.tsx",
+    "line": 183,
+    "verdict": "tp",
+    "note": "The link editor input edits the URL without a label or accessible name attribute."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "apps/web/modules/blocklist/components/BlockedEntriesTable.tsx",
+    "line": 147,
+    "verdict": "tp",
+    "note": "The decorative empty-state icon has no empty alt to keep it from being announced."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "apps/web/lib/daily-webhook/triggerWebhooks.ts",
+    "line": 70,
+    "verdict": "tp",
+    "note": "One webhook delivery starts per matching subscription from a findMany without a row limit."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "packages/app-store/_utils/payments/handlePaymentSuccess.ts",
+    "line": 186,
+    "verdict": "tp",
+    "note": "Payment processing starts a delivery per matching webhook subscription without a concurrency cap."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "packages/emails/email-manager.ts",
+    "line": 162,
+    "verdict": "tp",
+    "note": "The members loop starts an email and optionally an SMS per member before awaiting the aggregate."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "packages/trpc/server/routers/viewer/apps/toggle.handler.ts",
+    "line": 78,
+    "verdict": "tp",
+    "note": "An unpaginated credential query can fan out disabled-app emails across all users with the app."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "packages/trpc/server/routers/viewer/apps/toggle.handler.ts",
+    "line": 121,
+    "verdict": "tp",
+    "note": "An unpaginated event-type query starts an independent Prisma update for each result."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "packages/app-store/dailyvideo/lib/VideoApiAdapter.ts",
+    "line": 436,
+    "verdict": "fp",
+    "note": "The awaited helper already completes request batches of five and returns resolved access-link objects."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "apps/web/pages/api/book/recurring-event.ts",
+    "line": 34,
+    "verdict": "tp",
+    "note": "The Turnstile branch indexes the first request-body element before the recurring-booking service validates the array."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/app-store/basecamp3/api/callback.ts",
+    "line": 83,
+    "verdict": "tp",
+    "note": "The OAuth callback checks HTTP status and session identity but indexes the unvalidated accounts field from the response."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/app-store/basecamp3/api/projectMutation.ts",
+    "line": 68,
+    "verdict": "tp",
+    "note": "An OK response need not contain a schedule dock, but the code dereferences the find result without checking it."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/app-store/giphy/lib/giphyManager.ts",
+    "line": 32,
+    "verdict": "tp",
+    "note": "The response is parsed regardless of HTTP status and pagination is dereferenced without checking the JSON shape."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/app-store/zoho-bigin/lib/CrmService.ts",
+    "line": 219,
+    "verdict": "tp",
+    "note": "The response data and length checks do not establish a non-null first result in the unvalidated upstream payload."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/app-store/zohocalendar/api/callback.ts",
+    "line": 103,
+    "verdict": "tp",
+    "note": "The callback calls find on the calendars field before checking response status or whether the field is an array."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/embeds/embed-core/src/lib/utils.ts",
+    "line": 162,
+    "verdict": "tp",
+    "note": "The embed fetch parses external JSON and checks its status field without establishing that the nested data object exists."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/platform/atoms/scripts/dev-on.js",
+    "line": 12,
+    "verdict": "fp",
+    "note": "The developer script edits the fixed neighboring package manifest, which declares exports and its dot entry."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/platform/examples/base/src/pages/api/oauth2-user.ts",
+    "line": 76,
+    "verdict": "tp",
+    "note": "The example token exchange reads data.access_token without checking status or validating the response envelope."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/(use-page-wrapper)/(main-nav)/availability/actions.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "revalidateAvailabilityList invalidates /availability without a session check. The client availability view calls it separately after a viewer mutation, and the /availability proxy does not authenticate."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/(use-page-wrapper)/(main-nav)/event-types/actions.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "revalidateEventTypesList invalidates /event-types without a session check. The client event-types listing reaches this action through DuplicateDialog after a separate viewer mutation."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/(use-page-wrapper)/availability/[schedule]/actions.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "revalidateSchedulePage invalidates the path selected by the schedule ID argument without verifying a session or schedule ownership. The client schedule view calls it separately from the viewer mutation."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/(use-page-wrapper)/event-types/[type]/actions.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "revalidateEventTypeEditPage invalidates the path selected by the event-type ID argument without verifying a session or event ownership. EventTypeWebWrapper calls it from the client after the tRPC update."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/(use-page-wrapper)/settings/(settings-layout)/developer/api-keys/actions.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "revalidateApiKeysList invalidates the shared viewer.apiKeys.list tag used by the API-keys page. The client API-keys view invokes the action after a separate mutation and the action has no session check."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/(use-page-wrapper)/settings/(settings-layout)/developer/webhooks/(with-loader)/actions.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "revalidateWebhooksList invalidates the developer webhooks settings path. WebhookListItem invokes this action separately from the authenticated mutation and the action does not verify the session."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/(use-page-wrapper)/settings/(settings-layout)/my-account/appearance/actions.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "revalidateSettingsAppearance invalidates the appearance settings path without a session check. The client appearance view calls it after the separate profile update."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/(use-page-wrapper)/settings/(settings-layout)/my-account/general/actions.ts",
+    "line": 5,
+    "verdict": "tp",
+    "note": "revalidateSettingsGeneral invalidates the general settings path without a session check. The client general settings view invokes it after a separate viewer mutation."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/cache/membership.ts",
+    "line": 24,
+    "verdict": "tp",
+    "note": "revalidateHasTeamPlan invalidates the shared cache tag used by getCachedHasTeamPlan for user-scoped membership lookups. The client appearance view calls the exported invalidator, which checks no session."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "server-action-missing-auth",
+    "file": "apps/web/app/cache/travelSchedule.ts",
+    "line": 24,
+    "verdict": "tp",
+    "note": "revalidateTravelSchedules invalidates the shared cache tag used by getTravelSchedule for user-scoped travel schedule reads. The client general settings view calls the exported invalidator, which checks no session."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "packages/app-store/dailyvideo/lib/VideoApiAdapter.ts",
+    "line": 454,
+    "verdict": "fp",
+    "note": "The other call site also awaits the helper that completes batches, leaving only resolved objects for Promise.all."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/platform/libraries/scripts/local.js",
+    "line": 23,
+    "verdict": "fp",
+    "note": "The local script edits a fixed checked-in manifest that declares dependencies and the existing package entry."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "index-redundant-prefix",
+    "file": "packages/prisma/schema.prisma",
+    "line": 370,
+    "verdict": "tp",
+    "note": "The PostgreSQL DestinationCalendar userId field is already unique. The extra index covers the same column with the same default ordering and access method."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "example-apps/credential-sync/tsconfig.json",
+    "line": 6,
+    "verdict": "fp",
+    "note": "The package README identifies this Next.js credential-sync app as an example and documents local startup. This is sample configuration under the rule’s intended exclusions."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "deprecated-node-api",
+    "file": "apps/web/playwright/lib/next-server.ts",
+    "line": 42,
+    "verdict": "tp",
+    "note": "The Playwright fixture’s HTTP handler calls parse imported directly from node:url to parse the request URL. The deprecated API is present in test tooling."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "apps/api/v2/src/modules/stripe/controllers/stripe.controller.ts",
+    "line": 142,
+    "verdict": "tp",
+    "note": "A production Stripe callback logs the caught service failure directly to console before selecting its error return URL."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "apps/api/v2/src/swagger/copy-swagger-module.ts",
+    "line": 23,
+    "verdict": "fp",
+    "note": "This deliberately emits a development script diagnostic when copying the Swagger package. The API package invokes it as copy-swagger-module, outside request handling."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "apps/api/v2/src/platform/bookings/2024-08-13/controllers/e2e/api-key-bookings.e2e-spec.ts",
+    "line": 263,
+    "verdict": "tp",
+    "note": "A bare ts-expect-error suppresses the response-body assignment diagnostic. The previous ESLint exclusion gives no reason for the type mismatch."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "apps/api/v2/src/lib/api-versions.ts",
+    "line": 12,
+    "verdict": "tp",
+    "note": "The version constants are cast through unknown to VersionValue without a compiler-checked assignment or validator."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "apps/api/v2/src/modules/atoms/controllers/atoms.event-types.controller.ts",
+    "line": 18,
+    "verdict": "tp",
+    "note": "GetEventTypePublicOutput appears only in its import; the controller never uses it as a value, decorator argument, or type."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "apps/api/v2/src/platform/bookings/2024-08-13/services/booking-location.service.ts",
+    "line": 89,
+    "verdict": "tp",
+    "note": "The oldLocation binding reads existingBooking.location but no later statement reads the captured value."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "apps/api/v2/src/platform/bookings/2024-08-13/services/bookings.service.ts",
+    "line": 915,
+    "verdict": "tp",
+    "note": "The awaited cancellation must still run, but no code reads the res binding that captures its result."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "apps/web/app/global-error.tsx",
+    "line": 15,
+    "verdict": "tp",
+    "note": "The root Next.js fallback document renders the user-facing error body without a language attribute."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "apps/web/components/PageWrapper.tsx",
+    "line": 67,
+    "verdict": "tp",
+    "note": "The application page wrapper explicitly disables scaling and caps maximum scale at 1 in its viewport metadata."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "packages/features/embed/lib/EmbedTabs.tsx",
+    "line": 200,
+    "verdict": "tp",
+    "note": "The visible booking embed preview has no title or other accessible name."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "apps/web/public/country-flag-icons/3x2/index.html",
+    "line": 3,
+    "verdict": "tp",
+    "note": "The served country-flag catalog has a text title and country names in a standalone document without a language attribute."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "apps/api/v2/src/modules/conferencing/controllers/conferencing.controller.ts",
+    "line": 177,
+    "verdict": "tp",
+    "note": "The OAuth callback logs only the error message, then redirects instead of propagating the failure."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "apps/api/v2/src/modules/stripe/controllers/stripe.controller.ts",
+    "line": 142,
+    "verdict": "tp",
+    "note": "Stripe account setup logs only the caught message and returns its fallback redirect."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "packages/app-store/vital/api/webhook.ts",
+    "line": 151,
+    "verdict": "tp",
+    "note": "The sleep-score webhook logs only the exception message plus a fixed summary and continues."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "packages/features/calendars/lib/tasker/CalendarsTaskService.ts",
+    "line": 52,
+    "verdict": "tp",
+    "note": "Default calendar provisioning adds the user ID but retains only the exception message before returning."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/app-store/hitpay/lib/PaymentService.ts",
+    "line": 191,
+    "verdict": "tp",
+    "note": "Failed booking compensation is replaced by a generic payment error without the database cause."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/app-store/shimmervideo/lib/VideoApiAdapter.ts",
+    "line": 178,
+    "verdict": "tp",
+    "note": "Recording fetch and response parsing errors are replaced by one new message without their cause."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/lib/builders/CalendarEvent/builder.ts",
+    "line": 124,
+    "verdict": "tp",
+    "note": "User lookup replaces any Prisma error with a not-found message and omits the original cause."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-rethrown-without-cause",
+    "file": "packages/lib/builders/CalendarEvent/builder.ts",
+    "line": 167,
+    "verdict": "tp",
+    "note": "Event type lookup throws a generic replacement and drops the Prisma error."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "throw-non-error",
+    "file": "packages/features/conferencing/lib/videoClient.ts",
+    "line": 80,
+    "verdict": "tp",
+    "note": "A disabled conferencing integration throws a string which the local fallback logs without an Error stack."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "apps/web/modules/data-table/components/filters/BaseSelectFilterOptions.tsx",
+    "line": 126,
+    "verdict": "tp",
+    "note": "The options map returns an unkeyed fragment around each option and its section divider."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "apps/web/modules/settings/my-account/profile-view.tsx",
+    "line": 716,
+    "verdict": "tp",
+    "note": "The attributes map returns an unkeyed fragment. The key on DisplayInfo belongs to a child of that fragment."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "packages/app-store/AppDependencyComponent.tsx",
+    "line": 25,
+    "verdict": "tp",
+    "note": "The installed-dependency branch returns the outer div without a key from dependencyData.map."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "packages/app-store/AppDependencyComponent.tsx",
+    "line": 49,
+    "verdict": "tp",
+    "note": "The uninstalled-dependency branch returns its own unkeyed outer div from dependencyData.map."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "packages/features/eventtypes/components/CheckedTeamSelect.tsx",
+    "line": 112,
+    "verdict": "tp",
+    "note": "The selected-host map returns shorthand fragments. The nested li key does not identify the outer element."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "react-list-missing-key",
+    "file": "packages/platform/atoms/connect/OAuthConnect.tsx",
+    "line": 138,
+    "verdict": "tp",
+    "note": "Each connected calendar returns a fragment containing a divider and a keyed div. The fragment is the list item and lacks a key."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "child-process-without-error-listener",
+    "file": "packages/platform/libraries/scripts/postpublish.js",
+    "line": 47,
+    "verdict": "tp",
+    "note": "The postpublish script observes close on the Yarn child. Its try/catch does not handle the asynchronous spawn failure event."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "apps/web/components/apps/installation/EventTypeConferencingAppSettings.tsx",
+    "line": 75,
+    "verdict": "tp",
+    "note": "The conferencing settings component creates SkeletonLoader and renders it as customLoader JSX, so parent renders give React a new loader component type."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "apps/web/components/booking/actions/BookingActionsDropdown.tsx",
+    "line": 322,
+    "verdict": "tp",
+    "note": "BookingActionsDropdown declares NoShowAttendeesDialog inside its render scope and renders it as JSX. A parent rerender replaces the dialog component type."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "apps/web/components/booking/BookingListItem.tsx",
+    "line": 231,
+    "verdict": "tp",
+    "note": "BookingListItem declares RequestSentMessage in its render scope and mounts it in two JSX branches, causing a new child component type on rerender."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "apps/web/components/ui/UsernameAvailability/PremiumTextfield.tsx",
+    "line": 132,
+    "verdict": "tp",
+    "note": "PremiumTextfield creates a fresh ActionButtons component on every render and mounts it as JSX, so its button subtree remounts when the field rerenders."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "apps/web/modules/event-types/components/locations/HostLocations.tsx",
+    "line": 491,
+    "verdict": "tp",
+    "note": "The location control declares OptionWithIcon in its render scope and mounts it under two option presentations, where re-rendering changes its React type identity."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "apps/web/modules/event-types/components/tabs/webhooks/EventWebhooksTab.tsx",
+    "line": 94,
+    "verdict": "tp",
+    "note": "The webhook tab creates NewWebhookButton during rendering. Rendering the nested component in the populated and empty views reuses the name but creates a new type on each parent render."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-component-defined-in-component",
+    "file": "packages/emails/src/templates/MonthlyDigestEmail.tsx",
+    "line": 36,
+    "verdict": "fp",
+    "note": "The monthly digest HTML is produced by renderEmail with renderToStaticMarkup. The nested EventsDetails has no persistent client-rendered tree to remount."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "apps/api/v2/src/modules/conferencing/services/zoom-video.service.ts",
+    "line": 65,
+    "verdict": "fp",
+    "note": "The token request uses a fixed Zoom HTTPS origin and fixed token endpoint. Interpolations populate query values."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/app-store/basecamp3/api/callback.ts",
+    "line": 25,
+    "verdict": "fp",
+    "note": "The token POST uses the fixed 37signals HTTPS endpoint and serializes callback input with URLSearchParams."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/app-store/giphy/lib/giphyManager.ts",
+    "line": 22,
+    "verdict": "fp",
+    "note": "The Giphy search origin and API path are fixed. User search text is encoded in URLSearchParams."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/app-store/intercom/lib/isValidCalURL.ts",
+    "line": 29,
+    "verdict": "tp",
+    "note": "The Intercom link validator checks the supplied address before fetch. The request can still follow redirects without checking the destination."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/app-store/zoho-bigin/api/callback.ts",
+    "line": 71,
+    "verdict": "tp",
+    "note": "The OAuth callback allowlists the initial accounts origin. This axios POST omits redirect limits or validation on subsequent destinations."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/app-store/zohocalendar/api/callback.ts",
+    "line": 68,
+    "verdict": "tp",
+    "note": "The OAuth token host is assembled from callback location. Fetch omits a redirect policy or subsequent destination check."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/app-store/zohocalendar/api/callback.ts",
+    "line": 93,
+    "verdict": "tp",
+    "note": "The calendar host is assembled from callback location, and the bearer-authenticated fetch omits a redirect policy or subsequent destination check."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/app-store/zohocrm/api/callback.ts",
+    "line": 66,
+    "verdict": "tp",
+    "note": "The OAuth callback validates the initial accounts origin against exact configured hosts. The axios request has no subsequent redirect destination check."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "packages/app-store/zoomvideo/api/callback.ts",
+    "line": 19,
+    "verdict": "fp",
+    "note": "Zoom’s HTTPS authority and token endpoint are fixed. Callback and configuration values populate the query string."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-request-url",
+    "file": "packages/app-store/zoho-bigin/api/callback.ts",
+    "line": 71,
+    "verdict": "fp",
+    "note": "The first-hop accounts origin must match an exact Zoho HTTPS allowlist entry before being joined to the fixed token path."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-request-url",
+    "file": "packages/app-store/zohocalendar/api/callback.ts",
+    "line": 68,
+    "verdict": "tp",
+    "note": "The request query location feeds the token hostname. Only two aliases are normalized, and remaining strings reach URL construction without a host allowlist."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-request-url",
+    "file": "packages/app-store/zohocalendar/api/callback.ts",
+    "line": 93,
+    "verdict": "tp",
+    "note": "The request query location feeds the calendar API hostname after limited alias normalization. No host allowlist precedes this request."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-request-url",
+    "file": "packages/app-store/zohocrm/api/callback.ts",
+    "line": 66,
+    "verdict": "fp",
+    "note": "The callback rejects accounts origins outside a fixed exact Zoho HTTPS allowlist before appending the token path."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "unbounded-module-cache",
+    "file": "packages/i18n/server.ts",
+    "line": 79,
+    "verdict": "missed",
+    "note": "The server cache keeps the original locale and namespace in each key. A profile handler can pass an unenumerated locale string. The fallback normalizes the translation resource lookup only, leaving the cached instance key unbounded. The saved report marked it contextual, so the default scan missed it."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "apps/web/components/apps/AppPage.tsx",
+    "line": 321,
+    "verdict": "missed",
+    "note": "The app description iframe spreads frontmatter validated by getStaticProps.ts, whose schema retains only src. The app page renders the iframe without a title or another accessible name."
   }
 ]

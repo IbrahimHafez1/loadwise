@@ -422,5 +422,237 @@
     "line": 12,
     "verdict": "tp",
     "note": "unique index on id duplicates the primary key"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "packages/hoppscotch-common/src/components/collections/documentation/FolderItem.vue",
+    "line": 3,
+    "verdict": "tp",
+    "note": "The documentation folder toggle is attached to a plain div with no keyboard handler."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-clickable-non-interactive",
+    "file": "packages/hoppscotch-common/src/components/collections/documentation/RequestItem.vue",
+    "line": 2,
+    "verdict": "tp",
+    "note": "The request row selects a request on div click and has no keyboard activation."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "packages/hoppscotch-common/src/components/collections/documentation/MarkdownEditor.vue",
+    "line": 9,
+    "verdict": "tp",
+    "note": "The markdown textarea relies on a placeholder without a persistent programmatic label."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "packages/hoppscotch-common/src/components/collections/documentation/sections/CurlView.vue",
+    "line": 33,
+    "verdict": "tp",
+    "note": "The cURL language filter only names itself through the translated Search placeholder."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-missing-form-label",
+    "file": "packages/hoppscotch-common/src/components/gql/SchemaSearch.vue",
+    "line": 4,
+    "verdict": "tp",
+    "note": "The GraphQL schema search input has keyboard handling but only a placeholder for its label."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "packages/hoppscotch-sh-admin/src/components/users/Details.vue",
+    "line": 12,
+    "verdict": "tp",
+    "note": "The user photo img has neither alternative text nor an explicit decorative marker."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "packages/hoppscotch-backend/src/team-collection/team-collection.service.ts",
+    "line": 1444,
+    "verdict": "fp",
+    "note": "Each collection has distinct metadata and the CLI response expects its data field as a JSON string."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "packages/hoppscotch-common/src/helpers/import-export/import/openapi/index.ts",
+    "line": 309,
+    "verdict": "fp",
+    "note": "Each OpenAPI media example is serialized into its own imported request body."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "packages/hoppscotch-common/src/helpers/mockServer/exampleMockCollection.ts",
+    "line": 226,
+    "verdict": "fp",
+    "note": "Each example request is serialized once for the create-request mutation."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "packages/hoppscotch-common/src/helpers/teams/TeamListAdapter.ts",
+    "line": 85,
+    "verdict": "fp",
+    "note": "Serialization constructs the error message for a throw that exits pagination."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "packages/hoppscotch-common/src/lib/sync/collections/gqlCollections.sync.ts",
+    "line": 173,
+    "verdict": "fp",
+    "note": "The mutation requires a serialized body for each distinct GraphQL request."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "packages/hoppscotch-common/src/composables/useScrollerRef.ts",
+    "line": 98,
+    "verdict": "fp",
+    "note": "onBeforeUnmount removes the same scroll handler using the stored scroller element."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "async-callback-unhandled-rejection",
+    "file": "packages/hoppscotch-backend/src/main.ts",
+    "line": 120,
+    "verdict": "tp",
+    "note": "The process signal callback awaits Nest app.close with no handler for a shutdown rejection."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "async-callback-unhandled-rejection",
+    "file": "packages/hoppscotch-common/src/composables/whats-new.ts",
+    "line": 40,
+    "verdict": "fp",
+    "note": "The awaited release-note helper catches its fetch and JSON failures and resolves undefined, which the callback handles."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "packages/hoppscotch-common/src/helpers/teams/TeamsSearch.service.ts",
+    "line": 308,
+    "verdict": "tp",
+    "note": "A fetch starts per request from the team search result tree with no concurrency cap in the client."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/hoppscotch-selfhost-web/src/platform/auth/web/index.ts",
+    "line": 131,
+    "verdict": "fp",
+    "note": "The branch checks res.data and res.data.me before assigning the const alias used for the property read."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unguarded-boundary-access",
+    "file": "packages/hoppscotch-backend/src/mock-server/mock-server.service.ts",
+    "line": 370,
+    "verdict": "fp",
+    "note": "The code checks the length of JSON serialized from a typed collection list before indexing its first entry."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "list-query-overfetch",
+    "file": "packages/hoppscotch-backend/src/team-collection/team-collection.service.ts",
+    "line": 1405,
+    "verdict": "tp",
+    "note": "The collection tree export maps five TeamRequest properties. The unprojected query also loads mockExamples JSON, which the complete mapping omits."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "packages/hoppscotch-backend/tsconfig.json",
+    "line": 15,
+    "verdict": "tp",
+    "note": "The backend compiler config disables strict mode as well as strictNullChecks and noImplicitAny."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "packages/hoppscotch-backend/src/infra-config/infra-config.service.ts",
+    "line": 755,
+    "verdict": "tp",
+    "note": "The backend infrastructure config validation branch logs the failed key to console directly before returning a typed validation failure."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "ts-suppression-without-reason",
+    "file": "packages/hoppscotch-backend/src/access-token/access-token.service.spec.ts",
+    "line": 17,
+    "verdict": "tp",
+    "note": "The suppression before constructing the test service with mockPrisma is bare. The preceding ESLint directive only disables the lint rule."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "packages/hoppscotch-backend/src/infra-config/infra-config.service.ts",
+    "line": 588,
+    "verdict": "tp",
+    "note": "The infrastructure DTO is asserted through unknown to a string record before validation runs on that shape."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "packages/hoppscotch-cli/src/__tests__/functions/pre-request/getPreRequestMetrics.spec.ts",
+    "line": 1,
+    "verdict": "tp",
+    "note": "The test uses PreRequestMetrics and never references the co-imported RequestMetrics type."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "packages/hoppscotch-data/src/utils/akamai-eg.ts",
+    "line": 15,
+    "verdict": "tp",
+    "note": "The utility creates a TextDecoder and never reads its decoder binding."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-iframe-missing-title",
+    "file": "packages/hoppscotch-common/src/components/lenses/renderers/HTMLLensRenderer.vue",
+    "line": 97,
+    "verdict": "tp",
+    "note": "The user can show the HTML-response preview iframe, which has no title or accessible name."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "error-logged-without-stack",
+    "file": "packages/hoppscotch-common/src/composables/useScrollerRef.ts",
+    "line": 100,
+    "verdict": "tp",
+    "note": "The scroller initializer logs only the caught message, leaving no stack to diagnose failed setup."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/hoppscotch-backend/src/team/team.resolver.ts",
+    "line": 64,
+    "verdict": "missed",
+    "note": "The myTeams query declares a list return at line 110. The nested teamMembers field invokes getTeamMembers with the parent team ID. The method reads Prisma teamMember.findMany at team.service.ts:437, one query per team reaching the resolver."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/hoppscotch-backend/src/team/team.resolver.ts",
+    "line": 76,
+    "verdict": "missed",
+    "note": "The myTeams query declares a list return at line 110. The myRole field passes the parent team ID into getRoleOfUserInTeam. That calls getTeamMember at team.service.ts:380, which uses Prisma teamMember.findUnique at line 342."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/hoppscotch-backend/src/team/team-member.resolver.ts",
+    "line": 15,
+    "verdict": "missed",
+    "note": "Team.teamMembers returns a list. Each selected member.user calls findUserById with the parent member UID; user/user.service.ts:87 invokes Prisma user.findUniqueOrThrow."
   }
 ]

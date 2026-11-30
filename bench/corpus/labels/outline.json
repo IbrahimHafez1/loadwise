@@ -294,5 +294,133 @@
     "line": 1641,
     "verdict": "fp",
     "note": "later migration already drops search_queries_user_id"
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "server/collaboration/AwarenessIdentityExtension.ts",
+    "line": 82,
+    "verdict": "fp",
+    "note": "Serializes one claimed user ID for a diagnostic immediately before rejecting the message."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "server/models/helpers/DocumentHelper.tsx",
+    "line": 1114,
+    "verdict": "fp",
+    "note": "Compares the updated and round-tripped attributes for the current key, whose values change each pass."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "json-stringify-in-loop",
+    "file": "shared/editor/lib/ChangesetHelper.ts",
+    "line": 416,
+    "verdict": "fp",
+    "note": "Compares the old and new attributes for the current changeset nodes."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "node-event-listener-leak",
+    "file": "server/utils/ClusterManager.ts",
+    "line": 56,
+    "verdict": "fp",
+    "note": "One cluster bootstrap registers a process-lifetime handler for each of two distinct shutdown signals."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "app/components/Lightbox.tsx",
+    "line": 183,
+    "verdict": "tp",
+    "note": "The lightbox passes a new context value even when its panning state is unchanged."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "react-context-value-recreated",
+    "file": "app/scenes/Shared/index.tsx",
+    "line": 249,
+    "verdict": "tp",
+    "note": "The shared document tree and its settings are wrapped in a fresh context value on each render."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "async-callback-unhandled-rejection",
+    "file": "app/scenes/Document/components/MarkAsViewed.ts",
+    "line": 29,
+    "verdict": "tp",
+    "note": "The timer awaits document.view, whose store create sends a POST and allows the request rejection to propagate."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "app/models/Comment.ts",
+    "line": 282,
+    "verdict": "tp",
+    "note": "The reaction count determines how many network page fetches are started together after the first page."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "server/queues/tasks/UploadAttachmentsForImportTask.ts",
+    "line": 65,
+    "verdict": "fp",
+    "note": "A five-slot semaphore gates both the database lookup and upload for each item, with release in finally."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "async-callback-unhandled-rejection",
+    "file": "server/queues/HealthMonitor.ts",
+    "line": 67,
+    "verdict": "fp",
+    "note": "The awaited check catches Redis errors and timeouts and resolves an unhealthy result for the timer to handle."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "unbounded-promise-all",
+    "file": "app/hooks/useShareDataLoader.ts",
+    "line": 62,
+    "verdict": "fp",
+    "note": "Each of the two mutually exclusive branches pushes exactly three promises."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "server/onerror.ts",
+    "line": 86,
+    "verdict": "fp",
+    "note": "The console call is reachable only when ENVIRONMENT is test, and has an explicit test logging lint exception."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "app/editor/components/SuggestionsMenu.tsx",
+    "line": 1076,
+    "verdict": "tp",
+    "note": "The suggestion is cast through unknown to the generic renderer item type T without narrowing at the call site."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-viewport-zoom-disabled",
+    "file": "server/static/error.prod.html",
+    "line": 5,
+    "verdict": "tp",
+    "note": "The production server error page is a standalone document and specifies both user-scalable=no and maximum-scale=1.0."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "app/components/UserDialogs.tsx",
+    "line": 47,
+    "verdict": "fp",
+    "note": "The only action constructing this dialog offers Admin, Member and Viewer. Guest cannot reach this role-description switch."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "shared/editor/lib/markdown/serializer.ts",
+    "line": 587,
+    "verdict": "fp",
+    "note": "The serializer already escapes every backslash at the start of esc before the table-specific delimiter pass."
   }
 ]

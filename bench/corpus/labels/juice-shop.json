@@ -518,5 +518,93 @@
     "line": 247,
     "verdict": "fp",
     "note": "scoped to one user own passkeys"
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-img-missing-alt",
+    "file": "frontend/src/app/score-board/score-board.component.html",
+    "line": 41,
+    "verdict": "tp",
+    "note": "The one-pixel padding image omits the empty alt text appropriate for a spacer."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "tsconfig-strict-disabled",
+    "file": "frontend/tsconfig.base.json",
+    "line": 7,
+    "verdict": "tp",
+    "note": "The Angular frontend base compiler config disables strict mode and is inherited by the application config chain."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "stray-console",
+    "file": "server.ts",
+    "line": 730,
+    "verdict": "tp",
+    "note": "The server startup restoration promise sends its caught exception directly to console on the non-test runtime path."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "double-type-assertion",
+    "file": "data/datacache.ts",
+    "line": 14,
+    "verdict": "tp",
+    "note": "An empty object is double-cast to a record of ready challenge models, bypassing the required key initialization check. The adjacent comment confirms the initialization gap."
+  },
+  {
+    "pillar": "a11y",
+    "ruleId": "a11y-html-missing-lang",
+    "file": "frontend/src/assets/private/threejs-demo.html",
+    "line": 2,
+    "verdict": "tp",
+    "note": "The application serves this Easter egg document with a text title and no document language."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "path-traversal",
+    "file": "routes/vulnCodeFixes.ts",
+    "line": 83,
+    "verdict": "fp",
+    "note": "The handler returns early unless readFixes finds an entry from the on-disk directory listing with the corresponding filename prefix. The metadata read is constrained to keys with packaged fix files."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "path-traversal",
+    "file": "routes/vulnCodeSnippet.ts",
+    "line": 90,
+    "verdict": "fp",
+    "note": "The handler returns before reading metadata unless the key exists in the Map of coding challenge keys extracted from packaged source markers."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "escape-replace-incomplete",
+    "file": "lib/utils.ts",
+    "line": 41,
+    "verdict": "fp",
+    "note": "This substring comparison recognizes a spelling with literal quote escapes. Its caller also compares the unmodified spelling. The helper does not encode a string for a downstream parser."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "ssrf-redirect-bypass",
+    "file": "routes/profileImageUrlUpload.ts",
+    "line": 24,
+    "verdict": "tp",
+    "note": "The authenticated handler fetches the supplied image address and has no redirect policy or destination-time check."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "lib/insecurity.ts",
+    "line": 192,
+    "verdict": "fp",
+    "note": "The apparent PUT in this file updates an in-memory token store. This middleware does not register a state-changing HTTP route."
+  },
+  {
+    "pillar": "sec",
+    "ruleId": "express-cookie-auth-missing-csrf",
+    "file": "server.ts",
+    "line": 321,
+    "verdict": "tp",
+    "note": "Express installs the cookie parser and uses cookie-authenticated requests on state-changing routes without a dedicated CSRF check at the application boundary."
   }
 ]

@@ -270,5 +270,165 @@
     "line": 54,
     "verdict": "fp",
     "note": "test proxy code"
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-import",
+    "file": "packages/twenty-client-sdk/src/generate/genql/render/responseTypes/renderResponseTypes.ts",
+    "line": 10,
+    "verdict": "tp",
+    "note": "The response type generator imports GraphQLType but never refers to the symbol in type or runtime code."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "unused-local-variable",
+    "file": "packages/twenty-docs/scripts/generate-halftone-illustrations.mjs",
+    "line": 55,
+    "verdict": "tp",
+    "note": "The illustrations script declares TRANSPARENT_BG but nothing reads it."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "packages/twenty-server/src/engine/metadata-modules/view-field/exceptions/view-field.exception.ts",
+    "line": 63,
+    "verdict": "fp",
+    "note": "The view-field helper explicitly returns an optional descriptor. ViewFieldException supplies its generic label when no specific label is returned."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "packages/twenty-server/src/engine/metadata-modules/view-filter-group/exceptions/view-filter-group.exception.ts",
+    "line": 62,
+    "verdict": "fp",
+    "note": "The filter-group helper returns an optional descriptor. ViewFilterGroupException provides generic text for keys that lack a specific localized label."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "packages/twenty-server/src/engine/metadata-modules/view-filter/exceptions/view-filter.exception.ts",
+    "line": 60,
+    "verdict": "fp",
+    "note": "The filter helper returns an optional descriptor. ViewFilterException supplies its generic error text for unmapped keys."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "packages/twenty-server/src/engine/metadata-modules/view-group/exceptions/view-group.exception.ts",
+    "line": 61,
+    "verdict": "fp",
+    "note": "The group helper returns an optional descriptor. ViewGroupException handles omitted keys with its generic localized error text."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "packages/twenty-server/src/engine/metadata-modules/view-sort/exceptions/view-sort.exception.ts",
+    "line": 60,
+    "verdict": "fp",
+    "note": "The sort helper deliberately allows an undefined descriptor. ViewSortException supplies a generic localized fallback."
+  },
+  {
+    "pillar": "rel",
+    "ruleId": "switch-not-exhaustive",
+    "file": "packages/twenty-server/src/engine/metadata-modules/view/exceptions/view.exception.ts",
+    "line": 62,
+    "verdict": "fp",
+    "note": "The view helper deliberately allows an undefined descriptor. ViewException provides generic text for keys without a specific localized message."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/application/application.resolver.ts",
+    "line": 132,
+    "verdict": "fp",
+    "note": "The application logo resolver reads SERVER_URL through TwentyConfigService.get, which reads the in-memory config cache or environment. The URL helper only formats a string."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/application/connection-provider/application-connection-provider.resolver.ts",
+    "line": 69,
+    "verdict": "fp",
+    "note": "The provider logo resolver formats a URL with a cached or environment SERVER_URL via TwentyConfigService.get. The call does not read a database or make an HTTP request."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/user/user.resolver.ts",
+    "line": 407,
+    "verdict": "fp",
+    "note": "The server-admin-access field reads its configured workspace through TwentyConfigService.get. The method falls back to environment config instead of querying storage."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/user/user.resolver.ts",
+    "line": 424,
+    "verdict": "fp",
+    "note": "The impersonation-capability field reads the preloaded or environment workspace configuration through TwentyConfigService.get."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/user/user.resolver.ts",
+    "line": 443,
+    "verdict": "fp",
+    "note": "The matched call reads SUPPORT_DRIVER through TwentyConfigService.get, which uses cache or environment. Selecting this field does not query configuration storage."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/user/user.resolver.ts",
+    "line": 791,
+    "verdict": "fp",
+    "note": "The auto-login field reads its configured time window via an in-memory or environment getter, with no per-parent database query."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/workspace/workspace.resolver.ts",
+    "line": 514,
+    "verdict": "fp",
+    "note": "Checking Google auth combines a parent boolean with a cached or environment config value. The matched get call has no per-parent I/O."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/workspace/workspace.resolver.ts",
+    "line": 527,
+    "verdict": "fp",
+    "note": "Checking Microsoft auth combines a parent boolean with an in-memory or environment config flag."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/core-modules/workspace/workspace.resolver.ts",
+    "line": 535,
+    "verdict": "fp",
+    "note": "Checking password auth combines a parent boolean with a cached or environment config flag."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "graphql-n-plus-one-resolver",
+    "file": "packages/twenty-server/src/engine/metadata-modules/message-channel/resolvers/message-channel.resolver.ts",
+    "line": 118,
+    "verdict": "tp",
+    "note": "The myMessageChannels query returns a list. Requesting connectedAccount on email-group channels can issue a repository findOne for each parent channel, with no DataLoader in that path."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "unbounded-module-cache",
+    "file": "packages/twenty-server/src/engine/workspace-cache-storage/services/get-data-from-cache-with-recompute.service.ts",
+    "line": 84,
+    "verdict": "fp",
+    "note": "The cache-filling method has no callers in the pinned source, and its provider is not exported by the only module registering it."
+  },
+  {
+    "pillar": "maint",
+    "ruleId": "focused-test-committed",
+    "file": "packages/twenty-server/test/integration/graphql/suites/query-complexity/query-complexity.integration-spec.ts",
+    "line": 39,
+    "verdict": "tp",
+    "note": "The query-complexity integration suite uses it.only for the too-many-root-resolvers test, leaving its peer tests unfocused."
   }
 ]
