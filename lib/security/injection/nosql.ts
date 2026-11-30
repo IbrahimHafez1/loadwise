@@ -259,9 +259,16 @@ function reportWhere(value: Expression, context: SecurityRuleContext, contextual
   if (trace) reportTraced(context, value, ruleId, whereMessage(trace.label), trace, contextualReason);
 }
 
-function checkFilterObject(filter: ObjectLiteralExpression, context: SecurityRuleContext, contextualReason?: string) {
+function checkFilterObject(
+  filter: ObjectLiteralExpression,
+  context: SecurityRuleContext,
+  contextualReason?: string,
+  elementPredicate = false,
+) {
   for (const property of filter.properties) {
     const key = propertyKey(property);
+    // A scalar element comparison such as $eq binds a value rather than interpreting it as a filter.
+    if (elementPredicate && key?.startsWith('$') && !logicalOperators.has(key)) continue;
     if (ts.isSpreadAssignment(property)) {
       reportWhole(property.expression, context, contextualReason);
       continue;
@@ -306,7 +313,7 @@ function checkFieldCondition(nested: ObjectLiteralExpression, context: SecurityR
         : undefined;
     if (!expression) continue;
     const element = ts.skipOuterExpressions(expression);
-    if (ts.isObjectLiteralExpression(element)) checkFilterObject(element, context, contextualReason);
+    if (ts.isObjectLiteralExpression(element)) checkFilterObject(element, context, contextualReason, true);
     else reportValue(element, context, contextualReason);
   }
 }

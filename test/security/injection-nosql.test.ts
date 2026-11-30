@@ -48,6 +48,7 @@ test('known operator positions distinguish an element query from an equality val
     'User.find({ entries: { $elemMatch: { title: req.body.label } } });',
     'User.find({ entries: { $elemMatch: { title: { $eq: req.body.label } } } });',
     'User.find({ entries: { $eq: { title: req.body.label } } });',
+    'User.find({ entries: { $elemMatch: { $eq: req.body.label } } });',
     'User.find({ entries: { title: req.body.label } });',
   );
   assert.deepEqual(nosqlLines(source), [
