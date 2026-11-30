@@ -6,6 +6,7 @@
 // - webhook-missing-idempotency-check
 import { ts } from '../engine/compiler.js';
 import { isTestSource } from '../analysis/review-context.js';
+import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { enclosingRequestHandler } from './request-handlers.js';
 import { findRepeatOwner } from '../collections/repeated.js';
@@ -99,22 +100,10 @@ const ROUTER_PACKAGES = [
 const DATABASE_PACKAGES = [...SQL_QUERY_PACKAGES, 'mongoose', 'sequelize', 'typeorm', 'drizzle-orm', 'mongodb'];
 const WEBHOOK_PATH_RE = /webhook/i;
 const INSERT_METHODS = new Set(['create', 'createMany', 'insert', 'insertOne', 'insertMany', 'bulkCreate']);
-const DATABASE_READ_METHODS = new Set([
-  'find',
-  'findOne',
-  'findUnique',
-  'findFirst',
-  'findById',
-  'findByPk',
-  'findMany',
-  'findOneBy',
-  'exists',
-  'count',
-  'select',
-]);
 const INSERT_SQL_RE = /^\s*insert\b/i;
-const IDEMPOTENT_INSERT_SQL_RE = /\bon\s+(?:conflict|duplicate)\b|\binsert\s+ignore\b/i;
-const SELECT_SQL_RE = /^\s*(?:select|with)\b/i;
+const IDEMPOTENT_INSERT_SQL_RE = /\bon\s+conflict\s*\(\s*"?event_?id"?\s*\)\s+do\s+nothing\b/i;
+const eventIdFields = new Set(['eventId', 'event_id']);
+const drizzlePackages = ['drizzle-orm'];
 
 function propertyAccessCallee(call: CallExpression): PropertyAccessExpression | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
@@ -450,43 +439,71 @@ function isDatabaseCall(callee: PropertyAccessExpression, context: PerformanceRu
   return declaredInPackage(callee, context.checker, DATABASE_PACKAGES);
 }
 
+// Recognize the narrow Drizzle chain that inserts an event ID and ignores conflicts on that column.
+function hasEventConflictTarget(insert: CallExpression, context: PerformanceRuleContext): boolean {
+  const table = insert.arguments[0];
+  const values = chainedCall(insert, 'values');
+  const conflict = values && chainedCall(values, 'onConflictDoNothing');
+  const options = conflict?.arguments[0];
+  const row = values?.arguments[0];
+  if (
+    !table ||
+    !ts.isIdentifier(table) ||
+    !row ||
+    !ts.isObjectLiteralExpression(row) ||
+    !options ||
+    !ts.isObjectLiteralExpression(options)
+  )
+    return false;
+  const target = effectiveProperty(options, 'target');
+  if (!target || target === 'unknown' || !ts.isPropertyAssignment(target)) return false;
+  const column = ts.skipOuterExpressions(target.initializer);
+  if (
+    !ts.isPropertyAccessExpression(column) ||
+    !ts.isIdentifier(column.expression) ||
+    !eventIdFields.has(column.name.text)
+  )
+    return false;
+  const binding = context.checker.getSymbolAtLocation(table);
+  if (!binding || binding !== context.checker.getSymbolAtLocation(column.expression)) return false;
+  const value = effectiveProperty(row, column.name.text);
+  return !!value && value !== 'unknown' && (ts.isPropertyAssignment(value) || ts.isShorthandPropertyAssignment(value));
+}
+
+function chainedCall(call: CallExpression, method: string): CallExpression | undefined {
+  const member = call.parent;
+  if (!ts.isPropertyAccessExpression(member) || member.expression !== call || member.name.text !== method) return;
+  return ts.isCallExpression(member.parent) && member.parent.expression === member ? member.parent : undefined;
+}
+
 function isInsertWithoutConflictHandling(
   call: CallExpression,
   callee: PropertyAccessExpression,
   context: PerformanceRuleContext,
 ): boolean {
   if (!isDatabaseCall(callee, context)) return false;
-  if (INSERT_METHODS.has(callee.name.text)) return true;
+  if (INSERT_METHODS.has(callee.name.text))
+    return !(
+      callee.name.text === 'insert' &&
+      declaredInPackage(callee, context.checker, drizzlePackages) &&
+      hasEventConflictTarget(call, context)
+    );
   if (!SQL_QUERY_METHODS.has(callee.name.text)) return false;
   const sql = staticSqlText(call.arguments[0]);
   return !!sql && INSERT_SQL_RE.test(sql) && !IDEMPOTENT_INSERT_SQL_RE.test(sql);
 }
 
-function isDatabaseRead(
-  call: CallExpression,
-  callee: PropertyAccessExpression,
-  context: PerformanceRuleContext,
-): boolean {
-  if (!isDatabaseCall(callee, context)) return false;
-  if (DATABASE_READ_METHODS.has(callee.name.text)) return true;
-  const sql = SQL_QUERY_METHODS.has(callee.name.text) ? staticSqlText(call.arguments[0]) : undefined;
-  return !!sql && SELECT_SQL_RE.test(sql);
-}
-
-// The first insert the handler runs that no earlier database read could have guarded.
+// A prior lookup cannot enforce uniqueness across concurrent deliveries.
 function unguardedInsert(handler: FunctionWithBody, context: PerformanceRuleContext): CallExpression | undefined {
-  let readSeen = false;
-  let unguarded: CallExpression | undefined;
-  (function visit(node: Node): void {
-    if (unguarded) return;
+  function visit(node: Node): CallExpression | undefined {
+    if (ts.isFunctionLike(node)) return;
     if (ts.isCallExpression(node)) {
       const callee = propertyAccessCallee(node);
-      if (callee && isDatabaseRead(node, callee, context)) readSeen = true;
-      else if (callee && !readSeen && isInsertWithoutConflictHandling(node, callee, context)) unguarded = node;
+      if (callee && isInsertWithoutConflictHandling(node, callee, context)) return node;
     }
-    ts.forEachChild(node, visit);
-  })(handler.body);
-  return unguarded;
+    return ts.forEachChild(node, visit);
+  }
+  return visit(handler.body);
 }
 
 function webhookHandler(call: CallExpression): FunctionWithBody | undefined {
@@ -507,7 +524,7 @@ function checkWebhookIdempotency(call: CallExpression, context: PerformanceRuleC
   context.report(
     insert,
     'webhook-missing-idempotency-check',
-    `Webhook route \`${route.text}\` inserts a row without first checking whether the event was already handled. Providers deliver webhooks at least once, so a redelivery creates a duplicate. Store the event id under a unique constraint (or insert with a conflict clause) before applying the effect.`,
+    `Webhook route \`${route.text}\` inserts a row without a visible atomic event-id guard. Concurrent deliveries can both pass a lookup. Enforce a unique event ID and handle duplicate events before applying the effect.`,
     'The check may live in middleware or the insert may be keyed by the event id through a unique index; confirm before changing.',
   );
 }

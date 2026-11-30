@@ -736,7 +736,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 | <a id="unguarded-boundary-access"></a>[`unguarded-boundary-access`](docs/rules/reliability/unguarded-boundary-access.md)                                  | medium   | A nested property is read from outside input or a lookup that can be missing, so absent data throws a TypeError.                            |
 | <a id="unreachable-code"></a>[`unreachable-code`](docs/rules/reliability/unreachable-code.md)                                                             | medium   | Statements follow a return, throw, break or continue in the same block and never run.                                                       |
 | <a id="upload-without-size-limit"></a>[`upload-without-size-limit`](docs/rules/reliability/upload-without-size-limit.md)                                  | high     | A multer or Nest upload interceptor has no file size limit.                                                                                 |
-| <a id="webhook-missing-idempotency-check"></a>[`webhook-missing-idempotency-check`](docs/rules/reliability/webhook-missing-idempotency-check.md)          | medium   | A webhook route inserts rows without first checking whether the event was already processed.                                                |
+| <a id="webhook-missing-idempotency-check"></a>[`webhook-missing-idempotency-check`](docs/rules/reliability/webhook-missing-idempotency-check.md)          | medium   | A webhook route inserts rows without visible atomic deduplication by event ID.                                                              |
 
 <!-- loadwise:rules:end -->
 
