@@ -30,7 +30,7 @@ fs.writeFileSync(path.join(workspace, 'package.json'), JSON.stringify({ workspac
 fs.writeFileSync(path.join(member, 'package.json'), JSON.stringify({ name: 'workspace-app' }));
 fs.writeFileSync(
   path.join(localPackage, 'package.json'),
-  JSON.stringify({ name: 'loadwise', version: '0.6.1', bin: { loadwise: 'checker.js' } }),
+  JSON.stringify({ name: 'loadwise', version: expectedVersion.split('-', 1)[0], bin: { loadwise: 'checker.js' } }),
 );
 fs.writeFileSync(localCli, '');
 assert.equal(await projectCli(member), fs.realpathSync(localCli));
