@@ -11,7 +11,7 @@
 // frontend-render-perf.ts adds react-component-defined-in-component and angular-ngfor-missing-trackby.
 // Every rule rests on where a name comes from (its import), never on the name alone.
 import { ts } from '../engine/compiler.js';
-import { effectCleanup, effectDisposes, releases, type EffectCleanup } from './effect-cleanup.js';
+import { effectCleanup, effectDisposes, mayExit, releases, type EffectCleanup } from './effect-cleanup.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { declaredInPackage, initializerOf, packageOf, propertyName } from '../schema/ts-helpers.js';
 import { checkComponentInComponent, checkNgForTrackBy, isFunctionNode } from './frontend-render-perf.js';
@@ -537,7 +537,7 @@ function angularTeardown(classNode: ClassDeclaration, checker: CheckerAdapter): 
     }
     if (!ts.isMethodDeclaration(member) || propertyName(member) !== 'ngOnDestroy') continue;
     for (const statement of member.body?.statements ?? []) {
-      if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) break;
+      if (mayExit(statement)) break;
       if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
       const callee = statement.expression.expression;
       if (!ts.isPropertyAccessExpression(callee)) continue;

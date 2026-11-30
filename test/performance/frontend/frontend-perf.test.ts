@@ -176,6 +176,15 @@ export function Panel(onA: EventListener, onB: EventListener, flag: boolean) {
   );
 });
 
+test('a conditional disposer must release the interval on either branch', () => {
+  const effect = (alternative: string) => `${REACT_IMPORT}export function Panel(flag: boolean) {
+    useEffect(() => { const id = setInterval(() => {}, 1);
+      return flag ? () => clearInterval(id) : ${alternative};
+    }, [flag]); }`;
+  assert.equal(only(effect('undefined'), 'react-missing-cleanup').length, 1);
+  assert.equal(only(effect('() => clearInterval(id)'), 'react-missing-cleanup').length, 0);
+});
+
 test('react-fetch-in-effect-no-abort is firm with dependencies and contextual with an empty array', () => {
   const withDeps = `${REACT_IMPORT}export function A(p: { id: string }) { useEffect(() => { fetch('/x/' + p.id); }, [p.id]); return null; }`;
   const once = `${REACT_IMPORT}export function A() { useEffect(() => { const load = async () => { await fetch('/x'); }; load(); }, []); return null; }`;

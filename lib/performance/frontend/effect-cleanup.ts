@@ -70,35 +70,48 @@ export function releases(acquisition: Node, method: string, release: Expression,
 
 export interface EffectCleanup {
   lastEarlyReturn: number;
-  opaque: boolean;
-  expressions: Expression[];
+  // An undefined branch delegates cleanup to an opaque helper.
+  branches: (Expression[] | undefined)[];
+}
+
+export function mayExit(node: Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  return (
+    ts.isReturnStatement(node) ||
+    ts.isThrowStatement(node) ||
+    (ts.forEachChild(node, (child) => mayExit(child) || undefined) ?? false)
+  );
+}
+
+function returnedDisposers(expression: Expression): EffectCleanup['branches'] {
+  const disposer = ts.skipOuterExpressions(expression);
+  if (ts.isConditionalExpression(disposer))
+    return [...returnedDisposers(disposer.whenTrue), ...returnedDisposers(disposer.whenFalse)];
+  if (!ts.isArrowFunction(disposer) && !ts.isFunctionExpression(disposer)) {
+    const opaque =
+      (ts.isIdentifier(disposer) && disposer.text !== 'undefined') ||
+      ts.isCallExpression(disposer) ||
+      ts.isPropertyAccessExpression(disposer);
+    return [opaque ? undefined : []];
+  }
+  if (!ts.isBlock(disposer.body)) return [[disposer.body]];
+  const expressions: Expression[] = [];
+  for (const statement of disposer.body.statements) {
+    if (ts.isExpressionStatement(statement)) expressions.push(statement.expression);
+    if (ts.isReturnStatement(statement) && statement.expression) expressions.push(statement.expression);
+    if (mayExit(statement)) break;
+  }
+  return [expressions];
 }
 
 export function effectCleanup(body: Node): EffectCleanup {
-  const cleanup: EffectCleanup = { lastEarlyReturn: -1, opaque: false, expressions: [] };
-  if (!ts.isBlock(body)) return cleanup;
-  const final = body.statements.at(-1);
-  if (!final || !ts.isReturnStatement(final) || !final.expression) return cleanup;
+  let lastEarlyReturn = -1;
+  const final = ts.isBlock(body) && body.statements.at(-1);
+  if (!final || !ts.isReturnStatement(final) || !final.expression) return { lastEarlyReturn, branches: [[]] };
   walkSkippingFunctions(body, (node) => {
-    if (ts.isReturnStatement(node) && node !== final)
-      cleanup.lastEarlyReturn = Math.max(cleanup.lastEarlyReturn, node.pos);
+    if (ts.isReturnStatement(node) && node !== final) lastEarlyReturn = Math.max(lastEarlyReturn, node.pos);
   });
-  const disposer = ts.skipOuterExpressions(final.expression);
-  if (!ts.isArrowFunction(disposer) && !ts.isFunctionExpression(disposer)) {
-    // A helper can own the resource even if its implementation is outside this callback.
-    cleanup.opaque = !ts.isIdentifier(disposer) || disposer.text !== 'undefined';
-  } else if (!ts.isBlock(disposer.body)) cleanup.expressions.push(disposer.body);
-  else
-    for (const statement of disposer.body.statements) {
-      if (ts.isExpressionStatement(statement)) cleanup.expressions.push(statement.expression);
-      if (ts.isReturnStatement(statement) && statement.expression) cleanup.expressions.push(statement.expression);
-      let canExit = false;
-      walkSkippingFunctions(statement, (node) => {
-        if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) canExit = true;
-      });
-      if (canExit) break;
-    }
-  return cleanup;
+  return { lastEarlyReturn, branches: returnedDisposers(final.expression) };
 }
 
 export function effectDisposes(
@@ -106,5 +119,5 @@ export function effectDisposes(
   site: Node,
   matches: (expression: Expression) => boolean,
 ): boolean {
-  return site.end > cleanup.lastEarlyReturn && (cleanup.opaque || cleanup.expressions.some(matches));
+  return site.end > cleanup.lastEarlyReturn && cleanup.branches.every((branch) => !branch || branch.some(matches));
 }
