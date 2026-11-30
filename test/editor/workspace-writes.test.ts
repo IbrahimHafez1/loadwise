@@ -235,17 +235,17 @@ test('a replacement duplicate group cannot inherit a stale occurrence dismissal'
   const ruleId = 'a11y-img-missing-alt';
   for (const sharedContext of [false, true]) {
     const store = createDismissals(root, options);
-    function scan(names: string[]) {
+    function scan(names: string[], header = '') {
       const sections = names.map((name) => [
         'function ' + name + '() {',
         ...(sharedContext ? ['  // same adjacent code'] : []),
         '  return <img src="icon" />;',
         '}',
       ]);
-      fs.writeFileSync(path.join(root, file), sections.flat().join('\n'));
+      fs.writeFileSync(path.join(root, file), header + sections.flat().join('\n'));
       const findings = sections.map((section, index) => ({
         file,
-        line: index * section.length + section.length - 1,
+        line: header.split('\n').length - 1 + index * section.length + section.length - 1,
         column: 3,
         ruleId,
         message: 'Missing alt',
@@ -258,6 +258,7 @@ test('a replacement duplicate group cannot inherit a stale occurrence dismissal'
     const [first] = scan(['A', 'B']);
     await store.add(first.anchor.dismissal);
     assert.equal(scan(['A', 'B']).length, 1);
+    assert.equal(scan(['A', 'B'], '// unrelated header\n').length, 1);
     assert.equal(scan(['B']).length, 1);
     assert.equal(scan(['B', 'C']).length, 2);
     await store.remove(store.entries());

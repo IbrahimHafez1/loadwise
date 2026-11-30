@@ -419,17 +419,18 @@ function identifyOccurrences(
       flaggedLineText(file, line + 1, options, savedLines),
     ]),
   );
-  // Repeated surrounding code cannot identify a site after an edit. In this case a changed
-  // source snapshot reopens the findings rather than transferring a dismissal.
-  let snapshot = '';
+  const groupHash = createHash('sha256').update(JSON.stringify(contexts));
   if (new Set(contexts).size < matches.length) {
+    // The intervening source distinguishes otherwise identical sites in separate scopes, without
+    // binding the dismissal to unrelated lines above or below the matching group.
     const document = options.documentFor(file);
-    const text = document && !document.isDirty ? document.getText() : (savedLines.get(file) ?? []).join('\n');
-    snapshot = createHash('sha256').update(text).digest('hex');
+    const lineCount = document && !document.isDirty ? document.lineCount : (savedLines.get(file)?.length ?? 0);
+    const lastLine = Math.min(matches[matches.length - 1].line, lineCount);
+    for (let line = matches[0].line; line <= lastLine; line++) {
+      groupHash.update('\n').update(flaggedLineText(file, line, options, savedLines));
+    }
   }
-  const group = createHash('sha256')
-    .update(JSON.stringify([contexts, snapshot]))
-    .digest('hex');
+  const group = groupHash.digest('hex');
   for (const [index, anchor] of matches.entries()) {
     anchor.dismissal.occurrence = index + 1 + '/' + matches.length + '#' + group;
   }
