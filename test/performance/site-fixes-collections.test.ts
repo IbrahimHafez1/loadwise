@@ -456,6 +456,11 @@ test('sorted copy read at an end becomes a single reduce pass', (context) => {
       before: `return ${before};`,
       after: `return scores.reduce((${best}, value) => (value ${operator} ${best} ? value : ${best}), scores[0]);`,
     });
+    const sorted = new Function('scores', change.before);
+    const reduced = new Function('scores', change.after);
+    for (const scores of [[], [4, -3, 7], [-0, 0], [0, -0]]) {
+      assert.equal(reduced(scores), sorted(scores), before);
+    }
   }
 });
 
