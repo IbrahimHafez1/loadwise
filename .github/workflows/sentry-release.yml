@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing public Loadwise release tag (for example v0.6.2)
+        description: Backfill release and commits for a public tag (for example v0.6.2)
         type: string
         required: true
 
@@ -60,7 +60,7 @@ jobs:
         run: node ../automation/.github/scripts/sentry-release.mjs
   build:
     needs: verify
-    if: needs.verify.outputs.maps == 'true'
+    if: github.event_name == 'push' && needs.verify.outputs.maps == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -68,11 +68,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
+      - name: Match this tag push to the verified npm commit
+        env:
+          PUBLISHED_COMMIT: ${{ needs.verify.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$PUBLISHED_COMMIT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Build matching source maps
         run: |
           npm ci --ignore-scripts
@@ -89,12 +93,12 @@ jobs:
     needs: [verify, build]
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
-      (needs.build.result == 'success' || needs.verify.outputs.maps == 'false')
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Download this build's symbols
-        if: needs.verify.outputs.maps == 'true'
+        if: needs.build.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build.outputs.artifact }}
@@ -111,7 +115,7 @@ jobs:
           repo: ${{ github.repository }}
           previous_commit: ${{ needs.verify.outputs.previous }}
           commit: ${{ needs.verify.outputs.commit }}
-          sourcemaps: ${{ needs.verify.outputs.maps == 'true' && 'symbols' || '' }}
+          sourcemaps: ${{ needs.build.result == 'success' && 'symbols' || '' }}
           url_prefix: app:///dist
           inject: false
           disable_telemetry: true
