@@ -1945,6 +1945,20 @@ test('react-state-mutated-in-place orders inline receiver replacements around th
   );
 });
 
+test('react-state-mutated-in-place keeps a conditional method override until a replacement is proven', () => {
+  const work = 'const work = { rows: [1] };';
+  const override = 'work.rows.forEach = () => {};';
+  const replace = 'work.rows = [1];';
+  const run = 'work.rows.forEach(() => items.push(item)); setItems(items);';
+  assertMutationReports(
+    [`${work} if (item) { ${override} } ${replace} ${run}`, `${work} ${override} if (item) { ${replace} ${run} }`],
+    [
+      `${work} ${replace} if (item) { ${override} } ${run}`,
+      `${work} if (item) { ${override} } const restore = () => { ${replace} }; ${run}`,
+    ],
+  );
+});
+
 test('react-state-mutated-in-place keeps a ??= proof through a parenthesized setter', () => {
   const reports = (statements: string) =>
     stateReports('({ count: 1 })', `items.count ??= 1; ${statements} setItems(items);`);
@@ -1980,6 +1994,15 @@ test('react-state-mutated-in-place resolves a proven computed key before attribu
   assert.deepEqual(stateReports('({ rows: [0] })', sequence), mutationRule);
   const choose = "const key = item ? 'rows' : 'data'; items[key].push(item); setItems(items);";
   assert.deepEqual(stateReports('({ data: [0], get rows() { return [0]; } })', choose), []);
+});
+
+test('react-state-mutated-in-place follows proven computed keys through dictionary index signatures', () => {
+  const reads = [
+    ['<Record<string, number[]>>({ rows: [0] })', "const key = 'rows';"],
+    ['<Record<number, number[]>>({ 1: [0] })', 'const key = 1;'],
+  ];
+  for (const [state, key] of reads)
+    assert.deepEqual(stateReports(state, `${key} items[key].push(item); setItems(items);`), mutationRule, state);
 });
 
 test('react-state-mutated-in-place needs a built-in collection method', () => {

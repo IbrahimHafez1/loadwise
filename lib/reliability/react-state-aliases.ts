@@ -126,8 +126,16 @@ function getterRead(access: AccessExpression, checker: CheckerAdapter): boolean 
     if (name === undefined) return;
     const receiver = checker.getNonNullableType(checker.getTypeAtLocation(access.expression));
     member = checker.getPropertyOfType(receiver, name);
-    // Array elements have a numeric index type but usually no symbol for an individual index.
-    if (!member?.declarations?.length && !(isArrayIndexKey(name) && checker.isArrayType(receiver))) return;
+    // An indexed element need not have its own property symbol. Named accessors take priority over the index.
+    if (!member?.declarations?.length && !(isArrayIndexKey(name) && checker.isArrayType(receiver))) {
+      const numeric = String(Number(name)) === name;
+      const matchingIndex = checker
+        .getIndexInfosOfType(receiver)
+        .some(({ keyType }) =>
+          Boolean(keyType.flags & ts.TypeFlags.String || (numeric && keyType.flags & ts.TypeFlags.Number)),
+        );
+      if (!matchingIndex) return;
+    }
   } else {
     member = memberSymbol(access, checker);
   }

@@ -12,6 +12,7 @@ import { walkNodes } from './walk.js';
 import { isAccess } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
 import type {
+  BinaryExpression,
   Block,
   CallExpression,
   Expression,
@@ -167,8 +168,8 @@ function memberPath(access: AccessExpression, checker: CheckerAdapter): { root: 
   return { root, path: [...fields, member] };
 }
 
-// Preserve each assigned path, with only its standalone assignments kept as ordering evidence.
-type AssignedMembers = Map<string, ExpressionStatement[]>;
+// Preserve each assigned path and the writes that might override it.
+type AssignedMembers = Map<string, BinaryExpression[]>;
 const assignedMembersByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, Map<object, AssignedMembers>>>();
 
 function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<object, AssignedMembers> {
@@ -188,8 +189,7 @@ function assignedMembers(sourceFile: SourceFile, checker: CheckerAdapter): Map<o
     const key = JSON.stringify(member.path);
     let writes = members.get(key);
     if (!writes) members.set(key, (writes = []));
-    const value = outermostWrapper(node);
-    if (ts.isExpressionStatement(value.parent)) writes.push(value.parent);
+    writes.push(node);
   });
   membersByFile.set(sourceFile, assigned);
   return assigned;
@@ -203,20 +203,31 @@ function isAssignedMember(access: AccessExpression, checker: CheckerAdapter): bo
   if (!members) return false;
   const overrides = members.get(JSON.stringify(path));
   if (!overrides) return false;
-  const replacements: ExpressionStatement[][] = [];
-  for (let i = 1; i < path.length; i++) {
-    const writes = members.get(JSON.stringify(path.slice(0, i)));
-    if (writes) replacements.push(writes);
-  }
-  if (!replacements.length) return true;
-  // An assignment in a different block or a deferred function does not establish that the receiver was replaced
-  // between this override and the call.
+  if (path.length === 1) return true;
   const use = ts.findAncestor(access, (node) => (ts.isFunctionLike(node) ? 'quit' : ts.isStatement(node)));
-  if (!use) return false;
-  const override = overrides.findLast((write) => write.parent === use.parent && write.end <= use.pos);
-  if (!override) return false;
-  return !replacements.some((writes) =>
-    writes.some((write) => write.parent === use.parent && write.pos >= override.end && write.end <= use.pos),
+  if (!use) return true;
+  let replacement: ExpressionStatement | undefined;
+  for (let i = 1; i < path.length; i++) {
+    const writes = members.get(JSON.stringify(path.slice(0, i))) ?? [];
+    for (const write of writes) {
+      const statement = outermostWrapper(write).parent;
+      if (
+        ts.isExpressionStatement(statement) &&
+        statement.parent === use.parent &&
+        statement.end <= use.pos &&
+        (!replacement || statement.end > replacement.end)
+      )
+        replacement = statement;
+    }
+  }
+  if (!replacement) return true;
+  // A standalone replacement before this use clears earlier overrides on this execution path, including conditional
+  // ones. An assignment in another function does not share that source order.
+  const owner = ts.findAncestor(use, ts.isFunctionLike);
+  const replacementEnd = replacement.end;
+  return overrides.some(
+    (write) =>
+      (write.pos >= replacementEnd && write.pos < use.end) || ts.findAncestor(write, ts.isFunctionLike) !== owner,
   );
 }
 
