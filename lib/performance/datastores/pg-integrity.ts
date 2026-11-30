@@ -16,6 +16,15 @@ const transactionEnd = /^(?:end|abort|commit|rollback)(?: work| transaction)?(?:
 const savepoint =
   /^(?:savepoint|release(?: savepoint)?|rollback(?: work| transaction)? to(?: savepoint)?) [a-z_][a-z0-9_$]*$/i;
 
+// Even a SELECT can change session state through a function. Only rewrite a
+// fixed scalar projection with no table, function, or additional statement.
+const independentSelect = /^select\s+(?:[0-9]+|\$[1-9][0-9]*|null|true|false)\s*;?$/i;
+
+export function isSessionIndependentCheckoutQuery(call: CallExpression): boolean {
+  const argument = call.arguments[0];
+  return !!argument && ts.isStringLiteralLike(argument) && independentSelect.test(argument.text.trim());
+}
+
 function transactionControl(text: string) {
   // Restrict recognition to one command. A complete transaction submitted in
   // one query uses one connection, and COMMIT PREPARED can use another session.

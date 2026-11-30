@@ -13,6 +13,7 @@ import {
 } from './helpers.js';
 import { drizzleScopeUnverified, drizzleUnfilteredWrite } from './integrity-drizzle.js';
 import { eolOf, formatterNote, unitFor, wrapStatements } from './integrity-wrap.js';
+import { isSessionIndependentCheckoutQuery } from '../datastores/pg-integrity.js';
 import type {
   BindingName,
   Block,
@@ -45,7 +46,6 @@ type ScopedProperty = PropertyAssignment | ShorthandPropertyAssignment;
 
 const transactionStart = /^\s*(?:begin|start\s+transaction)\b/i;
 const transactionEnd = /^\s*(?:commit|rollback|end|abort)\b/i;
-const transactionControl = /^\s*(?:begin|start|commit|rollback|end|abort|savepoint|release|set\s+transaction)\b/i;
 
 // ---- pg-unreleased-checkout ----
 
@@ -67,9 +67,7 @@ function unreleasedCheckout({ node }: SiteFixInput): FixResult | undefined {
   if (!ts.isPropertyAccessExpression(access) || access.expression !== receiver || access.name.text !== 'query') return;
   const query = access.parent;
   if (!ts.isCallExpression(query) || query.expression !== access) return;
-  // A transaction command on a client nobody keeps has no meaningful pool.query() equivalent.
-  const [statement] = query.arguments;
-  if (statement && ts.isStringLiteralLike(statement) && transactionControl.test(statement.text)) return;
+  if (!isSessionIndependentCheckoutQuery(query)) return;
   return {
     edits: [{ start: receiver.getStart(), end: receiver.end, text: textOf(pool) }],
     note: '`pool.query()` checks out a connection for this one statement and releases it afterwards.',

@@ -11,7 +11,7 @@ related: [pool-created-per-request-or-item]
 
 ## What it flags
 
-A recognized pg, Prisma, MongoDB, Redis, S3, OpenAI, Anthropic or Stripe client/pool is created on a repeated path, or a chained pg checkout loses the client reference. Scope reuse to the right credentials and release checked-out clients.
+A chained node-postgres pool checkout loses the client reference after calling `query()`, so the client cannot be released. Loadwise offers a `pool.query()` rewrite only for a fixed, session-independent statement such as `SELECT 1`. For session-bound work, keep the same checked-out client through the operation and its cleanup. Release a clean client in `finally` and discard it if cleanup fails.
 
 ## Configuration
 
