@@ -131,8 +131,8 @@ const examples: Record<string, RuleExample> = {
     after: ["import { writeFile } from 'node:fs/promises';", 'await writeFile(path, text);'],
   },
   'unused-local-function': {
-    before: ['function obsolete() { return 0; }', 'export function total() { return 1; }'],
-    after: ['export function total() { return 1; }'],
+    before: ['function obsolete() { return 0; }', 'export function total() {', '  return 1;', '}'],
+    after: ['export function total() {', '  return 1;', '}'],
   },
   'unused-local-variable': {
     before: [
