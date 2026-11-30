@@ -19,6 +19,7 @@ Command help
   loadwise check --help             Scan scope, filters, and output
   loadwise fix --help               Fix selection and review modes
   loadwise agent --help             Agent setup, reports, and MCP
+  loadwise editor setup             Set up editor diagnostics (see editor --help)
   loadwise lsp [--stdio]            Start the editor language server
   loadwise report-fp --help         Report a false positive
 
@@ -86,6 +87,7 @@ async function main(args: readonly string[]): Promise<number> {
   if (command === 'explain') return (await import('../lib/shared/explain.js')).runExplain(rest);
   if (command === 'report-fp') return (await import('../lib/shared/report-fp.js')).runReportFp(rest);
   if (command === 'lsp') return (await import('../lib/editor/language-server.js')).runLanguageServer(rest);
+  if (command === 'editor') return (await import('../lib/editor/setup.js')).runEditor(rest);
   if (command === '--version' || command === '-v') {
     if (rest.length) throw new Error('Usage: loadwise --version');
     console.log(version);
@@ -118,6 +120,7 @@ const recognizedCommands = new Set([
   'explain',
   'report-fp',
   'lsp',
+  'editor',
   'agent',
   '--version',
   '-v',

@@ -9,6 +9,9 @@ permissions:
   contents: read
 
 jobs:
+  editor-package:
+    uses: ./.github/workflows/editor-package.yml
+
   pack-smoke:
     name: package smoke test
     runs-on: ubuntu-latest
@@ -24,7 +27,7 @@ jobs:
 
   release:
     name: release
-    needs: pack-smoke
+    needs: [pack-smoke, editor-package]
     runs-on: ubuntu-latest
     # Only the npm OIDC token; the job that runs dependencies and tests cannot write to the repository.
     permissions:
@@ -83,17 +86,36 @@ jobs:
           until npm view "loadwise@${GITHUB_REF_NAME#v}" version > /dev/null 2>&1; do
             sleep 30
           done
+      - name: Download the verified editor packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: loadwise-*.vsix
+          path: ${{ runner.temp }}/editor-assets
+          merge-multiple: true
+          skip-decompress: true
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A re-run after a later step failed finds the release already created.
+          assets=()
+          for platform in linux darwin win32; do
+            for arch in x64 arm64; do
+              file="$RUNNER_TEMP/editor-assets/loadwise-${GITHUB_REF_NAME#v}-$platform-$arch.vsix"
+              test -s "$file"
+              assets+=("$file")
+            done
+          done
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            echo "The $GITHUB_REF_NAME release already exists"
+            existing=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+            for file in "${assets[@]}"; do
+              if ! grep -Fxq "$(basename "$file")" <<< "$existing"; then
+                gh release upload "$GITHUB_REF_NAME" "$file"
+              fi
+            done
           elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            gh release create "$GITHUB_REF_NAME" --generate-notes --prerelease
+            gh release create "$GITHUB_REF_NAME" --generate-notes --prerelease "${assets[@]}"
           else
-            gh release create "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" --generate-notes "${assets[@]}"
           fi
       # Workflows pin the Action as `uses: IbrahimHafez1/loadwise@v0`, so a stable 0.x release moves that tag.
       - name: Move the v0 Action tag
