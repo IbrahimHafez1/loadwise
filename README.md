@@ -4,6 +4,8 @@
 
 **[npm package](https://www.npmjs.com/package/loadwise)** · **[Documentation](https://loadwise.mintlify.app/)** · **[Accuracy Scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md)** · **[Sponsor](https://github.com/sponsors/IbrahimHafez1)**
 
+[Quick Start](#install--quick-start) · [Commands](#commands) · [GitHub Action](#github-action) · [AI Agents & Editor](#use-with-ai-coding-agents) · [Rule Reference](#full-rule--checker-reference) · [Sponsors](#sponsors)
+
 You already run `tsc`, ESLint, and CI. None of them stop a pull request that starts a PostgreSQL transaction on a connection pool and accidentally sends `BEGIN`, `UPDATE`, and `COMMIT` to different connections:
 
 ```ts
@@ -404,6 +406,11 @@ Settings go in the client's `initializationOptions` or its `loadwise` configurat
 | `cli`      | `""`        | Absolute path to another `dist/bin/loadwise.js`, such as a development build  |
 | `severity` | `"default"` | `error`, `warning`, `information` or `hint` shows every finding at that level |
 | `codeLens` | `true`      | Show the Apply fix and Dismiss code lenses                                    |
+
+## Full Rule & Checker Reference
+
+<details>
+<summary><strong>Expand all 5 checker references (Performance, Reliability, Maintainability, Security, Accessibility)</strong></summary>
 
 # Performance checker
 
@@ -1033,9 +1040,15 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 
 <!-- loadwise:rules:end -->
 
+</details>
+
 # Verification and development
 
-[PERFORMANCE.md](PERFORMANCE.md) has the scan-time and memory measurements, and the [corpus rule scorecard](bench/corpus/scorecard.md) the measured precision and recall per rule. To develop Loadwise itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
+[PERFORMANCE.md](https://github.com/IbrahimHafez1/loadwise/blob/main/PERFORMANCE.md) has the scan-time and memory measurements, and the [corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md) the measured precision and recall per rule. To develop Loadwise itself, see [CONTRIBUTING.md](https://github.com/IbrahimHafez1/loadwise/blob/main/CONTRIBUTING.md).
+
+# Sponsors
+
+Error monitoring, uptime checks, and scheduled-job monitoring for Loadwise are sponsored by **[Sentry](https://sentry.io)** through the Sentry Open Source Program.
 
 # License
 
