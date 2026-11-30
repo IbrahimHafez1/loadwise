@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import { ts } from '../../performance/engine/compiler.js';
 import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
 import { libraryFunction } from './shared.js';
@@ -32,6 +33,16 @@ function keyBinding(argument: Expression, context: SecurityRuleContext): Node | 
   if (!declaration) return;
   if (ts.isImportSpecifier(declaration) || ts.isImportClause(declaration)) return declaration;
   if (ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const) return declaration;
+}
+
+const sourceHashes = new WeakMap<SourceFile, string>();
+
+export function signingSourceHash(sourceFile: SourceFile) {
+  const existing = sourceHashes.get(sourceFile);
+  if (existing) return existing;
+  const digest = hash('sha256', sourceFile.text);
+  sourceHashes.set(sourceFile, digest);
+  return digest;
 }
 
 const algorithmsByFile = new WeakMap<SourceFile, Map<Node, Set<string | undefined>>>();

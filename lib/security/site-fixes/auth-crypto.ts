@@ -10,6 +10,7 @@ import {
   requireReview,
 } from '../../performance/site-fixes/helpers.js';
 import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
+import { signingSourceHash } from '../auth-crypto/signing-algorithm.js';
 import { nameText } from '../exposure/literals.js';
 import type { CallExpression, Node, PropertyAssignment, SourceFile } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
@@ -63,9 +64,9 @@ function bcryptCostFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
-function jwtVerifyFix({ finding, node, text }: SiteFixInput): FixResult | undefined {
+function jwtVerifyFix({ finding, node, text, sourceFile }: SiteFixInput): FixResult | undefined {
   const call = node && calleeCall(node);
-  if (!call || text === undefined) return;
+  if (!call || text === undefined || !sourceFile || finding.signingSourceHash !== signingSourceHash(sourceFile)) return;
   if (calleeName(call) !== 'verify' || call.arguments.length < 2) return;
   const algorithm = finding.signingAlgorithm;
   if (typeof algorithm !== 'string' || !/^(?:HS|RS|PS|ES)(?:256|384|512)$/.test(algorithm)) return;

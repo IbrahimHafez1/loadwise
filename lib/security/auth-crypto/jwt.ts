@@ -3,7 +3,7 @@
 import { calleeName } from '../../performance/analysis/call-syntax.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { isEffectivelySet, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import { signingAlgorithm } from './signing-algorithm.js';
+import { signingAlgorithm, signingSourceHash } from './signing-algorithm.js';
 import { importedFrom } from '../bindings.js';
 import {
   fileMentions,
@@ -361,7 +361,7 @@ function checkJwtVerify(call: CallExpression, context: SecurityRuleContext) {
     'jwt-verify-without-algorithms',
     messages.verify,
     reason,
-    algorithm ? { signingAlgorithm: algorithm } : undefined,
+    algorithm ? { signingAlgorithm: algorithm, signingSourceHash: signingSourceHash(context.sourceFile) } : undefined,
   );
 }
 

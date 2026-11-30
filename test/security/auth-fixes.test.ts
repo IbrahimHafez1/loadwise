@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { assertReportedWithoutFix, scanWithFixes, onlyChange, withSecurity } from '../performance/site-fix-helpers.js';
 import { stubs } from './helpers.js';
 import { fixOf, lineOf } from '../types/finding-fix.js';
+import authFixes from '../../lib/security/site-fixes/auth-crypto.js';
 import { parseReport } from '../types/cli-report.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -123,6 +124,25 @@ test('jwt-verify-without-algorithms pins the algorithm the same key signs with',
     before: 'export const check = (token: string) => jwt.verify(token, secret);',
     after: "export const check = (token: string) => jwt.verify(token, secret, { algorithms: ['HS512'] });",
   });
+});
+
+test('changed signing code invalidates a previously inferred verification algorithm', (context) => {
+  const source = [
+    "import jwt from 'jsonwebtoken';",
+    'declare const key: string;',
+    'jwt.sign({}, key, { algorithm: "HS512" });',
+    'jwt.verify(token, key);',
+  ].join('\n');
+  const [finding] = fixesFor(context, 'jwt-verify-without-algorithms', source);
+  assert.ok(fixOf(finding));
+  const text = source.replace('HS512', 'HS256');
+  const sourceFile = ts.createSourceFile('app.ts', text, ts.ScriptTarget.Latest, true);
+  const last = sourceFile.statements.at(-1);
+  assert.ok(last && ts.isExpressionStatement(last) && ts.isCallExpression(last.expression));
+  assert.equal(
+    authFixes[finding.ruleId]({ finding, text, sourceFile, node: last.expression.expression, load: () => null }),
+    undefined,
+  );
 });
 
 test('jwt-verify-without-algorithms assumes HS256 when sign names no algorithm and extends existing options', (context) => {
