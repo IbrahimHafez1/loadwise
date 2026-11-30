@@ -226,4 +226,12 @@ test('the edit hook resolves equivalent workspace and file paths without followi
   const outside = makeProject(context, FAKE_WITH_FINDINGS);
   fs.symlinkSync(outside, path.join(root, 'external'), 'junction');
   assert.equal(runHook(root, 'external/src/a.ts').stdout, '');
+
+  const dependency = path.join(root, 'node_modules', 'nested');
+  fs.mkdirSync(path.join(dependency, 'src'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'src/a.ts'), path.join(dependency, 'src/a.ts'));
+  fs.mkdirSync(path.join(dependency, 'node_modules/.bin'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'node_modules/.bin/loadwise'), path.join(dependency, 'node_modules/.bin/loadwise'));
+  fs.symlinkSync(dependency, path.join(links, 'dependency'), 'junction');
+  assert.equal(runHook(root, path.join(links, 'dependency/src/a.ts')).stdout, '');
 });

@@ -117,6 +117,7 @@ function main() {
   // The client can send the folder and the edited file through different spellings of one path.
   const workspaceRoot = fs.realpathSync.native(suppliedRoot);
   const absoluteFile = fs.realpathSync.native(suppliedFile);
+  if (path.relative(workspaceRoot, absoluteFile).split(path.sep).includes('node_modules')) return;
   const local = findLocalBinary(path.dirname(absoluteFile), workspaceRoot);
   if (!local) return;
   const relativeFile = path.relative(local.projectRoot, absoluteFile);
