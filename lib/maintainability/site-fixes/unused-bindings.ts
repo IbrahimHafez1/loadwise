@@ -265,12 +265,16 @@ const durableModuleMarkers = new WeakMap<SourceFile, boolean>();
 function hasDurableModuleMarker(sourceFile: SourceFile): boolean {
   const cached = durableModuleMarkers.get(sourceFile);
   if (cached !== undefined) return cached;
-  // Bound imports and export modifiers can be removed by another fix in the same batch.
+  // Use only markers that do not expose bindings another unused-code fix could remove.
   const marked = sourceFile.statements.some(
     (statement) =>
       (ts.isImportDeclaration(statement) && !statement.importClause) ||
-      ts.isExportDeclaration(statement) ||
-      ts.isExportAssignment(statement),
+      (ts.isExportDeclaration(statement) &&
+        !statement.isTypeOnly &&
+        !statement.moduleSpecifier &&
+        !!statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.length === 0),
   );
   durableModuleMarkers.set(sourceFile, marked);
   return marked;

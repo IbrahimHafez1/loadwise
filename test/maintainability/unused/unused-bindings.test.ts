@@ -516,10 +516,12 @@ test('batch fixes preserve import.meta when the other module marker can be delet
   const value = path.join(root, 'value-import.ts');
   const bare = path.join(root, 'bare-import.ts');
   const exported = path.join(root, 'explicit-export.ts');
+  const forwarded = path.join(root, 'forwarded-type.ts');
   fs.writeFileSync(typeOnly, "import type { Unused } from './dependency.js';\n" + source);
   fs.writeFileSync(value, "import { unusedValue } from './dependency.js';\n" + source);
   fs.writeFileSync(bare, "import './dependency.js';\n" + source);
   fs.writeFileSync(exported, source + 'export {};\n');
+  fs.writeFileSync(forwarded, "export type { Unused } from './dependency.js';\n" + source);
   const fix = (mode: string) => {
     const run = spawnSync(process.execPath, [cli, 'fix', mode, 'maint', '--no-verify-types'], {
       cwd: root,
@@ -533,7 +535,8 @@ test('batch fixes preserve import.meta when the other module marker can be delet
   assert.doesNotMatch(fs.readFileSync(exported, 'utf8'), /function unused/);
   fix('--all');
   assert.equal(fs.readFileSync(value, 'utf8'), source);
-  for (const file of [typeOnly, value, bare, exported]) {
+  assert.match(fs.readFileSync(forwarded, 'utf8'), /function unused/);
+  for (const file of [typeOnly, value, bare, exported, forwarded]) {
     assert.ok(ts.isExternalModule(ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)));
   }
 });
