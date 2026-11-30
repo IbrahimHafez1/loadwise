@@ -173,8 +173,10 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
     (filePath) => filePath.endsWith('.ts') && !filePath.endsWith('.d.ts') && !filePath.startsWith('examples/'),
   );
   assert.deepEqual(implTsSources, [], `npm pack should not include .ts sources: ${implTsSources.join(', ')}`);
-  const devOutput = packedPaths.filter((filePath) => /^dist\/(?:test|scripts|bench)\//.test(filePath));
-  assert.deepEqual(devOutput, [], `npm pack should not include tests, scripts or benchmarks: ${devOutput.join(', ')}`);
+  const devOutput = packedPaths.filter(
+    (filePath) => /^dist\/(?:test|scripts|bench|sentry)\//.test(filePath) || /^dist\/.*\.map$/.test(filePath),
+  );
+  assert.deepEqual(devOutput, [], `npm pack should not include development output: ${devOutput.join(', ')}`);
 });
 
 test('escapeCell escapes GitHub table delimiters while preserving inline Markdown', () => {

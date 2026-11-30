@@ -27,6 +27,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: node --test .github/scripts/*.test.mjs
       - run: npm run format:check
       - run: npm run lint
 

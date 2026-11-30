@@ -1,0 +1,78 @@
+name: Sentry release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      SENTRY_AUTH_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing public Loadwise release tag (for example v0.6.2)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  associate:
+    if: github.repository == 'IbrahimHafez1/loadwise'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out workflow helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: automation
+      - name: Require a published GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName --jq 'select(.isDraft == false) | .tagName')" = "$TAG"
+      - name: Check out release history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Verify npm publication and identify the commit range
+        id: metadata
+        working-directory: source
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node ../automation/.github/scripts/sentry-release.mjs
+      - name: Build matching source maps
+        if: steps.metadata.outputs.maps == 'true'
+        working-directory: source
+        run: |
+          npm ci --ignore-scripts
+          npm run build:sentry
+      - name: Associate published release
+        uses: getsentry/action-release@2e505a70ff06dac263413242aa3617fec90134e5 # v3.9.1
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: loadwise
+          SENTRY_PROJECT: loadwise-cli
+        with:
+          working_directory: source
+          release: ${{ steps.metadata.outputs.release }}
+          set_commits: ${{ steps.metadata.outputs.previous && 'manual' || 'skip' }}
+          repo: ${{ github.repository }}
+          previous_commit: ${{ steps.metadata.outputs.previous }}
+          commit: ${{ steps.metadata.outputs.commit }}
+          sourcemaps: ${{ steps.metadata.outputs.maps == 'true' && 'dist/sentry' || '' }}
+          url_prefix: app:///dist
+          inject: false
+          disable_telemetry: true
