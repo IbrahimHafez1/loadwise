@@ -258,10 +258,25 @@ test('npm resolves workspace declarations to local and hoisted packages', async 
   for (const key of ['alpha@2.0.0', 'shared@1.0.0'])
     assert.deepEqual(packages[key].manifestDirectories, [path.join(root, 'packages/app')]);
   assert.match(text.split('\n')[packages['alpha@2.0.0'].line - 1], /packages\/app\/node_modules\/alpha/);
-  const options = scanOptionsFor(context, { 'alpha@2.0.0': [vulnerability('GHSA-workspace')] });
+  const options = scanOptionsFor(context, {
+    'alpha@2.0.0': [
+      vulnerability('GHSA-workspace', {
+        affected: [
+          {
+            package: { ecosystem: 'npm', name: 'alpha' },
+            ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '2.0.1' }] }],
+          },
+        ],
+      }),
+    ],
+  });
   const { findings } = await scanDependencies(root, options);
   assert.equal(findings.length, 1);
   assert.equal(findings[0].file, path.join(root, 'packages/app/package.json'));
+  assert.equal(findings[0].line, 4);
+  assert.equal(findings[0].ruleId, 'dependency-known-vulnerability');
+  assert.match(findings[0].message, /Declaring project directories: packages\/app/);
+  assert.doesNotMatch(findings[0].message, /npm install/);
   assert.equal(findings[0].contextualReason, undefined);
 });
 
@@ -278,6 +293,23 @@ test('npm shrinkwrap has precedence, including when its format is unsupported', 
   }
   const root = project(context, { 'package-lock.json': npmLock, 'npm-shrinkwrap.json': '{"lockfileVersion":1}' });
   assert.throws(() => packagesOf(root), /npm-shrinkwrap\.json lockfileVersion 1/);
+});
+
+test('a workspace alias points to its declared key and avoids a root-level install command', async (context) => {
+  const manifest = { dependencies: { compat: 'npm:alpha@1.0.0' } };
+  const packages = { '': {}, 'packages/app': manifest, 'node_modules/compat': { name: 'alpha', version: '1.0.0' } };
+  const root = project(context, {
+    'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages }),
+    'packages/app/package.json': JSON.stringify(manifest, null, 2),
+  });
+  const options = scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-workspace-alias')] });
+  const { findings } = await scanDependencies(root, options);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, path.join(root, 'packages/app/package.json'));
+  assert.equal(findings[0].line, 3);
+  assert.equal(findings[0].ruleId, 'dependency-known-vulnerability');
+  assert.match(findings[0].message, /alias compat.*alpha@1\.0\.5.*packages\/app/);
+  assert.doesNotMatch(findings[0].message, /npm install/);
 });
 
 test('pnpm-lock.yaml v9 and v6 give packages, direct flags and dev-only reachability', (context) => {

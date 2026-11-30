@@ -133,18 +133,17 @@ function manifestNames(manifest: DependencyFields | undefined, fields: readonly 
   return new Set(fields.flatMap((field) => Object.keys(manifest?.[field] ?? {})));
 }
 
-function addPackage(
-  packages: Map<string, LockfilePackage>,
-  { name, version, direct, dev, line, manifestDirectories }: LockfilePackage,
-) {
+function addPackage(packages: Map<string, LockfilePackage>, entry: LockfilePackage) {
+  const { name, version, direct, dev, manifestDirectories } = entry;
   const key = `${name}@${version}`;
   const known = packages.get(key);
   if (!known) {
-    packages.set(key, { name, version, direct, dev, line, manifestDirectories: direct ? manifestDirectories : [] });
+    packages.set(key, { ...entry, manifestDirectories: direct ? manifestDirectories : [] });
     return;
   }
   known.dev = known.dev && dev;
-  if (direct && !known.direct) known.manifestDirectories = manifestDirectories;
+  if (direct) known.manifestDirectories = [...new Set([...known.manifestDirectories, ...manifestDirectories])];
+  if (entry.aliases) known.aliases = [...new Set([...(known.aliases ?? []), ...entry.aliases])];
   known.direct = known.direct || direct;
 }
 
@@ -205,6 +204,7 @@ function parsePackageLock(text: string, { root, filename }: ParseContext): Lockf
     addPackage(packages, {
       name,
       version: entry.version,
+      ...(name === installed[1] ? {} : { aliases: [installed[1]] }),
       direct: manifestDirectories.length > 0,
       dev: entry.dev === true,
       line: lines.get(location) ?? 1,

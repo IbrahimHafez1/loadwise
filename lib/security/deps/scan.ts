@@ -1,5 +1,6 @@
 // Scans a project's lockfile for packages with known vulnerabilities and reports one finding per
 // package@version.
+import path from 'node:path';
 import { findLockfile, readLockfilePackages, manifestLocation } from './lockfiles.js';
 import { findVulnerabilities } from './osv.js';
 import { severityLevel, highestSeverity, fixedVersion, withoutAliasDuplicates } from './advisory.js';
@@ -19,8 +20,19 @@ const overrideHints: Record<string, (name: string, fixed: string) => string> = {
   yarn: (name, fixed) => `add "resolutions": { "${name}": "${fixed}" } to package.json, then run yarn install`,
 };
 
-function fixAdvice({ name, direct }: LockfilePackage, fixed: string | undefined, manager: string) {
+function fixAdvice(
+  { name, direct, aliases, manifestDirectories }: LockfilePackage,
+  fixed: string | undefined,
+  { manager, filename }: Lockfile,
+) {
   if (!fixed) return 'No fixed version is published yet; review the advisories, or replace or remove the package.';
+  const owners = manifestDirectories.map(
+    (directory) => path.relative(path.dirname(filename), directory).split(path.sep).join('/') || '.',
+  );
+  const scope = owners.some((owner) => owner !== '.') ? ` Declaring project directories: ${owners.join(', ')}.` : '';
+  if (aliases?.length)
+    return `Review the npm alias ${aliases.join(', ')} and update its registry target to ${name}@${fixed}.` + scope;
+  if (scope) return `Update the declaration of ${name} to ${fixed} in each listed project.` + scope;
   return direct
     ? `Fix: ${installCommands[manager]} ${name}@${fixed}`
     : `Fix: transitive dependency; ${overrideHints[manager](name, fixed)}`;
@@ -41,7 +53,9 @@ function buildFinding(
   const advisories = withoutAliasDuplicates(vulnerabilities);
   const severity = highestSeverity(advisories.map(severityLevel));
   const fixed = fixedVersion(advisories, entry.name, entry.version);
-  const location = (entry.direct && manifestLocation(entry.manifestDirectories, entry.name)) || {
+  const declaredNames = [...(entry.aliases ?? []), entry.name];
+  const location = (entry.direct &&
+    declaredNames.map((name) => manifestLocation(entry.manifestDirectories, name)).find(Boolean)) || {
     file: lockfile.filename,
     line: entry.line,
   };
@@ -53,10 +67,16 @@ function buildFinding(
     ruleId,
     message:
       `${entry.name}@${entry.version} has ${advisories.length} known ${advisories.length === 1 ? 'vulnerability' : 'vulnerabilities'} ` +
-      `(${ids}), highest severity ${severity}. ${fixAdvice(entry, fixed, lockfile.manager)}`,
+      `(${ids}), highest severity ${severity}. ${fixAdvice(entry, fixed, lockfile)}`,
     severity,
     impactLevel: severity,
-    package: { name: entry.name, version: entry.version, direct: entry.direct, dev: entry.dev },
+    package: {
+      name: entry.name,
+      version: entry.version,
+      direct: entry.direct,
+      dev: entry.dev,
+      ...(entry.aliases && { aliases: entry.aliases }),
+    },
     fixedVersion: fixed,
     advisories: advisories.map((advisory) => ({
       id: advisory.id,
