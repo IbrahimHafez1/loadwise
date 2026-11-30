@@ -438,4 +438,16 @@ describe('MySQL online DDL', () => {
       assert.deepEqual(ruleIds(checkSql(fixed, { dialect: 'mysql' })), []);
     }
   });
+
+  test('withholds the edit when a SQL template contains a live JavaScript expression', () => {
+    const source = '  await queryRunner.query(`ALTER TABLE orders ADD COLUMN ${algorithm = COPY} TEXT`);';
+    const finding = {
+      file: 'migration.ts',
+      line: 1,
+      column: source.indexOf('ALTER TABLE') + 1,
+      ruleId: 'migration-mysql-table-copy',
+      message: '',
+    };
+    assert.equal(build(finding, source), undefined);
+  });
 });

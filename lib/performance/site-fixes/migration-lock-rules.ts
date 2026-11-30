@@ -207,7 +207,8 @@ function rewriteMysqlOptions(sql: string, separator: string): string | undefined
 }
 
 function onlineMysqlStatement(context: MigrationContext, note: string): FixResult | undefined {
-  const { statement } = context;
+  const { literal, statement } = context;
+  if (literal && ts.isTemplateExpression(literal)) return;
   if (!statement || /\/\*(?:!|M!)/i.test(statement.sql)) return;
   const createIndex = /^CREATE\s+(?:UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?INDEX\b/i.test(statement.masked);
   if (!createIndex && !/^ALTER\s+TABLE\b/i.test(statement.masked)) return;
