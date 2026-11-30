@@ -1,4 +1,5 @@
 import { ts } from '../performance/engine/compiler.js';
+import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
@@ -251,6 +252,7 @@ function normalized(text: string): string {
 // What a guard has to look at: the subject's own text, and for a lookup call such as `map.get(key)` also the
 // receiver and keys, because `map.has(key)` or `list.some(...)` guards it without ever repeating the call.
 interface GuardSubject {
+  checker: CheckerAdapter;
   text: string;
   lookup?: { receiver: string; keys: string };
   // For `req.body.user`: `'user' in req.body` guards it without ever repeating the read.
@@ -264,7 +266,7 @@ function memberOf(access: AccessExpression, sourceFile: SourceFile): GuardSubjec
   return ts.isStringLiteralLike(key) ? { receiver, name: key.text } : undefined;
 }
 
-function guardSubjectOf(subject: Expression, sourceFile: SourceFile): GuardSubject {
+function guardSubjectOf(subject: Expression, sourceFile: SourceFile): Omit<GuardSubject, 'checker'> {
   const text = normalized(subject.getText(sourceFile));
   const call = withoutParentheses(subject);
   if (isAccess(call)) return { text, member: memberOf(call, sourceFile) };
@@ -313,36 +315,58 @@ function matchesSubject(node: Node, subject: GuardSubject, sourceFile: SourceFil
   );
 }
 
+const nullish = ts.TypeFlags.Null | ts.TypeFlags.Undefined;
+
+function excludedNullish(
+  expression: Expression,
+  truthy: boolean,
+  subject: GuardSubject,
+  sourceFile: SourceFile,
+): number {
+  const value = withoutParentheses(expression);
+  if (matchesSubject(value, subject, sourceFile)) return truthy ? nullish : 0;
+  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken)
+    return excludedNullish(value.operand, !truthy, subject, sourceFile);
+  if (!ts.isBinaryExpression(value)) return 0;
+  const kind = value.operatorToken.kind;
+  if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken) {
+    const left = excludedNullish(value.left, truthy, subject, sourceFile);
+    const right = excludedNullish(value.right, truthy, subject, sourceFile);
+    // With a truthy AND or a falsy OR, both tests hold. Otherwise only exclusions shared by both paths hold.
+    return truthy === (kind === ts.SyntaxKind.AmpersandAmpersandToken) ? left | right : left & right;
+  }
+  const loose = kind === (truthy ? ts.SyntaxKind.ExclamationEqualsToken : ts.SyntaxKind.EqualsEqualsToken);
+  if (!loose && kind !== (truthy ? ts.SyntaxKind.ExclamationEqualsEqualsToken : ts.SyntaxKind.EqualsEqualsEqualsToken))
+    return 0;
+  const left = withoutParentheses(value.left);
+  const right = withoutParentheses(value.right);
+  const compared = matchesSubject(left, subject, sourceFile)
+    ? right
+    : matchesSubject(right, subject, sourceFile)
+      ? left
+      : undefined;
+  if (!compared) return 0;
+  if (compared.kind === ts.SyntaxKind.NullKeyword) return loose ? nullish : ts.TypeFlags.Null;
+  if (isUnshadowedGlobal(compared, 'undefined', subject.checker)) return loose ? nullish : ts.TypeFlags.Undefined;
+  return 0;
+}
+
 function provesPresence(
   expression: Expression,
   truthy: boolean,
   subject: GuardSubject,
   sourceFile: SourceFile,
 ): boolean {
-  const value = withoutParentheses(expression);
-  if (matchesSubject(value, subject, sourceFile)) return truthy;
-  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken)
-    return provesPresence(value.operand, !truthy, subject, sourceFile);
-  if (!ts.isBinaryExpression(value)) return false;
-  const kind = value.operatorToken.kind;
-  if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken) {
-    const eitherProves = truthy === (kind === ts.SyntaxKind.AmpersandAmpersandToken);
-    const left = provesPresence(value.left, truthy, subject, sourceFile);
-    return eitherProves
-      ? left || provesPresence(value.right, truthy, subject, sourceFile)
-      : left && provesPresence(value.right, truthy, subject, sourceFile);
-  }
-  // Loose null equality compares against both null and undefined.
-  const nonNull = truthy ? ts.SyntaxKind.ExclamationEqualsToken : ts.SyntaxKind.EqualsEqualsToken;
-  if (kind !== nonNull) return false;
-  return (
-    (value.right.kind === ts.SyntaxKind.NullKeyword && matchesSubject(value.left, subject, sourceFile)) ||
-    (value.left.kind === ts.SyntaxKind.NullKeyword && matchesSubject(value.right, subject, sourceFile))
-  );
+  return excludedNullish(expression, truthy, subject, sourceFile) === nullish;
 }
 
 function exitsEarly(statement: Statement): boolean {
   if (ts.isBlock(statement)) return statement.statements.some(exitsEarly);
+  if (ts.isTryStatement(statement))
+    return (
+      (!!statement.finallyBlock && exitsEarly(statement.finallyBlock)) ||
+      (exitsEarly(statement.tryBlock) && (!statement.catchClause || exitsEarly(statement.catchClause.block)))
+    );
   if (ts.isIfStatement(statement))
     return !!statement.elseStatement && exitsEarly(statement.thenStatement) && exitsEarly(statement.elseStatement);
   return (
@@ -379,6 +403,7 @@ function setsSubject(node: Node, subject: GuardSubject, sourceFile: SourceFile):
 }
 
 function establishes(root: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
+  if (ts.isParenthesizedExpression(root)) return establishes(root.expression, subject, sourceFile);
   if (ts.isBlock(root)) return root.statements.some((statement) => establishes(statement, subject, sourceFile));
   if (ts.isExpressionStatement(root)) return setsSubject(root.expression, subject, sourceFile);
   return setsSubject(root, subject, sourceFile);
@@ -403,7 +428,11 @@ function fallbackEstablishes(expression: Expression, subject: GuardSubject, sour
   if (kind === ts.SyntaxKind.QuestionQuestionEqualsToken || kind === ts.SyntaxKind.BarBarEqualsToken)
     return matchesSubject(withoutParentheses(value.left), subject, sourceFile);
   const isFallback = kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.QuestionQuestionToken;
-  return isFallback && matchesSubject(value.left, subject, sourceFile) && establishes(value.right, subject, sourceFile);
+  return (
+    isFallback &&
+    matchesSubject(withoutParentheses(value.left), subject, sourceFile) &&
+    establishes(value.right, subject, sourceFile)
+  );
 }
 
 function guardsLater(statement: Statement, subject: GuardSubject, sourceFile: SourceFile): boolean {
@@ -445,8 +474,13 @@ function isCaughtBy(parent: Node, child: Node): boolean {
 
 // An enclosing try/catch (inside the same function), an enclosing condition that checks the subject, or an
 // earlier `if (!subject) return` keeps absent data from reaching the read.
-function isGuarded(access: AccessExpression, subject: Expression, sourceFile: SourceFile): boolean {
-  const guardSubject = guardSubjectOf(subject, sourceFile);
+function isGuarded(
+  access: AccessExpression,
+  subject: Expression,
+  sourceFile: SourceFile,
+  checker: CheckerAdapter,
+): boolean {
+  const guardSubject = { ...guardSubjectOf(subject, sourceFile), checker };
   let insideSameFunction = true;
   for (let child: Node = access, parent = access.parent; parent; child = parent, parent = parent.parent) {
     if (insideSameFunction && isCaughtBy(parent, child)) return true;
@@ -573,7 +607,7 @@ function checkBoundaryAccess(sourceFile: SourceFile, file: string, checker: Chec
   walkNodes(sourceFile, (node: Node) => {
     if (!isAccess(node)) return;
     const risky = riskyAccess(node, checker, sourceFile);
-    if (!risky || isGuarded(node, risky.subject, sourceFile)) return;
+    if (!risky || isGuarded(node, risky.subject, sourceFile, checker)) return;
     const scope = ts.findAncestor(node, ts.isFunctionLike) ?? sourceFile;
     const key = `${scope.pos}:${scope.end}:${normalized(risky.subject.getText(sourceFile))}`;
     if (reported.has(key)) return;

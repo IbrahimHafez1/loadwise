@@ -177,7 +177,13 @@ test('requires a present value on the path that reaches the read', (context) => 
     'if (!req.body.user) return req.body.user.email;',
     'return req.body.user ?? req.body.user.email;',
     'if (!req.body.user && flag) return; return req.body.user.email;',
+    'if (req.body.user === null) return; return req.body.user.email;',
+    'if (!req.body.user) { try { throw Error(); } catch {} } return req.body.user.email;',
     'if (req.body.user == null) return; return req.body.user.email;',
+    'if (req.body.user === null || req.body.user === undefined) return; return req.body.user.email;',
+    'if (!req.body.user) { try { return; } finally {} } return req.body.user.email;',
+    'req.body.user || (req.body.user = { email: "" }); return req.body.user.email;',
+    '(registry.get("key")) || registry.set("key", { label: "" }); return registry.get("key").label;',
     'if (req.body.user != null) {} else return; return req.body.user.email;',
     'if (!req.body.user) { if (flag) return; else throw Error(); } return req.body.user.email;',
     'if (!req.body.user || flag) return; return req.body.user.email;',
@@ -185,8 +191,8 @@ test('requires a present value on the path that reaches the read', (context) => 
   const cases = statements.map((body, index) => `export function case${index}(req: Req, flag:boolean) { ${body} }`);
   const { findings } = analyze(context, cases.join('\n'), false);
   assert.deepEqual(
-    findings.map((finding) => finding.line),
-    cases.slice(0, 6).map((_, index) => prelude.split('\n').length + index),
+    findings.map((finding) => [finding.ruleId, finding.line]),
+    cases.slice(0, 8).map((_, index) => [ruleId, prelude.split('\n').length + index]),
   );
 });
 
