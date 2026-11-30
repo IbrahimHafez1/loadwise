@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { scanDependencies } from '../../lib/security/deps/scan.js';
 import { findLockfile, readLockfilePackages } from '../../lib/security/deps/lockfiles.js';
@@ -487,6 +488,7 @@ test('dependency upgrades clear every OSV interval and explicit affected version
     undefined,
   );
   for (const range of [
+    JSON.parse('null'),
     { type: 'SEMVER', events: [{ introduced: '0' }] },
     { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '2.5.0' }] },
     { type: 'GIT', events: [{ introduced: '0' }, { fixed: '2.0.0' }] },
@@ -541,4 +543,38 @@ test('numeric prerelease identifiers use npm SemVer ordering in upgrade suggesti
   });
   const report = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.5.0-rc.2': [advisory] }));
   assert.match(findingOfPackage(report.findings, 'alpha').message, /npm install alpha@1\.5\.0-rc\.10/);
+});
+
+test('fresh legacy advisory cache still reports findings without unsafe advice or network access', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const cache = cacheDirectory(context);
+  const now = Date.now();
+  const queries = Object.fromEntries(
+    ['alpha@1.0.0', 'beta@2.0.0', '@scope/gamma@3.0.0'].map((key) => [
+      key,
+      { at: now, ids: key === 'alpha@1.0.0' ? ['OLD'] : [] },
+    ]),
+  );
+  const old = {
+    id: 'OLD',
+    aliases: [],
+    severity: [],
+    withdrawn: false,
+    summary: 'existing record',
+    affected: [{ name: 'alpha', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.0' }] }] }],
+  };
+  fs.writeFileSync(
+    path.join(cache, 'osv-npm-v1.json'),
+    JSON.stringify({ queries, vulnerabilities: { OLD: { at: now, vulnerability: old } } }),
+  );
+  const report = await scanDependencies(root, {
+    cacheDirectory: cache,
+    now,
+    fetchImpl: async () => {
+      throw new Error('unexpected network request');
+    },
+  });
+  const finding = findingOfPackage(report.findings, 'alpha');
+  assert.match(finding.message, /OLD/);
+  assert.equal(finding.fixedVersion, undefined);
 });

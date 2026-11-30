@@ -12,7 +12,7 @@ interface Timeline {
 }
 
 function readTimeline(range: OsvRange): Timeline | undefined {
-  if (!['SEMVER', 'ECOSYSTEM'].includes(range.type) || !Array.isArray(range.events)) return;
+  if (!range || !['SEMVER', 'ECOSYSTEM'].includes(range.type) || !Array.isArray(range.events)) return;
   const boundaries: Boundary[] = [];
   const limits: string[] = [];
   for (const event of range.events) {
@@ -61,12 +61,14 @@ function fixedVersion(vulnerabilities: OsvVulnerability[], name: string, install
   const timelines: Timeline[] = [];
   const affectedVersions = new Set<string>();
   for (const advisory of vulnerabilities) {
-    const entries = advisory.affected.filter((entry) => entry.name === name);
+    if (!Array.isArray(advisory.affected)) return;
+    const entries = advisory.affected.filter((entry) => entry?.name === name);
     if (!entries.length) return;
     for (const { ranges, versions } of entries) {
-      if (versions !== undefined && !Array.isArray(versions)) return;
-      if (!ranges.length && !versions?.length) return;
-      for (const version of versions ?? []) {
+      // Older cached records did not retain explicit affected versions. Keep reporting the advisory until refresh.
+      if (!Array.isArray(versions) || !Array.isArray(ranges)) return;
+      if (!ranges.length && !versions.length) return;
+      for (const version of versions) {
         const normalized = semver.valid(version);
         if (!normalized) return;
         affectedVersions.add(normalized);
