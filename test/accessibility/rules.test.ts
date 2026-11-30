@@ -299,3 +299,33 @@ test('button type fix works on html text and rejects a position that is not a bu
   assert.equal(fixFixture(context, '<form>\n  <buttonish>Go</buttonish>\n</form>\n', 'page.html'), undefined);
   assert.equal(fixFixture(context, '<form>\n  <a>Go</a>\n</form>\n', 'page.html'), undefined);
 });
+
+test('aria-hidden-focus locates exposed native keyboard stops inside hidden subtrees', () => {
+  const target = 'a11y-aria-hidden-focus';
+  const samples = [
+    '<button type="button" aria-hidden="true">Close</button>',
+    '<section aria-hidden="true"><a href="/help">Help</a></section>',
+    '<div aria-hidden={true}><div aria-hidden="false"><input aria-label="Name" /></div></div>',
+  ];
+  for (const sample of samples)
+    assert.deepEqual(
+      check(sample).map(({ ruleId }) => ruleId),
+      [target],
+    );
+  for (const control of [
+    '<button disabled>Save</button>',
+    '<button tabIndex={-1}>Save</button>',
+    '<a>Help</a>',
+    '<input type="hidden" />',
+    '<span>Decoration</span>',
+    '<div inert><button>Save</button></div>',
+    '<div hidden><button>Save</button></div>',
+    '<fieldset disabled><button>Save</button></fieldset>',
+    '<button disabled={pending}>Save</button>',
+    '<button {...props}>Save</button>',
+    '<a href={url}>Help</a>',
+    '<Widget><button>Save</button></Widget>',
+  ])
+    assert.ok(!ruleIds('<div aria-hidden="true">' + control + '</div>').includes(target), control);
+  assert.ok(!ruleIds('<button aria-hidden={state}>Save</button>').includes(target));
+});

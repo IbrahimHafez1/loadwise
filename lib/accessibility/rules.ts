@@ -122,6 +122,49 @@ function isCertainlyHidden(element: MarkupElement): boolean {
   return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
 }
 
+const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
+
+function isNativeTabStop(element: MarkupElement): boolean {
+  const tabindex = attributeNamed(element, 'tabindex');
+  if (tabindex && (tabindex.value.kind !== 'static' || !/^\+?\d+$/.test(tabindex.value.text.trim()))) return false;
+  if (element.tagName === 'a') return staticAttributeText(element, 'href') !== undefined;
+  if (!tabbableControls.has(element.tagName) || hasAttribute(element, 'disabled')) return false;
+  if (element.tagName !== 'input') return true;
+  const type = attributeNamed(element, 'type');
+  return !type || (type.value.kind === 'static' && !['hidden', 'radio'].includes(type.value.text.trim().toLowerCase()));
+}
+
+function mayPreventTabFocus(element: MarkupElement): boolean {
+  return (
+    !element.isIntrinsic ||
+    element.hasSpreadAttributes ||
+    hasAttribute(element, 'hidden') ||
+    hasAttribute(element, 'inert') ||
+    hasAttribute(element, 'style') ||
+    element.tagName === 'template' ||
+    (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
+    (['dialog', 'details'].includes(element.tagName) && staticAttributeText(element, 'open') === undefined)
+  );
+}
+
+function hasStaticAriaHidden(element: MarkupElement): boolean {
+  return isStaticValue(element, 'aria-hidden', 'true');
+}
+
+function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleContext): Finding[] {
+  if (!isNativeTabStop(element) || mayPreventTabFocus(element)) return [];
+  if (!hasStaticAriaHidden(element) && !ancestors.some(hasStaticAriaHidden)) return [];
+  if (ancestors.some(mayPreventTabFocus)) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-aria-hidden-focus',
+      'Keyboard users can tab to this control while aria-hidden removes it from the accessibility tree. Keep an interactive control exposed, or make hidden content inert.',
+    ),
+  ];
+}
+
 function isPossiblyHidden(element: MarkupElement): boolean {
   return hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element);
 }
@@ -467,6 +510,7 @@ const elementRules: readonly ElementRule[] = [
   missingFormLabel,
   htmlMissingLang,
   iframeMissingTitle,
+  ariaHiddenFocus,
   positiveTabindex,
   viewportZoomDisabled,
   linkTextNotDescriptive,

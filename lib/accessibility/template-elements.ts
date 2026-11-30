@@ -151,10 +151,11 @@ class TemplateParser {
     ];
   }
 
-  parse(): MarkupElement[] {
+  parse(singleRoot = false): MarkupElement[] {
     while (this.position < this.end) {
       const next = this.readConstruct(this.position);
       this.position = next === -1 ? this.position + 1 : next;
+      if (singleRoot && this.stack.length === 1) break;
     }
     this.closeDownTo(1);
     return this.stack[0].children;
@@ -475,4 +476,9 @@ function templateDocument(
   return { file, roots, text };
 }
 
-export { templateDocument };
+/** Parse the selected SFC block until its matching end tag, using the markup parser's normal token boundaries. */
+function vueBlockDocument(file: string, text: string, start: number): MarkupDocument {
+  return { file, text, roots: new TemplateParser(text, 'vue', start, text.length).parse(true) };
+}
+
+export { templateDocument, vueBlockDocument };
