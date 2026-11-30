@@ -22,7 +22,8 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
-type AcquisitionRule = 'file-handle-not-closed' | 'query-runner-not-released' | 'browser-not-closed';
+type AcquisitionRule =
+  'file-handle-not-closed' | 'query-runner-not-released' | 'browser-not-closed' | 'db-pool-client-not-released';
 type ReferenceKind = 'release-in-finally' | 'release-in-catch' | 'release-elsewhere' | 'use' | 'handoff';
 type LeakState = 'never-released' | 'released-outside-finally';
 
@@ -61,6 +62,36 @@ const browserMessage = {
   consequence: 'its browser process keeps running',
   remedy: 'Close it in a finally block.',
 };
+
+const pgPoolPackages = /[\\/]node_modules[\\/](?:@types[\\/])?(?:pg|pg-pool)[\\/]/;
+const mysqlPromisePoolPackage = /[\\/]node_modules[\\/]mysql2[\\/]promise\.d\.[cm]?ts$/;
+const pgPoolRelease = new Set(['release']);
+const mysqlPoolRelease = new Set(['release', 'destroy']);
+
+function poolReleaseMethods(call: CallExpression, checker: CheckerAdapter): ReadonlySet<string> | undefined {
+  const method = calleeName(call);
+  if (call.arguments.length !== 0 || (method !== 'connect' && method !== 'getConnection')) return;
+  const declaration = checker.getResolvedSignature(call)?.declaration;
+  if (!declaration) return;
+  const owner = declaration.parent;
+  if (!ts.isClassLike(owner) && !ts.isInterfaceDeclaration(owner)) return;
+  const file = declaration.getSourceFile().fileName;
+  if (method === 'connect' && owner.name?.text === 'Pool' && pgPoolPackages.test(file)) return pgPoolRelease;
+  if (method === 'getConnection' && owner.name?.text === 'Pool' && mysqlPromisePoolPackage.test(file))
+    return mysqlPoolRelease;
+}
+
+function poolAcquisition(declaration: VariableDeclaration, releaseMethods: ReadonlySet<string>): Acquisition {
+  return {
+    ruleId: 'db-pool-client-not-released',
+    declaration,
+    releaseMethods,
+    handoffMethods: noMethods,
+    what: 'a checked-out database connection',
+    consequence: 'the checkout stays occupied and the pool can run out of connections',
+    remedy: 'Call `release()` in a finally block, or transfer ownership to a caller that releases the connection.',
+  };
+}
 
 const playwrightModules = new Set(['playwright', 'playwright-core']);
 const puppeteerModules = new Set(['puppeteer', 'puppeteer-core']);
@@ -114,7 +145,7 @@ const comparisonOperators: ReadonlySet<SyntaxKind> = new Set([
 ]);
 // The only calls an acquisition rule starts from (`fs.open`, `launch`, `connect`, `createQueryRunner`), so a file
 // without these words has nothing to check.
-const acquisitionWords = /open|launch|connect|createQueryRunner/;
+const acquisitionWords = /open|launch|connect|getConnection|createQueryRunner/;
 
 function withoutNodePrefix(moduleName: string): string {
   return moduleName.startsWith('node:') ? moduleName.slice('node:'.length) : moduleName;
@@ -235,6 +266,8 @@ function acquisitionOf(
   if (ts.isAwaitExpression(initializer)) {
     const call = ts.skipOuterExpressions(initializer.expression);
     if (!ts.isCallExpression(call)) return;
+    const releasesPoolCheckout = poolReleaseMethods(call, checker);
+    if (releasesPoolCheckout) return poolAcquisition(declaration, releasesPoolCheckout);
     const reference = importedReference(call.expression, checker);
     if (!reference) return;
     if (opensFileHandle(reference))
@@ -366,6 +399,42 @@ function referenceKind(
   return placement === 'function' ? 'handoff' : releaseKindByPlacement[placement];
 }
 
+function isCaughtThrow(node: Node, container: Node): boolean {
+  for (let child = node, parent = node.parent; parent && parent !== container; child = parent, parent = parent.parent) {
+    if (ts.isTryStatement(parent) && parent.tryBlock === child && parent.catchClause) return true;
+  }
+  return false;
+}
+
+function exitsBeforeRelease(statement: VariableStatement, release: Node): boolean {
+  const start = statement.end;
+  const end = release.getStart();
+  let exits = false;
+  walkNodes(statement.parent, (node: Node) => {
+    if (exits || node.pos < start || node.end > end) return;
+    const abrupt = ts.isReturnStatement(node) || (ts.isThrowStatement(node) && !isCaughtThrow(node, statement.parent));
+    if (abrupt && !insideNestedFunction(node, statement.parent)) exits = true;
+  });
+  return exits;
+}
+
+function cleanupScope(release: Identifier, container: Node): Node {
+  for (
+    let child: Node = release, parent = child.parent;
+    parent && parent !== container;
+    child = parent, parent = parent.parent
+  ) {
+    if (ts.isTryStatement(parent) && parent.finallyBlock === child) return parent;
+  }
+  return release;
+}
+
+function finallyCanBeSkipped(statement: VariableStatement, references: Identifier[], kinds: ReferenceKind[]): boolean {
+  return references
+    .filter((_reference, position) => kinds[position] === 'release-in-finally')
+    .every((reference) => exitsBeforeRelease(statement, cleanupScope(reference, statement.parent)));
+}
+
 // undefined means the resource is released safely, or its ownership moved on.
 function leakState(acquisition: Acquisition, checker: CheckerAdapter): LeakState | undefined {
   const { declaration, releaseMethods, handoffMethods } = acquisition;
@@ -373,14 +442,24 @@ function leakState(acquisition: Acquisition, checker: CheckerAdapter): LeakState
   if (!statement || isUsingDeclaration(declaration)) return;
   // A module-level resource is a singleton that lives as long as the process.
   if (ts.isSourceFile(statement.parent)) return;
-  const kinds = referencesTo(declaration, statement.parent, checker).map((reference) =>
+  const references = referencesTo(declaration, statement.parent, checker);
+  const kinds = references.map((reference) =>
     referenceKind(reference, statement.parent, releaseMethods, handoffMethods),
   );
-  if (kinds.includes('handoff') || kinds.includes('release-in-finally')) return;
+  if (kinds.includes('handoff')) return;
+  if (kinds.includes('release-in-finally')) {
+    if (acquisition.ruleId === 'db-pool-client-not-released' && finallyCanBeSkipped(statement, references, kinds))
+      return 'released-outside-finally';
+    return;
+  }
   const releasedInCatch = kinds.includes('release-in-catch');
   // Closed on the success path and in a catch: every path gives it back.
   if (releasedInCatch && kinds.includes('release-elsewhere')) return;
   if (!releasedInCatch && !kinds.includes('release-elsewhere')) return 'never-released';
+  if (acquisition.ruleId === 'db-pool-client-not-released') {
+    const release = references[kinds.indexOf('release-elsewhere')];
+    if (release && exitsBeforeRelease(statement, release)) return 'released-outside-finally';
+  }
   // Acquired and released with nothing done in between leaves no step that could fail.
   return kinds.includes('use') ? 'released-outside-finally' : undefined;
 }
@@ -391,6 +470,8 @@ function acquisitionMessage(acquisition: Acquisition, state: LeakState): string 
   const [release] = releaseMethods;
   if (state === 'never-released')
     return `\`${name}\` is ${what} and \`${name}.${release}()\` is never called, so ${consequence}. ${remedy}`;
+  if (acquisition.ruleId === 'db-pool-client-not-released')
+    return `An early return or error can bypass \`${name}.${release}()\`, so ${consequence}. Cover the whole checkout with a finally block.`;
   return `\`${name}.${release}()\` is not in a finally block, so an error before it leaves ${what} unreleased and ${consequence}. ${remedy}`;
 }
 

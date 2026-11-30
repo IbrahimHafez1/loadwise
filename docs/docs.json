@@ -223,6 +223,7 @@
                   "rules/reliability/crlf-unsafe-line-split",
                   "rules/reliability/csharp-async-void",
                   "rules/reliability/csharp-disposable-without-using",
+                  "rules/reliability/db-pool-client-not-released",
                   "rules/reliability/discarded-error-result",
                   "rules/reliability/drizzle-unfiltered-write",
                   "rules/reliability/drizzle-write-preflight",
@@ -686,6 +687,10 @@
     {
       "source": "/rules/db-missing-index",
       "destination": "/rules/performance/db-missing-index"
+    },
+    {
+      "source": "/rules/db-pool-client-not-released",
+      "destination": "/rules/reliability/db-pool-client-not-released"
     },
     {
       "source": "/rules/db-seq-scan-heavy-table",

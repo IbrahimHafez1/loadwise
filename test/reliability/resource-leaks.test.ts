@@ -22,7 +22,13 @@ const typeormStub = [
   '}',
   '',
 ].join('\n');
-const packages = { 'node_modules/typeorm/index.d.ts': typeormStub };
+const packages = {
+  'node_modules/typeorm/index.d.ts': typeormStub,
+  'node_modules/@types/pg/index.d.ts':
+    'export class Pool { connect(): Promise<PoolClient>; query(sql: string): Promise<unknown> } export class PoolClient { query(sql: string): Promise<unknown>; release(destroy?: boolean): void }',
+  'node_modules/mysql2/promise.d.ts':
+    'export interface Pool { getConnection(): Promise<PoolConnection>; query(sql: string): Promise<unknown> } export interface PoolConnection { query(sql: string): Promise<unknown>; release(): void; destroy(): void }',
+};
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 
 function scan(source: string, file = 'main.ts'): Finding[] {
@@ -118,6 +124,48 @@ test('query-runner-not-released recognises TypeORM data sources and ignores othe
     'async function f(factory: { createQueryRunner(): { release(): void } }) { const runner = factory.createQueryRunner(); void runner; }',
   ];
   for (const body of quiet) assert.deepEqual(ruleIds(header + body), [], body);
+});
+
+test('package-owned database checkouts are released or handed off on each path', () => {
+  const header =
+    "import type { Pool as PgPool } from 'pg';\nimport type { Pool as MysqlPool } from 'mysql2/promise';\n";
+  for (const [pool, acquire] of [
+    ['PgPool', 'connect'],
+    ['MysqlPool', 'getConnection'],
+  ]) {
+    const specimen = (body: string) =>
+      `${header}async function run(pool: ${pool}, skip: boolean) { const connection = await pool.${acquire}(); ${body} }`;
+    for (const leaking of [
+      "await connection.query('SELECT 1');",
+      'if (skip) return; connection.release();',
+      "if (skip) throw new Error('retry'); connection.release();",
+      "if (skip) return; try { await connection.query('SELECT 1'); } finally { connection.release(); }",
+      "await connection.query('SELECT 1'); connection.release();",
+    ])
+      assert.deepEqual(ruleIds(specimen(leaking)), ['db-pool-client-not-released'], `${pool}: ${leaking}`);
+    for (const safe of [
+      "try { if (skip) return; await connection.query('SELECT 1'); } finally { connection.release(); }",
+      'return connection;',
+      'connection.release();',
+      "try { if (skip) throw new Error('retry'); } catch {} connection.release();",
+    ])
+      assert.deepEqual(ruleIds(specimen(safe)), [], `${pool}: ${safe}`);
+  }
+
+  assert.deepEqual(ruleIds(header + "async function run(pool: PgPool) { await pool.query('SELECT 1'); }"), []);
+  assert.deepEqual(
+    ruleIds(
+      'async function run(pool: { connect(): Promise<{release(): void}> }) { const client = await pool.connect(); void client; }',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    ruleIds(
+      header +
+        'async function run(pool: MysqlPool) { const connection = await pool.getConnection(); connection.destroy(); }',
+    ),
+    [],
+  );
 });
 
 test('browser-not-closed covers Playwright and Puppeteer launches', () => {
@@ -224,12 +272,11 @@ test('interval-not-cleared stays quiet for cleared, owned, startup and framework
   }
 });
 
-test('a pg pool checkout is left to the performance rule', () => {
+test('a chained pg checkout without a retained client is left to the performance rule', () => {
   const source = lines(
     "import { Pool } from 'pg';",
     'export async function f(pool: Pool) {',
-    '  const client = await pool.connect();',
-    "  await client.query('select 1');",
+    "  await (await pool.connect()).query('select 1');",
     '}',
   );
   assert.deepEqual(ruleIds(source), []);

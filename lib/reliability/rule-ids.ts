@@ -37,6 +37,7 @@ const sourceRules = [
   'prisma-transaction-client-escape',
   'promise-return-escapes-catch',
   'query-runner-not-released',
+  'db-pool-client-not-released',
   'react-async-effect-callback',
   'react-effect-sets-state-every-render',
   'react-list-missing-key',
@@ -169,6 +170,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'python-bare-except': 'medium',
   'python-swallowed-exception': 'medium',
   'query-runner-not-released': 'critical',
+  'db-pool-client-not-released': 'high',
   'react-async-effect-callback': 'medium',
   'react-effect-sets-state-every-render': 'high',
   'react-list-missing-key': 'medium',
@@ -284,6 +286,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'python-swallowed-exception': 'A Python except block only passes, so the failure is dropped silently.',
   'query-runner-not-released':
     'A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.',
+  'db-pool-client-not-released':
+    'A locally checked-out database connection can leave its scope without being released.',
   'react-async-effect-callback':
     'An async function is passed to useEffect, so its promise is treated as the cleanup function and its errors go unhandled.',
   'react-effect-sets-state-every-render':
