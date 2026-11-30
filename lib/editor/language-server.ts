@@ -470,7 +470,14 @@ function startServer(connection: Connection): void {
     return hover ? { contents: { kind: 'markdown', value: hover.markdown }, range: hover.range } : null;
   });
   connection.onCodeAction(({ textDocument, range, context: actionContext }) =>
-    codeActions(entriesFor(textDocument.uri), range, actionContext.only, textDocument.uri, fixWorkspace()),
+    codeActions(
+      entriesFor(textDocument.uri),
+      range,
+      actionContext.only,
+      textDocument.uri,
+      fixWorkspace(),
+      actionContext.diagnostics,
+    ),
   );
   connection.onCodeLens(({ textDocument }) => {
     const filename = filenameOf(textDocument.uri);

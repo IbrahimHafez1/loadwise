@@ -831,6 +831,39 @@ fs.readFileSync = (filename, ...rest) => {
   assert.equal(fs.readFileSync(reads, 'utf8'), 'tracked\n');
 });
 
+test('quick actions follow the selected diagnostic after its client range shifts', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  seedOrders(workspace);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 4, 'initial diagnostics');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, languageId: 'typescript', version: 1, text: ordersText },
+  });
+  const original = record(
+    client.diagnostics.get(uri)?.find((item) => record(item).code === 'array-repeated-membership'),
+  );
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 2 },
+    contentChanges: [{ text: '// header\n'.repeat(4) + ordersText }],
+  });
+  const shiftedRange = { start: { line: 4, character: 0 }, end: { line: 4, character: 3 } };
+  const selected = { ...original, range: shiftedRange };
+  const request = async (range: unknown, diagnostic: unknown) =>
+    list(
+      await client.request('textDocument/codeAction', {
+        textDocument: { uri },
+        range,
+        context: { diagnostics: [diagnostic], only: ['quickfix'] },
+      }),
+    );
+  const actions = await request(shiftedRange, selected);
+  const dismiss = actions.find((item) => String(record(item).title).startsWith('Dismiss this'));
+  assert.equal(record(commandArgument(dismiss)).lineText, 'one();');
+  assert.deepEqual(await request(original.range, selected), []);
+  assert.deepEqual(await request(shiftedRange, { ...selected, data: 'obsolete' }), []);
+});
+
 test('a dismissal from a buffer opened with unsaved edits records the saved line', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   seedOrders(workspace);
