@@ -74,8 +74,8 @@ function runnerFixture(context: TestContext) {
   }
   fs.writeFileSync(path.join(directory, 'dist', 'test', 'manual-session.js'), '');
 
-  const runTests = () =>
-    spawnSync(process.execPath, [path.join(linkedScripts, 'run-tests.js'), '--test-reporter=tap'], {
+  const runTests = (...args: string[]) =>
+    spawnSync(process.execPath, [path.join(linkedScripts, 'run-tests.js'), '--test-reporter=tap', ...args], {
       cwd: directory,
       encoding: 'utf8',
       env: { ...process.env, NODE_TEST_CONTEXT: undefined },
@@ -115,4 +115,22 @@ test('an incremental build ignores orphaned tests and reports missing output for
   assert.ifError(missing.error);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /Missing compiled test .*new\.test\.js/);
+});
+
+test('CI shards run every suite exactly once from a compiled-only checkout', (context) => {
+  const { fixtures, runTests } = runnerFixture(context);
+  const names = [];
+  for (let index = 1; index <= 3; index++) {
+    const run = runTests(`--ci-shard=${index}/3`);
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    names.push(...Array.from(run.stdout.matchAll(/^ok \d+ - (linked runner fixture \d+)$/gm), (match) => match[1]));
+  }
+  assert.deepEqual(names.sort(), fixtures.map(({ name }) => name).sort());
+  const empty = runTests('--ci-shard=1/4294967296');
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.stdout, '');
+  const invalid = runTests('--ci-shard=4/3');
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Expected --ci-shard/);
 });

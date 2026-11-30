@@ -85,7 +85,7 @@ jobs:
             node dist/scripts/pack-smoke.js
           fi
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/3
+        run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
 
   # Each macOS runner covers a shard of both engines from the same checkout and build.
   macos:
@@ -105,7 +105,7 @@ jobs:
       - run: npm ci
       - id: build
         run: npm run build
-      - run: node dist/scripts/run-tests.js --test-shard=${{ matrix.shard }}/2
+      - run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/2
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: >-
           node --import ./dist/test/manual-session.js --test --test-shard=${{ matrix.shard }}/2 --test-concurrency=2
