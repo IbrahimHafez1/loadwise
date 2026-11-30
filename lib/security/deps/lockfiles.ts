@@ -27,6 +27,7 @@ interface PackageLockEntry extends DependencyFields {
 }
 
 interface PackageLockFile {
+  lockfileVersion?: number;
   packages?: Record<string, PackageLockEntry>;
 }
 
@@ -58,6 +59,7 @@ interface PnpmImporter {
 
 interface ParseContext {
   root: string;
+  filename: string;
 }
 
 type LockfileParser = (text: string, context: ParseContext) => LockfilePackage[];
@@ -70,6 +72,7 @@ interface LockfileLocation extends Lockfile {
 }
 
 const lockfileKinds: { file: string; manager: string; parse: LockfileParser }[] = [
+  { file: 'npm-shrinkwrap.json', manager: 'npm', parse: parsePackageLock },
   { file: 'package-lock.json', manager: 'npm', parse: parsePackageLock },
   { file: 'pnpm-lock.yaml', manager: 'pnpm', parse: parsePnpmLock },
   { file: 'yarn.lock', manager: 'yarn', parse: parseYarnLock },
@@ -154,26 +157,58 @@ function lineIndex(text: string, pattern: RegExp) {
   return lines;
 }
 
-function parsePackageLock(text: string, { root }: ParseContext): LockfilePackage[] {
+function npmDependencyLocation(
+  entries: Record<string, PackageLockEntry>,
+  directory: string,
+  name: string,
+): string | undefined {
+  for (let parent = directory || '.'; ; parent = path.posix.dirname(parent)) {
+    const location = path.posix.join(parent, 'node_modules', name);
+    if (Object.hasOwn(entries, location)) return location;
+    if (parent === '.' || parent === path.posix.dirname(parent)) return undefined;
+  }
+}
+
+// Resolve declarations from each project manifest to the nearest installed copy, including hoists.
+function npmManifestOwners(entries: Record<string, PackageLockEntry>, root: string): Map<string, string[]> {
+  const owners = new Map<string, string[]>();
+  for (const [directory, manifest] of Object.entries(entries)) {
+    if (directory && directory.split('/').some((part) => !part || part === '..' || part === 'node_modules')) continue;
+    const absolute = path.resolve(root, directory);
+    const relative = path.relative(root, absolute);
+    if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) continue;
+    for (const name of manifestNames(manifest, manifestDependencyFields)) {
+      const location = npmDependencyLocation(entries, directory, name);
+      if (!location) continue;
+      const directories = owners.get(location) ?? [];
+      directories.push(absolute);
+      owners.set(location, directories);
+    }
+  }
+  return owners;
+}
+
+function parsePackageLock(text: string, { root, filename }: ParseContext): LockfilePackage[] {
   const lock: PackageLockFile = JSON.parse(text);
-  if (!lock.packages)
-    throw new Error('package-lock.json lockfileVersion 1 is not supported; regenerate it with npm 7 or later.');
-  const lines = lineIndex(text, /^\s*"(node_modules\/[^"]+)":\s*\{/);
-  const rootManifest = lock.packages[''] ?? {};
-  const directNames = manifestNames(rootManifest, manifestDependencyFields);
+  if (!lock.packages || ![2, 3].includes(lock.lockfileVersion ?? 0))
+    throw new Error(
+      `${path.basename(filename)} lockfileVersion ${lock.lockfileVersion ?? 'unknown'} is not supported; use npm lockfile version 2 or 3.`,
+    );
+  const lines = lineIndex(text, /^\s*"((?:[^"]+\/)?node_modules\/[^"]+)":\s*\{/);
+  const owners = npmManifestOwners(lock.packages, root);
   const packages = new Map<string, LockfilePackage>();
   for (const [location, entry] of Object.entries(lock.packages)) {
-    const marker = 'node_modules/';
-    if (!location.startsWith(marker) || entry.link || !entry.version) continue;
-    const name = entry.name ?? location.slice(location.lastIndexOf(marker) + marker.length);
-    const direct = location === marker + name && directNames.has(name);
+    const installed = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(location);
+    if (!installed || entry.link || !entry.version) continue;
+    const name = entry.name ?? installed[1];
+    const manifestDirectories = owners.get(location) ?? [];
     addPackage(packages, {
       name,
       version: entry.version,
-      direct,
+      direct: manifestDirectories.length > 0,
       dev: entry.dev === true,
       line: lines.get(location) ?? 1,
-      manifestDirectories: [root],
+      manifestDirectories,
     });
   }
   return [...packages.values()];
@@ -344,7 +379,7 @@ function parseYarnLock(text: string, { root }: ParseContext): LockfilePackage[] 
 
 function readLockfilePackages(lockfile: LockfileLocation): LockfilePackage[] {
   const text = fs.readFileSync(lockfile.filename, 'utf8');
-  return lockfile.parse(text, { root: lockfile.root });
+  return lockfile.parse(text, { root: lockfile.root, filename: lockfile.filename });
 }
 
 // The 1-based line of `"name":` in the package.json files that declare the dependency, or

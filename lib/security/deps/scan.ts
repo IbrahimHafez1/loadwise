@@ -73,7 +73,9 @@ function buildFinding(
 async function scanDependencies(directory: string, options?: VulnerabilityLookupOptions) {
   const lockfile = findLockfile(directory);
   if (!lockfile)
-    throw new Error(`No package-lock.json, pnpm-lock.yaml or yarn.lock found in ${directory} or above it.`);
+    throw new Error(
+      `No package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml or yarn.lock found in ${directory} or above it.`,
+    );
   const packages: LockfilePackage[] = readLockfilePackages(lockfile);
   const vulnerable = await findVulnerabilities(packages, options);
   const findings = packages
