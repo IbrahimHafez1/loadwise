@@ -276,6 +276,24 @@ test('next-server-env-in-client follows the guard branch, computed keys and dest
   assert.deepEqual(ruleIds("'use client';\nconst { NEXT_PUBLIC_URL } = process.env;\nexport {};", 'client.ts'), []);
 });
 
+test('next-server-env-in-client recognizes equivalent static access to the global environment', () => {
+  const client = (expression: string) => `'use client';\nexport const value = ${expression};`;
+  assert.deepEqual(ruleIds(client('process?.env.API_SECRET'), 'client.ts'), ['next-server-env-in-client']);
+  assert.deepEqual(ruleIds(client('process . env.API_SECRET'), 'client.ts'), ['next-server-env-in-client']);
+  assert.deepEqual(ruleIds(client("process['env'].API_SECRET"), 'client.ts'), ['next-server-env-in-client']);
+  assert.deepEqual(
+    ruleIds(client("typeof window === 'undefined' ? process?.env.API_SECRET : undefined"), 'client.ts'),
+    [],
+  );
+  assert.deepEqual(
+    ruleIds(
+      "'use client';\nexport function read(process: { env: { API_SECRET: string } }) { return process['env'].API_SECRET; }",
+      'client.ts',
+    ),
+    [],
+  );
+});
+
 test('next-server-env-in-client never tells developers to pass the raw value to a Client Component', () => {
   const sourceText = "'use client';\nexport const value = process.env.DATABASE_URL;";
   const messages = withProgram(

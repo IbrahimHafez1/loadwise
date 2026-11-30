@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A file starting with `'use client'` reads `process.env.X` where `X` does not start with `NEXT_PUBLIC_` (`NODE_ENV` is exempt), so the value is `undefined` in the browser. Reads inside a `typeof window === 'undefined'` branch are not reported, including when the guard carries a type or non-null assertion.
+A file starting with `'use client'` reads `process.env.X` where `X` does not start with `NEXT_PUBLIC_` (`NODE_ENV` is exempt), so the value is `undefined` in the browser. The rule handles optional access and static bracket notation such as `process['env'].X`. Reads inside a `typeof window === 'undefined'` branch are not reported, including when the guard carries a type or non-null assertion.
 
 ## Configuration
 
