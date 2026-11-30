@@ -152,6 +152,7 @@ const maintainabilityCases: MaintainabilityVerificationCase[] = [
     'helpers.ts': 'export const helperA = 1;\nexport const helperB = (value: number) => value;\n',
     'main.ts': unusedImport,
   }),
+  sample('unused-local-function', { 'total.ts': 'function fallback() { return 0; }\nexport const total = 1;\n' }),
   sample('unused-local-variable', { 'total.ts': unusedLocal }),
   sample('stray-console', { 'load.ts': strayConsole, ...nodeModules }),
   sample('deprecated-node-api', { 'buffer.ts': deprecatedBuffer, ...nodeModules }),

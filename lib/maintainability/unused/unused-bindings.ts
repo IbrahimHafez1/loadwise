@@ -9,7 +9,14 @@ import {
   isBundledLibrary,
   isVendoredOrSamplePath,
 } from '../analysis/source-exclusions.js';
-import type { CompilerOptions, Identifier, Node, SourceFile, VariableDeclaration } from 'typescript';
+import type {
+  CompilerOptions,
+  FunctionDeclaration,
+  Identifier,
+  Node,
+  SourceFile,
+  VariableDeclaration,
+} from 'typescript';
 import type { Finding } from '../../shared/types.js';
 
 // One name an import declaration brings into the file; `anchor` is the node a fix removes.
@@ -25,6 +32,7 @@ interface ImportBinding {
 interface FileFacts {
   identifierCounts: Map<string, number>;
   variableDeclarations: VariableDeclaration[];
+  functionDeclarations: FunctionDeclaration[];
   hasJsx: boolean;
   hasDynamicScope: boolean;
   // Every `/** */` block joined, so a name is searched for in one string instead of per binding.
@@ -42,6 +50,7 @@ function gatherFacts(sourceFile: SourceFile): FileFacts {
   const facts: FileFacts = {
     identifierCounts: new Map(),
     variableDeclarations: [],
+    functionDeclarations: [],
     hasJsx: false,
     hasDynamicScope: false,
     jsDocText: jsDocBlocksOf(sourceFile.text),
@@ -52,6 +61,7 @@ function gatherFacts(sourceFile: SourceFile): FileFacts {
       // Direct eval and `with` can read any local by name.
       if (node.text === 'eval') facts.hasDynamicScope = true;
     } else if (ts.isVariableDeclaration(node)) facts.variableDeclarations.push(node);
+    else if (ts.isFunctionDeclaration(node)) facts.functionDeclarations.push(node);
     else if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) facts.hasJsx = true;
     else if (ts.isWithStatement(node)) facts.hasDynamicScope = true;
   });
@@ -87,13 +97,13 @@ function jsxFactoryNames(sourceFile: SourceFile, options: CompilerOptions): Set<
     const root = factory?.split('.')[0];
     if (root) names.add(root);
   }
-  for (const pragma of sourceFile.text.matchAll(/@jsx(?:Frag)?\s+([\w$]+)/g)) names.add(pragma[1]);
+  for (const pragma of sourceFile.text.matchAll(/@jsx(?:Frag)?\s+([\w$]+)/gi)) names.add(pragma[1]);
   return names;
 }
 
 function usesClassicJsx(sourceFile: SourceFile, options: CompilerOptions, facts: FileFacts): boolean {
   if (!facts.hasJsx) return false;
-  return !automaticJsxRuntimes.includes(options.jsx) || /@jsxRuntime\s+classic/.test(sourceFile.text);
+  return !automaticJsxRuntimes.includes(options.jsx) || /@jsxRuntime\s+classic/i.test(sourceFile.text);
 }
 
 function importBindingsOf(declaration: ts.ImportDeclaration): ImportBinding[] {
@@ -179,6 +189,38 @@ function unusedLocalFindings(sourceFile: SourceFile, file: string, facts: FileFa
   return findings;
 }
 
+function isPrivateFunction(declaration: FunctionDeclaration, sourceFile: SourceFile): boolean {
+  if (!declaration.body || isAmbient(declaration) || hasModifier(declaration, ts.SyntaxKind.ExportKeyword))
+    return false;
+  const scope = declaration.parent;
+  if (scope === sourceFile) return ts.isExternalModule(sourceFile);
+  // Block-level function declarations have special hoisting behavior in sloppy scripts.
+  return ts.isBlock(scope) && ts.isFunctionLike(scope.parent);
+}
+
+function unusedFunctionFindings(sourceFile: SourceFile, file: string, options: CompilerOptions): Finding[] {
+  const facts = factsOf(sourceFile);
+  if (facts.hasDynamicScope || !facts.functionDeclarations.length) return [];
+  const jsxFactories = usesClassicJsx(sourceFile, options, facts) ? jsxFactoryNames(sourceFile, options) : undefined;
+  const findings: Finding[] = [];
+  for (const declaration of facts.functionDeclarations) {
+    const name = declaration.name;
+    if (!name || name.text.startsWith('_') || facts.identifierCounts.get(name.text) !== 1) continue;
+    if (
+      jsxFactories?.has(name.text) ||
+      mentionedInJsDoc(facts, name.text) ||
+      !isPrivateFunction(declaration, sourceFile)
+    )
+      continue;
+    findings.push({
+      ...locationOf(sourceFile, file, name),
+      ruleId: 'unused-local-function',
+      message: `'${name.text}' is a local function with no references. Remove the declaration if it is not needed.`,
+    });
+  }
+  return findings;
+}
+
 function unusedImportFindings(sourceFile: SourceFile, file: string, options: CompilerOptions): Finding[] {
   return unusedImportBindings(sourceFile, options).map((binding) => ({
     ...locationOf(sourceFile, file, binding.anchor),
@@ -187,7 +229,7 @@ function unusedImportFindings(sourceFile: SourceFile, file: string, options: Com
   }));
 }
 
-// TypeScript reports both rules itself under `noUnusedLocals`, so reporting them here would
+// TypeScript reports unused bindings itself under `noUnusedLocals`, so reporting them here would
 // duplicate its diagnostics.
 function checkUnusedBindings(sourceFile: SourceFile, file: string, options: CompilerOptions): Finding[] {
   if (options.noUnusedLocals === true || sourceFile.isDeclarationFile || skippedSource(sourceFile, file)) return [];
@@ -195,7 +237,8 @@ function checkUnusedBindings(sourceFile: SourceFile, file: string, options: Comp
   return [
     ...unusedImportFindings(sourceFile, file, options),
     ...unusedLocalFindings(sourceFile, file, factsOf(sourceFile)),
+    ...unusedFunctionFindings(sourceFile, file, options),
   ].filter((finding) => finding.line === undefined || !isDisabled(finding.line));
 }
 
-export { checkUnusedBindings, unusedImportBindings };
+export { checkUnusedBindings, importBindingsOf, unusedImportBindings };

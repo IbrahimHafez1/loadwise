@@ -846,6 +846,7 @@ npx loadwise rel migrations                    # new migrations fail; baselined 
 | <a id="unreferenced-file"></a>[`unreferenced-file`](docs/rules/maintainability/unreferenced-file.md)                                     | low    | A source file that nothing imports and that is not an entry point.                              |
 | <a id="unused-export"></a>[`unused-export`](docs/rules/maintainability/unused-export.md)                                                 | low    | An export that no scanned file imports.                                                         |
 | <a id="unused-import"></a>[`unused-import`](docs/rules/maintainability/unused-import.md)                                                 | low    | An imported name is never used in the file.                                                     |
+| <a id="unused-local-function"></a>[`unused-local-function`](docs/rules/maintainability/unused-local-function.md)                         | low    | A private function declaration has no references.                                               |
 | <a id="unused-local-variable"></a>[`unused-local-variable`](docs/rules/maintainability/unused-local-variable.md)                         | low    | A local variable is assigned but never read.                                                    |
 
 <!-- loadwise:rules:end -->

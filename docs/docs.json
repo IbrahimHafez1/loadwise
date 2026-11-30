@@ -333,6 +333,7 @@
               "rules/maintainability/unreferenced-file",
               "rules/maintainability/unused-export",
               "rules/maintainability/unused-import",
+              "rules/maintainability/unused-local-function",
               "rules/maintainability/unused-local-variable"
             ]
           },
@@ -1725,6 +1726,10 @@
     {
       "source": "/rules/unused-import",
       "destination": "/rules/maintainability/unused-import"
+    },
+    {
+      "source": "/rules/unused-local-function",
+      "destination": "/rules/maintainability/unused-local-function"
     },
     {
       "source": "/rules/unused-local-variable",
