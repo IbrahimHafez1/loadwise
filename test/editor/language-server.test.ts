@@ -847,6 +847,52 @@ test('a dismissal from a buffer opened with unsaved edits records the saved line
   assert.equal(record(commandArgument(dismissThis)).lineText, 'one();');
 });
 
+test('republishing for an unrelated tab keeps dirty diagnostics on their shifted lines', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    'other.ts': '',
+  });
+  seedOrders(workspace);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 4, 'initial diagnostics');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, languageId: 'typescript', version: 1, text: ordersText },
+  });
+  const dirty = '// header\n'.repeat(4) + ordersText;
+  client.notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: dirty }] });
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri: fileUri(workspace, 'other.ts'), languageId: 'typescript', version: 1, text: '' },
+  });
+  await until(
+    () =>
+      client.diagnostics.get(uri)?.every((item) => Number(startLine(item)) >= 4) === true &&
+      client.diagnostics.get(uri)?.length === 4,
+    'rebased dirty diagnostics',
+  );
+  const selected = client.diagnostics.get(uri)?.find((item) => startLine(item) === 4);
+  assert.ok(selected);
+  const related = list(record(selected).relatedInformation);
+  const firstLocation = record(record(related[0]).location);
+  assert.equal(startLine(firstLocation), 6);
+
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 3 },
+    contentChanges: [{ text: 'entirely();\ndifferent();\n' }],
+  });
+  client.notify('textDocument/didClose', { textDocument: { uri: fileUri(workspace, 'other.ts') } });
+  await until(() => client.diagnostics.get(uri)?.length === 0, 'ambiguous changed block to clear');
+
+  // The next saved report again names the file on disk at its original positions.
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 4 },
+    contentChanges: [{ text: ordersText }],
+  });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  await until(() => client.diagnostics.get(uri)?.some((item) => startLine(item) === 0) === true, 'saved positions');
+});
+
 test('a fix creating a file in a missing folder makes the folder, and removes it when the edit is refused', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   seedOrders(workspace);

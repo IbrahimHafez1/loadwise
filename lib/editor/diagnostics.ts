@@ -257,12 +257,41 @@ function defaultUri(filename: string): string {
   return pathToFileURL(filename).href;
 }
 
+// A rescan describes saved text. A dirty document may move its unchanged prefix or suffix to
+// different lines. Keep a single replaced line selectable; withhold ambiguous changed blocks.
+type DirtyLineMap = { prefix: number; savedEnd: number; liveEnd: number; savedCount: number };
+const dirtyLineMaps = new WeakMap<EditorDocument, DirtyLineMap>();
+
+function liveLine(document: EditorDocument, line: number): number | undefined {
+  let map = dirtyLineMaps.get(document);
+  if (!map) {
+    const saved = readSavedLines(document.filename);
+    let prefix = 0;
+    let savedEnd = saved.length;
+    let liveEnd = document.lineCount;
+    while (prefix < savedEnd && prefix < liveEnd && saved[prefix] === document.lineAt(prefix).text) prefix++;
+    while (savedEnd > prefix && liveEnd > prefix && saved[savedEnd - 1] === document.lineAt(liveEnd - 1).text) {
+      savedEnd--;
+      liveEnd--;
+    }
+    map = { prefix, savedEnd, liveEnd, savedCount: saved.length };
+    dirtyLineMaps.set(document, map);
+  }
+  if (line <= map.prefix) return line;
+  if (line > map.savedCount) return;
+  if (line > map.savedEnd) return line + map.liveEnd - map.savedEnd;
+  if (map.savedEnd === map.prefix + 1 && map.liveEnd === map.prefix + 1) return line;
+}
+
 function location(rootPath: string, site: unknown, options: PublishOptions): FileLocation | undefined {
   if (!isLocatedSite(site)) return;
   const filename = insideRoot(rootPath, site.file);
   if (filename === undefined) return;
   const uri = (options.uriFor ?? defaultUri)(filename);
-  return { filename, uri, range: sourceRange(site, options.documentFor(filename)) };
+  const document = options.documentFor(filename);
+  const line = document?.isDirty ? liveLine(document, site.line) : site.line;
+  if (line === undefined) return;
+  return { filename, uri, range: sourceRange({ line, column: site.column }, document) };
 }
 
 // Resolves each change of a site fix inside the workspace folder; a path outside it, also through a
