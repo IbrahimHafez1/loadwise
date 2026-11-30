@@ -2905,6 +2905,26 @@ test('react-state-mutated-in-place can copy an alias before a later reaction reb
   );
 });
 
+test('react-state-mutated-in-place keeps aliases at the start of a settling reaction', () => {
+  const chain = (body: string, next = '() => { alias = []; setItems(items); }') =>
+    `let alias = items; await load(0).finally(() => { ${body} }).finally(${next});`;
+  const copyThenRebind = 'const copy = alias; alias = []; copy.push(1);';
+  assertRebindableReports(
+    [
+      chain(copyThenRebind),
+      'let alias: number[] = []; await load(0).finally(() => { const copy = alias; copy.push(1); }).finally(() => setItems(items), (alias = items));',
+    ],
+    [
+      chain('alias = []; const copy = alias; copy.push(1);'),
+      chain(copyThenRebind, '(alias = [], () => { alias = []; setItems(items); })'),
+      chain('const copy = alias; copy.push(1);', '() => setItems(items), (alias = [])'),
+      chain('if (true) alias = []; const copy = alias; copy.push(1);'),
+      chain('load(1); const copy = alias; alias = []; copy.push(1);'),
+      'let alias = items; load(0).finally(() => { const copy = alias; copy.push(1); setItems(items); alias = []; }); alias = [];',
+    ],
+  );
+});
+
 test('react-state-mutated-in-place trusts a later setter write only when no earlier run is shown', () => {
   const mutation = 'items.push(item); setItems(items);';
   const replace = 'setItems = () => {};';

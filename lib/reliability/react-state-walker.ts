@@ -241,7 +241,7 @@ function walkRunningCode(
   // A part that may not run cannot undo an earlier mutation, even when each of its own branches returns.
   function walkSkippable(node: Node, walkPart = () => run(node)) {
     const skipped = currentPath();
-    walkOptionally(walkPart);
+    walkAlternatives(aliases, [walkPart, () => {}], Boolean(promiseStepOf(node, checker)));
     resume([skipped, currentPath()]);
   }
 

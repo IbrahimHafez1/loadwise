@@ -294,7 +294,7 @@ function isWrittenFurtherAlong(target: Node, step: Node): boolean {
   );
 }
 
-// A later inline reaction on the same directly awaited chain cannot rebind the alias before this reaction reads it.
+// A later write in this reaction or its directly awaited successor cannot rebind the alias before this read.
 function isReboundOnlyFurtherAlong(name: Identifier, checker: CheckerAdapter): boolean {
   const declaration = checker.getSymbolAtLocation(name)?.declarations?.[0];
   const declaringFunction = declaration && ts.findAncestor(declaration, ts.isFunctionLike);
@@ -304,6 +304,13 @@ function isReboundOnlyFurtherAlong(name: Identifier, checker: CheckerAdapter): b
   return writesOf(name, checker).every((target) => {
     const owner = ts.findAncestor(target, ts.isFunctionLike);
     if (owner === declaringFunction) return true;
+    if (owner === reaction)
+      return (
+        name.end <= target.pos &&
+        !sharesLoop(name, target) &&
+        !sharesLoop(step, target) &&
+        finishesBeforeCallerContinues(reaction, checker)
+      );
     const later = owner && promiseStepOf(owner, checker);
     if (!later || sharesLoop(step, target) || !ts.isAwaitExpression(outermostWrapper(later).parent)) return false;
     const callee = unwrapExpression(later.expression);

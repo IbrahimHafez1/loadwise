@@ -90,13 +90,15 @@ function tryPath(aliases: Aliases, walkPath: () => void): Map<object, object | u
 
 // Runs each path from the same starting aliases. An alias stays known afterwards only when every path agrees on it, so
 // what one arm or a possibly skipped part assigns never reaches code that can run without it.
-function walkAlternatives(aliases: Aliases, paths: (() => void)[]) {
+function walkAlternatives(aliases: Aliases, paths: (() => void)[], keepWithheld = false) {
   const outcomes = paths.map((walkPath) => tryPath(aliases, walkPath));
   for (const symbol of new Set(outcomes.flatMap((outcome) => [...outcome.keys()]))) {
     const unchanged = referentOf(symbol, aliases);
     const referents = new Set(outcomes.map((outcome) => (outcome.has(symbol) ? outcome.get(symbol) : unchanged)));
     const [agreed] = referents;
-    assignReferent(aliases, symbol, referents.size === 1 ? agreed : uncertainReferent);
+    // A settling reaction can read its prefix again. An ordered read still has to prove it can use this value.
+    const unavailable = keepWithheld && unchanged instanceof WithheldReferent ? unchanged : uncertainReferent;
+    assignReferent(aliases, symbol, referents.size === 1 ? agreed : unavailable);
   }
 }
 
