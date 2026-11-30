@@ -415,6 +415,12 @@ function branchTaken(ancestor: Node, child: Node): { condition: Expression; bran
     if (child === ancestor.whenTrue) return { condition: ancestor.condition, branch: 'whenTrue' };
     if (child === ancestor.whenFalse) return { condition: ancestor.condition, branch: 'whenFalse' };
   }
+  if (ts.isBinaryExpression(ancestor) && child === ancestor.right) {
+    if (ancestor.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      return { condition: ancestor.left, branch: 'whenTrue' };
+    if (ancestor.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+      return { condition: ancestor.left, branch: 'whenFalse' };
+  }
 }
 
 // Server-only branches legitimately read secrets; the other branch of the same guard runs in the browser.

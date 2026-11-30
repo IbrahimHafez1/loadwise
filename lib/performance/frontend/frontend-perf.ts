@@ -127,9 +127,27 @@ function operatorEffects(pipeArguments: readonly Expression[], checker: CheckerA
     // RxJS implements a nonpositive takeLast count as an immediately completing stream.
     if (COMPLETING_OPERATORS.has(name) || (name === 'takeLast' && isNonpositiveCount(operator.arguments[0]))) {
       effects.push('complete');
-    } else if (FLATTENING_OPERATORS.has(name)) effects.push('flatten');
+    } else if (FLATTENING_OPERATORS.has(name) && !hasFiniteInnerStream(name, operator, checker)) {
+      effects.push('flatten');
+    }
   }
   return effects;
+}
+
+function hasFiniteInnerStream(name: string, operator: CallExpression, checker: CheckerAdapter): boolean {
+  const argument = operator.arguments[0] && ts.skipOuterExpressions(operator.arguments[0]);
+  if (!argument) return false;
+  if (name.endsWith('MapTo')) return isFiniteRxjsSource(argument, checker);
+  if (!name.endsWith('Map') || (!ts.isArrowFunction(argument) && !ts.isFunctionExpression(argument))) {
+    return false;
+  }
+  const returned = returnedExpressions(argument);
+  return returned.length > 0 && returned.every((value) => isFiniteRxjsSource(value, checker));
+}
+
+function isFiniteRxjsSource(value: Expression, checker: CheckerAdapter): boolean {
+  if (ts.isCallExpression(value)) return importedName(value.expression, checker, ['rxjs']) === 'of';
+  return importedName(value, checker, ['rxjs']) === 'EMPTY';
 }
 
 function isNonpositiveCount(argument: Expression | undefined): boolean {

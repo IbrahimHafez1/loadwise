@@ -294,6 +294,19 @@ test('next-server-env-in-client recognizes equivalent static access to the globa
   );
 });
 
+test('next-server-env-in-client follows short-circuit server guards', () => {
+  const reads = (expression: string) => ruleIds(`'use client';\nexport const value = ${expression};`, 'client.ts');
+  const server = "typeof window === 'undefined'";
+  const browser = "typeof window !== 'undefined'";
+  const env = "process['env'].API_SECRET";
+  const flagged = ['next-server-env-in-client'];
+  assert.deepEqual(reads(`${server} && ${env}`), []);
+  assert.deepEqual(reads(`${browser} || ${env}`), []);
+  assert.deepEqual(reads(`${browser} && ${env}`), flagged);
+  assert.deepEqual(reads(`${server} || ${env}`), flagged);
+  assert.deepEqual(reads(`${env} && ${server}`), flagged);
+});
+
 test('next-server-env-in-client never tells developers to pass the raw value to a Client Component', () => {
   const sourceText = "'use client';\nexport const value = process.env.DATABASE_URL;";
   const messages = withProgram(

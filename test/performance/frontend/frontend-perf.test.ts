@@ -29,6 +29,7 @@ const packages = {
     export declare function last(): unknown;
     export declare function takeLast(count: number): unknown;
     export declare function switchMap<T>(project: () => Observable<T>): unknown;
+    export declare const EMPTY: Observable<never>;
   `,
   'node_modules/@angular/core/index.d.ts': 'export declare function Component(metadata: object): ClassDecorator;',
   'node_modules/@angular/core/rxjs-interop/index.d.ts': 'export declare function takeUntilDestroyed(): unknown;',
@@ -218,7 +219,7 @@ test('angular-subscribe-without-cleanup stays quiet for HttpClient, completing o
 });
 
 test('Angular subscription cleanup must cover the active inner stream', () => {
-  const source = `${ANGULAR_HEAD}import { last, switchMap, takeLast } from 'rxjs';
+  const source = `${ANGULAR_HEAD}import { EMPTY, last, of as finite, switchMap, takeLast } from 'rxjs';
 import { takeUntilDestroyed as untilDestroyed } from '@angular/core/rxjs-interop';
 @Component({})
 export class A {
@@ -231,12 +232,18 @@ export class A {
     interval(5).pipe(takeLast(2)).subscribe(() => {});
     interval(5).pipe(takeLast(0)).subscribe(() => {});
     interval(5).pipe(takeLast(-1)).subscribe(() => {});
+    interval(5).pipe(first(), switchMap(() => finite(1))).subscribe(() => {});
+    interval(5).pipe(first()).pipe(switchMap(function () { return EMPTY; })).subscribe(() => {});
+    interval(5).pipe(first(), switchMap(() => {
+      if (Math.random() > 0.5) return finite(1);
+      return interval(1);
+    })).subscribe(() => {});
   }
 }`;
   const found = angular(source);
   assert.deepEqual(
     found.map(({ node }) => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1),
-    [9, 11, 13, 14],
+    [9, 11, 13, 14, 19],
   );
   assert.ok(found[0]?.contextualReason && found[1]?.contextualReason);
   assert.equal(found[2]?.contextualReason, undefined);

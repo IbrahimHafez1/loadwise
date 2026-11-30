@@ -1,6 +1,7 @@
 // Shared by the rules that only matter when the work happens for a request: which function is a
 // request handler, and whether a value ends up in its response.
 import { ts } from '../engine/compiler.js';
+import { isProvenFastifyReceiver } from './fastify-receivers.js';
 import type {
   CallExpression,
   Expression,
@@ -48,6 +49,7 @@ const USE_SERVER_DIRECTIVE = 'use server';
 const HONO_MODULE = /^@?hono(?:[/-]|$)/;
 const FASTIFY_MODULE = /^(?:fastify|@fastify\/|fastify-)/;
 const ROUTE_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'head', 'options', 'on', 'route']);
+const LEGACY_FASTIFY_OPTIONS = new Set(['handler', 'preHandler', 'onRequest', 'preValidation', 'preParsing']);
 const FASTIFY_REQUEST_HOOKS = new Set([
   'onRequest',
   'preParsing',
@@ -318,7 +320,11 @@ function isFastifyRouteOption(node: FunctionLikeDeclaration): boolean {
   const options = property.parent;
   const call = ts.isObjectLiteralExpression(options) && options.parent;
   if (!call || !isMemberCall(call)) return false;
-  return ROUTE_METHODS.has(call.expression.name.text) && isFastifyReceiver(call);
+  if (!ROUTE_METHODS.has(call.expression.name.text)) return false;
+  const name = property.name.text;
+  // New hook shapes need actual receiver evidence. The old route shapes keep their existing coverage.
+  if (array || !LEGACY_FASTIFY_OPTIONS.has(name)) return isProvenFastifyReceiver(call.expression.expression);
+  return isFastifyReceiver(call);
 }
 
 function isFastifyReceiver(call: MethodCall): boolean {
@@ -335,7 +341,7 @@ function isFastifyHook(node: FunctionLikeDeclaration): boolean {
     ts.isStringLiteralLike(name) &&
     FASTIFY_REQUEST_HOOKS.has(name.text) &&
     callback === node &&
-    isFastifyReceiver(call)
+    isProvenFastifyReceiver(call.expression.expression)
   );
 }
 
