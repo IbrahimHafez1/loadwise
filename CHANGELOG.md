@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Unified fix previews show generated edits without loading the project’s Prettier. Applying fixes still honors the project’s formatting configuration.
 - CLI and editor fixes refuse files containing invalid UTF-8 bytes and identify the affected file. Valid UTF-8 files retain their byte order mark and Unicode text.
 - Recognize Fastify request lifecycle hooks and aliased or namespaced NestJS route decorators in per-request checks. This lets existing diagnostics catch work such as loading an unbounded list on a request path.
 - Combined JSON reports identify accessibility checks that do not apply to a project without frontend sources. Agent verification accepts that skip and reports incomplete coverage when a checker fails or skips files.

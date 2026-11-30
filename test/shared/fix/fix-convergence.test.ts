@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -72,6 +73,35 @@ for (const newline of ['\n', '\r\n']) {
     assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFF' + lines.slice(1).join(newline));
   });
 }
+
+test('project formatting runs only when applying the generated edits', (context) => {
+  const original = 'export const state = "old";';
+  const generated = 'export const state = "new";';
+  const root = tempProject(context, { 'state.ts': original + '\n', '.prettierrc': '{"singleQuote":true}' });
+  linkLoadwisePrettier(root);
+  const file = path.join(root, 'state.ts');
+  const finding = convergenceFinding('state', [{ file, line: 1, before: original, after: generated }]);
+  const spawn = context.mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  context.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const formatCalls = () =>
+    spawn.mock.calls.filter(
+      ({ arguments: [command, args] }) =>
+        command === process.execPath && Array.isArray(args) && args.some((arg) => arg.endsWith('fix-presentation.js')),
+    ).length;
+
+  const preview = applyBulkFixes([finding], root, { dryRun: true, format: true, verifyTypes: false });
+  assert.equal(formatCalls(), 0);
+  assert.equal(preview.updates[0].after, generated + '\n');
+  assert.equal(fs.readFileSync(file, 'utf8'), original + '\n');
+
+  applyBulkFixes([finding], root, { format: true, verifyTypes: false });
+  assert.equal(formatCalls(), 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), "export const state = 'new';\n");
+});
 
 test('checker hunks with a byte order mark keep it in the preview and the written file', (context) => {
   const original = "\uFEFFimport { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\n";

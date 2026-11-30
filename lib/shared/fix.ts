@@ -37,7 +37,7 @@ const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --handoff] [di
   With no edit mode, preview automatic fixes.
   --apply, --yes    Apply automatic fixes.
   --all    Apply every generated fix, including edits marked for individual review.
-  --dry-run      Preview automatic edits, or the selected mode, without writing files.
+  --dry-run      Show generated edits before project formatting, without writing files.
   --id <id>      Apply exactly the named findings, including review-marked edits (repeatable or comma-separated).
   [directory]    Project folder (default: current folder). Use ./perf for a folder named like a checker.
   --config <file>  Read project settings from this file.
@@ -52,7 +52,7 @@ const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --handoff] [di
   --only   Select checkers by name. Spaces or commas separate multiple names.
   --no-verify-types  Skip Layer-2 semantic type-check verification on modified TS files.
   --no-comments  Do not add the "// Loadwise <rule-id>: <why>" comment above each fixed statement.
-  --no-format    Do not format the changed lines with the project's Prettier.
+  --no-format    Skip project Prettier when applying edits.
   Checkers: performance (perf), reliability (rel), maintainability (maint), security (sec), accessibility (a11y).
   Omit checker names to use the project's configured checkers.
 
