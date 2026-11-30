@@ -221,3 +221,19 @@ test('a linked project directory uses physical Git ranges for changed, staged an
   assert.ok(partiallyStaged);
   assert.equal(partiallyStaged.allowsChange(change), false);
 });
+
+test('a scoped fix through a nested project link applies physical checker findings', (context) => {
+  const root = tempProject(context, { 'project/site.ts': 'export {};', 'project/tsconfig.json': tsconfig });
+  const project = path.join(root, 'project');
+  const aliases = path.join(root, 'aliases');
+  fs.mkdirSync(aliases);
+  const linked = path.join(aliases, 'linked');
+  fs.symlinkSync(project, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  commitFixture(project);
+  const file = path.join(project, 'site.ts');
+  fs.writeFileSync(file, example);
+  const applied = fix(root, linked, 'perf', '--apply', '--uncommitted');
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(JSON.parse(applied.stdout).changedFiles, 1, applied.stdout);
+  assert.notEqual(fs.readFileSync(file, 'utf8'), example);
+});

@@ -356,6 +356,7 @@ async function scanForFixes(
   requireFixCoverage(options);
   const runs = await scanCheck(options);
   for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
+  const projectRoot = realTarget(options.directory);
   return options.selected.flatMap((pillar, index) => {
     if (!runs[index] && pillar.optional) return [];
     if (!runs[index] && !projectConfig(options.directory)) {
@@ -369,7 +370,7 @@ async function scanForFixes(
     }
     const reportRoot = pillar.findingRoot(options.directory);
     const relativeFile = (file: string) =>
-      path.relative(options.directory, path.resolve(reportRoot, file)).split(path.sep).join('/');
+      path.relative(projectRoot, path.resolve(reportRoot, file)).split(path.sep).join('/');
     return report.findings.map((finding: Finding) => {
       if (reportRoot === options.directory) return { ...finding, checker: pillar.name };
       return {
