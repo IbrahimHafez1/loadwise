@@ -474,10 +474,14 @@ function templateDocument(
   dialect: TemplateDialect,
   start = 0,
   end = text.length,
-  sourcePosition?: PositionAt,
 ): MarkupDocument {
-  const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length), sourcePosition).parse();
+  const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length)).parse();
   return { file, roots, text };
 }
 
-export { templateDocument };
+function mappedAngularDocument(file: string, text: string, sourcePosition: PositionAt): MarkupDocument {
+  const roots = new TemplateParser(text, 'angular', 0, text.length, sourcePosition).parse();
+  return { file, text, roots };
+}
+
+export { templateDocument, mappedAngularDocument };

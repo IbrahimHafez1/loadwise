@@ -1,5 +1,5 @@
 import type { SourceFile, StringLiteralLike } from 'typescript';
-import { templateDocument } from './template-elements.js';
+import { mappedAngularDocument, templateDocument } from './template-elements.js';
 
 // A TypeScript escape consumes one cooked UTF-16 unit except for line continuations (zero)
 // and a braced Unicode code point outside the BMP (two). CRLF in a template cooks to LF.
@@ -33,7 +33,7 @@ function angularLiteralDocument(file: string, sourceFile: SourceFile, literal: S
     const { line, character } = sourceFile.getLineAndCharacterOfPosition(sourceOffsets[cookedOffset]);
     return { line: line + 1, column: character + 1 };
   };
-  return templateDocument(file, literal.text, 'angular', 0, literal.text.length, positionAt);
+  return mappedAngularDocument(file, literal.text, positionAt);
 }
 
 export { angularLiteralDocument };
