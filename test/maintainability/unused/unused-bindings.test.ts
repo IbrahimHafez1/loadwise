@@ -563,3 +563,33 @@ test('batch fixes preserve sloppy function behavior after removing consecutive d
   assert.equal(after.status, 0, after.stderr);
   assert.equal(after.stdout, before.stdout);
 });
+
+test('reviewed batch fixes preserve JavaScript statement boundaries across a removable import', (context) => {
+  const root = tempDirectory(context, 'unused-function-import-boundary-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+  fs.writeFileSync(path.join(root, 'dependency.js'), 'export const unusedValue = 1;\n');
+  fs.writeFileSync(path.join(root, 'side-effects.js'), "process.stdout.write('bare ');\n");
+  const file = path.join(root, 'main.js');
+  const original = [
+    "import './side-effects.js';",
+    'export {};',
+    "process.stdout.write('first ')",
+    'function obsolete() {}',
+    "import { unusedValue } from './dependency.js';",
+    "(() => process.stdout.write('last'))()",
+    '',
+  ].join('\n');
+  fs.writeFileSync(file, original);
+  const execute = () => spawnSync(process.execPath, [file], { cwd: root, encoding: 'utf8' });
+  const before = execute();
+  assert.equal(before.status, 0, before.stderr);
+  assert.equal(before.stdout, 'bare first last');
+  const fix = spawnSync(process.execPath, [cli, 'fix', '--all', 'maint'], { cwd: root, encoding: 'utf8' });
+  assert.equal(fix.status, 0, fix.stderr + fix.stdout);
+  const edited = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(edited, /function obsolete|unusedValue/);
+  assert.match(edited, /import '\.\/side-effects\.js';/);
+  const after = execute();
+  assert.equal(after.status, 0, after.stderr);
+  assert.equal(after.stdout, before.stdout);
+});

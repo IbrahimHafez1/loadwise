@@ -98,7 +98,7 @@ function removeUnusedImport({ node, sourceFile }: SiteFixInput): FixResult | und
   const unused = new Set<Node>(unusedAnchorsOf(sourceFile));
   unused.add(target);
   if (keptClauseParts(clause, unused).length === 0) {
-    const removal = statementRemoval(sourceFile, declaration);
+    const removal = unusedDeclarationRemoval(sourceFile, declaration);
     if (!removal) return { edits: [], note: sharedLineNote };
     // Dropping a whole import also drops whatever running the module did, unless it only held types.
     return {
@@ -207,7 +207,6 @@ function mayEraseStatement(statement: ts.Statement | undefined): boolean {
     !!statement &&
     (ts.isInterfaceDeclaration(statement) ||
       ts.isTypeAliasDeclaration(statement) ||
-      ts.isImportDeclaration(statement) ||
       ts.isImportEqualsDeclaration(statement) ||
       ts.isExportDeclaration(statement) ||
       ts.isModuleDeclaration(statement) ||
@@ -233,6 +232,7 @@ function boundariesIn(scope: StatementScope): ReadonlySet<ts.Statement> {
     if (
       ts.isVariableStatement(statement) ||
       ts.isFunctionDeclaration(statement) ||
+      (ts.isImportDeclaration(statement) && !!statement.importClause) ||
       (typed && mayEraseStatement(statement))
     ) {
       if (needsBoundary) boundaries.add(statement);
@@ -249,7 +249,7 @@ function boundariesIn(scope: StatementScope): ReadonlySet<ts.Statement> {
 
 function unusedDeclarationRemoval(
   sourceFile: SourceFile,
-  declaration: ts.FunctionDeclaration | VariableStatement,
+  declaration: ts.FunctionDeclaration | ts.ImportDeclaration | VariableStatement,
 ): TextEdit | undefined {
   const removal = statementRemoval(sourceFile, declaration);
   if (!removal) return;
