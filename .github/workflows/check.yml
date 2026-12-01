@@ -51,7 +51,7 @@ jobs:
           fi
 
           if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- \
-            editor/ lib/editor/ package.json package-lock.json ':(top,glob)tsconfig*.json' \
+            editor/ lib/editor/ lib/performance/vendor/ package.json package-lock.json ':(top,glob)tsconfig*.json' \
             bin/ scripts/ .github/workflows/check.yml .github/workflows/editor-package.yml \
             .github/scripts/smoke-editor-package.mjs; then
             echo "build-vsix=true" >> "$GITHUB_OUTPUT"
