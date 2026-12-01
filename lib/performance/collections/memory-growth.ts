@@ -228,6 +228,7 @@ function nameParts(text: string): string[] {
 }
 
 function derivesFromRequest(key: Expression, checker: CheckerAdapter): boolean {
+  if (ts.isCallExpression(unwrap(key) ?? key)) return false;
   const declaration = ts.isIdentifier(key) ? checker.getSymbolAtLocation(key)?.valueDeclaration : undefined;
   const declared = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
   // A call may map a request value onto a small set (`normalizeLocale(locale)`), so only the key's own

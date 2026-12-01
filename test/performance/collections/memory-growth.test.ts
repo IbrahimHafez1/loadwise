@@ -285,6 +285,18 @@ export function getTranslator(locale: string) {
   assert.equal(normalizedKey.length, 1);
   assert.match(reasonOf(normalizedKey[0]), /configuration or code/);
 
+  const callKey = cacheFindings(`declare function normalizeLocale(input: string): string;
+const i18nCache = new Map<string, object>();
+export function getTranslator(locale: string) {
+  const hit = i18nCache.get(normalizeLocale(locale));
+  if (hit) return hit;
+  const bundle = {};
+  i18nCache.set(normalizeLocale(locale), bundle);
+  return bundle;
+}`);
+  assert.equal(callKey.length, 1);
+  assert.match(reasonOf(callKey[0]), /configuration or code/);
+
   const bounded = cacheFindings(`type SupportedLocale = 'en' | 'fr';
 declare function normalizeLocale(input: string): SupportedLocale;
 declare function loadBundle(locale: SupportedLocale): object;
