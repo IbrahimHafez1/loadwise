@@ -201,7 +201,9 @@ function globPattern(rawGlob: string): RegExp {
       const close = glob.indexOf(']', index + 1);
       if (close > index + 1) {
         const body = glob.slice(index + 1, close);
-        pattern += `[${body.startsWith('!') ? '^/' + body.slice(1) : body}]`;
+        // Escape a leading hyphen after the added `/` so it stays a literal, not a range from `/`.
+        const negatedBody = body.slice(1).replace(/^-/, String.raw`\-`);
+        pattern += `[${body.startsWith('!') ? '^/' + negatedBody : body}]`;
         index = close;
       } else {
         pattern += '\\[';

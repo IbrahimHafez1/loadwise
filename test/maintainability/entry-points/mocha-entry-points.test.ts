@@ -124,3 +124,15 @@ test('a negated character class in a mocha exclusion does not cross directories'
   });
   assert.deepEqual(findings, []);
 });
+
+test('a negated character class in a mocha exclusion keeps a leading hyphen literal', async () => {
+  const findings = await scanFindings({
+    'package.json': JSON.stringify({
+      main: 'src/index.js',
+      mocha: { spec: ['src/foo-bar.js', '!src/foo[!-0]bar.js'] },
+    }),
+    'src/index.js': 'module.exports = 1;',
+    'src/foo-bar.js': 'module.exports = 2;',
+  });
+  assert.deepEqual(findings, []);
+});
