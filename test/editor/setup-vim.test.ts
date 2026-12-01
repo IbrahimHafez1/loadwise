@@ -67,10 +67,15 @@ test('an untouched Vim plugin from setup before checksums is upgraded', (context
 
 test('Vim setup refuses a relative HOME instead of writing into the working directory', (context) => {
   const originalHome = process.env.HOME;
+  const originalUserProfile = process.env.USERPROFILE;
   context.after(() => {
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
+    if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = originalUserProfile;
   });
+  // os.homedir() falls back to USERPROFILE on Windows, so both must be invalid.
   process.env.HOME = 'relative-home';
+  process.env.USERPROFILE = 'relative-home';
   assert.throws(() => vimDirectory(), /HOME must be an absolute path/);
 });
