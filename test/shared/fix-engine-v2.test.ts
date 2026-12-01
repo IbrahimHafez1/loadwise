@@ -331,6 +331,11 @@ test('fix-typecheck: stops at nested git repo root and keeps workspace-root tsco
     introducedTypeErrors(childDir, new Map([[childFile, before]]), new Map([[childFile, afterUndeclared]])).size,
     0,
   );
+  // Scanning from the outer directory must not fall back to the outer tsconfig for a file in a nested repo.
+  assert.equal(
+    introducedTypeErrors(outer, new Map([[childFile, before]]), new Map([[childFile, afterUndeclared]])).size,
+    0,
+  );
   // Once the child repo has its own tsconfig, referencing the outer ambient fails.
   fs.writeFileSync(
     path.join(childDir, 'tsconfig.json'),
