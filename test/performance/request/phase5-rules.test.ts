@@ -464,6 +464,27 @@ export const resolvers = {
   );
 });
 
+test('graphql-n-plus-one-resolver flags unbatched queries alongside DataLoader and ignores Array.find with named predicate', () => {
+  const resolver = `declare const db: { orders: { findMany(q: unknown): Promise<unknown[]> } };
+declare const userLoader: { load(id: string): Promise<unknown> };
+const cachedItems = [{ id: '1', name: 'a' }];
+const byParent = (id: string) => (item: { id: string }) => item.id === id;
+export const resolvers = {
+  Order: {
+    details: async (parent: { id: string; userId: string }) => {
+      const user = await userLoader.load(parent.userId);
+      const orders = await db.orders.findMany({ where: { userId: parent.id } });
+      return { user, orders };
+    },
+    inMemory: (parent: { id: string }) => cachedItems.find(byParent(parent.id)),
+  },
+};`;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver').map(({ line }) => line),
+    [9],
+  );
+});
+
 // --- 4. react-context-value-recreated ------------------------------------------------------------
 
 test('react-context-value-recreated flags inline object and array literals in Provider value', () => {
