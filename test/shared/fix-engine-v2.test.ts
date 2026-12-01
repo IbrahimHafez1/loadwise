@@ -3,13 +3,20 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { applyChangesToText } from '../../lib/editor/apply-fix.js';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
-import { applyImportEdits } from '../../lib/shared/fix/fix-imports.js';
+import { coalesceImportChanges } from '../../lib/shared/fix/fix-imports.js';
+import { importTextEdits, type ImportEdit } from '../../lib/shared/fix/import-text-edits.js';
+import { applyEdits } from '../../lib/shared/fix/fix-hunks.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { tempProject } from './temp-project.js';
 
 function fixture(context: test.TestContext, files: Record<string, string>) {
   return tempProject(context, files, { isolate: false, prefix: 'loadwise-fix-v2-' });
+}
+
+function applyImportEdits(text: string, edits: ImportEdit[]): string {
+  return applyEdits(text, importTextEdits(text, edits, 'file.ts'));
 }
 
 test('fix-imports: coalesces same-module imports in 1 pass without line-1 collisions', (context) => {
@@ -296,4 +303,20 @@ test('fix-typecheck: resolves per-package tsconfig.json in monorepos without a r
   assert.equal(result.applied.length, 0);
   assert.equal(result.refused.length, 1);
   assert.match(result.refused[0].reason, /TS2304/);
+});
+
+test('combining import edits leaves independently edited intervening imports outside the hunk', () => {
+  const file = 'sample.ts';
+  const [first, middle, last] = ["import { a } from 'a';", "import { old } from 'b';", "import { c } from 'c';"];
+  const source = [first, middle, last].join('\n');
+  const changes = coalesceImportChanges(
+    [
+      { file, line: 1, before: first, after: "import { a, more } from 'a';\nimport { added } from 'c';" },
+      { file, line: 2, before: middle, after: "import { next } from 'b';" },
+    ],
+    () => source,
+  );
+  assert.deepEqual(applyChangesToText(source, changes), {
+    text: ["import { a, more } from 'a';", "import { next } from 'b';", "import { c, added } from 'c';"].join('\n'),
+  });
 });
