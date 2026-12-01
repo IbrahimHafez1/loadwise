@@ -471,12 +471,11 @@ function comparisonMarkdown(
   return parts;
 }
 
-function hoverMarkdown(document: EditorDocument, entry: PublishedFinding): string | undefined {
-  const { anchor, diagnostic } = entry;
-  const { example, comparison } = examplesFor(document, diagnostic.range, anchor);
+function hoverMarkdown(document: EditorDocument, { anchor }: PublishedFinding, range: Range): string | undefined {
+  const { example, comparison } = examplesFor(document, range, anchor);
   if (!comparison && !example) return;
   const parts: string[] = [];
-  const firstLine = recommendation(document, diagnostic.range, anchor);
+  const firstLine = recommendation(document, range, anchor);
   if (firstLine) parts.push('**' + escapeMarkdown(firstLine) + '**');
   parts.push(paragraphs(anchor.message));
   if (comparison) parts.push(...comparisonMarkdown(comparison, example, document, anchor.ruleId));
@@ -502,10 +501,15 @@ function hoverFor(
   let hoverRange: Range | undefined;
   const word = wordRangeAt(document, position);
   for (const entry of entries) {
-    const issueRange = entry.diagnostic.range;
+    let issueRange = entry.diagnostic.range;
+    if (document.isDirty) {
+      const line = liveLine(document, entry.anchor.line);
+      if (line === undefined || document.lineAt(line - 1).text.trim() !== entry.anchor.dismissal.lineText) continue;
+      issueRange = sourceRange({ line, column: entry.anchor.column }, document);
+    }
     const range = word && samePosition(word.start, issueRange.start) ? word : issueRange;
     if (!rangeContains(range, position) || shown.has(entry.anchor.ruleId)) continue;
-    const markdown = hoverMarkdown(document, entry);
+    const markdown = hoverMarkdown(document, entry, issueRange);
     if (!markdown) continue;
     sections.push(markdown);
     shown.add(entry.anchor.ruleId);

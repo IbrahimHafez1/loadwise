@@ -847,7 +847,7 @@ test('a dismissal from a buffer opened with unsaved edits records the saved line
   assert.equal(record(commandArgument(dismissThis)).lineText, 'one();');
 });
 
-test('republishing for an unrelated tab keeps dirty diagnostics on their shifted lines', async (context) => {
+test('editor refreshes keep dirty diagnostics on their shifted lines', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',
     'orders.ts': ordersText,
@@ -860,10 +860,21 @@ test('republishing for an unrelated tab keeps dirty diagnostics on their shifted
   client.notify('textDocument/didOpen', {
     textDocument: { uri, languageId: 'typescript', version: 1, text: ordersText },
   });
+  const hover = (line: number) =>
+    client.request('textDocument/hover', {
+      textDocument: { uri },
+      position: { line, character: 1 },
+    });
+  assert.ok(await hover(0));
   const dirty = '// header\n'.repeat(4) + ordersText;
   client.notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: dirty }] });
+  assert.equal(await hover(0), null);
+  assert.ok(await hover(4));
   client.notify('textDocument/didOpen', {
     textDocument: { uri: fileUri(workspace, 'other.ts'), languageId: 'typescript', version: 1, text: '' },
+  });
+  client.notify('workspace/didChangeConfiguration', {
+    settings: { loadwise: { cli: workspace.cli, severity: 'hint' } },
   });
   await until(
     () =>
@@ -882,6 +893,9 @@ test('republishing for an unrelated tab keeps dirty diagnostics on their shifted
     contentChanges: [{ text: 'entirely();\ndifferent();\n' }],
   });
   client.notify('textDocument/didClose', { textDocument: { uri: fileUri(workspace, 'other.ts') } });
+  client.notify('workspace/didChangeConfiguration', {
+    settings: { loadwise: { cli: workspace.cli, severity: 'warning' } },
+  });
   await until(() => client.diagnostics.get(uri)?.length === 0, 'ambiguous changed block to clear');
 
   // The next saved report again names the file on disk at its original positions.
