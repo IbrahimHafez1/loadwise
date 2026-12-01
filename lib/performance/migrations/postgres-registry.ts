@@ -67,6 +67,31 @@ function renameIndexTable(
   }
 }
 
+// A rollback only reverts renames made after its savepoint was created. An unknown savepoint proves
+// nothing, so it may revert any earlier rename.
+function renameFollowsRolledBackSavepoint(earlier: MigrationOperation[], renamePosition: number): boolean {
+  const savepoints: { name: string | undefined; position: number }[] = [];
+  for (const [position, { savepointAction, savepointName }] of earlier.entries()) {
+    if (!savepointAction) continue;
+    if (savepointAction === 'create') {
+      savepoints.push({ name: savepointName, position });
+      continue;
+    }
+    const index = savepoints.findLastIndex(({ name }) => name === savepointName);
+    if (savepointAction === 'release') {
+      if (index !== -1) savepoints.length = index;
+      continue;
+    }
+    if (index === -1) {
+      if (position > renamePosition) return true;
+      continue;
+    }
+    if (position > renamePosition && savepoints[index].position < renamePosition) return true;
+    savepoints.length = index + 1;
+  }
+  return false;
+}
+
 function indexTargetContext(
   { name, schema }: { name: string | null | undefined; schema?: string },
   earlier: MigrationOperation[],
@@ -85,14 +110,13 @@ function indexTargetContext(
   const searchPathChanged = !schema && lastSearchPathChange >= 0;
   // The registry cannot undo a rename that a savepoint rollback reverted, so it may map this index to
   // a name that now belongs to another table. A bare name may match any schema, a qualified one only its own.
-  const renameMayBeRolledBack =
-    earlier.some((operation) => operation.savepointAction === 'rollback') &&
-    earlier.some(
-      (operation) =>
-        operation.kind === 'rename-table' &&
-        (operation.table === table.table || operation.newName === table.table) &&
-        (!schema || !operation.tableSchema || operation.tableSchema === schema),
-    );
+  const renameMayBeRolledBack = earlier.some(
+    (operation, position) =>
+      operation.kind === 'rename-table' &&
+      (operation.table === table.table || operation.newName === table.table) &&
+      (!schema || !operation.tableSchema || operation.tableSchema === schema) &&
+      renameFollowsRolledBackSavepoint(earlier, position),
+  );
   return {
     table,
     created: recent.some(

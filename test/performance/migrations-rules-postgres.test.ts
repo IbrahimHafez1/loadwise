@@ -441,6 +441,11 @@ describe('Postgres column rules', () => {
       dropIndexFindings('SAVEPOINT s;\nALTER TABLE other RENAME TO another;\nROLLBACK TO s;\nTRUNCATE orders;'),
       [],
     );
+    // A rename made before the rolled-back savepoint is not undone by the rollback.
+    assert.deepEqual(
+      dropIndexFindings('ALTER TABLE orders RENAME TO archived;\nSAVEPOINT s;\nROLLBACK TO s;\nTRUNCATE archived;'),
+      [],
+    );
     // An unqualified index name may resolve elsewhere after a search-path change.
     assert.deepEqual(dropIndexFindings('TRUNCATE orders;\nSET search_path = other;'), [[5, 1]]);
   });
