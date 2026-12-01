@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
-import { buildDiagnostics } from '../../lib/editor/diagnostics.js';
+import { buildDiagnostics, hoverFor } from '../../lib/editor/diagnostics.js';
 import { createDismissals, dismissalsPath } from '../../lib/editor/dismissals.js';
-import { readDiskDocument } from '../../lib/editor/editor-document.js';
+import { createEditorDocument, readDiskDocument } from '../../lib/editor/editor-document.js';
 import { fixAllEdit, fixEdit, missingFolders } from '../../lib/editor/fix-edits.js';
 import { classifyChange, watchedGlobs } from '../../lib/editor/workspace-files.js';
 import type { FixWorkspace } from '../../lib/editor/fix-edits.js';
@@ -29,6 +29,101 @@ function diskWorkspace(): FixWorkspace {
 
 const problems: string[] = [];
 const options = { onProblem: (message: string) => problems.push(message) };
+
+test('an in-memory report snapshot supports a large dirty source only in its workspace', (context) => {
+  const root = tempDirectory(context, 'loadwise-snapshot-');
+  const nested = path.join(root, 'pkg');
+  fs.mkdirSync(nested);
+  const filename = path.join(root, 'orders.ts');
+  const text = 'one();\n//' + 'a'.repeat(5 * 1024 * 1024);
+  fs.writeFileSync(filename, text);
+  const saved = createEditorDocument(filename, text, { version: 1 });
+  const report = [{ file: 'orders.ts', line: 1, column: 1, ruleId: 'array-repeated-membership', message: 'Repeated.' }];
+  const entries = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => saved });
+  const dirty = createEditorDocument(filename, '// header\n' + text, { version: 2, isDirty: true });
+  const position = { line: 1, character: 1 };
+  assert.ok(hoverFor(dirty, entries, position, root));
+  assert.equal(hoverFor(dirty, entries, position, nested), undefined);
+
+  const afterSave = createEditorDocument(filename, dirty.getText(), { version: 2 });
+  const republished = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => afterSave });
+  assert.equal(republished[0].diagnostic.range.start.line, position.line);
+  assert.ok(hoverFor(afterSave, republished, position, root));
+  assert.equal(hoverFor(afterSave, republished, { line: 0, character: 1 }, root), undefined);
+  const newReport = [{ ...report[0], line: 2 }];
+  const fresh = buildDiagnostics(root, 'loadwise perf', newReport, { documentFor: () => afterSave });
+  assert.equal(fresh[0].diagnostic.range.start.line, position.line);
+});
+
+test('retained diagnostics withhold ambiguous duplicate lines on insertion and deletion', (context) => {
+  const root = tempDirectory(context, 'loadwise-duplicate-line-');
+  const filename = path.join(root, 'orders.ts');
+  const stable = 'stable();';
+  const repeated = 'repeated();';
+  for (const [before, after] of [
+    [
+      [repeated, stable],
+      [repeated, repeated, stable],
+    ],
+    [
+      [repeated, repeated, stable],
+      [repeated, stable],
+    ],
+  ]) {
+    fs.writeFileSync(filename, before.join('\n'));
+    const saved = createEditorDocument(filename, before.join('\n'), { version: 1 });
+    const report = before.map((message, index) => ({
+      file: 'orders.ts',
+      line: index + 1,
+      column: 1,
+      ruleId: 'array-repeated-membership',
+      message,
+    }));
+    const initial = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => saved });
+    const dirty = createEditorDocument(filename, after.join('\n'), { version: 2, isDirty: true });
+    const republished = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => dirty });
+    assert.deepEqual(
+      republished.map(({ diagnostic }) => diagnostic.range.start.line),
+      [after.length - 1],
+    );
+    assert.equal(hoverFor(dirty, initial, { line: 0, character: 1 }, root), undefined);
+    assert.ok(hoverFor(dirty, initial, { line: after.length - 1, character: 1 }, root));
+  }
+});
+
+test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
+  const root = tempDirectory(context, 'loadwise-related-');
+  const filename = path.join(root, 'orders.ts');
+  const related = path.join(root, 'large.ts');
+  fs.writeFileSync(filename, 'run();');
+  fs.writeFileSync(related, 'same();\n');
+  fs.truncateSync(related, 5 * 1024 * 1024);
+  fs.mkdirSync(path.join(root, 'directory'));
+  const skipped = new Set([related, path.join(root, 'directory')]);
+  const diagnostics = buildDiagnostics(
+    root,
+    'loadwise maint',
+    [
+      {
+        file: 'orders.ts',
+        line: 1,
+        column: 1,
+        ruleId: 'duplicate-implementation',
+        message: 'Similar.',
+        related: [...skipped].map((file) => ({ file: path.basename(file), line: 1, column: 1 })),
+      },
+    ],
+    {
+      documentFor: (file) =>
+        skipped.has(file)
+          ? createEditorDocument(file, 'same();\nchanged();', { version: 1, isDirty: true })
+          : readDiskDocument(file),
+      savedDocumentFor: (file) => readDiskDocument(file, 4 * 1024 * 1024),
+    },
+  );
+  assert.equal(diagnostics.length, 1);
+  assert.deepEqual(diagnostics[0].diagnostic.relatedInformation, []);
+});
 
 test('a dismissal file that does not parse is reported and never overwritten', async (context) => {
   const root = tempDirectory(context, 'loadwise-writes-');
@@ -186,4 +281,126 @@ test('single and bulk workspace edits preserve invalid disk bytes, including cre
   assert.equal(bulk.applied, 0);
   assert.match(String(bulk.error), /Invalid UTF-8.*legacy\.ts/);
   assert.deepEqual(fs.readFileSync(legacy), Buffer.from([0x2f, 0x2f, 0xe9, 0x0a]));
+});
+
+test('editor dismissals distinguish repeated statements after reopening and unrelated line shifts', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-occurrence-');
+  const file = 'images.tsx';
+  const filename = path.join(root, file);
+  const ruleId = 'image-missing-alt';
+  const common = 'return <img src="icon" />;';
+  const distinct = 'return <img src="avatar" />;';
+  const source = [common, common, distinct]
+    .map((line, index) => 'function Icon' + index + '() {\n  ' + line + '\n}')
+    .join('\n');
+  let shift = 0;
+  function scan() {
+    const store = createDismissals(root, options);
+    const findings = [8, 5, 2].map((line) => ({ file, ruleId, line: line + shift, column: 3, message: 'Missing alt' }));
+    return buildDiagnostics(root, 'loadwise a11y', findings, { documentFor: readDiskDocument, isDismissed: store.has });
+  }
+  fs.writeFileSync(filename, source);
+  const first = scan().find(({ anchor }) => anchor.line === 2);
+  assert.ok(first);
+  await createDismissals(root, options).add(first.anchor.dismissal);
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [8, 5],
+  );
+  shift = 1;
+  fs.writeFileSync(filename, '// Header\n' + source);
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [9, 6],
+  );
+
+  const stored = path.join(root, dismissalsPath);
+  // Pre-occurrence clients read/write only these three fields and match lineText literally.
+  const legacyRows: { file: string; ruleId: string; lineText: string }[] = JSON.parse(fs.readFileSync(stored, 'utf8'));
+  assert.notEqual(legacyRows[0].lineText, common);
+  fs.writeFileSync(
+    stored,
+    JSON.stringify(legacyRows.map(({ file, ruleId, lineText }) => ({ file, ruleId, lineText }))),
+  );
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [9, 6],
+  );
+  fs.writeFileSync(stored, JSON.stringify([common, distinct].map((lineText) => ({ file, ruleId, lineText }))));
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [6, 3],
+  );
+  await createDismissals(root, options).add({ file: filename, ruleId });
+  assert.deepEqual(scan(), []);
+});
+
+test('a replacement duplicate group cannot inherit a stale occurrence dismissal', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-replacement-');
+  const file = 'images.tsx';
+  const ruleId = 'a11y-img-missing-alt';
+  for (const sharedContext of [false, true]) {
+    const store = createDismissals(root, options);
+    function scan(names: string[], header = '') {
+      const sections = names.map((name) => [
+        'function ' + name + '() {',
+        ...(sharedContext ? ['  // same adjacent code'] : []),
+        '  return <img src="icon" />;',
+        '}',
+      ]);
+      fs.writeFileSync(path.join(root, file), header + sections.flat().join('\n'));
+      const findings = sections.map((section, index) => ({
+        file,
+        line: header.split('\n').length - 1 + index * section.length + section.length - 1,
+        column: 3,
+        ruleId,
+        message: 'Missing alt',
+      }));
+      return buildDiagnostics(root, 'loadwise a11y', findings, {
+        documentFor: readDiskDocument,
+        isDismissed: store.has,
+      });
+    }
+    const [first] = scan(['A', 'B']);
+    await store.add(first.anchor.dismissal);
+    assert.equal(scan(['A', 'B']).length, 1);
+    assert.equal(scan(['A', 'B'], '// unrelated header\n').length, 1);
+    assert.equal(scan(['B']).length, 1);
+    assert.equal(scan(['B', 'C']).length, 2);
+    assert.equal(scan(['C', 'B']).length, 2);
+    await store.remove(store.entries());
+  }
+});
+
+test('Python dismissals distinguish replacement functions with identical neighboring statements', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-python-');
+  const file = 'labels.py';
+  const store = createDismissals(root, options);
+  function scan(firstName: string, header: string[] = []) {
+    const source = [firstName, 'second'].flatMap((name) => [
+      'def ' + name + '(items):',
+      '    # shared context',
+      '    result = items.count(1)',
+      '    return result',
+    ]);
+    fs.writeFileSync(path.join(root, file), [...header, ...source].join('\n'));
+    const findings = [3, 7].map((line) => ({
+      file,
+      line: line + header.length,
+      column: 5,
+      ruleId: 'repeated-count',
+      message: 'Repeated count.',
+    }));
+    return buildDiagnostics(root, 'loadwise perf', findings, { documentFor: readDiskDocument, isDismissed: store.has });
+  }
+  const [first] = scan('first');
+  await store.add(first.anchor.dismissal);
+  assert.deepEqual(
+    scan('first', ['def unrelated():', '    pass', '']).map(({ anchor }) => anchor.line),
+    [10],
+  );
+  assert.deepEqual(
+    scan('replacement').map(({ anchor }) => anchor.line),
+    [3, 7],
+  );
 });

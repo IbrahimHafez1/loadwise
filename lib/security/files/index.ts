@@ -22,7 +22,7 @@ const skippedExtensions = new Set(
   ),
 );
 const skippedNamePattern = /\.min\./i;
-const skippedNames = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']);
+const skippedNames = new Set(['npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']);
 const exampleLanguages: Record<string, string> = { 'committed-secret': 'dotenv', 'compose-hardcoded-secret': 'yaml' };
 
 function readText(absolute: string) {

@@ -93,6 +93,23 @@ test('a catastrophic fixed regex run on request text is reported', () => {
   );
 });
 
+test('escaping request text for a pattern preserves its provenance when used as a subject', () => {
+  const source = route(
+    "const escaped = String(req.query.q).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');",
+    'new RegExp(escaped);',
+    'emailPattern.test(escaped);',
+  );
+  const { typed } = lintBothWays(source, stubs.express);
+  assert.deepEqual(
+    typed.filter(({ ruleId }) => ruleId === 'regex-from-input'),
+    [],
+  );
+  assert.deepEqual(
+    typed.filter((finding) => finding.ruleId === ruleId).map(({ line }) => line),
+    [7],
+  );
+});
+
 test('safe patterns, fixed text, capped polynomial input and runtime-built regexes are silent', () => {
   const source = route(
     '/^[a-z]+(-[a-z]+)*$/.test(req.query.slug);',

@@ -104,6 +104,15 @@ function sourceFindings(local, relativeFile, safeRelativeFile, deadline) {
   ];
 }
 
+function hasInlineTemplate(filename) {
+  try {
+    return fs.readFileSync(filename, 'utf8').includes('@Component');
+  } catch {
+    // Each source checker can report its own coverage even if the optional template probe fails.
+    return false;
+  }
+}
+
 function main() {
   const input = JSON.parse(readStdin());
   const filePath = input?.tool_input?.file_path;
@@ -111,9 +120,13 @@ function main() {
   const extension = path.extname(filePath).toLowerCase();
   const isSourceFile = SOURCE_EXTENSIONS.has(extension);
   if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension)) return;
-  const workspaceRoot = path.resolve(input?.cwd ?? process.cwd());
-  const absoluteFile = path.resolve(workspaceRoot, filePath);
-  if (!fs.existsSync(absoluteFile)) return;
+  const suppliedRoot = path.resolve(input?.cwd ?? process.cwd());
+  const suppliedFile = path.resolve(suppliedRoot, filePath);
+  if (path.relative(suppliedRoot, suppliedFile).split(path.sep).includes('node_modules')) return;
+  // The client can send the folder and the edited file through different spellings of one path.
+  const workspaceRoot = fs.realpathSync.native(suppliedRoot);
+  const absoluteFile = fs.realpathSync.native(suppliedFile);
+  if (path.relative(workspaceRoot, absoluteFile).split(path.sep).includes('node_modules')) return;
   const local = findLocalBinary(path.dirname(absoluteFile), workspaceRoot);
   if (!local) return;
   const relativeFile = path.relative(local.projectRoot, absoluteFile);
@@ -127,9 +140,12 @@ function main() {
   const parsedTimeout = Number(process.env.LOADWISE_HOOK_TIMEOUT_MS);
   const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
+  // Match the accessibility analyzer's inline Angular template prefilter for script extensions.
+  const checkAccessibility =
+    ACCESSIBILITY_EXTENSIONS.has(extension) || (isSourceFile && hasInlineTemplate(absoluteFile));
   const findings = [
     ...(isSourceFile ? sourceFindings(local, relativeFile, safeRelativeFile, deadline) : []),
-    ...(ACCESSIBILITY_EXTENSIONS.has(extension)
+    ...(checkAccessibility
       ? findingsFor(
           runLoadwise(local.binary, ['a11y', safeRelativeFile, '--json'], local.projectRoot, deadline),
           relativeFile,
