@@ -221,6 +221,56 @@ test('an unused type re-export is removed together with its type-only import', a
   );
 });
 
+test('a multiline forwarded type re-export removal leaves valid TypeScript and preserves surrounding lines', async (context) => {
+  for (const exportLine of ['export type {\n  Pending,\n};', 'export {\n  type Pending,\n};']) {
+    const multiline = [
+      "import { unit } from './schema'; // Keep surrounding import comment.",
+      'import type {',
+      '  Pending,',
+      "} from './schema';",
+      "import './side-effect';",
+      '',
+      exportLine,
+      '',
+      '// Keep exported constant note.',
+      'export const keep = unit;',
+      '',
+    ].join('\n');
+    const root = writeProject(context, {
+      'package.json': '{"private":true}',
+      'src/index.ts': "import { keep } from './adjust';\nvoid keep;\n",
+      'src/schema.ts': 'export type Pending = { id: string };\nexport const unit = 1;\n',
+      'src/side-effect.ts': 'export {};\n',
+      'src/adjust.ts': multiline,
+    });
+    const policy: MaintainabilityPolicy = { exclude: [], boundaries: [], placement: [], limits: defaultLimits };
+    const report = await scan(root, policy);
+    const [finding] = report.findings.filter(
+      (item) => item.ruleId === 'unused-export' && item.file === 'src/adjust.ts',
+    );
+    assert.match(finding.message, /`Pending`/);
+    const fix = fixOf(finding);
+    const fixed = applyChangesToText(multiline, fix.changes).text;
+    assert.equal(
+      fixed,
+      [
+        "import { unit } from './schema'; // Keep surrounding import comment.",
+        "import './side-effect';",
+        '',
+        '// Keep exported constant note.',
+        'export const keep = unit;',
+        '',
+      ].join('\n'),
+    );
+    const transpiled = ts.transpileModule(fixed, {
+      fileName: 'adjust.ts',
+      reportDiagnostics: true,
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    });
+    assert.deepEqual(transpiled.diagnostics ?? [], []);
+  }
+});
+
 test('a type re-export keeps its import when the file still uses the type', async (context) => {
   for (const source of [
     reexporting.replace('run(): number', 'run(pending?: Pending): number'),

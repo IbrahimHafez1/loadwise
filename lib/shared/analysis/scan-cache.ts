@@ -286,7 +286,13 @@ function directoryConfigFingerprint(directory: string, stopAt: string): string |
   while (true) {
     for (const configName of ['loadwise-baseline.json', 'loadwise.config.json']) {
       const candidate = path.join(current, configName);
-      const stat = fs.statSync(candidate, { throwIfNoEntry: false });
+      let stat: fs.Stats | undefined;
+      try {
+        stat = fs.statSync(candidate, { throwIfNoEntry: false });
+      } catch {
+        // An inaccessible config cannot be fingerprinted, so bypass the cache.
+        return undefined;
+      }
       if (stat?.isFile()) {
         // Pass the statSync result (which follows symlinks) so symlinked configs hash target contents.
         const hash = fileHash(candidate, stat);
