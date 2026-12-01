@@ -56,6 +56,7 @@ test('session middleware options are checked', () => {
     const [finding] = findingsOf(ruleId, code);
     assert.ok(finding?.contextualReason, code);
     assert.match(finding.message, /without sameSite\./);
+    assert.deepEqual([finding.ruleId, finding.line, finding.column], [ruleId, 3, 19], code);
   }
   assert.equal(findingsOf(ruleId, sameSiteLax).length, 0);
   assert.equal(findingsOf(ruleId, sameSiteNone).length, 0);
