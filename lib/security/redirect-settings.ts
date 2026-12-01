@@ -61,7 +61,7 @@ export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRul
   const target = clientCall(call, context);
   if (!target || !call.arguments[0]) return;
   const first = unwrapExpression(call.arguments[0]);
-  const configFirst = target.client === 'axios' && ts.isObjectLiteralExpression(first);
+  const configFirst = (target.client === 'axios' || target.client === 'got') && ts.isObjectLiteralExpression(first);
   const url = configFirst ? option(first, 'url') : first;
   if (!url || ts.isStringLiteralLike(url)) return;
   const index = target.client === 'axios' && axiosBodyMethods.has(target.method) ? 2 : 1;
@@ -69,11 +69,13 @@ export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRul
   if (config && ts.isObjectLiteralExpression(config)) {
     const key = target.client === 'axios' ? 'maxRedirects' : target.client === 'got' ? 'followRedirect' : 'redirect';
     const value = scalar(option(config, key), context);
+    const gotBudget = target.client === 'got' ? scalar(option(config, 'maxRedirects'), context) : undefined;
     if (
-      value &&
-      ((target.client === 'axios' && ts.isNumericLiteral(value) && Number(value.text) === 0) ||
-        (target.client === 'got' && value.kind === ts.SyntaxKind.FalseKeyword) ||
-        (target.client === 'fetch' && ts.isStringLiteralLike(value) && ['manual', 'error'].includes(value.text)))
+      (value &&
+        ((target.client === 'axios' && ts.isNumericLiteral(value) && Number(value.text) === 0) ||
+          (target.client === 'got' && value.kind === ts.SyntaxKind.FalseKeyword) ||
+          (target.client === 'fetch' && ts.isStringLiteralLike(value) && ['manual', 'error'].includes(value.text)))) ||
+      (gotBudget && ts.isNumericLiteral(gotBudget) && Number(gotBudget.text) === 0)
     )
       return;
   }

@@ -91,11 +91,15 @@ test('redirect checks use each bound HTTP client’s option slot and redirect po
     '  axios.get(url, {...{maxRedirects:0}, maxRedirects:3});',
     "  fetch('https://example.com');",
     '  if (isAllowedUrl(url)) fetch(url);',
+    '  got({url, followRedirect:false});',
+    '  got({url});',
+    '  got(url, {maxRedirects:0});',
+    '  got(url, {maxRedirects:1});',
     '});',
   ].join('\n');
   assert.deepEqual(
     scan(source, 'ssrf-redirect-bypass').map(({ line }) => line),
-    [4, 6, 8, 11, 12, 14],
+    [4, 6, 8, 11, 12, 14, 16, 18],
   );
   assert.deepEqual(
     scan(
