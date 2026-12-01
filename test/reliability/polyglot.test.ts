@@ -345,6 +345,12 @@ func innerScope(rows *sql.Rows, other custom) {
 func scanCaptured(rows *sql.Rows) {
   func() { _ = rows.Scan() }()
 }
+func (json custom) methodShadow() { _ = json.Unmarshal(nil, nil) }
+func (worker custom) methodCall() { _ = json.Unmarshal(nil, nil) }
+func namedResult() (json custom) { _ = json.Unmarshal(nil, nil); return }
+func nestedResult(rows *sql.Rows) {
+  func() (rows custom) { _ = rows.Scan(); return }()
+}
 `,
     'similar_names.go': `package example
 import ("example.com/json"; "example.com/os"; "example.com/sql")
@@ -357,7 +363,7 @@ func run(rows *sql.Rows, data []byte, target any, path string) {
   });
   assert.deepEqual(
     await reliabilityIds(directory),
-    [4, 5, 6, 22].map((line) => `store.go:${line}:go-error-discarded`),
+    [4, 5, 6, 22, 25].map((line) => `store.go:${line}:go-error-discarded`),
   );
 });
 

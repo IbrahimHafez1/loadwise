@@ -5,6 +5,16 @@ severity: warning
 message: This assignment drops the error result with _, so a failure goes unnoticed. Check the error and return or log it.
 ignores: ['**/*_test.go']
 utils:
+  selector-extra-signature-shadow:
+    inside:
+      stopBy: end
+      any:
+        - has:
+            field: receiver
+            has: { kind: parameter_declaration, has: { kind: identifier, pattern: $OWNER } }
+        - has:
+            field: result
+            has: { kind: parameter_declaration, has: { kind: identifier, pattern: $OWNER } }
   selector-local-shadow:
     inside:
       kind: block
@@ -88,9 +98,11 @@ rule:
                 field: parameters
                 has: { kind: parameter_declaration, has: { kind: identifier, pattern: $OWNER } }
         - not: { matches: selector-local-shadow }
+        - not: { matches: selector-extra-signature-shadow }
     - all:
         - pattern: _ = $OWNER.Scan($$$ARGS)
         - not: { matches: selector-local-shadow }
+        - not: { matches: selector-extra-signature-shadow }
         - inside: { kind: source_file, stopBy: end, has: { kind: import_spec, regex: '^"database/sql"$', stopBy: end } }
         - inside:
             any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
