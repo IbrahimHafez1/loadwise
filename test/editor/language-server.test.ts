@@ -931,6 +931,26 @@ test('editor refreshes keep dirty diagnostics on their shifted lines', async (co
   });
   assert.ok(await hover(2), 'the older report retains its original baseline across a save before the next scan');
   assert.equal(await hover(1), null);
+
+  const external = '// external 1\n// external 2\n' + saved;
+  fs.writeFileSync(path.join(workspace.root, 'orders.ts'), external);
+  writeReport(workspace, 'watch.json', [{ ...fixed(4, 'one();', 'ONE();'), message: 'External scan anchor.' }]);
+  await until(
+    () =>
+      client.diagnostics
+        .get(uri)
+        ?.some((item) => startLine(item) === 2 && String(record(item).message).includes('External scan anchor.')) ===
+      true,
+    'new external scan maps its own saved positions to the dirty buffer',
+  );
+  assert.ok(await hover(2));
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 7 },
+    contentChanges: [{ text: external }],
+  });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  assert.equal(await hover(2), null, 'a previous dirty range does not describe a different line after a save');
+  assert.ok(await hover(3));
 });
 
 test('a fix creating a file in a missing folder makes the folder, and removes it when the edit is refused', async (context) => {

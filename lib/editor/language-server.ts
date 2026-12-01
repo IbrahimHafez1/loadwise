@@ -135,7 +135,6 @@ function serverCapabilities(): InitializeResult['capabilities'] {
 function startServer(connection: Connection): void {
   const documents = new TextDocuments(TextDocument);
   let openSnapshots = new WeakMap<TextDocument, EditorDocument>();
-  const savedSnapshots = new WeakMap<TextDocument, EditorDocument>();
   const openUris = new Map<string, string>();
   const savedVersions = new Map<string, number>();
   const pendingDiskChecks = new Map<string, number>();
@@ -168,7 +167,6 @@ function startServer(connection: Connection): void {
       if (initialVersion === open.version) {
         const owner = folderFor(filename);
         const saved = owner && isRealPathInside(owner.root, filename) ? readDiskDocument(filename) : undefined;
-        if (saved) savedSnapshots.set(open, saved);
         if (saved?.getText() === text) savedVersions.set(key, initialVersion);
       }
     }
@@ -177,8 +175,6 @@ function startServer(connection: Connection): void {
       version: open.version,
       isDirty: savedVersions.get(key) !== open.version,
     });
-    if (snapshot.isDirty) snapshot.savedDocument = savedSnapshots.get(open);
-    else savedSnapshots.set(open, snapshot);
     openSnapshots.set(open, snapshot);
     return snapshot;
   }
@@ -248,6 +244,7 @@ function startServer(connection: Connection): void {
     }
     refreshCodeLenses();
   }
+  const maxDirtySnapshotBytes = 4 * 1024 * 1024;
   function republish(folder: FolderState): void {
     const settings = settingsFor(folder);
     // One read per file for the whole report, however many findings it has.
@@ -257,12 +254,19 @@ function startServer(connection: Connection): void {
       if (!read.has(key)) read.set(key, documentFor(filename));
       return read.get(key);
     };
+    const saved = new Map<string, EditorDocument | undefined>();
+    const savedDocumentFor = (filename: string) => {
+      const key = fileKey(filename);
+      if (!saved.has(key)) saved.set(key, readDiskDocument(filename, maxDirtySnapshotBytes));
+      return saved.get(key);
+    };
     folder.entries = [...folder.session.reports()].flatMap(({ source, findings }) =>
       buildDiagnostics(folder.root, source, findings, {
         // A nested folder's own dismissal file decides for its files.
         isDismissed: (entry) => (folderFor(entry.file) ?? folder).dismissals.has(entry),
         severity: settings.severity,
         documentFor: cachedDocumentFor,
+        savedDocumentFor,
         uriFor,
       }),
     );
@@ -458,7 +462,6 @@ function startServer(connection: Connection): void {
     const key = fileKey(filename);
     pendingDiskChecks.delete(key);
     savedVersions.set(key, document.version);
-    savedSnapshots.set(document, createEditorDocument(filename, document.getText()));
     filesChanged([{ filename, type: FileChangeType.Changed }]);
   });
   connection.onDidChangeWatchedFiles(({ changes }) => filesChanged(watchedFileEvents(changes)));

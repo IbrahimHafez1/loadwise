@@ -71,8 +71,9 @@ test('dirty related locations without a known saved snapshot leave the primary f
     {
       documentFor: (file) =>
         skipped.has(file)
-          ? createEditorDocument(file, 'same();\nchanged();', { isDirty: true })
+          ? createEditorDocument(file, 'same();\nchanged();', { version: 1, isDirty: true })
           : readDiskDocument(file),
+      savedDocumentFor: (file) => readDiskDocument(file, 4 * 1024 * 1024),
     },
   );
   assert.equal(diagnostics.length, 1);

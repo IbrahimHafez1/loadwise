@@ -59,6 +59,8 @@ export interface PublishOptions {
   severity?: string;
   /** The open buffer or the file on disk; undefined when the file does not exist. */
   documentFor(filename: string): EditorDocument | undefined;
+  /** Reads the current saved text once when assigning new report sites to a dirty buffer. */
+  savedDocumentFor?(filename: string): EditorDocument | undefined;
   /** The URI the editor uses for a file, so an open buffer gets its own diagnostics. */
   uriFor?(filename: string): string;
 }
@@ -313,9 +315,9 @@ function location(
   const document = options.documentFor(filename);
   const identity = reported ?? site;
   let original = reportedSources.get(identity);
-  if (!original && document && document.version !== null) {
-    const saved = document.isDirty ? document.savedDocument : document;
-    if (saved && isRealPathInside(rootPath, filename)) {
+  if (!original && document && document.version !== null && isRealPathInside(rootPath, filename)) {
+    const saved = document.isDirty ? options.savedDocumentFor?.(filename) : document;
+    if (saved) {
       original = { root: rootPath, document: saved };
       reportedSources.set(identity, original);
     }
@@ -536,12 +538,13 @@ function hoverFor(
   const shown = new Set<string>();
   let hoverRange: Range | undefined;
   const word = wordRangeAt(document, position);
-  const currentLine = document.isDirty ? document.lineAt(position.line).text.trim() : undefined;
+  const currentLine = document.lineAt(position.line).text.trim();
   for (const entry of entries) {
     let issueRange = entry.diagnostic.range;
-    if (document.isDirty) {
-      if (entry.anchor.dismissal.lineText !== currentLine) continue;
-      const line = liveLine(document, entry.anchor.line, publishedSources.get(entry), root);
+    const original = publishedSources.get(entry);
+    if (document.isDirty || (original && original.document !== document)) {
+      if (original?.document.lineAt(entry.anchor.line - 1).text.trim() !== currentLine) continue;
+      const line = liveLine(document, entry.anchor.line, original, root);
       if (line !== position.line + 1) continue;
       issueRange = sourceRange({ line, column: entry.anchor.column }, document);
     }

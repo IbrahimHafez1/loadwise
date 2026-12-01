@@ -7,8 +7,6 @@ import type { SourceDocument } from './types/source-document.js';
 
 export interface EditorDocument extends SourceDocument {
   filename: string;
-  /** Last known saved text for this open buffer, captured before edits. */
-  savedDocument?: EditorDocument;
   /** The open buffer's version, or null for text read from disk. */
   version: number | null;
   eol: '\n' | '\r\n';
@@ -80,9 +78,10 @@ function createEditorDocument(
   };
 }
 
-function readDiskDocument(filename: string): EditorDocument | undefined {
+function readDiskDocument(filename: string, maxBytes = Infinity): EditorDocument | undefined {
   try {
-    if (!fs.statSync(filename).isFile()) return;
+    const stats = fs.statSync(filename);
+    if (!stats.isFile() || stats.size > maxBytes) return;
     return createEditorDocument(filename, fs.readFileSync(filename, 'utf8'));
   } catch {
     // A file deleted since the scan has no text; its findings disappear on the next scan.
