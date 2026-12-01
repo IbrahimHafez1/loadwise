@@ -58,7 +58,12 @@ constraints:
             kind: identifier
             not:
               any:
-                - regex: '^(System|Text|RegularExpressions|RegexOptions)$'
+                - regex: '^(System|Text|RegularExpressions)$'
+                - all:
+                    - regex: '^RegexOptions$'
+                    - inside:
+                        kind: member_access_expression
+                        field: expression
                 - inside:
                     kind: member_access_expression
                     field: name

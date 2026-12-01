@@ -53,9 +53,7 @@ constraints:
       any:
         - has: { kind: method_invocation, stopBy: end }
         - has: { kind: ternary_expression, stopBy: end }
-        - all:
-            - kind: identifier
-            - not: { regex: '^(java|util|regex|Pattern)$' }
+        - kind: identifier
         - has:
             stopBy: end
             kind: identifier
