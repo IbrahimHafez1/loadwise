@@ -46,3 +46,29 @@ rule:
             stopBy: end
             kind: keyword_argument
             regex: '^shell\s*=\s*True$'
+
+---
+id: python-requests-tls-verify-disabled
+language: Python
+severity: warning
+message: Disabling TLS certificate verification with verify=False exposes requests to man-in-the-middle attacks. Keep verify=True or pass an explicit CA bundle path.
+ignores:
+  - '**/test_*.py'
+  - '**/*_test.py'
+  - '**/tests/**'
+  - '**/test/**'
+rule:
+  all:
+    - any:
+        - pattern: requests.get($$$ARGS)
+        - pattern: requests.post($$$ARGS)
+        - pattern: requests.put($$$ARGS)
+        - pattern: requests.patch($$$ARGS)
+        - pattern: requests.delete($$$ARGS)
+        - pattern: requests.head($$$ARGS)
+        - pattern: requests.options($$$ARGS)
+        - pattern: requests.request($$$ARGS)
+    - has:
+        stopBy: end
+        kind: keyword_argument
+        regex: '^verify\s*=\s*False$'

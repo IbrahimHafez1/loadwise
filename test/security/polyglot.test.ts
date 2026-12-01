@@ -25,11 +25,16 @@ function fixture(context: TestContext, files: FileMap): string {
 
 const securityRuleRoot = packagePath('polyglot/security');
 const expectedRulesByLanguage: Record<string, readonly string[]> = {
-  'python.yml': ['python-insecure-deserialization', 'python-unsafe-yaml-load', 'python-subprocess-shell-true'],
-  'go.yml': ['go-exec-command-shell', 'go-sql-sprintf-injection'],
+  'python.yml': [
+    'python-insecure-deserialization',
+    'python-unsafe-yaml-load',
+    'python-subprocess-shell-true',
+    'python-requests-tls-verify-disabled',
+  ],
+  'go.yml': ['go-exec-command-shell', 'go-sql-sprintf-injection', 'go-tls-insecure-skip-verify'],
   'java.yml': ['java-runtime-exec', 'java-sql-string-concat'],
   'csharp.yml': ['csharp-process-start', 'csharp-ef-from-sql-raw'],
-  'rust.yml': ['rust-command-shell', 'rust-unsafe-raw-pointer-deref'],
+  'rust.yml': ['rust-command-shell', 'rust-unsafe-raw-pointer-deref', 'rust-reqwest-danger-accept-invalid-certs'],
 };
 
 test('security polyglot sgconfig.yml and rule YAML files exist with expected rule IDs', () => {
@@ -133,3 +138,72 @@ pickle.loads(payload)
   assert.equal(parsed.findings.length, 1);
   assert.equal(parsed.findings[0].ruleId, 'python-insecure-deserialization');
 });
+
+test(
+  'security polyglot flags explicit HTTPS peer verification opt-outs only on identified production clients',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'client.py': `import requests
+requests.get("https://example.com", verify=False)
+requests.post("https://example.com", verify=True)
+requests.get("https://example.com", verify="/etc/ssl/ca.pem")
+custom_client.get("https://example.com", verify=False)
+`,
+      'test_client.py': `import requests
+requests.get("https://example.com", verify=False)
+`,
+      'client.go': `package client
+import "crypto/tls"
+func bad() *tls.Config {
+  return &tls.Config{InsecureSkipVerify: true}
+}
+func customVerifier() *tls.Config {
+  return &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: verifyFn}
+}
+func customConnVerifier() *tls.Config {
+  return &tls.Config{InsecureSkipVerify: true, VerifyConnection: verifyConnFn}
+}
+func safe() *tls.Config {
+  return &tls.Config{InsecureSkipVerify: false}
+}
+func unrelated() MyConfig {
+  return MyConfig{InsecureSkipVerify: true}
+}
+`,
+      'client_test.go': `package client
+import "crypto/tls"
+func testOnly() *tls.Config {
+  return &tls.Config{InsecureSkipVerify: true}
+}
+`,
+      'client.rs': `use reqwest::Client;
+fn bad() {
+  let _ = Client::builder().danger_accept_invalid_certs(true).build();
+}
+fn safe() {
+  let _ = Client::builder().danger_accept_invalid_certs(false).build();
+}
+#[cfg(test)]
+mod tests {
+  use reqwest::Client;
+  fn test_only() {
+    let _ = Client::builder().danger_accept_invalid_certs(true).build();
+  }
+}
+`,
+      'generic.rs': `fn unrelated(builder: FakeBuilder) {
+  let _ = builder.danger_accept_invalid_certs(true);
+}
+`,
+    });
+
+    const result = await checkSecurityPolyglot([directory]);
+    const findings = result.findings.map((finding) => `${path.basename(finding.file)}:${finding.ruleId}`).sort();
+    assert.deepEqual(findings, [
+      'client.go:go-tls-insecure-skip-verify',
+      'client.py:python-requests-tls-verify-disabled',
+      'client.rs:rust-reqwest-danger-accept-invalid-certs',
+    ]);
+  },
+);

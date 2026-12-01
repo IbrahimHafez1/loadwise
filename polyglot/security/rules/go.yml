@@ -40,3 +40,25 @@ rule:
           context: 'func check() { _ = fmt.Sprintf($$$ARGS) }'
           selector: call_expression
         stopBy: end
+
+---
+id: go-tls-insecure-skip-verify
+language: Go
+severity: warning
+message: Setting InsecureSkipVerify to true on tls.Config disables TLS certificate verification. Enable verification or configure an explicit RootCAs trust store.
+ignores:
+  - '**/*_test.go'
+  - '**/tests/**'
+  - '**/test/**'
+rule:
+  all:
+    - pattern: tls.Config{$$$FIELDS}
+    - has:
+        stopBy: end
+        kind: keyed_element
+        regex: '^InsecureSkipVerify\s*:\s*true$'
+    - not:
+        has:
+          stopBy: end
+          kind: keyed_element
+          regex: '^(VerifyPeerCertificate|VerifyConnection)\s*:'

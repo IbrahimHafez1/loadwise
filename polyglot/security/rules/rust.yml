@@ -21,3 +21,34 @@ rule:
     - inside:
         kind: unsafe_block
         stopBy: end
+
+---
+id: rust-reqwest-danger-accept-invalid-certs
+language: Rust
+severity: warning
+message: Calling danger_accept_invalid_certs(true) on a reqwest client disables TLS certificate verification. Keep certificate verification enabled or configure an explicit root certificate.
+ignores:
+  - '**/*_test.rs'
+  - '**/tests/**'
+  - '**/test/**'
+rule:
+  all:
+    - pattern: $BUILDER.danger_accept_invalid_certs(true)
+    - inside:
+        kind: source_file
+        stopBy: end
+        has:
+          stopBy: end
+          regex: '\breqwest\b'
+    - not:
+        inside:
+          any:
+            - kind: mod_item
+              follows:
+                kind: attribute_item
+                regex: 'cfg\s*\(\s*test\s*\)'
+            - kind: function_item
+              follows:
+                kind: attribute_item
+                regex: '^#\[\s*(?:tokio::)?test\s*\]$'
+          stopBy: end
