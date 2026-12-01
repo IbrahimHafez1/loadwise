@@ -7,7 +7,13 @@ import type { Finding } from '../../shared/types.js';
 import type { ChangedRanges, ChangeSelection, LineRange } from '../types/changed-lines.js';
 
 const sourceExtensions = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', ...Object.keys(nonJsLanguages)];
-const sourcePathspecs = sourceExtensions.map((extension) => `:(icase)*${extension}`);
+const sourcePathspecs = [
+  ...sourceExtensions.map((extension) => `:(icase)*${extension}`),
+  ':(icase)tsconfig*.json',
+  ':(icase)**/tsconfig*.json',
+  ':(icase)jsconfig*.json',
+  ':(icase)**/jsconfig*.json',
+];
 const declarationFile = /\.d\.[cm]?ts$/i;
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 const wholeFile: LineRange[] = [[1, Infinity]];
@@ -48,7 +54,7 @@ function parseChangedRanges(diffText: string): ChangedRanges {
   let inHeader = false;
   let addedFile = false;
   let currentFile: string | undefined;
-  for (const line of diffText.split('\n')) {
+  for (const line of diffText.split(/\r?\n/)) {
     if (line.startsWith('diff --git ')) {
       inHeader = true;
       addedFile = false;
