@@ -97,7 +97,14 @@ function skipBlock(text: string, name: string, from: number): number {
   return match ? match.index + match[0].length : -1;
 }
 
-/** The content of the top-level `<template>` block of a .vue file; undefined when absent or not HTML (`lang="pug"`). */
+class UnsupportedVuePreprocessorError extends Error {
+  constructor(language: string) {
+    super(`Vue template uses unsupported preprocessor lang="${language}"`);
+    this.name = 'UnsupportedVuePreprocessorError';
+  }
+}
+
+/** The content of the top-level `<template>` block of a .vue file; undefined when absent. Throws on unsupported `lang`. */
 function vueTemplateStart(text: string): number | undefined {
   let index = 0;
   while (index < text.length) {
@@ -117,7 +124,7 @@ function vueTemplateStart(text: string): number | undefined {
     }
     if (name.toLowerCase() === 'template') {
       const language = /\blang\s*=\s*["']?([\w-]+)/i.exec(text.slice(tagStart, tagEnd))?.[1];
-      if (language && language.toLowerCase() !== 'html') return undefined;
+      if (language && language.toLowerCase() !== 'html') throw new UnsupportedVuePreprocessorError(language);
       return tagStart;
     }
     if (text[tagEnd - 2] === '/') {
@@ -165,10 +172,21 @@ function withReviewedReasons(text: string, findings: Finding[]): Finding[] {
   });
 }
 
-function checkTemplateFile(file: string, text: string): Finding[] {
-  if (isSkippedMarkup(file, text)) return [];
-  const document = markupDocument(file, text);
-  return document ? withReviewedReasons(text, checkMarkup(document)) : [];
+function analyzeTemplateFile(file: string, text: string): { findings: Finding[]; skipReason?: string } {
+  if (isSkippedMarkup(file, text)) return { findings: [] };
+  try {
+    const document = markupDocument(file, text);
+    return { findings: document ? withReviewedReasons(text, checkMarkup(document)) : [] };
+  } catch (error) {
+    if (error instanceof UnsupportedVuePreprocessorError) {
+      return { findings: [], skipReason: error.message };
+    }
+    throw error;
+  }
 }
 
-export { checkTemplateFile };
+function checkTemplateFile(file: string, text: string): Finding[] {
+  return analyzeTemplateFile(file, text).findings;
+}
+
+export { analyzeTemplateFile, checkTemplateFile };

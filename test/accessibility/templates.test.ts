@@ -327,6 +327,33 @@ test('checkTemplateFile reads markup files and skips others', () => {
   assert.deepEqual(checkTemplateFile('Page.vue', '<template lang="pug">\nimg(src="a")\n</template>'), []);
 });
 
+test('scanMarkupFiles reports unsupported Vue template preprocessors as skipped coverage while keeping script-only SFCs', async (context) => {
+  const { scanMarkupFiles } = await import('../../lib/accessibility/markup-files.js');
+  const os = await import('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-vue-pug-'));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pugVue = path.join(root, 'PugCard.vue');
+  const scriptOnlyVue = path.join(root, 'ScriptOnly.vue');
+  const htmlVue = path.join(root, 'HtmlCard.vue');
+  fs.writeFileSync(pugVue, '<template lang="pug">\nimg(src="a")\n</template>\n');
+  fs.writeFileSync(scriptOnlyVue, '<script setup lang="ts">\nexport const x = 1;\n</script>\n');
+  fs.writeFileSync(htmlVue, '<template>\n  <img src="a.png">\n</template>\n');
+
+  const pugScan = scanMarkupFiles({ roots: [], explicitFiles: [pugVue] });
+  assert.equal(pugScan.scannedFiles, 0);
+  assert.equal(pugScan.skippedFiles?.length, 1);
+  assert.match(pugScan.skippedFiles?.[0].reason ?? '', /lang="pug"/);
+
+  const scriptScan = scanMarkupFiles({ roots: [], explicitFiles: [scriptOnlyVue] });
+  assert.equal(scriptScan.scannedFiles, 1);
+  assert.equal(scriptScan.skippedFiles, undefined);
+
+  const htmlScan = scanMarkupFiles({ roots: [], explicitFiles: [htmlVue] });
+  assert.equal(htmlScan.scannedFiles, 1);
+  assert.equal(htmlScan.skippedFiles, undefined);
+  assert.ok(htmlScan.findings.some((f) => f.ruleId === 'a11y-img-missing-alt'));
+});
+
 test('an html file named by a sibling templateUrl is read as Angular', (context) => {
   const directory = tempDirectory(context, 'loadwise-a11y-');
   fs.writeFileSync(path.join(directory, 'card.ts'), "@Component({ templateUrl: './card.html' }) class Card {}");
