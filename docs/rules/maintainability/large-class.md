@@ -26,7 +26,7 @@ Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
 }
 ```
 
-An object with a `level` and `options` sets the rule's thresholds. It takes two options, both positive integers:
+This rule checks JavaScript and TypeScript classes only; other languages are not checked. An object with a `level` and `options` sets the rule's thresholds. It takes two options, both positive integers:
 
 - `maxMethods`: the most methods, accessors, constructors and function-valued fields a class can have. Without it, the limit comes from the maintainability policy's `limits.largeClassMembers`, or 30 when the policy does not set it.
 - `maxLines`: the most lines of code a class can have, not counting comments and blank lines. Without it, class length is not checked.

@@ -26,7 +26,7 @@ Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
 }
 ```
 
-An object with a `level` and `options` sets the rule's threshold. It takes a `maxParams` option, a positive integer. The rule then reports a function with more than `maxParams` counted parameters. Without the option, the limit comes from the maintainability policy's `limits.longParameterCount`, or 5 when the policy does not set it.
+This rule checks JavaScript and TypeScript functions only; other languages are not checked. An object with a `level` and `options` sets the rule's threshold. It takes a `maxParams` option, a positive integer. The rule then reports a function with more than `maxParams` counted parameters. Without the option, the limit comes from the maintainability policy's `limits.longParameterCount`, or 5 when the policy does not set it.
 
 ```json
 {
