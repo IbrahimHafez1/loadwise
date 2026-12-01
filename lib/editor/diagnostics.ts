@@ -625,9 +625,13 @@ function comparisonMarkdown(
   return parts;
 }
 
-function hoverMarkdown(document: EditorDocument, { anchor }: PublishedFinding, range: Range): string | undefined {
+function hoverMarkdown(
+  document: EditorDocument,
+  { anchor, diagnostic }: PublishedFinding,
+  range: Range,
+): string | undefined {
   const { example, comparison } = examplesFor(document, range, anchor);
-  if (!comparison && !example) return;
+  if (!comparison && !example && !anchor.message) return;
   const parts: string[] = [];
   const firstLine = recommendation(document, range, anchor);
   if (firstLine) parts.push('**' + escapeMarkdown(firstLine) + '**');
@@ -641,6 +645,10 @@ function hoverMarkdown(document: EditorDocument, { anchor }: PublishedFinding, r
   }
   const note = comparison ? comparison.note : example?.note;
   if (note) parts.push(paragraphs(note));
+  const docsHref = diagnostic.codeDescription?.href;
+  if (!comparison && !example && docsHref) {
+    parts.push(`[${escapeMarkdown(anchor.ruleId)}](${docsHref})`);
+  }
   return parts.join('\n\n');
 }
 
