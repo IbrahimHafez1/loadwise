@@ -439,8 +439,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     else if (ts.isVariableDeclaration(current)) result = resolveLoopVariable(current, state);
     for (const name of names) {
       if (!result) return;
-      if (name === null) continue;
-      if (typeof name === 'number') {
+      if (typeof name === 'number' || name instanceof Set) {
         result = restProjection(result, name);
         continue;
       }

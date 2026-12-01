@@ -78,6 +78,13 @@ function* assignmentTargets(assignment: BinaryExpression, checker: CheckerAdapte
 
 const writesByChecker = new WeakMap<CheckerAdapter, WeakMap<Node, Map<Node, BindingWrite[]>>>();
 
+function initializationBefore(declaration: Declaration, use: Node) {
+  let binding = declaration;
+  while (ts.isBindingElement(binding)) binding = binding.parent.parent;
+  if (ts.isVariableDeclaration(binding) && binding.initializer && binding.end <= use.pos) return binding.end;
+  return -1;
+}
+
 // Index direct object destructuring writes in this block once. A sibling branch, callback or
 // later statement cannot establish the value used at this site.
 function bindingWritesBefore(declaration: Declaration, use: Node, checker: CheckerAdapter) {
@@ -100,7 +107,10 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
     }
     scopes.set(block, writes);
   }
-  const preceding = (writes.get(declaration) ?? []).filter(({ assignment }) => assignment.end <= use.pos);
+  const start = initializationBefore(declaration, use);
+  const preceding = (writes.get(declaration) ?? []).filter(
+    ({ assignment }) => assignment.pos >= start && assignment.end <= use.pos,
+  );
   // Plain variable writes outside a destructuring chain use the engine's existing variable analysis.
   const last = preceding.at(-1);
   if (!last || !(ts.isBindingElement(declaration) || preceding.some((write) => write.field !== undefined))) return [];
@@ -115,7 +125,15 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
   return [last, ...possible.map((assignment): BindingWrite => ({ assignment }))];
 }
 
-type BindingSegment = string | number | null | undefined;
+type RestSelector = number | Set<string>;
+type BindingSegment = string | RestSelector | undefined;
+
+function bindingKey(element: BindingElement) {
+  const property = element.propertyName ?? element.name;
+  return ts.isObjectBindingPattern(property) || ts.isArrayBindingPattern(property)
+    ? undefined
+    : staticPropertyName(property);
+}
 
 function bindingPath(element: BindingElement) {
   const names: BindingSegment[] = [];
@@ -126,20 +144,22 @@ function bindingPath(element: BindingElement) {
       const index = pattern.elements.indexOf(current);
       names.unshift(current.dotDotDotToken ? index : String(index));
     } else {
-      const property = current.propertyName ?? current.name;
-      const name = ts.isIdentifier(property) || ts.isStringLiteralLike(property) ? property.text : undefined;
-      names.unshift(current.dotDotDotToken ? null : name);
+      const excluded =
+        current.dotDotDotToken && pattern.elements.filter((item) => !item.dotDotDotToken).map(bindingKey);
+      names.unshift(excluded ? new Set(excluded.filter((name) => name !== undefined)) : bindingKey(current));
     }
     current = pattern.parent;
   }
   return { names, current };
 }
 
-function restProjection(result: TaintResult, offset: number) {
+function restProjection(result: TaintResult, selector: RestSelector) {
   if (!result.objectFields) return result;
   const fields = new Map<string, TaintResult>();
   for (const [name, field] of result.objectFields) {
-    if (/^\d+$/.test(name) && Number(name) >= offset) fields.set(String(Number(name) - offset), field);
+    if (typeof selector === 'number') {
+      if (/^\d+$/.test(name) && Number(name) >= selector) fields.set(String(Number(name) - selector), field);
+    } else if (!selector.has(name)) fields.set(name, field);
   }
   const first = fields.values().next().value;
   return (

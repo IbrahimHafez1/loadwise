@@ -161,6 +161,15 @@ test('the final direct write controls projected bindings and array rest indices 
   );
   const read = (index: number) =>
     `function read(...parts: string[]) { const [, ...tail] = parts; sink(tail[${index}]); } read('head', req.body.label, 'local');`;
+  assert.equal(
+    Boolean(trace("({ label } = { label: req.body.label }); var { label } = { label: 'local' }; sink(label);")),
+    false,
+  );
+  assert.ok(trace("var { label } = { label: 'local' }; ({ label } = { label: req.body.label }); sink(label);"));
+  const objectRest = (index: number) =>
+    `function read(...parts: string[]) { const {0: omitted, ...tail} = parts; sink(tail[${index}]); } read(req.body.first, req.body.second);`;
+  assert.equal(Boolean(trace(objectRest(0))), false);
+  assert.ok(trace(objectRest(1)));
   assert.ok(trace(read(0)));
   assert.equal(Boolean(trace(read(1))), false);
 });
