@@ -43,11 +43,12 @@ export function* operationsWithoutLockTimeout(operations: MigrationOperation[]):
   let transaction: TimeoutTransaction | undefined;
   let activeCallback: number | undefined;
   for (const operation of operations) {
-    if (operation.transactionScope !== activeCallback) {
+    const connection = operation.transactionConnectionScope ?? operation.transactionScope;
+    if (connection !== activeCallback) {
       // A separate callback may check out a different connection.
       settings = { session: 'unknown' };
       transaction = undefined;
-      activeCallback = operation.transactionScope;
+      activeCallback = connection;
     }
     if (operation.kind === 'transaction-end' || !operation.inTransaction) {
       settings = operation.transactionRollback && transaction ? transaction.initial : { session: settings.session };

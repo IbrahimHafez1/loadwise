@@ -91,6 +91,7 @@ export interface Scope {
   owner: Node | undefined;
   helpers: UpTarget[];
   transactionScope?: number;
+  transactionConnectionScope?: number;
 }
 
 /**

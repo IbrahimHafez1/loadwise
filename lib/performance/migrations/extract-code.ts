@@ -90,7 +90,10 @@ function functionOperations(fn: FunctionLike, context: UnitContext, scope: Scope
       return;
     }
     const parts = calleeParts(node);
-    const transactionScope = transactionCallbackScope(node, fn) ?? scope.transactionScope;
+    const transaction = transactionCallbackScope(node, fn, context.framework) ?? {
+      transactionScope: scope.transactionScope,
+      transactionConnectionScope: scope.transactionConnectionScope,
+    };
     if (parts) {
       const receiverText = receiverName(parts.receiver, context.sourceFile);
       const found = isRawSqlCall(parts.method, receiverText, context)
@@ -105,8 +108,8 @@ function functionOperations(fn: FunctionLike, context: UnitContext, scope: Scope
             createOperation({
               file: context.file,
               ...fields,
-              explicitTransaction: transactionScope !== undefined,
-              transactionScope,
+              explicitTransaction: transaction.transactionScope !== undefined,
+              ...transaction,
             }),
           );
         }
@@ -115,7 +118,7 @@ function functionOperations(fn: FunctionLike, context: UnitContext, scope: Scope
     }
     const helperOperations = helperCallOperations(node, context, {
       ...scope,
-      transactionScope,
+      ...transaction,
     });
     if (helperOperations.length > 0) {
       ts.forEachChild(node, visit);

@@ -6,13 +6,8 @@ import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import type { MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
-import { templateDocument } from './template-elements.js';
+import { templateDocument, vueBlockDocument } from './template-elements.js';
 import type { TemplateDialect } from './template-elements.js';
-
-interface TextRegion {
-  start: number;
-  end: number;
-}
 
 // A line this long is a bundler's output, not hand-written markup.
 const minifiedLineLength = 5000;
@@ -28,7 +23,6 @@ const angularComponentTemplatePattern = /\.component\.html?$/i;
 const templateUrlPattern = /templateUrl\s*:\s*['"`]([^'"`]+)['"`]/g;
 const openingTagStartPattern = /^<([A-Za-z][\w-]*)/;
 const reviewCommentPattern = /<!--\s*loadwise-reviewed\s+([a-z][a-z0-9-]*)\s+--\s+(\S.*?)\s*-->/;
-const templateTagPattern = /<(\/?)template\b/gi;
 
 function hasMinifiedLine(text: string): boolean {
   let lineStart = 0;
@@ -96,16 +90,6 @@ function openingTagEnd(text: string, tagStart: number): number {
   return -1;
 }
 
-function templateBlockEnd(text: string, contentStart: number): number {
-  templateTagPattern.lastIndex = contentStart;
-  let depth = 1;
-  for (let tag = templateTagPattern.exec(text); tag; tag = templateTagPattern.exec(text)) {
-    depth += tag[1] ? -1 : 1;
-    if (depth === 0) return tag.index;
-  }
-  return text.length;
-}
-
 function skipBlock(text: string, name: string, from: number): number {
   const closing = new RegExp(`</${name}\\s*>`, 'ig');
   closing.lastIndex = from;
@@ -114,7 +98,7 @@ function skipBlock(text: string, name: string, from: number): number {
 }
 
 /** The content of the top-level `<template>` block of a .vue file; undefined when absent or not HTML (`lang="pug"`). */
-function vueTemplateRegion(text: string): TextRegion | undefined {
+function vueTemplateStart(text: string): number | undefined {
   let index = 0;
   while (index < text.length) {
     const tagStart = text.indexOf('<', index);
@@ -134,7 +118,7 @@ function vueTemplateRegion(text: string): TextRegion | undefined {
     if (name.toLowerCase() === 'template') {
       const language = /\blang\s*=\s*["']?([\w-]+)/i.exec(text.slice(tagStart, tagEnd))?.[1];
       if (language && language.toLowerCase() !== 'html') return undefined;
-      return { start: tagEnd, end: templateBlockEnd(text, tagEnd) };
+      return tagStart;
     }
     if (text[tagEnd - 2] === '/') {
       index = tagEnd;
@@ -155,8 +139,8 @@ function markupDocument(file: string, text: string): MarkupDocument | undefined 
   const extension = path.extname(file).toLowerCase();
   if (extension === '.svelte') return templateDocument(file, text, 'svelte');
   if (extension === '.vue') {
-    const region = vueTemplateRegion(text);
-    return region && templateDocument(file, text, 'vue', region.start, region.end);
+    const start = vueTemplateStart(text);
+    return start === undefined ? undefined : vueBlockDocument(file, text, start);
   }
   if (extension === '.html' || extension === '.htm') return templateDocument(file, text, htmlDialect(file));
   return undefined;

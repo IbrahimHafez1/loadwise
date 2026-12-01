@@ -50,6 +50,7 @@ const sinkKinds = new Set<string>([
   'shell',
   'code',
   'regex',
+  'regex-subject',
   'url',
   'redirect',
   'path',

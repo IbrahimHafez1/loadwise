@@ -5,8 +5,6 @@ import type { SubjectTest } from '../types/condition-guards.js';
 
 // Each accepted range stays within ASCII digits or one case of letters. A hyphen at the edge is
 // literal.
-const PATH_SEPARATOR = '/';
-const BLOCKED_SEPARATORS = new Set(['/', '\\', '..']);
 const safeClass = /\[-?(?:[a-z]-[a-z]|[A-Z]-[A-Z]|\d-\d|\\[dw.-]|[A-Za-z0-9_.])+-?\]/g;
 const extension = /\\\.(?:[A-Za-z0-9]+|\([A-Za-z0-9]+(?:\|[A-Za-z0-9]+)+\))$/;
 
@@ -16,6 +14,8 @@ function isFilenamePattern(expression: Expression) {
   if (!anchored) return false;
   // A stem can contain only filename characters, captures and quantifiers. The optional extension
   // is fixed, or a group of fixed alternatives. No application regex is evaluated by the scanner.
+  // Without a fixed extension, an allowed dot could form an entire special directory component.
+  if (anchored[1].includes('.') && !extension.test(anchored[1])) return false;
   const stem = anchored[1]
     .replace(extension, '')
     .replaceAll(safeClass, 'x')
@@ -71,69 +71,50 @@ function filenameValidation(condition: Expression, isSubject: SubjectTest, check
   );
 }
 
-// A negated class (`[^a-z/]`) matches everything except its members, so a separator inside it is
-// evidence of nothing.
-const separatorRegexPattern = /^\/(?:\[(?!\^)[^\]]*[/\\][^\]]*\]|\\\.\.)\/[gi]*$/;
-const foundIndexComparisons = new Set(['!== -1', '!= -1', '>= 0', '> -1']);
-const missingIndexComparisons = new Set(['=== -1', '== -1', '< 0']);
+// A portable component cannot introduce a directory, drive prefix, or dot-only parent.
+const excludedFilenameParts = ['/', '\\', ':', '.', '..'];
 
-function isSeparatorStringCall(
-  expression: Expression,
-  methodName: string,
-  expectedMethod: string,
-  args: readonly Expression[],
-  isSubject: SubjectTest,
-): boolean {
-  if (methodName !== expectedMethod || args.length !== 1) return false;
-  const [separator] = args;
-  return (
-    ts.isStringLiteralLike(separator) &&
-    (separator.text === PATH_SEPARATOR || BLOCKED_SEPARATORS.has(separator.text)) &&
-    isSubject(expression)
-  );
-}
-
-function matchesIndexOfSeparator(
-  condition: Expression,
-  comparisons: ReadonlySet<string>,
-  isSubject: SubjectTest,
-): boolean {
+function excludesFilenamePart(condition: Expression, truth: boolean, part: string, isSubject: SubjectTest) {
+  function searches(expression: Expression, methodName: string) {
+    const call = ts.skipOuterExpressions(expression);
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
+    const method = call.expression;
+    const [argument] = call.arguments;
+    return (
+      method.name.text === methodName &&
+      isSubject(method.expression) &&
+      call.arguments.length === 1 &&
+      ts.isStringLiteralLike(argument) &&
+      (argument.text === part || (part === '..' && argument.text === '.'))
+    );
+  }
+  if (!truth && searches(condition, 'includes')) return true;
+  if (ts.isBinaryExpression(condition) && searches(condition.left, 'indexOf')) {
+    const index = ts.skipOuterExpressions(condition.right);
+    const zero = ts.isNumericLiteral(index) && Number(index.text) === 0;
+    const operand =
+      ts.isPrefixUnaryExpression(index) && index.operator === ts.SyntaxKind.MinusToken
+        ? ts.skipOuterExpressions(index.operand)
+        : undefined;
+    const minusOne = operand && ts.isNumericLiteral(operand) && Number(operand.text) === 1;
+    const operator = condition.operatorToken.kind;
+    if (zero)
+      return truth ? operator === ts.SyntaxKind.LessThanToken : operator === ts.SyntaxKind.GreaterThanEqualsToken;
+    if (minusOne)
+      return truth
+        ? operator === ts.SyntaxKind.EqualsEqualsEqualsToken || operator === ts.SyntaxKind.EqualsEqualsToken
+        : operator === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+            operator === ts.SyntaxKind.ExclamationEqualsToken ||
+            operator === ts.SyntaxKind.GreaterThanToken;
+  }
+  if (part !== '.' && part !== '..') return false;
   if (!ts.isBinaryExpression(condition)) return false;
-  const left = ts.skipOuterExpressions(condition.left);
-  const comparison = `${condition.operatorToken.getText()} ${ts.skipOuterExpressions(condition.right).getText()}`;
-  if (!ts.isCallExpression(left) || !ts.isPropertyAccessExpression(left.expression) || !comparisons.has(comparison)) {
-    return false;
-  }
-  return isSeparatorStringCall(
-    left.expression.expression,
-    left.expression.name.text,
-    'indexOf',
-    left.arguments,
-    isSubject,
-  );
+  const expected = truth ? ts.SyntaxKind.ExclamationEqualsEqualsToken : ts.SyntaxKind.EqualsEqualsEqualsToken;
+  if (condition.operatorToken.kind !== expected) return false;
+  return [
+    [condition.left, condition.right],
+    [condition.right, condition.left],
+  ].some(([key, literal]) => isSubject(key) && ts.isStringLiteralLike(literal) && literal.text === part);
 }
 
-// `value.indexOf('/') === -1`: confirms the filename carries no path separator.
-function lacksSeparator(condition: Expression, isSubject: SubjectTest): boolean {
-  return matchesIndexOfSeparator(condition, missingIndexComparisons, isSubject);
-}
-
-// `value.includes('/')`, `value.indexOf('/') !== -1`, `value.match(/[/\\]/)` or `/[/\\]/.test(value)`:
-// a name holding a separator is turned away.
-function containsSeparator(condition: Expression, isSubject: SubjectTest) {
-  if (matchesIndexOfSeparator(condition, foundIndexComparisons, isSubject)) return true;
-  if (!ts.isCallExpression(condition) || !ts.isPropertyAccessExpression(condition.expression)) return false;
-  const { expression, name } = condition.expression;
-  if (isSeparatorStringCall(expression, name.text, 'includes', condition.arguments, isSubject)) return true;
-  if (name.text === 'test' && condition.arguments.length === 1 && isSubject(condition.arguments[0])) {
-    const pattern = ts.skipOuterExpressions(expression);
-    return ts.isRegularExpressionLiteral(pattern) && separatorRegexPattern.test(pattern.text);
-  }
-  if (name.text === 'match' && condition.arguments.length === 1 && isSubject(expression)) {
-    const pattern = ts.skipOuterExpressions(condition.arguments[0]);
-    return ts.isRegularExpressionLiteral(pattern) && separatorRegexPattern.test(pattern.text);
-  }
-  return false;
-}
-
-export { filenameValidation, containsSeparator, lacksSeparator };
+export { filenameValidation, excludedFilenameParts, excludesFilenamePart };

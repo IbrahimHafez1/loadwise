@@ -100,6 +100,8 @@ export interface OperationInit extends OperationPosition {
   explicitTransaction?: boolean;
   /** Source position of the framework callback that owns this transaction. */
   transactionScope?: number;
+  /** Outermost callback proven to share the connection with this statement. */
+  transactionConnectionScope?: number;
   onlyParent?: boolean;
   command?: string;
   subtype?: string;

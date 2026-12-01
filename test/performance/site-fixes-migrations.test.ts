@@ -458,4 +458,45 @@ describe('MySQL online DDL', () => {
     assert.match(requireNote(result), /gh-ost/);
     assert.deepEqual(ruleIds(checkSql(fixed, { dialect: 'mysql' })), []);
   });
+
+  test('inserts active options before trailing comments and preserves neighboring SQL', () => {
+    for (const comment of ['-- ALGORITHM=COPY, LOCK=SHARED', '# keep this; comment', '/* keep this */']) {
+      const sql = `ALTER TABLE orders ALGORITHM=COPY, ADD INDEX by_id (id) ${comment}\r\n;\r\nSELECT 1;\r\n`;
+      const { fixed } = fixSql(sql, 'migration-mysql-table-copy', { dialect: 'mysql' });
+      assert.equal(
+        fixed,
+        `ALTER TABLE orders ALGORITHM=INPLACE, ADD INDEX by_id (id), LOCK=NONE ${comment}\r\n;\r\nSELECT 1;\r\n`,
+      );
+      assert.deepEqual(ruleIds(checkSql(fixed, { dialect: 'mysql' })), []);
+    }
+  });
+
+  test('withholds the edit when a SQL template contains a live JavaScript expression', () => {
+    const source = '  await queryRunner.query(`ALTER TABLE orders ADD COLUMN ${algorithm = COPY} TEXT`);';
+    const finding = {
+      file: 'migration.ts',
+      line: 1,
+      column: source.indexOf('ALTER TABLE') + 1,
+      ruleId: 'migration-mysql-table-copy',
+      message: '',
+    };
+    assert.equal(build(finding, source), undefined);
+  });
+
+  test('reads MySQL boundaries and keeps column expressions out of the option rewrite', () => {
+    const sql = 'ALTER TABLE orders ADD # reason; note\n COLUMN x INT, ADD CHECK (algorithm = copy);\n';
+    const { fixed } = fixSql(sql, 'migration-mysql-lock-unspecified', { dialect: 'mysql' });
+    assert.equal(
+      fixed,
+      'ALTER TABLE orders ADD # reason; note\n COLUMN x INT, ADD CHECK (algorithm = copy), ALGORITHM=INPLACE, LOCK=NONE;\n',
+    );
+    assert.deepEqual(ruleIds(checkSql(fixed, { dialect: 'mysql' })), []);
+  });
+
+  test('quoted punctuation in a column name leaves active options readable', () => {
+    for (const column of ['regular', '(', ')', ',']) {
+      const sql = `ALTER TABLE orders ADD COLUMN \`${column}\` INT, ALGORITHM=INPLACE, LOCK=NONE;\n`;
+      assert.deepEqual(ruleIds(checkSql(sql, { dialect: 'mysql' })), [], column);
+    }
+  });
 });

@@ -294,6 +294,7 @@ export type SinkKind =
   | 'shell'
   | 'code'
   | 'regex'
+  | 'regex-subject'
   | 'url'
   | 'redirect'
   | 'path'

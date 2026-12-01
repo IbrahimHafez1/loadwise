@@ -1,6 +1,7 @@
 // Migration site-fix rules for indexes, constraints, transactions, lock timeouts and online
 // table rewrites.
 import { quoteIdentifier } from '../migrations/operations.js';
+import { mysqlOptionTokens, parseMysqlStatements, tokenizeRange } from '../sql/mysql-tokens.js';
 import { ts, ancestor, enclosingStatement, insertLinesBefore, lineStart } from './helpers.js';
 import {
   IDENT,
@@ -8,7 +9,6 @@ import {
   groupText,
   hasIndices,
   lastNamePart,
-  mask,
   sliceOf,
   splice,
   subcommandAt,
@@ -197,25 +197,52 @@ export function tableRewriteCommand(context: MigrationContext): FixResult | unde
 }
 
 // States ALGORITHM=INPLACE and LOCK=NONE, replacing whatever the statement asked for.
+function rewriteMysqlOptions(sql: string, separator: string): string | undefined {
+  const tokens = tokenizeRange(sql, 0, sql.length);
+  const lastToken = tokens.at(-1);
+  if (!lastToken) return;
+  let rewritten = sql;
+  const missing: string[] = [];
+  const replacements = [];
+  const options = mysqlOptionTokens(tokens);
+  for (const [name, value, allowedValues] of ONLINE_MYSQL_OPTIONS) {
+    const option = options.findIndex((token) => token.type === 'word' && token.upper === name);
+    const current = options[option + (options[option + 1]?.value === '=' ? 2 : 1)];
+    if (option === -1) missing.push(`${name}=${value}`);
+    else if (current?.type === 'word' && allowedValues.has(current.upper)) replacements.push({ ...current, value });
+    else return;
+  }
+  if (missing.length) rewritten = splice(rewritten, lastToken.end, lastToken.end, separator + missing.join(separator));
+  for (const { start, end, value } of replacements.sort((left, right) => right.start - left.start)) {
+    rewritten = splice(rewritten, start, end, value);
+  }
+  return rewritten;
+}
+
 function onlineMysqlStatement(context: MigrationContext, note: string): FixResult | undefined {
-  const { statement } = context;
-  if (!statement) return;
+  const { literal, statement } = context;
+  if (literal && ts.isTemplateExpression(literal)) return;
+  if (!statement || /\/\*(?:!|M!)/i.test(statement.sql)) return;
   const createIndex = /^CREATE\s+(?:UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?INDEX\b/i.test(statement.masked);
   if (!createIndex && !/^ALTER\s+TABLE\b/i.test(statement.masked)) return;
-  let { sql } = statement;
-  const missing: string[] = [];
-  const clauses: [RegExp, string][] = [
-    [/\bALGORITHM\s*=?\s*\w+/i, 'ALGORITHM=INPLACE'],
-    [/\bLOCK\s*=?\s*\w+/i, 'LOCK=NONE'],
-  ];
-  for (const [pattern, clause] of clauses) {
-    const found = pattern.exec(mask(sql, context.quote === '`'));
-    if (found) sql = splice(sql, found.index, found.index + found[0].length, clause);
-    else missing.push(clause);
-  }
-  if (missing.length) sql += (createIndex ? ' ' : ', ') + missing.join(createIndex ? ' ' : ', ');
-  if (sql === statement.sql) return;
-  return place(context, { sqls: [sql], note });
+  const rewritten = rewriteMysqlOptions(statement.sql, createIndex ? ' ' : ', ');
+  if (!rewritten || rewritten === statement.sql || !hasOnlineMysqlOptions(rewritten)) return;
+  return place(context, { sqls: [rewritten], note });
+}
+
+const ONLINE_MYSQL_OPTIONS = [
+  ['ALGORITHM', 'INPLACE', new Set(['DEFAULT', 'INPLACE', 'COPY', 'INSTANT', 'NOCOPY'])],
+  ['LOCK', 'NONE', new Set(['DEFAULT', 'NONE', 'SHARED', 'EXCLUSIVE'])],
+] as const;
+
+function hasOnlineMysqlOptions(sql: string): boolean {
+  const [statement, more] = parseMysqlStatements(sql);
+  return (
+    !more &&
+    (statement?.kind === 'alter-table' || statement?.kind === 'create-index') &&
+    statement.algorithm === 'INPLACE' &&
+    statement.lock === 'NONE'
+  );
 }
 
 export function mysqlTableCopy(context: MigrationContext): FixResult | undefined {

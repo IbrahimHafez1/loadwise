@@ -1,8 +1,11 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    # The ORM integration fixture pins real driver versions, so it gets security and version updates too.
-    directories: ['/', '/test/performance/integration/orms']
+    directories:
+      - '/'
+      - '/editor'
+      - '/test/performance/integration/db/fixture-project'
+      - '/test/performance/integration/orms'
     schedule:
       interval: weekly
     groups:

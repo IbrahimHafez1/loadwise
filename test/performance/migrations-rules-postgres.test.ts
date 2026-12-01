@@ -153,10 +153,15 @@ describe('Postgres locking rules', () => {
     const fresh =
       'CREATE TABLE public.fresh (a int); CREATE INDEX i ON public.fresh (a); CREATE INDEX j ON public.fresh (a);';
     assert.deepEqual(rules(checkSql(`${fresh} DROP INDEX public.i, public.j;`)), []);
-    assert.deepEqual(rules(checkSql(`${fresh} DROP INDEX public.i, old.j;`)), [
-      'migration-index-not-concurrent',
-      'migration-missing-lock-timeout',
-    ]);
+    const mixed = checkSql(`${fresh}\nDROP INDEX public.i, old.j;`);
+    assert.deepEqual(rules(mixed), ['migration-index-not-concurrent', 'migration-missing-lock-timeout']);
+    assert.deepEqual(
+      mixed.map(({ line, column }) => [line, column]),
+      [
+        [2, 1],
+        [2, 1],
+      ],
+    );
     // Without the actual search_path an unqualified reference cannot establish the same identity.
     assert.deepEqual(rules(checkSql(`${fresh} DROP INDEX i;`)), [
       'migration-index-not-concurrent',
@@ -283,6 +288,21 @@ describe('Postgres locking rules', () => {
         configuration,
       );
     }
+  });
+
+  test('a nested Knex savepoint on the callback parameter keeps the outer timeout', () => {
+    const migration = [
+      'export const config = { transaction: false };',
+      'export async function up(knex) {',
+      '  await knex.transaction(async (knex) => {',
+      `    await knex.raw("SET LOCAL lock_timeout = '5s'");`,
+      '    await knex.transaction(async (knex) => {',
+      `      await knex.raw('ALTER TABLE orders ADD COLUMN note text');`,
+      '    });',
+      '  });',
+      '}',
+    ].join('\n');
+    assert.deepEqual(only(checkCode(migration, '20260101_setup.ts'), 'migration-missing-lock-timeout'), []);
   });
 
   test('local timeout scope ends at its Knex transaction callback', () => {

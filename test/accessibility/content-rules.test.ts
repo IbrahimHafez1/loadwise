@@ -55,12 +55,16 @@ test('link-text-not-descriptive flags generic link text in JSX', () => {
       '<Link href="/x">here</Link>',
       '<a id="top">here</a>',
       '<a href="/x" hidden>here</a>',
-      '<a href="/x" aria-hidden="true">here</a>',
       '<div hidden><a href="/x">here</a></div>',
-      '<div aria-hidden="true"><a href="/x">here</a></div>',
       '<a href="/x">Learn more?</a>',
     ],
   );
+  for (const hidden of [
+    '<a href="/x" aria-hidden="true">here</a>',
+    '<div aria-hidden="true"><a href="/x">here</a></div>',
+  ]) {
+    assert.deepEqual(jsxRuleIds(hidden), ['a11y-aria-hidden-focus']);
+  }
 });
 
 test('link-text-not-descriptive flags generic link text in html, Vue, Svelte and Angular', () => {
