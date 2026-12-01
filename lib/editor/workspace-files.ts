@@ -53,6 +53,12 @@ function samePathSpelling(left: string, right: string): boolean {
   if (left === right) return true;
   if (left.toLowerCase() !== right.toLowerCase()) return false;
   try {
+    // Both spellings listed in one directory are separate entries (an alias symlink), not one folded name.
+    const directory = path.dirname(left);
+    if (directory === path.dirname(right)) {
+      const listed = readdirSync(directory);
+      if (listed.includes(path.basename(left)) && listed.includes(path.basename(right))) return false;
+    }
     const first = statSync(left, { bigint: true });
     const second = statSync(right, { bigint: true });
     return first.ino !== 0n && first.ino === second.ino && first.dev === second.dev;
