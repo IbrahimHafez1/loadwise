@@ -7,6 +7,7 @@ import type {
   CallExpression,
   Expression,
   FunctionExpression,
+  Identifier,
   NewExpression,
   Node,
   PropertyAccessExpression,
@@ -171,17 +172,41 @@ function isPersistentTarget(target: Expression, owner: RepeatOwner, checker: Che
     root = unwrapExpression(root.expression);
   }
   if (root.kind === ts.SyntaxKind.ThisKeyword) {
-    const classOwner = ts.findAncestor(
-      target,
-      (ancestor) => ts.isClassLike(ancestor) || ts.isObjectLiteralExpression(ancestor),
-    );
-    return Boolean(classOwner && isOutsideOwner(classOwner, owner));
+    const thisOwner = thisBindingOwner(target);
+    return Boolean(thisOwner && isOutsideOwner(thisOwner, owner));
   }
   if (ts.isIdentifier(root)) {
-    const declaration = checker.getSymbolAtLocation(root)?.valueDeclaration;
+    const declaration = aliasedDeclaration(root, checker);
     return Boolean(declaration && isOutsideOwner(declaration, owner));
   }
   return false;
+}
+
+// An object literal only binds `this` for its methods and accessors, not for property initializers.
+function thisBindingOwner(target: Node): Node | undefined {
+  for (let child: Node = target, current = target.parent; current; child = current, current = current.parent) {
+    if (ts.isClassLike(current)) return current;
+    if (ts.isObjectLiteralExpression(current) && ts.isFunctionLike(child) && !ts.isArrowFunction(child)) return current;
+  }
+}
+
+// Follows `const alias = other` chains so a loop-local alias of shared storage is still shared.
+function aliasedDeclaration(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
+  let current = identifier;
+  for (let depth = 0; depth < 8; depth++) {
+    const declaration = checker.getSymbolAtLocation(current)?.valueDeclaration;
+    if (
+      !declaration ||
+      !ts.isVariableDeclaration(declaration) ||
+      !(declaration.parent.flags & ts.NodeFlags.Const) ||
+      !declaration.initializer
+    )
+      return declaration;
+    const initializer = unwrapExpression(declaration.initializer);
+    if (!ts.isIdentifier(initializer)) return declaration;
+    current = initializer;
+  }
+  return checker.getSymbolAtLocation(current)?.valueDeclaration;
 }
 
 function cachedInitialization(node: Node, owner: RepeatOwner, checker: CheckerAdapter) {

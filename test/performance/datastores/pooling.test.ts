@@ -369,3 +369,39 @@ test('requires persistent storage before treating pool initialization as cached'
   );
   assert.deepEqual(persistent, []);
 });
+
+test('resolves the real this receiver and shared aliases for property pool caches', () => {
+  const persistent = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      'const shared = {};',
+      'class Service {',
+      '  run() {',
+      '    for (const req of [1, 2]) {',
+      '      const result = { pool: (this.pool ??= new Pool()) };',
+      '      const cache = shared;',
+      '      cache.pool ??= new Pool();',
+      '      void [req, result];',
+      '    }',
+      '  }',
+      '}',
+      'void Service;',
+    ].join('\n'),
+  );
+  assert.deepEqual(persistent, []);
+
+  const local = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      'for (const req of [1, 2]) {',
+      '  const cache = {};',
+      '  cache.pool ??= new Pool();',
+      '  void [req, cache];',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    local.map(({ ruleId, line }) => [ruleId, line]),
+    [['pool-created-per-request-or-item', 4]],
+  );
+});
