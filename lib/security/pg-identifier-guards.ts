@@ -192,8 +192,6 @@ function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, dep
   const callee = ts.skipOuterExpressions(value.expression);
   if (ts.isPropertyAccessExpression(callee)) {
     if (callee.name.text !== 'escapeIdentifier') return false;
-    const target = resolveAliasedSymbol(checker.getSymbolAtLocation(callee.name), checker);
-    if (target?.declarations?.some(isPgSourceDeclaration)) return true;
     const receiver = ts.skipOuterExpressions(callee.expression);
     if (ts.isIdentifier(receiver)) {
       const binding = importedFrom(receiver, checker);
@@ -207,6 +205,7 @@ function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, dep
   if (
     target?.valueDeclaration &&
     ts.isVariableDeclaration(target.valueDeclaration) &&
+    Boolean(target.valueDeclaration.parent.flags & ts.NodeFlags.Const) &&
     target.valueDeclaration.initializer
   ) {
     const init = ts.skipOuterExpressions(target.valueDeclaration.initializer);
@@ -222,6 +221,34 @@ function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, dep
   return binding?.module === 'pg' && binding.exported === 'escapeIdentifier';
 }
 
+// True when the literal SQL text before `target` leaves a single-quoted string open, where identifier
+// escaping does not protect the value.
+function isInsideSingleQuotes(query: Expression, target: Expression) {
+  let open = false;
+  let found = false;
+  const countQuotes = (text: string) => {
+    if (found) return;
+    for (const char of text) if (char === "'") open = !open;
+  };
+  const visit = (node: Expression) => {
+    if (found) return;
+    const value = ts.skipOuterExpressions(node);
+    if (value === target) found = true;
+    else if (ts.isTemplateExpression(value)) {
+      countQuotes(value.head.text);
+      for (const span of value.templateSpans) {
+        visit(span.expression);
+        countQuotes(span.literal.text);
+      }
+    } else if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      visit(value.left);
+      visit(value.right);
+    } else if (ts.isStringLiteralLike(value)) countQuotes(value.text);
+  };
+  visit(query);
+  return open;
+}
+
 // True when every runtime part of the SQL text is an identifier validated before the query runs
 // or escaped with node-postgres's `escapeIdentifier`.
 function allRuntimePartsValidated(query: Expression, call: CallExpression, checker: CheckerAdapter) {
@@ -230,7 +257,7 @@ function allRuntimePartsValidated(query: Expression, call: CallExpression, check
     unknown.length > 0 &&
     unknown.every(
       (operand) =>
-        isPgEscapeIdentifierCall(operand, checker) ||
+        (isPgEscapeIdentifierCall(operand, checker) && !isInsideSingleQuotes(query, operand)) ||
         (ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker)),
     )
   );
