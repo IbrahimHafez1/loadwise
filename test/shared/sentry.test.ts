@@ -200,13 +200,21 @@ test('reportCrash never follows a redirect from the configured loopback endpoint
     response.end();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
   context.after(
     () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
   );
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
 
   const sent = await reportCrash(new Error('loopback test'), 'check', `http://key@127.0.0.1:${address.port}/123`);
   assert.equal(sent, false);
   assert.deepEqual(requests, ['/api/123/envelope/']);
+});
+
+test('isExpectedCliError classifies CliUsageError regardless of message wording and rejects unexpected errors', async () => {
+  const { CliUsageError, isExpectedCliError } = await import('../../lib/shared/system/sentry.js');
+  assert.equal(isExpectedCliError(new CliUsageError('--only needs at least one finding id.')), true);
+  assert.equal(isExpectedCliError(new CliUsageError('--native is an alias for --engine native.')), true);
+  assert.equal(isExpectedCliError(new CliUsageError('arbitrary validation wording')), true);
+  assert.equal(isExpectedCliError(new TypeError('Cannot read properties of undefined')), false);
 });
