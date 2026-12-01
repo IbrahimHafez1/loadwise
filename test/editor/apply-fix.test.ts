@@ -176,6 +176,13 @@ test('applyChangesToText keeps a separator when lines are appended after an unte
   assert.equal(result.text, '// header\nrun();');
 });
 
+test('applyChangesToText keeps an unterminated EOF when a retained line becomes last', () => {
+  const result = applyChangesToText('start();\nkeep();\nremove();', [
+    { file: 'eof.ts', line: 1, before: 'start();\nkeep();\nremove();', after: 'updated();\nkeep();' },
+  ]);
+  assert.equal(result.text, 'updated();\nkeep();');
+});
+
 test('applyChangesToText preserves untouched LF and CRLF line endings in mixed-EOL files', () => {
   const before = [
     'function check(rows: number[]) {\n',

@@ -195,6 +195,10 @@ function applyChangesToText(
     }
     // Only the file's last line may lack a terminator; one kept mid-replacement would join its neighbour.
     for (const entry of replacement.slice(0, -1)) entry.eol ||= defaultEol;
+    // A block that ends at an unterminated EOF keeps its last line unterminated, even if that line was retained from earlier.
+    if (removed && !removedEntries[removed - 1].eol && row + removed === lineEntries.length && replacement.length) {
+      replacement[replacement.length - 1].eol = '';
+    }
     lineEntries.splice(row, removed, ...replacement.map(({ content, eol }) => ({ content, eol: eol ?? defaultEol })));
     const original = removedEntries.map((entry) => entry.content);
     capture?.({ file: changes[0].file, line: row + 1, before: original.join('\n'), after: added.join('\n') });
