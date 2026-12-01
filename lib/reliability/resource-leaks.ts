@@ -385,6 +385,19 @@ function releasedBeforeExit(exit: Node, cleanup: readonly Node[], container: Nod
   return false;
 }
 
+// An exit in the other branch of an if that holds the acquisition runs only when no checkout happened.
+function inSiblingBranch(exit: Node, statement: VariableStatement): boolean {
+  for (let child = exit, parent = exit.parent; parent; child = parent, parent = parent.parent) {
+    if (!ts.isIfStatement(parent)) continue;
+    const { thenStatement, elseStatement } = parent;
+    const exitBranch = child === thenStatement || child === elseStatement ? child : undefined;
+    if (!exitBranch) continue;
+    const other = exitBranch === thenStatement ? elseStatement : thenStatement;
+    if (other && statement.pos >= other.pos && statement.end <= other.end) return true;
+  }
+  return false;
+}
+
 function exitsBeforeRelease(
   statement: VariableStatement,
   release: Node,
@@ -397,7 +410,12 @@ function exitsBeforeRelease(
   walkNodes(container, (node: Node) => {
     if (exits || node.pos < start || node.end > end) return;
     const abrupt = ts.isReturnStatement(node) || (ts.isThrowStatement(node) && !isCaughtThrow(node, container));
-    if (abrupt && !insideNestedFunction(node, container) && !releasedBeforeExit(node, alternateCleanups, container))
+    if (
+      abrupt &&
+      !insideNestedFunction(node, container) &&
+      !inSiblingBranch(node, statement) &&
+      !releasedBeforeExit(node, alternateCleanups, container)
+    )
       exits = true;
   });
   return exits;
@@ -462,7 +480,11 @@ function leakState(acquisition: Acquisition, checker: CheckerAdapter): LeakState
       return 'released-outside-finally';
   }
   // Acquired and released with nothing done in between leaves no step that could fail.
-  return kinds.includes('use') ? 'released-outside-finally' : undefined;
+  const lastRelease = references[kinds.lastIndexOf('release-elsewhere')];
+  const usedBeforeRelease = references.some(
+    (reference, position) => kinds[position] === 'use' && (!lastRelease || reference.pos < lastRelease.pos),
+  );
+  return usedBeforeRelease ? 'released-outside-finally' : undefined;
 }
 
 function acquisitionMessage(acquisition: Acquisition, state: LeakState): string {

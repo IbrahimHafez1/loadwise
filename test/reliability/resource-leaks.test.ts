@@ -162,6 +162,21 @@ test('package-owned database checkouts are released or handed off on each path',
       'try { if (skip) return; } finally { try { await audit(); } finally { connection.release(); } }',
     ])
       assert.deepEqual(ruleIds(specimen(safe)), [], `${pool}: ${safe}`);
+    const hoisted = (body: string) => `${header}async function run(pool: ${pool}, enabled: boolean) { ${body} }`;
+    assert.deepEqual(
+      ruleIds(
+        hoisted(
+          `if (enabled) { var connection = await pool.${acquire}(); } else { return; } try { await connection.query('SELECT 1'); } finally { connection.release(); }`,
+        ),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds(
+        hoisted(`const connection = await pool.${acquire}(); connection.release(); return connection !== undefined;`),
+      ),
+      [],
+    );
     const varCheckout = (body: string) =>
       `${header}async function run(pool: ${pool}) { try { var connection = await pool.${acquire}(); ${body} }`;
     assert.deepEqual(ruleIds(varCheckout('} finally { connection?.release(); }')), []);
