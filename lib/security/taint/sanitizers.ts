@@ -74,7 +74,7 @@ function hasAllRegexMetacharacters(literalText: string): boolean {
   if (lastSlash <= 1) return false;
   const body = literalText.slice(1, lastSlash);
   const flags = literalText.slice(lastSlash + 1);
-  if (!flags.includes('g') || !body.startsWith('[') || !body.endsWith(']')) return false;
+  if (!flags.includes('g') || flags.includes('y') || !body.startsWith('[') || !body.endsWith(']')) return false;
   const inner = body.slice(1, -1);
   if (!inner || inner.startsWith('^')) return false;
   const covered = new Set<string>();
@@ -86,6 +86,7 @@ function hasAllRegexMetacharacters(literalText: string): boolean {
       i += 2;
       continue;
     }
+    if (ch === ']') return false;
     if (ch === '-' && i > 0 && i + 1 < inner.length) return false;
     covered.add(ch);
     i += 1;

@@ -116,17 +116,24 @@ test('the escaping fix turns a pattern search into a literal match, so it needs 
 });
 
 test('recognizes RegExp.escape and equivalent replaceAll/reordered escapes, while rejecting shadowed or incomplete forms', () => {
+  const regExpEscapeTypes = { 'regexp-escape.d.ts': 'interface RegExpConstructor { escape(text: string): string }' };
   const safe = route(
-    'declare const RegExp: { new (p: string, f?: string): RegExp; escape(s: string): string };',
     'new RegExp(RegExp.escape(req.query.q));',
     "new RegExp(String(req.query.q).replaceAll(/[\\\\^$.*+?()[\\]{}|]/g, '\\\\$&'));",
   );
-  assert.deepEqual(regexLines(safe), []);
-
-  const unsafe = route(
-    'const FakeRegExp = { escape: (s: string) => s };',
-    'new RegExp(FakeRegExp.escape(req.query.q));',
-    "new RegExp(String(req.query.q).replace(/[.*+?]/g, '\\\\$&'));",
+  const { typed: safeFindings } = lintBothWays(safe, { ...stubs.express, ...regExpEscapeTypes });
+  assert.deepEqual(
+    safeFindings.filter((finding: Finding) => finding.ruleId === ruleId).map((finding: Finding) => finding.line),
+    [],
   );
-  assert.deepEqual(regexLines(unsafe), [8, 9]);
+
+  const shadowed = route('const RegExp = { escape: (s: string) => s };', "'title'.match(RegExp.escape(req.query.q));");
+  assert.deepEqual(regexLines(shadowed), [8]);
+
+  const incomplete = route(
+    "new RegExp(String(req.query.q).replace(/[.*+?]/g, '\\\\$&'));",
+    "new RegExp(String(req.query.q).replace(/[.*+?^${}()|[\\]\\\\]/gy, '\\\\$&'));",
+    "new RegExp(String(req.query.q).replace(/[.*+?^${}()|[\\]\\\\][a]/g, '\\\\$&'));",
+  );
+  assert.deepEqual(regexLines(incomplete), [7, 8, 9]);
 });
