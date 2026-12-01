@@ -321,6 +321,20 @@ describe('loadwise rel contracts: OpenAPI', () => {
     assert.equal(becameWritable.length, 1);
     assert.equal(becameWritable[0].ruleId, 'api-required-input');
     assert.deepEqual(compareOpenApi(oldReadOnly, withReadOnly), []);
+
+    const profile = (readOnly: boolean) =>
+      baseDoc({
+        type: 'object',
+        properties: {
+          profile: {
+            type: 'object',
+            ...(readOnly ? { readOnly } : {}),
+            required: ['name'],
+            properties: { name: { type: 'string' } },
+          },
+        },
+      });
+    assert.deepEqual(compareOpenApi(profile(true), profile(false)), []);
   });
 });
 

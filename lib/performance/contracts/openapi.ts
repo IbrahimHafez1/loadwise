@@ -457,6 +457,8 @@ function compareRequestBody({ report, label }: ComparisonContext, oldPart: Opera
     const oldField = oldFields.get(fieldPath);
     const parentPath = fieldPath.replace(/\.?[^.]+$/, '');
     if (!oldField && parentPath && !oldFields.has(parentPath)) continue;
+    // A descendant of an optional read-only object only inherits writability; the object itself decides whether it is sent.
+    if (oldField?.readOnly && oldFields.get(parentPath)?.readOnly) continue;
     if (newField.required && !newField.readOnly && !(oldField?.required && !oldField.readOnly)) {
       report(
         'api-required-input',
