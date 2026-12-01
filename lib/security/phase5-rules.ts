@@ -373,7 +373,11 @@ function extractEncodedSecret(expr: Expression | undefined, sourceFile: SourceFi
   return resolveConstString(unwrapped, sourceFile);
 }
 
+const JWT_MODULES = new Set(['jsonwebtoken', 'jose', '@nestjs/jwt', 'hono/jwt']);
+
 function checkJwtWeakSecret(call: CallExpression, context: SecurityRuleContext): void {
+  const lib = libraryCall(call, context);
+  if (!lib?.module || !JWT_MODULES.has(lib.module)) return;
   const calleeName = getCalleeName(call);
   const objName = getCalleeObjectName(call);
   if (!calleeName) return;
