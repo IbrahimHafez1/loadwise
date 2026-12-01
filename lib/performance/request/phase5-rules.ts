@@ -146,7 +146,7 @@ function isDbOrHttpCall(node: Node, context: PerformanceRuleContext): node is Ca
     const receiverSource = ts.isIdentifier(callee.expression)
       ? constSource(callee.expression, context.checker)
       : undefined;
-    const receiverType = context.checker.getTypeAtLocation(callee.expression);
+    const receiverType = context.checker.getNonNullableType(context.checker.getTypeAtLocation(callee.expression));
     if (
       ts.isArrayLiteralExpression(receiverSource ?? callee.expression) ||
       (receiverType.getProperty('length') !== undefined && receiverType.getProperty('findIndex') !== undefined)
