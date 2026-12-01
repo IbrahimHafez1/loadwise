@@ -7,7 +7,15 @@ import { ts } from '../../performance/engine/compiler.js';
 import { parameterSource, h3SourceCall } from './sources.js';
 import { archiveParameter, archiveLoopEntry } from './archive-sources.js';
 import { propagation } from './propagate.js';
-import { isNumericCall, isPrunedType, isGuarded, stringIsSafe, isRegexEscape } from './sanitizers.js';
+import {
+  isNumericCall,
+  isPrunedType,
+  isGuarded,
+  stringIsSafe,
+  isRegexEscape,
+  isLdapFilterEscape,
+  isLdapFilterTag,
+} from './sanitizers.js';
 import { validatedField, schemaCall, schemaShape } from './validators.js';
 import { createSummaries, argumentValidations } from './summaries.js';
 import { assignmentsTo, fieldWritesTo, alwaysOverwrites } from './guards.js';
@@ -47,6 +55,7 @@ import type { SchemaCall } from '../types/schema-call.js';
 const sinkKinds = new Set<string>([
   'sql',
   'nosql',
+  'ldap',
   'shell',
   'code',
   'regex',
@@ -196,6 +205,10 @@ function createTaint(program: ProgramAdapter): TaintApi {
         expression.templateSpans.map((span) => span.expression),
         next,
       );
+    }
+    if (ts.isTaggedTemplateExpression(expression)) {
+      if (state.sinkKind === 'ldap' && isLdapFilterTag(expression.tag, checker)) return;
+      return next(expression.template);
     }
     if (ts.isBinaryExpression(expression)) return resolveBinary(expression, next);
     if (ts.isConditionalExpression(expression)) return first([expression.whenTrue, expression.whenFalse], next, true);
@@ -515,6 +528,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
   function resolveCall(call: CallExpression, state: TaintState): TaintResult | undefined {
     if (isNumericCall(call, checker)) return;
     if (state.sinkKind === 'regex' && isRegexEscape(call, checker)) return;
+    if (state.sinkKind === 'ldap' && isLdapFilterEscape(call, checker)) return;
     const callee = strip(call.expression);
     if (ts.isPropertyAccessExpression(callee)) {
       const receiver = resolve(callee.expression, state);

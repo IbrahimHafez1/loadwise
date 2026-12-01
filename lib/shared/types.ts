@@ -291,6 +291,7 @@ export interface LibraryCall {
 export type SinkKind =
   | 'sql'
   | 'nosql'
+  | 'ldap'
   | 'shell'
   | 'code'
   | 'regex'
