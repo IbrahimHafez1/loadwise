@@ -402,6 +402,67 @@ describe('Postgres column rules', () => {
     );
   });
 
+  test('rolling back to a savepoint restores the rows of tables emptied after it', () => {
+    const rewrites = (sql: string) =>
+      only(checkSql(withLockTimeout('BEGIN;\n' + sql)), 'migration-column-type-rewrite').length;
+    const renameAndRewrite =
+      '\nALTER TABLE orders RENAME TO purchases;\nALTER TABLE purchases ALTER COLUMN code TYPE bigint;\nCOMMIT;';
+    assert.equal(rewrites('SAVEPOINT s;\nTRUNCATE orders;\nROLLBACK TO s;' + renameAndRewrite), 1);
+    assert.equal(
+      rewrites('SAVEPOINT s;\nTRUNCATE orders;\nSAVEPOINT s;\nRELEASE s;\nROLLBACK TO s;' + renameAndRewrite),
+      1,
+    );
+    assert.equal(rewrites('TRUNCATE orders;\nSAVEPOINT s;\nROLLBACK TO s;' + renameAndRewrite), 0);
+    assert.equal(rewrites('SAVEPOINT s;\nTRUNCATE orders;\nRELEASE s;' + renameAndRewrite), 0);
+  });
+
+  test('a dropped index warns again once the TRUNCATE of its table is rolled back', () => {
+    const dropIndexFindings = (sql: string) => {
+      const registry = createPostgresRegistry();
+      checkSql('CREATE INDEX orders_code ON orders (code);', 'sql', registry);
+      const findings = checkSql(withLockTimeout('BEGIN;\n' + sql + '\nDROP INDEX orders_code;'), 'sql', registry);
+      return only(findings, 'migration-index-not-concurrent').length;
+    };
+    assert.equal(dropIndexFindings('SAVEPOINT s;\nTRUNCATE orders;\nROLLBACK TO s;'), 1);
+    assert.equal(dropIndexFindings('TRUNCATE orders;\nSAVEPOINT s;\nROLLBACK TO s;'), 0);
+  });
+
+  test('a change through a qualified or unqualified name makes the records of the other uncertain', () => {
+    const lastFindings = (...migrations: string[]) => {
+      const registry = createPostgresRegistry();
+      return migrations.map((sql) => rules(checkSql(withLockTimeout(sql), 'sql', registry))).at(-1);
+    };
+    for (const [recorded, changed] of [
+      ['public.orders', 'orders'],
+      ['orders', 'public.orders'],
+    ]) {
+      assert.deepEqual(
+        lastFindings(
+          `CREATE TABLE ${recorded} (code varchar(10));`,
+          `ALTER TABLE ${changed} ALTER COLUMN code TYPE varchar(100);`,
+          `ALTER TABLE ${recorded} ALTER COLUMN code TYPE varchar(50);`,
+        ),
+        ['migration-column-type-rewrite'],
+      );
+      assert.deepEqual(
+        lastFindings(
+          `ALTER TABLE ${recorded} ADD CONSTRAINT nn CHECK (code IS NOT NULL);`,
+          `ALTER TABLE ${changed} DROP CONSTRAINT nn;`,
+          `ALTER TABLE ${recorded} ALTER COLUMN code SET NOT NULL;`,
+        ),
+        ['migration-set-not-null-scan'],
+      );
+    }
+    assert.deepEqual(
+      lastFindings(
+        'CREATE TABLE sales.orders (code varchar(10));',
+        'ALTER TABLE archive.orders ALTER COLUMN code TYPE varchar(100);',
+        'ALTER TABLE sales.orders ALTER COLUMN code TYPE varchar(50);',
+      ),
+      [],
+    );
+  });
+
   test('builder columns use framework wording; Sequelize client-side UUIDV4 is not a database default', () => {
     const findings = checkCode(
       "module.exports = { async up(queryInterface, Sequelize) { await queryInterface.sequelize.query(\"SET lock_timeout = '5s'\"); await queryInterface.addColumn('Reports', 'uid', { type: Sequelize.UUID, allowNull: false, defaultValue: Sequelize.UUIDV4 }); } };",

@@ -1,6 +1,6 @@
 // Apply schema changes in migration order so later rules can use known types, indexes and validated
 // checks.
-import type { MigrationOperation, MigrationUnit } from '../types/migration-operations.js';
+import type { ColumnType, MigrationOperation, MigrationUnit } from '../types/migration-operations.js';
 import type { CheckName, NotNullCheck, PostgresRegistry, PostgresTableIdentity } from '../types/postgres-registry.js';
 import { tableKey } from './operations.js';
 
@@ -71,6 +71,7 @@ function indexTargetContext(
   { name, schema }: { name: string | null | undefined; schema?: string },
   earlier: MigrationOperation[],
   registry: PostgresRegistry,
+  emptiedTables: MigrationOperation['emptiedTables'],
 ) {
   const index = tableKey(name, 'postgres', schema);
   // A bare name could resolve to a different index earlier in the server search path.
@@ -81,7 +82,6 @@ function indexTargetContext(
   const recent = schema
     ? earlier
     : earlier.slice(earlier.findLastIndex((operation) => operation.changesSearchPath) + 1);
-  const transaction = recent.slice(recent.findLastIndex((operation) => operation.kind === 'transaction-end') + 1);
   return {
     table,
     created: recent.some(
@@ -89,10 +89,7 @@ function indexTargetContext(
         (postgresTableIdentity(previous) === tableIdentity && previous.createdInSameUnit) ||
         (previous.kind === 'create-index' && tableKey(previous.index, 'postgres', previous.indexSchema) === index),
     ),
-    emptied: transaction.some(
-      (previous) =>
-        previous.kind === 'truncate' && postgresTableIdentity(previous) === tableIdentity && previous.inTransaction,
-    ),
+    emptied: emptiedTables?.has(tableIdentity),
   };
 }
 
@@ -105,12 +102,44 @@ function resolveDroppedIndexTable(
   if (operation.kind !== 'drop-index' || operation.table) return;
   const earlier = unit.operations.slice(0, unit.operations.indexOf(operation));
   const targets = (operation.dropIndexes ?? [{ name: operation.index, schema: operation.indexSchema }]).map((target) =>
-    indexTargetContext(target, earlier, registry),
+    indexTargetContext(target, earlier, registry, operation.emptiedTables),
   );
   if (targets.length === 0) return;
   if (targets.length === 1 && targets[0]) Object.assign(operation, targets[0].table);
   operation.createdInSameUnit = targets.every((target) => target?.created);
   operation.emptiedInSameUnit = targets.every((target) => target?.created || target?.emptied);
+}
+
+// A qualified and an unqualified name may be the same table, so a change through one makes what is
+// recorded under the other uncertain.
+function forgetAliasRecords<Entry>(
+  records: Map<string, Entry>,
+  operation: MigrationOperation,
+  forgetEntry: (entry: Entry, operation: MigrationOperation) => void,
+): void {
+  const { table, tableSchema } = operation;
+  const tableChanged = operation.kind === 'rename-table' || operation.kind === 'drop-table';
+  for (const [key, entry] of records) {
+    const [schema, name]: (string | null)[] = JSON.parse(key);
+    const oneIsUnqualified = (schema === null) !== !tableSchema;
+    if (name !== table || !oneIsUnqualified) continue;
+    if (tableChanged) records.delete(key);
+    else forgetEntry(entry, operation);
+  }
+}
+
+const TYPE_CHANGING_KINDS = new Set(['add-column', 'alter-column-type', 'drop-column', 'rename-column']);
+
+function forgetColumnTypes(types: Map<string | null, ColumnType | null>, operation: MigrationOperation): void {
+  if (!TYPE_CHANGING_KINDS.has(operation.kind)) return;
+  types.delete(operation.columnName);
+  if (operation.newName) types.delete(operation.newName);
+}
+
+function forgetChecks(checks: Map<CheckName, NotNullCheck>, operation: MigrationOperation): void {
+  const { kind, columnName, constraintName } = operation;
+  if (kind === 'drop-column' || kind === 'rename-column') updateColumnChecks(checks, columnName);
+  if (kind === 'drop-constraint' || kind === 'rename-constraint') updateConstraintName(checks, constraintName, null);
 }
 
 function recordOperation(registry: PostgresRegistry, operation: MigrationOperation): void {
@@ -125,6 +154,8 @@ function recordOperation(registry: PostgresRegistry, operation: MigrationOperati
   }
   const table = postgresTableIdentity(operation);
   if (!table) return;
+  forgetAliasRecords(registry.columnTypes, operation, forgetColumnTypes);
+  forgetAliasRecords(registry.notNullChecks, operation, forgetChecks);
   switch (operation.kind) {
     case 'create-table':
       for (const column of operation.columns ?? [])

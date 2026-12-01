@@ -69,6 +69,8 @@ export interface OperationInit extends OperationPosition {
   inTransaction?: boolean;
   createdInSameUnit?: boolean;
   emptiedInSameUnit?: boolean;
+  /** DROP INDEX only: the tables known to be empty here, because its own table is resolved later. */
+  emptiedTables?: ReadonlySet<string | null>;
   dynamic?: boolean;
   sql?: string | null;
   newName?: string | null;
