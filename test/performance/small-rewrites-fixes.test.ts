@@ -41,6 +41,32 @@ test('json-roundtrip-clone with a replacer or indentation is reported without a 
   assert.deepEqual(findings, []);
 });
 
+test('json-roundtrip-clone withholds when structuredClone is shadowed and handles bracket/two-step forms', (context) => {
+  const shadowed = fixesFor(
+    context,
+    `function structuredClone(v: unknown) { return v; }
+export function run(items: object[]) {
+  const copies: object[] = [];
+  for (const item of items) copies.push(JSON.parse(JSON.stringify(item)));
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(shadowed.length, 1);
+  assert.equal(onlyChange(shadowed[0]), undefined);
+
+  const bracket = fixesFor(
+    context,
+    `export function run(items: object[]) {
+  const copies: object[] = [];
+  for (const item of items) copies.push(JSON['parse'](JSON['stringify'](item)));
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(fixedAfter(bracket), 'for (const item of items) copies.push(structuredClone(item));');
+});
+
 test('return-newline joins the next line into the return', (context) => {
   const findings = fixesFor(
     context,

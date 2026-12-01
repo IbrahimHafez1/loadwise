@@ -1,6 +1,7 @@
 import { ts, textOf, replaceNode, calleeCall, requireReview } from './helpers.js';
+import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { awaitedResult, outsideWrappers } from '../query-loops/query-results.js';
-import type { BinaryExpression, CallExpression, Expression, Node } from 'typescript';
+import type { BinaryExpression, CallExpression, Expression, ImportClause, Node, Statement } from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
 
 // --- json-roundtrip-clone ---
@@ -9,26 +10,104 @@ function isJsonCall(node: Node, methodName: string): node is CallExpression {
   if (!ts.isCallExpression(node) || ts.isOptionalChain(node)) return false;
   const callee = ts.skipOuterExpressions(node.expression);
   return (
-    ts.isPropertyAccessExpression(callee) &&
-    callee.name.text === methodName &&
+    staticMemberName(callee) === methodName &&
+    (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
     ts.isIdentifier(callee.expression) &&
     callee.expression.text === 'JSON'
   );
+}
+
+function isIdentifierShadowed(node: Node, name: string): boolean {
+  for (let current: Node | undefined = node.parent; current; current = current.parent) {
+    if (ts.isFunctionLike(current)) {
+      if (current.parameters.some((param) => ts.isIdentifier(param.name) && param.name.text === name)) return true;
+      if ((ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current)) && current.name?.text === name)
+        return true;
+    } else if (ts.isBlock(current) || ts.isSourceFile(current) || ts.isCaseBlock(current)) {
+      const statements = ts.isCaseBlock(current)
+        ? current.clauses.flatMap((clause) => clause.statements)
+        : current.statements;
+      for (const statement of statements) {
+        if (
+          ts.isVariableStatement(statement) &&
+          statement.declarationList.declarations.some((decl) => ts.isIdentifier(decl.name) && decl.name.text === name)
+        )
+          return true;
+        if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return true;
+        if (ts.isImportDeclaration(statement) && statement.importClause) {
+          if (stmtHasBinding(statement.importClause, name)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function stmtHasBinding(clause: ImportClause, name: string): boolean {
+  if (clause.name?.text === name) return true;
+  if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+    return clause.namedBindings.elements.some((element) => element.name.text === name);
+  }
+  return Boolean(
+    clause.namedBindings && ts.isNamespaceImport(clause.namedBindings) && clause.namedBindings.name.text === name,
+  );
+}
+
+function countIdentifierUses(scope: Node, name: string): number {
+  let count = 0;
+  (function visit(current: Node): void {
+    if (ts.isIdentifier(current) && current.text === name) count++;
+    ts.forEachChild(current, visit);
+  })(scope);
+  return count;
+}
+
+function twoStepStringify(
+  parse: CallExpression,
+  arg: Expression,
+): { statement: Statement; value: Expression } | undefined {
+  if (!ts.isIdentifier(arg)) return;
+  const parseStatement = ts.findAncestor(parse, ts.isStatement);
+  if (!parseStatement || (!ts.isBlock(parseStatement.parent) && !ts.isSourceFile(parseStatement.parent))) return;
+  const siblings = parseStatement.parent.statements;
+  const index = siblings.indexOf(parseStatement);
+  if (index <= 0) return;
+  const previous = siblings[index - 1];
+  if (!ts.isVariableStatement(previous) || !(previous.declarationList.flags & ts.NodeFlags.Const)) return;
+  if (previous.declarationList.declarations.length !== 1) return;
+  const [declaration] = previous.declarationList.declarations;
+  if (!ts.isIdentifier(declaration.name) || declaration.name.text !== arg.text || !declaration.initializer) return;
+  const stringify = ts.skipOuterExpressions(declaration.initializer);
+  if (!isJsonCall(stringify, 'stringify') || stringify.arguments.length !== 1) return;
+  const [value] = stringify.arguments;
+  if (ts.isSpreadElement(value)) return;
+  if (countIdentifierUses(parseStatement.parent, arg.text) !== 2) return;
+  return { statement: previous, value };
 }
 
 function jsonCloneFix({ node }: SiteFixInput): FixResult | undefined {
   if (!node) return;
   const parse = ts.findAncestor(node, (current): current is CallExpression => isJsonCall(current, 'parse'));
   if (!parse || parse.arguments.length !== 1) return;
-  const stringify = ts.skipOuterExpressions(parse.arguments[0]);
-  // A replacer or indentation argument changes what the round trip keeps, so structuredClone is not
-  // equivalent.
-  if (!isJsonCall(stringify, 'stringify') || stringify.arguments.length !== 1) return;
-  const [value] = stringify.arguments;
-  if (ts.isSpreadElement(value)) return;
+  if (isIdentifierShadowed(parse, 'structuredClone')) return;
+  const arg = ts.skipOuterExpressions(parse.arguments[0]);
+  const note =
+    'structuredClone keeps Dates, Maps, Sets and undefined values where the JSON round trip turned Dates into strings and dropped undefined; class instances lose their prototype in both. It throws on functions and symbols, which the round trip silently dropped.';
+  if (isJsonCall(arg, 'stringify') && arg.arguments.length === 1) {
+    const [value] = arg.arguments;
+    if (ts.isSpreadElement(value)) return;
+    return { edits: [replaceNode(parse, `structuredClone(${textOf(value)})`)], note, requiresReview: true };
+  }
+  const twoStep = twoStepStringify(parse, arg);
+  if (!twoStep) return;
+  const parseStatement = ts.findAncestor(parse, ts.isStatement);
+  if (!parseStatement) return;
   return {
-    edits: [replaceNode(parse, `structuredClone(${textOf(value)})`)],
-    note: 'structuredClone keeps Dates, Maps, Sets and undefined values where the JSON round trip turned Dates into strings and dropped undefined; class instances lose their prototype in both. It throws on functions and symbols, which the round trip silently dropped.',
+    edits: [
+      { start: twoStep.statement.getStart(), end: parseStatement.getStart(), text: '' },
+      replaceNode(parse, `structuredClone(${textOf(twoStep.value)})`),
+    ],
+    note,
     requiresReview: true,
   };
 }
