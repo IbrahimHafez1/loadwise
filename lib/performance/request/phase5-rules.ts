@@ -238,23 +238,56 @@ function checkGraphqlNPlusOneResolver(
 
 // --- Rule 4: react-context-value-recreated -------------------------------------------------------
 
+function isReactContextExpression(expr: Expression, context: PerformanceRuleContext): boolean {
+  const type = context.checker.getTypeAtLocation(expr);
+  const typeSymbol = type.getSymbol();
+  const rawSymbol = context.checker.getSymbolAtLocation(expr);
+  const symbol =
+    rawSymbol && rawSymbol.flags & ts.SymbolFlags.Alias ? context.checker.getAliasedSymbol(rawSymbol) : rawSymbol;
+  const decl = symbol?.valueDeclaration;
+  const init =
+    decl && ts.isVariableDeclaration(decl) && decl.initializer ? ts.skipOuterExpressions(decl.initializer) : undefined;
+  if (init && ts.isObjectLiteralExpression(init)) return false;
+  if (typeSymbol?.name === 'Context' || (type.getProperty('Provider') && type.getProperty('Consumer'))) {
+    return true;
+  }
+  if (init && ts.isCallExpression(init)) {
+    const callee = ts.skipOuterExpressions(init.expression);
+    const name = ts.isIdentifier(callee)
+      ? callee.text
+      : ts.isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : undefined;
+    if (name === 'createContext') return true;
+  }
+  return false;
+}
+
 function checkReactContextValueRecreated(
   node: JsxOpeningElement | JsxSelfClosingElement,
   context: PerformanceRuleContext,
 ): void {
-  if (!ts.isPropertyAccessExpression(node.tagName) || node.tagName.name.text !== 'Provider') return;
+  const targetExpr =
+    ts.isPropertyAccessExpression(node.tagName) && node.tagName.name.text === 'Provider'
+      ? node.tagName.expression
+      : node.tagName;
+  if (!ts.isExpression(targetExpr)) return;
+  let valueAttr;
   for (const attr of node.attributes.properties) {
     if (!ts.isJsxAttribute(attr) || !ts.isIdentifier(attr.name) || attr.name.text !== 'value') continue;
-    if (!attr.initializer || !ts.isJsxExpression(attr.initializer) || !attr.initializer.expression) continue;
-    const expr = ts.skipOuterExpressions(attr.initializer.expression);
-    if (ts.isObjectLiteralExpression(expr) || ts.isArrayLiteralExpression(expr)) {
-      context.report(
-        attr,
-        'react-context-value-recreated',
-        'Inline object or array literal in Context.Provider value creates a new reference on every render; wrap it in useMemo.',
-      );
-    }
+    valueAttr = attr;
+    break;
   }
+  if (!valueAttr?.initializer || !ts.isJsxExpression(valueAttr.initializer) || !valueAttr.initializer.expression)
+    return;
+  const expr = ts.skipOuterExpressions(valueAttr.initializer.expression);
+  if (!ts.isObjectLiteralExpression(expr) && !ts.isArrayLiteralExpression(expr)) return;
+  if (!isReactContextExpression(targetExpr, context)) return;
+  context.report(
+    valueAttr,
+    'react-context-value-recreated',
+    'Inline object or array literal in Context.Provider value creates a new reference on every render; wrap it in useMemo.',
+  );
 }
 
 // --- Rule 6: json-stringify-in-loop --------------------------------------------------------------
