@@ -364,6 +364,8 @@ test('frontend-storage-secret-token: matches the key, not the value, and only on
     "declare const cache: Map<string, string> & { setItem(key: string, value: string): void };\ncache.setItem('token', 'x');",
     "declare const anything: any;\nanything.setItem('token', 'x');",
     'declare const key: string;\nlocalStorage.setItem(key, "x");',
+    "localStorage.setItem('access_token', '');\nsessionStorage.removeItem('access_token');",
+    "const EMPTY = '';\nlocalStorage.setItem('access_token', EMPTY);",
   ];
   for (const source of clean) assert.equal(findingsOf('frontend-storage-secret-token', source).length, 0, source);
 });

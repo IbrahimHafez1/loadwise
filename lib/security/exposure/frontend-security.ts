@@ -457,6 +457,12 @@ function checkStorage(call: CallExpression, member: StaticMemberRead, context: S
     return;
   const key = literalKeyText(call.arguments[0], context.checker);
   if (!key || !isSensitiveKey(key)) return;
+  const stored = call.arguments[1] && unwrap(call.arguments[1]);
+  if (stored) {
+    if (ts.isStringLiteralLike(stored) && stored.text === '') return;
+    const storedType = context.checker.getTypeAtLocation(stored);
+    if (storedType.flags & ts.TypeFlags.StringLiteral && storedType.value === '') return;
+  }
   context.report(
     call,
     'frontend-storage-secret-token',
