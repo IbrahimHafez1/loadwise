@@ -84,12 +84,14 @@ function indexTargetContext(
   // Truncation evidence recorded before a search-path change may describe a different index's table.
   const searchPathChanged = !schema && lastSearchPathChange >= 0;
   // The registry cannot undo a rename that a savepoint rollback reverted, so it may map this index to
-  // a name that now belongs to another table. Schemas are ignored because a bare name may match any.
+  // a name that now belongs to another table. A bare name may match any schema, a qualified one only its own.
   const renameMayBeRolledBack =
     earlier.some((operation) => operation.savepointAction === 'rollback') &&
     earlier.some(
       (operation) =>
-        operation.kind === 'rename-table' && (operation.table === table.table || operation.newName === table.table),
+        operation.kind === 'rename-table' &&
+        (operation.table === table.table || operation.newName === table.table) &&
+        (!schema || !operation.tableSchema || operation.tableSchema === schema),
     );
   return {
     table,
