@@ -149,6 +149,22 @@ test('compose environment secrets are reported with a redacted prefix', () => {
     [5, 10],
   );
   assert.ok(!JSON.stringify(findings).includes(realPassword));
+
+  const flowText = [
+    'services:',
+    '  app:',
+    '    image: app',
+    `    environment: { API_TOKEN: "${realPassword}", LOG_LEVEL: "info" }`,
+    '  passthrough:',
+    '    image: app',
+    '    environment: { API_TOKEN }',
+  ].join('\n');
+  const flowFindings = checkCompose(flowText);
+  assert.deepEqual(
+    flowFindings.map((finding) => finding.line),
+    [4],
+  );
+  assert.ok(!JSON.stringify(flowFindings).includes(realPassword));
 });
 
 function git(root: string, ...args: string[]) {

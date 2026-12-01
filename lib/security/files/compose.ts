@@ -10,8 +10,40 @@ const composeName = /^(?:docker-)?compose(?:[.-].+)?\.ya?ml$|\.compose\.ya?ml$/i
 const datastoreImage =
   /^\s*image:\s*["']?(?:[\w.-]+\/)*[\w.-]*(?:postgres|mysql|mariadb|mongo|redis|oracle|mssql|sqlserver|cockroach|minio|rustfs|localstack|rabbitmq|clickhouse|elasticsearch|opensearch)/i;
 const environmentHeader = /^(\s*)environment:\s*(?:#.*)?$/;
+const flowEnvironment = /^(\s*)environment:\s*\{(.*)\}\s*(?:#.*)?$/;
 const listEntry = /^\s*-\s*["']?([A-Za-z_][\w.]*)=(.*?)["']?\s*$/;
 const mapEntry = /^\s*["']?([A-Za-z_][\w.]*)["']?\s*:\s*(.+?)\s*$/;
+
+function splitFlowEntries(content: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let quote: string | undefined;
+  for (let index = 0; index < content.length; index++) {
+    const ch = content[index];
+    if (quote) {
+      if (ch === '\\') index++;
+      else if (ch === quote) quote = undefined;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === ',') {
+      parts.push(content.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(content.slice(start));
+  return parts;
+}
+
+function flowEntriesOf(content: string): Array<{ key: string; value: string }> {
+  const entries: Array<{ key: string; value: string }> = [];
+  for (const raw of splitFlowEntries(content)) {
+    const match = mapEntry.exec(raw.trim());
+    if (!match) continue;
+    entries.push({ key: match[1], value: match[2].replace(/^(["'])(.*)\1$/, '$2') });
+  }
+  return entries;
+}
 
 function isComposeFile(file: string) {
   return composeName.test(file.split('/').at(-1) ?? '');
@@ -59,6 +91,23 @@ function checkCompose(text: string, file?: string): FileFinding[] {
     if (!line.trim() || line.trim().startsWith('#')) return;
     const indent = indentOf(line);
     if (environmentIndent !== undefined && indent <= environmentIndent) environmentIndent = undefined;
+    const flow = flowEnvironment.exec(line);
+    if (flow) {
+      const flowIndent = flow[1].length;
+      const isDatastore = runsDatastoreImage(lines, index, flowIndent);
+      for (const entry of flowEntriesOf(flow[2])) {
+        if (!isSecretKey(entry.key) || isPlaceholderValue(entry.value, entry.key)) continue;
+        const contextualReason = contextualReasonFor(entry.value, isDatastore, file);
+        findings.push({
+          ruleId: 'compose-hardcoded-secret',
+          line: index + 1,
+          column: indent + 1,
+          ...(contextualReason && { contextualReason }),
+          message: `Compose environment sets "${entry.key}" to a literal value (starts "${redactedPrefix(entry.value)}"). Read it from an env file or a secret instead.`,
+        });
+      }
+      return;
+    }
     const header = environmentHeader.exec(line);
     if (header) {
       environmentIndent = header[1].length;
