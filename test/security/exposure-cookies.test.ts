@@ -23,6 +23,13 @@ test('a session or token cookie without httpOnly, or with a false literal, is re
 test('the message names what is missing', () => {
   const [finding] = findingsOf(ruleId, handler("res.cookie('session', token, { sameSite: 'lax' });"));
   assert.match(finding.message, /without httpOnly, secure\./);
+  assert.match(finding.message, /`httpOnly: true`/);
+  assert.doesNotMatch(finding.message, /`sameSite: 'lax'`/);
+
+  const [xsrf] = findingsOf(ruleId, handler("res.cookie('XSRF-TOKEN', token, { secure: false, sameSite: 'strict' });"));
+  assert.match(xsrf.message, /without secure\./);
+  assert.match(xsrf.message, /`secure: true`/);
+  assert.doesNotMatch(xsrf.message, /`httpOnly: true`/);
 });
 
 test('only a missing secure or sameSite is contextual', () => {
