@@ -9,7 +9,7 @@ import {
   addOptionsArgument,
   addProperty,
 } from './helpers.js';
-import type { CallExpression, ImportSpecifier, Node, SourceFile } from 'typescript';
+import type { CallExpression, Expression, ImportSpecifier, Node, SourceFile, TypeNode } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const PASSIVE_CAPABLE_EVENTS = new Set(['wheel', 'touchmove', 'touchstart']);
@@ -164,14 +164,125 @@ function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | 
   };
 }
 
-function angularSubscribeCleanupFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
-  if (!node || !sourceFile || text === undefined || !/\btakeUntilDestroyed\b/.test(text)) return;
+function takeUntilDestroyedLocalName(sourceFile: SourceFile): string | undefined {
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
+    if (!ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    if (statement.moduleSpecifier.text !== '@angular/core/rxjs-interop') continue;
+    const named = statement.importClause?.namedBindings;
+    if (!named || !ts.isNamedImports(named)) continue;
+    for (const spec of named.elements) {
+      if (spec.isTypeOnly) continue;
+      if ((spec.propertyName ?? spec.name).text === 'takeUntilDestroyed') return spec.name.text;
+    }
+  }
+  return undefined;
+}
+
+function hasDestroyRefImport(sourceFile: SourceFile): boolean {
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    if (statement.moduleSpecifier.text !== '@angular/core') continue;
+    const named = statement.importClause?.namedBindings;
+    if (!named || !ts.isNamedImports(named)) continue;
+    for (const spec of named.elements) {
+      if ((spec.propertyName ?? spec.name).text === 'DestroyRef') return true;
+    }
+  }
+  return false;
+}
+
+function isDestroyRefType(typeNode: TypeNode | undefined): boolean {
+  return Boolean(
+    typeNode &&
+    ts.isTypeReferenceNode(typeNode) &&
+    ts.isIdentifier(typeNode.typeName) &&
+    typeNode.typeName.text === 'DestroyRef',
+  );
+}
+
+function isInjectDestroyRefCall(expr: Expression | undefined): boolean {
+  if (!expr || !ts.isCallExpression(expr)) return false;
+  if (!ts.isIdentifier(expr.expression) || expr.expression.text !== 'inject') return false;
+  return expr.arguments.length === 1 && ts.isIdentifier(expr.arguments[0]) && expr.arguments[0].text === 'DestroyRef';
+}
+
+function findDestroyRefMember(call: Node): string | undefined {
+  const cls = ancestor(call, ts.isClassLike);
+  if (!cls) return undefined;
+  for (const member of cls.members) {
+    if (
+      ts.isPropertyDeclaration(member) &&
+      ts.isIdentifier(member.name) &&
+      (isInjectDestroyRefCall(member.initializer) || isDestroyRefType(member.type))
+    ) {
+      return member.name.text;
+    }
+    if (ts.isConstructorDeclaration(member)) {
+      for (const param of member.parameters) {
+        if (
+          ts.isParameterPropertyDeclaration(param, member) &&
+          ts.isIdentifier(param.name) &&
+          isDestroyRefType(param.type)
+        ) {
+          return param.name.text;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function isInAngularInjectionContext(call: Node): boolean {
+  let current: Node | undefined = call.parent;
+  while (current) {
+    if (ts.isConstructorDeclaration(current) || ts.isPropertyDeclaration(current)) return true;
+    if (
+      ts.isMethodDeclaration(current) ||
+      ts.isFunctionDeclaration(current) ||
+      ts.isArrowFunction(current) ||
+      ts.isFunctionExpression(current) ||
+      ts.isGetAccessorDeclaration(current) ||
+      ts.isSetAccessorDeclaration(current)
+    ) {
+      return false;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
+function angularSubscribeCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
+  if (!node || !sourceFile) return;
+  const localTakeUntilDestroyed = takeUntilDestroyedLocalName(sourceFile);
+  if (!localTakeUntilDestroyed) return;
   const call = calleeCall(node);
   if (!call || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'subscribe') return;
+
+  let destroyRefArg = '';
+  if (!isInAngularInjectionContext(call)) {
+    const memberName = hasDestroyRefImport(sourceFile) ? findDestroyRefMember(call) : undefined;
+    if (!memberName) return;
+    destroyRefArg = `this.${memberName}`;
+  }
+  const operatorCall = `${localTakeUntilDestroyed}(${destroyRefArg})`;
   const receiver = call.expression.expression;
+  if (
+    ts.isCallExpression(receiver) &&
+    ts.isPropertyAccessExpression(receiver.expression) &&
+    receiver.expression.name.text === 'pipe'
+  ) {
+    const insertPos =
+      receiver.arguments.length > 0 ? receiver.arguments[receiver.arguments.length - 1].end : receiver.end - 1;
+    const prefix = receiver.arguments.length > 0 ? ', ' : '';
+    return {
+      edits: [{ start: insertPos, end: insertPos, text: `${prefix}${operatorCall}` }],
+      note: `Pipes through \`${operatorCall}\` so the subscription completes when the component is destroyed.`,
+    };
+  }
   return {
-    edits: [replaceNode(receiver, `${receiver.getText(sourceFile)}.pipe(takeUntilDestroyed())`)],
-    note: 'Pipes through `takeUntilDestroyed()` so the subscription completes when the component is destroyed.',
+    edits: [replaceNode(receiver, `${receiver.getText(sourceFile)}.pipe(${operatorCall})`)],
+    note: `Pipes through \`${operatorCall}\` so the subscription completes when the component is destroyed.`,
   };
 }
 

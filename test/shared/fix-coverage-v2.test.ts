@@ -347,10 +347,41 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
   const ngFix = runBuilder(
     frontendPerf['angular-subscribe-without-cleanup'],
     'angular-subscribe-without-cleanup',
-    "import { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nsrc$.subscribe(() => {});\n",
+    "import { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { constructor() { src$.subscribe(() => {}); } }\n",
     'subscribe',
   );
   assert.ok(ngFix?.requiresReview && ngFix.after.includes('.pipe(takeUntilDestroyed()).subscribe'));
+
+  assert.equal(
+    runBuilder(
+      frontendPerf['angular-subscribe-without-cleanup'],
+      'angular-subscribe-without-cleanup',
+      "import { takeUntilDestroyed } from './local';\nclass C { constructor() { src$.subscribe(() => {}); } }\n",
+      'subscribe',
+    ),
+    undefined,
+    'non-angular takeUntilDestroyed import must not be used',
+  );
+  assert.equal(
+    runBuilder(
+      frontendPerf['angular-subscribe-without-cleanup'],
+      'angular-subscribe-without-cleanup',
+      "import { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { ngOnInit() { src$.subscribe(() => {}); } }\n",
+      'subscribe',
+    ),
+    undefined,
+    'ngOnInit without DestroyRef must not generate argumentless takeUntilDestroyed()',
+  );
+  const ngOnInitWithDestroyRef = runBuilder(
+    frontendPerf['angular-subscribe-without-cleanup'],
+    'angular-subscribe-without-cleanup',
+    "import { DestroyRef } from '@angular/core';\nimport { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { constructor(private readonly destroyRef: DestroyRef) {} ngOnInit() { src$.pipe(map(Boolean)).subscribe(() => {}); } }\n",
+    'subscribe',
+  );
+  assert.ok(
+    ngOnInitWithDestroyRef?.after.includes('.pipe(map(Boolean), takeUntilDestroyed(this.destroyRef)).subscribe'),
+    'ngOnInit with injected DestroyRef preserves existing operators and passes this.destroyRef',
+  );
 
   const barrel = runBuilder(
     frontendPerf['frontend-barrel-heavy-import'],
