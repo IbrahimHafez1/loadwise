@@ -25,3 +25,15 @@ Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
   "rules": { "long-parameter-list": "off" }
 }
 ```
+
+An object with a `level` and `options` sets the rule's threshold. It takes a `maxParams` option, a positive integer. The rule then reports a function with more than `maxParams` counted parameters. Without the option, the limit comes from the maintainability policy's `limits.longParameterCount`, or 5 when the policy does not set it.
+
+```json
+{
+  "rules": {
+    "long-parameter-list": { "level": "warn", "options": { "maxParams": 7 } }
+  }
+}
+```
+
+`level` is required: `"warn"` reports findings without changing the exit code. An `overrides` entry can set different options for the files it matches, and its options win over the top-level ones.

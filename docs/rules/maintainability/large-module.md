@@ -25,3 +25,15 @@ Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
   "rules": { "large-module": "off" }
 }
 ```
+
+An object with a `level` and `options` sets the rule's threshold. It takes a `maxLines` option, a positive integer. The rule then reports a file with more than `maxLines` lines of code, not counting comments and blank lines. Without the option, the limit comes from the maintainability policy's `limits.largeModuleLines`, or 600 when the policy does not set it.
+
+```json
+{
+  "rules": {
+    "large-module": { "level": "warn", "options": { "maxLines": 800 } }
+  }
+}
+```
+
+`level` is required: `"warn"` reports findings without changing the exit code. An `overrides` entry can set different options for the files it matches, and its options win over the top-level ones.
