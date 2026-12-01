@@ -154,3 +154,44 @@ test('an import merge never targets another module or an import missing the orig
     /changed since the scan/,
   );
 });
+
+test('applyChangesToText preserves untouched LF and CRLF line endings in mixed-EOL files', () => {
+  const before = [
+    'function check(rows: number[]) {\n',
+    '  const a = 1;\r\n',
+    '\n',
+    '  const b = 2;\n',
+    '  return rows.filter(row => row > 0).length > 0;\n',
+    '}\n',
+  ].join('');
+  const result = applyChangesToText(before, [
+    {
+      file: 'mixed.ts',
+      line: 5,
+      before: '  return rows.filter(row => row > 0).length > 0;',
+      after: '  return rows.some(row => row > 0);',
+    },
+  ]);
+  assert.equal(
+    result.text,
+    [
+      'function check(rows: number[]) {\n',
+      '  const a = 1;\r\n',
+      '\n',
+      '  const b = 2;\n',
+      '  return rows.some(row => row > 0);\n',
+      '}\n',
+    ].join(''),
+  );
+
+  const crlfEdit = applyChangesToText(before, [
+    {
+      file: 'mixed.ts',
+      line: 2,
+      before: '  const a = 1;',
+      after: '  const a = 2;',
+    },
+  ]);
+  assert.equal(crlfEdit.text?.includes('  const a = 2;\r\n'), true);
+  assert.equal(crlfEdit.text?.includes('function check(rows: number[]) {\n'), true);
+});
