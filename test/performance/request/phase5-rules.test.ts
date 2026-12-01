@@ -485,6 +485,24 @@ export const resolvers = {
   );
 });
 
+test('graphql-n-plus-one-resolver ignores readonly array searches and extracted batch callbacks', () => {
+  const resolver = `declare const db: { users: { findMany(q: unknown): Promise<unknown[]> } };
+declare class DataLoader<K, V> { constructor(batch: (keys: readonly K[]) => Promise<V[]>); load(key: K): Promise<V>; }
+declare const ctx: { cachedItems: readonly { id: string }[]; loader?: DataLoader<string, unknown> };
+const matchesParent = (item: { id: string }) => item.id === '1';
+export const resolvers = {
+  Order: {
+    cached: (parent: { id: string }) => ctx.cachedItems.find(matchesParent),
+    viaLoader: (parent: { id: string }) => {
+      const batch = async (keys: readonly string[]) => db.users.findMany({ where: { id: { in: keys } } });
+      ctx.loader ??= new DataLoader(batch);
+      return ctx.loader.load(parent.id);
+    },
+  },
+};`;
+  assert.equal(findingsFor(resolver, 'graphql-n-plus-one-resolver').length, 0);
+});
+
 // --- 4. react-context-value-recreated ------------------------------------------------------------
 
 test('react-context-value-recreated flags inline object and array literals in Provider value', () => {

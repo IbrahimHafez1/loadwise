@@ -149,7 +149,7 @@ function isDbOrHttpCall(node: Node, context: PerformanceRuleContext): node is Ca
     const receiverType = context.checker.getTypeAtLocation(callee.expression);
     if (
       ts.isArrayLiteralExpression(receiverSource ?? callee.expression) ||
-      (receiverType.getProperty('length') !== undefined && receiverType.getProperty('push') !== undefined)
+      (receiverType.getProperty('length') !== undefined && receiverType.getProperty('findIndex') !== undefined)
     ) {
       return false;
     }
@@ -228,6 +228,15 @@ function checkGraphqlNPlusOneResolver(
   let queryCall: CallExpression | undefined;
   function findQuery(current: Node): void {
     if (queryCall) return;
+    // A named batch callback is only deferred work (e.g. DataLoader's batch function), not a direct resolver query.
+    if (ts.isFunctionDeclaration(current)) return;
+    if (
+      ts.isVariableDeclaration(current) &&
+      current.initializer &&
+      (ts.isArrowFunction(current.initializer) || ts.isFunctionExpression(current.initializer))
+    ) {
+      return;
+    }
     if (
       ts.isNewExpression(current) &&
       ts.isIdentifier(current.expression) &&
