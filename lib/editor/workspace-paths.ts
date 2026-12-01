@@ -2,6 +2,7 @@
 // server writes, or asks the editor to write, also resolves symbolic links, so a link inside the
 // folder cannot send the write elsewhere.
 import path from 'node:path';
+import fs from 'node:fs';
 import { realTarget } from '../shared/system/real-target.js';
 
 function isInside(root: string, filename: string): boolean {
@@ -20,4 +21,17 @@ function isRealPathInside(root: string, filename: string): boolean {
   }
 }
 
-export { isInside, isRealPathInside };
+/** Compare alternate case spellings only when both names refer to the same native file. */
+function samePathSpelling(left: string, right: string): boolean {
+  if (left === right) return true;
+  if (left.toLowerCase() !== right.toLowerCase()) return false;
+  try {
+    const first = fs.statSync(left, { bigint: true });
+    const second = fs.statSync(right, { bigint: true });
+    return first.ino !== 0n && first.ino === second.ino && first.dev === second.dev;
+  } catch {
+    return false;
+  }
+}
+
+export { isInside, isRealPathInside, samePathSpelling };

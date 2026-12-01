@@ -1,7 +1,9 @@
 // Which files of a workspace folder feed the checkers, and so which changes trigger a rescan.
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { dismissalsPath } from './dismissals.js';
+import { samePathSpelling } from './workspace-paths.js';
 import { isNamedConfigFile } from '../security/files/index.js';
 
 /** What a changed file means for the folder's scans. */
@@ -51,7 +53,11 @@ function suffixOf(filename: string): string {
 // `project` is the folder's loadwise.project setting, which can name a config of any file name.
 function classifyChange(root: string, filename: string, project = ''): FileChangeKind {
   const relative = path.relative(root, filename);
-  if (relative === dismissalsPath) return 'dismissals';
+  if (relative.toLowerCase() === dismissalsPath) {
+    const store = path.join(root, dismissalsPath);
+    // After deletion neither spelling exists to compare. Reloading the absent store clears stale decisions.
+    if (samePathSpelling(store, filename) || (!existsSync(filename) && !existsSync(store))) return 'dismissals';
+  }
   if (project.trim() && path.relative(path.resolve(root, project.trim()), filename) === '') return 'config';
   const segments = relative.split(path.sep);
   if (segments.some((segment) => ignoredFolders.has(segment))) return 'ignored';

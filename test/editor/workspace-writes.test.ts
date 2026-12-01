@@ -125,6 +125,32 @@ test('dirty related locations without a known saved snapshot leave the primary f
   assert.deepEqual(diagnostics[0].diagnostic.relatedInformation, []);
 });
 
+test('dismissal casing follows the actual filesystem and keeps the original display spelling', async (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const original = { file: path.join(root, 'Orders.ts'), ruleId: 'rule' };
+  const alternate = { ...original, file: path.join(root, 'orders.ts') };
+  fs.writeFileSync(original.file, '');
+  const aliases = fs.existsSync(alternate.file);
+  if (!aliases) fs.writeFileSync(alternate.file, 'distinct');
+  const dismissals = createDismissals(root, options);
+  await dismissals.add(original);
+  assert.equal(dismissals.has(alternate), aliases);
+  await dismissals.add(alternate);
+  dismissals.reload();
+  assert.equal(dismissals.entries().length, aliases ? 1 : 2);
+  assert.equal(dismissals.entries()[0].file, original.file);
+  assert.equal(dismissals.has(alternate), true);
+  const alternateStore = path.join(root, dismissalsPath.toUpperCase());
+  assert.equal(classifyChange(root, alternateStore), aliases ? 'dismissals' : 'ignored');
+  await dismissals.remove([alternate]);
+  dismissals.reload();
+  assert.equal(dismissals.has(original), !aliases);
+  if (aliases) {
+    fs.unlinkSync(alternateStore);
+    assert.equal(classifyChange(root, alternateStore), 'dismissals');
+  }
+});
+
 test('a dismissal file that does not parse is reported and never overwritten', async (context) => {
   const root = tempDirectory(context, 'loadwise-writes-');
   const stored = path.join(root, dismissalsPath);
