@@ -279,6 +279,25 @@ function fileHash(absolute: string, existingStat?: fs.Stats, namedConfig = false
   }
 }
 
+function directoryConfigFingerprint(directory: string, stopAt: string): string {
+  const entries: string[] = [];
+  let current = path.resolve(directory);
+  const boundary = path.resolve(stopAt);
+  while (true) {
+    for (const configName of ['loadwise-baseline.json', 'loadwise.config.json']) {
+      const candidate = path.join(current, configName);
+      if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+        entries.push(`${candidate}\0${fileHash(candidate) ?? ''}`);
+      }
+    }
+    if (current === boundary) break;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return entries.join('\0');
+}
+
 function cacheKey(args: readonly string[], cwd: string): string | undefined {
   const directory = path.resolve(cwd);
   if (launchFingerprints && !launchFingerprints.has(directory)) {
@@ -305,6 +324,8 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
     const namedProject = flag === '-p' || flag === '--project';
     if (stat?.isFile() || (namedProject && stat?.isSymbolicLink())) {
       namedFiles.push(fileHash(absolute, stat, namedProject) ?? '');
+    } else if (stat?.isDirectory()) {
+      namedFiles.push(directoryConfigFingerprint(absolute, directory));
     } else {
       namedFiles.push('');
     }

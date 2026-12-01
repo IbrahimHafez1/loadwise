@@ -389,3 +389,66 @@ test('a nested tsconfig base outside Git invalidates a cached accessibility repo
     delete process.env.LOADWISE_NO_CACHE;
   }
 });
+
+test('invalidates cached reports when an ignored config in the selected subproject changes', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  fs.writeFileSync(path.join(root, '.gitignore'), 'loadwise.config.json\n');
+  const nested = path.join(root, 'nested');
+  const neighbour = path.join(root, 'neighbour');
+  fs.mkdirSync(nested, { recursive: true });
+  fs.mkdirSync(neighbour, { recursive: true });
+  fs.writeFileSync(path.join(nested, 'package.json'), JSON.stringify({ name: 'nested', private: true }));
+  fs.writeFileSync(
+    path.join(nested, 'orders.ts'),
+    [
+      'export function processOrders(a: boolean, b: boolean, c: boolean, d: boolean, e: boolean) {',
+      '  if (a) {',
+      '    if (b) {',
+      '      if (c) {',
+      '        if (d) {',
+      '          if (e) {',
+      '            return 1;',
+      '          }',
+      '        }',
+      '      }',
+      '    }',
+      '  }',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+  );
+  fs.writeFileSync(path.join(neighbour, 'package.json'), JSON.stringify({ name: 'neighbour', private: true }));
+  fs.writeFileSync(path.join(neighbour, 'loadwise.config.json'), JSON.stringify({ ignore: ['ignored.ts'] }));
+  const nestedConfig = path.join(nested, 'loadwise.config.json');
+  fs.writeFileSync(nestedConfig, JSON.stringify({ ignore: [] }));
+
+  const scan = () => runChecker(['maint', nested, '--json'], root);
+  const before = counts();
+
+  const initial = await scan();
+  assert.equal(initial.code, 0, initial.stderr);
+  assert.equal(JSON.parse(initial.stdout).findings.length, 1);
+  assert.deepEqual(await scan(), initial);
+
+  fs.writeFileSync(path.join(neighbour, 'loadwise.config.json'), JSON.stringify({ ignore: ['other.ts'] }));
+  assert.deepEqual(await scan(), initial);
+
+  fs.writeFileSync(nestedConfig, JSON.stringify({ ignore: ['orders.ts'] }));
+  const ignored = await scan();
+  assert.equal(ignored.code, 0, ignored.stderr);
+  assert.equal(JSON.parse(ignored.stdout).findings.length, 0);
+  assert.deepEqual(await scan(), ignored);
+
+  fs.unlinkSync(nestedConfig);
+  const removed = await scan();
+  assert.equal(removed.code, 0, removed.stderr);
+  assert.equal(JSON.parse(removed.stdout).findings.length, 1);
+
+  fs.writeFileSync(nestedConfig, JSON.stringify({ ignore: ['orders.ts'] }));
+  const readded = await scan();
+  assert.equal(readded.code, 0, readded.stderr);
+  assert.equal(JSON.parse(readded.stdout).findings.length, 0);
+  assert.deepEqual(delta(before), { hits: 4, misses: 3, bypasses: 0 });
+});
