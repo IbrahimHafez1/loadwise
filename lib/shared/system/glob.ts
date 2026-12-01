@@ -5,14 +5,20 @@ const MAX_BRACE_DEPTH = 8;
 // Maps each opening brace that has a closing brace to whether it is a real alternation group. Braces nested
 // deeper than MAX_BRACE_DEPTH stay paired but literal, so their commas and closers never alter an outer group.
 function pairBraces(pattern: string): Map<number, boolean> {
-  const pairs = new Map<number, boolean>();
+  const closeOfOpen = new Map<number, number>();
   const openIndexes: number[] = [];
   for (let index = 0; index < pattern.length; index++) {
     if (pattern[index] === '{') openIndexes.push(index);
-    else if (pattern[index] === '}' && openIndexes.length) {
-      const openIndex = openIndexes.pop() ?? index;
-      pairs.set(openIndex, openIndexes.length < MAX_BRACE_DEPTH);
-    }
+    else if (pattern[index] === '}' && openIndexes.length) closeOfOpen.set(openIndexes.pop() ?? index, index);
+  }
+  // Unmatched openings stay literal and must not count toward the nesting depth of real pairs.
+  const pairs = new Map<number, boolean>();
+  const pairedCloses: number[] = [];
+  for (let index = 0; index < pattern.length; index++) {
+    if (closeOfOpen.has(index)) {
+      pairs.set(index, pairedCloses.length < MAX_BRACE_DEPTH);
+      pairedCloses.push(closeOfOpen.get(index) ?? index);
+    } else if (pairedCloses.at(-1) === index) pairedCloses.pop();
   }
   return pairs;
 }

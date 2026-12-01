@@ -157,6 +157,10 @@ test('glob matcher keeps braces beyond the depth limit literal and paired', () =
   assert.equal(eightLevels.test('a'), true);
   assert.equal(eightLevels.test('b'), true);
 
+  const unmatchedOpenings = globExpression('{'.repeat(8) + '{a,b}');
+  assert.equal(unmatchedOpenings.test('{'.repeat(8) + 'a'), true);
+  assert.equal(unmatchedOpenings.test('{'.repeat(8) + 'b'), true);
+
   const nineLevels = globExpression('{'.repeat(8) + 'a,{b,c}' + '}'.repeat(8));
   assert.equal(nineLevels.test('a'), true);
   assert.equal(nineLevels.test('{b,c}'), true);
