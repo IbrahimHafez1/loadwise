@@ -10,6 +10,7 @@ const composeName = /^(?:docker-)?compose(?:[.-].+)?\.ya?ml$|\.compose\.ya?ml$/i
 const datastoreImage =
   /^\s*image:\s*["']?(?:[\w.-]+\/)*[\w.-]*(?:postgres|mysql|mariadb|mongo|redis|oracle|mssql|sqlserver|cockroach|minio|rustfs|localstack|rabbitmq|clickhouse|elasticsearch|opensearch)/i;
 const environmentHeader = /^(\s*)environment:\s*(?:#.*)?$/;
+const sequenceLine = /^\s*-(?:\s|$)/;
 const listEntry = /^\s*-\s*["']?([A-Za-z_][\w.]*)=(.*?)["']?\s*$/;
 const mapEntry = /^\s*["']?([A-Za-z_][\w.]*)["']?\s*:\s*(.+?)\s*$/;
 
@@ -58,7 +59,12 @@ function checkCompose(text: string, file?: string): FileFinding[] {
   lines.forEach((line, index) => {
     if (!line.trim() || line.trim().startsWith('#')) return;
     const indent = indentOf(line);
-    if (environmentIndent !== undefined && indent <= environmentIndent) environmentIndent = undefined;
+    if (
+      environmentIndent !== undefined &&
+      (indent < environmentIndent || (indent === environmentIndent && !sequenceLine.test(line)))
+    ) {
+      environmentIndent = undefined;
+    }
     const header = environmentHeader.exec(line);
     if (header) {
       environmentIndent = header[1].length;

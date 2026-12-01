@@ -20,3 +20,21 @@ test('a secret on an application service stays a plain finding and does not inhe
   assert.equal(findings.length, 1);
   assert.equal(findings[0].contextualReason, undefined);
 });
+
+test('indentless compose environment sequences are scanned while stopping at sibling keys', () => {
+  const text = [
+    'services:',
+    '  api:',
+    '    image: my-api',
+    '    environment:',
+    '    - NODE_ENV=production',
+    `    - JWT_SECRET=${throwawayPassword}`,
+    '    labels:',
+    `      API_TOKEN: ${throwawayPassword}`,
+  ].join('\n');
+  const findings = checkCompose(text);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].line, 6);
+  assert.equal(findings[0].contextualReason, undefined);
+  assert.ok(!JSON.stringify(findings).includes(throwawayPassword));
+});
