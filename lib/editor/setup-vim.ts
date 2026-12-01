@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeManagedConfig } from './managed-config.js';
-import { ensureEditorServer, type EditorServerCommand } from './setup-server.js';
+import { absoluteSetting, ensureEditorServer, type EditorServerCommand } from './setup-server.js';
 
 function unixVimOnWindows(): boolean {
   const vim = (process.env.PATH ?? '')
@@ -18,10 +18,10 @@ function unixVimOnWindows(): boolean {
 }
 
 function vimDirectory(): string {
-  const home = process.env.HOME || os.homedir();
+  const home = absoluteSetting(process.env.HOME) || os.homedir();
   if (process.platform === 'win32' && !unixVimOnWindows()) return path.join(home, 'vimfiles');
   const traditional = path.join(home, '.vim');
-  const xdg = path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'vim');
+  const xdg = path.join(absoluteSetting(process.env.XDG_CONFIG_HOME) || path.join(home, '.config'), 'vim');
   if (fs.existsSync(path.join(home, '.vimrc')) || fs.existsSync(path.join(traditional, 'vimrc'))) return traditional;
   return fs.existsSync(path.join(xdg, 'vimrc')) ? xdg : traditional;
 }
