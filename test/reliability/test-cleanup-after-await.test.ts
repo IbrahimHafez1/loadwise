@@ -212,8 +212,22 @@ test('computes Jest runner presence once per file while preserving runner, shado
     '  await ready();',
     `  child${index}.kill();`,
     '});',
-  ]).join('\n');
+  ])
+    .map((lines) => lines.join('\n'))
+    .join('\n');
   assert.deepEqual(findings(spawnImport + repeated), []);
+
+  const buggyControl = [
+    "test('buggy', async () => {",
+    "  const buggyChild = spawn('node');",
+    '  await ready();',
+    '  buggyChild.kill();',
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    findings(spawnImport + repeated + '\n' + buggyControl).map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [[ruleId, 1 + 200 * 6 + 4, 3]],
+  );
 
   const jestGlobal =
     spawnImport +
