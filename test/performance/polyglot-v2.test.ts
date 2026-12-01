@@ -137,9 +137,12 @@ class AsyncSample {
   },
 );
 
-test('regression: csharp-string-concat-in-loop ignores numeric dictionary accumulation with string keys', async (context) => {
-  const directory = fixture(context, {
-    'Counts.cs': `using System.Collections.Generic;
+test(
+  'regression: csharp-string-concat-in-loop ignores numeric dictionary accumulation with string keys',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Counts.cs': `using System.Collections.Generic;
 class Counts {
     string Build(string[] items, Dictionary<string, int> counts) {
         string result = "";
@@ -155,14 +158,15 @@ class Counts {
     }
 }
 `,
-  });
+    });
 
-  const result = await checkPolyglot([directory]);
-  assert.deepEqual(
-    result.findings.map((finding) => ({ ruleId: finding.ruleId, line: finding.line })),
-    [
-      { ruleId: 'csharp-string-concat-in-loop', line: 10 },
-      { ruleId: 'csharp-string-concat-in-loop', line: 11 },
-    ],
-  );
-});
+    const result = await checkPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.map((finding) => ({ ruleId: finding.ruleId, line: finding.line })),
+      [
+        { ruleId: 'csharp-string-concat-in-loop', line: 10 },
+        { ruleId: 'csharp-string-concat-in-loop', line: 11 },
+      ],
+    );
+  },
+);
