@@ -160,7 +160,12 @@ function findLexicalDeclaration(
             : { kind: 'other' };
         }
       }
-    } else if (ts.isBlock(current) || ts.isSourceFile(current) || ts.isCaseBlock(current)) {
+    } else if (
+      ts.isBlock(current) ||
+      ts.isModuleBlock(current) ||
+      ts.isSourceFile(current) ||
+      ts.isCaseBlock(current)
+    ) {
       const statements = ts.isCaseBlock(current)
         ? current.clauses.flatMap((clause) => clause.statements)
         : current.statements;
