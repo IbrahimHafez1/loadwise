@@ -9,6 +9,13 @@ export interface SizeLimits {
   longParameterCount: number;
 }
 
+/** Per-file limits after applying rule options and matching overrides. */
+export interface AnalysisLimits extends SizeLimits {
+  maxDepth?: number;
+  maxComplexity?: number;
+  maxClassLines?: number;
+}
+
 /** A placement rule as written in the policy file, before it is validated. */
 export interface PlacementRule {
   suffix?: unknown;
@@ -31,6 +38,7 @@ export interface MaintainabilityPolicy {
   placement: PlacementRule[];
   dataAccess?: DataAccessPolicy;
   limits: SizeLimits;
+  limitsFor?: (file: string) => AnalysisLimits;
   /** Set by the CLI when the workspace config ignores files. */
   isIgnored?: (file: string) => boolean;
 }
