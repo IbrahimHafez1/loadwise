@@ -60,6 +60,10 @@ function prepareSublime(directory: string, server: EditorServerCommand, packages
   const target = path.join(packages, sublimePackage);
   const existing = fs.lstatSync(target, { throwIfNoEntry: false });
   if (!existing) fs.symlinkSync(directory, target, process.platform === 'win32' ? 'junction' : 'dir');
+  else if (existing.isSymbolicLink() && !fs.statSync(target, { throwIfNoEntry: false }))
+    throw new Error(
+      `The Sublime package link at ${target} has a missing target. Remove the stale link and rerun setup. The generated Loadwise package is at ${directory}.`,
+    );
   else if (!existing.isSymbolicLink() || fs.realpathSync(target) !== fs.realpathSync(directory))
     throw new Error(
       `Another Sublime package already exists at ${target}. The generated Loadwise package is at ${directory}.`,
