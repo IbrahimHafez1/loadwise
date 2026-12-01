@@ -106,7 +106,7 @@ test('an alternate dependency directory spelling is ignored only on an equivalen
     assert.equal(classifyChange(root, upperConfig, '', true), 'ignored');
   }
   fs.unlinkSync(config);
-  assert.equal(classifyChange(root, upperConfig, '', true), 'config');
+  assert.equal(classifyChange(root, upperConfig, '', true), aliases ? 'config' : 'ignored');
 });
 
 test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {

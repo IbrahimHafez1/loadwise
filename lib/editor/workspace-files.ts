@@ -61,6 +61,16 @@ function samePathSpelling(left: string, right: string): boolean {
   }
 }
 
+// The nearest ancestor with letters in its name shows whether the filesystem folds case.
+function foldsCase(directory: string): boolean {
+  for (let current = directory; current !== path.dirname(current); current = path.dirname(current)) {
+    const base = path.basename(current);
+    const swapped = base === base.toLowerCase() ? base.toUpperCase() : base.toLowerCase();
+    if (swapped !== base) return samePathSpelling(current, path.join(path.dirname(current), swapped));
+  }
+  return false;
+}
+
 function matchesPathName(parent: string, name: string, matches: (name: string) => boolean): boolean {
   if (matches(name)) return true;
   const lower = name.toLowerCase();
@@ -90,8 +100,16 @@ function classifyChange(root: string, filename: string, project = '', deleted = 
   }
   const name = path.basename(filename);
   if (matchesPathName(parent, name, configName) || migration) return 'config';
-  // A removed file can no longer establish its identity. A surviving lower-case config is distinct.
-  if (deleted && configName(name.toLowerCase()) && !existsSync(path.join(parent, name.toLowerCase()))) return 'config';
+  // A removed file can no longer establish its identity. On a case-folding filesystem a missing
+  // lower-case config is the same path; a surviving one is distinct.
+  if (
+    deleted &&
+    configName(name.toLowerCase()) &&
+    foldsCase(parent) &&
+    !existsSync(path.join(parent, name.toLowerCase()))
+  ) {
+    return 'config';
+  }
   const suffix = suffixOf(filename);
   if (sourceSuffixes.has(suffix) || markupSuffixes.has(suffix)) return 'source';
   return isNamedConfigFile(filename) ? 'source' : 'ignored';
