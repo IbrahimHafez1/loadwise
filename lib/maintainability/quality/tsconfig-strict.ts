@@ -47,11 +47,13 @@ function checkTsconfig(root: string, file: string): Finding[] {
   const problem = options && strictnessProblem(options);
   if (!problem) return [];
   const { line, character } = sourceFile.getLineAndCharacterOfPosition(problem.getStart(sourceFile));
+  const endLine = sourceFile.getLineAndCharacterOfPosition(problem.getEnd()).line;
   return [
     {
       file,
       line: line + 1,
       column: character + 1,
+      ...(endLine > line ? { rangeEndLine: endLine + 1 } : {}),
       ruleId: 'tsconfig-strict-disabled',
       message:
         'This tsconfig turns off strict type checking, so null and undefined values and implicit `any` types pass the compiler and fail at runtime. Enable `"strict": true`, or turn it on in steps by fixing the errors per flag.',
