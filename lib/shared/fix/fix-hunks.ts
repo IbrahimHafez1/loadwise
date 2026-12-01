@@ -68,7 +68,11 @@ function overlapping(edits: readonly TextEdit[]): boolean {
 // Groups edits into hunks and renders each as the original and rewritten lines. A why-comment
 // insertion (`comment: true`) joins the hunk that holds its line, or forms its own, without
 // widening any hunk, so leaving the comment out gives exactly the hunks of the code edits alone.
-function hunksFor(entry: LoadedFile, edits: readonly CommentableEdit[], joinDistance: number): FixChange[] {
+function hunksFor(
+  entry: Pick<LoadedFile, 'filename' | 'text' | 'lineStarts'>,
+  edits: readonly CommentableEdit[],
+  joinDistance: number,
+): FixChange[] {
   const sorted = [...edits].sort((left, right) => left.start - right.start);
   const groups: HunkGroup[] = [];
   for (const edit of sorted) {
