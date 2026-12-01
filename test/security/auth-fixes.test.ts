@@ -33,9 +33,16 @@ test('React HTML previews require a visible runtime DOMPurify import at the affe
   const element = 'return <div dangerouslySetInnerHTML={{__html: location.hash}} />;';
   const component = 'export function Panel(){' + element + '}';
   const imported = "import DOMPurify from 'dompurify';\n";
-  const [usable] = fixesFor(context, rule, base + imported + component, 'panel.tsx');
+  const usableSource = base + imported + component;
+  const [usable] = fixesFor(context, rule, usableSource, 'panel.tsx');
+  assert.equal(usable.line, 3);
   assert.equal(fixOf(usable).requiresReview, true);
   assert.match(onlyChange(usable)?.after ?? '', /DOMPurify\.sanitize\(location\.hash\)/);
+  const { before, after } = fixOf(usable).changes[0];
+  assert.equal(usableSource.split(before).length, 2, 'the edit must match exactly one site');
+  const fixedSource = usableSource.replace(before, () => after);
+  assert.notEqual(fixedSource, usableSource);
+  assert.deepEqual(fixesFor(context, rule, fixedSource, 'panel.tsx'), []);
   assert.deepEqual(
     fixesFor(
       context,
