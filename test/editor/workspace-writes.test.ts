@@ -276,3 +276,36 @@ test('a replacement duplicate group cannot inherit a stale occurrence dismissal'
     await store.remove(store.entries());
   }
 });
+
+test('Python dismissals distinguish replacement functions with identical neighboring statements', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-python-');
+  const file = 'labels.py';
+  const store = createDismissals(root, options);
+  function scan(firstName: string, header: string[] = []) {
+    const source = [firstName, 'second'].flatMap((name) => [
+      'def ' + name + '(items):',
+      '    # shared context',
+      '    result = items.count(1)',
+      '    return result',
+    ]);
+    fs.writeFileSync(path.join(root, file), [...header, ...source].join('\n'));
+    const findings = [3, 7].map((line) => ({
+      file,
+      line: line + header.length,
+      column: 5,
+      ruleId: 'repeated-count',
+      message: 'Repeated count.',
+    }));
+    return buildDiagnostics(root, 'loadwise perf', findings, { documentFor: readDiskDocument, isDismissed: store.has });
+  }
+  const [first] = scan('first');
+  await store.add(first.anchor.dismissal);
+  assert.deepEqual(
+    scan('first', ['def unrelated():', '    pass', '']).map(({ anchor }) => anchor.line),
+    [10],
+  );
+  assert.deepEqual(
+    scan('replacement').map(({ anchor }) => anchor.line),
+    [3, 7],
+  );
+});

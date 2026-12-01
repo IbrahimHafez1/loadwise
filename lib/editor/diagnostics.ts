@@ -404,6 +404,27 @@ function publishedFinding(
 
 type ScopeAt = (line: number, column: number) => readonly string[];
 
+// Python reports use source lines rather than TypeScript nodes. Keep the enclosing declaration
+// headers in the fingerprint so replacing the first function also invalidates its dismissal.
+function indexPythonScopes(text: string): ScopeAt {
+  const declarations: { indent: number; names: readonly string[] }[] = [];
+  const scopes = text.split(/\r?\n/).map((line) => {
+    const code = line.trimStart();
+    const indent = line.length - code.length;
+    // A closing delimiter on a continuation line can align with its enclosing declaration.
+    if (code && !/^[#)\]}]/.test(code)) {
+      while (declarations.length && declarations[declarations.length - 1].indent >= indent) declarations.pop();
+    }
+    const header = /^(?:(?:async\s+)?def|class)\s+([^\s(:[]+)/u.exec(code);
+    if (header) {
+      const names = [...(declarations.at(-1)?.names ?? []), header[1]];
+      declarations.push({ indent, names });
+    }
+    return declarations.at(-1)?.names ?? [];
+  });
+  return (line) => scopes[line - 1] ?? [];
+}
+
 // Walk a repeated-finding file once. Every named scope records its entry and exit offsets in
 // source order, so lookups never rescan all sibling declarations for each diagnostic.
 function indexScopes(file: string, text: string): ScopeAt {
@@ -450,10 +471,10 @@ function identifyOccurrences(
   }
   matches.sort((left, right) => left.line - right.line || left.column - right.column);
   const file = matches[0].dismissal.file;
-  if (!scopesByFile.has(file) && /\.[cm]?[jt]sx?$/i.test(file)) {
+  if (!scopesByFile.has(file) && /\.(?:[cm]?[jt]sx?|py)$/i.test(file)) {
     const document = options.documentFor(file);
     const text = document && !document.isDirty ? document.getText() : (savedLines.get(file) ?? []).join('\n');
-    scopesByFile.set(file, indexScopes(file, text));
+    scopesByFile.set(file, /\.py$/i.test(file) ? indexPythonScopes(text) : indexScopes(file, text));
   }
   const scopesAt = scopesByFile.get(file);
   const contexts = matches.map(({ line, column }) =>
