@@ -57,3 +57,23 @@ test('block scalar list items under environment are not read as entries, indente
     assert.equal(findings[0].line, 7);
   }
 });
+
+test('multiline quoted list items under environment are not read as entries, and scanning resumes after them', () => {
+  for (const [quote, text] of [
+    ['"', 'Allowed setting'],
+    ["'", "Allowed ''setting''"],
+  ]) {
+    const compose = [
+      'services:',
+      '  api:',
+      '    environment:',
+      `    - ${quote}PUBLIC_MESSAGE=${text}`,
+      `      API_TOKEN: ${throwawayPassword}`,
+      `      ${quote}`,
+      `    - JWT_SECRET=${throwawayPassword}`,
+    ].join('\n');
+    const findings = checkCompose(compose);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].line, 7);
+  }
+});
