@@ -120,13 +120,24 @@ function isZeroLiteral(expression: Expression): boolean {
   return ts.isNumericLiteral(value) && Number(value.text) === 0;
 }
 
-// `prev => prev`, `prev || true` and `prev + 0` settle on a value React bails out on; `prev + 1` and `[...prev, x]` never do.
+function isEmptyStringLiteral(expression: Expression): boolean {
+  const value = withoutParentheses(expression);
+  return ts.isStringLiteralLike(value) && value.text === '';
+}
+
+// `prev => prev`, `prev || true`, `prev + 0`, and `prev + ''` settle on a value React bails out on; `prev + 1`, `!prev`, and `[...prev, x]` never do.
 function changesValue(result: Expression): boolean {
   if (ts.isArrayLiteralExpression(result) || ts.isObjectLiteralExpression(result)) return true;
+  if (ts.isPrefixUnaryExpression(result) && result.operator === ts.SyntaxKind.ExclamationToken) return true;
   if (!ts.isBinaryExpression(result)) return false;
   const kind = result.operatorToken.kind;
   const isArithmetic = kind === ts.SyntaxKind.PlusToken || kind === ts.SyntaxKind.MinusToken;
-  return isArithmetic && !isZeroLiteral(result.left) && !isZeroLiteral(result.right);
+  return (
+    isArithmetic &&
+    !isZeroLiteral(result.left) &&
+    !isZeroLiteral(result.right) &&
+    (kind !== ts.SyntaxKind.PlusToken || (!isEmptyStringLiteral(result.left) && !isEmptyStringLiteral(result.right)))
+  );
 }
 
 function returnsOrThrows(statement: Node): boolean {

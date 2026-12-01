@@ -212,6 +212,14 @@ test('react-effect-sets-state-every-render ignores updaters that settle on the c
   assert.deepEqual(ruleIds(stateView('useEffect(() => { setReady((previous) => previous || true); });')), []);
   assert.deepEqual(ruleIds(stateView('useEffect(() => { setCount((previous) => previous + 0); });')), []);
   assert.deepEqual(ruleIds(stateView('useEffect(() => { setCount((previous) => previous * 1); });')), []);
+  assert.deepEqual(
+    ruleIds(
+      stateView('const [label, setLabel] = useState(""); useEffect(() => { setLabel((previous) => previous + ""); });'),
+    ),
+    [],
+  );
+  assert.deepEqual(ruleIds(stateView('useEffect(() => { setReady((previous) => !previous); });')), loopRule);
+  assert.deepEqual(ruleIds(stateView('useEffect(() => { setReady((previous) => !previous); }, [ready]);')), []);
 });
 
 test('react-async-effect-callback resolves an effect callback passed by name', () => {
