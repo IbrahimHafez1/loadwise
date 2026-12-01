@@ -406,33 +406,46 @@ function isCaughtThrow(node: Node, container: Node): boolean {
   return false;
 }
 
-function exitsBeforeRelease(statement: VariableStatement, release: Node): boolean {
+function exitsBeforeRelease(statement: VariableStatement, release: Node, container: Node): boolean {
   const start = statement.end;
   const end = release.getStart();
   let exits = false;
-  walkNodes(statement.parent, (node: Node) => {
+  walkNodes(container, (node: Node) => {
     if (exits || node.pos < start || node.end > end) return;
-    const abrupt = ts.isReturnStatement(node) || (ts.isThrowStatement(node) && !isCaughtThrow(node, statement.parent));
-    if (abrupt && !insideNestedFunction(node, statement.parent)) exits = true;
+    const abrupt = ts.isReturnStatement(node) || (ts.isThrowStatement(node) && !isCaughtThrow(node, container));
+    if (abrupt && !insideNestedFunction(node, container)) exits = true;
   });
   return exits;
 }
 
 function cleanupScope(release: Identifier, container: Node): Node {
+  let protection: Node = release;
   for (
     let child: Node = release, parent = child.parent;
     parent && parent !== container;
     child = parent, parent = parent.parent
   ) {
-    if (ts.isTryStatement(parent) && parent.finallyBlock === child) return parent;
+    if (ts.isTryStatement(parent) && parent.finallyBlock === child) protection = parent;
   }
-  return release;
+  return protection;
 }
 
-function finallyCanBeSkipped(statement: VariableStatement, references: Identifier[], kinds: ReferenceKind[]): boolean {
+function finallyCanBeSkipped(
+  statement: VariableStatement,
+  references: Identifier[],
+  kinds: ReferenceKind[],
+  container: Node,
+): boolean {
   return references
     .filter((_reference, position) => kinds[position] === 'release-in-finally')
-    .every((reference) => exitsBeforeRelease(statement, cleanupScope(reference, statement.parent)));
+    .every((reference) => exitsBeforeRelease(statement, cleanupScope(reference, container), container));
+}
+
+function ownedPoolScope(statement: VariableStatement): Node {
+  if (statement.declarationList.flags & ts.NodeFlags.BlockScoped) return statement.parent;
+  const owner = enclosingFunction(statement);
+  if (owner && ts.isFunctionLike(owner) && 'body' in owner && owner.body && ts.isBlock(owner.body)) return owner.body;
+  return statement.getSourceFile();
 }
 
 // undefined means the resource is released safely, or its ownership moved on.
@@ -441,24 +454,23 @@ function leakState(acquisition: Acquisition, checker: CheckerAdapter): LeakState
   const statement = declaringStatement(declaration);
   if (!statement || isUsingDeclaration(declaration)) return;
   // A module-level resource is a singleton that lives as long as the process.
-  if (ts.isSourceFile(statement.parent)) return;
-  const references = referencesTo(declaration, statement.parent, checker);
-  const kinds = references.map((reference) =>
-    referenceKind(reference, statement.parent, releaseMethods, handoffMethods),
-  );
+  const databasePool = acquisition.ruleId === 'db-pool-client-not-released';
+  const container = databasePool ? ownedPoolScope(statement) : statement.parent;
+  if (ts.isSourceFile(container)) return;
+  const references = referencesTo(declaration, container, checker);
+  const kinds = references.map((reference) => referenceKind(reference, container, releaseMethods, handoffMethods));
   if (kinds.includes('handoff')) return;
   if (kinds.includes('release-in-finally')) {
-    if (acquisition.ruleId === 'db-pool-client-not-released' && finallyCanBeSkipped(statement, references, kinds))
-      return 'released-outside-finally';
+    if (databasePool && finallyCanBeSkipped(statement, references, kinds, container)) return 'released-outside-finally';
     return;
   }
   const releasedInCatch = kinds.includes('release-in-catch');
   // Closed on the success path and in a catch: every path gives it back.
   if (releasedInCatch && kinds.includes('release-elsewhere')) return;
   if (!releasedInCatch && !kinds.includes('release-elsewhere')) return 'never-released';
-  if (acquisition.ruleId === 'db-pool-client-not-released') {
+  if (databasePool) {
     const release = references[kinds.indexOf('release-elsewhere')];
-    if (release && exitsBeforeRelease(statement, release)) return 'released-outside-finally';
+    if (release && exitsBeforeRelease(statement, release, container)) return 'released-outside-finally';
   }
   // Acquired and released with nothing done in between leaves no step that could fail.
   return kinds.includes('use') ? 'released-outside-finally' : undefined;

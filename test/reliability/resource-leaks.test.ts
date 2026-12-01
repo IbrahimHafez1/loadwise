@@ -141,15 +141,27 @@ test('package-owned database checkouts are released or handed off on each path',
       "if (skip) throw new Error('retry'); connection.release();",
       "if (skip) return; try { await connection.query('SELECT 1'); } finally { connection.release(); }",
       "await connection.query('SELECT 1'); connection.release();",
-    ])
-      assert.deepEqual(ruleIds(specimen(leaking)), ['db-pool-client-not-released'], `${pool}: ${leaking}`);
+    ]) {
+      const source = specimen(leaking);
+      const expectedColumn = source.split('\n')[2].indexOf('connection =') + 1;
+      assert.deepEqual(
+        scan(source).map(({ ruleId, line, column }) => [ruleId, line, column]),
+        [['db-pool-client-not-released', 3, expectedColumn]],
+        `${pool}: ${leaking}`,
+      );
+    }
     for (const safe of [
       "try { if (skip) return; await connection.query('SELECT 1'); } finally { connection.release(); }",
       'return connection;',
       'connection.release();',
       "try { if (skip) throw new Error('retry'); } catch {} connection.release();",
+      'try { if (skip) return; } finally { try { await audit(); } finally { connection.release(); } }',
     ])
       assert.deepEqual(ruleIds(specimen(safe)), [], `${pool}: ${safe}`);
+    const varCheckout = (body: string) =>
+      `${header}async function run(pool: ${pool}) { try { var connection = await pool.${acquire}(); ${body} }`;
+    assert.deepEqual(ruleIds(varCheckout('} finally { connection?.release(); }')), []);
+    assert.deepEqual(ruleIds(varCheckout('} finally { await audit(); }')), ['db-pool-client-not-released']);
   }
 
   assert.deepEqual(ruleIds(header + "async function run(pool: PgPool) { await pool.query('SELECT 1'); }"), []);
