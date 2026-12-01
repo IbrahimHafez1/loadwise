@@ -269,6 +269,21 @@ export function getTranslator(locale: string, ns: string) {
 }`);
   assert.equal(unbounded.length, 1);
   assert.equal(unbounded[0].contextualReason, undefined);
+  assert.equal(unbounded[0].line, 10);
+  assert.equal(unbounded[0].column, 13);
+
+  const normalizedKey = cacheFindings(`declare function normalizeLocale(input: string): string;
+const i18nCache = new Map<string, object>();
+export function getTranslator(locale: string) {
+  const normalized = normalizeLocale(locale);
+  const hit = i18nCache.get(normalized);
+  if (hit) return hit;
+  const bundle = {};
+  i18nCache.set(normalized, bundle);
+  return bundle;
+}`);
+  assert.equal(normalizedKey.length, 1);
+  assert.match(reasonOf(normalizedKey[0]), /configuration or code/);
 
   const bounded = cacheFindings(`type SupportedLocale = 'en' | 'fr';
 declare function normalizeLocale(input: string): SupportedLocale;

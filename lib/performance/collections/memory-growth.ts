@@ -229,7 +229,10 @@ function nameParts(text: string): string[] {
 
 function derivesFromRequest(key: Expression, checker: CheckerAdapter): boolean {
   const declaration = ts.isIdentifier(key) ? checker.getSymbolAtLocation(key)?.valueDeclaration : undefined;
-  const initializer = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+  const declared = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+  // A call may map a request value onto a small set (`normalizeLocale(locale)`), so only the key's own
+  // name counts as evidence; a firm finding needs the raw value in the key.
+  const initializer = declared && !ts.isCallExpression(unwrap(declared) ?? declared) ? declared : undefined;
   const text = key.getText() + (initializer ? ' ' + initializer.getText() : '');
   return nameParts(text).some((part) => REQUEST_KEY_PARTS.has(part));
 }
