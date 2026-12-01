@@ -5,6 +5,37 @@ import { importedFrom } from '../security/bindings.js';
 import type { CheckerAdapter, Finding, ProgramAdapter } from '../shared/types.js';
 import { walkNodes } from '../reliability/walk.js';
 
+import { isFrameHead } from './frame-head.js';
+
+function defaultComponent(file: SourceFile, checker: CheckerAdapter): Node | undefined {
+  for (const statement of file.statements) {
+    if (
+      (ts.isClassDeclaration(statement) || ts.isFunctionDeclaration(statement)) &&
+      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)
+    )
+      return statement;
+    if (!ts.isExportAssignment(statement) || !ts.isIdentifier(statement.expression)) continue;
+    const declaration = checker.getSymbolAtLocation(statement.expression)?.valueDeclaration;
+    if (!declaration || declaration.getSourceFile() !== file) return;
+    if (ts.isClassDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) return declaration;
+    if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
+    const initializer = declaration.initializer;
+    if (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) return initializer;
+    if (!ts.isCallExpression(initializer)) return;
+    const wrapper = importedFrom(initializer.expression, checker);
+    const render = initializer.arguments[0];
+    if (wrapper?.module !== 'react' || wrapper.exported !== 'forwardRef' || !render || !ts.isFunctionExpression(render))
+      return;
+    const [returned] = render.body.statements;
+    if (render.body.statements.length !== 1 || !ts.isReturnStatement(returned) || !returned.expression) return;
+    const element = ts.skipOuterExpressions(returned.expression);
+    if (!ts.isJsxSelfClosingElement(element) || !ts.isIdentifier(element.tagName)) return;
+    const inner = checker.getSymbolAtLocation(element.tagName)?.valueDeclaration;
+    if (inner?.getSourceFile() === file && (ts.isClassDeclaration(inner) || ts.isFunctionDeclaration(inner)))
+      return inner;
+  }
+}
+
 const viewportRule = 'a11y-viewport-zoom-disabled';
 function isFrameModule(module: string, sourceFile: SourceFile, program: ProgramAdapter): boolean {
   if (module === 'react-frame-component') return true;
@@ -14,9 +45,12 @@ function isFrameModule(module: string, sourceFile: SourceFile, program: ProgramA
     .getSourceFiles?.()
     .find((candidate) => path.normalize(candidate.fileName).replace(/\.[cm]?[jt]sx?$/, '') === target);
   if (!implementation || !implementation.text.includes('iframe')) return false;
+  const checker = program.getTypeChecker();
+  const component = defaultComponent(implementation, checker);
+  if (!component) return false;
   let hasIframe = false;
   let rendersHead = false;
-  walkNodes(implementation, (node) => {
+  walkNodes(component, (node) => {
     if (
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       ts.isIdentifier(node.tagName) &&
@@ -25,14 +59,8 @@ function isFrameModule(module: string, sourceFile: SourceFile, program: ProgramA
       hasIframe = true;
     if (!ts.isCallExpression(node) || node.arguments.length < 2) return;
     const [head, container] = node.arguments;
-    if (
-      !ts.isIdentifier(head) ||
-      head.text !== 'head' ||
-      !ts.isPropertyAccessExpression(container) ||
-      !/^(?:head|iframeHead)$/.test(container.name.text)
-    )
-      return;
-    const render = importedFrom(node.expression, program.getTypeChecker());
+    if (!ts.isIdentifier(head) || head.text !== 'head' || !isFrameHead(container, component, checker)) return;
+    const render = importedFrom(node.expression, checker);
     if (
       (render?.module === 'react-dom' && render.exported === 'createPortal') ||
       (render?.module === 'preact' && render.exported === 'render')
@@ -63,7 +91,10 @@ function headSource(value: Expression, checker: CheckerAdapter, sourceFile: Sour
   if (shared) return;
   if (ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const)
     return declaration.initializer;
-  if (ts.isMethodDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) return declaration.body;
+  if (ts.isMethodDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) {
+    const returned = declaration.body?.statements.filter(ts.isReturnStatement);
+    if (returned?.length === 1) return returned[0].expression;
+  }
 }
 
 function contextualizeFrameViewports(findings: Finding[], sourceFile: SourceFile, program: ProgramAdapter): void {

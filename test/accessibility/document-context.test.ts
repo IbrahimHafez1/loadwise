@@ -19,6 +19,7 @@ test('HTML language notes recognize fixture evidence independently of a tooling-
   ] as const) {
     const [finding] = checkTemplateFile(name, text);
     assert.equal(finding.ruleId, 'a11y-html-missing-lang');
+    assert.deepEqual([finding.line, finding.column], [1, 1]);
     assert.equal(!!finding.contextualReason, contextual, name);
   }
 });
@@ -55,6 +56,47 @@ test('frame head use is contextual and a separate viewport in the application do
         ],
       );
       assert.match(findings[0].message, /maximum-scale=1.*embedded document/);
+    },
+    { jsx: ts.JsxEmit.Preserve },
+  );
+});
+
+test('frame context follows the rendered component, destination document and returned head', () => {
+  const viewport = '<meta name="viewport" content="maximum-scale=1" />';
+  const source = [
+    "import Frame from 'react-frame-component';",
+    "import HostPortal from './host';",
+    "import Layout from './layout';",
+    'function frameHead() {',
+    `  host.push(<head>${viewport}</head>);`,
+    `  return <>${viewport}</>;`,
+    '}',
+    'export const embedded = <Frame head={frameHead()} />;',
+    `export const ordinaryPortal = <HostPortal head={<>${viewport}</>} />;`,
+    `export const ordinaryLayout = <Layout head={<>${viewport}</>} />;`,
+  ].join('\n');
+  withProgram(
+    '',
+    {
+      'Page.tsx': source,
+      'host.tsx':
+        "import {createPortal} from 'react-dom'; export default function HostPortal({head}) {return <><iframe />{createPortal(head,document.head)}</>}",
+      'layout.tsx':
+        "import {createPortal} from 'react-dom'; export function Embedded({head}) {return <iframe>{createPortal(head, ref.contentDocument.head)}</iframe>} export default function Layout({head}) {return <head>{head}</head>}",
+    },
+    (program) => {
+      const file = program.getSourceFiles?.().find((entry) => path.basename(entry.fileName) === 'Page.tsx');
+      assert.ok(file);
+      const findings = analyzeFile(program, file).filter(({ ruleId }) => ruleId === 'a11y-viewport-zoom-disabled');
+      assert.deepEqual(
+        findings.map(({ line, column, contextualReason }) => [line, column, !!contextualReason]),
+        [
+          [5, 19, false],
+          [6, 12, true],
+          [9, 51, false],
+          [10, 47, false],
+        ],
+      );
     },
     { jsx: ts.JsxEmit.Preserve },
   );
