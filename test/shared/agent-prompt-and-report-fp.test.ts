@@ -91,6 +91,12 @@ test('sanitizeFpText redacts quoted paths before Bearer, keeps text after the cl
   assert.ok(!sanitizeFpText('"/Private Project.txt"').includes('Private'));
 });
 
+test('sanitizeFpText scans long unterminated quoted paths in linear time', () => {
+  const started = Date.now();
+  sanitizeFpText(`"${'/a'.repeat(50_000)}`);
+  assert.ok(Date.now() - started < 1000);
+});
+
 test('CLI smoke: loadwise agent prompt and loadwise report-fp run without network or browser', () => {
   const promptRun = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--pr', '--report-fp'], {
     encoding: 'utf8',
