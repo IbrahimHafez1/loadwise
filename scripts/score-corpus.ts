@@ -327,7 +327,8 @@ function createBoundedCapture(maxBytes: number): BoundedCapture {
       bytes += buffer.length;
     },
     text() {
-      return Buffer.concat(chunks).toString('utf8');
+      const retained = Buffer.concat(chunks);
+      return (truncated ? retained.subarray(0, utf8SafeLength(retained)) : retained).toString('utf8');
     },
     get truncated() {
       return truncated;
