@@ -1,9 +1,23 @@
 // One glob dialect for every loadwise pattern (config ignore and overrides, workspace package lists): `*` matches
 // within a folder, `**` any depth, `?` one character and `{a,b}` alternatives.
+const MAX_BRACE_DEPTH = 8;
+
+function hasMatchingBrace(pattern: string, openIndex: number): boolean {
+  let depth = 0;
+  for (let index = openIndex; index < pattern.length; index++) {
+    if (pattern[index] === '{') depth++;
+    else if (pattern[index] === '}') {
+      depth--;
+      if (depth === 0) return true;
+    }
+  }
+  return false;
+}
+
 function globSource(rawPattern: string) {
   const pattern = rawPattern.replaceAll(/(?:\*\*\/)+/g, '**/').replaceAll(/\*{3,}/g, '**');
   let source = '';
-  let insideBraces = false;
+  let braceDepth = 0;
   for (let index = 0; index < pattern.length; index++) {
     const character = pattern[index];
     if (character === '*' && pattern[index + 1] === '*') {
@@ -12,12 +26,12 @@ function globSource(rawPattern: string) {
       index += slashFollows ? 2 : 1;
     } else if (character === '*') source += '[^/]*';
     else if (character === '?') source += '[^/]';
-    else if (character === '{' && !insideBraces && pattern.indexOf('}', index + 1) !== -1) {
-      insideBraces = true;
+    else if (character === '{' && braceDepth < MAX_BRACE_DEPTH && hasMatchingBrace(pattern, index)) {
+      braceDepth++;
       source += '(?:';
-    } else if (character === ',' && insideBraces) source += '|';
-    else if (character === '}' && insideBraces) {
-      insideBraces = false;
+    } else if (character === ',' && braceDepth > 0) source += '|';
+    else if (character === '}' && braceDepth > 0) {
+      braceDepth--;
       source += ')';
     } else source += character.replaceAll(/[.+^$[\]\\(){}|]/g, '\\$&');
   }
