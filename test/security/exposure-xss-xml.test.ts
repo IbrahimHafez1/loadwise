@@ -30,6 +30,8 @@ test('immutable local HTML bindings are also traced for Koa response bodies', ()
   const findings = findingsOf(xssRule, source);
   assert.equal(findings.length, 1);
   assert.ok(findings[0].contextualReason);
+  assert.equal(findings[0].line, 3);
+  assert.equal(findings[0].column, 33);
   assert.match(findings[0].message, /^`ctx\.query\.name` is placed into an HTML response/);
 });
 
