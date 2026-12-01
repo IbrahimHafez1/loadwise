@@ -111,9 +111,13 @@ function main() {
   const extension = path.extname(filePath).toLowerCase();
   const isSourceFile = SOURCE_EXTENSIONS.has(extension);
   if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension)) return;
-  const workspaceRoot = path.resolve(input?.cwd ?? process.cwd());
-  const absoluteFile = path.resolve(workspaceRoot, filePath);
-  if (!fs.existsSync(absoluteFile)) return;
+  const suppliedRoot = path.resolve(input?.cwd ?? process.cwd());
+  const suppliedFile = path.resolve(suppliedRoot, filePath);
+  if (path.relative(suppliedRoot, suppliedFile).split(path.sep).includes('node_modules')) return;
+  // The client can send the folder and the edited file through different spellings of one path.
+  const workspaceRoot = fs.realpathSync.native(suppliedRoot);
+  const absoluteFile = fs.realpathSync.native(suppliedFile);
+  if (path.relative(workspaceRoot, absoluteFile).split(path.sep).includes('node_modules')) return;
   const local = findLocalBinary(path.dirname(absoluteFile), workspaceRoot);
   if (!local) return;
   const relativeFile = path.relative(local.projectRoot, absoluteFile);
