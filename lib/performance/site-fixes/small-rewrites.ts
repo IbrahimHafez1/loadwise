@@ -115,6 +115,9 @@ function runsUnconditionally(parse: CallExpression, statement: Statement): boole
   for (let current: Node = parse.parent; current !== statement; child = current, current = current.parent) {
     if (ts.isFunctionLike(current)) return false;
     if (ts.isConditionalExpression(current) && current.condition !== child) return false;
+    if (ts.isOptionalChain(current) && ts.isCallExpression(current) && current.expression !== child) return false;
+    if (ts.isOptionalChain(current) && ts.isElementAccessExpression(current) && current.argumentExpression === child)
+      return false;
     if (
       ts.isBinaryExpression(current) &&
       current.right === child &&
@@ -148,6 +151,9 @@ function twoStepStringify(
   if (ts.isSpreadElement(value)) return;
   if (countIdentifierUses(parseStatement.parent, arg.text) !== 2) return;
   if (hasSideEffectBefore(parseStatement, parse)) return;
+  // A loop header re-evaluates the parse, and with it the moved stringify argument, on every iteration.
+  if (ts.isWhileStatement(parseStatement) || ts.isDoStatement(parseStatement) || ts.isForStatement(parseStatement))
+    return;
   if (!runsUnconditionally(parse, parseStatement)) return;
   return { statement: previous, value };
 }

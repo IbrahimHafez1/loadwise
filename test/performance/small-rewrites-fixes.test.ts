@@ -119,6 +119,29 @@ export function run(items: object[]) {
     'json-roundtrip-clone',
   );
   assert.equal(conditionalParse[0]?.fix, undefined);
+
+  const optionalCallArgument = fixesFor(
+    context,
+    `export function run(items: object[], copies: unknown[] | undefined, nextItem: (item: object) => object) {
+  for (const item of items) {
+    const serialized = JSON.stringify(nextItem(item));
+    copies?.push(JSON.parse(serialized));
+  }
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(optionalCallArgument[0]?.fix, undefined);
+
+  const loopHeaderParse = fixesFor(
+    context,
+    `export function run(item: object, nextItem: (item: object) => object) {
+  let remaining = 2;
+  const serialized = JSON.stringify(nextItem(item));
+  while (JSON.parse(serialized).ok && remaining-- > 0) {}
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(loopHeaderParse[0]?.fix, undefined);
 });
 
 test('return-newline joins the next line into the return', (context) => {
