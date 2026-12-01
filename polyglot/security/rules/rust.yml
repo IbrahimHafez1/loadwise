@@ -64,5 +64,12 @@ rule:
                   not:
                     kind: attribute_item
                 kind: attribute_item
-                regex: '^#\[\s*(?:tokio::)?test\s*\]$'
+                regex: 'cfg\s*\(\s*test\s*\)'
+            - kind: function_item
+              follows:
+                stopBy:
+                  not:
+                    kind: attribute_item
+                kind: attribute_item
+                regex: '^#\[\s*(?:tokio::)?test\s*(?:\(.*\))?\s*\]$'
           stopBy: end

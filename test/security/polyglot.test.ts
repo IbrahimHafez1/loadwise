@@ -184,6 +184,15 @@ func postDisabled() *tls.Config {
 func safe() *tls.Config {
   return &tls.Config{InsecureSkipVerify: false}
 }
+func nestedStruct() *tls.Config {
+  return &tls.Config{
+    InsecureSkipVerify: false,
+    GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+      _ = struct{ InsecureSkipVerify bool }{InsecureSkipVerify: true}
+      return &tls.Certificate{}, nil
+    },
+  }
+}
 func unrelated() MyConfig {
   return MyConfig{InsecureSkipVerify: true}
 }
@@ -220,6 +229,14 @@ fn test_attr_first() {
 fn test_attr_second() {
   let _ = Client::builder().danger_accept_invalid_certs(true).build();
 }
+#[tokio::test(flavor = "multi_thread")]
+async fn test_tokio_args() {
+  let _ = Client::builder().danger_accept_invalid_certs(true).build();
+}
+#[cfg(test)]
+fn test_cfg_fn() {
+  let _ = Client::builder().danger_accept_invalid_certs(true).build();
+}
 #[cfg(test)]
 #[allow(dead_code)]
 mod tests {
@@ -241,8 +258,44 @@ fn prod_after_test() {
     assert.deepEqual(findings, [
       'client.go:4:11:go-tls-insecure-skip-verify',
       'client.py:2:1:python-requests-tls-verify-disabled',
-      'client.rs:30:11:rust-reqwest-danger-accept-invalid-certs',
+      'client.rs:38:11:rust-reqwest-danger-accept-invalid-certs',
       'client.rs:3:11:rust-reqwest-danger-accept-invalid-certs',
     ]);
+  },
+);
+
+test(
+  'regression: go-sql-sprintf-injection inspects only the SQL text argument across standard and context methods',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'queries.go': `package demo
+import (
+  "context"
+  "database/sql"
+  "fmt"
+)
+func run(ctx context.Context, db *sql.DB, user string) {
+  db.Query(fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", user))
+  db.Query("SELECT " + fmt.Sprintf("%s", user))
+  db.QueryContext(ctx, fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", user), user)
+  db.ExecContext(ctx, fmt.Sprintf("DELETE FROM users WHERE name = '%s'", user))
+  db.Query("SELECT * FROM users WHERE name = $1", fmt.Sprintf("prefix-%s", user))
+  db.QueryContext(ctx, "SELECT * FROM users WHERE name = $1", fmt.Sprintf("prefix-%s", user))
+  db.Exec("UPDATE users SET note = $1 WHERE id = $2", fmt.Sprintf("u:%s", user), 1)
+}
+`,
+    });
+
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.map((finding) => ({ ruleId: finding.ruleId, line: finding.line })),
+      [
+        { ruleId: 'go-sql-sprintf-injection', line: 8 },
+        { ruleId: 'go-sql-sprintf-injection', line: 9 },
+        { ruleId: 'go-sql-sprintf-injection', line: 10 },
+        { ruleId: 'go-sql-sprintf-injection', line: 11 },
+      ],
+    );
   },
 );

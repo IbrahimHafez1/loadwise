@@ -15,31 +15,54 @@ language: Go
 severity: warning
 message: Formatting SQL with fmt.Sprintf risks SQL injection. Use parameterized queries with placeholders instead.
 rule:
-  all:
-    - any:
-        - pattern:
-            context: 'func check() { _ = $DB.Query($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.QueryRow($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.Exec($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.QueryContext($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.QueryRowContext($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.ExecContext($$$QARGS) }'
-            selector: call_expression
-    - has:
-        pattern:
-          context: 'func check() { _ = fmt.Sprintf($$$ARGS) }'
+  any:
+    - pattern:
+        context: 'func check() { _ = $DB.Query($SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.Query($SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryRow($SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryRow($SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.Exec($SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.Exec($SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryContext($CTX, $SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryContext($CTX, $SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryRowContext($CTX, $SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryRowContext($CTX, $SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.ExecContext($CTX, $SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.ExecContext($CTX, $SQL, $$$QARGS) }'
+        selector: call_expression
+constraints:
+  SQL:
+    any:
+      - pattern:
+          context: 'func check() { _ = fmt.Sprintf($$$FMTARGS) }'
           selector: call_expression
-        stopBy: end
+      - has:
+          pattern:
+            context: 'func check() { _ = fmt.Sprintf($$$FMTARGS) }'
+            selector: call_expression
+          stopBy: end
 
 ---
 id: go-tls-insecure-skip-verify
@@ -54,14 +77,16 @@ rule:
   all:
     - pattern: tls.Config{$$$FIELDS}
     - has:
-        stopBy: end
-        kind: keyed_element
-        regex: '^InsecureSkipVerify\s*:\s*true$'
+        kind: literal_value
+        has:
+          kind: keyed_element
+          regex: '^InsecureSkipVerify\s*:\s*true$'
     - not:
         has:
-          stopBy: end
-          kind: keyed_element
-          regex: '^(VerifyPeerCertificate|VerifyConnection)\s*:'
+          kind: literal_value
+          has:
+            kind: keyed_element
+            regex: '^(VerifyPeerCertificate|VerifyConnection)\s*:'
     - inside:
         kind: source_file
         stopBy: end
