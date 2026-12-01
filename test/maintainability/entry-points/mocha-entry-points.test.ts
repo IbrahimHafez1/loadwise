@@ -136,3 +136,15 @@ test('a negated character class in a mocha exclusion keeps a leading hyphen lite
   });
   assert.deepEqual(findings, []);
 });
+
+test('a literal [!] in a mocha exclusion is not treated as a negated class', async () => {
+  const findings = await scanFindings({
+    'package.json': JSON.stringify({
+      main: 'src/index.js',
+      mocha: { spec: ['src/fooxbar.js', '!src/foo[!]bar.js'] },
+    }),
+    'src/index.js': 'module.exports = 1;',
+    'src/fooxbar.js': 'module.exports = 2;',
+  });
+  assert.deepEqual(findings, []);
+});
