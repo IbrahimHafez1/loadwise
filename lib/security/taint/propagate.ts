@@ -94,6 +94,11 @@ function ignoresElement(callback: Expression | undefined): boolean {
   })(fn.body);
 }
 
+// Own-property lookup so inherited Object.prototype members (e.g. toString) never act as propagators.
+function ownLookup<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
 // How a call propagates: { from: 'receiver' } or { from: 'first' | 'any' | 'keep' | 'keep-any',
 // name }, or undefined when it does not.
 function propagation(call: CallExpression, checker: CheckerAdapter): Propagation | undefined {
@@ -103,7 +108,10 @@ function propagation(call: CallExpression, checker: CheckerAdapter): Propagation
     if (from && isGlobal(callee, checker)) return { from, name: callee.text };
     const binding = importedFrom(callee, checker);
     const exported = binding?.exported;
-    const mode = binding && exported !== undefined ? namespaceFunctions[binding.module]?.[exported] : undefined;
+    const mode =
+      binding && exported !== undefined
+        ? ownLookup(ownLookup(namespaceFunctions, binding.module), exported)
+        : undefined;
     return mode ? { from: mode, name: exported } : undefined;
   }
   if (!ts.isPropertyAccessExpression(callee)) return;
@@ -114,9 +122,9 @@ function propagation(call: CallExpression, checker: CheckerAdapter): Propagation
     const namespace = binding
       ? (binding.exported === '*' || binding.exported === 'default') && binding.module
       : globalNamespaces.has(receiver.text) && isGlobal(receiver, checker) && receiver.text;
-    const functions = namespace ? namespaceFunctions[namespace] : undefined;
+    const functions = namespace ? ownLookup(namespaceFunctions, namespace) : undefined;
     if (functions) {
-      const mode = functions[method];
+      const mode = ownLookup(functions, method);
       return mode ? { from: mode, name: method } : undefined;
     }
   }

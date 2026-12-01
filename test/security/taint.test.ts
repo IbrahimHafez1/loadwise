@@ -2,7 +2,7 @@
 // call hops.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withContext, sinkArgument, stubs } from './helpers.js';
+import { lint, withContext, sinkArgument, stubs } from './helpers.js';
 import { withProgram } from '../performance/helpers.js';
 import { createTaint } from '../../lib/security/taint/index.js';
 import { createResolutionCache } from '../../lib/security/taint/resolution-cache.js';
@@ -130,6 +130,32 @@ test('structuredClone preserves whole-object provenance only for the actual glob
   assert.equal(
     whole('const globalThis = {structuredClone: () => "local"}; sink(globalThis.structuredClone(req.body));'),
     undefined,
+  );
+  assert.equal(traced(expressRoute('sink(globalThis.toString(req.body.name));'), stubs.express), undefined);
+  assert.equal(traced(expressRoute('sink(Object.toString(req.body.name));'), stubs.express), undefined);
+
+  const mongooseFiles = {
+    ...stubs.express,
+    'node_modules/mongoose/index.d.ts': 'export interface Model<T> { create(values: object): Promise<unknown>; }',
+  };
+  const massAssignSource = (body: string) =>
+    [
+      "import express from 'express';",
+      "import type { Model } from 'mongoose';",
+      'declare const User: Model<unknown>;',
+      'const app = express();',
+      `app.post('/users', async (req, res) => { ${body} });`,
+    ].join('\n');
+  const cloneFindings = lint(massAssignSource('await User.create(structuredClone(req.body));'), mongooseFiles).filter(
+    (f) => f.ruleId === 'mass-assignment',
+  );
+  assert.equal(cloneFindings.length, 1);
+  assert.equal(cloneFindings[0].line, 5);
+  assert.equal(
+    lint(massAssignSource('await User.create({ name: structuredClone(req.body.name) });'), mongooseFiles).filter(
+      (f) => f.ruleId === 'mass-assignment',
+    ).length,
+    0,
   );
 });
 
