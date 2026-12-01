@@ -78,7 +78,25 @@ function* assignmentTargets(assignment: BinaryExpression, checker: CheckerAdapte
 
 const writesByChecker = new WeakMap<CheckerAdapter, WeakMap<Node, Map<Node, BindingWrite[]>>>();
 
-function literalBranch(parent: Node, child: Node) {
+function jumpBefore(body: Node, initializer: Node): boolean {
+  function scan(node: Node): boolean | undefined {
+    if (node.pos >= initializer.pos || ts.isFunctionLike(node)) return;
+    if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) return true;
+    return ts.forEachChild(node, scan);
+  }
+  return !!scan(body);
+}
+
+function branchExecution(parent: Node, child: Node, initializer: Node) {
+  // A prior break/continue can skip even the first iteration's initializer.
+  if (ts.isDoStatement(parent)) return jumpBefore(child, initializer) ? undefined : true;
+  if (ts.isWhileStatement(parent) || ts.isForStatement(parent)) {
+    const test = ts.isWhileStatement(parent) ? parent.expression : parent.condition;
+    const kind = test && ts.skipOuterExpressions(test).kind;
+    if (kind === ts.SyntaxKind.FalseKeyword) return false;
+    if (!test || kind === ts.SyntaxKind.TrueKeyword) return jumpBefore(child, initializer) ? undefined : true;
+    return;
+  }
   if (!ts.isIfStatement(parent)) return;
   const condition = ts.skipOuterExpressions(parent.expression).kind;
   if (condition === ts.SyntaxKind.TrueKeyword) return parent.thenStatement === child;
@@ -97,7 +115,7 @@ function bindingInitialization(declaration: Declaration, use: Node, block: Node)
     const parent = child.parent;
     if (!parent || ts.isFunctionLike(parent)) return;
     if (ts.isBlock(parent)) continue;
-    const executes = literalBranch(parent, child);
+    const executes = branchExecution(parent, child, statement);
     if (executes === false) return;
     if (executes) continue;
     possible = true;
