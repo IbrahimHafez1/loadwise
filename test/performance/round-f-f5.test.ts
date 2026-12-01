@@ -73,6 +73,27 @@ export async function quiet(redis: Redis, other: Redis, cache: LocalCache, key: 
 export async function expireFirst(redis: Redis, key: string) {
   await redis.expire(key, 60);
   return redis.incr(key);
+}
+export async function dormantClosure(redis: Redis, key: string) {
+  await redis.incr(key);
+  return () => redis.expire(key, 60);
+}
+export async function oppositeBranches(redis: Redis, key: string, flag: boolean) {
+  if (flag) {
+    await redis.incr(key);
+  } else {
+    await redis.expire(key, 60);
+  }
+}
+export async function switchCases(redis: Redis, key: string, mode: number) {
+  switch (mode) {
+    case 1:
+      await redis.incr(key);
+      break;
+    case 2:
+      await redis.expire(key, 60);
+      break;
+  }
 }`,
     redisFiles,
   );

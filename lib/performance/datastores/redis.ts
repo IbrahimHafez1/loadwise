@@ -143,30 +143,81 @@ function sourceText(node: Node) {
   return sourceFile.text.slice(node.getStart(sourceFile), node.end);
 }
 
-// The first `expire`-family call after `counter` in the same function on the same client and key.
+function findExpireInSubtree(
+  node: Node,
+  minPos: number,
+  receiverText: string,
+  keyText: string,
+): PropertyAccessExpression | undefined {
+  if (ts.isFunctionLike(node)) return undefined;
+  if (
+    node.pos >= minPos &&
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    expireCommands.has(node.expression.name.text.toLowerCase()) &&
+    node.arguments[0] &&
+    sourceText(ts.skipOuterExpressions(node.expression.expression)) === receiverText &&
+    sourceText(ts.skipOuterExpressions(node.arguments[0])) === keyText
+  ) {
+    return node.expression;
+  }
+  let found: PropertyAccessExpression | undefined;
+  ts.forEachChild(node, (child) => {
+    if (!found) found = findExpireInSubtree(child, minPos, receiverText, keyText);
+  });
+  return found;
+}
+
+function unconditionalExit(statement: Node): boolean {
+  return (
+    ts.isReturnStatement(statement) ||
+    ts.isThrowStatement(statement) ||
+    ts.isBreakStatement(statement) ||
+    ts.isContinueStatement(statement)
+  );
+}
+
+// The first `expire`-family call reachable after `counter` on the same execution path, on the same
+// client and key.
 function followingExpire(
   counter: CallExpression,
   receiverText: string,
   keyText: string,
 ): PropertyAccessExpression | undefined {
-  const enclosing = ts.findAncestor(counter.parent, ts.isFunctionLike);
-  const scope: Node = (enclosing && 'body' in enclosing ? enclosing.body : undefined) ?? counter.getSourceFile();
-  let found: PropertyAccessExpression | undefined;
-  (function visit(node: Node) {
-    if (found) return;
+  for (let child: Node = counter, parent = child.parent; parent; child = parent, parent = parent.parent) {
+    if (ts.isFunctionLike(parent)) break;
+    if (ts.isBlock(parent) || ts.isSourceFile(parent) || ts.isCaseClause(parent) || ts.isDefaultClause(parent)) {
+      const statements = parent.statements;
+      const startIndex = statements.findIndex(
+        (statement) => statement === child || (statement.pos <= child.pos && child.end <= statement.end),
+      );
+      if (startIndex >= 0) {
+        if (unconditionalExit(statements[startIndex])) return undefined;
+        for (let index = startIndex + 1; index < statements.length; index++) {
+          const match = findExpireInSubtree(statements[index], counter.end, receiverText, keyText);
+          if (match) return match;
+          if (unconditionalExit(statements[index])) return undefined;
+        }
+      }
+      continue;
+    }
     if (
-      node.pos >= counter.end &&
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      expireCommands.has(node.expression.name.text.toLowerCase()) &&
-      node.arguments[0] &&
-      sourceText(ts.skipOuterExpressions(node.expression.expression)) === receiverText &&
-      sourceText(ts.skipOuterExpressions(node.arguments[0])) === keyText
-    )
-      found = node.expression;
-    else ts.forEachChild(node, visit);
-  })(scope);
-  return found;
+      ts.isIfStatement(parent) ||
+      ts.isConditionalExpression(parent) ||
+      ts.isSwitchStatement(parent) ||
+      ts.isCaseBlock(parent)
+    ) {
+      continue;
+    }
+    let found: PropertyAccessExpression | undefined;
+    ts.forEachChild(parent, (sibling) => {
+      if (!found && sibling !== child && sibling.pos >= child.end) {
+        found = findExpireInSubtree(sibling, counter.end, receiverText, keyText);
+      }
+    });
+    if (found) return found;
+  }
+  return undefined;
 }
 
 function incrThenExpireMessage(label: string, counterMethod: string, expireMethod: string) {
