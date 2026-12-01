@@ -710,4 +710,14 @@ test('barrel import reasons are package-specific and type-only MUI imports stay 
       ["import * as icons from '@mui/icons-material';", undefined],
     ],
   );
+  assert.deepEqual(
+    found.map(({ node }) => {
+      const { line, character } = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
+      return [line + 1, character + 1];
+    }),
+    [
+      [1, 1],
+      [2, 1],
+    ],
+  );
 });
