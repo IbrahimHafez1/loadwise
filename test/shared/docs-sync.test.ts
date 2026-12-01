@@ -36,6 +36,29 @@ test('the README covers the commands in root, scan, fix, and agent help', () => 
   assert.deepEqual(missing, [], `README does not mention: ${missing.join(', ')}`);
 });
 
+test('editor setup selectors appear in the guide’s Setup name column', () => {
+  const result = spawnSync(process.execPath, [binEntry, 'editor', 'setup', '--help'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const selectors = [...result.stdout.matchAll(/^  ([\w-]+(?:, [\w-]+)*) {2,}\S/gm)].flatMap((row) =>
+    row[1].split(', '),
+  );
+  assert.ok(selectors.length, 'could not read editor selectors from --help');
+
+  const lines = fs.readFileSync(path.join(root, 'docs/editor.mdx'), 'utf8').split(/\r?\n/);
+  const header = lines.findIndex(
+    (line) => line.startsWith('|') && line.split('|').some((cell) => cell.trim() === 'Setup name'),
+  );
+  assert.notEqual(header, -1, 'missing Setup name table');
+  const column = lines[header].split('|').findIndex((cell) => cell.trim() === 'Setup name');
+  const documented = new Set<string>();
+  for (const line of lines.slice(header + 2)) {
+    if (!line.startsWith('|')) break;
+    for (const match of line.split('|')[column].matchAll(/`([\w-]+)`/g)) documented.add(match[1]);
+  }
+  const missing = selectors.filter((selector) => !documented.has(selector));
+  assert.deepEqual(missing, [], `Setup name column is missing: ${missing.join(', ')}`);
+});
+
 test('the README names no retired command or package', () => {
   const retired = readme.match(/warden-backend|warden-maint/gi) ?? [];
   assert.deepEqual(retired, []);
