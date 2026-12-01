@@ -42,15 +42,19 @@ function staticExpressionText(expression: Expression): string | undefined {
   return isNegatedNumber ? `-${inner.operand.text}` : undefined;
 }
 
-function attributeValue(attribute: JsxAttribute): MarkupAttributeValue {
+const nativeBooleans = new Set(['autoplay', 'controls', 'disabled', 'hidden', 'inert', 'muted', 'open', 'readonly']);
+
+function attributeValue(attribute: JsxAttribute, name: string): MarkupAttributeValue {
   const initializer = attribute.initializer;
   if (!initializer) return { kind: 'static', text: '' };
   if (ts.isStringLiteral(initializer)) return { kind: 'static', text: initializer.text };
   if (!ts.isJsxExpression(initializer) || !initializer.expression) return { kind: 'dynamic' };
-  // `hidden={true}` is on exactly like a bare `hidden`; `{false}` stays dynamic so every rule treats it as unknown.
+  // Native boolean false is omitted below; ARIA booleans are serialized as explicit tokens.
   if (unwrapExpression(initializer.expression).kind === ts.SyntaxKind.TrueKeyword) {
     return { kind: 'static', text: 'true' };
   }
+  if (name.startsWith('aria-') && unwrapExpression(initializer.expression).kind === ts.SyntaxKind.FalseKeyword)
+    return { kind: 'static', text: 'false' };
   const text = staticExpressionText(initializer.expression);
   return text === undefined ? { kind: 'dynamic' } : { kind: 'static', text };
 }
@@ -129,10 +133,19 @@ function translateAttributes(
       continue;
     }
     const name = htmlAttributeName(attribute.name.getText(sourceFile));
+    const initializer = attribute.initializer;
+    if (
+      nativeBooleans.has(name) &&
+      initializer &&
+      ts.isJsxExpression(initializer) &&
+      initializer.expression &&
+      unwrapExpression(initializer.expression).kind === ts.SyntaxKind.FalseKeyword
+    )
+      continue;
     if (name === 'onclick' && isPropagationOnlyHandler(attribute)) continue;
     if (name === 'autoplay' && isFalsyAutoplay(attribute)) continue;
     if ((name === 'alt' || name === 'title') && isOmittedTextAttribute(attribute, checker)) continue;
-    attributes.push({ name, value: attributeValue(attribute), ...position(sourceFile, attribute.name) });
+    attributes.push({ name, value: attributeValue(attribute, name), ...position(sourceFile, attribute.name) });
   }
   return { attributes, hasSpreadAttributes };
 }
