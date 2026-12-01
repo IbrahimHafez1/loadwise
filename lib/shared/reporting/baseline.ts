@@ -201,8 +201,7 @@ function writePillarBaseline(
   pillar: PillarName,
   findings: Finding[],
   findingKeys: FindingKeys,
-  isOutsideScan: OutsideScan,
-  skippedFiles: readonly SkippedFile[],
+  { isOutsideScan, skippedFiles }: { isOutsideScan: OutsideScan; skippedFiles: readonly SkippedFile[] },
 ): number {
   const document = readDocument(baselineFile);
   if (document && skippedFiles.length && (document.pillars[pillar] || recordedEntries(document, pillar).length))
@@ -292,7 +291,7 @@ function applyBaselineOptions({
   const findingKeys = createFindingKeys(file, absoluteFileOf, idRoot);
   if (options.writeBaseline) {
     const isOutsideScan = createOutsideScan(file, pillar, options.scope, projectRoot);
-    return { written: writePillarBaseline(file, pillar, findings, findingKeys, isOutsideScan, skippedFiles), file };
+    return { written: writePillarBaseline(file, pillar, findings, findingKeys, { isOutsideScan, skippedFiles }), file };
   }
   const partialScan = options.partialScan || skippedFiles.length > 0 || limitedToPaths(file, options.scope);
   return filterPillarBaseline(file, pillar, findings, findingKeys, partialScan);
