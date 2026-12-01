@@ -238,14 +238,22 @@ test('security exposure, auth-crypto, jwt, frontend, and files fixers + idempote
     undefined,
   );
 
-  const dfRoot = runBuilder(
-    fileFixes['dockerfile-runs-as-root'],
-    'dockerfile-runs-as-root',
-    'FROM node:20\nCMD ["node", "app.js"]\n',
-    'FROM',
-    'Dockerfile',
-  );
-  assert.ok(dfRoot?.requiresReview && dfRoot.after.includes('USER nonroot'));
+  const rootFix = (code: string, needle: string) =>
+    runBuilder(fileFixes['dockerfile-runs-as-root'], 'dockerfile-runs-as-root', code, needle, 'Dockerfile');
+  const source = 'FROM node:20\r\nUSER 10001:10002\r\n  uSeR  0:0  \r\nCMD ["node"]\r\n';
+  assert.deepEqual(rootFix(source, 'uSeR'), {
+    after: source.replace('0:0', '10001:10002'),
+    requiresReview: true,
+  });
+  for (const [code, needle] of [
+    ['FROM node:20\nCMD ["node"]', 'FROM'],
+    ['FROM node:20 AS base\nUSER 10001\nFROM base\nUSER root', 'USER root'],
+    ['FROM node:20\nUSER app\nUSER root', 'USER root'],
+    ['FROM node:20\nUSER 10001\nUSER root\nRUN build', 'USER root'],
+    ['# escape=`\nFROM node:20\nUSER 10001\nUSER root\nLABEL value=end``\nRUN build', 'USER root'],
+    ['FROM node:20\nUSER 10001\nCOPY <<GUIDE /guide\nUSER root\nGUIDE', 'USER root'],
+  ])
+    assert.equal(rootFix(code, needle), undefined, code);
 
   const dfAdd = runBuilder(
     fileFixes['dockerfile-add-remote-url'],
