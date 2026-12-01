@@ -247,6 +247,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (name === 'length') return;
     const receiver = next(expression.expression);
     if (!receiver) return;
+    if (receiver.wrapper) return withStep(fieldOf(receiver, name, state.sinkKind), expression);
     if (receiver.objectFields) return withStep(objectField(receiver, name), expression);
     if (receiver.container) {
       const field =
@@ -290,7 +291,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (receiver.schema?.kind === 'object') {
       const fieldSchema = name === undefined ? undefined : receiver.schema.fields?.get(name);
       schema = fieldSchema && schemaShape(fieldSchema, checker);
-      if (!schema || schema.kind === 'closed') return;
+      if ((!fieldSchema && !receiver.schema.keepsUnknownFields) || schema?.kind === 'closed') return;
     }
     const part = partOf(receiver);
     return part && { ...part, schema, dto: undefined };
@@ -468,7 +469,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
               steps: [...result.steps, step(element)],
             }
           : { ...result, container: field };
-      } else if (result.objectFields) result = objectField(result, name);
+      } else if (result.objectFields && !result.wrapper) result = objectField(result, name);
       else result = boundField(result, name, state.sinkKind);
     }
     return withStep(result, element);
@@ -625,15 +626,14 @@ function createTaint(program: ProgramAdapter): TaintApi {
   }
 
   // A schema that only admits numbers, booleans, dates, fixed values or a closed alphabet returns
-  // clean data; an open schema (`z.string()`) returns its input. A schema that cannot be read is an
-  // unknown call, so clean.
+  // clean data. A recognized parser with an open or unknown output retains its input provenance.
   function resolveValidated(
     call: CallExpression,
     { input, schema, wrapper }: SchemaCall,
     state: TaintState,
   ): TaintResult | undefined {
     const shape = schema && schemaShape(schema, checker);
-    if (!shape || shape.kind === 'closed' || !input) return;
+    if (shape?.kind === 'closed' || !input) return;
     const result = partOf(resolve(input, state), true);
     return result && withStep({ ...result, schema: shape, wrapper, dto: undefined }, call);
   }
