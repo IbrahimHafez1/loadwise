@@ -36,6 +36,7 @@ const MAX_OUTPUT_BYTES = 1024 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const CORPUS_PATH_MARKER = 'loadwise-corpus/';
 const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'concurrency', 'min-precision']);
+const FLAG_NAMES_BOOLEAN = new Set(['scorecard', 'json', 'write-scores']);
 const RULE_COLUMN_WIDTH = 52;
 const NUMBER_COLUMN_WIDTH = 6;
 
@@ -133,8 +134,23 @@ interface ScanJob {
 function parseArgs(argv: readonly string[]): ScoreOptions {
   const options: ScoreOptions = {};
   for (let index = 0; index < argv.length; index++) {
-    const name = argv[index].replace(/^--/, '');
-    options[name] = FLAG_NAMES_WITH_VALUE.has(name) ? argv[++index] : true;
+    const raw = argv[index];
+    if (!raw.startsWith('--')) throw new Error(`Unexpected argument: ${raw}`);
+    const body = raw.slice(2);
+    const eqIndex = body.indexOf('=');
+    const name = eqIndex === -1 ? body : body.slice(0, eqIndex);
+    if (FLAG_NAMES_WITH_VALUE.has(name)) {
+      const value = eqIndex === -1 ? argv[++index] : body.slice(eqIndex + 1);
+      if (value === undefined || value === '' || (eqIndex === -1 && value.startsWith('--'))) {
+        throw new Error(`Missing value for --${name}`);
+      }
+      options[name] = value;
+    } else if (FLAG_NAMES_BOOLEAN.has(name)) {
+      if (eqIndex !== -1) throw new Error(`Option --${name} does not take a value`);
+      options[name] = true;
+    } else {
+      throw new Error(`Unknown option: --${name}`);
+    }
   }
   return options;
 }
@@ -478,15 +494,16 @@ function precisionGate(rules: StatsByRule, minimum: number | undefined) {
 }
 
 async function main(argv: readonly string[]): Promise<number> {
-  const options = parseArgs(argv);
-  if (options.scorecard) return await writeScorecard();
+  let options: ScoreOptions;
   let minPrecision: number | undefined;
   try {
+    options = parseArgs(argv);
     minPrecision = parseMinPrecision(options['min-precision']);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
   }
+  if (options.scorecard) return await writeScorecard();
   const manifest = readJson<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
   const wanted = options.repos ? new Set(options.repos.split(',')) : null;
   const repos = manifest.repos.filter((repo) => !wanted || wanted.has(repo.name));
