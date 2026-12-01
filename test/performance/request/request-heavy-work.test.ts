@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import zlib from 'node:zlib';
+import ts from 'typescript';
 import { lint, withProgram } from '../helpers.js';
 import { analyzeFile } from '../../../lib/performance/analyze.js';
+import backendFixes from '../../../lib/performance/site-fixes/backend-mastery-fixes.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
-import type { Finding } from '../../../lib/shared/types.js';
+import type { Finding, TextEdit } from '../../../lib/shared/types.js';
 
 const expressTypes = `
   export interface Request { body: unknown }
@@ -154,4 +157,155 @@ test('reports an untyped sharp import inside a request handler', () => {
     ].join('\n'),
   ).filter((finding: Finding) => finding.ruleId === 'heavy-media-in-request-handler');
   assert.equal(found.length, 1);
+});
+
+function applyCompressionFix(source: string): string | undefined {
+  const sourceFile = ts.createSourceFile('server.ts', source, ts.ScriptTarget.ES2022, true);
+  let listenNode: ts.Node | undefined;
+  (function visit(node: ts.Node): void {
+    if (listenNode) return;
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'listen'
+    ) {
+      listenNode = node.expression;
+    }
+    ts.forEachChild(node, visit);
+  })(sourceFile);
+  assert.ok(listenNode);
+  const fix = backendFixes['express-missing-compression']({
+    finding: { file: 'server.ts', line: 1, ruleId: 'express-missing-compression', message: '' },
+    node: listenNode,
+    sourceFile,
+    text: source,
+    load: () => null,
+  });
+  if (!fix?.edits) return undefined;
+  let result = source;
+  for (const edit of [...fix.edits].sort((a: TextEdit, b: TextEdit) => b.start - a.start)) {
+    result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+  }
+  return result;
+}
+
+test('express-missing-compression fix registers compression after app creation and before routes', () => {
+  const source = [
+    "import express from 'express';",
+    'const app = express();',
+    "app.get('/report', (_req, res) => {",
+    "  res.send('compressible-'.repeat(40));",
+    '});',
+    'app.listen(0);',
+  ].join('\n');
+  const fixed = applyCompressionFix(source);
+  assert.ok(fixed);
+  assert.ok(fixed.indexOf('app.use(compression());') > fixed.indexOf('const app = express();'));
+  assert.ok(fixed.indexOf('app.use(compression());') < fixed.indexOf("app.get('/report'"));
+  assert.equal(applyCompressionFix(fixed), undefined);
+
+  const runFixture = (code: string) => {
+    const js = ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+    let routeResponse: { encoding?: string; body: Buffer | string } | undefined;
+    const middlewares: Array<
+      (req: { headers: Record<string, string> }, res: { send(b: string): void }, next: () => void) => void
+    > = [];
+    const expressShim = () => ({
+      use(fn: (typeof middlewares)[number]) {
+        middlewares.push(fn);
+      },
+      get(_path: string, handler: (req: { headers: Record<string, string> }, res: { send(b: string): void }) => void) {
+        middlewares.push((req, res) => handler(req, res));
+      },
+      listen(_port: number) {
+        const headers: Record<string, string> = {};
+        let body: Buffer | string = '';
+        let sent = false;
+        const req = { headers: { 'accept-encoding': 'gzip' } };
+        const res = {
+          setHeader(name: string, value: string) {
+            headers[name.toLowerCase()] = value;
+          },
+          send(chunk: string) {
+            if (sent) return;
+            sent = true;
+            body = chunk;
+            routeResponse = { encoding: headers['content-encoding'], body };
+          },
+        };
+        let index = 0;
+        const next = () => {
+          if (sent) return;
+          const layer = middlewares[index++];
+          if (layer) layer(req, res, next);
+        };
+        next();
+      },
+    });
+    const compressionShim =
+      () =>
+      (
+        req: { headers: Record<string, string> },
+        res: { setHeader(k: string, v: string): void; send(b: string): void },
+        next: () => void,
+      ) => {
+        const originalSend = res.send.bind(res);
+        res.send = (chunk: string) => {
+          if ((req.headers['accept-encoding'] ?? '').includes('gzip')) {
+            res.setHeader('content-encoding', 'gzip');
+            const compressed = zlib.gzipSync(Buffer.from(chunk));
+            routeResponse = { encoding: 'gzip', body: compressed };
+            return;
+          }
+          originalSend(chunk);
+        };
+        next();
+      };
+    const requireShim = (specifier: string) => {
+      if (specifier === 'express') return expressShim;
+      if (specifier === 'compression') return compressionShim;
+      throw new Error(`unexpected import: ${specifier}`);
+    };
+    Function('require', 'exports', js)(requireShim, {});
+    return routeResponse;
+  };
+
+  const beforeResult = runFixture(source);
+  assert.equal(beforeResult?.encoding, undefined);
+  const afterResult = runFixture(fixed);
+  assert.equal(afterResult?.encoding, 'gzip');
+  assert.ok(Buffer.isBuffer(afterResult?.body));
+  assert.equal(zlib.gunzipSync(afterResult.body).toString('utf8'), 'compressible-'.repeat(40));
+});
+
+test('express-missing-compression fix preserves existing compression imports and rejects ambiguous initialization', () => {
+  const existingImport = [
+    "import express from 'express';",
+    "import compress from 'compression';",
+    'const app = express();',
+    "app.get('/ping', (_req, res) => res.send('ok'));",
+    'app.listen(3000);',
+  ].join('\n');
+  const withExisting = applyCompressionFix(existingImport);
+  assert.ok(withExisting);
+  assert.equal(withExisting.match(/from 'compression'/g)?.length, 1);
+  assert.match(withExisting, /const app = express\(\);\napp\.use\(compress\(\)\);/);
+
+  const alreadyConfigured = [
+    "import express from 'express';",
+    "import compress from 'compression';",
+    'const app = express();',
+    'app.use(compress());',
+    'app.listen(3000);',
+  ].join('\n');
+  assert.equal(applyCompressionFix(alreadyConfigured), undefined);
+
+  for (const ambiguous of [
+    "import express from 'express';\nconst app = createApp();\napp.listen(3000);\n",
+    "import express from 'express';\nlet app;\nif (process.env.WEB) { app = express(); }\napp?.listen(3000);\n",
+    "import express from 'express';\nexpress().listen(3000);\n",
+    "import express from 'express';\nexport function start(app: ReturnType<typeof express>) { app.listen(3000); }\n",
+  ]) {
+    assert.equal(applyCompressionFix(ambiguous), undefined, ambiguous);
+  }
 });
