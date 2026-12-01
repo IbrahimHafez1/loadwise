@@ -177,6 +177,27 @@ test('shell option resolution respects constant values, shorthand and unknown ov
   ]);
 });
 
+test('only field writes before the call change its shell setting, and an unresolved write disables it', () => {
+  const source = route(
+    'const enabled = true;',
+    'const early = { shell: false };',
+    "spawn('tool', [req.body.value], early);",
+    'early.shell = enabled;',
+    'const dynamic = { shell: enabled };',
+    'dynamic[req.body.optionName] = false;',
+    "spawn('tool', [req.body.value], dynamic);",
+    'const kept = { shell: enabled };',
+    "spawn('tool', [req.body.value], kept);",
+    'const before = { shell: false };',
+    'before.shell = enabled;',
+    "spawn('tool', [req.body.value], before);",
+  );
+  assert.deepEqual(commandFindings(source), [
+    [17, 'D'],
+    [20, 'D'],
+  ]);
+});
+
 test('a literal spread passes its elements in order, so a later element is not the command', () => {
   const source = route("exec(...['echo fixed', { cwd: req.body.dir }]);", "exec(...[req.body.command, { cwd: '/' }]);");
   assert.deepEqual(commandFindings(source), [[10, 'D']]);
