@@ -324,6 +324,12 @@ test('bounded capture enforces UTF-8 byte limits and exposes overflow and stderr
   assert.equal(capture.truncated, true);
   assert.equal(capture.text(), '€€');
 
+  const oversized = createBoundedCapture(5);
+  oversized.push(Buffer.from('a€€', 'utf8'));
+  oversized.push('later');
+  assert.equal(oversized.truncated, true);
+  assert.equal(oversized.text(), 'a€');
+
   const valid = await spawnWithBoundedOutput(
     process.execPath,
     ['-e', 'process.stdout.write(JSON.stringify({ ok: true }))'],
@@ -343,6 +349,18 @@ test('bounded capture enforces UTF-8 byte limits and exposes overflow and stderr
         16,
       ),
     /overflow-repo: stdout exceeded 16 bytes \(truncated\)/,
+  );
+
+  await assert.rejects(
+    () =>
+      spawnWithBoundedOutput(
+        process.execPath,
+        ['-e', 'process.stderr.write("diag"); process.stdout.write("x".repeat(64))'],
+        process.cwd(),
+        'overflow-diag',
+        16,
+      ),
+    /overflow-diag: stdout exceeded 16 bytes \(truncated\): diag/,
   );
 
   await assert.rejects(
