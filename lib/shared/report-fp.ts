@@ -26,6 +26,8 @@ function sanitizeFpText(text: string): string {
       '<redacted-token>',
     )
     .replaceAll(/\b[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|DSN|AUTH)[A-Z0-9_]*=[^\s'"]+/gi, '<redacted-env>')
+    .replaceAll(/(['"`])[A-Za-z]:\\(?:(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
+    .replaceAll(/(['"`])\/(?:(?!\1)[^/\r\n]+\/)+(?:(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
     .replaceAll(/[A-Za-z]:\\[^\s'"`]+/g, '<redacted-path>')
     .replaceAll(/(?<![:\w])\/(?:[^\s'"`/]+\/)+[^\s'"`]+/g, '<redacted-path>')
     .replaceAll(/\b(?![0-9]+\/[0-9]+)[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\.[A-Za-z0-9]{1,10}\b/g, '<redacted-path>')

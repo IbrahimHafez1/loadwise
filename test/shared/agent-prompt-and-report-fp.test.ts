@@ -64,6 +64,22 @@ test('buildFpIssueUrl validates rule id and populates false-positive template pa
   assert.ok(!parsed.searchParams.get('why')?.includes('private-app'));
   assert.ok(parsed.searchParams.get('code')?.includes('Replace with a minimal'));
   assert.ok(parsed.searchParams.get('version')?.includes('Node'));
+
+  const quotedUrl = buildFpIssueUrl({
+    rule: 'array-repeated-find',
+    command: 'npx loadwise check "C:\\Users\\Alice Smith\\My Secret Repo\\src\\db query.ts" --only perf',
+    expected: 'No warning for "/Users/Alice Smith/My Secret Repo/src/db query.ts"',
+    note: 'Looked at "C:\\Users\\Alice Smith\\My Secret Repo\\src\\db query.ts" and \'/opt/My Secret Repo/sub dir/file.ts\'',
+  });
+  const decoded = new URL(quotedUrl).searchParams;
+  for (const field of ['title', 'command', 'expected', 'why']) {
+    const value = decoded.get(field) ?? '';
+    assert.ok(!value.includes('Alice Smith'), field);
+    assert.ok(!value.includes('My Secret Repo'), field);
+    assert.ok(!value.includes('db query.ts'), field);
+    assert.ok(!value.includes('file.ts'), field);
+  }
+  assert.ok(decoded.get('command')?.includes('npx loadwise check "<redacted-path>" --only perf'));
 });
 
 test('CLI smoke: loadwise agent prompt and loadwise report-fp run without network or browser', () => {
