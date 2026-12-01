@@ -38,6 +38,13 @@ rule:
                         regex: '^yaml\.C?SafeLoader$'
                       - kind: identifier
                         regex: '^C?SafeLoader$'
+                      - kind: parenthesized_expression
+                        has:
+                          any:
+                            - kind: attribute
+                              regex: '^yaml\.C?SafeLoader$'
+                            - kind: identifier
+                              regex: '^C?SafeLoader$'
 
 ---
 id: python-subprocess-shell-true
