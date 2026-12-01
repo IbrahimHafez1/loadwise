@@ -310,4 +310,23 @@ test('tools read only original validated receipts from the configured package wi
   ]);
   assert.ok(replaced);
   assert.equal(resultOf(replaced).isError, true);
+
+  const shifted = { ...local.event, report: { note: 'a' + '🥘'.repeat(9000) } };
+  const shiftedFile = await savePendingReview(selectedProject, JSON.stringify(shifted));
+  const shiftedId = path.basename(path.dirname(shiftedFile));
+  const [, shiftedFirst] = await exchange(selectedProject, [
+    request(1, 'initialize', { protocolVersion: '2025-11-25' }),
+    call(2, 'loadwise_read_report', { id: shiftedId }),
+  ]);
+  assert.ok(shiftedFirst);
+  const shiftedFirstPage: ReportPage = JSON.parse(textOf(resultOf(shiftedFirst), 0));
+  assert.ok(!/[\uD800-\uDBFF]$/.test(shiftedFirstPage.text));
+  const [, shiftedSecond] = await exchange(selectedProject, [
+    request(1, 'initialize', { protocolVersion: '2025-11-25' }),
+    call(2, 'loadwise_read_report', { id: shiftedId, offset: shiftedFirstPage.nextOffset }),
+  ]);
+  assert.ok(shiftedSecond);
+  const shiftedSecondPage: ReportPage = JSON.parse(textOf(resultOf(shiftedSecond), 0));
+  assert.ok(!/^[\uDC00-\uDFFF]/.test(shiftedSecondPage.text));
+  assert.deepEqual(JSON.parse(shiftedFirstPage.text + shiftedSecondPage.text), shifted);
 });
