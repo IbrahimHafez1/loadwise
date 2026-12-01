@@ -17,6 +17,8 @@ import { constantDeclaration } from './request-forgery/shared.js';
 import { hasVmMemberReplacement } from './vm-module-members.js';
 import type {
   ArrowFunction,
+  BindingName,
+  ArrayBindingElement,
   CallExpression,
   Expression,
   FunctionDeclaration,
@@ -111,6 +113,30 @@ function isStaticStringLike(expr: Expression | undefined): boolean {
   return false;
 }
 
+function bindingDeclaresName(name: BindingName, target: string): boolean {
+  if (ts.isIdentifier(name)) return name.text === target;
+  const elements: readonly ArrayBindingElement[] = name.elements;
+  return elements.some((element) => !ts.isOmittedExpression(element) && bindingDeclaresName(element.name, target));
+}
+
+// `var` is function-scoped, so it can sit in a nested block; nested functions have their own scope.
+function declaresHoistedVar(root: Node, target: string): boolean {
+  let found = false;
+  (function visit(node: Node): void {
+    if (found || (node !== root && ts.isFunctionLike(node))) return;
+    if (
+      ts.isVariableDeclarationList(node) &&
+      !(node.flags & ts.NodeFlags.BlockScoped) &&
+      node.declarations.some((decl) => bindingDeclaresName(decl.name, target))
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  })(root);
+  return found;
+}
+
 function findLexicalDeclaration(
   identifier: Identifier,
 ): { kind: 'const'; initializer: Expression } | { kind: 'other' } | undefined {
@@ -118,17 +144,18 @@ function findLexicalDeclaration(
   for (let current: Node | undefined = identifier.parent; current; current = current.parent) {
     if (ts.isFunctionLike(current)) {
       for (const param of current.parameters) {
-        if (ts.isIdentifier(param.name) && param.name.text === target) return { kind: 'other' };
+        if (bindingDeclaresName(param.name, target)) return { kind: 'other' };
       }
       if (ts.isFunctionExpression(current) && current.name && current.name.text === target) return { kind: 'other' };
+      if ('body' in current && current.body && declaresHoistedVar(current.body, target)) return { kind: 'other' };
     } else if (
       (ts.isForStatement(current) || ts.isForOfStatement(current) || ts.isForInStatement(current)) &&
       current.initializer &&
       ts.isVariableDeclarationList(current.initializer)
     ) {
       for (const decl of current.initializer.declarations) {
-        if (ts.isIdentifier(decl.name) && decl.name.text === target) {
-          return current.initializer.flags & ts.NodeFlags.Const && decl.initializer
+        if (bindingDeclaresName(decl.name, target)) {
+          return current.initializer.flags & ts.NodeFlags.Const && ts.isIdentifier(decl.name) && decl.initializer
             ? { kind: 'const', initializer: decl.initializer }
             : { kind: 'other' };
         }
@@ -138,18 +165,19 @@ function findLexicalDeclaration(
         ? current.clauses.flatMap((clause) => clause.statements)
         : current.statements;
       for (const stmt of statements) {
+        if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === target) return { kind: 'other' };
         if (!ts.isVariableStatement(stmt)) continue;
         for (const decl of stmt.declarationList.declarations) {
-          if (ts.isIdentifier(decl.name) && decl.name.text === target) {
-            return stmt.declarationList.flags & ts.NodeFlags.Const && decl.initializer
+          if (bindingDeclaresName(decl.name, target)) {
+            return stmt.declarationList.flags & ts.NodeFlags.Const && ts.isIdentifier(decl.name) && decl.initializer
               ? { kind: 'const', initializer: decl.initializer }
               : { kind: 'other' };
           }
         }
       }
+      if (ts.isSourceFile(current) && declaresHoistedVar(current, target)) return { kind: 'other' };
     } else if (ts.isCatchClause(current) && current.variableDeclaration) {
-      if (ts.isIdentifier(current.variableDeclaration.name) && current.variableDeclaration.name.text === target)
-        return { kind: 'other' };
+      if (bindingDeclaresName(current.variableDeclaration.name, target)) return { kind: 'other' };
     }
   }
   return undefined;

@@ -184,6 +184,34 @@ test('jwt-weak-secret-literal: allows env vars, PEM keys, and strong 32+ char se
     ),
     [],
   );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, { KEY }: { KEY: string }) { return jwt.verify(tok, KEY); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, getKey: () => string) { try { run(); } catch ({ KEY }) { return jwt.verify(tok, KEY); } }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, done: () => void) { function KEY() { return "k"; } return jwt.verify(tok, KEY, done); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, getKey: () => string) { if (tok) { var KEY = getKey(); } return jwt.verify(tok, KEY); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
 });
 
 test('graphql-batching-unbounded: reports GraphQL batching enabled without limits', () => {
