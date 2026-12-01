@@ -147,7 +147,8 @@ test('regression: python-unbounded-comprehension catches sum with positional or 
     e = sum(x for x in items)
     f = len([x for x in items])
     g = sorted([x for x in items])
-    return a, b, c, d, e, f, g
+    h = sum([x for x in items], items.pop())
+    return a, b, c, d, e, f, g, h
 `,
   });
 
@@ -158,6 +159,8 @@ test('regression: python-unbounded-comprehension catches sum with positional or 
       { ruleId: 'python-unbounded-comprehension', line: 2 },
       { ruleId: 'python-unbounded-comprehension', line: 3 },
       { ruleId: 'python-unbounded-comprehension', line: 4 },
+      { ruleId: 'python-unbounded-comprehension', line: 9 },
     ],
   );
+  assert.match(result.findings[3].message, /does not depend on or affect the iterated data/);
 });
