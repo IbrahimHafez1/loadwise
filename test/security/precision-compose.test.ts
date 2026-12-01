@@ -34,7 +34,26 @@ test('indentless compose environment sequences are scanned while stopping at sib
   ].join('\n');
   const findings = checkCompose(text);
   assert.equal(findings.length, 1);
+  assert.equal(findings[0].ruleId, 'compose-hardcoded-secret');
   assert.equal(findings[0].line, 6);
   assert.equal(findings[0].contextualReason, undefined);
   assert.ok(!JSON.stringify(findings).includes(throwawayPassword));
+});
+
+test('block scalar list items under environment are not read as entries, indented or indentless', () => {
+  for (const dash of ['    ', '      ']) {
+    const text = [
+      'services:',
+      '  api:',
+      '    environment:',
+      `${dash}- |`,
+      `${dash}  PUBLIC_MESSAGE=Allowed setting`,
+      `${dash}  API_TOKEN: ${throwawayPassword}`,
+      `${dash}- JWT_SECRET=${throwawayPassword}`,
+    ].join('\n');
+    const findings = checkCompose(text);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].ruleId, 'compose-hardcoded-secret');
+    assert.equal(findings[0].line, 7);
+  }
 });

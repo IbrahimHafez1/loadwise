@@ -11,6 +11,8 @@ const datastoreImage =
   /^\s*image:\s*["']?(?:[\w.-]+\/)*[\w.-]*(?:postgres|mysql|mariadb|mongo|redis|oracle|mssql|sqlserver|cockroach|minio|rustfs|localstack|rabbitmq|clickhouse|elasticsearch|opensearch)/i;
 const environmentHeader = /^(\s*)environment:\s*(?:#.*)?$/;
 const sequenceLine = /^\s*-(?:\s|$)/;
+// A list item that opens a literal or folded block scalar; its deeper lines are text, not entries.
+const blockScalarItem = /^\s*-\s+[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$/;
 const listEntry = /^\s*-\s*["']?([A-Za-z_][\w.]*)=(.*?)["']?\s*$/;
 const mapEntry = /^\s*["']?([A-Za-z_][\w.]*)["']?\s*:\s*(.+?)\s*$/;
 
@@ -56,6 +58,7 @@ function checkCompose(text: string, file?: string): FileFinding[] {
   const lines = text.split(/\r?\n/);
   let environmentIndent: number | undefined;
   let datastoreService = false;
+  let blockScalarIndent: number | undefined;
   lines.forEach((line, index) => {
     if (!line.trim() || line.trim().startsWith('#')) return;
     const indent = indentOf(line);
@@ -65,6 +68,11 @@ function checkCompose(text: string, file?: string): FileFinding[] {
     ) {
       environmentIndent = undefined;
     }
+    if (blockScalarIndent !== undefined) {
+      if (indent > blockScalarIndent) return;
+      blockScalarIndent = undefined;
+    }
+    if (blockScalarItem.test(line)) blockScalarIndent = indent;
     const header = environmentHeader.exec(line);
     if (header) {
       environmentIndent = header[1].length;
