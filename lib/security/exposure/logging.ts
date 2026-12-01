@@ -1,5 +1,6 @@
 // secret-in-log: a credential-like value passed to a logger call.
 import { ts } from '../../performance/engine/compiler.js';
+import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { unwrap, nameText, chainRootName } from './literals.js';
 import type {
@@ -101,24 +102,47 @@ interface SecretSite {
   name: string;
 }
 
-function collectSecrets(expression: Expression, secrets: SecretSite[]): void {
+function isNullishArgument(argument: Expression | undefined, checker: CheckerAdapter): boolean {
+  if (!argument) return true;
+  const value = unwrap(argument);
+  if (value.kind === ts.SyntaxKind.NullKeyword) return true;
+  return ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker);
+}
+
+function collectSecrets(expression: Expression, secrets: SecretSite[], checker: CheckerAdapter): void {
   const node = unwrap(expression);
   if (!node) return;
-  if (ts.isTemplateExpression(node))
-    return node.templateSpans.forEach((span) => collectSecrets(span.expression, secrets));
-  if (ts.isBinaryExpression(node) && joiningOperators().has(node.operatorToken.kind)) {
-    collectSecrets(node.left, secrets);
-    return collectSecrets(node.right, secrets);
+  if (ts.isCallExpression(node) && isJsonStringify(node)) {
+    const callee = unwrap(node.expression);
+    if (
+      ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      isUnshadowedGlobal(callee.expression, 'JSON', checker) &&
+      isNullishArgument(node.arguments[1], checker)
+    ) {
+      const payload = node.arguments[0] && unwrap(node.arguments[0]);
+      if (payload && (ts.isObjectLiteralExpression(payload) || ts.isArrayLiteralExpression(payload))) {
+        collectSecrets(payload, secrets, checker);
+      }
+    }
+    return;
   }
-  if (ts.isArrayLiteralExpression(node)) return node.elements.forEach((element) => collectSecrets(element, secrets));
+  if (ts.isTemplateExpression(node))
+    return node.templateSpans.forEach((span) => collectSecrets(span.expression, secrets, checker));
+  if (ts.isBinaryExpression(node) && joiningOperators().has(node.operatorToken.kind)) {
+    collectSecrets(node.left, secrets, checker);
+    return collectSecrets(node.right, secrets, checker);
+  }
+  if (ts.isArrayLiteralExpression(node))
+    return node.elements.forEach((element) => collectSecrets(element, secrets, checker));
   if (ts.isObjectLiteralExpression(node))
-    return node.properties.forEach((property) => collectProperty(property, secrets));
+    return node.properties.forEach((property) => collectProperty(property, secrets, checker));
   if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const name = lastSegment(node) ?? '';
   if (secretNamePattern.test(name)) secrets.push({ node, name });
 }
 
-function collectProperty(property: ObjectLiteralElementLike, secrets: SecretSite[]) {
+function collectProperty(property: ObjectLiteralElementLike, secrets: SecretSite[], checker: CheckerAdapter) {
   if (ts.isShorthandPropertyAssignment(property)) {
     if (secretNamePattern.test(property.name.text)) secrets.push({ node: property, name: property.name.text });
     return;
@@ -130,7 +154,7 @@ function collectProperty(property: ObjectLiteralElementLike, secrets: SecretSite
   const isReference =
     ts.isIdentifier(value) || ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value);
   if (isReference && key && secretNamePattern.test(key)) secrets.push({ node: property, name: key });
-  else collectSecrets(value, secrets);
+  else collectSecrets(value, secrets, checker);
 }
 
 function requestObjectText(argument: Expression) {
@@ -182,7 +206,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
       continue;
     }
     const secrets: SecretSite[] = [];
-    collectSecrets(argument, secrets);
+    collectSecrets(argument, secrets, context.checker);
     for (const { node, name } of secrets) {
       if (commandOutput && isNewCredential(node, call, context.checker)) continue;
       if (!isScalarType(ts.isShorthandPropertyAssignment(node) ? node.name : node, context.checker))
