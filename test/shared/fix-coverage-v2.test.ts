@@ -306,6 +306,10 @@ test('fetch cleanup preserves existing bindings and requires review of cancellat
   assert.ok(earlyFix.after.includes('if (props.skip) return;'));
   assert.ok(earlyFix.after.includes('return () => controller.abort();'));
 
+  const returnBeforeFinallyFetch =
+    'function Panel(props: { url: string }) { useEffect(() => { try { return; } finally { fetch(props.url).catch(() => {}); } }, [props.url]); }';
+  assert.equal(runBuilder(frontendPerf[rule], rule, returnBeforeFinallyFetch, 'fetch('), undefined);
+
   const returnBeforeNestedDeclaration =
     'function Panel(props: { url: string }) { useEffect(() => { startRequest(); return; function startRequest() { fetch(props.url).catch(() => {}); } }, [props.url]); }';
   assert.equal(runBuilder(frontendPerf[rule], rule, returnBeforeNestedDeclaration, 'fetch('), undefined);

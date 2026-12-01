@@ -92,11 +92,25 @@ function angularOnPushFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
+// A return inside a try or catch block still runs the `finally` block, which can start the target.
+function returnEntersFinallyAfter(node: Node, root: Node, targetStart: number): boolean {
+  for (let child = node, parent = node.parent; child !== root && parent; child = parent, parent = parent.parent) {
+    if (
+      ts.isTryStatement(parent) &&
+      child !== parent.finallyBlock &&
+      parent.finallyBlock &&
+      parent.finallyBlock.end >= targetStart
+    )
+      return true;
+  }
+  return false;
+}
+
 function hasEffectExitSince(root: Node, targetStart: number): boolean {
   let exits = false;
   function visit(node: Node): void {
     if (exits || (node !== root && ts.isFunctionLike(node))) return;
-    if (ts.isReturnStatement(node) && node.end >= targetStart) {
+    if (ts.isReturnStatement(node) && (node.end >= targetStart || returnEntersFinallyAfter(node, root, targetStart))) {
       exits = true;
       return;
     }
