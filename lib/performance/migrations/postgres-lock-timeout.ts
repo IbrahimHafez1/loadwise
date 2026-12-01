@@ -17,7 +17,9 @@ function applyTimeoutSetting(settings: TimeoutSettings, operation: MigrationOper
   if (!setting) return settings;
   if (setting.scope === 'local') return operation.inTransaction ? { ...settings, local: setting.value } : settings;
   if (setting.scope === 'session') return { session: setting.value };
-  return { session: 'unknown' };
+  // Both interpretations must agree before a setting with unknown scope establishes protection.
+  const session = settings.session === setting.value ? settings.session : 'unknown';
+  return operation.inTransaction ? { session, local: setting.value } : { session };
 }
 
 function applySavepoint(

@@ -275,6 +275,8 @@ describe('Postgres locking rules', () => {
     }
     for (const configuration of [
       "SET lock_timeout = '5s';",
+      "BEGIN;\nSET lock_timeout = '5s';\nSELECT set_config('lock_timeout', '2s', 1 = 1);",
+      "BEGIN;\nSET lock_timeout = '5s';\nSELECT set_config('lock_timeout', '2s', 1 = 1);\nCOMMIT;",
       "SET lock_timeout = '900us';",
       "SELECT pg_catalog.set_config('lock_timeout', '5s', false);",
       "BEGIN;\nSET LOCAL lock_timeout = '5s';",
