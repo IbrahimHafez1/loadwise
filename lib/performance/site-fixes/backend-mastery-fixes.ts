@@ -70,7 +70,10 @@ function moduleSpecifier(node: CallExpression): string | undefined {
   return ts.isStringLiteralLike(argument) ? argument.text : undefined;
 }
 
-function collectCompressionBindings(sourceFile: SourceFile): {
+function collectCompressionBindings(
+  sourceFile: SourceFile,
+  appStart: number,
+): {
   bindings: Set<string>;
   callableDefault?: string;
 } {
@@ -104,7 +107,8 @@ function collectCompressionBindings(sourceFile: SourceFile): {
         const required = init && ts.isCallExpression(init) ? moduleSpecifier(init) : undefined;
         if (required && COMPRESSION_MODULES.has(required) && ts.isIdentifier(declaration.name)) {
           bindings.add(declaration.name.text);
-          if (required === 'compression') callableDefault ??= declaration.name.text;
+          // A const/let require is not hoisted, so it is reusable only when declared before the app is created.
+          if (required === 'compression' && statement.end <= appStart) callableDefault ??= declaration.name.text;
         }
       }
     }
@@ -257,13 +261,20 @@ function findUnambiguousAppCreation(
   return { statement, statements: container.statements, index };
 }
 
-function importEdit(sourceFile: SourceFile, text: string, bindingName: string, eol: string): TextEdit {
+function importEdit(
+  sourceFile: SourceFile,
+  text: string,
+  bindingName: string,
+  eol: string,
+  appStatement: Statement,
+): TextEdit {
   const imports = sourceFile.statements.filter(ts.isImportDeclaration);
   if (imports.length) {
     const pos = imports[imports.length - 1].end;
     return { start: pos, end: pos, text: `${eol}import ${bindingName} from 'compression';` };
   }
-  const requires = sourceFile.statements.filter(
+  const appStart = appStatement.getStart(sourceFile);
+  const allRequires = sourceFile.statements.filter(
     (statement) =>
       ts.isVariableStatement(statement) &&
       statement.declarationList.declarations.some((declaration) => {
@@ -271,6 +282,12 @@ function importEdit(sourceFile: SourceFile, text: string, bindingName: string, e
         return init && ts.isCallExpression(init) && moduleSpecifier(init) !== undefined;
       }),
   );
+  // The declaration must precede the middleware, which is inserted right after the app creation.
+  const requires = allRequires.filter((statement) => statement.end <= appStart);
+  if (allRequires.length && !requires.length) {
+    const indent = indentationAt(text, appStart);
+    return { start: appStart, end: appStart, text: `const ${bindingName} = require('compression');${eol}${indent}` };
+  }
   if (requires.length) {
     const lastRequire = requires[requires.length - 1];
     const indent = indentationAt(text, lastRequire.getStart(sourceFile));
@@ -296,10 +313,10 @@ function expressMissingCompressionFix({ node, sourceFile, text }: SiteFixInput):
   const receiver = ts.skipOuterExpressions(listenCall.expression.expression);
   if (!ts.isIdentifier(receiver)) return;
   const appName = receiver.text;
-  const compressionState = collectCompressionBindings(sourceFile);
-  if (hasConfiguredCompression(sourceFile, compressionState.bindings)) return;
   const creation = findUnambiguousAppCreation(sourceFile, listenCall, appName);
   if (!creation) return;
+  const compressionState = collectCompressionBindings(sourceFile, creation.statement.getStart(sourceFile));
+  if (hasConfiguredCompression(sourceFile, compressionState.bindings)) return;
   const compressionName = compressionState.callableDefault ?? freshName(sourceFile, 'compression');
   if (!compressionName) return;
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
@@ -314,7 +331,7 @@ function expressMissingCompressionFix({ node, sourceFile, text }: SiteFixInput):
       : { start: statement.end, end: statement.end, text: ` ${appName}.use(${compressionName}());` },
   ];
   if (!compressionState.callableDefault) {
-    edits.push(importEdit(sourceFile, text, compressionName, eol));
+    edits.push(importEdit(sourceFile, text, compressionName, eol, statement));
   }
   return {
     edits,

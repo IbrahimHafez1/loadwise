@@ -309,3 +309,26 @@ test('express-missing-compression fix preserves existing compression imports and
     assert.equal(applyCompressionFix(ambiguous), undefined, ambiguous);
   }
 });
+
+test('express-missing-compression fix declares a CommonJS require before the middleware', () => {
+  const lateRequire = [
+    "const express = require('express');",
+    'const app = express();',
+    "const routes = require('./routes');",
+    "app.use('/', routes);",
+    'app.listen(3000);',
+  ].join('\n');
+  const fixedLate = applyCompressionFix(lateRequire);
+  assert.ok(fixedLate);
+  assert.ok(fixedLate.indexOf("require('compression')") < fixedLate.indexOf('app.use(compression());'));
+  assert.ok(fixedLate.indexOf('app.use(compression());') < fixedLate.indexOf("app.use('/', routes)"));
+
+  const laterBinding = [
+    "const express = require('express');",
+    'const app = express();',
+    "const compression = require('compression');",
+    'app.listen(3000);',
+  ].join('\n');
+  // The later binding is not reusable and its name is taken, so no edit is offered.
+  assert.equal(applyCompressionFix(laterBinding), undefined);
+});
