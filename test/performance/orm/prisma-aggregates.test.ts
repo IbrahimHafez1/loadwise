@@ -295,3 +295,31 @@ model Membership {
     [4, 5, 6],
   );
 });
+
+test('prisma-distinct-in-memory ignores key attributes inside schema comments', (context) => {
+  const { findings } = scanWithFixes(context, {
+    ...files,
+    'package.json': '{}',
+    'prisma/schema.prisma': `model User {
+  label String // @id identifies the next field
+  id    Int @id
+}
+`,
+    'node_modules/.prisma/client/index.d.ts': `export interface UserDelegate {
+      findMany(args?: { distinct?: string | string[] }): Promise<unknown[]>;
+      groupBy(args: unknown): Promise<unknown[]>;
+    }
+    export declare class PrismaClient {
+      user: UserDelegate;
+    }`,
+    'main.ts': `${header}async function read(db: PrismaClient) {
+      await db.user.findMany({ distinct: ['id'] });
+      await db.user.findMany({ distinct: ['label'] });
+    }`,
+  });
+  const distinct = findings.filter((item) => item.ruleId === 'prisma-distinct-in-memory');
+  assert.deepEqual(
+    distinct.map((item) => item.line),
+    [4],
+  );
+});

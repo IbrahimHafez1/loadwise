@@ -45,10 +45,12 @@ interface PrismaSchemaInfo {
   primaryKeys: Map<string, string[]>;
 }
 
-const schemaCache = new Map<string, PrismaSchemaInfo>();
+// Comments are dropped and string literals emptied so attributes inside them never count as keys.
+const COMMENT_OR_STRING = /"(?:\\.|[^"\\\n])*"|\/\/[^\n]*/g;
 
-function parsePrismaSchema(content: string): PrismaSchemaInfo {
-  const nativeDistinct = NATIVE_DISTINCT_FEATURE.test(content);
+function parsePrismaSchema(rawContent: string): PrismaSchemaInfo {
+  const nativeDistinct = NATIVE_DISTINCT_FEATURE.test(rawContent);
+  const content = rawContent.replaceAll(COMMENT_OR_STRING, (token) => (token.startsWith('"') ? '""' : ''));
   const primaryKeys = new Map<string, string[]>();
   const modelPattern = /\bmodel\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g;
   for (const match of content.matchAll(modelPattern)) {
@@ -97,15 +99,10 @@ function readSchemaInfo(projectRoot: string): PrismaSchemaInfo {
   return { nativeDistinct: false, primaryKeys: new Map() };
 }
 
-// The nearest project's schema decides, as `prisma generate` would.
+// The nearest project's schema decides, as `prisma generate` would. Read on each use (only calls
+// with `distinct`) so a schema edit in a long-lived watch session is never served stale.
 function prismaSchemaInfo(sourceFile: SourceFile): PrismaSchemaInfo {
-  const projectRoot = findProjectRoot(path.dirname(sourceFile.fileName));
-  let info = schemaCache.get(projectRoot);
-  if (info === undefined) {
-    info = readSchemaInfo(projectRoot);
-    schemaCache.set(projectRoot, info);
-  }
-  return info;
+  return readSchemaInfo(findProjectRoot(path.dirname(sourceFile.fileName)));
 }
 
 function checkDistinct(
