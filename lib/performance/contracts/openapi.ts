@@ -246,12 +246,23 @@ function flattenSchema(
   const visited = new Set(seen);
   const parts = compositeParts(document, schema, schemaSegments, visited);
   const required = new Set(parts.flatMap((part) => (Array.isArray(part.schema.required) ? part.schema.required : [])));
+  // allOf composes definitions, so any read-only member makes the property response-only whatever the order.
+  const readOnlyNames = new Set(
+    parts.flatMap((part) =>
+      Object.entries(part.schema.properties ?? {})
+        .filter(
+          ([name, property]) =>
+            resolveSchema(document, property, [...part.segments, 'properties', name]).schema?.readOnly === true,
+        )
+        .map(([name]) => name),
+    ),
+  );
   for (const part of parts) {
     for (const [name, property] of Object.entries(part.schema.properties ?? {})) {
       const propertySegments = [...part.segments, 'properties', name];
       const resolved = resolveSchema(document, property, propertySegments);
       const fieldPath = prefix ? `${prefix}.${name}` : name;
-      const readOnly = currentReadOnly || resolved.schema?.readOnly === true;
+      const readOnly = currentReadOnly || readOnlyNames.has(name);
       fields.set(fieldPath, {
         type: schemaType(document, property),
         required: required.has(name),
@@ -446,7 +457,7 @@ function compareRequestBody({ report, label }: ComparisonContext, oldPart: Opera
     const oldField = oldFields.get(fieldPath);
     const parentPath = fieldPath.replace(/\.?[^.]+$/, '');
     if (!oldField && parentPath && !oldFields.has(parentPath)) continue;
-    if (newField.required && !newField.readOnly && !oldField?.required) {
+    if (newField.required && !newField.readOnly && !(oldField?.required && !oldField.readOnly)) {
       report(
         'api-required-input',
         'new',

@@ -289,6 +289,38 @@ describe('loadwise rel contracts: OpenAPI', () => {
     const findings = compareOpenApi(oldDoc, withWritableRequired);
     assert.equal(findings.length, 1);
     assert.equal(findings[0].ruleId, 'api-required-input');
+    assert.equal(findings[0].side, 'new');
+    assert.equal(findings[0].line, 1);
+    assert.equal(findings[0].column, withWritableRequired.indexOf('"id":{') + '"id":'.length + 1);
+
+    const readOnlyFirst = baseDoc({
+      type: 'object',
+      required: ['id'],
+      allOf: [
+        { properties: { name: { type: 'string' }, id: { type: 'string', readOnly: true } } },
+        { properties: { id: { type: 'string' } } },
+      ],
+    });
+    const writableFirst = baseDoc({
+      type: 'object',
+      required: ['id'],
+      allOf: [
+        { properties: { name: { type: 'string' }, id: { type: 'string' } } },
+        { properties: { id: { type: 'string', readOnly: true } } },
+      ],
+    });
+    assert.deepEqual(compareOpenApi(oldDoc, readOnlyFirst), []);
+    assert.deepEqual(compareOpenApi(oldDoc, writableFirst), []);
+
+    const oldReadOnly = baseDoc({
+      type: 'object',
+      required: ['id'],
+      properties: { name: { type: 'string' }, id: { type: 'string', readOnly: true } },
+    });
+    const becameWritable = compareOpenApi(oldReadOnly, withWritableRequired);
+    assert.equal(becameWritable.length, 1);
+    assert.equal(becameWritable[0].ruleId, 'api-required-input');
+    assert.deepEqual(compareOpenApi(oldReadOnly, withReadOnly), []);
   });
 });
 
