@@ -199,3 +199,17 @@ test('the config schema accepts a11y as a checker and the accessibility rule ids
   assert.ok(schema.properties.checkers.items.enum.includes('a11y'));
   assert.ok(schemaText.includes('"a11y-img-missing-alt"'));
 });
+
+test('running the mixed-case HTML button fix twice preserves the first edit', (context) => {
+  const original = '<form>\n  <BuTtOn onclick="save()">Save</BuTtOn>\n</form>';
+  const directory = createProject(context, { 'form.html': original });
+  const args = ['fix', 'a11y', '--all'];
+  const file = path.join(directory, 'form.html');
+  const first = run(directory, args);
+  assert.equal(first.status, 0, first.stderr || first.stdout);
+  const fixed = fs.readFileSync(file, 'utf8');
+  assert.equal(fixed, original.replace('<BuTtOn ', '<BuTtOn type="button" '));
+  const second = run(directory, args);
+  assert.equal(second.status, 0, second.stderr || second.stdout);
+  assert.equal(fs.readFileSync(file, 'utf8'), fixed);
+});
