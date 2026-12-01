@@ -405,7 +405,7 @@ function collectEdges(
       return;
     }
     if (ts.isExportDeclaration(node)) return;
-    collectDecoratorMetadataUses(compilerOptions, node, metadataUsed);
+    collectDecoratorMetadataUses(compilerOptions, node, deferred ? deferredUsed : metadataUsed);
     if (isClassBase(node)) {
       pushNode(node.expression, deferred);
       return;

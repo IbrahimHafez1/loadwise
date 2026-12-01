@@ -64,13 +64,32 @@ test('decorator metadata types keep a cycle unless metadata is off, erased, or s
       compilerOptions,
     );
   const ctor = (other: string) => `constructor(private peer: ${other}) {}`;
-  assert.equal(cycle(ctor).length, 1);
-  assert.equal(cycle((other: string) => `@Inject() peer!: ${other};`).length, 1);
+  const ctorFindings = cycle(ctor);
+  assert.deepEqual(
+    ctorFindings.map(({ ruleId, file, line, column }) => ({ ruleId, file, line, column })),
+    [{ ruleId: 'dependency-cycle', file: 'A.ts', line: 1, column: 19 }],
+  );
+  const propFindings = cycle((other: string) => `@Inject() peer!: ${other};`);
+  assert.deepEqual(
+    propFindings.map(({ ruleId, file, line, column }) => ({ ruleId, file, line, column })),
+    [{ ruleId: 'dependency-cycle', file: 'A.ts', line: 1, column: 19 }],
+  );
   assert.equal(cycle(ctor, { emitDecoratorMetadata: false }).length, 0);
   assert.equal(cycle(ctor, { emitDecoratorMetadata: true }, (other: string) => `type { ${other} }`).length, 0);
   assert.equal(cycle(ctor, { emitDecoratorMetadata: true }, (other: string) => `{ type ${other} }`).length, 0);
   assert.equal(cycle((other: string) => `@Inject(forwardRef(() => ${other})) peer!: ${other};`).length, 0);
   assert.equal(cycle((other: string) => `@ManyToOne(() => ${other}) peer!: ${other};`).length, 0);
+  assert.deepEqual(
+    cycleFindings(
+      {
+        'A.ts':
+          "import { B } from './B';\nexport function makeA() { @Injectable() class Local { constructor(private peer: B) {} } return Local; }",
+        'B.ts': "import { makeA } from './A';\nexport const ref = makeA;\nexport class B {}",
+      },
+      { emitDecoratorMetadata: true },
+    ),
+    [],
+  );
 });
 
 test('decorator arguments and static initializers run at class definition and keep a cycle', () => {
