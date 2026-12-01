@@ -117,8 +117,9 @@ test('extension retries startup after initial rejection, deduplicates pending st
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(state.startCalls, 2);
 
+  // The failed first candidate is stopped too, so a restarting client cannot leak.
   await mod.deactivate();
-  assert.equal(state.stopCalls, 1);
+  assert.equal(state.stopCalls, 2);
 
   // Pending start deduplicates concurrent folder/trust triggers and stops cleanly if deactivated mid-flight.
   reset();
@@ -152,4 +153,12 @@ test('extension retries startup after initial rejection, deduplicates pending st
   }
   assert.equal(state.startCalls, 1);
   await mod.deactivate();
+
+  // deactivate() stops a startup that never settles instead of waiting on it.
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/repo' } }];
+  state.nextStart = () => new Promise<void>(() => {});
+  void mod.activate({ asAbsolutePath: (p: string) => p, subscriptions: [] });
+  await mod.deactivate();
+  assert.equal(state.stopCalls, 1);
 });

@@ -4,6 +4,7 @@ import { projectCli } from './project-cli.js';
 
 let client;
 let starting;
+let startingCandidate;
 let deactivated = false;
 
 async function configuration(params, token, next) {
@@ -46,22 +47,25 @@ export function activate(context) {
     );
     const promise = Promise.resolve(candidate.start())
       .then(
-        async () => {
-          if (deactivated) {
-            await candidate.stop();
-            return;
-          }
-          client = candidate;
+        () => {
+          // deactivate() already requested stop() on this candidate while it was starting.
+          if (!deactivated) client = candidate;
         },
-        (error) => {
+        async (error) => {
           client = undefined;
+          // Stopping disables the default error handler's restart so a failed attempt cannot leave an unowned client running.
+          await candidate.stop().catch(() => {});
           throw error;
         },
       )
       .finally(() => {
-        if (starting === promise) starting = undefined;
+        if (starting === promise) {
+          starting = undefined;
+          startingCandidate = undefined;
+        }
       });
     starting = promise;
+    startingCandidate = candidate;
     return promise;
   }
   const retryStart = () => {
@@ -81,14 +85,9 @@ export async function deactivate() {
   deactivated = true;
   const active = client;
   client = undefined;
-  const pending = starting;
+  const pending = startingCandidate;
   starting = undefined;
-  if (pending) {
-    try {
-      await pending;
-    } catch {
-      // Startup failed; nothing to stop.
-    }
-  }
-  await active?.stop();
+  startingCandidate = undefined;
+  // Stop an unsettled startup directly instead of waiting on it, which may never resolve.
+  await Promise.all([active?.stop(), pending?.stop().catch(() => {})]);
 }
