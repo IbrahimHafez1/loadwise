@@ -1,6 +1,6 @@
 // PostgreSQL migration rules for ADD COLUMN: NOT NULL without a default and volatile defaults.
 import { containsPlaceholder, createFinding } from './operations.js';
-import { display, displaySql, holdsRows } from './rules-postgres-shared.js';
+import { display, displaySql, displayTable, holdsRows } from './rules-postgres-shared.js';
 import type { FuncCall } from '@pgsql/types';
 import type { MigrationFinding, MigrationOperation, MigrationUnit } from '../types/migration-operations.js';
 import type { PgStatementNode } from '../types/pg-statements.js';
@@ -106,7 +106,7 @@ export function notNullWithoutDefault(operation: MigrationOperation, unit: Migra
   const column = display(operation.columnName);
   const fix = builderFix(NULLABLE_FIX, unit.framework, operation);
   return createFinding(operation, 'migration-not-null-without-default', {
-    message: `\`ADD COLUMN ${column} ... NOT NULL\` has no default, so it fails on \`${display(operation.table)}\` once the table has rows, and app versions still running that insert without \`${operation.columnName}\` fail too. ${fix}, backfill in batches, then enforce (see \`migration-set-not-null-scan\`). An empty table accepts it, but production tables rarely stay empty.`,
+    message: `\`ADD COLUMN ${column} ... NOT NULL\` has no default, so it fails on \`${displayTable(operation)}\` once the table has rows, and app versions still running that insert without \`${operation.columnName}\` fail too. ${fix}, backfill in batches, then enforce (see \`migration-set-not-null-scan\`). An empty table accepts it, but production tables rarely stay empty.`,
     suggestion: `${fix}, backfill in batches, then enforce.`,
     example: {
       before: displaySql(operation.sql),
@@ -132,7 +132,7 @@ export function volatileDefault(operation: MigrationOperation): MigrationFinding
   if (operation.kind !== 'add-column' || !holdsRows(operation)) return null;
   const volatile = volatileDefaultReason(operation);
   if (!volatile) return null;
-  const table = display(operation.table);
+  const table = displayTable(operation);
   const column = display(operation.columnName);
   const setDefault = volatile.call
     ? `then \`ALTER TABLE ${table} ALTER COLUMN ${column} SET DEFAULT ${volatile.call};\` so only new rows get it, and backfill existing rows in batches`
