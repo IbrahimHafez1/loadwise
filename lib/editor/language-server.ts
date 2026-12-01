@@ -463,6 +463,12 @@ function startServer(connection: Connection): void {
   documents.onDidSave(({ document }) => {
     const filename = filenameOf(document.uri);
     if (filename === undefined) return;
+    // Another alias of the file may hold different text, so its saved record no longer matches disk.
+    for (const alias of openUris.get(fileKey(filename)) ?? []) {
+      if (alias === document.uri) continue;
+      pendingDiskChecks.delete(alias);
+      savedVersions.delete(alias);
+    }
     pendingDiskChecks.delete(document.uri);
     savedVersions.set(document.uri, document.version);
     filesChanged([{ filename, type: FileChangeType.Changed }]);
