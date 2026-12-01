@@ -51,10 +51,18 @@ function projectPathFromGitRoot(gitRoot: string, projectRoot: string): string {
 // The block never calls `exit 0`: other tools' blocks may follow it in the same hook.
 function hookBlock(mode: HookMode, projectPath: string): string {
   const onFindings = mode === 'block' ? '|| exit 1' : '|| true';
+  const rootBinary =
+    projectPath === '.'
+      ? undefined
+      : `${projectPath
+          .split('/')
+          .map(() => '..')
+          .join('/')}/${binary}`;
   return [
     blockStart,
     `( cd ${shellDoubleQuote(projectPath)} && if [ -x ${binary} ]; then`,
     `    ${checkCommand} ${onFindings}`,
+    ...(rootBinary ? [`  elif [ -x ${rootBinary} ]; then`, `    ${rootBinary} check --staged ${onFindings}`] : []),
     `  else echo "${toolName}: not installed here, skipped"; fi )` + (mode === 'block' ? ' || exit 1' : ''),
     blockEnd,
   ].join('\n');
