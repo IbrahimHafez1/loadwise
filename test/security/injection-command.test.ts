@@ -198,6 +198,26 @@ test('only field writes before the call change its shell setting, and an unresol
   ]);
 });
 
+test('a write in another function is unresolved, and a spread copies only writes made before it', () => {
+  const source = route(
+    'const shared = { shell: true };',
+    'function run() {',
+    "  spawn('tool', [req.body.value], shared);",
+    '}',
+    'shared.shell = false;',
+    'run();',
+    'const copied = { shell: false };',
+    'const copy = { ...copied };',
+    'copied.shell = true;',
+    "spawn('tool', [req.body.value], copy);",
+    'const early = { shell: false };',
+    'early.shell = true;',
+    'const late = { ...early };',
+    "spawn('tool', [req.body.value], late);",
+  );
+  assert.deepEqual(commandFindings(source), [[22, 'D']]);
+});
+
 test('a literal spread passes its elements in order, so a later element is not the command', () => {
   const source = route("exec(...['echo fixed', { cwd: req.body.dir }]);", "exec(...[req.body.command, { cwd: '/' }]);");
   assert.deepEqual(commandFindings(source), [[10, 'D']]);

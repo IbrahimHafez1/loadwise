@@ -84,26 +84,34 @@ function isShellValue(expression: Expression, context: SecurityRuleContext) {
 
 // The `shell` setting of an options value: true for `{ shell: true }` or `{ shell: '/bin/bash' }`,
 // false when set to anything else, undefined when the options do not set it. A later property,
-// spread or `options.shell = ...` write overrides an earlier one; a write after position `before`
-// (the analyzed call) is ignored, and a write to an unresolved name may have set `shell`, so it
-// disables the setting. `resolving` holds the values on the current path, so a cycle stops without
+// spread or `options.shell = ...` write overrides an earlier one. A write after `before` (the
+// analyzed call, or the spread that copies the value) is ignored when it runs in the same function,
+// and disables the setting when it sits in another function, since source order is not execution
+// order there. A write to an unresolved name may have set `shell`, so it disables the setting too. `resolving` holds the values on the current path, so a cycle stops without
 // hiding a value spread twice.
+function enclosingFunction(node: Node) {
+  return ts.findAncestor(node, (ancestor: Node) => ts.isFunctionLike(ancestor) || ts.isSourceFile(ancestor));
+}
+
 function shellSetting(
   expression: Expression,
   context: SecurityRuleContext,
   resolving: Set<Node>,
-  before: number,
+  before: Node,
 ): boolean | undefined {
   const value = ts.skipOuterExpressions(expression);
   if (resolving.has(value)) return false;
   resolving.add(value);
   try {
-    if (ts.isObjectLiteralExpression(value)) return literalShellSetting(value, context, resolving, before);
+    if (ts.isObjectLiteralExpression(value)) return literalShellSetting(value, context, resolving);
     if (!ts.isIdentifier(value)) return false;
     const initializer = initializerOf(value, context.checker);
     let setting = initializer ? shellSetting(initializer, context, resolving, before) : false;
     for (const { name, assignment } of fieldWritesOf(value, context.checker)) {
-      if (assignment.getStart() >= before) continue;
+      if (assignment.getStart() >= before.getStart()) {
+        if (enclosingFunction(assignment) !== enclosingFunction(before)) setting = false;
+        continue;
+      }
       if (name === 'shell') setting = isShellValue(assignment.right, context);
       else if (name === undefined) setting = false;
     }
@@ -117,12 +125,11 @@ function literalShellSetting(
   options: ObjectLiteralExpression,
   context: SecurityRuleContext,
   resolving: Set<Node>,
-  before: number,
 ): boolean | undefined {
   let setting: boolean | undefined;
   for (const property of options.properties) {
     if (ts.isSpreadAssignment(property)) {
-      setting = shellSetting(property.expression, context, resolving, before) ?? setting;
+      setting = shellSetting(property.expression, context, resolving, property) ?? setting;
       continue;
     }
     const name = staticPropertyName(property.name);
@@ -140,7 +147,7 @@ function literalShellSetting(
 
 function usesShell(args: readonly Expression[], context: SecurityRuleContext) {
   const options = optionsOf(args, context);
-  return options !== undefined && shellSetting(options, context, new Set(), options.getStart()) === true;
+  return options !== undefined && shellSetting(options, context, new Set(), options) === true;
 }
 
 function argumentList(args: readonly Expression[]) {
