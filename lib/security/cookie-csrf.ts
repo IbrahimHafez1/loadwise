@@ -1,3 +1,4 @@
+import { consumesCookieCredential } from './cookie-credentials.js';
 import { importedFrom } from './bindings.js';
 import { ts } from '../performance/engine/compiler.js';
 import { effectiveProperty, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
@@ -64,7 +65,7 @@ function middlewareFactory(argument: Expression, context: SecurityRuleContext) {
 
 interface Mount {
   prefix: string;
-  kind: 'cookie' | 'csrf' | 'csrf-plugin';
+  kind: 'cookie' | 'csrf' | 'csrf-plugin' | 'strict';
 }
 
 function mountedMiddleware(call: CallExpression, method: string, context: SecurityRuleContext): Mount[] {
@@ -75,14 +76,15 @@ function mountedMiddleware(call: CallExpression, method: string, context: Securi
     if (module === '@fastify/csrf-protection' || module === 'fastify-csrf')
       return [{ prefix: '/', kind: 'csrf-plugin' }];
     if (module !== '@fastify/session' && module !== '@fastify/cookie') return [];
-    if (module === '@fastify/session' && strictCookie(call.arguments[1], module)) return [];
+    if (module === '@fastify/session' && strictCookie(call.arguments[1], module))
+      return [{ prefix: '/', kind: 'strict' }];
     return [{ prefix: '/', kind: 'cookie' }];
   }
   const scoped = ts.isStringLiteralLike(first);
   const prefix = scoped ? first.text.replace(/\/$/, '') || '/' : '/';
   return call.arguments.slice(scoped ? 1 : 0).flatMap((argument) => {
     const kind = middlewareFactory(argument, context);
-    return kind === 'cookie' || kind === 'csrf' ? [{ kind, prefix }] : [];
+    return kind === 'cookie' || kind === 'csrf' || kind === 'strict' ? [{ kind, prefix }] : [];
   });
 }
 
@@ -152,18 +154,26 @@ function checkRegistration(
   );
   for (const argument of call.arguments.slice(1, -1)) {
     const kind = middlewareFactory(argument, context);
-    if (kind === 'cookie' || kind === 'csrf') kinds.add(kind);
+    if (kind === 'cookie' || kind === 'csrf' || kind === 'strict') kinds.add(kind);
   }
-  if (!kinds.has('cookie') || kinds.has('csrf') || (kinds.has('csrf-plugin') && fastifyHook(call, app, context)))
+  if (
+    kinds.has('csrf') ||
+    (kinds.has('strict') && !kinds.has('cookie')) ||
+    (kinds.has('csrf-plugin') && fastifyHook(call, app, context))
+  )
     return;
-  if (guardsOnCookieIdentity(call.arguments.at(-1), context)) {
+  if (
+    call.arguments.slice(1).some((argument) => consumesCookieCredential(argument, context.checker)) ||
+    (kinds.has('cookie') && guardsOnCookieIdentity(call.arguments.at(-1), context))
+  ) {
     context.report(
       call,
       'express-cookie-auth-missing-csrf',
-      'This state-changing route gates access on an incoming cookie credential or session identity. Check for CSRF protection before the handler changes state.',
+      'This state-changing route can use an incoming cookie credential or session identity. Check for CSRF protection before the handler changes state.',
     );
     return;
   }
+  if (!kinds.has('cookie')) return;
   context.report(
     call,
     'express-cookie-auth-missing-csrf',

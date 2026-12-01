@@ -308,3 +308,25 @@ test('CSRF findings distinguish incoming credential gates from response cookies 
     ],
   );
 });
+
+test('credential-consuming handlers follow transparent wrappers and direct cookie returns', () => {
+  const source = [
+    "import { Router } from 'express'; const app = Router();",
+    'const wrap = (fn: any) => (req: any, res: any, next: any) => Promise.resolve(fn(req, res, next)).catch(next);',
+    'const drop = (fn: any) => (req: any, res: any) => res.end();',
+    'function current(req: any, mode: boolean) { if (mode) return req.body.token; return req.cookies[sessionKey]; }',
+    'function bodyOnly(req: any) { record(req.cookies.session); return req.body.token; }',
+    "app.post('/logout', wrap(async (req, res) => { const service = new AuthenticationService(); await service.logout(req.cookies[key]); }), respond);",
+    "app.post('/refresh', wrap(async (req, res) => { const service = new AuthenticationService(); const token = current(req, req.body.mode); await service.refresh(token); }));",
+    "app.post('/login', wrap(async (req, res) => { const service = new AuthenticationService(); await service.authenticate(bodyOnly(req)); res.cookie('session', token); }));",
+    "app.post('/no-op', drop(async (req, res) => { const service = new AuthenticationService(); await service.logout(req.cookies[key]); }));",
+  ].join('\n');
+  const found = scan(source, 'express-cookie-auth-missing-csrf');
+  assert.deepEqual(
+    found.map(({ line, contextualReason }) => [line, contextualReason]),
+    [
+      [6, undefined],
+      [7, undefined],
+    ],
+  );
+});
