@@ -157,14 +157,14 @@ function scanFile(
   const pendingBlockingCalls: CallExpression[] | undefined = checker.getSymbolsAtLocations ? [] : undefined;
   const checkTransactionLoop = createTransactionLoopCheck(sourceFile, checker);
   const snapshot = currentSnapshot();
-  const compilerOptions = policy ? program.getCompilerOptions() : undefined;
+  const compilerOptions = program.getCompilerOptions();
   const repeatedCache = new WeakMap<Node, boolean>();
   let hasReviewComments: boolean | undefined;
   const context: PerformanceRuleContext = {
     checker,
     program,
-    strictNullChecks: compilerOptions ? Boolean(compilerOptions.strictNullChecks ?? compilerOptions.strict) : false,
-    verbatimModuleSyntax: compilerOptions ? Boolean(compilerOptions.verbatimModuleSyntax) : false,
+    strictNullChecks: Boolean(compilerOptions?.strictNullChecks ?? compilerOptions?.strict),
+    verbatimModuleSyntax: Boolean(compilerOptions?.verbatimModuleSyntax),
     fireAndForgetNames: new Set(policy?.fireAndForget),
     isRepeated(node: Node) {
       let repeated = repeatedCache.get(node);
