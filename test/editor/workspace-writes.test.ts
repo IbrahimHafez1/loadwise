@@ -109,6 +109,11 @@ test('an alternate dependency directory spelling is ignored only on an equivalen
   assert.equal(classifyChange(root, upperConfig, '', true), aliases ? 'config' : 'ignored');
 });
 
+test('a deleted config spelling is ignored when the directory holds no evidence of case folding', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), '', true), 'ignored');
+});
+
 test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
   const root = tempDirectory(context, 'loadwise-related-');
   const filename = path.join(root, 'orders.ts');

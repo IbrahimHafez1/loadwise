@@ -1,6 +1,6 @@
 // Which files of a workspace folder feed the checkers, and so which changes trigger a rescan.
 import fs from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { dismissalsPath } from './dismissals.js';
 import { isNamedConfigFile } from '../security/files/index.js';
@@ -61,12 +61,18 @@ function samePathSpelling(left: string, right: string): boolean {
   }
 }
 
-// The nearest ancestor with letters in its name shows whether the filesystem folds case.
+// An entry inside the directory with letters in its name shows whether lookups there fold case. A
+// case-sensitive directory can sit inside a case-insensitive parent, so the parent proves nothing.
 function foldsCase(directory: string): boolean {
-  for (let current = directory; current !== path.dirname(current); current = path.dirname(current)) {
-    const base = path.basename(current);
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch {
+    return false;
+  }
+  for (const base of names) {
     const swapped = base === base.toLowerCase() ? base.toUpperCase() : base.toLowerCase();
-    if (swapped !== base) return samePathSpelling(current, path.join(path.dirname(current), swapped));
+    if (swapped !== base) return samePathSpelling(path.join(directory, base), path.join(directory, swapped));
   }
   return false;
 }
