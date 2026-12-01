@@ -25,6 +25,7 @@ import type {
   FunctionExpression,
   Identifier,
   NewExpression,
+  ModuleDeclaration,
   Node,
   ObjectLiteralExpression,
   SourceFile,
@@ -137,6 +138,19 @@ function declaresHoistedVar(root: Node, target: string): boolean {
   return found;
 }
 
+function hasMergedNamespace(declaration: ModuleDeclaration): boolean {
+  const container = declaration.parent;
+  if (!ts.isSourceFile(container) && !ts.isModuleBlock(container) && !ts.isBlock(container)) return false;
+  return container.statements.some(
+    (stmt) =>
+      stmt !== declaration &&
+      ts.isModuleDeclaration(stmt) &&
+      ts.isIdentifier(stmt.name) &&
+      ts.isIdentifier(declaration.name) &&
+      stmt.name.text === declaration.name.text,
+  );
+}
+
 function findLexicalDeclaration(
   identifier: Identifier,
 ): { kind: 'const'; initializer: Expression } | { kind: 'other' } | undefined {
@@ -181,6 +195,8 @@ function findLexicalDeclaration(
         }
       }
       if (ts.isSourceFile(current) && declaresHoistedVar(current, target)) return { kind: 'other' };
+      // Merged namespaces share exported members across blocks, so an outer lookup could pick an unrelated binding.
+      if (ts.isModuleBlock(current) && hasMergedNamespace(current.parent)) return { kind: 'other' };
     } else if (ts.isCatchClause(current) && current.variableDeclaration) {
       if (bindingDeclaresName(current.variableDeclaration.name, target)) return { kind: 'other' };
     }
