@@ -47,6 +47,18 @@ test('session middleware options are checked', () => {
   const cookieSession =
     "import cookieSession from 'cookie-session';\ndeclare const app: any;\napp.use(cookieSession({ name: 'session', secure: false }));";
   assert.equal(defaultFindingsOf(ruleId, cookieSession).length, 1);
+
+  const sameSiteOmitted = `${sessionImport}app.use(session({ cookie: { httpOnly: true, secure: true } }));`;
+  const sameSiteFalse = `${sessionImport}app.use(session({ cookie: { httpOnly: true, secure: true, sameSite: false } }));`;
+  const sameSiteLax = `${sessionImport}app.use(session({ cookie: { httpOnly: true, secure: true, sameSite: 'lax' } }));`;
+  const sameSiteNone = `${sessionImport}app.use(session({ cookie: { httpOnly: true, secure: true, sameSite: 'none' } }));`;
+  for (const code of [sameSiteOmitted, sameSiteFalse]) {
+    const [finding] = findingsOf(ruleId, code);
+    assert.ok(finding?.contextualReason, code);
+    assert.match(finding.message, /without sameSite\./);
+  }
+  assert.equal(findingsOf(ruleId, sameSiteLax).length, 0);
+  assert.equal(findingsOf(ruleId, sameSiteNone).length, 0);
 });
 
 test('cookie.serialize is checked', () => {
