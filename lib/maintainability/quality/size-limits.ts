@@ -7,12 +7,12 @@ import { isVendoredMinified } from '../../shared/analysis/execution-context.js';
 import { defaultLimits } from './limits.js';
 import type { ClassLikeDeclaration, Node, ParameterDeclaration, SignatureDeclaration, SourceFile } from 'typescript';
 import type { LocatedFinding } from '../types/module-graph.js';
-import type { SizeLimits } from '../types/policy.js';
+import type { AnalysisLimits } from '../types/policy.js';
 
 // Lines that hold at least one token, so comments and blank lines are not counted.
-function linesOfCode(sourceFile: SourceFile): number {
+function linesOfCode(sourceFile: SourceFile, root: Node = sourceFile): number {
   const codeLines = new Set<number>();
-  const pending: Node[] = [sourceFile];
+  const pending: Node[] = [root];
   for (let node = pending.pop(); node; node = pending.pop()) {
     if (ts.isJSDoc(node) || node.kind === ts.SyntaxKind.EndOfFileToken) continue;
     const children = node.getChildren(sourceFile);
@@ -65,7 +65,7 @@ function callerSuppliedParameters(node: SignatureDeclaration): ParameterDeclarat
 function checkSizeLimits(
   sourceFile: SourceFile,
   file: string,
-  limits: SizeLimits = defaultLimits,
+  limits: AnalysisLimits = defaultLimits,
   isGenerated?: boolean,
 ): LocatedFinding[] {
   if (
@@ -108,6 +108,15 @@ function checkSizeLimits(
           'large-class',
           `This class has ${count} methods and accessors (limit ${limits.largeClassMembers}). A class this wide usually owns several responsibilities. Group the methods that share state into their own classes and have this one delegate to them.`,
         );
+      } else if (limits.maxClassLines !== undefined) {
+        const lines = linesOfCode(sourceFile, node);
+        if (lines > limits.maxClassLines) {
+          report(
+            node.name ?? node,
+            'large-class',
+            `This class has ${lines} lines of code (limit ${limits.maxClassLines}, comments and blank lines excluded). Split responsibilities into smaller classes.`,
+          );
+        }
       }
       return;
     }
