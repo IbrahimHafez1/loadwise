@@ -3,6 +3,8 @@ import languageClient from 'vscode-languageclient/node';
 import { projectCli } from './project-cli.js';
 
 let client;
+let starting;
+let deactivated = false;
 
 async function configuration(params, token, next) {
   const settings = await next(params, token);
@@ -19,14 +21,17 @@ async function configuration(params, token, next) {
 }
 
 export function activate(context) {
+  deactivated = false;
   function start() {
     if (
+      deactivated ||
       client ||
+      starting ||
       !vscode.workspace.isTrusted ||
       !vscode.workspace.workspaceFolders?.some((folder) => folder.uri.scheme === 'file')
     )
-      return;
-    client = new languageClient.LanguageClient(
+      return starting;
+    const candidate = new languageClient.LanguageClient(
       'loadwise',
       'Loadwise',
       {
@@ -39,16 +44,48 @@ export function activate(context) {
         middleware: { workspace: { configuration } },
       },
     );
-    return client.start();
+    const promise = Promise.resolve(candidate.start())
+      .then(
+        async () => {
+          if (deactivated) {
+            await candidate.stop();
+            return;
+          }
+          client = candidate;
+        },
+        (error) => {
+          client = undefined;
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (starting === promise) starting = undefined;
+      });
+    starting = promise;
+    return promise;
   }
+  const retryStart = () => {
+    start()?.catch(() => {});
+  };
   context.subscriptions.push(
-    vscode.workspace.onDidChangeWorkspaceFolders(start),
-    vscode.workspace.onDidGrantWorkspaceTrust(start),
+    vscode.workspace.onDidChangeWorkspaceFolders(retryStart),
+    vscode.workspace.onDidGrantWorkspaceTrust(retryStart),
   );
   return start();
 }
 
 export async function deactivate() {
-  await client?.stop();
+  deactivated = true;
+  const active = client;
   client = undefined;
+  const pending = starting;
+  starting = undefined;
+  if (pending) {
+    try {
+      await pending;
+    } catch {
+      // Startup failed; nothing to stop.
+    }
+  }
+  await active?.stop();
 }
