@@ -525,3 +525,18 @@ test('uninstalled workspace package subpaths resolve directory index.jsx and ind
   assert.deepEqual(summary(findings), ['unreferenced-file packages/ui/src/missing/index.jsx']);
   assert.match(findings[0].contextualReason ?? '', /could not be resolved/);
 });
+
+test('uninstalled workspace package directory indexes prefer index.js over index.mts', async () => {
+  const findings = await scanProject({
+    'package.json': '{"workspaces":["packages/*","apps/*"]}',
+    'packages/ui/package.json': '{"name":"@acme/ui"}',
+    'packages/ui/src/widget/index.js': 'export const Widget = () => null;',
+    'packages/ui/src/widget/index.mts': 'export const Other = () => null;',
+    'apps/web/package.json': '{"main":"src/index.ts"}',
+    'apps/web/src/index.ts': ["import { Widget } from '@acme/ui/widget';", 'export const app = [Widget];'].join('\n'),
+  });
+  assert.deepEqual(
+    summary(findings).filter((finding) => finding.includes('index.js')),
+    [],
+  );
+});
