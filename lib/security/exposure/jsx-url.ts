@@ -157,31 +157,21 @@ function protocolBinding(node: Expression, context: SecurityRuleContext) {
   return input && ts.isIdentifier(input) ? declarationsOf(input, context)[0] : undefined;
 }
 
-function dotProtocolBindings(condition: Expression, context: SecurityRuleContext) {
-  const bindings = new Set<Node>();
-  const visit = (node: Node) => {
-    if (ts.isPropertyAccessExpression(node)) {
-      const binding = protocolBinding(node, context);
-      if (binding) bindings.add(binding);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(condition);
-  return bindings;
-}
-
-function approvedBracketProtocolBinding(condition: Expression, context: SecurityRuleContext) {
+function approvedProtocol(condition: Expression, context: SecurityRuleContext) {
   const comparison = unwrap(condition);
-  if (!ts.isBinaryExpression(comparison) || comparison.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
+  if (!ts.isBinaryExpression(comparison)) return;
+  const operator = comparison.operatorToken.kind;
+  if (operator !== ts.SyntaxKind.EqualsEqualsEqualsToken && operator !== ts.SyntaxKind.ExclamationEqualsEqualsToken)
     return;
 
-  const comparedBinding = (member: Expression, protocol: Expression) => {
-    const access = unwrap(member);
-    const scheme = unwrap(protocol);
-    if (!ts.isElementAccessExpression(access) || !ts.isStringLiteralLike(scheme)) return;
-    if (scheme.text === 'http:' || scheme.text === 'https:') return protocolBinding(access, context);
+  const comparedBinding = (member: Expression, literal: Expression) => {
+    const scheme = unwrap(literal);
+    if (ts.isStringLiteralLike(scheme) && (scheme.text === 'http:' || scheme.text === 'https:'))
+      return protocolBinding(unwrap(member), context);
   };
-  return comparedBinding(comparison.left, comparison.right) ?? comparedBinding(comparison.right, comparison.left);
+  const binding =
+    comparedBinding(comparison.left, comparison.right) ?? comparedBinding(comparison.right, comparison.left);
+  return binding && { binding, onTrue: operator === ts.SyntaxKind.EqualsEqualsEqualsToken };
 }
 
 function isGlobalUrl(callee: Expression, context: SecurityRuleContext) {
@@ -195,18 +185,14 @@ function conditionalLeadSource(
   context: SecurityRuleContext,
   next: (part: Expression) => string | undefined,
 ) {
-  const dotBindings = dotProtocolBindings(node.condition, context);
-  const bracketBinding = approvedBracketProtocolBinding(node.condition, context);
-  const branchBinding = (branch: Expression) => {
+  const guard = approvedProtocol(node.condition, context);
+  function branchSource(branch: Expression, truth: boolean) {
     const value = unwrap(branch);
-    return ts.isIdentifier(value) ? declarationsOf(value, context)[0] : undefined;
-  };
-
-  const trueBinding = branchBinding(node.whenTrue);
-  const trueGuarded = trueBinding !== undefined && (dotBindings.has(trueBinding) || trueBinding === bracketBinding);
-  const whenTrue = trueGuarded ? undefined : next(node.whenTrue);
-  const falseBinding = branchBinding(node.whenFalse);
-  return whenTrue ?? (falseBinding !== undefined && dotBindings.has(falseBinding) ? undefined : next(node.whenFalse));
+    if (guard?.onTrue === truth && ts.isIdentifier(value) && declarationsOf(value, context)[0] === guard.binding)
+      return;
+    return next(branch);
+  }
+  return branchSource(node.whenTrue, true) ?? branchSource(node.whenFalse, false);
 }
 
 function templateLeadSource(
