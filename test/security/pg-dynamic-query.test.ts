@@ -262,8 +262,13 @@ test('bound numeric placeholder lists from built-in Array.from or map are allowe
       await pool.query(\`SELECT * FROM items WHERE id IN (\${markers})\`); // report
       await pool.query(\`SELECT * FROM items WHERE id IN (\${buildMarkers(ids.length)})\`, ids); // report
       await pool.query(\`SELECT * FROM items WHERE id IN (\${ids.map((id) => '$' + id).join(', ')})\`, ids); // report
+    }
+    function shadowed(Array: { from(source: object, mapper: unknown): string[] }) {
+      return pool.query(\`SELECT * FROM items WHERE id IN (\${Array.from({ length: 1 }, () => '$1').join(', ')})\`, ids); // report
     }`;
-  const reported = lint(source, files).map((finding: Finding) => finding.line);
-  const marked = source.split('\n').flatMap((line, index) => (line.endsWith('// report') ? [index + 1] : []));
+  const reported = lint(source, files).map((finding: Finding) => [finding.ruleId, finding.line]);
+  const marked = source
+    .split('\n')
+    .flatMap((line, index) => (line.endsWith('// report') ? [['pg-dynamic-query-text', index + 1]] : []));
   assert.deepEqual(reported, marked);
 });

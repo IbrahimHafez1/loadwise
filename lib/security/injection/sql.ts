@@ -157,7 +157,7 @@ function isPlaceholderList(node: Expression, call: CallExpression, context: Plac
   if (method === 'from' && list.arguments.length === 2) {
     const receiver = receiverOf(list);
     const root = receiver && ts.skipOuterExpressions(receiver);
-    if (root && ts.isIdentifier(root) && root.text === 'Array') {
+    if (root && ts.isIdentifier(root) && root.text === 'Array' && isBuiltInArrayFrom(list, root, context)) {
       return isFixedPlaceholderCallback(list.arguments[1], call, context);
     }
   }
@@ -172,6 +172,13 @@ function isBuiltInArrayReceiver(list: CallExpression, context: PlaceholderContex
   if (!ts.isPropertyAccessExpression(list.expression)) return false;
   const method = context.checker.getSymbolAtLocation(list.expression.name);
   return !method?.declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile);
+}
+
+// A project-declared `Array` or `from` can return runtime text without calling its callback.
+function isBuiltInArrayFrom(list: CallExpression, array: Identifier, context: PlaceholderContext) {
+  const isProjectDeclared = (symbol: ReturnType<PlaceholderContext['checker']['getSymbolAtLocation']>) =>
+    symbol?.declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile);
+  return !isProjectDeclared(context.checker.getSymbolAtLocation(array)) && isBuiltInArrayReceiver(list, context);
 }
 
 // Any identifier with the same text counts as a use, shadowed or not, so the answer errs towards
