@@ -469,7 +469,7 @@ function checkCall(node: CallExpression, context: SecurityRuleContext) {
   // A cap keeps polynomial work small, but exponential backtracking is already catastrophic at a
   // few dozen characters, so a cut such as `slice(0, 254)` does not make it safe.
   if (!kind || (kind === 'polynomial' && isTruncated(parts.subject))) return;
-  const trace = context.taint.trace(parts.subject, 'regex');
+  const trace = context.taint.trace(parts.subject, 'regex-subject');
   if (trace) return reportTraced(context, node, ruleId, message(trace.label, kind), trace);
   const parameterName = parameterSubjectName(parts.subject, context.checker);
   if (parameterName) {

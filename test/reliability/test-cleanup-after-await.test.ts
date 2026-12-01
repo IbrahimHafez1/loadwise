@@ -19,6 +19,30 @@ function findings(source: string, file = 'test/suite.test.ts') {
 
 const spawnImport = "import { spawn } from 'node:child_process';\n";
 
+test('reports cleanup after a rejecting wait when the test call has timeout or options arguments', () => {
+  const body = 'async () => { const server = http.createServer().listen(0); await ready(); server.close(); }';
+  const tests = [
+    ['@jest/globals', `test('serves', ${body}, 10_000)`],
+    ['vitest', `test('serves', ${body}, 10_000)`],
+    ['vitest', `test('serves', ${body}, {timeout: 10_000})`],
+    ['vitest', `test('serves', {timeout: 10_000}, ${body})`],
+    ['node:test', `test('serves', {timeout: 10_000}, ${body})`],
+  ];
+  for (const [runner, call] of tests) {
+    const source = `import {test} from '${runner}';\nimport http from 'node:http';\n${call};`;
+    const expectedColumn = call.indexOf('server.close()') + 1;
+    assert.deepEqual(
+      findings(source).map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [[ruleId, 3, expectedColumn]],
+      source,
+    );
+    const safe = source.replace('await ready(); server.close();', 'try { await ready(); } finally { server.close(); }');
+    assert.deepEqual(findings(safe), [], safe);
+  }
+  const unrelated = `import http from 'node:http'; declare function test(name: string, run: () => Promise<void>, timeout: number): void; test('serves', ${body}, 10_000);`;
+  assert.deepEqual(findings(unrelated), []);
+});
+
 test('reports cleanup reached only after an await in the test', () => {
   const tests = [
     spawnImport +

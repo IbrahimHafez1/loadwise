@@ -176,8 +176,16 @@ function summarizeVulnerability(vulnerability: OsvRecord): OsvVulnerability {
     withdrawn: Boolean(vulnerability.withdrawn),
     severity: vulnerability.severity ?? [],
     databaseSeverity: vulnerability.database_specific?.severity,
-    affected: (vulnerability.affected ?? []).flatMap(({ package: affectedPackage, ranges }) =>
-      affectedPackage?.ecosystem === 'npm' ? [{ name: affectedPackage.name, ranges: ranges ?? [] }] : [],
+    affected: (vulnerability.affected ?? []).flatMap(({ package: affectedPackage, ranges, versions }) =>
+      affectedPackage?.ecosystem === 'npm'
+        ? [
+            {
+              name: affectedPackage.name,
+              ranges: ranges === undefined ? [] : ranges,
+              versions: versions === undefined ? [] : versions,
+            },
+          ]
+        : [],
     ),
   };
 }

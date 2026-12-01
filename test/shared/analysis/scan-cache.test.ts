@@ -351,3 +351,41 @@ for (const configName of ['tsconfig.json', 'jsconfig.json']) {
     assert.deepEqual(delta(before), { hits: 3, misses: 3, bypasses: 0 });
   });
 }
+
+test('a nested tsconfig base outside Git invalidates a cached accessibility report', async (context) => {
+  isolateCache(context);
+  const shared = project(context, { git: false });
+  const root = path.join(shared, 'caller');
+  fs.mkdirSync(root);
+  spawnSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ extends: '../base.json' }));
+  fs.writeFileSync(path.join(shared, 'base.json'), JSON.stringify({ extends: ['./inputs.json'] }));
+  fs.writeFileSync(path.join(root, 'good.tsx'), 'export const icon = <img alt="Icon" src="icon" />;');
+  fs.writeFileSync(path.join(root, 'bad.tsx'), 'export const icon = <img src="icon" />;');
+  const selectFile = (name: string) =>
+    fs.writeFileSync(
+      path.join(shared, 'inputs.json'),
+      JSON.stringify({
+        compilerOptions: { jsx: 'preserve' },
+        files: ['caller/' + name],
+      }),
+    );
+  const scan = () => runChecker(['a11y', '-p', '.', '--json'], root);
+
+  selectFile('good.tsx');
+  const before = counts();
+  const clean = await scan();
+  assert.equal(clean.code, 0, clean.stderr);
+  assert.deepEqual(JSON.parse(clean.stdout).findings, []);
+  assert.deepEqual(await scan(), clean);
+  selectFile('bad.tsx');
+  const changed = await scan();
+  assert.equal(JSON.parse(changed.stdout).findings[0]?.ruleId, 'a11y-img-missing-alt', changed.stderr);
+  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
+  process.env.LOADWISE_NO_CACHE = '1';
+  try {
+    assert.deepEqual(await scan(), changed);
+  } finally {
+    delete process.env.LOADWISE_NO_CACHE;
+  }
+});

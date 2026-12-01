@@ -4,6 +4,7 @@ import type { ImpactLevel } from '../shared/types.js';
 // TypeScript pass; HTML files and Vue, Svelte and Angular templates are read as markup files beside it.
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const knownRules: ReadonlySet<string> = new Set([
+  'a11y-aria-hidden-focus',
   'a11y-button-missing-type',
   'a11y-clickable-non-interactive',
   'a11y-heading-level-skipped',
@@ -21,6 +22,7 @@ const knownRules: ReadonlySet<string> = new Set([
 
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const impactByRule: Readonly<Record<string, ImpactLevel>> = {
+  'a11y-aria-hidden-focus': 'high',
   'a11y-button-missing-type': 'medium',
   'a11y-clickable-non-interactive': 'high',
   'a11y-heading-level-skipped': 'low',
@@ -38,6 +40,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
 
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const descriptionByRule: Readonly<Record<string, string>> = {
+  'a11y-aria-hidden-focus': 'A control in the Tab order is hidden from assistive technology by aria-hidden.',
   'a11y-button-missing-type':
     'A button associated with a form has a click handler but no explicit type, so clicking it can also submit the form.',
   'a11y-clickable-non-interactive':

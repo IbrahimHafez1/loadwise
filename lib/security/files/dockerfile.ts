@@ -57,19 +57,67 @@ interface DockerStage {
   instructions: DockerInstruction[];
 }
 
+interface HeredocDelimiter {
+  name: string;
+  stripTabs: boolean;
+}
+
+function heredocDelimiters(instruction: DockerInstruction): HeredocDelimiter[] {
+  if (!instruction.args.includes('<<')) return [];
+  const command = instruction.name === 'ONBUILD' ? instruction.args : instruction.name + ' ' + instruction.args;
+  if (!/^(?:COPY|ADD|RUN)\s/i.test(command)) return [];
+  const delimiters: HeredocDelimiter[] = [];
+  // Inspect whole shell words: a quoted or escaped "<<EOF" argument is literal text.
+  const words = command.matchAll(/(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/g);
+  for (const [word] of words) {
+    // BuildKit also joins a bare << operator with the following delimiter word.
+    const token = /^\d*<<$/.test(word) ? word + (words.next().value?.[0] ?? '') : word;
+    const marker = /^\d*<<(-?)([^<]+)$/.exec(token);
+    if (!marker) continue;
+    const name = marker[2].replaceAll(
+      /'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/g,
+      (_match, single: string | undefined, double: string | undefined, escaped: string | undefined) =>
+        single ?? double?.replaceAll(/\\(["\\$])/g, '$1') ?? escaped ?? '',
+    );
+    delimiters.push({ name, stripTabs: marker[1] === '-' });
+  }
+  return delimiters;
+}
+
 function logicalInstructions(text: string) {
   const instructions: DockerInstruction[] = [];
   let pending: { line: number; text: string } | undefined;
+  let delimiters: HeredocDelimiter[] = [];
+  let nextDelimiter = 0;
+  let escape = '\\';
+  let readingDirectives = true;
   text.split(/\r?\n/).forEach((rawLine, index) => {
+    const delimiter = delimiters[nextDelimiter];
+    if (delimiter) {
+      if ((delimiter.stripTabs ? rawLine.replace(/^\t+/, '') : rawLine) === delimiter.name) nextDelimiter++;
+      return;
+    }
     const trimmed = rawLine.trim();
+    if (readingDirectives) {
+      const directive = /^#\s*(syntax|escape|check)\s*=\s*(.+)$/i.exec(trimmed);
+      readingDirectives = Boolean(directive);
+      if (directive?.[1].toLowerCase() === 'escape' && ['\\', '`'].includes(directive[2])) {
+        escape = directive[2];
+      }
+    }
     if (trimmed.startsWith('#') || (!trimmed && !pending)) return;
-    const continued = trimmed.endsWith('\\');
+    const continued = trimmed.endsWith(escape) && trimmed.at(-2) !== escape;
     const content = continued ? trimmed.slice(0, -1) : trimmed;
     if (pending) pending.text += ' ' + content;
     else pending = { line: index + 1, text: content };
     if (continued) return;
     const match = /^(\w+)\s*(.*)$/.exec(pending.text);
-    if (match) instructions.push({ line: pending.line, name: match[1].toUpperCase(), args: match[2] });
+    if (match) {
+      const instruction = { line: pending.line, name: match[1].toUpperCase(), args: match[2] };
+      instructions.push(instruction);
+      delimiters = heredocDelimiters(instruction);
+      nextDelimiter = 0;
+    }
     pending = undefined;
   });
   return instructions;
@@ -223,4 +271,24 @@ function checkDockerfile(file: string, text: string): FileFinding[] {
     .map((finding) => ({ column: 1, ...finding, ...(contextualReason && { contextualReason }) }));
 }
 
-export { checkDockerfile, isDockerfile };
+// Reuse only a numeric identity explicitly selected in this stage, without changing subsequent build steps.
+function previousNumericUser(text: string, rootLine: number): string | undefined {
+  const final = parseStages(logicalInstructions(text)).at(-1);
+  if (!final) return;
+  const index = final.instructions.findIndex(
+    (instruction) => instruction.line === rootLine && instruction.name === 'USER',
+  );
+  if (
+    index < 0 ||
+    final.instructions
+      .slice(index + 1)
+      .some(({ name }) => !['CMD', 'ENTRYPOINT', 'LABEL', 'EXPOSE', 'HEALTHCHECK', 'STOPSIGNAL'].includes(name))
+  )
+    return;
+  const user = final.instructions.slice(0, index).findLast(({ name }) => name === 'USER')?.args;
+  if (!user || !/^[1-9]\d*(?::(?:0|[1-9]\d*))?$/.test(user)) return;
+  const maxId = 2 ** 32 - 2;
+  return user.split(':').every((id) => Number(id) <= maxId) ? user : undefined;
+}
+
+export { checkDockerfile, isDockerfile, previousNumericUser };
