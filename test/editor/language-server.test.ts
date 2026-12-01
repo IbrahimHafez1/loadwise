@@ -904,8 +904,8 @@ test('partial checker output publishes healthy findings and surfaces skipped cov
     client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
     await until(() => client.logs().some((line) => line.includes(message)), message);
     assert.equal(hasFinding(), false);
+    result(0, JSON.stringify({ findings }), '');
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
+    await until(hasFinding, 'the complete report recovers after ' + message);
   }
-  result(0, JSON.stringify({ findings }), '');
-  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
-  await until(hasFinding, 'the recovered complete report');
 });
