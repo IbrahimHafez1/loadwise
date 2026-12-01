@@ -564,6 +564,34 @@ function createTaint(program: ProgramAdapter): TaintApi {
     return false;
   }
 
+  // True when an unconditional write to the same field runs earlier in the loop body than the read,
+  // so every iteration's read sees that write rather than the previous iteration's loop-carried one.
+  function overwrittenBeforeReadInLoop(
+    writes: { path: (string | undefined)[]; assignment: BinaryExpression }[],
+    carried: { path: (string | undefined)[]; assignment: BinaryExpression },
+    declaration: VariableDeclaration,
+    use: Node,
+  ): boolean {
+    const loop = ts.findAncestor(
+      use,
+      (node: Node) =>
+        ts.isIterationStatement(node, false) &&
+        node.pos <= carried.assignment.pos &&
+        carried.assignment.end <= node.end,
+    );
+    return writes.some(
+      ({ path, assignment }) =>
+        assignment !== carried.assignment &&
+        path.length === carried.path.length &&
+        path.every((name, index) => name !== undefined && name === carried.path[index]) &&
+        loop !== undefined &&
+        loop.pos <= assignment.pos &&
+        assignment.end <= use.pos &&
+        alwaysOverwrites(assignment, declaration) &&
+        enclosesWithoutCallback(assignment.parent.parent, use),
+    );
+  }
+
   function withFieldWrites(
     initial: TaintResult | undefined,
     declaration: VariableDeclaration,
@@ -588,9 +616,11 @@ function createTaint(program: ProgramAdapter): TaintApi {
     let result = initial;
     if (result?.unknownObjectField && result.cleanObjectFields?.size && mayEscape())
       result = { ...result, cleanObjectFields: undefined };
-    for (const { path, assignment } of fieldWritesTo(declaration, scope, checker)) {
+    const writes = fieldWritesTo(declaration, scope, checker);
+    for (const { path, assignment } of writes) {
       const sequential = alwaysOverwrites(assignment, declaration);
       const loopCarried = loopCarriedBeforeInitializer(declaration, assignment, use);
+      if (loopCarried && overwrittenBeforeReadInLoop(writes, { path, assignment }, declaration, use)) continue;
       if (
         sequential &&
         assignment.pos >= use.end &&
