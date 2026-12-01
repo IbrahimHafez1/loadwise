@@ -20,6 +20,8 @@ const scriptTypes = new Set([
   'text/ecmascript',
   'application/ecmascript',
 ]);
+// A trailing slash closes the tag only after whitespace, a closing quote or the tag name; in `a=b/` it belongs to the unquoted value.
+const selfClosingDelimiter = /(?:^|[\s"'])\/$/;
 const localSource = /^(?!\/)[\w./-]+\.[cm]?[jt]sx?$/i;
 
 function parseAttributes(text: string): Map<string, string> {
@@ -51,7 +53,7 @@ function htmlScriptEntries(text = ''): string[] {
       if (inert.at(-1) === name) inert.pop();
       continue;
     }
-    const isSelfClosingForeign = foreignSelfClosingTags.has(name) && attributes.trimEnd().endsWith('/');
+    const isSelfClosingForeign = foreignSelfClosingTags.has(name) && selfClosingDelimiter.test(attributes.trimEnd());
     if (inertTags.has(name) && !isSelfClosingForeign) inert.push(name);
     if (name === 'plaintext') break;
     if (!inert.length && (name === 'base' || name === 'script')) {

@@ -519,6 +519,11 @@ test('HTML scripts following self-closing <svg/> or <math/> stay reachable while
     htmlScriptEntries('<svg><script src="inside-svg.js"></script></svg><script src="outside.js"></script>'),
     ['outside.js'],
   );
+  assert.deepEqual(htmlScriptEntries('<svg data-icon=icons /><script src="a.js"></script>'), ['a.js']);
+  assert.deepEqual(
+    htmlScriptEntries('<svg data-icon=icons/><base href="/ignored"></base></svg><script src="app.js"></script>'),
+    ['app.js'],
+  );
 
   const findings = await scanProject({
     'package.json': '{"main":"src/index.ts"}',
