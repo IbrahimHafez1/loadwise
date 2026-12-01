@@ -119,6 +119,26 @@ test('the slash command reviews candidates before targeted fixes and checks alre
   assert.match(command, /review-marked and manual findings even when none are manual/);
 });
 
+test('an unreadable optional Angular marker leaves the ordinary source checks active', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const probe = path.join(root, 'deny-marker.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+    const fs = require('node:fs');
+    const read = fs.readFileSync;
+    fs.readFileSync = function(file, ...args) {
+      if (file === ${JSON.stringify(path.join(root, 'src/a.ts'))}) throw Error('marker unreadable');
+      return read.call(this, file, ...args);
+    };`,
+  );
+  const result = runHook(root, 'src/a.ts', {
+    NODE_OPTIONS: '--require ' + JSON.stringify(probe.replaceAll('\\', '/')),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).reason, /#abc123 array-repeated-find/);
+});
+
 test('the edit hook reports missing image text in Angular inline templates from TypeScript files', (context) => {
   const cli = path.join(repositoryRoot, 'dist/bin/loadwise.js');
   const root = makeProject(

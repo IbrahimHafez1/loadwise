@@ -104,6 +104,15 @@ function sourceFindings(local, relativeFile, safeRelativeFile, deadline) {
   ];
 }
 
+function hasInlineTemplate(filename) {
+  try {
+    return fs.readFileSync(filename, 'utf8').includes('@Component');
+  } catch {
+    // Each source checker can report its own coverage even if the optional template probe fails.
+    return false;
+  }
+}
+
 function main() {
   const input = JSON.parse(readStdin());
   const filePath = input?.tool_input?.file_path;
@@ -129,8 +138,7 @@ function main() {
   const deadline = Date.now() + timeoutMs;
   // Match the accessibility analyzer's inline Angular template prefilter for script extensions.
   const checkAccessibility =
-    ACCESSIBILITY_EXTENSIONS.has(extension) ||
-    (isSourceFile && fs.readFileSync(absoluteFile, 'utf8').includes('@Component'));
+    ACCESSIBILITY_EXTENSIONS.has(extension) || (isSourceFile && hasInlineTemplate(absoluteFile));
   const findings = [
     ...(isSourceFile ? sourceFindings(local, relativeFile, safeRelativeFile, deadline) : []),
     ...(checkAccessibility
