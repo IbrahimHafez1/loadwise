@@ -28,7 +28,7 @@ const CACHE_NAME = /(?:cache|memo|lookup)s?$/i;
 // Name parts that mark a key as coming from a request, a tenant or a user, so its space grows with
 // traffic.
 const REQUEST_KEY_PARTS = new Set(
-  'id ids uuid tenant user userid workspace workspaceid session email slug token req request args input params query body'.split(
+  'id ids uuid tenant user userid workspace workspaceid session email slug token req request args input params query body locale lang language'.split(
     ' ',
   ),
 );

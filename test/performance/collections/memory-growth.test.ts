@@ -253,3 +253,34 @@ test('module cache evidence follows the binding across same-named properties and
   assert.deepEqual(cacheFindings(source + 'export { userCache as sharedCache };'), []);
   assert.equal(cacheFindings(source + 'export const exposed = { userCache };').length, 0);
 });
+
+test('unbounded locale key is firm on server even when resource lookup is normalized', () => {
+  const unbounded = cacheFindings(`type SupportedLocale = 'en' | 'fr';
+declare function normalizeLocale(input: string): SupportedLocale;
+declare function loadBundle(locale: SupportedLocale, ns: string): object;
+const i18nCache = new Map<string, object>();
+export function getTranslator(locale: string, ns: string) {
+  const key = \`\${locale}:\${ns}\`;
+  const hit = i18nCache.get(key);
+  if (hit) return hit;
+  const bundle = loadBundle(normalizeLocale(locale), ns);
+  i18nCache.set(key, bundle);
+  return bundle;
+}`);
+  assert.equal(unbounded.length, 1);
+  assert.equal(unbounded[0].contextualReason, undefined);
+
+  const bounded = cacheFindings(`type SupportedLocale = 'en' | 'fr';
+declare function normalizeLocale(input: string): SupportedLocale;
+declare function loadBundle(locale: SupportedLocale): object;
+const i18nCache = new Map<SupportedLocale, object>();
+export function getTranslator(locale: string) {
+  const normalized = normalizeLocale(locale);
+  const hit = i18nCache.get(normalized);
+  if (hit) return hit;
+  const bundle = loadBundle(normalized);
+  i18nCache.set(normalized, bundle);
+  return bundle;
+}`);
+  assert.deepEqual(bounded, []);
+});
