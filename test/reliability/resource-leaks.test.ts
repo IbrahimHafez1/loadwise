@@ -425,7 +425,21 @@ test('interval-not-cleared stays active for type-only framework imports', () => 
     '  componentDidMount() { setInterval(poll, 1000); }',
     '}',
   );
-  assert.deepEqual(ruleIds(wholeTypeImport), ['interval-not-cleared']);
-  assert.deepEqual(ruleIds(inlineTypeImport), ['interval-not-cleared']);
+  const emptyImport = lines(
+    "import {} from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start() { this.timer = setInterval(poll, 1000); }',
+    '}',
+  );
+  for (const source of [wholeTypeImport, inlineTypeImport]) {
+    const [finding, ...rest] = scan(source);
+    assert.equal(rest.length, 0);
+    assert.equal(finding.ruleId, 'interval-not-cleared');
+    assert.equal(finding.line, 5);
+    assert.equal(finding.column, 37);
+  }
   assert.deepEqual(ruleIds(runtimeLifecycle), []);
+  assert.deepEqual(ruleIds(emptyImport), []);
 });

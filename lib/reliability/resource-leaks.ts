@@ -225,7 +225,8 @@ function isRuntimeImport(statement: ImportDeclaration): boolean {
   const bindings = clause.namedBindings;
   if (!bindings) return false;
   if (ts.isNamespaceImport(bindings)) return true;
-  return bindings.elements.some((element) => !element.isTypeOnly);
+  // An empty `import {}` is kept at runtime under verbatimModuleSyntax.
+  return bindings.elements.length === 0 || bindings.elements.some((element) => !element.isTypeOnly);
 }
 
 function importsModule(sourceFile: SourceFile, matches: (moduleName: string) => boolean): boolean {
