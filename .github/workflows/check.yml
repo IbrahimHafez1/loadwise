@@ -21,9 +21,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
+      serial: ${{ steps.scope.outputs.serial }}
       build-vsix: ${{ steps.scope.outputs.build-vsix }}
       full-matrix: ${{ steps.scope.outputs.full-matrix }}
       macos: ${{ steps.scope.outputs.macos }}
@@ -37,13 +39,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          # This run counts as one. Four pull requests fill the hosted runners with their parallel jobs.
+          BUSY_ACTIVE_RUNS: 5
         run: |
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
             echo "build-vsix=true" >> "$GITHUB_OUTPUT"
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
             echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "serial=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          # GitHub starts jobs in the order they were queued. When many pull requests arrive together, parallel jobs
+          # leave each one waiting behind all the others for its last job. A busy queue therefore runs the tests
+          # inside the job that reports the result, so pull requests finish one after another.
+          active_runs=0
+          for status in queued in_progress; do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?status=$status&per_page=1" --jq .total_count) || count=0
+            active_runs=$((active_runs + count))
+          done
+          if ((active_runs > BUSY_ACTIVE_RUNS)); then
+            echo "serial=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$active_runs check runs are active; running this pull request's tests in one job."
+          else
+            echo "serial=false" >> "$GITHUB_OUTPUT"
           fi
 
           # Read labels live: a re-run replays the original event, which would miss a label added since. Reacting to
@@ -89,9 +109,11 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
 
-  # Fast PR baseline: Ubuntu + Node 24 shards run on every push and pull request.
+  # Ubuntu + Node 24 shards run on every push and pull request, unless a busy queue moves them into `passed`.
   check:
     name: tests (ubuntu-latest, node 24, shard ${{ matrix.shard }}/3)
+    needs: lint
+    if: needs.lint.outputs.serial != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -199,7 +221,7 @@ jobs:
   native-engine:
     name: performance tests on the native engine
     needs: lint
-    if: needs.lint.outputs.docs-only != 'true'
+    if: needs.lint.outputs.docs-only != 'true' && needs.lint.outputs.serial != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -223,6 +245,8 @@ jobs:
     needs: lint
     if: needs.lint.outputs.build-vsix != 'false'
     uses: ./.github/workflows/editor-package.yml
+    with:
+      macos: ${{ needs.lint.outputs.macos != 'false' }}
 
   # The one check the main branch requires, so jobs can be added, split or renamed without editing the ruleset.
   passed:
@@ -230,7 +254,7 @@ jobs:
     if: always()
     needs: [lint, check, check-compat, macos, native-engine, editor-package]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     steps:
       - name: Verify required job results
         env:
@@ -241,8 +265,10 @@ jobs:
           const outputs = results.lint.outputs ?? {};
           const skipEditor = outputs['build-vsix'] === 'false';
           const skipFullMatrix = outputs['full-matrix'] === 'false';
-          const skipNative = outputs['docs-only'] === 'true';
+          const serial = outputs.serial === 'true';
+          const skipNative = outputs['docs-only'] === 'true' || serial;
           const skippedWhen = {
+            check: serial,
             'editor-package': skipEditor,
             'check-compat': skipFullMatrix,
             macos: outputs.macos === 'false',
@@ -253,3 +279,37 @@ jobs:
             if (result !== expected) throw new Error(`${job}: expected ${expected}, received ${result}`);
           }
           NODE
+      # The remaining steps are the `check` and `native-engine` jobs, run here while the queue is busy.
+      - if: needs.lint.outputs.serial == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - if: needs.lint.outputs.serial == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - if: needs.lint.outputs.serial == 'true'
+        run: npm ci
+      - id: build
+        if: needs.lint.outputs.serial == 'true'
+        run: npm run build
+      - name: Smoke-test the installed tarball
+        if: needs.lint.outputs.serial == 'true'
+        run: |
+          if git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json ':(top,glob)tsconfig*.json'             scripts/pack-smoke.ts .github/workflows/check.yml bin/ lib/performance/vendor/ plugin/ polyglot/; then
+            echo "::notice::No packaging inputs changed; skipping the package smoke test."
+          else
+            node dist/scripts/pack-smoke.js
+          fi
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node dist/scripts/run-tests.js
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.lint.outputs.docs-only != 'true' }}
+        run: >-
+          node --import ./dist/test/manual-session.js --test --test-concurrency=2
+          dist/test/performance/*.test.js dist/test/performance/*/*.test.js
+          dist/test/shared/analysis/ast-semantics.test.js
+          dist/test/reliability/switch-exhaustive.test.js
+          dist/test/reliability/cli.test.js
+        env:
+          PERF_CHECK_TEST_NATIVE: '1'
