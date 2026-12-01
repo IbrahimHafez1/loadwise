@@ -88,8 +88,11 @@ test('the native engine classifies the same full-project schema fixture', (conte
     'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
   };
   for (const engine of ['native', 'js']) {
-    const [finding] = scanFixture(context, { engine, extra, discover: true });
-    assert.match(reasonOf(finding), /schema-generation branch/);
+    const findings = scanFixture(context, { engine, extra, discover: true });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].file, 'schema.ts');
+    assert.equal(findings[0].line, 4);
+    assert.match(reasonOf(findings[0]), /schema-generation branch/);
   }
 });
 
