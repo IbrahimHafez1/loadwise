@@ -135,7 +135,7 @@ function serverCapabilities(): InitializeResult['capabilities'] {
 function startServer(connection: Connection): void {
   const documents = new TextDocuments(TextDocument);
   let openSnapshots = new WeakMap<TextDocument, EditorDocument>();
-  const openUris = new Map<string, string>();
+  const openUris = new Map<string, string[]>();
   const savedVersions = new Map<string, number>();
   const pendingDiskChecks = new Map<string, number>();
   const folders = new Map<string, FolderState>();
@@ -154,32 +154,32 @@ function startServer(connection: Connection): void {
   }
   function documentFor(filename: string): EditorDocument | undefined {
     const key = fileKey(filename);
-    const uri = openUris.get(key);
+    const uri = openUris.get(key)?.at(-1);
     const open = uri === undefined ? undefined : documents.get(uri);
     if (!open) return readDiskDocument(filename);
     const previous = openSnapshots.get(open);
-    const dirty = savedVersions.get(key) !== open.version;
+    const dirty = savedVersions.get(open.uri) !== open.version;
     if (previous?.version === open.version && previous.isDirty === dirty) return previous;
     const text = open.getText();
-    const initialVersion = pendingDiskChecks.get(key);
+    const initialVersion = pendingDiskChecks.get(open.uri);
     if (initialVersion !== undefined) {
-      pendingDiskChecks.delete(key);
+      pendingDiskChecks.delete(open.uri);
       if (initialVersion === open.version) {
         const owner = folderFor(filename);
         const saved = owner && isRealPathInside(owner.root, filename) ? readDiskDocument(filename) : undefined;
-        if (saved?.getText() === text) savedVersions.set(key, initialVersion);
+        if (saved?.getText() === text) savedVersions.set(open.uri, initialVersion);
       }
     }
     const snapshot = createEditorDocument(filename, text, {
       languageId: open.languageId,
       version: open.version,
-      isDirty: savedVersions.get(key) !== open.version,
+      isDirty: savedVersions.get(open.uri) !== open.version,
     });
     openSnapshots.set(open, snapshot);
     return snapshot;
   }
   function uriFor(filename: string): string {
-    return openUris.get(fileKey(filename)) ?? pathToFileURL(filename).href;
+    return openUris.get(fileKey(filename))?.at(-1) ?? pathToFileURL(filename).href;
   }
   function deepestFirst(): FolderState[] {
     return [...folders.values()].sort((left, right) => right.root.length - left.root.length);
@@ -394,19 +394,23 @@ function startServer(connection: Connection): void {
     const filename = filenameOf(document.uri);
     if (filename === undefined) return;
     const key = fileKey(filename);
-    openUris.set(key, document.uri);
-    pendingDiskChecks.set(key, document.version);
-    savedVersions.delete(key);
+    const aliases = openUris.get(key) ?? [];
+    openUris.set(key, [...aliases.filter((uri) => uri !== document.uri), document.uri]);
+    pendingDiskChecks.set(document.uri, document.version);
+    savedVersions.delete(document.uri);
     foldersFor(filename).forEach(republish);
   }
   function documentClosed(uri: string): void {
     const filename = filenameOf(uri);
     if (filename === undefined) return;
     const key = fileKey(filename);
-    openUris.delete(key);
-    pendingDiskChecks.delete(key);
-    savedVersions.delete(key);
-    foldersFor(filename).forEach(republish);
+    const aliases = openUris.get(key) ?? [];
+    const remaining = aliases.filter((open) => open !== uri);
+    if (remaining.length) openUris.set(key, remaining);
+    else openUris.delete(key);
+    pendingDiskChecks.delete(uri);
+    savedVersions.delete(uri);
+    if (aliases.at(-1) === uri) foldersFor(filename).forEach(republish);
   }
 
   const context: ServerContext = {
@@ -459,9 +463,8 @@ function startServer(connection: Connection): void {
   documents.onDidSave(({ document }) => {
     const filename = filenameOf(document.uri);
     if (filename === undefined) return;
-    const key = fileKey(filename);
-    pendingDiskChecks.delete(key);
-    savedVersions.set(key, document.version);
+    pendingDiskChecks.delete(document.uri);
+    savedVersions.set(document.uri, document.version);
     filesChanged([{ filename, type: FileChangeType.Changed }]);
   });
   connection.onDidChangeWatchedFiles(({ changes }) => filesChanged(watchedFileEvents(changes)));
