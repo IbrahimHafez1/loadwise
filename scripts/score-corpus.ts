@@ -287,35 +287,98 @@ function gitHead(repoDir: string): string | null {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-function runLoadwiseAsync(loadwiseDir: string, repoDir: string, pillar: string): Promise<ScoredFinding[] | null> {
-  const cliPath = path.join(loadwiseDir, 'dist', 'bin', 'loadwise.js');
+const MAX_STDERR_BYTES = 4096;
+
+interface BoundedCapture {
+  push(chunk: Buffer | string): void;
+  text(): string;
+  readonly truncated: boolean;
+  readonly bytes: number;
+}
+
+function createBoundedCapture(maxBytes: number): BoundedCapture {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  let truncated = false;
+  return {
+    push(chunk: Buffer | string) {
+      const buffer = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      if (bytes + buffer.length > maxBytes) {
+        truncated = true;
+        return;
+      }
+      chunks.push(buffer);
+      bytes += buffer.length;
+    },
+    text() {
+      return Buffer.concat(chunks).toString('utf8');
+    },
+    get truncated() {
+      return truncated;
+    },
+    get bytes() {
+      return bytes;
+    },
+  };
+}
+
+function spawnWithBoundedOutput(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  label: string,
+  maxOutputBytes = MAX_OUTPUT_BYTES,
+): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [cliPath, 'check', repoDir, '--only', pillar, '--json', '--include-contextual'],
-      { cwd: loadwiseDir, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
-    );
-    let stdout = '';
+    const child = spawn(command, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const stdout = createBoundedCapture(maxOutputBytes);
+    const stderr = createBoundedCapture(MAX_STDERR_BYTES);
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error(`loadwise ${pillar} on ${repoDir}: timed out`));
+      reject(new Error(`${label}: timed out`));
     }, RUN_TIMEOUT_MS);
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      if (stdout.length + chunk.length <= MAX_OUTPUT_BYTES) stdout += chunk;
-    });
+    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
     child.on('error', (error: Error) => {
       clearTimeout(timer);
-      reject(new Error(`loadwise ${pillar} on ${repoDir}: ${error.message}`));
+      reject(new Error(`${label}: ${error.message}`));
     });
-    child.on('close', () => {
+    child.on('close', (code: number | null) => {
       clearTimeout(timer);
-      try {
-        resolve(parseScan(stdout, pillar));
-      } catch (error) {
-        reject(error);
+      if (stdout.truncated) {
+        reject(new Error(`${label}: stdout exceeded ${maxOutputBytes} bytes (truncated)`));
+        return;
       }
+      const errText = stderr.text().trim();
+      const errSuffix = errText ? `: ${errText}${stderr.truncated ? ' (stderr truncated)' : ''}` : '';
+      if (code !== 0 && code !== null) {
+        const outText = stdout.text();
+        if (!outText.trim()) {
+          reject(new Error(`${label}: exited with code ${code}${errSuffix}`));
+          return;
+        }
+      }
+      resolve(stdout.text());
     });
   });
+}
+
+async function runLoadwiseAsync(
+  loadwiseDir: string,
+  repoDir: string,
+  pillar: string,
+  maxOutputBytes = MAX_OUTPUT_BYTES,
+): Promise<ScoredFinding[] | null> {
+  const cliPath = path.join(loadwiseDir, 'dist', 'bin', 'loadwise.js');
+  const label = `loadwise ${pillar} on ${repoDir}`;
+  const stdout = await spawnWithBoundedOutput(
+    process.execPath,
+    [cliPath, 'check', repoDir, '--only', pillar, '--json', '--include-contextual'],
+    loadwiseDir,
+    label,
+    maxOutputBytes,
+  );
+  return parseScan(stdout, pillar);
 }
 
 async function runPool<Result>(tasks: readonly (() => Promise<Result>)[], concurrency: number): Promise<Result[]> {
@@ -571,6 +634,8 @@ export {
   formatScorecard,
   findBelowFloor,
   parseArgs,
+  createBoundedCapture,
+  spawnWithBoundedOutput,
   parseMinPrecision,
   overallPrecision,
   findBelowMinPrecision,

@@ -20,6 +20,8 @@ import {
   normalizeFile,
   overallPrecision,
   parseArgs,
+  createBoundedCapture,
+  spawnWithBoundedOutput,
   parseMinPrecision,
   scoreUnits,
 } from '../../scripts/score-corpus.js';
@@ -311,4 +313,47 @@ test('scorecard displays active denominators and exact one-sided lower confidenc
   assert.match(markdown, /larger .*\| 100% \(59\) \| 95% \| 100% \(59\) \| 95% \|/);
   assert.match(markdown, /all-fp .*\| 0% \(3\) \| 0% \| - \| - \|/);
   assert.match(markdown, /empty .*\| - \| - \| - \| - \|/);
+});
+
+test('bounded capture enforces UTF-8 byte limits and exposes overflow and stderr on child failures', async () => {
+  const capture = createBoundedCapture(6);
+  capture.push(Buffer.from('€€', 'utf8'));
+  assert.equal(capture.truncated, false);
+  assert.equal(capture.bytes, 6);
+  capture.push('a');
+  assert.equal(capture.truncated, true);
+  assert.equal(capture.text(), '€€');
+
+  const valid = await spawnWithBoundedOutput(
+    process.execPath,
+    ['-e', 'process.stdout.write(JSON.stringify({ ok: true }))'],
+    process.cwd(),
+    'valid-case',
+    128,
+  );
+  assert.deepEqual(JSON.parse(valid), { ok: true });
+
+  await assert.rejects(
+    () =>
+      spawnWithBoundedOutput(
+        process.execPath,
+        ['-e', 'process.stdout.write("x".repeat(64))'],
+        process.cwd(),
+        'overflow-repo',
+        16,
+      ),
+    /overflow-repo: stdout exceeded 16 bytes \(truncated\)/,
+  );
+
+  await assert.rejects(
+    () =>
+      spawnWithBoundedOutput(
+        process.execPath,
+        ['-e', 'process.stderr.write("bad input"); process.exit(2)'],
+        process.cwd(),
+        'failing-repo',
+        128,
+      ),
+    /failing-repo: exited with code 2: bad input/,
+  );
 });
