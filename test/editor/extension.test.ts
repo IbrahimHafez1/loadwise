@@ -136,7 +136,8 @@ test('extension retries startup after initial rejection, deduplicates pending st
   releasePending();
   await pendingActivate;
   await deactivating;
-  assert.equal(state.stopCalls, 1);
+  // Stopped once by deactivate() and again when startup finishes after deactivation.
+  assert.equal(state.stopCalls, 2);
 
   // A rejected first start must not reject activation, so the host keeps deactivate() ownership.
   reset();

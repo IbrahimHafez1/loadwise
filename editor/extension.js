@@ -47,9 +47,13 @@ export function activate(context) {
     );
     const promise = Promise.resolve(candidate.start())
       .then(
-        () => {
-          // deactivate() already requested stop() on this candidate while it was starting.
-          if (!deactivated) client = candidate;
+        async () => {
+          // A stop() issued by deactivate() mid-startup can be a no-op, so stop the finished candidate here.
+          if (deactivated) {
+            await candidate.stop().catch(() => {});
+          } else {
+            client = candidate;
+          }
         },
         async (error) => {
           client = undefined;
