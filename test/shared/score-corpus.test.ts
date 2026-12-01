@@ -312,3 +312,38 @@ test('scorecard displays active denominators and exact one-sided lower confidenc
   assert.match(markdown, /all-fp .*\| 0% \(3\) \| 0% \| - \| - \|/);
   assert.match(markdown, /empty .*\| - \| - \| - \| - \|/);
 });
+
+test('scorecard registry includes newly registered unmeasured rules and matches bench/corpus/scorecard.md', async () => {
+  const { registeredRules } = await import('../../scripts/scorecard.js');
+  const registry = registeredRules();
+  const extended = {
+    ...registry,
+    maint: {
+      ruleIds: [...registry.maint.ruleIds, 'synthetic-new-rule'],
+      impactByRule: { ...registry.maint.impactByRule, 'synthetic-new-rule': 'medium' },
+    },
+  };
+  const emptyFixes = Object.fromEntries(Object.keys(extended).map((pillar) => [pillar, new Set<string>()]));
+  const card = buildScorecard(extended, {}, {}, emptyFixes);
+  const syntheticRow = card.maint.find((row) => row.ruleId === 'synthetic-new-rule');
+  assert.deepEqual(syntheticRow, {
+    pillar: 'maint',
+    ruleId: 'synthetic-new-rule',
+    impact: 'medium',
+    tp: 0,
+    fp: 0,
+    missed: 0,
+    labels: 0,
+    precision: null,
+    recall: null,
+    hasFix: false,
+    status: 'unmeasured',
+  });
+
+  const scorecardText = fs.readFileSync(packagePath('bench/corpus/scorecard.md'), 'utf8');
+  for (const { ruleIds } of Object.values(registry)) {
+    for (const ruleId of ruleIds) {
+      assert.match(scorecardText, new RegExp(`\\|\\s+${ruleId}\\s+\\|`));
+    }
+  }
+});
