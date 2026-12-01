@@ -235,21 +235,29 @@ function targetNames(literal: Node): string[] {
 
 const runtimeConfigFile = /(?:^|[\\/])config(?:[\\/]|$)/i;
 
-function hasProcessEnvAccess(node: Node): boolean {
-  if (
+function isProcessEnvAccess(node: Node): boolean {
+  return (
     (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
     ts.isPropertyAccessExpression(node.expression) &&
     ts.isIdentifier(node.expression.expression) &&
     node.expression.expression.text === 'process' &&
     node.expression.name.text === 'env'
-  ) {
-    return true;
-  }
-  let found = false;
-  ts.forEachChild(node, (child) => {
-    if (!found) found = hasProcessEnvAccess(child);
-  });
-  return found;
+  );
+}
+
+// The left operand must itself yield the env value; `'Bearer ' + process.env.X` is always truthy.
+function suppliesEnvValue(node: Node): boolean {
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return suppliesEnvValue(node.expression);
+  if (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+      node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+  )
+    return suppliesEnvValue(node.left) || suppliesEnvValue(node.right);
+  if (ts.isCallExpression(node)) return suppliesEnvValue(node.expression);
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+    return isProcessEnvAccess(node) || suppliesEnvValue(node.expression);
+  return false;
 }
 
 function isEnvFallback(node: Node): boolean {
@@ -259,7 +267,7 @@ function isEnvFallback(node: Node): boolean {
       (current.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
         current.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
     ) {
-      return node.pos >= current.right.pos && node.end <= current.right.end && hasProcessEnvAccess(current.left);
+      return node.pos >= current.right.pos && node.end <= current.right.end && suppliesEnvValue(current.left);
     }
     if (ts.isStatement(current) || ts.isFunctionLike(current)) break;
   }

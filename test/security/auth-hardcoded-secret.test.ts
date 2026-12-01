@@ -219,6 +219,11 @@ test('runtime config and env fallbacks with placeholder words are reported while
   );
   assert.deepEqual(quotedProcessEnv, []);
 
+  const concatenatedEnv = secretFindings(
+    "export const s = { apiKey: ('Bearer ' + process.env.API_KEY) || 'test_secret_123' };",
+  );
+  assert.deepEqual(concatenatedEnv, []);
+
   const envOnly = secretFindings('export const s = { cookieSecret: process.env.COOKIE_SECRET };');
   assert.deepEqual(envOnly, []);
 
