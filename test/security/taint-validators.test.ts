@@ -160,9 +160,22 @@ test('recognized parsers retain unconstrained outputs and distinguish known fiel
   assert.equal(yupOutput('.uuid()'), null);
   assert.equal(yupOutput(''), 'req.body.id');
   assert.equal(parse('z.object({ count: z.number() })', '.label'), null);
-  const joi =
-    "const schema = Joi.object({ unsafe: Joi.string(), value: Joi.number().allow(Joi.ref('unsafe')).positive() });";
-  assert.equal(tracedLabel(expressRoute(joi, 'sink(schema.validate(req.body).value.value);'), schemaFiles), 'req.body');
+  const joiResult = (value: string) =>
+    tracedLabel(
+      expressRoute(
+        `const schema = Joi.object({ unsafe: Joi.string(), value: ${value} });`,
+        'sink(schema.validate(req.body).value.value);',
+      ),
+      schemaFiles,
+    );
+  const referenced = "Joi.number().allow(Joi.ref('unsafe')).positive()";
+  assert.equal(joiResult(referenced), 'req.body');
+  for (const modifier of ['.strip()', '.strip(true)', '.strip().positive()'])
+    assert.equal(joiResult(referenced + modifier), null, modifier);
+  for (const modifier of ['.strip(false)', '.strip().strip(false)'])
+    assert.equal(joiResult(referenced + modifier), 'req.body', modifier);
+  for (const literal of ['null', 'true', 'false'])
+    assert.equal(joiResult(`Joi.number().allow(${literal}).positive()`), null, literal);
   const transformed = 'z.string().transform(text => text.trim()).safeParse(req.body.label)';
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.data);`), schemaFiles), 'req.body.label');
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.success);`), schemaFiles), null);

@@ -364,7 +364,17 @@ function literalArguments(call: CallExpression) {
     call.arguments.length === 1 && ts.isArrayLiteralExpression(call.arguments[0])
       ? call.arguments[0].elements
       : call.arguments;
-  return values.length > 0 && values.every((value) => ts.isStringLiteralLike(value) || ts.isNumericLiteral(value));
+  return (
+    values.length > 0 &&
+    values.every(
+      (value) =>
+        ts.isStringLiteralLike(value) ||
+        ts.isNumericLiteral(value) ||
+        value.kind === ts.SyntaxKind.NullKeyword ||
+        value.kind === ts.SyntaxKind.TrueKeyword ||
+        value.kind === ts.SyntaxKind.FalseKeyword,
+    )
+  );
 }
 
 function objectFields(literal: Node | undefined, checker: CheckerAdapter): Map<string, Expression> | undefined {
@@ -427,9 +437,30 @@ function baseShape(
   }
 }
 
+// Joi applies the last strip flag to the output after validation, including validation by references.
+function joiStripsOutput(node: Node, checker: CheckerAdapter) {
+  let current = schemaExpression(node, checker);
+  for (let depth = 0; current && ts.isCallExpression(current) && depth < maxSchemaDepth; depth++) {
+    const callee = ts.skipOuterExpressions(current.expression);
+    if (!ts.isPropertyAccessExpression(callee)) return false;
+    if (callee.name.text === 'strip') {
+      return (
+        (current.arguments.length === 0 || current.arguments[0].kind === ts.SyntaxKind.TrueKeyword) &&
+        chainLibrary(callee.expression, checker) === 'joi'
+      );
+    }
+    current = schemaExpression(callee.expression, checker);
+  }
+  return false;
+}
+
+function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShape | undefined {
+  return joiStripsOutput(node, checker) ? { kind: 'closed' } : schemaValueShape(node, checker, depth);
+}
+
 // { kind: 'open' }, { kind: 'closed' }, { kind: 'object', fields }, or undefined when the schema is
 // not understood. A recognized parser then propagates the input conservatively.
-function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShape | undefined {
+function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): SchemaShape | undefined {
   if (depth > maxSchemaDepth) return;
   const expression = schemaExpression(node, checker);
   if (!expression || !ts.isCallExpression(expression)) return;
@@ -441,7 +472,7 @@ function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShap
   const root =
     ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'coerce' ? receiver.expression : receiver;
   if (ts.isIdentifier(root) && schemaLibrary(root, checker)) return baseShape(name, expression, checker, depth);
-  const shape = schemaShape(receiver, checker, depth + 1);
+  const shape = schemaValueShape(receiver, checker, depth + 1);
   if (!shape)
     return chainLibrary(receiver, checker) && closedRefinement(name, expression, checker)
       ? { kind: 'closed' }
