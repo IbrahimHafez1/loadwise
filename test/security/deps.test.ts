@@ -681,6 +681,47 @@ test('shared and transitive advisory aliases retain the highest known severity f
   );
 });
 
+test('alias records retain usable fixed versions and exclude any boundary still affected by an equivalent record', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const alias = 'CVE-alias';
+  const id = 'GHSA-original';
+  const fixed = vulnerability(id, { aliases: [alias] });
+  const versionsOnly = vulnerability(alias, {
+    affected: [{ package: { name: 'alpha', ecosystem: 'npm' }, versions: ['1.0.0'] }],
+  });
+  const known = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.0.0': [fixed, versionsOnly] }));
+  assert.equal(known.findings[0].fixedVersion, '1.0.5');
+  const reintroduced = vulnerability(id, {
+    aliases: [alias],
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        ranges: [
+          {
+            type: 'SEMVER',
+            events: [{ introduced: '0' }, { fixed: '2.0.0' }, { introduced: '3.0.0' }, { fixed: '4.0.0' }],
+          },
+        ],
+      },
+    ],
+  });
+  const second = vulnerability(alias, {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        ranges: [
+          {
+            type: 'SEMVER',
+            events: [{ introduced: '0' }, { last_affected: '1.0.0' }, { introduced: '2.5.0' }, { fixed: '3.0.0' }],
+          },
+        ],
+      },
+    ],
+  });
+  const union = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.0.0': [reintroduced, second] }));
+  assert.equal(union.findings[0].fixedVersion, '2.0.0');
+});
+
 test('requests are batched at 1000 packages and carry only names and versions', async (context) => {
   const entries = Array.from({ length: 2500 }, (_, index) => [`node_modules/pkg-${index}`, { version: '1.0.0' }]);
   const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': {}, ...Object.fromEntries(entries) } });
