@@ -11,6 +11,7 @@ import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
 import type { Finding, ScanResult } from '../../shared/types.js';
 import type { BaselineFlagOptions } from '../../shared/types/baseline.js';
+import type { PerformancePolicy } from '../types/performance-policy.js';
 import type { SourceAnalyzer } from '../types/source-analyzer.js';
 import type { scanDependencies } from '../../security/deps/scan.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
@@ -225,12 +226,13 @@ export async function checkCode(
     sourcePillar: pillar.jsonKey,
   };
   const policySource = sourcePolicy(values.policy, values.settings);
-  const rawPolicy = policySource.read();
-  const policy = {
+  // Per-file rule options match against the config's folder, like the override levels do.
+  const withRuleOptions = (rawPolicy: PerformancePolicy | undefined): PerformancePolicy => ({
     ...rawPolicy,
     ruleOptions: values.settings.ruleOptions,
-    projectDirectory: values.projectDirectory,
-  };
+    projectDirectory: values.settings.directory ?? values.projectDirectory,
+  });
+  const policy = withRuleOptions(policySource.read());
   if (withCommands.length)
     return checkWithPillars({
       values,
@@ -244,7 +246,8 @@ export async function checkCode(
       commands: [pillar.command, ...withCommands],
       markupFiles,
     });
-  if (values.watch) return watchSource(values, policySource);
+  if (values.watch)
+    return watchSource(values, { filename: policySource.filename, read: () => withRuleOptions(policySource.read()) });
   const scanned = await scanSource({
     values,
     positionals,
