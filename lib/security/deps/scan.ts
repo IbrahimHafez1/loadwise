@@ -1,5 +1,6 @@
 // Scans a project's lockfile for packages with known vulnerabilities and reports one finding per
 // package@version.
+import path from 'node:path';
 import { findLockfile, readLockfilePackages, manifestLocation } from './lockfiles.js';
 import { findVulnerabilities } from './osv.js';
 import { severityLevel, highestSeverity, fixedVersion, advisoryGroups } from './advisory.js';
@@ -19,8 +20,26 @@ const overrideHints: Record<string, (name: string, fixed: string) => string> = {
   yarn: (name, fixed) => `add "resolutions": { "${name}": "${fixed}" } to package.json, then run yarn install`,
 };
 
-function fixAdvice({ name, direct }: LockfilePackage, fixed: string | undefined, manager: string) {
+function fixAdvice(
+  { name, direct, declarations }: LockfilePackage,
+  aliases: string[],
+  fixed: string | undefined,
+  { manager, filename }: Lockfile,
+) {
   if (!fixed) return 'No fixed version is published yet; review the advisories, or replace or remove the package.';
+  const owner = (directory: string) =>
+    path.relative(path.dirname(filename), directory).split(path.sep).join('/') || '.';
+  const owners = [...new Set(declarations.map(({ directory }) => owner(directory)))];
+  const scope = owners.some((owner) => owner !== '.') ? ` Declaring project directories: ${owners.join(', ')}.` : '';
+  if (aliases.length && owners.length > 1) {
+    const keys = declarations.map(
+      (declaration) => `${owner(declaration.directory)}/package.json (${declaration.name})`,
+    );
+    return `Update the declarations resolving to ${name}@${fixed} in ${[...new Set(keys)].join(', ')}.`;
+  }
+  if (aliases.length)
+    return `Review the npm alias ${aliases.join(', ')} and update its registry target to ${name}@${fixed}.` + scope;
+  if (scope) return `Update the declaration of ${name} to ${fixed} in each listed project.` + scope;
   return direct
     ? `Fix: ${installCommands[manager]} ${name}@${fixed}`
     : `Fix: transitive dependency; ${overrideHints[manager](name, fixed)}`;
@@ -47,7 +66,8 @@ function buildFinding(
   const severity = highestSeverity(advisories.map((advisory) => advisory.severity));
   const impactLevel = highestSeverity(advisories.map((advisory) => advisory.severity ?? 'medium'));
   const fixed = fixedVersion(vulnerabilities, entry.name, entry.version);
-  const location = (entry.direct && manifestLocation(entry.manifestDirectories, entry.name)) || {
+  const aliases = [...new Set(entry.declarations.map(({ name }) => name).filter((name) => name !== entry.name))];
+  const location = (entry.direct && manifestLocation(entry.declarations)) || {
     file: lockfile.filename,
     line: entry.line,
   };
@@ -59,10 +79,16 @@ function buildFinding(
     ruleId,
     message:
       `${entry.name}@${entry.version} has ${advisories.length} known ${advisories.length === 1 ? 'vulnerability' : 'vulnerabilities'} ` +
-      `(${ids}), highest known severity ${severity ?? 'unknown'}. ${fixAdvice(entry, fixed, lockfile.manager)}`,
+      `(${ids}), highest known severity ${severity ?? 'unknown'}. ${fixAdvice(entry, aliases, fixed, lockfile)}`,
     severity: severity ?? 'unknown',
     impactLevel,
-    package: { name: entry.name, version: entry.version, direct: entry.direct, dev: entry.dev },
+    package: {
+      name: entry.name,
+      version: entry.version,
+      direct: entry.direct,
+      dev: entry.dev,
+      ...(aliases.length && { aliases }),
+    },
     fixedVersion: fixed,
     advisories: advisories.map((advisory) => ({ ...advisory, severity: advisory.severity ?? 'unknown' })),
   };
@@ -74,7 +100,9 @@ function buildFinding(
 async function scanDependencies(directory: string, options?: VulnerabilityLookupOptions) {
   const lockfile = findLockfile(directory);
   if (!lockfile)
-    throw new Error(`No package-lock.json, pnpm-lock.yaml or yarn.lock found in ${directory} or above it.`);
+    throw new Error(
+      `No package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml or yarn.lock found in ${directory} or above it.`,
+    );
   const packages: LockfilePackage[] = readLockfilePackages(lockfile);
   const vulnerable = await findVulnerabilities(packages, options);
   const findings = packages

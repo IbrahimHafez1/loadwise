@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import * as ts from 'typescript';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
@@ -236,9 +237,35 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
 
 const maxHashedFileBytes = 16 * 1024 * 1024;
 
-function fileHash(absolute: string, existingStat?: fs.Stats): string | undefined {
+// Use TypeScript's resolver for JSONC, arrays of bases and package-based inheritance. The
+// repository snapshot covers source files already, so resolving configs must not glob the project.
+function projectFingerprint(absolute: string): string {
+  const hash = crypto.createHash('sha256');
+  const readFile = (filename: string): string | undefined => {
+    const text = ts.sys.readFile(filename);
+    hash.update(JSON.stringify([filename, text ?? null]));
+    return text;
+  };
+  const config = ts.readJsonConfigFile(absolute, readFile);
+  ts.parseJsonSourceFileConfigFileContent(
+    config,
+    { ...ts.sys, readFile, readDirectory: () => [] },
+    path.dirname(absolute),
+    {},
+    absolute,
+  );
+  return hash.digest('hex');
+}
+
+function fileHash(absolute: string, existingStat?: fs.Stats, namedConfig = false): string | undefined {
   try {
     const stat = existingStat ?? fs.lstatSync(absolute);
+    if (
+      (namedConfig || /^[jt]sconfig(?:\..+)?\.json$/i.test(path.basename(absolute))) &&
+      (stat.isFile() || stat.isSymbolicLink())
+    ) {
+      return projectFingerprint(absolute);
+    }
     if (stat.isSymbolicLink()) return `symlink:${sha1(fs.readlinkSync(absolute))}`;
     if (stat.isDirectory()) return undefined;
     if (!stat.isFile()) return `special:${stat.mode}`;
@@ -265,7 +292,7 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
     .map((name) => `${name}=${process.env[name]}`);
   // A config file named in the args may live outside the repository.
   const namedFiles: string[] = [];
-  for (const arg of args) {
+  for (const [index, arg] of args.entries()) {
     const candidate = arg.startsWith('-') && arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
     if (!candidate) {
       namedFiles.push('');
@@ -274,7 +301,13 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
     const absolute = path.resolve(cwd, candidate);
     const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
     if (stat?.isDirectory() && !inputs.coversWorkspaces(absolute)) return undefined;
-    namedFiles.push(stat?.isFile() ? (fileHash(absolute, stat) ?? '') : '');
+    const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
+    const namedProject = flag === '-p' || flag === '--project';
+    if (stat?.isFile() || (namedProject && stat?.isSymbolicLink())) {
+      namedFiles.push(fileHash(absolute, stat, namedProject) ?? '');
+    } else {
+      namedFiles.push('');
+    }
   }
   const parts = [formatVersion, loadwiseFingerprint(), directory, args, namedFiles, environment, inputs.fingerprint];
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');

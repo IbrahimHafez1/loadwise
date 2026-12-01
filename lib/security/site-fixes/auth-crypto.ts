@@ -10,12 +10,12 @@ import {
   requireReview,
 } from '../../performance/site-fixes/helpers.js';
 import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
+import { signingSourceHash } from '../auth-crypto/signing-algorithm.js';
 import { nameText } from '../exposure/literals.js';
 import type { CallExpression, Node, PropertyAssignment, SourceFile } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const suggestedBcryptCost = 12;
-const defaultSigningAlgorithm = 'HS256';
 const secureRandomImport = "import { randomInt } from 'node:crypto';";
 
 function tlsVerificationFix({ finding, node }: SiteFixInput): FixResult | undefined {
@@ -64,75 +64,12 @@ function bcryptCostFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
-// Only static key paths carry enough local evidence for a suggestion. The issuer policy still needs
-// review.
-function keyReference(node: Node): string | undefined {
-  const expression = ts.skipOuterExpressions(node);
-  if (ts.isIdentifier(expression)) return expression.text;
-  if (expression.kind === ts.SyntaxKind.ThisKeyword) return 'this';
-  if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return;
-  const root = keyReference(expression.expression);
-  return root && root + '.' + expression.name.text;
-}
-
-function signerFor(verify: CallExpression, sourceFile: SourceFile) {
-  const callee = ts.skipOuterExpressions(verify.expression);
-  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression))
-    return callee.expression.text + '.sign';
-  if (!ts.isIdentifier(callee)) return;
-  for (const statement of sourceFile.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    if (statement.moduleSpecifier.text !== 'jsonwebtoken') continue;
-    const names = statement.importClause?.namedBindings;
-    if (!names || !ts.isNamedImports(names)) continue;
-    const signer = names.elements.find((item) => (item.propertyName ?? item.name).text === 'sign');
-    if (signer) return signer.name.text;
-  }
-}
-
-function algorithmInSignOptions(call: CallExpression) {
-  const argument = call.arguments[2];
-  if (!argument) return defaultSigningAlgorithm;
-  const options = ts.skipOuterExpressions(argument);
-  if (ts.isArrowFunction(options) || ts.isFunctionExpression(options)) return defaultSigningAlgorithm;
-  if (!ts.isObjectLiteralExpression(options) || effectiveProperty(options, 'algorithms') !== undefined) return;
-  let algorithm = defaultSigningAlgorithm;
-  for (const property of options.properties) {
-    if (!ts.isPropertyAssignment(property) || ts.isComputedPropertyName(property.name)) return;
-    if (property.name.text === 'header') return;
-    if (property.name.text !== 'algorithm') continue;
-    const value = ts.skipOuterExpressions(property.initializer);
-    if (!ts.isStringLiteralLike(value) || !/^(?:HS|RS|PS|ES)(?:256|384|512)$/.test(value.text)) return;
-    algorithm = value.text;
-  }
-  return algorithm;
-}
-
-function signingAlgorithm(sourceFile: SourceFile, verify: CallExpression) {
-  const key = keyReference(verify.arguments[1]);
-  const signer = signerFor(verify, sourceFile);
-  if (!key || !signer) return;
-  const algorithms = new Set<string | undefined>();
-  function visit(node: Node): void {
-    if (
-      ts.isCallExpression(node) &&
-      node.arguments.length >= 2 &&
-      keyReference(node.expression) === signer &&
-      keyReference(node.arguments[1]) === key
-    )
-      algorithms.add(algorithmInSignOptions(node));
-    ts.forEachChild(node, visit);
-  }
-  visit(sourceFile);
-  return algorithms.size === 1 ? [...algorithms][0] : undefined;
-}
-
-function jwtVerifyFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
+function jwtVerifyFix({ finding, node, text, sourceFile }: SiteFixInput): FixResult | undefined {
   const call = node && calleeCall(node);
-  if (!call || !sourceFile || text === undefined) return;
+  if (!call || text === undefined || !sourceFile || finding.signingSourceHash !== signingSourceHash(sourceFile)) return;
   if (calleeName(call) !== 'verify' || call.arguments.length < 2) return;
-  const algorithm = signingAlgorithm(sourceFile, call);
-  if (!algorithm) return;
+  const algorithm = finding.signingAlgorithm;
+  if (typeof algorithm !== 'string' || !/^(?:HS|RS|PS|ES)(?:256|384|512)$/.test(algorithm)) return;
   const property = `algorithms: ['${algorithm}']`;
   const options = call.arguments[2] && ts.skipOuterExpressions(call.arguments[2]);
   const note = `Local sign calls using this key expression suggest ${algorithm}. Verify the issuer policy, rotated keys and algorithms of existing tokens before applying.`;

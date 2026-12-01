@@ -30,7 +30,7 @@ runs:
   using: composite
   steps:
     - name: Set up Node.js
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: '24'
         package-manager-cache: false
@@ -59,7 +59,7 @@ runs:
 
     - name: Upload SARIF
       if: ${{ always() && steps.loadwise.outputs.sarif-file != '' }}
-      uses: github/codeql-action/upload-sarif@v4
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: ${{ steps.loadwise.outputs.sarif-file }}
 

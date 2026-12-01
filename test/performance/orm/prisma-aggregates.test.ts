@@ -96,6 +96,19 @@ test('select limited to distinct fields becomes groupBy', (context) => {
   for (const unfixable of distinct.slice(1)) assert.equal(unfixable.fix, undefined);
 });
 
+test('distinct rewrites require the exact selection even when the grouping tuple has several fields', (context) => {
+  const { findings } = scanWithFixes(context, {
+    ...files,
+    'main.ts': `${header}async function read(db: PrismaClient) {
+      await db.user.findMany({ distinct: ['region', 'team'], select: { region: true } });
+      await db.user.findMany({ distinct: ['region', 'team'], select: { team: true, region: true } });
+    }`,
+  });
+  const [subset, exact] = findings.filter((item) => item.ruleId === 'prisma-distinct-in-memory');
+  assert.equal(subset.fix, undefined);
+  assert.match(requireOnlyChange(exact).after, /groupBy/);
+});
+
 test('a distinct page becomes groupBy ordered by the distinct field', (context) => {
   const { findings: scanned } = scanWithFixes(context, {
     ...files,
@@ -129,15 +142,23 @@ model Note {
 }
 `;
 
-function relationCountFindings(context: TestContext, body: string) {
+function relationCountFindings(context: TestContext, body: string, schema = relationSchema) {
   const { findings: scanned } = scanWithFixes(context, {
     ...files,
     'package.json': '{}',
-    'prisma/schema.prisma': relationSchema,
+    'prisma/schema.prisma': schema,
     'main.ts': `${header}async function run(db: PrismaClient, active: boolean) {\n${body}\n}`,
   });
   return scanned.filter((finding) => finding.ruleId === 'prisma-relation-count-in-list');
 }
+
+test('relation-count map joins require both key fields to materialize as the same primitive', (context) => {
+  const query = 'return db.user.findMany({ take: 10, select: { id: true, _count: { select: { posts: true } } } });';
+  for (const scalar of ['DateTime', 'Bytes', 'Decimal', 'String']) {
+    const [finding] = relationCountFindings(context, query, relationSchema.replaceAll('Int', scalar));
+    assert.equal(Boolean(finding.fix), scalar === 'String', scalar);
+  }
+});
 
 test('a paged relation _count becomes one groupBy over the page ids, merged back as _count', (context) => {
   const [finding] = relationCountFindings(
