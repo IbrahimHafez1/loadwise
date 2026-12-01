@@ -296,6 +296,22 @@ test('fetch cleanup preserves existing bindings and requires review of cancellat
   }
 });
 
+test('listener cleanup preserves capture and withholds edits for mutable targets or unknown options', () => {
+  const rule = 'dom-listener-without-cleanup';
+  const fix = (site: string, rest = '') =>
+    runBuilder(frontendPerf[rule], rule, `useEffect(() => { ${site}; ${rest} }, []);`, 'addEventListener');
+  for (const options of ['true', '{ capture: true, passive: false }']) {
+    const edited = fix(`window.addEventListener('click', handler, ${options})`);
+    assert.ok(edited?.after.includes("window.removeEventListener('click', handler, true)"));
+  }
+  assert.equal(fix("ref.current.addEventListener('click', handler, true)", 'ref.current = replacement;'), undefined);
+  assert.equal(fix("window.addEventListener('click', handler, options)"), undefined);
+  assert.equal(
+    fix("window.addEventListener('click', handler)", "return () => window.removeEventListener('click', handler);"),
+    undefined,
+  );
+});
+
 test('structured redaction preserves surrounding fields and does not discard effectful arguments', () => {
   const rule = 'secret-in-log';
   for (const [input, expected] of [
@@ -393,4 +409,26 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
     'helper',
   );
   assert.ok(exp?.requiresReview && exp.after === 'function helper() { return 1; }\n');
+});
+
+test('path builders withhold rewrites in CommonJS or when the imported path is shadowed', () => {
+  for (const [ruleId, text, needle] of [
+    ['upload-client-filename', 'file.originalname', 'originalname'],
+    ['path-traversal', 'fs.readFileSync(path.join(base, name))', 'fs.readFileSync'],
+  ]) {
+    const builder = requestForgery[ruleId];
+    const source = "import * as path from 'node:path';\n";
+    const run = (prefix: string, parameters: string, filename: string) =>
+      runBuilder(
+        builder,
+        ruleId,
+        prefix + 'function inspect(' + parameters + ') { return ' + text + '; }',
+        needle,
+        filename,
+      );
+    assert.ok(run(source, '', 'sample.ts')?.after.includes('path.basename('));
+    assert.equal(run(source, 'path', 'sample.ts'), undefined);
+    assert.equal(run('', '', 'sample.cjs'), undefined);
+    assert.equal(run("import path from './local';", '', 'sample.ts'), undefined);
+  }
 });

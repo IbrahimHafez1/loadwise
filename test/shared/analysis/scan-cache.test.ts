@@ -404,3 +404,32 @@ test('workspacePackagesAround discovers sibling packages from a Lerna root witho
   assert.equal(found.get('@acme/lib'), path.join(monorepo, 'packages', 'lib'));
   assert.equal(found.get('@acme/app'), path.join(monorepo, 'packages', 'app'));
 });
+
+test('an empty cache environment variable uses the user cache directory', (context) => {
+  const directory = createTempDirectory('loadwise-cache-root-');
+  context.after(() => removeTempDirectory(directory));
+  const moduleUrl = new URL('../../../lib/security/deps/osv.js', import.meta.url).href;
+  const cacheVariable = process.platform === 'win32' ? 'LOCALAPPDATA' : 'XDG_CACHE_HOME';
+  const cachePath = (value?: string) => {
+    const env = { ...process.env };
+    delete env[cacheVariable];
+    if (value !== undefined) env[cacheVariable] = value;
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import {defaultCacheDirectory} from ${JSON.stringify(moduleUrl)}; console.log(defaultCacheDirectory());`,
+      ],
+      { cwd: directory, env, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const fallback = cachePath();
+  assert.ok(path.isAbsolute(fallback));
+  assert.equal(cachePath(''), fallback);
+  const override = path.join(directory, 'configured');
+  assert.equal(cachePath(override), process.platform === 'darwin' ? fallback : path.join(override, 'loadwise'));
+  assert.deepEqual(fs.readdirSync(directory), []);
+});

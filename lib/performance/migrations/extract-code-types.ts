@@ -90,7 +90,8 @@ export interface UnitContext extends CodeContext {
 export interface Scope {
   owner: Node | undefined;
   helpers: UpTarget[];
-  explicitTransaction: boolean;
+  transactionScope?: number;
+  transactionConnectionScope?: number;
 }
 
 /**
