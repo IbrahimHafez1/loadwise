@@ -277,6 +277,10 @@ test('vue template region handles nesting, other blocks and pug', () => {
     [2],
   );
   assert.deepEqual(missingAltFindings('Pug.vue', '<template lang="pug">\nimg(src="a")\n</template>'), []);
+  const dataLang = '<template data-lang="pug" lang="html"><img src="a"></template>';
+  assert.equal(missingAltFindings('DataLang.vue', dataLang).length, 1);
+  const quotedLang = '<template title=\'lang="pug"\'><img src="a"></template>';
+  assert.equal(missingAltFindings('QuotedLang.vue', quotedLang).length, 1);
   const withI18n = '<i18n>{"a": "<template>"}</i18n>\n<template><img src="a"></template>';
   assert.equal(missingAltFindings('Blocks.vue', withI18n).length, 1);
   assert.deepEqual(missingAltFindings('NoTemplate.vue', '<script><img src="a"></script>'), []);

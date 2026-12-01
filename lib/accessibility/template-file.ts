@@ -104,6 +104,15 @@ class UnsupportedVuePreprocessorError extends Error {
   }
 }
 
+/** The value of the exact `lang` attribute of an opening tag; ignores `data-lang` and text inside other quoted values. */
+function langAttribute(openingTag: string): string | undefined {
+  const attributePattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  for (const match of openingTag.slice(1).matchAll(attributePattern)) {
+    if (match[1].toLowerCase() === 'lang') return match[2] ?? match[3] ?? match[4];
+  }
+  return undefined;
+}
+
 /** The content of the top-level `<template>` block of a .vue file; undefined when absent. Throws on unsupported `lang`. */
 function vueTemplateStart(text: string): number | undefined {
   let index = 0;
@@ -123,7 +132,7 @@ function vueTemplateStart(text: string): number | undefined {
       continue;
     }
     if (name.toLowerCase() === 'template') {
-      const language = /\blang\s*=\s*["']?([\w-]+)/i.exec(text.slice(tagStart, tagEnd))?.[1];
+      const language = langAttribute(text.slice(tagStart, tagEnd));
       if (language && language.toLowerCase() !== 'html') throw new UnsupportedVuePreprocessorError(language);
       return tagStart;
     }
