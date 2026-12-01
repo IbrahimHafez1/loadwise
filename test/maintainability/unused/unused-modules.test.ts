@@ -506,3 +506,22 @@ test('parenthesized or type-asserted new URL / import.meta.dirname / __dirname d
   });
   assert.deepEqual(summary(findings), []);
 });
+
+test('uninstalled workspace package subpaths resolve directory index.jsx and index.mts fallbacks', async () => {
+  const findings = await scanProject({
+    'package.json': '{"workspaces":["packages/*","apps/*"]}',
+    'packages/ui/package.json': '{"name":"@acme/ui"}',
+    'packages/ui/src/widget/index.jsx': 'export const Widget = () => null;',
+    'packages/ui/src/utils/index.mts': 'export const helper = () => 1;',
+    'packages/ui/src/missing/index.jsx': 'export const Unused = () => null;',
+    'apps/web/package.json': '{"main":"src/index.ts"}',
+    'apps/web/src/index.ts': [
+      "import { Widget } from '@acme/ui/widget';",
+      "import { helper } from '@acme/ui/utils';",
+      "import { nope } from '@acme/ui/unknown';",
+      'export const app = [Widget, helper, nope];',
+    ].join('\n'),
+  });
+  assert.deepEqual(summary(findings), ['unreferenced-file packages/ui/src/missing/index.jsx']);
+  assert.match(findings[0].contextualReason ?? '', /could not be resolved/);
+});

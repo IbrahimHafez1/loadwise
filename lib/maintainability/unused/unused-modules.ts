@@ -95,20 +95,8 @@ function queueReexportDependencies(wanted: WantedName, reexport: ModuleReexport,
   else if (reexport.star && wanted !== 'default') pending.push([reexport.to, wanted]);
 }
 
-const sourceSuffixes = [
-  '',
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '/index.ts',
-  '/index.tsx',
-  '/index.js',
-];
+const sourceFileExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+const sourceSuffixes = ['', ...sourceFileExtensions, ...sourceFileExtensions.map((extension) => `/index${extension}`)];
 
 // Finds the project file a workspace package name points at when TypeScript could not (dependencies
 // not installed). Packages that are named but not found are collected, because usage inside them is
