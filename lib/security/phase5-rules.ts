@@ -185,6 +185,7 @@ function findLexicalDeclaration(
         : current.statements;
       for (const stmt of statements) {
         if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === target) return { kind: 'other' };
+        if (ts.isImportEqualsDeclaration(stmt) && stmt.name.text === target) return { kind: 'other' };
         if (!ts.isVariableStatement(stmt)) continue;
         for (const decl of stmt.declarationList.declarations) {
           if (bindingDeclaresName(decl.name, target)) {

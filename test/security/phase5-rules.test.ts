@@ -219,6 +219,13 @@ test('jwt-weak-secret-literal: allows env vars, PEM keys, and strong 32+ char se
     ),
     [],
   );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nnamespace Keys {\n  export const KEY = "K9#mP2$vL8@xQ5!wR7&zN4*jT6^cB3%yH";\n}\nconst KEY = "short";\nnamespace Auth {\n  import KEY = Keys.KEY;\n  export function verifyToken(tok: string) { return jwt.verify(tok, KEY); }\n}',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
   assert.equal(
     scan(
       'import jwt from "jsonwebtoken";\nnamespace Auth {\n  const KEY = "short";\n  export function verifyToken(tok: string) { return jwt.verify(tok, KEY); }\n}',
