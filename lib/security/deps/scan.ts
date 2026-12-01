@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { findLockfile, readLockfilePackages, manifestLocation } from './lockfiles.js';
 import { findVulnerabilities } from './osv.js';
-import { severityLevel, highestSeverity, fixedVersion, withoutAliasDuplicates } from './advisory.js';
+import { severityLevel, highestSeverity, fixedVersion, advisoryGroups } from './advisory.js';
 import type { Finding } from '../../shared/types.js';
 import type { Lockfile, LockfilePackage } from '../types/lockfile.js';
 import type { OsvVulnerability, VulnerabilityLookupOptions } from '../types/osv-vulnerability.js';
@@ -58,8 +58,14 @@ function buildFinding(
   vulnerabilities: OsvVulnerability[],
   lockfile: Lockfile,
 ): DependencyFinding {
-  const advisories = withoutAliasDuplicates(vulnerabilities);
-  const severity = highestSeverity(advisories.map(severityLevel));
+  const advisories = advisoryGroups(vulnerabilities).map((group) => ({
+    id: group[0].id,
+    severity: highestSeverity(group.map(severityLevel)),
+    summary: group[0].summary,
+    url: advisoryUrl + group[0].id,
+  }));
+  const severity = highestSeverity(advisories.map((advisory) => advisory.severity));
+  const impactLevel = highestSeverity(advisories.map((advisory) => advisory.severity ?? 'medium'));
   const fixed = fixedVersion(vulnerabilities, entry.name, entry.version);
   const aliases = [...new Set(entry.declarations.map(({ name }) => name).filter((name) => name !== entry.name))];
   const location = (entry.direct && manifestLocation(entry.declarations)) || {
@@ -74,9 +80,9 @@ function buildFinding(
     ruleId,
     message:
       `${entry.name}@${entry.version} has ${advisories.length} known ${advisories.length === 1 ? 'vulnerability' : 'vulnerabilities'} ` +
-      `(${ids}), highest severity ${severity}. ${fixAdvice(entry, aliases, fixed, lockfile)}`,
-    severity,
-    impactLevel: severity,
+      `(${ids}), highest known severity ${severity ?? 'unknown'}. ${fixAdvice(entry, aliases, fixed, lockfile)}`,
+    severity: severity ?? 'unknown',
+    impactLevel,
     package: {
       name: entry.name,
       version: entry.version,
@@ -85,12 +91,7 @@ function buildFinding(
       ...(aliases.length && { aliases }),
     },
     fixedVersion: fixed,
-    advisories: advisories.map((advisory) => ({
-      id: advisory.id,
-      severity: severityLevel(advisory),
-      summary: advisory.summary,
-      url: advisoryUrl + advisory.id,
-    })),
+    advisories: advisories.map((advisory) => ({ ...advisory, severity: advisory.severity ?? 'unknown' })),
   };
   if (entry.dev) finding.contextualReason = devOnlyReason;
   return finding;

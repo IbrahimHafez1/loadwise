@@ -116,6 +116,7 @@
     "lint:fix": "oxlint --fix ."
   },
   "dependencies": {
+    "@turingpointde/cvss.js": "2.1.0",
     "libpg-query": "18.3.0",
     "semver": "7.8.6",
     "typescript": "6.0.3",
