@@ -1,5 +1,5 @@
 import semver from 'semver';
-import type { OsvRange, OsvVulnerability } from '../types/osv-vulnerability.js';
+import type { AffectedPackage, OsvRange, OsvVulnerability } from '../types/osv-vulnerability.js';
 
 interface Boundary {
   kind: 'introduced' | 'fixed' | 'last_affected';
@@ -55,32 +55,38 @@ function affectsVersion({ boundaries, limits }: Timeline, candidate: string): bo
   return affected;
 }
 
+function upgradeBoundaries(timeline: Timeline, installed: string): string[] {
+  return timeline.boundaries
+    .filter(({ kind, version }) => kind === 'fixed' && semver.gt(version, installed))
+    .map(({ version }) => version.trim());
+}
+
 function fixedVersion(vulnerabilities: OsvVulnerability[], name: string, installed: string): string | undefined {
   if (!semver.valid(installed)) return;
   const candidates = new Set<string>();
   const timelines: Timeline[] = [];
   const affectedVersions = new Set<string>();
+  const affectedPackages: AffectedPackage[] = [];
   for (const advisory of vulnerabilities) {
     if (!Array.isArray(advisory.affected)) return;
     const entries = advisory.affected.filter((entry) => entry?.name === name);
     if (!entries.length) return;
-    for (const { ranges, versions } of entries) {
-      // Older cached records did not retain explicit affected versions. Keep reporting the advisory until refresh.
-      if (!Array.isArray(versions) || !Array.isArray(ranges)) return;
-      if (!ranges.length && !versions.length) return;
-      for (const version of versions) {
-        const normalized = semver.valid(version);
-        if (!normalized) return;
-        affectedVersions.add(normalized);
-      }
-      for (const range of ranges) {
-        const timeline = readTimeline(range);
-        if (!timeline) return;
-        timelines.push(timeline);
-        for (const { kind, version } of timeline.boundaries) {
-          if (kind === 'fixed' && semver.gt(version, installed)) candidates.add(version.trim());
-        }
-      }
+    affectedPackages.push(...entries);
+  }
+  for (const { ranges, versions } of affectedPackages) {
+    // Older cached records did not retain explicit affected versions. Keep reporting the advisory until refresh.
+    if (!Array.isArray(versions) || !Array.isArray(ranges)) return;
+    if (!ranges.length && !versions.length) return;
+    for (const version of versions) {
+      const normalized = semver.valid(version);
+      if (!normalized) return;
+      affectedVersions.add(normalized);
+    }
+    for (const range of ranges) {
+      const timeline = readTimeline(range);
+      if (!timeline) return;
+      timelines.push(timeline);
+      for (const candidate of upgradeBoundaries(timeline, installed)) candidates.add(candidate);
     }
   }
   return [...candidates]

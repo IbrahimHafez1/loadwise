@@ -1,4 +1,5 @@
 // Turns an OSV vulnerability record into the facts a finding needs: a severity level and its aliases.
+import { fixedVersion } from './fixed-version.js';
 import type { ImpactLevel } from '../../shared/types.js';
 import type { OsvVulnerability } from '../types/osv-vulnerability.js';
 
@@ -116,5 +117,4 @@ function withoutAliasDuplicates(vulnerabilities: OsvVulnerability[]): OsvVulnera
   return kept.sort((left, right) => left.id.localeCompare(right.id));
 }
 
-export { fixedVersion } from './fixed-version.js';
-export { severityLevel, highestSeverity, withoutAliasDuplicates, cvssV3BaseScore };
+export { severityLevel, highestSeverity, fixedVersion, withoutAliasDuplicates, cvssV3BaseScore };
