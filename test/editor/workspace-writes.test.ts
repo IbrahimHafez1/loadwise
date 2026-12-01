@@ -282,3 +282,125 @@ test('single and bulk workspace edits preserve invalid disk bytes, including cre
   assert.match(String(bulk.error), /Invalid UTF-8.*legacy\.ts/);
   assert.deepEqual(fs.readFileSync(legacy), Buffer.from([0x2f, 0x2f, 0xe9, 0x0a]));
 });
+
+test('editor dismissals distinguish repeated statements after reopening and unrelated line shifts', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-occurrence-');
+  const file = 'images.tsx';
+  const filename = path.join(root, file);
+  const ruleId = 'image-missing-alt';
+  const common = 'return <img src="icon" />;';
+  const distinct = 'return <img src="avatar" />;';
+  const source = [common, common, distinct]
+    .map((line, index) => 'function Icon' + index + '() {\n  ' + line + '\n}')
+    .join('\n');
+  let shift = 0;
+  function scan() {
+    const store = createDismissals(root, options);
+    const findings = [8, 5, 2].map((line) => ({ file, ruleId, line: line + shift, column: 3, message: 'Missing alt' }));
+    return buildDiagnostics(root, 'loadwise a11y', findings, { documentFor: readDiskDocument, isDismissed: store.has });
+  }
+  fs.writeFileSync(filename, source);
+  const first = scan().find(({ anchor }) => anchor.line === 2);
+  assert.ok(first);
+  await createDismissals(root, options).add(first.anchor.dismissal);
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [8, 5],
+  );
+  shift = 1;
+  fs.writeFileSync(filename, '// Header\n' + source);
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [9, 6],
+  );
+
+  const stored = path.join(root, dismissalsPath);
+  // Pre-occurrence clients read/write only these three fields and match lineText literally.
+  const legacyRows: { file: string; ruleId: string; lineText: string }[] = JSON.parse(fs.readFileSync(stored, 'utf8'));
+  assert.notEqual(legacyRows[0].lineText, common);
+  fs.writeFileSync(
+    stored,
+    JSON.stringify(legacyRows.map(({ file, ruleId, lineText }) => ({ file, ruleId, lineText }))),
+  );
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [9, 6],
+  );
+  fs.writeFileSync(stored, JSON.stringify([common, distinct].map((lineText) => ({ file, ruleId, lineText }))));
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [6, 3],
+  );
+  await createDismissals(root, options).add({ file: filename, ruleId });
+  assert.deepEqual(scan(), []);
+});
+
+test('a replacement duplicate group cannot inherit a stale occurrence dismissal', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-replacement-');
+  const file = 'images.tsx';
+  const ruleId = 'a11y-img-missing-alt';
+  for (const sharedContext of [false, true]) {
+    const store = createDismissals(root, options);
+    function scan(names: string[], header = '') {
+      const sections = names.map((name) => [
+        'function ' + name + '() {',
+        ...(sharedContext ? ['  // same adjacent code'] : []),
+        '  return <img src="icon" />;',
+        '}',
+      ]);
+      fs.writeFileSync(path.join(root, file), header + sections.flat().join('\n'));
+      const findings = sections.map((section, index) => ({
+        file,
+        line: header.split('\n').length - 1 + index * section.length + section.length - 1,
+        column: 3,
+        ruleId,
+        message: 'Missing alt',
+      }));
+      return buildDiagnostics(root, 'loadwise a11y', findings, {
+        documentFor: readDiskDocument,
+        isDismissed: store.has,
+      });
+    }
+    const [first] = scan(['A', 'B']);
+    await store.add(first.anchor.dismissal);
+    assert.equal(scan(['A', 'B']).length, 1);
+    assert.equal(scan(['A', 'B'], '// unrelated header\n').length, 1);
+    assert.equal(scan(['B']).length, 1);
+    assert.equal(scan(['B', 'C']).length, 2);
+    assert.equal(scan(['C', 'B']).length, 2);
+    await store.remove(store.entries());
+  }
+});
+
+test('Python dismissals distinguish replacement functions with identical neighboring statements', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-python-');
+  const file = 'labels.py';
+  const store = createDismissals(root, options);
+  function scan(firstName: string, header: string[] = []) {
+    const source = [firstName, 'second'].flatMap((name) => [
+      'def ' + name + '(items):',
+      '    # shared context',
+      '    result = items.count(1)',
+      '    return result',
+    ]);
+    fs.writeFileSync(path.join(root, file), [...header, ...source].join('\n'));
+    const findings = [3, 7].map((line) => ({
+      file,
+      line: line + header.length,
+      column: 5,
+      ruleId: 'repeated-count',
+      message: 'Repeated count.',
+    }));
+    return buildDiagnostics(root, 'loadwise perf', findings, { documentFor: readDiskDocument, isDismissed: store.has });
+  }
+  const [first] = scan('first');
+  await store.add(first.anchor.dismissal);
+  assert.deepEqual(
+    scan('first', ['def unrelated():', '    pass', '']).map(({ anchor }) => anchor.line),
+    [10],
+  );
+  assert.deepEqual(
+    scan('replacement').map(({ anchor }) => anchor.line),
+    [3, 7],
+  );
+});
