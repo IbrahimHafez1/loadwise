@@ -6,13 +6,23 @@ const mongooseTypes = {
   'node_modules/mongoose/index.d.ts': `
     export interface Document {
       save(): Promise<void>;
-      toObject(): Record<string, unknown>;
+      validate(): Promise<void>;
+      displayName(): string;
+      toObject(options?: object): Record<string, unknown>;
+    }
+    export interface Schema {
+      methods: Record<string, (...args: never[]) => unknown>;
+      virtual(name: string): { get(fn: () => unknown): unknown };
     }
     export interface Query extends PromiseLike<Document | null> {
       lean(options?: boolean): Query;
+      select(fields: string): Query;
       setOptions(options: object): Query;
     }
-    export interface Model { findOne(filter: object): Query; }
+    export interface Model {
+      find(filter: object, projection?: unknown): Query;
+      findOne(filter: object, projection?: unknown): Query;
+    }
   `,
 };
 
@@ -59,5 +69,39 @@ class SaveRepository {
   read() { return this.findOne(); }
 }`),
     [8],
+  );
+});
+
+test('Mongoose lean stays quiet for validate, custom instance methods, and virtual serializers, but flags plain projected reads', () => {
+  assert.deepEqual(
+    leanWarnings(`async function withValidate() {
+  const user = await User.findOne({});
+  if (user) await user.validate();
+  return user;
+}
+async function withInstanceMethod() {
+  const user = await User.findOne({});
+  if (user) user.displayName();
+  return user;
+}
+async function withPlainProjection() {
+  return User.find({}, 'name email');
+}`),
+    [14],
+  );
+
+  assert.deepEqual(
+    lint(
+      `import type { Model, Schema } from 'mongoose';
+declare const schema: Schema;
+schema.virtual('fullName').get(() => 'name');
+declare const UserWithVirtuals: Model;
+export async function serializeUser(res: { json(value: unknown): void }) {
+  const user = await UserWithVirtuals.findOne({});
+  res.json(user);
+}`,
+      mongooseTypes,
+    ).filter(({ ruleId }) => ruleId === 'mongoose-missing-lean'),
+    [],
   );
 });

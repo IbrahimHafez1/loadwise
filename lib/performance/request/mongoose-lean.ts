@@ -39,7 +39,26 @@ const MONGOOSE_QUERY_MODIFIERS = new Set([
   'batchSize',
   'setOptions',
 ]);
-const MONGOOSE_MUTATION_METHODS = new Set(['save', 'markModified', 'remove', 'deleteOne']);
+const SAFE_ARRAY_METHODS = new Set([
+  'map',
+  'filter',
+  'slice',
+  'forEach',
+  'find',
+  'some',
+  'every',
+  'reduce',
+  'reduceRight',
+  'flatMap',
+  'concat',
+  'includes',
+  'indexOf',
+  'at',
+  'join',
+  'entries',
+  'keys',
+  'values',
+]);
 const SERIALIZATION_METHODS = new Set(['json', 'send', 'jsonp']);
 const RESPONSE_RECEIVERS = /^(?:res|response|reply|ctx|c|NextResponse|Response)$/;
 
@@ -208,7 +227,47 @@ function isDirectReadReturnOrSerialize(outer: Node): boolean {
   return false;
 }
 
-function isVariableReturnedOrSerialized(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
+function hasSchemaVirtuals(sourceFile: SourceFile): boolean {
+  let found = false;
+  function visit(node: Node): void {
+    if (found) return;
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'virtual'
+    ) {
+      found = true;
+      return;
+    }
+    if (
+      ts.isPropertyAssignment(node) &&
+      staticPropertyName(node.name) === 'virtuals' &&
+      unwrapExpression(node.initializer).kind === ts.SyntaxKind.TrueKeyword
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+  return found;
+}
+
+function modelUsesVirtuals(callee: PropertyAccessExpression, sourceFile: SourceFile, checker: CheckerAdapter): boolean {
+  if (hasSchemaVirtuals(sourceFile)) return true;
+  const receiverFiles = new Set(
+    symbolDeclarations(callee.expression, checker)
+      .map((declaration) => declaration.getSourceFile())
+      .filter((file) => !file.isDeclarationFile && file !== sourceFile),
+  );
+  return [...receiverFiles].some((file) => hasSchemaVirtuals(file));
+}
+
+function isVariableReturnedOrSerialized(
+  declaration: VariableDeclaration,
+  checker: CheckerAdapter,
+  isArrayRead: boolean,
+): boolean {
   let returnedOrSerialized = false;
   for (const use of bindingUses(declaration, checker)) {
     const result = outsideWrappers(use);
@@ -221,14 +280,11 @@ function isVariableReturnedOrSerialized(declaration: VariableDeclaration, checke
       const member = outsideWrappers(parent);
       const consumer = member.parent;
       const method = staticMemberName(parent);
-      if (
-        ts.isAssignmentTarget(member) ||
-        ts.isDeleteExpression(consumer) ||
-        (ts.isCallExpression(consumer) &&
-          consumer.expression === member &&
-          method !== undefined &&
-          MONGOOSE_MUTATION_METHODS.has(method))
-      ) {
+      const hydrationCall =
+        ts.isCallExpression(consumer) &&
+        consumer.expression === member &&
+        (!isArrayRead || method === undefined || !SAFE_ARRAY_METHODS.has(method));
+      if (ts.isAssignmentTarget(member) || ts.isDeleteExpression(consumer) || hydrationCall) {
         return false;
       }
     }
@@ -247,10 +303,15 @@ function checkMongooseMissingLean(call: CallExpression, sourceFile: SourceFile, 
   const declarations = symbolDeclarations(callee, checker);
   const modelRead = isModelRead(call, callee, sourceFile, checker, declarations);
   if (!modelRead && (!hasMongooseImport(sourceFile) || !hasHydratingRepositoryRead(declarations, checker))) return;
+  if (modelUsesVirtuals(callee, sourceFile, checker)) return;
   const { outer, hasLean } = unwrapQueryChain(call, checker, modelRead);
   if (hasLean) return;
+  const isArrayRead = callee.name.text === 'find';
   const declaration = initializedVariable(outer);
-  if (isDirectReadReturnOrSerialize(outer) || (declaration && isVariableReturnedOrSerialized(declaration, checker))) {
+  if (
+    isDirectReadReturnOrSerialize(outer) ||
+    (declaration && isVariableReturnedOrSerialized(declaration, checker, isArrayRead))
+  ) {
     context.report(
       call,
       'mongoose-missing-lean',
