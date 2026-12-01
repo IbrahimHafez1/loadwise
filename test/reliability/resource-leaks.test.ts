@@ -400,3 +400,27 @@ test('interval-not-cleared sees a clearInterval in a function or method written 
   assert.deepEqual(ruleIds(closure), []);
   assert.deepEqual(ruleIds(hoisted), []);
 });
+
+test('interval-not-cleared scopes this.timer clearance and unref to the owning class', () => {
+  const crossClass = lines(
+    'declare function poll(): void;',
+    'export class Poller {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start() { this.timer = setInterval(poll, 1000); }',
+    '}',
+    'export class Other {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  stop() { if (this.timer) clearInterval(this.timer); }',
+    '}',
+  );
+  const sameClass = lines(
+    'declare function poll(): void;',
+    'export class Poller {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start() { this.timer = setInterval(poll, 1000); }',
+    '  stop() { if (this.timer) clearInterval(this.timer); }',
+    '}',
+  );
+  assert.deepEqual(ruleIds(crossClass), ['interval-not-cleared']);
+  assert.deepEqual(ruleIds(sameClass), []);
+});

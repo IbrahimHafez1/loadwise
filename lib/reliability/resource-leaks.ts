@@ -467,24 +467,44 @@ interface HandledNames {
   unreferenced: Set<string>;
 }
 
-function nameOfHandle(expression: Expression): string | undefined {
+function handleKey(expression: Expression, checker: CheckerAdapter): string | undefined {
   const handle = ts.skipOuterExpressions(expression);
-  if (ts.isIdentifier(handle)) return handle.text;
-  return ts.isPropertyAccessExpression(handle) ? handle.name.text : undefined;
+  if (ts.isIdentifier(handle)) {
+    const symbol = checker.getSymbolAtLocation(handle);
+    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+    return declaration ? `id:${declaration.pos}:${handle.text}` : `id:unbound:${handle.text}`;
+  }
+  if (!ts.isPropertyAccessExpression(handle)) return undefined;
+  const receiver = ts.skipOuterExpressions(handle.expression);
+  if (receiver.kind === ts.SyntaxKind.ThisKeyword || receiver.kind === ts.SyntaxKind.SuperKeyword) {
+    const owner = ts.findAncestor(
+      handle,
+      (ancestor) => ts.isClassLike(ancestor) || ts.isObjectLiteralExpression(ancestor),
+    );
+    return `this:${owner ? owner.pos : 'file'}:${handle.name.text}`;
+  }
+  if (ts.isIdentifier(receiver)) {
+    const symbol = checker.getSymbolAtLocation(receiver);
+    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+    return `prop:${declaration ? declaration.pos : receiver.text}:${handle.name.text}`;
+  }
+  const symbol = checker.getSymbolAtLocation(handle);
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  return `prop:${declaration ? declaration.pos : handle.expression.getText()}:${handle.name.text}`;
 }
 
-function collectHandledNames(sourceFile: SourceFile): HandledNames {
+function collectHandledNames(sourceFile: SourceFile, checker: CheckerAdapter): HandledNames {
   const handled: HandledNames = { cleared: new Set(), unreferenced: new Set() };
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isCallExpression(node)) return;
     const callee = ts.skipOuterExpressions(node.expression);
     const calledName = calleeName(node);
     if (calledName === 'clearInterval' || calledName === 'clearTimeout') {
-      const name = node.arguments[0] && nameOfHandle(node.arguments[0]);
-      if (name !== undefined) handled.cleared.add(name);
+      const key = node.arguments[0] && handleKey(node.arguments[0], checker);
+      if (key !== undefined) handled.cleared.add(key);
     } else if (calledName === 'unref' && ts.isPropertyAccessExpression(callee)) {
-      const name = nameOfHandle(callee.expression);
-      if (name !== undefined) handled.unreferenced.add(name);
+      const key = handleKey(callee.expression, checker);
+      if (key !== undefined) handled.unreferenced.add(key);
     }
   });
   return handled;
@@ -532,14 +552,14 @@ function intervalLeaks(call: CallExpression, checker: CheckerAdapter, handled: H
     parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
   )
     return false;
-  const name = nameOfHandle(parent.left);
-  return name !== undefined && !handled.cleared.has(name) && !handled.unreferenced.has(name);
+  const key = handleKey(parent.left, checker);
+  return key !== undefined && !handled.cleared.has(key) && !handled.unreferenced.has(key);
 }
 
 function checkIntervals(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]): void {
   if (!sourceFile.text.includes('setInterval')) return;
   if (importsModule(sourceFile, (moduleName) => frontendFramework.test(moduleName))) return;
-  const handled = collectHandledNames(sourceFile);
+  const handled = collectHandledNames(sourceFile, checker);
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isCallExpression(node) || !isIntervalCall(node, checker)) return;
     const owner = enclosingFunction(node);
