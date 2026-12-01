@@ -48,17 +48,29 @@ test('imports read while the module loads still close a cycle', () => {
   assert.equal(cycleFindings(lazyOnly).length, 0);
 });
 
-test('decorator metadata types keep a cycle unless the decorator supplies a type thunk', () => {
-  const service = (own: string, other: string, member: string) =>
-    `import { ${other} } from './${other}';\nexport const lazy = () => ${other};\n@Injectable() export class ${own} { ${member} }`;
-  const cycle = (member: (other: string) => string) =>
+test('decorator metadata types keep a cycle unless metadata is off, erased, or supplied via type thunk', () => {
+  const service = (own: string, other: string, member: string, importClause = `{ ${other} }`) =>
+    `import ${importClause} from './${other}';\n@Injectable() export class ${own} { ${member} }`;
+  const cycle = (
+    member: (other: string) => string,
+    compilerOptions: Record<string, unknown> = { emitDecoratorMetadata: true },
+    importClause?: (other: string) => string,
+  ) =>
     cycleFindings(
-      { 'A.ts': service('A', 'B', member('B')), 'B.ts': service('B', 'A', member('A')) },
-      { emitDecoratorMetadata: true },
+      {
+        'A.ts': service('A', 'B', member('B'), importClause?.('B')),
+        'B.ts': service('B', 'A', member('A'), importClause?.('A')),
+      },
+      compilerOptions,
     );
-  assert.equal(cycle((other: string) => `constructor(private peer: ${other}) {}`).length, 1);
+  const ctor = (other: string) => `constructor(private peer: ${other}) {}`;
+  assert.equal(cycle(ctor).length, 1);
   assert.equal(cycle((other: string) => `@Inject() peer!: ${other};`).length, 1);
+  assert.equal(cycle(ctor, { emitDecoratorMetadata: false }).length, 0);
+  assert.equal(cycle(ctor, { emitDecoratorMetadata: true }, (other: string) => `type { ${other} }`).length, 0);
+  assert.equal(cycle(ctor, { emitDecoratorMetadata: true }, (other: string) => `{ type ${other} }`).length, 0);
   assert.equal(cycle((other: string) => `@Inject(forwardRef(() => ${other})) peer!: ${other};`).length, 0);
+  assert.equal(cycle((other: string) => `@ManyToOne(() => ${other}) peer!: ${other};`).length, 0);
 });
 
 test('decorator arguments and static initializers run at class definition and keep a cycle', () => {
