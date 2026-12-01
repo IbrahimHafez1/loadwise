@@ -1,16 +1,9 @@
 // ssrf-request-url: an outgoing HTTP request whose host a caller chooses.
 import { ts } from '../../performance/engine/compiler.js';
+import { constInitializer, effectiveProperty, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
-import {
-  strip,
-  propertyValue,
-  hasProperty,
-  isGlobalIdentifier,
-  hopReason,
-  isAllowedHost,
-  isHostHeader,
-} from './shared.js';
-import type { CallExpression, Expression } from 'typescript';
+import { strip, propertyValue, isGlobalIdentifier, hopReason, isAllowedHost, isHostHeader } from './shared.js';
+import type { CallExpression, Expression, ObjectLiteralExpression } from 'typescript';
 import type { SecurityRuleContext, UrlControl } from '../../shared/types.js';
 
 /** How a client's calls take a URL: see `clients`. */
@@ -57,9 +50,12 @@ const clients: Record<string, ClientStyle> = {
   '@nestjs/axios': 'url',
 };
 const fetchModules = new Set(['node-fetch', 'cross-fetch', 'isomorphic-fetch', 'undici']);
+const nodeAgentModules = new Set(['node-fetch', 'cross-fetch', 'isomorphic-fetch', 'needle']);
 // Agents from these packages refuse private and loopback addresses.
 const filterModules = new Set(['ssrf-req-filter', 'request-filtering-agent']);
-const agentOptions = ['agent', 'httpAgent', 'httpsAgent', 'dispatcher'];
+
+type Transport = 'http' | 'https';
+const allTransports: readonly Transport[] = ['http', 'https'];
 
 // `const api = axios.create(...)`, so `api.get(url)` is recognised without installed types.
 function createdClient(receiver: Expression, context: SecurityRuleContext): string | undefined {
@@ -116,24 +112,177 @@ function urlArguments(call: CallExpression, client: ClientCall): UrlArgument[] {
   return found;
 }
 
-function hasFilteringAgent(call: CallExpression, context: SecurityRuleContext) {
-  return call.arguments.some((argument: Expression) =>
-    agentOptions.some((name) => {
-      if (!hasProperty(argument, name)) return false;
-      let root = strip(propertyValue(argument, name));
-      while (root && (ts.isCallExpression(root) || ts.isNewExpression(root) || ts.isPropertyAccessExpression(root)))
-        root = strip(root.expression);
-      const binding = root && ts.isIdentifier(root) && importedFrom(root, context.checker);
-      return Boolean(binding && filterModules.has(binding.module));
-    }),
-  );
+function optionsObject(expression: Expression, context: SecurityRuleContext): ObjectLiteralExpression | undefined {
+  let current = unwrapExpression(expression);
+  for (let depth = 0; depth < 4 && ts.isIdentifier(current); depth++) {
+    const initializer = constInitializer(current, context.checker);
+    if (!initializer) return;
+    current = initializer;
+  }
+  return ts.isObjectLiteralExpression(current) ? current : undefined;
+}
+
+function effectiveOption(
+  options: ObjectLiteralExpression,
+  name: string,
+  context: SecurityRuleContext,
+): Expression | undefined {
+  const property = effectiveProperty(options, name, { guardSpreadGetters: true });
+  if (!property || property === 'unknown') return;
+  if (ts.isPropertyAssignment(property)) return property.initializer;
+  if (ts.isShorthandPropertyAssignment(property)) {
+    return constInitializer(property.name, context.checker) ?? property.name;
+  }
+}
+
+function protocolFromPrefix(text: string): Transport | undefined {
+  if (/^https:\/\//i.test(text)) return 'https';
+  if (/^http:\/\//i.test(text)) return 'http';
+}
+
+function possibleTransports(expression: Expression, context: SecurityRuleContext, depth = 0): Set<Transport> {
+  if (depth >= 4) return new Set(allTransports);
+  const value = unwrapExpression(expression);
+  if (ts.isIdentifier(value)) {
+    const initializer = constInitializer(value, context.checker);
+    return initializer ? possibleTransports(initializer, context, depth + 1) : new Set(allTransports);
+  }
+  if (ts.isStringLiteralLike(value)) {
+    const fixed = protocolFromPrefix(value.text);
+    return fixed ? new Set([fixed]) : new Set(allTransports);
+  }
+  if (ts.isTemplateExpression(value)) {
+    const fixed = protocolFromPrefix(value.head.text);
+    return fixed ? new Set([fixed]) : new Set(allTransports);
+  }
+  if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = possibleTransports(value.left, context, depth + 1);
+    if (left.size === 1) return left;
+  }
+  if (ts.isNewExpression(value) && value.arguments?.length === 1) {
+    return possibleTransports(value.arguments[0], context, depth + 1);
+  }
+  return new Set(allTransports);
+}
+
+function requiredTransports(
+  candidates: readonly UrlArgument[],
+  client: ClientCall,
+  context: SecurityRuleContext,
+): Set<Transport> {
+  if (client.module === 'http') return new Set(['http']);
+  if (client.module === 'https') return new Set(['https']);
+  const required = new Set<Transport>();
+  for (const candidate of candidates) {
+    for (const transport of possibleTransports(candidate.expression, context)) required.add(transport);
+  }
+  return required;
+}
+
+function filteringAgentTransports(
+  expression: Expression,
+  context: SecurityRuleContext,
+  depth = 0,
+): Set<Transport> | undefined {
+  if (depth >= 4) return;
+  const value = unwrapExpression(expression);
+  if (ts.isIdentifier(value)) {
+    const binding = importedFrom(value, context.checker);
+    if (binding && filterModules.has(binding.module)) return new Set(allTransports);
+    const initializer = constInitializer(value, context.checker);
+    return initializer ? filteringAgentTransports(initializer, context, depth + 1) : undefined;
+  }
+  if (ts.isArrowFunction(value)) {
+    if (!ts.isBlock(value.body)) return filteringAgentTransports(value.body, context, depth + 1);
+    if (
+      value.body.statements.length === 1 &&
+      ts.isReturnStatement(value.body.statements[0]) &&
+      value.body.statements[0].expression
+    )
+      return filteringAgentTransports(value.body.statements[0].expression, context, depth + 1);
+    return;
+  }
+  if (ts.isFunctionExpression(value)) {
+    if (
+      value.body.statements.length === 1 &&
+      ts.isReturnStatement(value.body.statements[0]) &&
+      value.body.statements[0].expression
+    )
+      return filteringAgentTransports(value.body.statements[0].expression, context, depth + 1);
+    return;
+  }
+  if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
+    let root = unwrapExpression(value.expression);
+    const memberName = ts.isPropertyAccessExpression(root) ? root.name.text : undefined;
+    while (root && (ts.isCallExpression(root) || ts.isNewExpression(root) || ts.isPropertyAccessExpression(root)))
+      root = unwrapExpression(root.expression);
+    const binding = root && ts.isIdentifier(root) && importedFrom(root, context.checker);
+    if (!binding || !filterModules.has(binding.module)) return;
+    const exported = memberName ?? binding.exported;
+    if (binding.module === 'request-filtering-agent') {
+      if (exported === 'HttpFilteringAgent') return new Set(['http']);
+      if (exported === 'HttpsFilteringAgent') return new Set(['https']);
+    }
+    return new Set(allTransports);
+  }
+}
+
+function addOptionTransports(
+  target: Set<Transport>,
+  expr: Expression | undefined,
+  restrictTo: Transport | undefined,
+  context: SecurityRuleContext,
+): void {
+  const transports = expr ? filteringAgentTransports(expr, context) : undefined;
+  if (!transports) return;
+  for (const transport of transports) {
+    if (!restrictTo || transport === restrictTo) target.add(transport);
+  }
+}
+
+function coveredTransports(call: CallExpression, client: ClientCall, context: SecurityRuleContext): Set<Transport> {
+  const covered = new Set<Transport>();
+  for (const argument of call.arguments) {
+    const options = optionsObject(argument, context);
+    if (!options) continue;
+    if (client.module === 'axios' || client.module === '@nestjs/axios') {
+      addOptionTransports(covered, effectiveOption(options, 'httpAgent', context), 'http', context);
+      addOptionTransports(covered, effectiveOption(options, 'httpsAgent', context), 'https', context);
+    } else if (client.module === 'http') {
+      addOptionTransports(covered, effectiveOption(options, 'agent', context), 'http', context);
+    } else if (client.module === 'https') {
+      addOptionTransports(covered, effectiveOption(options, 'agent', context), 'https', context);
+    } else if (client.module === 'got') {
+      const agent = effectiveOption(options, 'agent', context);
+      const agentOptions = agent && optionsObject(agent, context);
+      if (agentOptions) {
+        addOptionTransports(covered, effectiveOption(agentOptions, 'http', context), 'http', context);
+        addOptionTransports(covered, effectiveOption(agentOptions, 'https', context), 'https', context);
+      }
+    } else if (nodeAgentModules.has(client.module)) {
+      addOptionTransports(covered, effectiveOption(options, 'agent', context), undefined, context);
+    }
+  }
+  return covered;
+}
+
+function hasFilteringAgent(
+  call: CallExpression,
+  candidates: readonly UrlArgument[],
+  client: ClientCall,
+  context: SecurityRuleContext,
+): boolean {
+  const required = requiredTransports(candidates, client, context);
+  if (!required.size) return false;
+  const covered = coveredTransports(call, client, context);
+  return [...required].every((transport) => covered.has(transport));
 }
 
 function checkRequestUrl(call: CallExpression, context: SecurityRuleContext) {
   const client = clientCall(call, context);
   if (!client) return;
   const candidates = urlArguments(call, client);
-  if (!candidates.length || hasFilteringAgent(call, context)) return;
+  if (!candidates.length || hasFilteringAgent(call, candidates, client, context)) return;
   for (const { expression, hostOnly } of candidates) {
     const control = hostOnly ? hostControl(expression, context) : context.taint.urlControl(expression);
     if (!control || (control.part === 'path' && !control.rawPathname)) continue;
