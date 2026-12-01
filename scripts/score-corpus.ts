@@ -469,6 +469,14 @@ function findBelowMinPrecision(rules: StatsByRule, minPrecision: number): string
   return below;
 }
 
+function precisionGate(rules: StatsByRule, minimum: number | undefined) {
+  const belowMinPrecision = minimum === undefined ? [] : findBelowMinPrecision(rules, minimum);
+  const insufficientPrecisionEvidence = minimum !== undefined && overallPrecision(rules) === null;
+  if (insufficientPrecisionEvidence)
+    console.error('Insufficient evidence for --min-precision: no labelled TP or FP samples.');
+  return { belowMinPrecision, insufficientPrecisionEvidence };
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const options = parseArgs(argv);
   if (options.scorecard) return await writeScorecard();
@@ -485,8 +493,15 @@ async function main(argv: readonly string[]): Promise<number> {
   const { units, skipped } = await collectUnits(options, repos);
   const current = scoreUnits(units, readLabels(repos.map((repo) => repo.name)));
   const scanned = units.map((unit) => `${unit.repo}.${unit.pillar}`).sort();
+  const { belowMinPrecision, insufficientPrecisionEvidence } = precisionGate(current.rules, minPrecision);
+  const precisionFailed = insufficientPrecisionEvidence || belowMinPrecision.length > 0;
 
   if (options['write-scores']) {
+    if (!scanned.length || precisionFailed) {
+      const reason = !scanned.length ? 'no corpus units were scanned' : 'the requested precision gate did not pass';
+      console.error(`Cannot write scores: ${reason}.`);
+      return 1;
+    }
     fs.writeFileSync(
       SCORES_PATH,
       `${JSON.stringify({ scanned, rules: current.rules, labels: labelStates(current.labelResults) }, null, 2)}\n`,
@@ -502,13 +517,21 @@ async function main(argv: readonly string[]): Promise<number> {
   const regressions = findRegressions(current, baseline, { compareMetrics });
   const deltas = countDeltas(current, baseline);
   const belowFloor = findBelowFloor(current.rules, readFloorExceptions());
-  const belowMinPrecision = minPrecision === undefined ? [] : findBelowMinPrecision(current.rules, minPrecision);
-  const exitCode = regressions.length > 0 || belowFloor.length > 0 || belowMinPrecision.length > 0 ? 1 : 0;
+  const exitCode = regressions.length > 0 || belowFloor.length > 0 || precisionFailed ? 1 : 0;
 
   if (options.json) {
     console.log(
       JSON.stringify(
-        { scanned, skipped, rules: current.rules, deltas, regressions, belowFloor, belowMinPrecision },
+        {
+          scanned,
+          skipped,
+          rules: current.rules,
+          deltas,
+          regressions,
+          belowFloor,
+          belowMinPrecision,
+          insufficientPrecisionEvidence,
+        },
         null,
         2,
       ),

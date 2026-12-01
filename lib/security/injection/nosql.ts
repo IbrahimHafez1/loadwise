@@ -259,15 +259,22 @@ function reportWhere(value: Expression, context: SecurityRuleContext, contextual
   if (trace) reportTraced(context, value, ruleId, whereMessage(trace.label), trace, contextualReason);
 }
 
-function checkFilterObject(filter: ObjectLiteralExpression, context: SecurityRuleContext, contextualReason?: string) {
+function checkFilterObject(
+  filter: ObjectLiteralExpression,
+  context: SecurityRuleContext,
+  contextualReason?: string,
+  elementPredicate = false,
+) {
   for (const property of filter.properties) {
     const key = propertyKey(property);
+    // A scalar element comparison such as $eq binds a value rather than interpreting it as a filter.
+    if (elementPredicate && key?.startsWith('$') && !logicalOperators.has(key)) continue;
     if (ts.isSpreadAssignment(property)) {
       reportWhole(property.expression, context, contextualReason);
       continue;
     }
     if (ts.isShorthandPropertyAssignment(property)) {
-      reportValue(property.name, context, contextualReason);
+      checkFilterField(key, property.name, context, contextualReason);
       continue;
     }
     if (ts.isPropertyAssignment(property)) checkFilterField(key, property.initializer, context, contextualReason);
@@ -287,10 +294,28 @@ function checkFilterField(
     return checkLogicalFilterBranches(value, context, contextualReason);
   // A nested object is an operator expression (`{ $eq: value }`) or an exact sub-document match, so
   // only a spread request object, whose keys become operators, is reported inside it.
-  if (ts.isObjectLiteralExpression(value)) return reportNestedSpreads(value, context, contextualReason);
+  if (ts.isObjectLiteralExpression(value)) return checkFieldCondition(value, context, contextualReason);
   // `{ $or: req.body.branches }`: a value the request supplies under an operator key is as
   // attacker-shaped as a top-level one.
   reportValue(value, context, contextualReason);
+}
+
+// A field condition can contain an element query. Objects under ordinary equality operators
+// remain literal values, even if they happen to contain keys used by the query language.
+function checkFieldCondition(nested: ObjectLiteralExpression, context: SecurityRuleContext, contextualReason?: string) {
+  reportNestedSpreads(nested, context, contextualReason);
+  for (const property of nested.properties) {
+    if (propertyKey(property) !== '$elemMatch') continue;
+    const expression = ts.isPropertyAssignment(property)
+      ? property.initializer
+      : ts.isShorthandPropertyAssignment(property)
+        ? property.name
+        : undefined;
+    if (!expression) continue;
+    const element = ts.skipOuterExpressions(expression);
+    if (ts.isObjectLiteralExpression(element)) checkFilterObject(element, context, contextualReason, true);
+    else reportValue(element, context, contextualReason);
+  }
 }
 
 function reportNestedSpreads(nested: ObjectLiteralExpression, context: SecurityRuleContext, contextualReason?: string) {
@@ -384,7 +409,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   // `where('name', { ...req.body })` spreads request keys into the condition, as in `find`.
   const conditionValue = ts.skipOuterExpressions(condition);
   if (ts.isObjectLiteralExpression(conditionValue))
-    reportNestedSpreads(conditionValue, context, sanitizerReason(context));
+    checkFieldCondition(conditionValue, context, sanitizerReason(context));
   else reportValue(condition, context, sanitizerReason(context));
 }
 

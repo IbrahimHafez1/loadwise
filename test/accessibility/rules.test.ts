@@ -106,7 +106,7 @@ test('clickable-non-interactive accepts roles, key handlers, native controls, hi
     '<div onClick={() => {}} />',
     '<div onClick={function () {}} />',
     '<div onClick={(event) => { event.preventDefault(); event.stopPropagation(); }} />',
-    '<div role="button" onClick={open} />',
+    '<div role="button" tabIndex={0} onClick={open} onKeyDown={key} />',
     '<div role={role} onClick={open} />',
     '<div onClick={open} onKeyDown={key} />',
     '<div onClick={open} onKeyUp={key} />',
@@ -298,4 +298,75 @@ test('button type fix works on html text and rejects a position that is not a bu
   assert.equal(result?.edits?.[0].text, ' type="button"');
   assert.equal(fixFixture(context, '<form>\n  <buttonish>Go</buttonish>\n</form>\n', 'page.html'), undefined);
   assert.equal(fixFixture(context, '<form>\n  <a>Go</a>\n</form>\n', 'page.html'), undefined);
+});
+
+test('aria-hidden-focus locates exposed native keyboard stops inside hidden subtrees', () => {
+  const target = 'a11y-aria-hidden-focus';
+  const samples = [
+    ['<div aria-hidden="true" tabIndex={0}>Widget</div>', 1, 15],
+    ['<button type="button" aria-hidden="true">Close</button>', 1, 15],
+    ['<section aria-hidden="true">\n  <a href="/help">Help</a></section>', 2, 3],
+    ['<div aria-hidden={true}><div aria-hidden="false">\n    <input aria-label="Name" /></div></div>', 2, 5],
+  ] as const;
+  for (const [sample, expectedLine, expectedColumn] of samples)
+    assert.deepEqual(
+      check(sample).map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [[target, expectedLine, expectedColumn]],
+    );
+  for (const control of [
+    '<div tabIndex={-1}>Widget</div>',
+    '<div tabIndex={value}>Widget</div>',
+    '<div>Widget</div>',
+    '<button disabled>Save</button>',
+    '<button tabIndex={-1}>Save</button>',
+    '<a>Help</a>',
+    '<input type="hidden" />',
+    '<span>Decoration</span>',
+    '<button popover="auto">Help</button>',
+    '<div popover><button>Help</button></div>',
+    '<datalist><button>Help</button></datalist>',
+    '<div inert><button>Save</button></div>',
+    '<div hidden><button>Save</button></div>',
+    '<fieldset disabled><button>Save</button></fieldset>',
+    '<button disabled={pending}>Save</button>',
+    '<button {...props}>Save</button>',
+    '<a href={url}>Help</a>',
+    '<Widget><button>Save</button></Widget>',
+  ])
+    assert.ok(!ruleIds('<div aria-hidden="true">' + control + '</div>').includes(target), control);
+  assert.ok(!ruleIds('<button aria-hidden={state}>Save</button>').includes(target));
+});
+
+test('image-map alt applies to links and image submit alt identifies its action', () => {
+  for (const markup of [
+    '<area shape="rect" coords="1,2,3,4" />',
+    '<area href="/rooms" alt="Rooms" />',
+    '<input type="image" alt="Search" />',
+    '<input type="image" alt="" aria-label="Search" />',
+    '<input type="image" alt={action} />',
+    '<img alt="" />',
+  ])
+    assert.ok(!ruleIds(markup).includes('a11y-img-missing-alt'), markup);
+  for (const markup of [
+    '<input type="image" />',
+    '<input type="image" alt="" />',
+    '<input type="image" alt="   " />',
+  ]) {
+    const [finding] = check(markup);
+    assert.equal(finding.ruleId, 'a11y-img-missing-alt');
+    assert.match(finding.message, /action.*Search/);
+    assert.doesNotMatch(finding.message, /decorative|alt=""/);
+  }
+});
+
+test('custom button diagnostics identify missing focus and keyboard activation independently', () => {
+  const focused = check('<div role="button" tabIndex={0} onClick={go} />')[0];
+  assert.match(focused.message, /keyboard activation handler/);
+  assert.doesNotMatch(focused.message, /Tab stop/);
+  const keyboard = check('<div role="button" onKeyDown={key} onClick={go} />')[0];
+  assert.match(keyboard.message, /Tab stop/);
+  assert.doesNotMatch(keyboard.message, /keyboard activation handler/);
+  const neither = check('<div role="button" onClick={go} />')[0];
+  assert.deepEqual([neither.ruleId, neither.line, neither.column], ['a11y-clickable-non-interactive', 1, 15]);
+  assert.match(neither.message, /Tab stop and a keyboard activation handler/);
 });

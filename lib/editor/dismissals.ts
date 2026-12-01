@@ -23,16 +23,27 @@ const dismissalsPath = path.join('.loadwise', 'dismissed.json');
 // The file is read synchronously on every change to it; a file this large is not a list of
 // dismissals anyone curates, and parsing it would stall the server.
 const maxDismissalBytes = 4 * 1024 * 1024;
+// A real source line never contains a newline. Older clients preserve this string through writes,
+// but cannot mistake an occurrence-specific dismissal for every statement with the same text.
+const occurrenceMarker = '\nloadwise-occurrence:';
 
-function keyOf({ file, ruleId, lineText }: DismissalEntry): string {
-  return JSON.stringify([file, ruleId, lineText ?? null]);
+function keyOf({ file, ruleId, lineText, occurrence }: DismissalEntry): string {
+  return JSON.stringify([file, ruleId, lineText ?? null, occurrence ?? null]);
 }
 
 function storedEntry(root: string, stored: unknown): DismissalEntry | undefined {
   if (!isRecord(stored) || typeof stored.file !== 'string' || typeof stored.ruleId !== 'string') return;
   if (stored.file.includes('\0')) return;
   const entry: DismissalEntry = { file: path.resolve(root, stored.file), ruleId: stored.ruleId };
-  if (typeof stored.lineText === 'string') entry.lineText = stored.lineText;
+  if (typeof stored.lineText === 'string') {
+    const marker = stored.lineText.lastIndexOf(occurrenceMarker);
+    entry.lineText = marker < 0 ? stored.lineText : stored.lineText.slice(0, marker);
+    if (marker >= 0) entry.occurrence = stored.lineText.slice(marker + occurrenceMarker.length);
+  }
+  if (stored.occurrence !== undefined) {
+    if (entry.lineText === undefined || typeof stored.occurrence !== 'string') return;
+    entry.occurrence = stored.occurrence;
+  }
   return entry;
 }
 
@@ -51,10 +62,12 @@ function readEntries(filename: string, root: string): StoredDismissals {
 }
 
 function serialize(root: string, entries: readonly DismissalEntry[]): string {
-  const stored = entries.map(({ file, ruleId, lineText }) => ({
+  const stored = entries.map(({ file, ruleId, lineText, occurrence }) => ({
     file: path.relative(root, file).split(path.sep).join('/'),
     ruleId,
-    ...(typeof lineText === 'string' ? { lineText } : {}),
+    ...(typeof lineText === 'string'
+      ? { lineText: occurrence ? lineText + occurrenceMarker + occurrence : lineText }
+      : {}),
   }));
   return JSON.stringify(stored, null, 2) + '\n';
 }
@@ -101,7 +114,9 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
   return {
     entries: () => [...current],
     has(site) {
-      return keys.has(keyOf(site)) || keys.has(keyOf({ file: site.file, ruleId: site.ruleId }));
+      if (keys.has(keyOf(site)) || keys.has(keyOf({ file: site.file, ruleId: site.ruleId }))) return true;
+      // Older line-only entries are safe only when exactly one finding currently matches.
+      return site.occurrence === '1/1' && keys.has(keyOf({ ...site, occurrence: undefined }));
     },
     add(entry) {
       const key = keyOf(entry);

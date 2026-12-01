@@ -32,10 +32,23 @@ function wrapInEquality({ node, sourceFile }: SiteFixInput): FixResult | undefin
 
 function regexFromInputFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile) return;
-  const newExpr = ts.findAncestor(node, ts.isNewExpression);
-  const callExpr = newExpr ?? calleeCall(node);
-  if (!callExpr || !callExpr.arguments?.length) return;
-  const patternArg = callExpr.arguments[0];
+  // The scanner reports the pattern, which may itself contain a call or sit inside another constructor.
+  let patternArg = node;
+  while (patternArg.parent && patternArg.parent.getStart(sourceFile) === node.getStart(sourceFile)) {
+    patternArg = patternArg.parent;
+  }
+  const owner = patternArg.parent;
+  if (!(ts.isNewExpression(owner) || ts.isCallExpression(owner)) || owner.arguments?.[0] !== patternArg) return;
+  const callee = ts.skipOuterExpressions(owner.expression);
+  const method = ts.isPropertyAccessExpression(callee)
+    ? callee.name.text
+    : ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)
+      ? callee.argumentExpression.text
+      : undefined;
+  const supported =
+    (ts.isIdentifier(callee) && callee.text === 'RegExp') ||
+    (ts.isCallExpression(owner) && method !== undefined && ['match', 'matchAll', 'search'].includes(method));
+  if (!supported || ts.isSpreadElement(patternArg)) return;
   if (ts.isStringLiteralLike(patternArg) || ts.isRegularExpressionLiteral(patternArg)) return;
   const exprText = patternArg.getText(sourceFile);
   return {

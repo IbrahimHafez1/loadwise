@@ -71,7 +71,8 @@ async function analyzeInParallel(
   try {
     for (let index = 0; index < workerCount; index += 1) {
       const workerData: ScanWorkerData = { root, jsFiles, analysisOptions: workerOptions };
-      workers.push(new Worker(path.join(import.meta.dirname, 'scan-worker.js'), { workerData }));
+      // The CLI's unbundled scanner and the editor's checker bundle are both one directory below lib/.
+      workers.push(new Worker(new URL('../maintainability/scan-worker.js', import.meta.url), { workerData }));
     }
     await Promise.all(workers.map(drive));
   } finally {

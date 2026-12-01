@@ -335,6 +335,7 @@ async function processBaseline(
     options: baselineForScan(baselineOptions, values, values.graph === undefined ? [root] : []),
     pillar: 'maintainability',
     findings: report.findings,
+    skippedFiles: report.skippedFiles,
     projectRoot: root,
     absoluteFileOf: (finding: Finding) => path.resolve(root, finding.file ?? ''),
     idRoot: root,
