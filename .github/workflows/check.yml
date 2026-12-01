@@ -245,6 +245,8 @@ jobs:
     needs: lint
     if: needs.lint.outputs.build-vsix != 'false'
     uses: ./.github/workflows/editor-package.yml
+    with:
+      macos: ${{ needs.lint.outputs.macos != 'false' }}
 
   # The one check the main branch requires, so jobs can be added, split or renamed without editing the ruleset.
   passed:
