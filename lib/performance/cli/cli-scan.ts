@@ -227,10 +227,13 @@ export async function checkCode(
   };
   const policySource = sourcePolicy(values.policy, values.settings);
   // Per-file rule options match against the config's folder, like the override levels do.
-  const withRuleOptions = (rawPolicy: PerformancePolicy | undefined): PerformancePolicy => ({
+  const withRuleOptions = (
+    rawPolicy: PerformancePolicy | undefined,
+    settings: ScanValues['settings'] = values.settings,
+  ): PerformancePolicy => ({
     ...rawPolicy,
-    ruleOptions: values.settings.ruleOptions,
-    projectDirectory: values.settings.directory ?? values.projectDirectory,
+    ruleOptions: settings.ruleOptions,
+    projectDirectory: settings.directory ?? values.projectDirectory,
   });
   const policy = withRuleOptions(policySource.read());
   if (withCommands.length)
@@ -247,7 +250,12 @@ export async function checkCode(
       markupFiles,
     });
   if (values.watch)
-    return watchSource(values, { filename: policySource.filename, read: () => withRuleOptions(policySource.read()) });
+    // Each watch read reloads the config so edited rule options apply without a restart.
+    return watchSource(values, {
+      filename: policySource.filename,
+      read: () =>
+        withRuleOptions(policySource.read(), loadSettings({ directory, explicit: parsedValues['loadwise-config'] })),
+    });
   const scanned = await scanSource({
     values,
     positionals,
