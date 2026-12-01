@@ -2,7 +2,6 @@ import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import { Worker } from 'node:worker_threads';
-import { packagePath } from '../shared/package-root.js';
 import { listFiles, createResolver } from './cli/inputs.js';
 import { createDuplicateIndex } from './quality/duplicates.js';
 import { archivedCopies, sourceContext } from './analysis/snapshot-context.js';
@@ -63,7 +62,8 @@ async function analyzeInParallel(
   try {
     for (let index = 0; index < workerCount; index += 1) {
       const workerData: ScanWorkerData = { root, jsFiles, analysisOptions };
-      workers.push(new Worker(packagePath('dist/lib/maintainability/scan-worker.js'), { workerData }));
+      // The CLI's unbundled scanner and the editor's checker bundle are both one directory below lib/.
+      workers.push(new Worker(new URL('../maintainability/scan-worker.js', import.meta.url), { workerData }));
     }
     await Promise.all(workers.map(drive));
   } finally {

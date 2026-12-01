@@ -40,6 +40,24 @@ const scan = spawnSync(process.execPath, [cli, 'perf', 'polyglot', python, '--js
 assert.equal(scan.status, 1, scan.stderr || scan.error?.message);
 assert.ok(JSON.parse(scan.stdout).findings.some((finding) => finding.ruleId === 'python-fixed-regex-in-loop'));
 
+// Exercise the packaged worker path on hosts with enough cores for parallel maintainability scans.
+const workerProject = path.join(project, 'parallel');
+fs.mkdirSync(workerProject);
+const parallelFileCount = 600;
+for (let index = 0; index < parallelFileCount; index++) {
+  fs.writeFileSync(
+    path.join(workerProject, 'source-' + index + '.ts'),
+    'export const value' + index + ' = ' + index + ';\n',
+  );
+}
+const parallel = spawnSync(process.execPath, [cli, 'maint', '.', '--json'], {
+  cwd: workerProject,
+  encoding: 'utf8',
+  timeout: 60_000,
+});
+assert.equal(parallel.status, 0, parallel.stderr || parallel.error?.message);
+assert.equal(JSON.parse(parallel.stdout).scannedFiles, parallelFileCount);
+
 const analysis = path.join(project, 'analysis');
 fs.mkdirSync(analysis);
 fs.writeFileSync(path.join(analysis, 'tsconfig.json'), '{}');
