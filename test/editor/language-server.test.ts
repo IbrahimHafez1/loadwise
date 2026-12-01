@@ -179,6 +179,17 @@ async function codeActions(client: LspClient, uri: string, line: number, only?: 
   return list(actions);
 }
 
+// A checker that reports later republishes every finding, which moves or withholds them in an edited buffer.
+async function scanFinished(client: LspClient): Promise<void> {
+  await until(
+    () =>
+      client.notifications.some(
+        ({ method, params }) => method === '$/progress' && /"end"/.test(JSON.stringify(params)),
+      ),
+    'the end of the scan progress',
+  );
+}
+
 const fixed = (line: number, before: string, after: string) => ({
   file: 'orders.ts',
   line,
@@ -877,6 +888,7 @@ test('a tracked fix never edits an identical line left at its former position', 
   const client = await startServer(context, workspace);
   const uri = fileUri(workspace, 'orders.ts');
   await until(() => client.diagnostics.get(uri)?.length === 2, 'the initial finding');
+  await scanFinished(client);
   const original = record(client.diagnostics.get(uri)?.[0]);
   client.notify('textDocument/didOpen', {
     textDocument: { uri, languageId: 'typescript', version: 1, text: repeatedText },
