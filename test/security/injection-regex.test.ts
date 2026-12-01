@@ -114,3 +114,19 @@ test('the escaping fix turns a pattern search into a literal match, so it needs 
   assert.match(fixedSource, /new RegExp\(String\(req\.query\.q\)\.replace\(/);
   assert.match(fixedSource, /Loadwise regex-from-input: The input is escaped, so it matches as literal/);
 });
+
+test('recognizes RegExp.escape and equivalent replaceAll/reordered escapes, while rejecting shadowed or incomplete forms', () => {
+  const safe = route(
+    'declare const RegExp: { new (p: string, f?: string): RegExp; escape(s: string): string };',
+    'new RegExp(RegExp.escape(req.query.q));',
+    "new RegExp(String(req.query.q).replaceAll(/[\\\\^$.*+?()[\\]{}|]/g, '\\\\$&'));",
+  );
+  assert.deepEqual(regexLines(safe), []);
+
+  const unsafe = route(
+    'const FakeRegExp = { escape: (s: string) => s };',
+    'new RegExp(FakeRegExp.escape(req.query.q));',
+    "new RegExp(String(req.query.q).replace(/[.*+?]/g, '\\\\$&'));",
+  );
+  assert.deepEqual(regexLines(unsafe), [8, 9]);
+});

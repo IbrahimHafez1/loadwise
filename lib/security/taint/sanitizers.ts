@@ -6,7 +6,6 @@ import type { CheckerAdapter, SinkKind, TypeAdapter } from '../../shared/types.j
 
 // Functions whose result is a number or boolean for every input.
 const numericFunctions = new Set(['Number', 'parseInt', 'parseFloat', 'BigInt', 'Boolean']);
-const regexMetacharacters = /[.*+?^${}()|[\]\\]/g;
 
 // A name that a project declaration shadows (`const parseInt = (v) => v`) is not the built-in and
 // earns no credit.
@@ -68,15 +67,52 @@ function couldBeString(node: Node, checker: CheckerAdapter) {
   return (type.isUnion() ? (type.types ?? []) : [type]).some((member) => member.flags & stringFlags);
 }
 
-// Recognize the full metacharacter escape without evaluating a regex from source under review.
+const REQUIRED_REGEX_METACHARS = [...'.*+?^${}()|[]\\'];
+
+function hasAllRegexMetacharacters(literalText: string): boolean {
+  const lastSlash = literalText.lastIndexOf('/');
+  if (lastSlash <= 1) return false;
+  const body = literalText.slice(1, lastSlash);
+  const flags = literalText.slice(lastSlash + 1);
+  if (!flags.includes('g') || !body.startsWith('[') || !body.endsWith(']')) return false;
+  const inner = body.slice(1, -1);
+  if (!inner || inner.startsWith('^')) return false;
+  const covered = new Set<string>();
+  for (let i = 0; i < inner.length;) {
+    const ch = inner[i];
+    if (ch === '\\') {
+      if (i + 1 >= inner.length) return false;
+      covered.add(inner[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (ch === '-' && i > 0 && i + 1 < inner.length) return false;
+    covered.add(ch);
+    i += 1;
+  }
+  return REQUIRED_REGEX_METACHARS.every((meta) => covered.has(meta));
+}
+
+// Recognize `RegExp.escape(...)` and full metacharacter `.replace()` / `.replaceAll()` escapes
+// without evaluating a regex from source under review.
 function isRegexEscape(call: CallExpression, checker: CheckerAdapter) {
   const callee = ts.skipOuterExpressions(call.expression);
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'replace') return false;
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  if (
+    callee.name.text === 'escape' &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === 'RegExp' &&
+    call.arguments.length >= 1 &&
+    isBuiltinReference(callee.expression, checker)
+  ) {
+    return true;
+  }
+  if (callee.name.text !== 'replace' && callee.name.text !== 'replaceAll') return false;
   const [pattern, replacement] = call.arguments;
   return (
     pattern &&
     ts.isRegularExpressionLiteral(pattern) &&
-    pattern.text === regexMetacharacters.toString() &&
+    hasAllRegexMetacharacters(pattern.text) &&
     replacement &&
     ts.isStringLiteralLike(replacement) &&
     replacement.text === '\\$&' &&
