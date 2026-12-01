@@ -14,7 +14,7 @@ A click handler sits on a non-interactive element without a role and keyboard su
 
 ## How to review or fix
 
-Review whether a `<button>` or `<a>` can replace the element, or whether it needs a role, `tabIndex` and key handler. Handlers that only stop propagation are accepted.
+Review whether a `<button>` or `<a>` can replace the element, or whether it needs a role, `tabIndex` and key handler. A static button role needs both keyboard focus and activation. Check for delegated handlers before making changes. Handlers that only stop propagation are accepted.
 
 ## Configuration
 
