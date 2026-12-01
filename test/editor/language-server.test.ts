@@ -706,6 +706,24 @@ test('adding or removing a nested folder applies or drops its dismissals on the 
   await until(() => client.diagnostics.get(uri)?.length === 1, 'the parent finding to return');
 });
 
+test('nested folder severity overrides parent-reported findings for its files and reverts on removal', async (context) => {
+  const { client, nested, uri, otherUri } = await startNestedFolders(context);
+  await until(() => record(client.diagnostics.get(uri)?.[0]).severity === 2, 'initial parent warning on nested file');
+  assert.equal(record(client.diagnostics.get(otherUri)?.[0]).severity, 2);
+  client.onRequest('workspace/configuration', (params) => {
+    const [item] = list(record(params).items).map(record);
+    return [item.scopeUri === nested.uri ? { severity: 'hint' } : null];
+  });
+  client.notify('workspace/didChangeWorkspaceFolders', { event: { added: [nested], removed: [] } });
+  await until(() => record(client.diagnostics.get(uri)?.[0]).severity === 4, 'nested hint severity on child file');
+  assert.equal(record(client.diagnostics.get(otherUri)?.[0]).severity, 2);
+  client.notify('workspace/didChangeWorkspaceFolders', { event: { added: [], removed: [nested] } });
+  await until(
+    () => client.diagnostics.get(uri)?.length === 1 && record(client.diagnostics.get(uri)?.[0]).severity === 2,
+    'parent warning severity restored without duplicate diagnostics',
+  );
+});
+
 test('a refused multi-file edit without a failure index warns that earlier changes may remain', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',

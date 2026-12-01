@@ -59,6 +59,8 @@ export interface PublishOptions {
   isDismissed?(entry: DismissalEntry): boolean;
   /** The loadwise.severity setting: one level for every finding, or 'default'. */
   severity?: string;
+  /** Resolves loadwise.severity for a specific file when nested workspace folders override it. */
+  severityFor?(filename: string): string | undefined;
   /** The open buffer or the file on disk; undefined when the file does not exist. */
   documentFor(filename: string): EditorDocument | undefined;
   /** Reads the current saved text once when assigning new report sites to a dirty buffer. */
@@ -419,7 +421,7 @@ function buildDiagnostic(
   const diagnostic: Diagnostic = {
     range: site.range,
     message: preview ? preview + '\n' + anchor.message : anchor.message,
-    severity: severityFor(finding, options.severity),
+    severity: severityFor(finding, options.severityFor ? options.severityFor(site.filename) : options.severity),
     source: anchor.source,
     code: finding.ruleId,
     // LSP clients can preserve this identity while their tracked ranges move in an unsaved buffer.
