@@ -144,7 +144,15 @@ function collectSecrets(
     // A custom toJSON decides what JSON.stringify emits, so the sibling properties may never be logged.
     // Raw logger arguments are inspected instead, so toJSON does not protect them.
     if (serialized && node.properties.some((property) => property.name && nameText(property.name) === 'toJSON')) return;
-    return node.properties.forEach((property) => collectProperty(property, secrets, checker, serialized));
+    // A later spread may overwrite an earlier property (`{ token, ...redacted }`), so serialized
+    // properties written before a spread are skipped rather than risk a false positive.
+    const lastSpreadIndex = serialized
+      ? node.properties.findLastIndex((property) => ts.isSpreadAssignment(property))
+      : -1;
+    return node.properties.forEach((property, index) => {
+      if (index < lastSpreadIndex) return;
+      collectProperty(property, secrets, checker, serialized);
+    });
   }
   if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const name = lastSegment(node) ?? '';
