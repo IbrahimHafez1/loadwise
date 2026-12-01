@@ -114,15 +114,21 @@ function isFixedPlaceholderCallback(
   context: SecurityRuleContext,
 ): boolean {
   const callback = ts.skipOuterExpressions(callbackNode);
-  if (!(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || ts.isBlock(callback.body)) return false;
+  if (!(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return false;
+  const body = ts.isBlock(callback.body)
+    ? callback.body.statements.length === 1 && ts.isReturnStatement(callback.body.statements[0])
+      ? callback.body.statements[0].expression
+      : undefined
+    : callback.body;
+  if (!body) return false;
   const [element] = callback.parameters;
-  if (element && !(ts.isIdentifier(element.name) && !isNameUsedIn(element.name, callback.body))) return false;
-  if (isFixedPart(callback.body, call, context)) return true;
+  if (element && !(ts.isIdentifier(element.name) && !isNameUsedIn(element.name, body))) return false;
+  if (isFixedPart(body, call, context)) return true;
   // The second parameter is the element's index, a number even when the array is typed `any`.
   const index = callback.parameters[1];
   const isIndex = (part: Expression) =>
     !!index && ts.isIdentifier(part) && context.checker.getSymbolAtLocation(part)?.valueDeclaration === index;
-  return unresolvedParts(callback.body, call, context, maxVariableDepth - 1)?.every(isIndex) ?? false;
+  return unresolvedParts(body, call, context, maxVariableDepth - 1)?.every(isIndex) ?? false;
 }
 
 // `ids.map(() => '?').join(', ')`, `Array(n).fill('?').join(', ')`,
