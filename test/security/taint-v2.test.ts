@@ -141,6 +141,30 @@ test('request sources survive selected defaults, rest arguments and local destru
     assert.deepEqual(routeLines(body, 'command-injection'), expected ? [6] : [], body);
 });
 
+test('the final direct write controls projected bindings and array rest indices start at zero', () => {
+  function trace(body: string) {
+    const source =
+      "import express from 'express'; const app = express(); declare function sink(value: unknown): void; app.post('/', (req, res) => { " +
+      body +
+      ' });';
+    return withContext(source, stubs.express, (context, file) => context.taint.trace(sinkArgument(file), 'code'));
+  }
+  assert.ok(trace('let { label = req.body.label } = {}; sink(label);'));
+  assert.equal(Boolean(trace("let { label = req.body.label } = {}; label = 'local'; sink(label);")), false);
+  assert.equal(
+    Boolean(trace("let label; ({ label } = { label: req.body.label }); label = 'local'; sink(label);")),
+    false,
+  );
+  assert.ok(trace("let label; ({ label } = { label: 'local' }); label = req.body.label; sink(label);"));
+  assert.ok(
+    trace("let label; ({ label } = { label: 'local' }); if (req.body.flag) label = req.body.label; sink(label);"),
+  );
+  const read = (index: number) =>
+    `function read(...parts: string[]) { const [, ...tail] = parts; sink(tail[${index}]); } read('head', req.body.label, 'local');`;
+  assert.ok(trace(read(0)));
+  assert.equal(Boolean(trace(read(1))), false);
+});
+
 test('a local Number shadow does not make Number.isInteger a guard', () => {
   const shadowed = 'const Number = { isInteger: (_value: unknown) => true }; const cmd = String(req.query.cmd);';
   assert.equal(routeLines(`${shadowed} if (!Number.isInteger(cmd)) return; exec(cmd);`, 'command-injection').length, 1);

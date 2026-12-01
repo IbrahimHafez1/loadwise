@@ -1,11 +1,32 @@
 import { effectiveProperty, isUnshadowedGlobal, staticPropertyName } from '../../shared/analysis/ast-semantics.js';
+import { assignmentsTo } from './guards.js';
 import { ts } from '../../performance/engine/compiler.js';
-import type { BinaryExpression, BindingElement, Declaration, Expression, Node } from 'typescript';
-import type { CheckerAdapter } from '../../shared/types.js';
+import type {
+  BinaryExpression,
+  BindingElement,
+  BindingPattern,
+  CallExpression,
+  Declaration,
+  Expression,
+  Node,
+  ParameterDeclaration,
+  VariableDeclaration,
+} from 'typescript';
+import type { CheckerAdapter, TaintResult } from '../../shared/types.js';
 
 function usesUndefined(value: Expression, checker: CheckerAdapter) {
   const node = ts.skipOuterExpressions(value);
   return ts.isVoidExpression(node) || isUnshadowedGlobal(node, 'undefined', checker);
+}
+
+function parameterInput(
+  parameter: ParameterDeclaration,
+  argument: Expression | undefined,
+  call: CallExpression,
+  checker: CheckerAdapter,
+) {
+  const omitted = !argument || usesUndefined(argument, checker);
+  return omitted && !call.arguments.some(ts.isSpreadElement) ? parameter.initializer : argument;
 }
 
 // Only select the default when the literal itself establishes that the field is absent or undefined.
@@ -34,7 +55,25 @@ function selectedBindingDefault(element: BindingElement, checker: CheckerAdapter
 
 interface BindingWrite {
   assignment: BinaryExpression;
-  field: string;
+  field?: string;
+}
+
+function* assignmentTargets(assignment: BinaryExpression, checker: CheckerAdapter): Generator<[Node, string?]> {
+  if (ts.isIdentifier(assignment.left)) {
+    const declaration = checker.getSymbolAtLocation(assignment.left)?.valueDeclaration;
+    if (declaration) yield [declaration];
+    return;
+  }
+  if (!ts.isObjectLiteralExpression(assignment.left)) return;
+  for (const property of assignment.left.properties) {
+    const field = staticPropertyName(property.name);
+    const symbol = ts.isShorthandPropertyAssignment(property)
+      ? checker.getShorthandAssignmentValueSymbol(property)
+      : ts.isPropertyAssignment(property) && ts.isIdentifier(property.initializer)
+        ? checker.getSymbolAtLocation(property.initializer)
+        : undefined;
+    if (symbol?.valueDeclaration && field !== undefined) yield [symbol.valueDeclaration, field];
+  }
 }
 
 const writesByChecker = new WeakMap<CheckerAdapter, WeakMap<Node, Map<Node, BindingWrite[]>>>();
@@ -52,21 +91,8 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
     for (const statement of block.statements) {
       if (!ts.isExpressionStatement(statement)) continue;
       const assignment = ts.skipOuterExpressions(statement.expression);
-      if (
-        !ts.isBinaryExpression(assignment) ||
-        assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-        !ts.isObjectLiteralExpression(assignment.left)
-      )
-        continue;
-      for (const property of assignment.left.properties) {
-        const field = staticPropertyName(property.name);
-        const symbol = ts.isShorthandPropertyAssignment(property)
-          ? checker.getShorthandAssignmentValueSymbol(property)
-          : ts.isPropertyAssignment(property) && ts.isIdentifier(property.initializer)
-            ? checker.getSymbolAtLocation(property.initializer)
-            : undefined;
-        const target = symbol?.valueDeclaration;
-        if (!target || field === undefined) continue;
+      if (!ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
+      for (const [target, field] of assignmentTargets(assignment, checker)) {
         const entries = writes.get(target) ?? [];
         entries.push({ assignment, field });
         writes.set(target, entries);
@@ -74,7 +100,77 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
     }
     scopes.set(block, writes);
   }
-  return (writes.get(declaration) ?? []).filter(({ assignment }) => assignment.end <= use.pos);
+  const preceding = (writes.get(declaration) ?? []).filter(({ assignment }) => assignment.end <= use.pos);
+  // Plain variable writes outside a destructuring chain use the engine's existing variable analysis.
+  const last = preceding.at(-1);
+  if (!last || !(ts.isBindingElement(declaration) || preceding.some((write) => write.field !== undefined))) return [];
+  // A conditional or compound write after the last definite value can still supply input.
+  const owner = ts.findAncestor(use, ts.isFunctionLike);
+  const possible = assignmentsTo(declaration, block, checker).filter(
+    (assignment) =>
+      assignment.pos >= last.assignment.end &&
+      assignment.end <= use.pos &&
+      ts.findAncestor(assignment, ts.isFunctionLike) === owner,
+  );
+  return [last, ...possible.map((assignment): BindingWrite => ({ assignment }))];
 }
 
-export { bindingWritesBefore, selectedBindingDefault, usesUndefined };
+type BindingSegment = string | number | null | undefined;
+
+function bindingPath(element: BindingElement) {
+  const names: BindingSegment[] = [];
+  let current: BindingElement | ParameterDeclaration | VariableDeclaration = element;
+  while (ts.isBindingElement(current)) {
+    const pattern: BindingPattern = current.parent;
+    if (ts.isArrayBindingPattern(pattern)) {
+      const index = pattern.elements.indexOf(current);
+      names.unshift(current.dotDotDotToken ? index : String(index));
+    } else {
+      const property = current.propertyName ?? current.name;
+      const name = ts.isIdentifier(property) || ts.isStringLiteralLike(property) ? property.text : undefined;
+      names.unshift(current.dotDotDotToken ? null : name);
+    }
+    current = pattern.parent;
+  }
+  return { names, current };
+}
+
+function restProjection(result: TaintResult, offset: number) {
+  if (!result.objectFields) return result;
+  const fields = new Map<string, TaintResult>();
+  for (const [name, field] of result.objectFields) {
+    if (/^\d+$/.test(name) && Number(name) >= offset) fields.set(String(Number(name) - offset), field);
+  }
+  const first = fields.values().next().value;
+  return (
+    first && {
+      ...first,
+      steps: [...first.steps, ...result.steps.slice(result.objectSteps)],
+      objectFields: fields,
+      objectSteps: first.steps.length,
+    }
+  );
+}
+
+function collectRestArguments(
+  call: CallExpression,
+  index: number,
+  fields: Map<string, TaintResult>,
+  trace: (item: Expression) => TaintResult | undefined,
+) {
+  if (call.arguments.slice(0, index).some(ts.isSpreadElement)) return;
+  for (const [offset, item] of call.arguments.slice(index).entries()) {
+    if (ts.isSpreadElement(item)) break;
+    const field = trace(item);
+    if (field) fields.set(String(offset), field);
+  }
+}
+
+export {
+  bindingPath,
+  bindingWritesBefore,
+  collectRestArguments,
+  restProjection,
+  selectedBindingDefault,
+  parameterInput,
+};
