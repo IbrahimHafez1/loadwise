@@ -400,3 +400,32 @@ test('interval-not-cleared sees a clearInterval in a function or method written 
   assert.deepEqual(ruleIds(closure), []);
   assert.deepEqual(ruleIds(hoisted), []);
 });
+
+test('interval-not-cleared stays active for type-only framework imports', () => {
+  const wholeTypeImport = lines(
+    "import type { ReactNode } from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start(): ReactNode { this.timer = setInterval(poll, 1000); return null; }',
+    '}',
+  );
+  const inlineTypeImport = lines(
+    "import { type ReactNode } from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start(): ReactNode { this.timer = setInterval(poll, 1000); return null; }',
+    '}',
+  );
+  const runtimeLifecycle = lines(
+    "import { Component } from 'react';",
+    'declare function poll(): void;',
+    'export class Widget extends Component {',
+    '  componentDidMount() { setInterval(poll, 1000); }',
+    '}',
+  );
+  assert.deepEqual(ruleIds(wholeTypeImport), ['interval-not-cleared']);
+  assert.deepEqual(ruleIds(inlineTypeImport), ['interval-not-cleared']);
+  assert.deepEqual(ruleIds(runtimeLifecycle), []);
+});

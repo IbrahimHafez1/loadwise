@@ -11,6 +11,7 @@ import type {
   Expression,
   Identifier,
   ImportClause,
+  ImportDeclaration,
   ImportEqualsDeclaration,
   ImportSpecifier,
   NamespaceImport,
@@ -216,10 +217,22 @@ function createsTypeormQueryRunner(call: CallExpression, checker: CheckerAdapter
   return declaration !== undefined && typeormPackage.test(declaration.getSourceFile().fileName);
 }
 
+function isRuntimeImport(statement: ImportDeclaration): boolean {
+  const clause = statement.importClause;
+  if (!clause) return true;
+  if (clause.isTypeOnly) return false;
+  if (clause.name) return true;
+  const bindings = clause.namedBindings;
+  if (!bindings) return false;
+  if (ts.isNamespaceImport(bindings)) return true;
+  return bindings.elements.some((element) => !element.isTypeOnly);
+}
+
 function importsModule(sourceFile: SourceFile, matches: (moduleName: string) => boolean): boolean {
   return sourceFile.statements.some(
     (statement) =>
       ts.isImportDeclaration(statement) &&
+      isRuntimeImport(statement) &&
       ts.isStringLiteralLike(statement.moduleSpecifier) &&
       matches(statement.moduleSpecifier.text),
   );
