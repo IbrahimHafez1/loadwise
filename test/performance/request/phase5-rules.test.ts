@@ -486,7 +486,10 @@ test('react-context-value-recreated supports React 19 direct context syntax and 
   export function App({ dark }: { dark: boolean }) {
     return <ThemeContext value={{ dark }}>hi</ThemeContext>;
   }`;
-  assert.equal(findingsFor(react19, 'react-context-value-recreated', {}, 'app.tsx').length, 1);
+  const react19Findings = findingsFor(react19, 'react-context-value-recreated', {}, 'app.tsx');
+  assert.equal(react19Findings.length, 1);
+  assert.equal(react19Findings[0]?.line, 4);
+  assert.equal(react19Findings[0]?.column, 26);
 
   const lookalike = `const Fake = { Provider: (props: { value: unknown; children?: unknown }) => null };
   declare function OtherComponent(props: { value: unknown; children?: unknown }): unknown;
@@ -494,6 +497,22 @@ test('react-context-value-recreated supports React 19 direct context syntax and 
     return <><Fake.Provider value={{ a: 1 }}>x</Fake.Provider><OtherComponent value={{ b: 2 }} /></>;
   }`;
   assert.equal(findingsFor(lookalike, 'react-context-value-recreated', {}, 'app.tsx').length, 0);
+
+  const localFactory = `function createContext() {
+    return function Widget(props: { value: unknown }) { return null; };
+  }
+  const Widget = createContext();
+  interface Context { (props: { value: unknown }): null }
+  declare const Other: Context;
+  export function App() {
+    return <><Widget value={{ count: 1 }} /><Other value={{ count: 1 }} /></>;
+  }`;
+  assert.equal(findingsFor(localFactory, 'react-context-value-recreated', {}, 'app.tsx').length, 0);
+
+  const moduleLevel = `declare function createContext<T>(v: T): (props: { value: T }) => unknown;
+  const ThemeContext = createContext({ dark: false });
+  export const staticTree = <ThemeContext value={{ dark: true }} />;`;
+  assert.equal(findingsFor(moduleLevel, 'react-context-value-recreated', {}, 'app.tsx').length, 0);
 });
 
 test('react-context-value-recreated stays quiet when value is memoized', () => {

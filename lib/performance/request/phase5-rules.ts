@@ -248,7 +248,11 @@ function isReactContextExpression(expr: Expression, context: PerformanceRuleCont
   const init =
     decl && ts.isVariableDeclaration(decl) && decl.initializer ? ts.skipOuterExpressions(decl.initializer) : undefined;
   if (init && ts.isObjectLiteralExpression(init)) return false;
-  if (typeSymbol?.name === 'Context' || (type.getProperty('Provider') && type.getProperty('Consumer'))) {
+  // An application type merely named `Context` is not React's; React's lives in a declaration file.
+  const isReactNamedContext =
+    typeSymbol?.name === 'Context' &&
+    (typeSymbol.declarations ?? []).some((declaration) => declaration.getSourceFile().isDeclarationFile);
+  if (isReactNamedContext || (type.getProperty('Provider') && type.getProperty('Consumer'))) {
     return true;
   }
   if (init && ts.isCallExpression(init)) {
@@ -258,7 +262,12 @@ function isReactContextExpression(expr: Expression, context: PerformanceRuleCont
       : ts.isPropertyAccessExpression(callee)
         ? callee.name.text
         : undefined;
-    if (name === 'createContext') return true;
+    if (name !== 'createContext') return false;
+    // A local function with a body is the application's own factory, not React's createContext.
+    const calleeSymbol = ts.isIdentifier(callee) ? context.checker.getSymbolAtLocation(callee) : undefined;
+    return !calleeSymbol?.declarations?.some(
+      (declaration) => ts.isFunctionDeclaration(declaration) && declaration.body,
+    );
   }
   return false;
 }
@@ -282,6 +291,8 @@ function checkReactContextValueRecreated(
     return;
   const expr = ts.skipOuterExpressions(valueAttr.initializer.expression);
   if (!ts.isObjectLiteralExpression(expr) && !ts.isArrayLiteralExpression(expr)) return;
+  // Module-level elements are evaluated once, so their literal is not recreated per render.
+  if (!ts.findAncestor(node, ts.isFunctionLike)) return;
   if (!isReactContextExpression(targetExpr, context)) return;
   context.report(
     valueAttr,
