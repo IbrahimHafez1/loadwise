@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
 import { applyImportEdits } from '../../lib/shared/fix/fix-imports.js';
+import { introducedTypeErrors } from '../../lib/shared/fix/fix-typecheck.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { tempProject } from './temp-project.js';
 
@@ -296,4 +297,52 @@ test('fix-typecheck: resolves per-package tsconfig.json in monorepos without a r
   assert.equal(result.applied.length, 0);
   assert.equal(result.refused.length, 1);
   assert.match(result.refused[0].reason, /TS2304/);
+});
+
+test('fix-typecheck: stops at nested git repo root and keeps workspace-root tsconfig for member packages', (context) => {
+  const outer = fixture(context, {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true },
+      files: ['outer.d.ts'],
+    }),
+    'outer.d.ts': 'declare const unrelatedOuterOnly: number;\n',
+    'child/package.json': '{}',
+    'child/example.ts': 'export const result: number = 1;\n',
+  });
+  const childDir = path.join(outer, 'child');
+  execFileSync('git', ['init', '-q'], { cwd: childDir });
+  const childFile = path.join(childDir, 'example.ts');
+  const before = 'export const result: number = 1;\n';
+  const afterOuterRef = 'export const result: number = unrelatedOuterOnly;\n';
+  // Configless child repo must not inherit the unrelated parent tsconfig.
+  assert.equal(
+    introducedTypeErrors(childDir, new Map([[childFile, before]]), new Map([[childFile, afterOuterRef]])).size,
+    0,
+  );
+  // Once the child repo has its own tsconfig, referencing the outer ambient fails.
+  fs.writeFileSync(
+    path.join(childDir, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true } }),
+  );
+  const childRefusals = introducedTypeErrors(
+    childDir,
+    new Map([[childFile, before]]),
+    new Map([[childFile, afterOuterRef]]),
+  );
+  assert.match(childRefusals.get(childFile) ?? '', /TS2304/);
+
+  // A member package inside a workspace repo still resolves the shared workspace-root tsconfig.
+  const workspace = fixture(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true } }),
+    'packages/app/package.json': '{}',
+    'packages/app/example.ts': before,
+  });
+  execFileSync('git', ['init', '-q'], { cwd: workspace });
+  const memberFile = path.join(workspace, 'packages/app/example.ts');
+  const memberRefusals = introducedTypeErrors(
+    path.join(workspace, 'packages/app'),
+    new Map([[memberFile, before]]),
+    new Map([[memberFile, afterOuterRef]]),
+  );
+  assert.match(memberRefusals.get(memberFile) ?? '', /TS2304/);
 });

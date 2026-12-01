@@ -13,6 +13,8 @@ function findTsConfig(directory: string): string | undefined {
     if (isTempRoot(current)) return undefined;
     const candidate = path.join(current, 'tsconfig.json');
     if (safeExists(candidate)) return candidate;
+    // Stop at the enclosing Git repository root so an unrelated parent tsconfig never claims an independent repo.
+    if (safeExists(path.join(current, '.git'))) return undefined;
     const parent = path.dirname(current);
     if (parent === current) return undefined;
     current = parent;
