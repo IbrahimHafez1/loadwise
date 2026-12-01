@@ -93,8 +93,10 @@ function angularOnPushFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
+// `.aborted` is deliberately not recognised: the fixer adds a fresh controller, so an existing
+// `signal.aborted` check never reflects the abort that cleanup performs.
 function isCancellationAwareText(text: string): boolean {
-  return /\bAbortError\b|\.aborted\b/.test(text);
+  return /\bAbortError\b/.test(text);
 }
 
 function containsThrow(node: Node): boolean {
@@ -158,6 +160,12 @@ function isTerminalChainCall(chainCall: Node): boolean {
   return !(ts.isPropertyAccessExpression(current.parent) && current.parent.expression === current);
 }
 
+function isNullishArgument(argument: Expression | undefined): boolean {
+  if (!argument) return false;
+  const unwrapped = ts.skipOuterExpressions(argument);
+  return unwrapped.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(unwrapped) && unwrapped.text === 'undefined');
+}
+
 function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: Node, sourceFile: SourceFile): boolean {
   let current: Node = fetchCall;
   while (current.parent && current.parent !== effectCallback) {
@@ -181,8 +189,11 @@ function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: 
         isTerminalChainCall(chainCall)
       )
         return true;
+      // The rejection callback of `.then(onFulfilled, onRejected)` does not cover a rejection from
+      // `onFulfilled` (e.g. an aborted body read), so only `.then(undefined, onRejected)` is safe.
       if (
         method === 'then' &&
+        isNullishArgument(chainCall.arguments[0]) &&
         chainCall.arguments[1] &&
         isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[1]), sourceFile) &&
         isTerminalChainCall(chainCall)

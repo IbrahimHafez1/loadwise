@@ -376,6 +376,22 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
   );
   assert.equal(fulfillOnlyFix?.requiresReview, true);
 
+  const unrelatedSignalFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\r\n  fetch('/api').catch((err) => { if (signal.aborted) return; throw err; });\r\n}, [signal]);\r\n",
+    'fetch(',
+  );
+  assert.equal(unrelatedSignalFix?.requiresReview, true);
+
+  const thenRejectionOnlyFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\r\n  fetch('/api').then((response) => response.json(), (err) => { if (err.name === 'AbortError') return; throw err; });\r\n}, []);\r\n",
+    'fetch(',
+  );
+  assert.equal(thenRejectionOnlyFix?.requiresReview, true);
+
   const continuationFix = runBuilder(
     frontendPerf['react-fetch-in-effect-no-abort'],
     'react-fetch-in-effect-no-abort',
