@@ -333,17 +333,25 @@ function constraintLabel(operation: MigrationOperation): string {
 function addedWithoutNotValid(operation: MigrationOperation): MigrationFinding {
   const table = display(operation.table);
   const name = display(operation.constraintName ?? `${operation.table}_constraint`);
-  const fix = operation.builder
-    ? `Add it with a raw query ending in \`NOT VALID\`, then run \`ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};\` in a later migration`
-    : `Add \`NOT VALID\`, then run \`ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};\` in a later migration`;
+  const inline = operation.kind === 'add-column';
+  const locks =
+    inline && operation.constraintType === 'foreign'
+      ? 'an ACCESS EXCLUSIVE lock on it (from `ADD COLUMN`) and a SHARE ROW EXCLUSIVE lock on the referenced table'
+      : CONSTRAINT_LOCKS[operation.constraintType ?? ''];
+  const fix = inline
+    ? `Drop the inline constraint from \`ADD COLUMN\`, add it with \`ALTER TABLE ${table} ADD CONSTRAINT ${name} ... NOT VALID;\` (a column definition cannot carry \`NOT VALID\`), then run \`ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};\` in a later migration`
+    : operation.builder
+      ? `Add it with a raw query ending in \`NOT VALID\`, then run \`ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};\` in a later migration`
+      : `Add \`NOT VALID\`, then run \`ALTER TABLE ${table} VALIDATE CONSTRAINT ${name};\` in a later migration`;
   return createFinding(operation, 'migration-constraint-not-valid', {
-    message: `${constraintLabel(operation)} on existing table \`${table}\` checks every row while holding ${CONSTRAINT_LOCKS[operation.constraintType ?? '']}. ${fix}; validation takes a lock that allows reads and writes. New and updated rows are checked as soon as the \`NOT VALID\` constraint exists.`,
+    message: `${constraintLabel(operation)} on existing table \`${table}\` checks every row while holding ${locks}. ${fix}; validation takes a lock that allows reads and writes. New and updated rows are checked as soon as the \`NOT VALID\` constraint exists.`,
     suggestion: fix + '.',
     example: {
       before: displaySql(operation.sql),
-      after: operation.builder
-        ? `ALTER TABLE ${table} ADD CONSTRAINT ${name} ... NOT VALID; -- later: VALIDATE CONSTRAINT ${name}`
-        : `${displaySql(operation.sql)} NOT VALID; -- later: ALTER TABLE ${table} VALIDATE CONSTRAINT ${name}`,
+      after:
+        operation.builder || inline
+          ? `ALTER TABLE ${table} ADD CONSTRAINT ${name} ... NOT VALID; -- later: VALIDATE CONSTRAINT ${name}`
+          : `${displaySql(operation.sql)} NOT VALID; -- later: ALTER TABLE ${table} VALIDATE CONSTRAINT ${name}`,
     },
   });
 }
