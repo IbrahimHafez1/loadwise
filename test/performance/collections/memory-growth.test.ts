@@ -283,6 +283,8 @@ export function getTranslator(locale: string) {
   return bundle;
 }`);
   assert.equal(normalizedKey.length, 1);
+  assert.equal(normalizedKey[0].line, 8);
+  assert.equal(normalizedKey[0].column, 13);
   assert.match(reasonOf(normalizedKey[0]), /configuration or code/);
 
   const callKey = cacheFindings(`declare function normalizeLocale(input: string): string;
@@ -295,6 +297,8 @@ export function getTranslator(locale: string) {
   return bundle;
 }`);
   assert.equal(callKey.length, 1);
+  assert.equal(callKey[0].line, 7);
+  assert.equal(callKey[0].column, 13);
   assert.match(reasonOf(callKey[0]), /configuration or code/);
 
   const bounded = cacheFindings(`type SupportedLocale = 'en' | 'fr';
