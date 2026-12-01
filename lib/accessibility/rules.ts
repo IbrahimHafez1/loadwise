@@ -1,19 +1,17 @@
 // The accessibility rules over the shared element model; see markup.ts. Every rule favours silence: a spread, a dynamic
 // value or a component may supply what the source does not show.
+import path from 'node:path';
+import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText, walkElements } from './markup.js';
+import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
-interface RuleContext {
+import { formAndLabelTargets, formMayDisableAutocomplete } from './form-context.js';
+import type { FormContext } from './form-context.js';
+
+interface RuleContext extends FormContext {
   document: MarkupDocument;
-  formsById: ReadonlyMap<string, MarkupElement | undefined>;
-  /** The enclosing elements, outermost first. */
-  ancestors: readonly MarkupElement[];
-  /** Static ids that a label's `for` points at. */
-  labelledIds: ReadonlySet<string>;
-  /** A label with a computed `for` may point at any control. */
-  hasDynamicLabelFor: boolean;
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
 }
@@ -121,6 +119,54 @@ function isHiddenFromAssistiveTechnology(element: MarkupElement): boolean {
 // so it does not count here; isPossiblyHidden is the cautious reading.
 function isCertainlyHidden(element: MarkupElement): boolean {
   return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
+}
+
+const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
+
+function isKnownTabStop(element: MarkupElement): boolean {
+  const tabindex = attributeNamed(element, 'tabindex');
+  if (tabindex && (tabindex.value.kind !== 'static' || !/^\+?\d+$/.test(tabindex.value.text.trim()))) return false;
+  if (nonInteractiveTags.has(element.tagName)) return tabindex !== undefined;
+  if (element.tagName === 'a') return tabindex !== undefined || staticAttributeText(element, 'href') !== undefined;
+  if (!tabbableControls.has(element.tagName) || hasAttribute(element, 'disabled')) return false;
+  if (element.tagName !== 'input') return true;
+  const type = attributeNamed(element, 'type');
+  return !type || (type.value.kind === 'static' && !['hidden', 'radio'].includes(type.value.text.trim().toLowerCase()));
+}
+
+function mayPreventTabFocus(element: MarkupElement): boolean {
+  return (
+    !element.isIntrinsic ||
+    element.hasSpreadAttributes ||
+    hasAttribute(element, 'hidden') ||
+    hasAttribute(element, 'inert') ||
+    hasAttribute(element, 'style') ||
+    hasAttribute(element, 'popover') ||
+    hasAttribute(element, 'v-show') ||
+    element.tagName === 'template' ||
+    element.tagName === 'datalist' ||
+    element.tagName === 'iframe' ||
+    (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
+    (['dialog', 'details'].includes(element.tagName) && staticAttributeText(element, 'open') === undefined)
+  );
+}
+
+function hasStaticAriaHidden(element: MarkupElement): boolean {
+  return isStaticValue(element, 'aria-hidden', 'true');
+}
+
+function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleContext): Finding[] {
+  if (!isKnownTabStop(element) || mayPreventTabFocus(element)) return [];
+  if (!hasStaticAriaHidden(element) && !ancestors.some(hasStaticAriaHidden)) return [];
+  if (ancestors.some(mayPreventTabFocus)) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-aria-hidden-focus',
+      'Keyboard users can tab to this control while aria-hidden removes it from the accessibility tree. Keep an interactive control exposed, or make hidden content inert.',
+    ),
+  ];
 }
 
 function isPossiblyHidden(element: MarkupElement): boolean {
@@ -328,14 +374,27 @@ const missingFormLabel: ElementRule = (element, context) => {
 const htmlMissingLang: ElementRule = (element, { document }) => {
   if (element.tagName !== 'html' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   if (staticAttributeText(element, 'lang')?.trim() === '' || !hasAttribute(element, 'lang')) {
-    return [
-      finding(
-        document,
-        element,
-        'a11y-html-missing-lang',
-        'The <html> element has no lang, so screen readers guess the language and may read the page with the wrong pronunciation. Add lang with the page language, such as lang="en".',
-      ),
-    ];
+    const result = finding(
+      document,
+      element,
+      'a11y-html-missing-lang',
+      'The <html> element has no lang, so screen readers guess the language and may read the page with the wrong pronunciation. Add lang with the page language, such as lang="en".',
+    );
+    if (plainHtmlFile.test(document.file)) {
+      const scopedPath = path.isAbsolute(document.file)
+        ? workspaceScopedPath(document.file)
+        : document.file.replaceAll('\\', '/');
+      const kind = testPathKind(scopedPath);
+      if (kind === 'fixture' && /(?:^|\/)(?:tests?|__tests__|specs?)\//i.test(scopedPath))
+        result.contextualReason = 'HTML fixture for tests; verify whether this document is served to users.';
+      else if (
+        kind === 'test-directory' &&
+        /<td\s[^>]*\bdata-t=/i.test(document.text) &&
+        /<title>SheetJS Table Export<\/title>/i.test(document.text)
+      )
+        result.contextualReason = 'Spreadsheet data exported as an HTML table for a test.';
+    }
+    return [result];
   }
   return [];
 };
@@ -404,7 +463,7 @@ const viewportZoomDisabled: ElementRule = (element, { document }) => {
       document,
       element,
       'a11y-viewport-zoom-disabled',
-      `The viewport meta tag sets ${restriction}, so people with low vision cannot pinch-zoom the page. Remove it, or allow a maximum-scale of at least 2.`,
+      `The viewport meta tag sets ${restriction}, which can limit pinch zoom in the document where it is rendered. Remove it, or allow a maximum-scale of at least 2.`,
     ),
   ];
 };
@@ -486,20 +545,6 @@ function isPersonalDataInput(element: MarkupElement): boolean {
   return hasPersonalDataName(element);
 }
 
-function formMayDisableAutocomplete(element: MarkupElement, { ancestors, formsById }: RuleContext): boolean {
-  const form = attributeNamed(element, 'form');
-  if (form?.value.kind === 'dynamic') return true;
-  const owner =
-    form?.value.kind === 'static'
-      ? formsById.get(form.value.text)
-      : ancestors.findLast((ancestor) => ancestor.isIntrinsic && ancestor.tagName === 'form');
-  if (!owner) return !!form;
-  const policy = attributeNamed(owner, 'autocomplete');
-  return (
-    owner.hasSpreadAttributes || policy?.value.kind === 'dynamic' || policy?.value.text.trim().toLowerCase() === 'off'
-  );
-}
-
 const inputMissingAutocomplete: ElementRule = (element, context) => {
   if (element.tagName !== 'input' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   const autocomplete = attributeNamed(element, 'autocomplete');
@@ -527,33 +572,13 @@ const elementRules: readonly ElementRule[] = [
   missingFormLabel,
   htmlMissingLang,
   iframeMissingTitle,
+  ariaHiddenFocus,
   positiveTabindex,
   viewportZoomDisabled,
   linkTextNotDescriptive,
   mediaAutoplay,
   inputMissingAutocomplete,
 ];
-
-function isLabelLike(element: MarkupElement): boolean {
-  return element.tagName === 'label' || !element.isIntrinsic;
-}
-
-// Labels of components count too: a `<Label htmlFor="x">` names the control with that id just as a `<label>` does.
-function formAndLabelTargets(document: MarkupDocument) {
-  const formsById = new Map<string, MarkupElement | undefined>();
-  const labelledIds = new Set<string>();
-  let hasDynamicLabelFor = false;
-  for (const element of walkElements(document.roots)) {
-    if (element.isIntrinsic && element.tagName === 'form') {
-      const id = staticAttributeText(element, 'id');
-      if (id) formsById.set(id, formsById.has(id) ? undefined : element);
-    }
-    const target = isLabelLike(element) ? attributeNamed(element, 'for') : undefined;
-    if (target?.value.kind === 'static') labelledIds.add(target.value.text);
-    else if (target) hasDynamicLabelFor = true;
-  }
-  return { labelledIds, hasDynamicLabelFor, formsById };
-}
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {

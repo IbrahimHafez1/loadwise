@@ -5,12 +5,13 @@ import { walkNodes } from '../reliability/walk.js';
 import type { MarkupDocument } from './markup.js';
 import { angularLiteralDocument } from './angular-literal.js';
 
-const componentDecoratorName = 'Component';
+import { ANGULAR_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
+import type { CheckerAdapter } from '../shared/types.js';
 
-function componentOptions(node: Node): Node | undefined {
+function componentOptions(node: Node, checker: CheckerAdapter): Node | undefined {
   if (!ts.isDecorator(node) || !ts.isCallExpression(node.expression)) return undefined;
   const call = node.expression;
-  if (!ts.isIdentifier(call.expression) || call.expression.text !== componentDecoratorName) return undefined;
+  if (importedName(call.expression, checker, ANGULAR_MODULES) !== 'Component') return undefined;
   return call.arguments[0];
 }
 
@@ -27,10 +28,10 @@ function templateLiteral(options: Node): StringLiteralLike | undefined {
   return undefined;
 }
 
-function inlineAngularTemplates(sourceFile: SourceFile, file: string): MarkupDocument[] {
+function inlineAngularTemplates(sourceFile: SourceFile, file: string, checker: CheckerAdapter): MarkupDocument[] {
   const documents: MarkupDocument[] = [];
   walkNodes(sourceFile, (node) => {
-    const options = componentOptions(node);
+    const options = componentOptions(node, checker);
     const literal = options && templateLiteral(options);
     if (!literal) return;
     const document = angularLiteralDocument(file, sourceFile, literal);

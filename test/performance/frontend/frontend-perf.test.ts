@@ -498,6 +498,15 @@ test('frontend-barrel-heavy-import treats a framework import as client evidence 
   assert.ok(found[0].contextualReason);
 });
 
+test('type-only named imports are never classified as runtime barrels', () => {
+  const findings = only(
+    "import {type DebouncedFunc} from 'lodash'; export type Callback = DebouncedFunc;",
+    'frontend-barrel-heavy-import',
+    'client.tsx',
+  );
+  assert.deepEqual(findings, []);
+});
+
 test('frontend-barrel-heavy-import skips type-only imports, subpaths, and date-fns', () => {
   const source =
     "import type _ from 'lodash';\nimport debounce from 'lodash/debounce';\nimport * as dateFns from 'date-fns';\nexport const A = () => <div>{String(debounce)}{String(dateFns)}</div>;";

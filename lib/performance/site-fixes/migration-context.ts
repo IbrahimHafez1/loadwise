@@ -2,6 +2,7 @@
 // helpers shared across migration site-fix rules.
 import path from 'node:path';
 import { detectFramework } from '../migrations/extract-code.js';
+import { splitStatementRanges as splitMysqlStatements } from '../sql/mysql-tokens.js';
 import { ts, ancestor } from './helpers.js';
 import type { Node } from 'typescript';
 import type { SiteFixInput } from '../../shared/types.js';
@@ -267,12 +268,17 @@ export function migrationContext({
     if (context.quote === '`' && hasEscapedHole(context)) return;
   }
   const options: ScanOptions = { escapes: Boolean(context.quote), holes: context.quote === '`' };
-  context.statements = splitStatements(text, context.regionStart, context.regionEnd, options).map(
-    (statement): SqlStatement => {
-      const sql = decodeRaw(text.slice(statement.start, statement.end), context.quote);
-      return { ...statement, sql, masked: mask(sql, options.holes) };
-    },
-  );
+  const isMysqlOnlineChange =
+    finding.ruleId === 'migration-mysql-table-copy' || finding.ruleId === 'migration-mysql-lock-unspecified';
+  if (isMysqlOnlineChange && sourceFile && text.slice(context.regionStart, context.regionEnd).includes('#')) return;
+  const ranges =
+    isMysqlOnlineChange && !sourceFile
+      ? splitMysqlStatements(text).map((range) => ({ ...range, semicolon: text[range.end] === ';' ? range.end : null }))
+      : splitStatements(text, context.regionStart, context.regionEnd, options);
+  context.statements = ranges.map((statement): SqlStatement => {
+    const sql = decodeRaw(text.slice(statement.start, statement.end), context.quote);
+    return { ...statement, sql, masked: mask(sql, options.holes) };
+  });
   context.statement =
     context.statements.find(
       (statement) => statement.start <= offset && offset <= (statement.semicolon ?? statement.end),

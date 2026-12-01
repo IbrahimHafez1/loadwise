@@ -322,6 +322,43 @@ test('missing button type preserves case for HTML while respecting JSX component
   assert.equal(fixFixture(context, source.replaceAll('BuTtOn', 'BUTTONISH'), 'form.html'), undefined);
 });
 
+test('aria-hidden-focus locates exposed native keyboard stops inside hidden subtrees', () => {
+  const target = 'a11y-aria-hidden-focus';
+  const samples = [
+    ['<div aria-hidden="true" tabIndex={0}>Widget</div>', 1, 15],
+    ['<button type="button" aria-hidden="true">Close</button>', 1, 15],
+    ['<section aria-hidden="true">\n  <a href="/help">Help</a></section>', 2, 3],
+    ['<div aria-hidden={true}><div aria-hidden="false">\n    <input aria-label="Name" /></div></div>', 2, 5],
+  ] as const;
+  for (const [sample, expectedLine, expectedColumn] of samples)
+    assert.deepEqual(
+      check(sample).map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [[target, expectedLine, expectedColumn]],
+    );
+  for (const control of [
+    '<div tabIndex={-1}>Widget</div>',
+    '<div tabIndex={value}>Widget</div>',
+    '<div>Widget</div>',
+    '<button disabled>Save</button>',
+    '<button tabIndex={-1}>Save</button>',
+    '<a>Help</a>',
+    '<input type="hidden" />',
+    '<span>Decoration</span>',
+    '<button popover="auto">Help</button>',
+    '<div popover><button>Help</button></div>',
+    '<datalist><button>Help</button></datalist>',
+    '<div inert><button>Save</button></div>',
+    '<div hidden><button>Save</button></div>',
+    '<fieldset disabled><button>Save</button></fieldset>',
+    '<button disabled={pending}>Save</button>',
+    '<button {...props}>Save</button>',
+    '<a href={url}>Help</a>',
+    '<Widget><button>Save</button></Widget>',
+  ])
+    assert.ok(!ruleIds('<div aria-hidden="true">' + control + '</div>').includes(target), control);
+  assert.ok(!ruleIds('<button aria-hidden={state}>Save</button>').includes(target));
+});
+
 test('image-map alt applies to links and image submit alt identifies its action', () => {
   for (const markup of [
     '<area shape="rect" coords="1,2,3,4" />',
