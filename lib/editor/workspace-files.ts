@@ -53,12 +53,12 @@ function suffixOf(filename: string): string {
 // `project` is the folder's loadwise.project setting, which can name a config of any file name.
 function classifyChange(root: string, filename: string, project = ''): FileChangeKind {
   const relative = path.relative(root, filename);
-  if (relative.toLowerCase() === dismissalsPath) {
-    const store = path.join(root, dismissalsPath);
-    // After deletion neither spelling exists to compare. Reloading the absent store clears stale decisions.
-    if (samePathSpelling(store, filename) || (!existsSync(filename) && !existsSync(store))) return 'dismissals';
-  }
+  const isDismissalsSpelling = relative.toLowerCase() === dismissalsPath;
+  const store = path.join(root, dismissalsPath);
+  if (isDismissalsSpelling && samePathSpelling(store, filename)) return 'dismissals';
   if (project.trim() && path.relative(path.resolve(root, project.trim()), filename) === '') return 'config';
+  // After deletion neither spelling exists to compare. Reloading the absent store clears stale decisions.
+  if (isDismissalsSpelling && !existsSync(filename) && !existsSync(store)) return 'dismissals';
   const segments = relative.split(path.sep);
   if (segments.some((segment) => ignoredFolders.has(segment))) return 'ignored';
   const name = path.basename(filename);

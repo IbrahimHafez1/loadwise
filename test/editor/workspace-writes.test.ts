@@ -151,6 +151,12 @@ test('dismissal casing follows the actual filesystem and keeps the original disp
   }
 });
 
+test('a deleted project config spelled like the dismissals store stays a config', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const projectFile = path.join(root, dismissalsPath.toUpperCase());
+  assert.equal(classifyChange(root, projectFile, path.relative(root, projectFile)), 'config');
+});
+
 test('a dismissal file that does not parse is reported and never overwritten', async (context) => {
   const root = tempDirectory(context, 'loadwise-writes-');
   const stored = path.join(root, dismissalsPath);
