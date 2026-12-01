@@ -579,12 +579,21 @@ function createTaint(program: ProgramAdapter): TaintApi {
   function resolvePropagation(
     call: CallExpression,
     callee: Expression,
-    { from, name, stringResult }: Propagation,
+    { from, name, stringResult, argumentSources }: Propagation,
     state: TaintState,
   ): TaintResult | undefined {
     if (stringIsSafe(state.sinkKind) && (name === 'String' || stringResult)) return;
-    if (from === 'receiver')
-      return ts.isPropertyAccessExpression(callee) ? partOf(resolve(callee.expression, state)) : undefined;
+    if (from === 'receiver') {
+      if (!ts.isPropertyAccessExpression(callee)) return;
+      const receiverResult = partOf(resolve(callee.expression, state));
+      if (receiverResult) return receiverResult;
+      if (argumentSources === 'all') return first(call.arguments, (node) => resolve(node, state));
+      if (typeof argumentSources === 'number') {
+        const argument = call.arguments[argumentSources];
+        return argument ? partOf(resolve(argument, state)) : undefined;
+      }
+      return;
+    }
     const keepWhole = from === 'keep' || from === 'keep-any';
     const inputs = from === 'any' || from === 'keep-any' ? call.arguments : call.arguments.slice(0, 1);
     return first(inputs, (node) => resolve(node, state), keepWhole);

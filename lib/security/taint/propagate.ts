@@ -1,10 +1,10 @@
 // Calls that carry taint from an input to their result (design section 2.3). Any call not listed
 // here, and not a project-local function with a return summary, returns a clean value:
 // under-tainting is the precision lever.
-import { ts } from '../../performance/engine/compiler.js';
+import { isDefaultLibrary, ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { couldBeString } from './sanitizers.js';
-import type { CallExpression, Expression, Identifier, Node } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node, PropertyAccessExpression } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { Propagation, PropagationSource } from '../types/propagation.js';
 
@@ -87,6 +87,32 @@ function ignoresElement(callback: Expression | undefined): boolean {
   })(fn.body);
 }
 
+const builtinStringOwners = new Set(['String']);
+const builtinConcatOwners = new Set(['String', 'Array', 'ReadonlyArray']);
+
+function isBuiltinReceiverMethod(callee: PropertyAccessExpression, method: string, checker: CheckerAdapter): boolean {
+  const declarations = checker.getSymbolAtLocation(callee.name)?.declarations;
+  if (!declarations?.length) return false;
+  const owners = method === 'concat' ? builtinConcatOwners : builtinStringOwners;
+  return declarations.every(
+    (declaration) =>
+      isDefaultLibrary(checker, declaration.getSourceFile()) &&
+      ts.isInterfaceDeclaration(declaration.parent) &&
+      owners.has(declaration.parent.name.text),
+  );
+}
+
+function argumentSourcesOf(
+  callee: PropertyAccessExpression,
+  method: string,
+  checker: CheckerAdapter,
+): Propagation['argumentSources'] {
+  if (method === 'concat') return isBuiltinReceiverMethod(callee, method, checker) ? 'all' : undefined;
+  if (method === 'replace' || method === 'replaceAll')
+    return isBuiltinReceiverMethod(callee, method, checker) ? 1 : undefined;
+  return undefined;
+}
+
 // How a call propagates: { from: 'receiver' } or { from: 'first' | 'any' | 'keep' | 'keep-any',
 // name }, or undefined when it does not.
 function propagation(call: CallExpression, checker: CheckerAdapter): Propagation | undefined {
@@ -114,10 +140,14 @@ function propagation(call: CallExpression, checker: CheckerAdapter): Propagation
   }
   if ((method === 'map' || method === 'flatMap') && ignoresElement(call.arguments[0])) return;
   if (receiverMethods.has(method)) {
+    const argumentSources = argumentSourcesOf(callee, method, checker);
     return {
       from: 'receiver',
       name: method,
-      stringResult: stringResultMethodNames.has(method) && couldBeString(callee.expression, checker),
+      stringResult:
+        (stringResultMethodNames.has(method) || (method === 'concat' && argumentSources === 'all')) &&
+        couldBeString(callee.expression, checker),
+      ...(argumentSources !== undefined ? { argumentSources } : {}),
     };
   }
 }
