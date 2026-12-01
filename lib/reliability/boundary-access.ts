@@ -4,6 +4,7 @@ import { walkNodes } from './walk.js';
 import { isAccess, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
 import type {
+  BinaryExpression,
   CallExpression,
   Expression,
   IfStatement,
@@ -337,6 +338,16 @@ function excludedNullish(
     // With a truthy AND or a falsy OR, both tests hold. Otherwise only exclusions shared by both paths hold.
     return truthy === (kind === ts.SyntaxKind.AmpersandAmpersandToken) ? left | right : left & right;
   }
+  return comparisonExclusions(value, truthy, subject, sourceFile);
+}
+
+function comparisonExclusions(
+  value: BinaryExpression,
+  truthy: boolean,
+  subject: GuardSubject,
+  sourceFile: SourceFile,
+): number {
+  const kind = value.operatorToken.kind;
   const loose = kind === (truthy ? ts.SyntaxKind.ExclamationEqualsToken : ts.SyntaxKind.EqualsEqualsToken);
   if (!loose && kind !== (truthy ? ts.SyntaxKind.ExclamationEqualsEqualsToken : ts.SyntaxKind.EqualsEqualsEqualsToken))
     return 0;
