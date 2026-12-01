@@ -163,7 +163,16 @@ test('supports a summary without statement text and redacts custom DB systems', 
 });
 
 test('valid empty exports pass and malformed input returns a redacted error', () => {
-  assert.deepEqual(inspectTraces({ resourceSpans: [] }), { scannedSpans: 0, eligibleDbSpans: 0, findings: [] });
+  for (const emptyExport of [
+    {},
+    { resourceSpans: [] },
+    { resourceSpans: [{}] },
+    { resourceSpans: [{ scopeSpans: [] }] },
+    { resourceSpans: [{ scopeSpans: [{}] }] },
+    { resourceSpans: [{ scopeSpans: [{ spans: [] }] }] },
+  ]) {
+    assert.deepEqual(inspectTraces(emptyExport), { scannedSpans: 0, eligibleDbSpans: 0, findings: [] });
+  }
   assert.deepEqual(inspectTraces({ resourceSpans: [resource([span(1, { 'http.request.method': 'GET' })])] }), {
     scannedSpans: 1,
     eligibleDbSpans: 0,
@@ -171,11 +180,10 @@ test('valid empty exports pass and malformed input returns a redacted error', ()
   });
   const illegal = [
     null,
-    {},
     [],
     { resourceSpans: {} },
-    { resourceSpans: [{}] },
-    { resourceSpans: [{ scopeSpans: [{}] }] },
+    { resourceSpans: [{ scopeSpans: {} }] },
+    { resourceSpans: [{ scopeSpans: [{ spans: {} }] }] },
     { resourceSpans: [{ scopeSpans: [{ spans: ['private'] }] }] },
   ];
   for (const change of [

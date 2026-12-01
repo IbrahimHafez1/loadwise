@@ -47,6 +47,7 @@ function isRecord(value: unknown): value is OtlpRecord {
 }
 
 function records(value: unknown, field: string): OtlpRecord[] {
+  if (value === undefined) return [];
   if (!Array.isArray(value) || !value.every(isRecord)) {
     throw new TypeError(`Expected an OTLP array of objects at ${field}.`);
   }
