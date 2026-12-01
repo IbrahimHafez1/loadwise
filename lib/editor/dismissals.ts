@@ -5,7 +5,7 @@
 // can be shared through version control.
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
+import { unlinkWithRetry, writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
 import { realTarget } from '../shared/system/real-target.js';
 import { errorCode, errorMessage } from '../shared/system/error-code.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -123,7 +123,7 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
           replace(entries);
         } finally {
           fs.closeSync(descriptor);
-          fs.unlinkSync(lock);
+          unlinkWithRetry(lock);
         }
       });
     pendingWrite = next;
