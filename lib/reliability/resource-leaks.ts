@@ -358,7 +358,33 @@ function referenceKind(
   if (!ts.isPropertyAccessExpression(access) || access.expression !== node)
     return inspectsOnly(node) ? 'use' : 'handoff';
   const method = access.name.text;
-  if (handoffMethods.has(method)) return 'handoff';
+  if (handoffMethods.has(method)) {
+    if (method === 'readableWebStream' || method === 'createReadStream' || method === 'createWriteStream') {
+      const call = access.parent;
+      if (ts.isCallExpression(call) && call.expression === access) {
+        if (ts.findAncestor(call, ts.isReturnStatement)) return 'handoff';
+        const options = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
+        const autoCloseProp =
+          options && ts.isObjectLiteralExpression(options)
+            ? options.properties.find(
+                (prop) =>
+                  ts.isPropertyAssignment(prop) &&
+                  (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name)) &&
+                  prop.name.text === 'autoClose',
+              )
+            : undefined;
+        const autoCloseKind =
+          autoCloseProp && ts.isPropertyAssignment(autoCloseProp)
+            ? ts.skipOuterExpressions(autoCloseProp.initializer).kind
+            : undefined;
+        if (method === 'readableWebStream') {
+          return autoCloseKind === ts.SyntaxKind.TrueKeyword ? 'handoff' : 'use';
+        }
+        return autoCloseKind === ts.SyntaxKind.FalseKeyword ? 'use' : 'handoff';
+      }
+    }
+    return 'handoff';
+  }
   if (!releaseMethods.has(method)) return 'use';
   const call = access.parent;
   if (!ts.isCallExpression(call) || call.expression !== access) return 'handoff';
