@@ -141,4 +141,18 @@ export const VirtualUser = buildModel('User', schema);`,
     ).filter(({ ruleId }) => ruleId === 'mongoose-missing-lean'),
     [],
   );
+
+  assert.deepEqual(
+    lint(
+      `import { model, Schema } from 'mongoose';
+const User = model('User', new Schema({ name: String }));
+async function withArrayFindMethod() {
+  const users = await User.find({});
+  await users.find((user: { validate(): Promise<void> } | null) => user != null)?.validate();
+  return users;
+}`,
+      mongooseTypes,
+    ).filter(({ ruleId }) => ruleId === 'mongoose-missing-lean'),
+    [],
+  );
 });

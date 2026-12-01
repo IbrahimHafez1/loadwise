@@ -360,6 +360,28 @@ function isVariableReturnedOrSerialized(
         if (!isArrayRead || method === undefined || !SAFE_ARRAY_METHODS.has(method)) return false;
         const [callback] = consumer.arguments;
         if (callback && !callbackUsesSafeElementReads(callback, checker)) return false;
+        const callResult = outsideWrappers(consumer);
+        const callParent = callResult.parent;
+        if (
+          (ts.isPropertyAccessExpression(callParent) || ts.isElementAccessExpression(callParent)) &&
+          callParent.expression === callResult
+        ) {
+          const nextMember = outsideWrappers(callParent);
+          const nextConsumer = nextMember.parent;
+          if (
+            ts.isAssignmentTarget(nextMember) ||
+            ts.isDeleteExpression(nextConsumer) ||
+            (ts.isCallExpression(nextConsumer) && nextConsumer.expression === nextMember)
+          ) {
+            return false;
+          }
+        } else if (
+          ts.isVariableDeclaration(callParent) ||
+          ts.isAssignmentTarget(callResult) ||
+          (ts.isCallExpression(callParent) && !isJsonSerializationCall(callParent, callResult))
+        ) {
+          return false;
+        }
       }
       continue;
     }
