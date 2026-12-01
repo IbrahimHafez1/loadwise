@@ -372,8 +372,30 @@ function validatedInSameTransaction(operation: MigrationOperation, unit: Migrati
   });
 }
 
+function hasNonNullDefaultOrComputed(operation: MigrationOperation): boolean {
+  if (operation.identity || operation.generatedStored) return true;
+  if (!operation.hasDefault) return false;
+  const raw = operation.defaultExpression;
+  const aConst = raw && typeof raw === 'object' && 'A_Const' in raw ? raw.A_Const : undefined;
+  return !(aConst && typeof aConst === 'object' && 'isnull' in aConst && aConst.isnull === true);
+}
+
 function constraintNotValid(operation: MigrationOperation, unit: MigrationUnit): MigrationFinding | null {
   if (operation.kind === 'validate-constraint') return validatedInSameTransaction(operation, unit);
+  if (operation.kind === 'add-column' && holdsRows(operation) && operation.inlineConstraints?.length) {
+    for (const inline of operation.inlineConstraints) {
+      if (inline.notValid) continue;
+      if (inline.constraintType === 'foreign' && !hasNonNullDefaultOrComputed(operation)) continue;
+      if (CONSTRAINT_LOCKS[inline.constraintType]) {
+        return addedWithoutNotValid({
+          ...operation,
+          constraintType: inline.constraintType,
+          constraintName: inline.constraintName,
+        });
+      }
+    }
+    return null;
+  }
   if (operation.kind !== 'add-constraint' || operation.notValid || !holdsRows(operation)) return null;
   if (!CONSTRAINT_LOCKS[operation.constraintType ?? '']) return null;
   return addedWithoutNotValid(operation);

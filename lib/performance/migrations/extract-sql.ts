@@ -101,6 +101,17 @@ function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 
   );
   const defaultConstraint = constraints.find((constraint) => constraint.contype === 'CONSTR_DEFAULT');
   const type = describeType(definition.typeName);
+  const inlineConstraints = constraints.flatMap((constraint) => {
+    const constraintType = constraint.contype && CONSTRAINT_TYPES[constraint.contype];
+    if (constraintType !== 'foreign' && constraintType !== 'check') return [];
+    return [
+      {
+        constraintType,
+        constraintName: constraint.conname ?? null,
+        notValid: Boolean(constraint.skip_validation),
+      },
+    ];
+  });
   return {
     columnName: definition.colname,
     type,
@@ -112,6 +123,7 @@ function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 
     identity: constraints.some((constraint) => constraint.contype === 'CONSTR_IDENTITY'),
     generatedStored: constraints.some((constraint) => constraint.contype === 'CONSTR_GENERATED'),
     serial: /^(?:small|big)?serial[248]?$/.test(type?.name ?? ''),
+    ...(inlineConstraints.length > 0 ? { inlineConstraints } : {}),
   };
 }
 
