@@ -69,6 +69,29 @@ rule:
         - pattern: requests.options($$$ARGS)
         - pattern: requests.request($$$ARGS)
     - has:
+        stopBy: neighbor
+        kind: argument_list
+        has:
+          stopBy: neighbor
+          kind: keyword_argument
+          regex: '^verify\s*=\s*False$'
+    - inside:
+        kind: module
         stopBy: end
-        kind: keyword_argument
-        regex: '^verify\s*=\s*False$'
+        has:
+          stopBy: end
+          any:
+            - kind: import_statement
+              regex: '\brequests\b'
+            - kind: aliased_import
+              regex: '\bas\s+requests$'
+    - not:
+        inside:
+          any:
+            - kind: block
+            - kind: module
+          stopBy: end
+          has:
+            stopBy: neighbor
+            kind: expression_statement
+            regex: '^requests\s*='

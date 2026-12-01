@@ -34,21 +34,35 @@ ignores:
 rule:
   all:
     - pattern: $BUILDER.danger_accept_invalid_certs(true)
+    - has:
+        stopBy: end
+        any:
+          - pattern: Client::builder()
+          - pattern: ClientBuilder::new()
+          - pattern: reqwest::Client::builder()
+          - pattern: reqwest::ClientBuilder::new()
     - inside:
         kind: source_file
         stopBy: end
         has:
           stopBy: end
+          kind: use_declaration
           regex: '\breqwest\b'
     - not:
         inside:
           any:
             - kind: mod_item
               follows:
+                stopBy:
+                  not:
+                    kind: attribute_item
                 kind: attribute_item
                 regex: 'cfg\s*\(\s*test\s*\)'
             - kind: function_item
               follows:
+                stopBy:
+                  not:
+                    kind: attribute_item
                 kind: attribute_item
                 regex: '^#\[\s*(?:tokio::)?test\s*\]$'
           stopBy: end

@@ -148,7 +148,14 @@ test(
 requests.get("https://example.com", verify=False)
 requests.post("https://example.com", verify=True)
 requests.get("https://example.com", verify="/etc/ssl/ca.pem")
+requests.get("https://example.com", params=dict(verify=False), verify=True)
 custom_client.get("https://example.com", verify=False)
+`,
+      'shadowed_requests.py': `def run(requests):
+  requests.get("https://example.com", verify=False)
+def local_obj():
+  requests = make_client()
+  requests.get("https://example.com", verify=False)
 `,
       'test_client.py': `import requests
 requests.get("https://example.com", verify=False)
@@ -164,11 +171,27 @@ func customVerifier() *tls.Config {
 func customConnVerifier() *tls.Config {
   return &tls.Config{InsecureSkipVerify: true, VerifyConnection: verifyConnFn}
 }
+func postAssignedVerifier() *tls.Config {
+  cfg := &tls.Config{InsecureSkipVerify: true}
+  cfg.VerifyConnection = verifyConnFn
+  return cfg
+}
+func postDisabled() *tls.Config {
+  cfg := &tls.Config{InsecureSkipVerify: true}
+  cfg.InsecureSkipVerify = false
+  return cfg
+}
 func safe() *tls.Config {
   return &tls.Config{InsecureSkipVerify: false}
 }
 func unrelated() MyConfig {
   return MyConfig{InsecureSkipVerify: true}
+}
+`,
+      'unrelated_tls.go': `package client
+import tls "example.org/project/settings"
+func unrelatedImport() tls.Config {
+  return tls.Config{InsecureSkipVerify: true}
 }
 `,
       'client_test.go': `package client
@@ -184,26 +207,42 @@ fn bad() {
 fn safe() {
   let _ = Client::builder().danger_accept_invalid_certs(false).build();
 }
+fn unrelated_same_file(builder: FakeBuilder) {
+  let _ = builder.danger_accept_invalid_certs(true);
+}
+#[test]
+#[ignore]
+fn test_attr_first() {
+  let _ = Client::builder().danger_accept_invalid_certs(true).build();
+}
+#[ignore]
+#[test]
+fn test_attr_second() {
+  let _ = Client::builder().danger_accept_invalid_certs(true).build();
+}
 #[cfg(test)]
+#[allow(dead_code)]
 mod tests {
   use reqwest::Client;
   fn test_only() {
     let _ = Client::builder().danger_accept_invalid_certs(true).build();
   }
 }
-`,
-      'generic.rs': `fn unrelated(builder: FakeBuilder) {
-  let _ = builder.danger_accept_invalid_certs(true);
+fn prod_after_test() {
+  let _ = Client::builder().danger_accept_invalid_certs(true).build();
 }
 `,
     });
 
     const result = await checkSecurityPolyglot([directory]);
-    const findings = result.findings.map((finding) => `${path.basename(finding.file)}:${finding.ruleId}`).sort();
+    const findings = result.findings
+      .map((finding) => `${path.basename(finding.file)}:${finding.line}:${finding.column}:${finding.ruleId}`)
+      .sort();
     assert.deepEqual(findings, [
-      'client.go:go-tls-insecure-skip-verify',
-      'client.py:python-requests-tls-verify-disabled',
-      'client.rs:rust-reqwest-danger-accept-invalid-certs',
+      'client.go:4:11:go-tls-insecure-skip-verify',
+      'client.py:2:1:python-requests-tls-verify-disabled',
+      'client.rs:30:11:rust-reqwest-danger-accept-invalid-certs',
+      'client.rs:3:11:rust-reqwest-danger-accept-invalid-certs',
     ]);
   },
 );
