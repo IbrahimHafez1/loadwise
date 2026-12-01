@@ -205,6 +205,16 @@ test('schema output metadata is independent of payload fields and raw numeric va
   assert.equal(trace(`sink(${parsed}.data.success);`), 'req.body.success');
   assert.equal(trace(`const {success} = ${parsed}; sink(success);`), null);
   assert.equal(trace(`const {data: { success }} = ${parsed}; sink(success);`), 'req.body.success');
+  const namedRaw = (modifier: string) =>
+    tracedLabel(
+      expressRoute(
+        `const amount = Joi.number(); const schema = Joi.object({ value: amount${modifier}.raw() });`,
+        'sink(schema.validate(req.body).value.value);',
+      ),
+      schemaFiles,
+    );
+  assert.equal(namedRaw(''), 'req.body');
+  assert.equal(namedRaw('.strict()'), null);
   assert.equal(trace('sink(await Joi.number().strict().raw().validateAsync(req.body.count));'), null);
   assert.equal(trace('sink(await Joi.number().raw().validateAsync(req.body.count));'), 'req.body.count');
 });

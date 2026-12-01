@@ -354,7 +354,7 @@ function chainLibrary(node: Node, checker: CheckerAdapter): string | undefined {
   for (let depth = 0; current && depth < maxSchemaDepth; depth++) {
     if (ts.isIdentifier(current)) return schemaLibrary(current, checker);
     if (ts.isCallExpression(current)) current = ts.skipOuterExpressions(current.expression);
-    else if (ts.isPropertyAccessExpression(current)) current = ts.skipOuterExpressions(current.expression);
+    else if (ts.isPropertyAccessExpression(current)) current = schemaExpression(current.expression, checker);
     else return;
   }
 }
