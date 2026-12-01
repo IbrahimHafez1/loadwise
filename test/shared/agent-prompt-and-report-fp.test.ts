@@ -91,6 +91,13 @@ test('sanitizeFpText redacts quoted paths before Bearer, keeps text after the cl
   assert.ok(!sanitizeFpText('"/Private Project.txt"').includes('Private'));
 });
 
+test('sanitizeFpText redacts whole quoted paths with escaped quotes or credentialed URLs inside', () => {
+  const escaped = sanitizeFpText('"/Users/Alice Smith/secret\\"backup file.ts"');
+  assert.ok(!escaped.includes('backup') && !escaped.includes('Smith'));
+  const withUrl = sanitizeFpText('"/Users/Alice Smith/https://u:p@host/file"');
+  assert.ok(!withUrl.includes('Smith') && !withUrl.includes('u:p'));
+});
+
 test('sanitizeFpText scans long unterminated quoted paths in linear time', () => {
   const started = Date.now();
   sanitizeFpText(`"${'/a'.repeat(50_000)}`);
