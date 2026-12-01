@@ -621,8 +621,14 @@ export function writeFixes(
     });
     allApplied.push(...passResult.applied);
     allRefused.push(...passResult.refused);
-    if (!passResult.deferred.length || pass === MAX_FIX_PASSES) {
-      allRefused.push(...passResult.deferred);
+    if (!passResult.deferred.length) break;
+    if (pass === MAX_FIX_PASSES) {
+      allRefused.push(
+        ...passResult.deferred.map(({ finding, reason }) => ({
+          finding,
+          reason: `${reason} (stopped after reaching the ${MAX_FIX_PASSES}-pass fix convergence limit; rerun fix to continue)`,
+        })),
+      );
       break;
     }
     const { retryable, unresolvable } = relocateDeferred(
