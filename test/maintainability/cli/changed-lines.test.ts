@@ -330,16 +330,22 @@ test('100%-similarity renames trigger file-placement checks without reporting un
   assert.equal(disallowed.status, 1, disallowed.stderr);
   const disallowedFindings = parseReport(disallowed.stdout).findings;
   assert.deepEqual(
-    disallowedFindings.map((finding: { ruleId: string }) => finding.ruleId),
-    ['file-placement'],
+    disallowedFindings.map((finding) => ({
+      ruleId: finding.ruleId,
+      file: finding.file,
+    })),
+    [{ ruleId: 'file-placement', file: 'src/utils/users.route.ts' }],
   );
 
   git(root, 'commit', '-q', '-m', 'move to disallowed');
   const sinceDisallowed = run(root, '--changed-since', 'HEAD~1', '--fail-on=all', '--json');
   assert.equal(sinceDisallowed.status, 1, sinceDisallowed.stderr);
   assert.deepEqual(
-    parseReport(sinceDisallowed.stdout).findings.map((finding: { ruleId: string }) => finding.ruleId),
-    ['file-placement'],
+    parseReport(sinceDisallowed.stdout).findings.map((finding) => ({
+      ruleId: finding.ruleId,
+      file: finding.file,
+    })),
+    [{ ruleId: 'file-placement', file: 'src/utils/users.route.ts' }],
   );
 
   git(root, 'mv', 'src/utils/users.route.ts', 'src/api/users.route.ts');
