@@ -31,9 +31,13 @@ rule:
                   kind: keyword_argument
                   regex: 'SafeLoader'
               - has:
-                  stopBy: end
-                  kind: attribute
-                  regex: '^yaml\.C?SafeLoader$'
+                  kind: argument_list
+                  has:
+                    any:
+                      - kind: attribute
+                        regex: '^yaml\.C?SafeLoader$'
+                      - kind: identifier
+                        regex: '^C?SafeLoader$'
 
 ---
 id: python-subprocess-shell-true
