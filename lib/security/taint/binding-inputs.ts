@@ -78,11 +78,31 @@ function* assignmentTargets(assignment: BinaryExpression, checker: CheckerAdapte
 
 const writesByChecker = new WeakMap<CheckerAdapter, WeakMap<Node, Map<Node, BindingWrite[]>>>();
 
-function initializationBefore(declaration: Declaration, use: Node) {
+function literalBranch(parent: Node, child: Node) {
+  if (!ts.isIfStatement(parent)) return;
+  const condition = ts.skipOuterExpressions(parent.expression).kind;
+  if (condition === ts.SyntaxKind.TrueKeyword) return parent.thenStatement === child;
+  if (condition === ts.SyntaxKind.FalseKeyword) return parent.elseStatement === child;
+}
+
+// Whether a hoisted declaration's initializer actually supersedes a write in this block.
+function bindingInitialization(declaration: Declaration, use: Node, block: Node) {
   let binding = declaration;
   while (ts.isBindingElement(binding)) binding = binding.parent.parent;
-  if (ts.isVariableDeclaration(binding) && binding.initializer && binding.end <= use.pos) return binding.end;
-  return -1;
+  if (!ts.isVariableDeclaration(binding) || !binding.initializer || binding.end > use.pos) return;
+  const statement = binding.parent.parent;
+  if (!ts.isVariableStatement(statement)) return;
+  let possible = false;
+  for (let child: Node = statement; child.parent !== block; child = child.parent) {
+    const parent = child.parent;
+    if (!parent || ts.isFunctionLike(parent)) return;
+    if (ts.isBlock(parent)) continue;
+    const executes = literalBranch(parent, child);
+    if (executes === false) return;
+    if (executes) continue;
+    possible = true;
+  }
+  return { end: binding.end, possible };
 }
 
 // Index direct object destructuring writes in this block once. A sibling branch, callback or
@@ -107,7 +127,8 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
     }
     scopes.set(block, writes);
   }
-  const start = initializationBefore(declaration, use);
+  const initialization = bindingInitialization(declaration, use, block);
+  const start = initialization && !initialization.possible ? initialization.end : -1;
   const preceding = (writes.get(declaration) ?? []).filter(
     ({ assignment }) => assignment.pos >= start && assignment.end <= use.pos,
   );
@@ -122,7 +143,13 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
       assignment.end <= use.pos &&
       ts.findAncestor(assignment, ts.isFunctionLike) === owner,
   );
-  return [last, ...possible.map((assignment): BindingWrite => ({ assignment }))];
+  const inputs: (BindingWrite | BindingElement)[] = [
+    last,
+    ...possible.map((assignment): BindingWrite => ({ assignment })),
+  ];
+  if (initialization?.possible && last.assignment.end < initialization.end && ts.isBindingElement(declaration))
+    inputs.push(declaration);
+  return inputs;
 }
 
 type RestSelector = number | Set<string>;
@@ -172,6 +199,11 @@ function restProjection(result: TaintResult, selector: RestSelector) {
   );
 }
 
+function argumentsRecord(fields: Map<string, TaintResult>) {
+  const first = fields.values().next().value;
+  return first && { ...first, objectFields: fields, objectSteps: first.steps.length };
+}
+
 function collectRestArguments(
   call: CallExpression,
   index: number,
@@ -187,6 +219,7 @@ function collectRestArguments(
 }
 
 export {
+  argumentsRecord,
   bindingPath,
   bindingWritesBefore,
   collectRestArguments,

@@ -13,6 +13,7 @@ import { createSummaries, argumentValidations } from './summaries.js';
 import { assignmentsTo, fieldWritesTo, alwaysOverwrites } from './guards.js';
 import { createUrlControl, isUrlConstructor } from './url-parts.js';
 import {
+  argumentsRecord,
   bindingPath,
   bindingWritesBefore,
   collectRestArguments,
@@ -353,9 +354,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       (ts.isVariableDeclaration(declaration) && !(declaration.parent.flags & ts.NodeFlags.Const))
     ) {
       const writes = bindingWritesBefore(declaration, identifier, checker);
-      if (writes.length) {
-        return resolveBindingWrites(writes, state);
-      }
+      if (writes.length) return resolveBindingWrites(writes, state);
     }
     if (ts.isBindingElement(declaration)) return resolveBinding(declaration, state);
     if (ts.isVariableDeclaration(declaration)) return resolveVariable(declaration, identifier, state);
@@ -364,6 +363,11 @@ function createTaint(program: ProgramAdapter): TaintApi {
   function resolveBindingWrites(writes: ReturnType<typeof bindingWritesBefore>, state: TaintState) {
     let reachable: TaintResult | undefined;
     for (const write of writes) {
+      const traced = 'kind' in write ? resolveBinding(write, state) : traceWrite(write);
+      if (traced) reachable = eitherField(reachable, traced);
+    }
+    return reachable;
+    function traceWrite(write: { assignment: BinaryExpression; field?: string }) {
       const value = resolve(write.assignment.right, state);
       const projected =
         value && write.field !== undefined
@@ -371,10 +375,8 @@ function createTaint(program: ProgramAdapter): TaintApi {
             ? objectField(value, write.field)
             : boundField(value, write.field, state.sinkKind)
           : value;
-      const traced = withStep(projected, write.assignment);
-      if (traced) reachable = eitherField(reachable, traced);
+      return withStep(projected, write.assignment);
     }
-    return reachable;
   }
 
   function resolveParameter(parameter: ParameterDeclaration, state: TaintState): TaintResult | undefined {
@@ -423,9 +425,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       if (result?.taint || result?.container || result?.sourceKind === 'archive-entry')
         return { ...result, steps: [...result.steps, step(call), step(parameter)] };
     }
-    const firstField = restFields.values().next().value;
-    if (firstField)
-      return withStep({ ...firstField, objectFields: restFields, objectSteps: firstField.steps.length }, parameter);
+    return withStep(argumentsRecord(restFields), parameter);
   }
 
   // `const { body: { name } } = req`: the property path below the bound value, outermost first.
