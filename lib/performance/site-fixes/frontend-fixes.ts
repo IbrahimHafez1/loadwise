@@ -214,7 +214,8 @@ function findDestroyRefMember(call: Node): string | undefined {
     if (
       ts.isPropertyDeclaration(member) &&
       ts.isIdentifier(member.name) &&
-      (isInjectDestroyRefCall(member.initializer) || isDestroyRefType(member.type))
+      (isInjectDestroyRefCall(member.initializer) ||
+        (isDestroyRefType(member.type) && !member.questionToken && member.initializer !== undefined))
     ) {
       return member.name.text;
     }
@@ -233,10 +234,43 @@ function findDestroyRefMember(call: Node): string | undefined {
   return undefined;
 }
 
+function isStaticClassMember(node: Node): boolean {
+  let current: Node | undefined = node.parent;
+  while (current) {
+    if (ts.isPropertyDeclaration(current) || ts.isMethodDeclaration(current) || ts.isAccessor(current)) {
+      return Boolean(current.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword));
+    }
+    if (ts.isClassLike(current)) return false;
+    current = current.parent;
+  }
+  return false;
+}
+
+function hasLexicalClassReceiver(node: Node): boolean {
+  let current: Node | undefined = node.parent;
+  while (current) {
+    if (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current)) return false;
+    if (
+      ts.isMethodDeclaration(current) ||
+      ts.isConstructorDeclaration(current) ||
+      ts.isPropertyDeclaration(current) ||
+      ts.isAccessor(current)
+    ) {
+      return !current.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword);
+    }
+    if (ts.isClassLike(current)) return false;
+    current = current.parent;
+  }
+  return false;
+}
+
 function isInAngularInjectionContext(call: Node): boolean {
   let current: Node | undefined = call.parent;
   while (current) {
-    if (ts.isConstructorDeclaration(current) || ts.isPropertyDeclaration(current)) return true;
+    if (ts.isConstructorDeclaration(current)) return true;
+    if (ts.isPropertyDeclaration(current)) {
+      return !current.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword);
+    }
     if (
       ts.isMethodDeclaration(current) ||
       ts.isFunctionDeclaration(current) ||
@@ -258,9 +292,11 @@ function angularSubscribeCleanupFix({ node, sourceFile }: SiteFixInput): FixResu
   if (!localTakeUntilDestroyed) return;
   const call = calleeCall(node);
   if (!call || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'subscribe') return;
+  if (isStaticClassMember(call)) return;
 
   let destroyRefArg = '';
   if (!isInAngularInjectionContext(call)) {
+    if (!hasLexicalClassReceiver(call)) return;
     const memberName = hasDestroyRefImport(sourceFile) ? findDestroyRefMember(call) : undefined;
     if (!memberName) return;
     destroyRefArg = `this.${memberName}`;
