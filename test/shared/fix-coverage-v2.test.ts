@@ -410,3 +410,25 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
   );
   assert.ok(exp?.requiresReview && exp.after === 'function helper() { return 1; }\n');
 });
+
+test('path builders withhold rewrites in CommonJS or when the imported path is shadowed', () => {
+  for (const [ruleId, text, needle] of [
+    ['upload-client-filename', 'file.originalname', 'originalname'],
+    ['path-traversal', 'fs.readFileSync(path.join(base, name))', 'fs.readFileSync'],
+  ]) {
+    const builder = requestForgery[ruleId];
+    const source = "import * as path from 'node:path';\n";
+    const run = (prefix: string, parameters: string, filename: string) =>
+      runBuilder(
+        builder,
+        ruleId,
+        prefix + 'function inspect(' + parameters + ') { return ' + text + '; }',
+        needle,
+        filename,
+      );
+    assert.ok(run(source, '', 'sample.ts')?.after.includes('path.basename('));
+    assert.equal(run(source, 'path', 'sample.ts'), undefined);
+    assert.equal(run('', '', 'sample.cjs'), undefined);
+    assert.equal(run("import path from './local';", '', 'sample.ts'), undefined);
+  }
+});
