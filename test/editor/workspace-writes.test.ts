@@ -55,6 +55,42 @@ test('an in-memory report snapshot supports a large dirty source only in its wor
   assert.equal(fresh[0].diagnostic.range.start.line, position.line);
 });
 
+test('retained diagnostics withhold ambiguous duplicate lines on insertion and deletion', (context) => {
+  const root = tempDirectory(context, 'loadwise-duplicate-line-');
+  const filename = path.join(root, 'orders.ts');
+  const stable = 'stable();';
+  const repeated = 'repeated();';
+  for (const [before, after] of [
+    [
+      [repeated, stable],
+      [repeated, repeated, stable],
+    ],
+    [
+      [repeated, repeated, stable],
+      [repeated, stable],
+    ],
+  ]) {
+    fs.writeFileSync(filename, before.join('\n'));
+    const saved = createEditorDocument(filename, before.join('\n'), { version: 1 });
+    const report = before.map((message, index) => ({
+      file: 'orders.ts',
+      line: index + 1,
+      column: 1,
+      ruleId: 'array-repeated-membership',
+      message,
+    }));
+    const initial = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => saved });
+    const dirty = createEditorDocument(filename, after.join('\n'), { version: 2, isDirty: true });
+    const republished = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => dirty });
+    assert.deepEqual(
+      republished.map(({ diagnostic }) => diagnostic.range.start.line),
+      [after.length - 1],
+    );
+    assert.equal(hoverFor(dirty, initial, { line: 0, character: 1 }, root), undefined);
+    assert.ok(hoverFor(dirty, initial, { line: after.length - 1, character: 1 }, root));
+  }
+});
+
 test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
   const root = tempDirectory(context, 'loadwise-related-');
   const filename = path.join(root, 'orders.ts');

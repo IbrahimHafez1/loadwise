@@ -286,15 +286,14 @@ function liveLine(
     let liveEnd = document.lineCount;
     while (prefix < savedEnd && prefix < liveEnd && saved.lineAt(prefix).text === document.lineAt(prefix).text)
       prefix++;
-    while (
-      savedEnd > prefix &&
-      liveEnd > prefix &&
-      saved.lineAt(savedEnd - 1).text === document.lineAt(liveEnd - 1).text
-    ) {
+    while (savedEnd > 0 && liveEnd > 0 && saved.lineAt(savedEnd - 1).text === document.lineAt(liveEnd - 1).text) {
       savedEnd--;
       liveEnd--;
     }
-    map = { source: saved, prefix, savedEnd, liveEnd };
+    // Equal lines at an insertion or deletion can belong to either side.
+    // Only positions common to both alignments have an unambiguous counterpart.
+    const overlap = saved.lineCount === document.lineCount ? 0 : Math.max(0, prefix - Math.min(savedEnd, liveEnd));
+    map = { source: saved, prefix: prefix - overlap, savedEnd: savedEnd + overlap, liveEnd: liveEnd + overlap };
     dirtyLineMaps.set(document, map);
   }
   if (line <= map.prefix) return line;
