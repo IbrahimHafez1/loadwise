@@ -1079,3 +1079,41 @@ test('Yarn Berry patch: source entry keeps patched qualification unless a separa
   });
   assert.notEqual(packagesOf(alsoUnpatched)['lodash@4.17.20'].patched, true);
 });
+
+test('Yarn Berry patch: source entry ignores peer requirements but keeps quoted ranges with spaces as unpatched uses', (context) => {
+  const patchRange = 'patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch';
+  const lockWith = (baseKey: string, otherEdges: string[]) =>
+    [
+      '__metadata:',
+      '  version: 8',
+      '',
+      `"lodash@${patchRange}":`,
+      '  version: 4.17.20',
+      `  resolution: "lodash@${patchRange}"`,
+      '',
+      `"${baseKey}":`,
+      '  version: 4.17.20',
+      '  resolution: "lodash@npm:4.17.20"',
+      '',
+      '"other@^1.0.0":',
+      '  version: 1.0.0',
+      ...otherEdges,
+      '',
+    ].join('\n');
+  const manifest = JSON.stringify({ dependencies: { lodash: patchRange, other: '^1.0.0' } });
+
+  const peerOnly = project(context, {
+    'package.json': manifest,
+    'yarn.lock': lockWith('lodash@npm:4.17.20', ['  peerDependencies:', '    lodash: "npm:4.17.20"']),
+  });
+  assert.equal(packagesOf(peerOnly)['lodash@4.17.20'].patched, true);
+
+  const spacedRange = project(context, {
+    'package.json': manifest,
+    'yarn.lock': lockWith('lodash@npm:4.17.20, lodash@npm:>=4.17.0 <4.17.21', [
+      '  dependencies:',
+      '    lodash: "npm:>=4.17.0 <4.17.21"',
+    ]),
+  });
+  assert.notEqual(packagesOf(spacedRange)['lodash@4.17.20'].patched, true);
+});

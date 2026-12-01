@@ -7,6 +7,7 @@ type YarnManifest = Manifest & { workspaces?: unknown };
 interface YarnEntry {
   selectors: string[];
   dependencies: string[];
+  peerDependencies: string[];
   version: string;
   line: number;
   unknownEdges: boolean;
@@ -26,23 +27,29 @@ function yarnEntries(text: string): YarnEntry[] {
   const entries: YarnEntry[] = [];
   let entry: YarnEntry | undefined;
   let readingEdges = false;
+  let readingPeers = false;
   for (const [index, line] of text.split(/\r?\n/).entries()) {
     if (/^\S.*:$/.test(line) && !line.startsWith('#')) {
       const selectors = line
         .slice(0, -1)
         .split(',')
         .map((part) => part.trim().replaceAll(/^"|"$/g, ''));
-      entry = { selectors, dependencies: [], version: '', line: index + 1, unknownEdges: false };
+      entry = { selectors, dependencies: [], peerDependencies: [], version: '', line: index + 1, unknownEdges: false };
       entries.push(entry);
       readingEdges = false;
+      readingPeers = false;
     } else if (entry && /^  \S/.test(line)) {
       const version = /^  version:? "?([^"\s]+)"?$/.exec(line);
       if (version) entry.version = version[1];
       readingEdges = /^  (?:dependencies|optionalDependencies|peerDependencies):$/.test(line);
+      readingPeers = line === '  peerDependencies:';
     } else if (entry && readingEdges && line.trim() && !line.trimStart().startsWith('#')) {
-      const edge = /^    "?([^"\s:]+)"?:?\s+"?([^"\s]+)"?$/.exec(line);
-      if (edge) entry.dependencies.push(descriptor(edge[1], edge[2]));
-      else entry.unknownEdges = true;
+      const edge = /^    "?([^"\s:]+)"?:?\s+(?:"([^"]+)"|(\S+))$/.exec(line);
+      if (edge) {
+        const edgeDescriptor = descriptor(edge[1], edge[2] ?? edge[3]);
+        entry.dependencies.push(edgeDescriptor);
+        if (readingPeers) entry.peerDependencies.push(edgeDescriptor);
+      } else entry.unknownEdges = true;
     }
   }
   return entries;
@@ -126,7 +133,13 @@ export function yarnPackages(text: string, root: string, manifest: YarnManifest 
     const source = parsed && entry.version ? resolveYarnTarget(parsed)?.source : undefined;
     if (source) patchSources.add(source);
   }
-  const referencedSelectors = new Set([...declaredSelectors, ...entries.flatMap((entry) => entry.dependencies)]);
+  // Peer requirements inherit their provider from an ancestor, so they never install the source entry themselves.
+  const referencedSelectors = new Set([
+    ...declaredSelectors,
+    ...entries.flatMap((entry) =>
+      entry.dependencies.filter((dependency) => !entry.peerDependencies.includes(dependency)),
+    ),
+  ]);
   // Berry keeps the unpatched base entry only as the patch's source; it is not installed unless something else uses it.
   const isPatchSourceOnly = (entry: YarnEntry) =>
     entry.selectors.some((selector) => patchSources.has(selector.replace(/@npm:/, '@'))) &&
