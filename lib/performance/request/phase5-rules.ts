@@ -239,8 +239,9 @@ function checkGraphqlNPlusOneResolver(
     }
     if (
       ts.isNewExpression(current) &&
-      ts.isIdentifier(current.expression) &&
-      /dataloader/i.test(current.expression.text)
+      (ts.isIdentifier(current.expression)
+        ? /dataloader/i.test(current.expression.text)
+        : ts.isPropertyAccessExpression(current.expression) && /dataloader/i.test(current.expression.name.text))
     ) {
       return;
     }

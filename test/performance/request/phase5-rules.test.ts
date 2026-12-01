@@ -504,6 +504,22 @@ export const resolvers = {
   assert.equal(findingsFor(resolver, 'graphql-n-plus-one-resolver').length, 0);
 });
 
+test('graphql-n-plus-one-resolver ignores namespaced DataLoader batch callbacks but flags direct queries', () => {
+  const resolver = `declare const db: { users: { findMany(q: unknown): Promise<unknown[]> } };
+declare const loaders: { DataLoader: new (batch: (keys: readonly string[]) => Promise<unknown[]>) => { load(key: string): Promise<unknown> } };
+export const resolvers = {
+  Order: {
+    viaLoader: (parent: { id: string }) =>
+      new loaders.DataLoader(async (keys) => db.users.findMany({ where: { id: { in: keys } } })).load(parent.id),
+    direct: (parent: { id: string }) => db.users.findMany({ where: { id: parent.id } }),
+  },
+};`;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver').map(({ line }) => line),
+    [7],
+  );
+});
+
 // --- 4. react-context-value-recreated ------------------------------------------------------------
 
 test('react-context-value-recreated flags inline object and array literals in Provider value', () => {
