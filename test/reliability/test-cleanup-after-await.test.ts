@@ -203,3 +203,30 @@ test('runs only in test files, test directories and end-to-end sources', () => {
   assert.deepEqual(findings(source, 'test/test-helpers.ts'), []);
   assert.deepEqual(findings(source, 'test/__fixtures__/suite.test.ts'), []);
 });
+
+test('computes Jest runner presence once per file while preserving runner, shadowed, and local registrar behavior', () => {
+  const repeated = Array.from({ length: 200 }, (_, index) => [
+    `test('case ${index}', async () => {`,
+    `  const child${index} = spawn('node');`,
+    `  afterEach(() => child${index}.kill());`,
+    '  await ready();',
+    `  child${index}.kill();`,
+    '});',
+  ]).join('\n');
+  assert.deepEqual(findings(spawnImport + repeated), []);
+
+  const jestGlobal =
+    spawnImport +
+    "jest.useFakeTimers();\ntest('x', async () => { const child = spawn('node'); afterEach(() => child.kill()); await ready(); child.kill(); });";
+  assert.equal(findings(jestGlobal).length, 1);
+
+  const shadowedJest =
+    spawnImport +
+    "const jest = { useFakeTimers() {} };\ntest('x', async () => { const child = spawn('node'); afterEach(() => child.kill()); await ready(); child.kill(); });";
+  assert.deepEqual(findings(shadowedJest), []);
+
+  const localRegistrar =
+    spawnImport +
+    "const suite = { afterEach(fn: () => void) { return fn; } };\ntest('x', async () => { const child = spawn('node'); suite.afterEach(() => child.kill()); await ready(); child.kill(); });";
+  assert.deepEqual(findings(localRegistrar), []);
+});

@@ -227,15 +227,23 @@ function closureRegistration(closure: Node): Registration | undefined {
 
 function usesJest(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
   let found = false;
-  walkNodes(sourceFile, (node) => {
+  function visit(node: Node): void {
+    if (found) return;
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier))
       found ||= node.moduleSpecifier.text === '@jest/globals';
     if (ts.isPropertyAccessExpression(node)) found ||= isUnshadowedGlobal(node.expression, 'jest', checker);
-  });
+    if (!found) ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
   return found;
 }
 
-function isIgnoredAfterEach(call: CallExpression, checker: CheckerAdapter, bindings: RequireBindings): boolean {
+function isIgnoredAfterEach(
+  call: CallExpression,
+  checker: CheckerAdapter,
+  bindings: RequireBindings,
+  hasJest: () => boolean,
+): boolean {
   const callee = unwrapExpression(call.expression);
   const name = isAccess(callee) ? staticMemberName(callee) : runnerName(callee, checker, bindings);
   if (name !== 'afterEach') return false;
@@ -244,12 +252,17 @@ function isIgnoredAfterEach(call: CallExpression, checker: CheckerAdapter, bindi
   if (module !== undefined && noInTestAfterEachModules.has(module)) return true;
   // A member named `afterEach` on anything but a runner is a local registrar, which `jest` says nothing about.
   if (isAccess(callee) && !testNames.has(runnerName(owner, checker, bindings) ?? '')) return false;
-  return usesJest(call.getSourceFile(), checker);
+  return hasJest();
 }
 
-function runsOutsideTeardown(registration: Registration, checker: CheckerAdapter, bindings: RequireBindings): boolean {
+function runsOutsideTeardown(
+  registration: Registration,
+  checker: CheckerAdapter,
+  bindings: RequireBindings,
+  hasJest: () => boolean,
+): boolean {
   if (!ts.isCallExpression(registration)) return false;
-  if (isIgnoredAfterEach(registration, checker, bindings)) return true;
+  if (isIgnoredAfterEach(registration, checker, bindings, hasJest)) return true;
   const callee = unwrapExpression(registration.expression);
   if (ts.isIdentifier(callee)) return nonTeardownNames.has(callee.text);
   if (!isAccess(callee)) return false;
@@ -262,6 +275,7 @@ function releaseExecution(
   callback: TestCallback,
   checker: CheckerAdapter,
   bindings: RequireBindings,
+  hasJest: () => boolean,
 ): CleanupExecution | undefined {
   const waitRegions: Node[] = [];
   let catchOnly = false;
@@ -286,7 +300,10 @@ function releaseExecution(
   const registration = registrations.at(-1);
   if (!registration) return;
   const isHook = ts.isCallExpression(registration) && isCleanupHook(registration, callback, checker, bindings);
-  if (!isHook && registrations.some((candidate) => candidate && runsOutsideTeardown(candidate, checker, bindings)))
+  if (
+    !isHook &&
+    registrations.some((candidate) => candidate && runsOutsideTeardown(candidate, checker, bindings, hasJest))
+  )
     return;
   return { action: registration, waitRegions: [], protectsOnly: !isHook };
 }
@@ -328,6 +345,7 @@ function cleanupAfterAwait(
   { callback, awaits }: TestBody,
   checker: CheckerAdapter,
   bindings: RequireBindings,
+  hasJest: () => boolean,
 ): Node | undefined {
   const waitsAfterCreation = awaits.filter((awaited) => awaited.pos >= declaration.end);
   if (waitsAfterCreation.length === 0) return;
@@ -339,7 +357,7 @@ function cleanupAfterAwait(
       if (referenceKind(reference, callback.body, methods, noHandoffMethods) === 'handoff') return;
       continue;
     }
-    const release = releaseExecution(call, callback, checker, bindings);
+    const release = releaseExecution(call, callback, checker, bindings, hasJest);
     if (release) releases.push(release);
   }
   for (const awaited of waitsAfterCreation) {
@@ -363,6 +381,8 @@ function checkTestCleanupAfterAwait(sourceFile: SourceFile, file: string, checke
   const findings: Finding[] = [];
   const callbacks = new Set<TestCallback>();
   const bindings: RequireBindings = new Map();
+  let cachedUsesJest: boolean | undefined;
+  const hasJest = () => (cachedUsesJest ??= usesJest(sourceFile, checker));
   // A describe callback holds tests but does not execute their bodies.
   walkNodes(sourceFile, (container) => {
     if (!ts.isCallExpression(container)) return;
@@ -380,7 +400,7 @@ function checkTestCleanupAfterAwait(sourceFile: SourceFile, file: string, checke
     for (const declaration of declarations) {
       const method = cleanupMethod(declaration, checker, bindings);
       if (!method) continue;
-      const cleanup = cleanupAfterAwait(declaration, method, { callback, awaits }, checker, bindings);
+      const cleanup = cleanupAfterAwait(declaration, method, { callback, awaits }, checker, bindings, hasJest);
       if (!cleanup) continue;
       findings.push(
         findingAt(
