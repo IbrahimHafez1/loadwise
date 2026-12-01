@@ -15,12 +15,15 @@ rule:
 id: python-unsafe-yaml-load
 language: Python
 severity: warning
-message: yaml.load without SafeLoader can construct arbitrary Python objects. Use yaml.safe_load or pass Loader=yaml.SafeLoader.
+message: yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects. Use yaml.safe_load / yaml.safe_load_all or pass Loader=yaml.SafeLoader.
 rule:
   any:
     - pattern: yaml.unsafe_load($$$ARGS)
+    - pattern: yaml.unsafe_load_all($$$ARGS)
     - all:
-        - pattern: yaml.load($$$ARGS)
+        - any:
+            - pattern: yaml.load($$$ARGS)
+            - pattern: yaml.load_all($$$ARGS)
         - not:
             has:
               stopBy: end

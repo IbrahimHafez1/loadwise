@@ -117,6 +117,32 @@ fn run(ptr: *const i32) -> i32 {
   ]);
 });
 
+test(
+  'regression: Python rules catch unsafe yaml multi-document loaders and allow safe variants',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'loaders.py': [
+        'import yaml',
+        'yaml.load_all(stream)',
+        'yaml.unsafe_load_all(stream)',
+        'yaml.load_all(stream, Loader=yaml.FullLoader)',
+        'yaml.safe_load_all(stream)',
+        'yaml.load_all(stream, Loader=yaml.SafeLoader)',
+      ].join('\n'),
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.map(({ line, ruleId }) => [line, ruleId]),
+      [
+        [2, 'python-unsafe-yaml-load'],
+        [3, 'python-unsafe-yaml-load'],
+        [4, 'python-unsafe-yaml-load'],
+      ],
+    );
+  },
+);
+
 test('loadwise sec polyglot CLI dispatches and outputs JSON findings', nativeOnly, (context) => {
   const directory = fixture(context, {
     'vuln.py': `import pickle
