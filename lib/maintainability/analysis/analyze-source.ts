@@ -90,7 +90,7 @@ function analyzeSource(
     generated,
     duplicates: extractImplementations(source, file, generated),
     findings: [
-      ...analyzeFunctions(source, file),
+      ...analyzeFunctions(source, file, limits),
       ...accessFindings,
       ...checkSizeLimits(source, file, limits, generated),
       ...checkUnusedBindings(source, file, compilerOptions ?? {}),
