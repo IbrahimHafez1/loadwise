@@ -18,12 +18,16 @@ function describeFailure(error: unknown): string {
 
 // A rejection in an async listener would crash the worker without a reply, so any failure outside
 // the per-file analysis is reported for every file of the batch instead.
-port.on('message', async ({ batch, files }: BatchRequest) => {
+port.on('message', async ({ batch, files, limits }: BatchRequest) => {
   try {
     const entries = await readSourceFiles(root, files);
     const results = files.map((file, index): SourceAnalysis => {
       try {
-        return analyzeSource(root, file, entries[index].text, resolve, { ...analysisOptions, disk: entries[index] });
+        return analyzeSource(root, file, entries[index].text, resolve, {
+          ...analysisOptions,
+          limits: limits?.[index] ?? analysisOptions.limits,
+          disk: entries[index],
+        });
       } catch (error) {
         return { failure: describeFailure(error) };
       }
