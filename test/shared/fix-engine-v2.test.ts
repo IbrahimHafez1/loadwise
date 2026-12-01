@@ -5,12 +5,18 @@ import path from 'node:path';
 import test from 'node:test';
 import { applyChangesToText } from '../../lib/editor/apply-fix.js';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
-import { coalesceImportChanges, applyImportEdits } from '../../lib/shared/fix/fix-imports.js';
+import { coalesceImportChanges } from '../../lib/shared/fix/fix-imports.js';
+import { importTextEdits, type ImportEdit } from '../../lib/shared/fix/import-text-edits.js';
+import { applyEdits } from '../../lib/shared/fix/fix-hunks.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { tempProject } from './temp-project.js';
 
 function fixture(context: test.TestContext, files: Record<string, string>) {
   return tempProject(context, files, { isolate: false, prefix: 'loadwise-fix-v2-' });
+}
+
+function applyImportEdits(text: string, edits: ImportEdit[]): string {
+  return applyEdits(text, importTextEdits(text, edits, 'file.ts'));
 }
 
 test('fix-imports: coalesces same-module imports in 1 pass without line-1 collisions', (context) => {
