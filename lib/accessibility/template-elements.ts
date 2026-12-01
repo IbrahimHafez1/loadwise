@@ -124,6 +124,8 @@ function isWhitespace(character: string | undefined): boolean {
   return character === ' ' || character === '\n' || character === '\t' || character === '\r' || character === '\f';
 }
 
+type PositionAt = (offset: number) => { line: number; column: number };
+
 class TemplateParser {
   private position: number;
   private readonly lineStarts: number[];
@@ -135,9 +137,10 @@ class TemplateParser {
     private readonly dialect: TemplateDialect,
     start: number,
     private readonly end: number,
+    private readonly sourcePosition?: PositionAt,
   ) {
     this.position = start;
-    this.lineStarts = lineStartOffsets(text);
+    this.lineStarts = sourcePosition ? [] : lineStartOffsets(text);
     this.stack = [
       this.openElement({
         tagName: '',
@@ -151,10 +154,11 @@ class TemplateParser {
     ];
   }
 
-  parse(): MarkupElement[] {
+  parse(singleRoot = false): MarkupElement[] {
     while (this.position < this.end) {
       const next = this.readConstruct(this.position);
       this.position = next === -1 ? this.position + 1 : next;
+      if (singleRoot && this.stack.length === 1) break;
     }
     this.closeDownTo(1);
     return this.stack[0].children;
@@ -165,6 +169,7 @@ class TemplateParser {
   }
 
   private lineAndColumn(offset: number): { line: number; column: number } {
+    if (this.sourcePosition) return this.sourcePosition(offset);
     let low = 0;
     let high = this.lineStarts.length - 1;
     while (low < high) {
@@ -451,8 +456,13 @@ class TemplateParser {
     normalized: ReturnType<typeof normalizeAttribute>,
   ): void {
     if (normalized.kind === 'spread') parsed.hasSpreadAttributes = true;
-    else if (normalized.kind === 'conditional') parsed.isConditional = true;
-    else if (normalized.kind === 'attribute') {
+    else if (normalized.kind === 'conditional') {
+      parsed.isConditional = true;
+      if (normalized.visibilityDirective) {
+        const position = this.lineAndColumn(nameOffset);
+        parsed.attributes.push({ name: normalized.visibilityDirective, value: { kind: 'dynamic' }, ...position });
+      }
+    } else if (normalized.kind === 'attribute') {
       const { line, column } = this.lineAndColumn(nameOffset);
       parsed.attributes.push({ name: normalized.name, value: normalized.value, line, column });
     }
@@ -475,4 +485,14 @@ function templateDocument(
   return { file, roots, text };
 }
 
-export { templateDocument };
+/** Parse the selected SFC block until its matching end tag, using the markup parser's normal token boundaries. */
+function vueBlockDocument(file: string, text: string, start: number): MarkupDocument {
+  return { file, text, roots: new TemplateParser(text, 'vue', start, text.length).parse(true) };
+}
+
+function mappedAngularDocument(file: string, text: string, sourcePosition: PositionAt): MarkupDocument {
+  const roots = new TemplateParser(text, 'angular', 0, text.length, sourcePosition).parse();
+  return { file, text, roots };
+}
+
+export { templateDocument, mappedAngularDocument, vueBlockDocument };

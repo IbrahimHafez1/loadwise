@@ -26,6 +26,7 @@
       "type": "object",
       "propertyNames": {
         "enum": [
+          "a11y-aria-hidden-focus",
           "a11y-button-missing-type",
           "a11y-clickable-non-interactive",
           "a11y-heading-level-skipped",
@@ -387,6 +388,7 @@
             "type": "object",
             "propertyNames": {
               "enum": [
+                "a11y-aria-hidden-focus",
                 "a11y-button-missing-type",
                 "a11y-clickable-non-interactive",
                 "a11y-heading-level-skipped",

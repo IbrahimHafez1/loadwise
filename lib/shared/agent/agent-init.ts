@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { packagePath } from '../package-root.js';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { isTempRoot, safeExists } from '../project-root.js';
 import { realTarget } from '../system/real-target.js';
@@ -232,7 +233,7 @@ function runMcp(args: string[]): number | Promise<number> {
     throw new Error('Expected a project directory.');
   if (values['print-config']) {
     const command = process.execPath;
-    const args = [path.resolve(import.meta.dirname, '../../../bin/loadwise.js'), 'agent', 'mcp', directory];
+    const args = [packagePath('dist/bin/loadwise.js'), 'agent', 'mcp', directory];
     console.log(JSON.stringify({ type: 'stdio', command, args }, null, 2));
     return 0;
   }

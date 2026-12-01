@@ -1,4 +1,4 @@
-import { sizeGateRows } from './checks.js';
+import { postgresTableKey, sizeGateRows } from './checks.js';
 import type { DbFinding, DbImpact, SchemaModel, TableModel } from '../types/db-model.js';
 import type { JsonObject, JsonValue, MysqlTableAccess, PlanDocument, PlanNode } from '../types/db-plan.js';
 import type {
@@ -65,7 +65,7 @@ function filterColumns(filter: string | undefined) {
 function resolveTable(model: SchemaModel, node: PlanNode): TableModel | undefined {
   const name = node['Relation Name'];
   if (!name) return;
-  if (node.Schema) return model.get(`${node.Schema}.${name}`);
+  if (node.Schema) return model.get(postgresTableKey(node.Schema, name));
   const matches = [...model.values()].filter((table) => table.name === name);
   if (matches.length === 1) return matches[0];
   return matches.find((table) => table.schema === 'public');
@@ -138,7 +138,7 @@ function planFinding({ subject, location, candidate, fix, hypothetical, measured
   const { table } = candidate;
   const columns = candidate.columns.map((column) => `\`${column}\``).join(', ');
   const scan =
-    `${subject} plans a sequential scan of \`${table.schema}.${table.name}\` (about ` +
+    `${subject} plans a sequential scan of \`${postgresTableKey(table.schema, table.name)}\` (about ` +
     `${Math.round(table.rowEstimate).toLocaleString('en-US')} rows, estimated) filtering on ${columns}.`;
   const validated = Boolean(measured) || Boolean(hypothetical?.used);
   let advice: string;
@@ -154,7 +154,7 @@ function planFinding({ subject, location, candidate, fix, hypothetical, measured
     advice = ` Add \`${fix}\`, then confirm the plan change with HypoPG or \`--measure\` on staging.`;
   }
   const finding: DbFinding = {
-    ...(location ?? { target: `${table.schema}.${table.name}` }),
+    ...(location ?? { target: postgresTableKey(table.schema, table.name) }),
     ruleId: validated ? 'db-missing-index' : 'db-slow-query-plan',
     message: scan + advice,
     suggestion: fix,
