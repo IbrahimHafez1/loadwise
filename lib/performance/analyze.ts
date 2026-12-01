@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { ts } from './engine/compiler.js';
 import { withPrismaPackageInventory } from './schema/prisma-owners.js';
 import { check as checkServiceLoops } from './query-loops/service-loops.js';
@@ -160,12 +161,16 @@ function scanFile(
   const compilerOptions = policy ? program.getCompilerOptions() : undefined;
   const repeatedCache = new WeakMap<Node, boolean>();
   let hasReviewComments: boolean | undefined;
+  const relativeFile = policy?.projectDirectory
+    ? path.relative(policy.projectDirectory, sourceFile.fileName).replaceAll('\\', '/')
+    : sourceFile.fileName.replaceAll('\\', '/');
   const context: PerformanceRuleContext = {
     checker,
     program,
     strictNullChecks: compilerOptions ? Boolean(compilerOptions.strictNullChecks ?? compilerOptions.strict) : false,
     verbatimModuleSyntax: compilerOptions ? Boolean(compilerOptions.verbatimModuleSyntax) : false,
     fireAndForgetNames: new Set(policy?.fireAndForget),
+    ruleOptions: (ruleId: string) => policy?.ruleOptions?.(ruleId, relativeFile),
     isRepeated(node: Node) {
       let repeated = repeatedCache.get(node);
       if (repeated === undefined) {
