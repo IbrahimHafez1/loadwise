@@ -248,6 +248,17 @@ mod tests {
 fn prod_after_test() {
   let _ = Client::builder().danger_accept_invalid_certs(true).build();
 }
+#[test]
+// explains the test
+fn test_comment_between() {
+  let _ = Client::builder().danger_accept_invalid_certs(true).build();
+}
+`,
+      'inner_cfg.rs': `#![cfg(test)]
+use reqwest::Client;
+fn fixture() {
+  let _ = Client::builder().danger_accept_invalid_certs(true).build();
+}
 `,
     });
 
