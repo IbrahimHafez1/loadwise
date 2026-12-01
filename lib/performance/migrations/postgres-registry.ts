@@ -79,14 +79,18 @@ function indexTargetContext(
   if (!table) return;
   const tableIdentity = postgresTableIdentity(table);
   // An unqualified index lookup refers to the search path in effect at this statement.
-  const recent = schema
-    ? earlier
-    : earlier.slice(earlier.findLastIndex((operation) => operation.changesSearchPath) + 1);
+  const lastSearchPathChange = earlier.findLastIndex((operation) => operation.changesSearchPath);
+  const recent = schema ? earlier : earlier.slice(lastSearchPathChange + 1);
+  // Truncation evidence recorded before a search-path change may describe a different index's table.
+  const searchPathChanged = !schema && lastSearchPathChange >= 0;
   // The registry cannot undo a rename that a savepoint rollback reverted, so it may map this index to
-  // a name that now belongs to another table.
+  // a name that now belongs to another table. Schemas are ignored because a bare name may match any.
   const renameMayBeRolledBack =
     earlier.some((operation) => operation.savepointAction === 'rollback') &&
-    earlier.some((operation) => operation.kind === 'rename-table');
+    earlier.some(
+      (operation) =>
+        operation.kind === 'rename-table' && (operation.table === table.table || operation.newName === table.table),
+    );
   return {
     table,
     created: recent.some(
@@ -94,7 +98,7 @@ function indexTargetContext(
         (postgresTableIdentity(previous) === tableIdentity && previous.createdInSameUnit) ||
         (previous.kind === 'create-index' && tableKey(previous.index, 'postgres', previous.indexSchema) === index),
     ),
-    emptied: !renameMayBeRolledBack && emptiedTables?.has(tableIdentity),
+    emptied: !renameMayBeRolledBack && !searchPathChanged && emptiedTables?.has(tableIdentity),
   };
 }
 

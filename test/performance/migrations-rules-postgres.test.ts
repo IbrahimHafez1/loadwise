@@ -436,6 +436,13 @@ describe('Postgres column rules', () => {
       ),
       [[8, 1]],
     );
+    // A rolled-back rename of an unrelated table leaves the emptied-table exemption intact.
+    assert.deepEqual(
+      dropIndexFindings('SAVEPOINT s;\nALTER TABLE other RENAME TO another;\nROLLBACK TO s;\nTRUNCATE orders;'),
+      [],
+    );
+    // An unqualified index name may resolve elsewhere after a search-path change.
+    assert.deepEqual(dropIndexFindings('TRUNCATE orders;\nSET search_path = other;'), [[5, 1]]);
   });
 
   test('a change through a qualified or unqualified name makes the records of the other uncertain', () => {
