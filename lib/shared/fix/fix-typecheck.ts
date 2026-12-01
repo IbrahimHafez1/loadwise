@@ -7,16 +7,16 @@ import type { FileUpdate } from '../types/fix-run.js';
 const GATED_ERROR_CODES = new Set([2304, 2322, 2339, 2345, 2554, 1308]);
 const TS_FILE_PATTERN = /\.[cm]?tsx?$/i;
 
-function findTsConfig(directory: string): string | undefined {
+function findTsConfig(directory: string): { path?: string; hitGitRoot: boolean } {
   let current = path.resolve(directory);
   for (;;) {
-    if (isTempRoot(current)) return undefined;
+    if (isTempRoot(current)) return { hitGitRoot: false };
     const candidate = path.join(current, 'tsconfig.json');
-    if (safeExists(candidate)) return candidate;
+    if (safeExists(candidate)) return { path: candidate, hitGitRoot: false };
     // Stop at the enclosing Git repository root so an unrelated parent tsconfig never claims an independent repo.
-    if (safeExists(path.join(current, '.git'))) return undefined;
+    if (safeExists(path.join(current, '.git'))) return { hitGitRoot: true };
     const parent = path.dirname(current);
-    if (parent === current) return undefined;
+    if (parent === current) return { hitGitRoot: false };
     current = parent;
   }
 }
@@ -190,7 +190,8 @@ export function introducedTypeErrors(
 
   const byTsConfig = new Map<string, string[]>();
   for (const file of tsFiles) {
-    const tsconfigPath = findTsConfig(path.dirname(file)) ?? findTsConfig(directory);
+    const fileConfig = findTsConfig(path.dirname(file));
+    const tsconfigPath = fileConfig.path ?? (fileConfig.hitGitRoot ? undefined : findTsConfig(directory).path);
     if (!tsconfigPath) continue;
     const list = byTsConfig.get(tsconfigPath) ?? [];
     list.push(file);
