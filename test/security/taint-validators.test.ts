@@ -176,6 +176,21 @@ test('recognized parsers retain unconstrained outputs and distinguish known fiel
     assert.equal(joiResult(referenced + modifier), 'req.body', modifier);
   for (const literal of ['null', 'true', 'false'])
     assert.equal(joiResult(`Joi.number().allow(${literal}).positive()`), null, literal);
+  for (const modifier of ['.strip().raw()', ".result('raw')", ".strip().result('raw')"])
+    assert.equal(joiResult('Joi.number()' + modifier), 'req.body', modifier);
+  for (const modifier of ['.raw().strip()', ".result('strip')", '.strip().raw(false)'])
+    assert.equal(joiResult('Joi.number()' + modifier), null, modifier);
+  assert.equal(joiResult('Joi.string().strip().raw(false)'), 'req.body');
+  const extraJoiField = (setting: string) =>
+    tracedLabel(
+      expressRoute(
+        `const schema = Joi.object({ count: Joi.number() }).unknown(${setting});`,
+        'sink(schema.validate(req.body).value.label);',
+      ),
+      schemaFiles,
+    );
+  for (const setting of ['', 'true']) assert.equal(extraJoiField(setting), 'req.body');
+  assert.equal(extraJoiField('false'), null);
   const transformed = 'z.string().transform(text => text.trim()).safeParse(req.body.label)';
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.data);`), schemaFiles), 'req.body.label');
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.success);`), schemaFiles), null);

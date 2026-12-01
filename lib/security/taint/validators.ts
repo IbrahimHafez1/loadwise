@@ -437,25 +437,29 @@ function baseShape(
   }
 }
 
-// Joi applies the last strip flag to the output after validation, including validation by references.
-function joiStripsOutput(node: Node, checker: CheckerAdapter) {
+// These Joi methods share one output flag. The outermost setting takes precedence over
+// earlier calls and the value constraints applied during validation.
+function joiOutputShape(node: Node, checker: CheckerAdapter): SchemaShape | undefined {
   let current = schemaExpression(node, checker);
   for (let depth = 0; current && ts.isCallExpression(current) && depth < maxSchemaDepth; depth++) {
     const callee = ts.skipOuterExpressions(current.expression);
-    if (!ts.isPropertyAccessExpression(callee)) return false;
-    if (callee.name.text === 'strip') {
-      return (
-        (current.arguments.length === 0 || current.arguments[0].kind === ts.SyntaxKind.TrueKeyword) &&
-        chainLibrary(callee.expression, checker) === 'joi'
-      );
+    if (!ts.isPropertyAccessExpression(callee)) return;
+    const method = callee.name.text;
+    if (method === 'strip' || method === 'raw' || method === 'result') {
+      if (chainLibrary(callee.expression, checker) !== 'joi') return;
+      const argument = current.arguments[0] && ts.skipOuterExpressions(current.arguments[0]);
+      if (method === 'result')
+        return { kind: argument && ts.isStringLiteralLike(argument) && argument.text === 'strip' ? 'closed' : 'open' };
+      if (argument?.kind === ts.SyntaxKind.FalseKeyword) return;
+      if (method === 'raw') return { kind: 'open' };
+      return !argument || argument.kind === ts.SyntaxKind.TrueKeyword ? { kind: 'closed' } : undefined;
     }
     current = schemaExpression(callee.expression, checker);
   }
-  return false;
 }
 
 function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShape | undefined {
-  return joiStripsOutput(node, checker) ? { kind: 'closed' } : schemaValueShape(node, checker, depth);
+  return joiOutputShape(node, checker) ?? schemaValueShape(node, checker, depth);
 }
 
 // { kind: 'open' }, { kind: 'closed' }, { kind: 'object', fields }, or undefined when the schema is
@@ -480,9 +484,14 @@ function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): S
   // Joi checks allowed references before its ordinary refinements. A sibling value admitted this
   // way keeps its provenance even when the base and the following numeric rules look closed.
   if (shape.kind === 'dynamic-allowlist') return shape;
+  if (['raw', 'result', 'strip'].includes(name) && chainLibrary(receiver, checker) === 'joi') return shape;
   if (name === 'allow' && chainLibrary(receiver, checker) === 'joi' && !literalArguments(expression))
     return { kind: 'dynamic-allowlist' };
   if (shape.kind === 'closed' && numericConstraints.has(name)) return shape;
+  if (shape.kind === 'object' && name === 'unknown' && chainLibrary(receiver, checker) === 'joi') {
+    const argument = expression.arguments[0] && ts.skipOuterExpressions(expression.arguments[0]);
+    return { ...shape, keepsUnknownFields: argument?.kind !== ts.SyntaxKind.FalseKeyword };
+  }
   if (shape.kind === 'object' && name === 'passthrough') return { ...shape, keepsUnknownFields: true };
   if (shape.kind === 'object' && (name === 'strict' || name === 'strip'))
     return { ...shape, keepsUnknownFields: false };
