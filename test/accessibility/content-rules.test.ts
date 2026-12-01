@@ -313,6 +313,9 @@ test('document markup distinguishes blank autocomplete and zoom restrictions fro
       );
     }
   }
+  const conditional =
+    'condition ? <form id="prefs" autoComplete="on" /> : <form id="prefs" autoComplete="off"><input form="prefs" type="email" aria-label="Email" autoComplete="" /></form>';
+  assert.deepEqual(jsxRuleIds(conditional), []);
   assert.ok(!jsxRuleIds(input + ' autoComplete={token} />').includes('a11y-input-missing-autocomplete'));
   assert.deepEqual(
     checkTemplateFile('page.html', '<meta name="viewport" content="user-scalable = FALSE">').map(

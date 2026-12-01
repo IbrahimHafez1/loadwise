@@ -7,7 +7,7 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 
 interface RuleContext {
   document: MarkupDocument;
-  formsById: ReadonlyMap<string, MarkupElement>;
+  formsById: ReadonlyMap<string, MarkupElement | undefined>;
   /** The enclosing elements, outermost first. */
   ancestors: readonly MarkupElement[];
   /** Static ids that a label's `for` points at. */
@@ -540,13 +540,13 @@ function isLabelLike(element: MarkupElement): boolean {
 
 // Labels of components count too: a `<Label htmlFor="x">` names the control with that id just as a `<label>` does.
 function formAndLabelTargets(document: MarkupDocument) {
-  const formsById = new Map<string, MarkupElement>();
+  const formsById = new Map<string, MarkupElement | undefined>();
   const labelledIds = new Set<string>();
   let hasDynamicLabelFor = false;
   for (const element of walkElements(document.roots)) {
     if (element.isIntrinsic && element.tagName === 'form') {
       const id = staticAttributeText(element, 'id');
-      if (id && !formsById.has(id)) formsById.set(id, element);
+      if (id) formsById.set(id, formsById.has(id) ? undefined : element);
     }
     const target = isLabelLike(element) ? attributeNamed(element, 'for') : undefined;
     if (target?.value.kind === 'static') labelledIds.add(target.value.text);
