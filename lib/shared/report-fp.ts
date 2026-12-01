@@ -21,8 +21,8 @@ function sanitizeFpText(text: string): string {
   return (
     text
       // Quoted paths run before the URL rule so a credentialed URL inside one cannot eat the closing quote;
-      // `\1` preceded by a backslash is an escaped quote, not the delimiter.
-      .replaceAll(/(['"`])[A-Za-z]:\\(?:\\\1|(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
+      // In POSIX paths a backslash before the quote is an escaped quote; in Windows paths it is a trailing separator.
+      .replaceAll(/(['"`])[A-Za-z]:\\(?:(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
       .replaceAll(/(['"`])\/(?:\\\1|(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
       .replaceAll(/\b(?:postgres|mysql|mongodb|redis|https?):\/\/[^/\s]+@[^\s]+/gi, '<redacted-url>')
       .replaceAll(/\bBearer\s+\S+/gi, 'Bearer <redacted-token>')
