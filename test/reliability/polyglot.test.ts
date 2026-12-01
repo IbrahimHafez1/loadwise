@@ -129,6 +129,18 @@ func fetch(u string, db *sql.DB) error {
 	}
 	rows, err := db.Query("x")
 	defer rows.Close()
+	reqResp, reqErr := http.Get(u)
+	defer reqResp.Body.Close()
+	if reqErr != nil {
+		return reqErr
+	}
+	ignoredResp, _ := http.Get(u)
+	defer ignoredResp.Body.Close()
+	checkedResp, checkedErr := http.Get(u)
+	if checkedErr != nil {
+		return checkedErr
+	}
+	defer checkedResp.Body.Close()
 	return err
 }
 `,
@@ -149,6 +161,8 @@ func helper(file *os.File) {
     'main.go:11:go-error-discarded',
     'main.go:35:go-defer-before-error-check',
     'main.go:40:go-defer-before-error-check',
+    'main.go:42:go-defer-before-error-check',
+    'main.go:46:go-error-discarded',
   ]);
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
 });
