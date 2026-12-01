@@ -26,6 +26,7 @@ jobs:
     outputs:
       build-vsix: ${{ steps.scope.outputs.build-vsix }}
       full-matrix: ${{ steps.scope.outputs.full-matrix }}
+      macos: ${{ steps.scope.outputs.macos }}
       docs-only: ${{ steps.scope.outputs.docs-only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,18 +42,22 @@ jobs:
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
             echo "build-vsix=true" >> "$GITHUB_OUTPUT"
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
+            echo "macos=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           # Read labels live: a re-run replays the original event, which would miss a label added since. Reacting to
           # label events instead would restart every check whenever any label changes.
           HAS_FULL_CI_LABEL=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq 'any(.[]; .name == "full-ci")')
+          # Hosted macOS runners start one or two jobs at a time, so a pull request waiting on them can queue for
+          # hours. Every push to main still runs them.
+          echo "macos=$HAS_FULL_CI_LABEL" >> "$GITHUB_OUTPUT"
 
           if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)docs/**' ':(exclude)changes/**' \
             ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' ':(exclude)SECURITY.md' \
             ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)README.md'; then
             echo "docs-only=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Documentation-only changes; skipping native-engine, compat, macOS, and VSIX matrices."
+            echo "::notice::Documentation-only changes; skipping native-engine, compat, and VSIX matrices."
           else
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
           fi
@@ -73,7 +78,7 @@ jobs:
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
           else
             echo "full-matrix=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Scoped PR run; skipping Windows, macOS, and Node 22 matrices (add the 'full-ci' label and re-run all jobs to force)."
+            echo "::notice::Scoped PR run; skipping Windows and Node 22 matrices (add the 'full-ci' label and re-run all jobs to force)."
           fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -160,11 +165,12 @@ jobs:
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
 
-  # Each macOS runner covers a shard of both engines from the same checkout and build.
+  # Each macOS runner covers a shard of both engines from the same checkout and build. Pull requests run it only
+  # with the `full-ci` label.
   macos:
     name: tests (macos-latest, node 24, shard ${{ matrix.shard }}/2)
     needs: lint
-    if: needs.lint.outputs.full-matrix != 'false'
+    if: needs.lint.outputs.macos != 'false'
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -239,7 +245,7 @@ jobs:
           const skippedWhen = {
             'editor-package': skipEditor,
             'check-compat': skipFullMatrix,
-            macos: skipFullMatrix,
+            macos: outputs.macos === 'false',
             'native-engine': skipNative,
           };
           for (const [job, { result }] of Object.entries(results)) {
