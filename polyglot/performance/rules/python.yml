@@ -84,7 +84,16 @@ rule:
                 field: body
                 has:
                   kind: assignment
-                  has: { field: left, kind: identifier, regex: '^requests$' }
+                  has:
+                    field: left
+                    any:
+                      - kind: identifier
+                        regex: '^requests$'
+                      - any:
+                          - kind: pattern_list
+                          - kind: tuple_pattern
+                          - kind: list_pattern
+                        has: { kind: identifier, regex: '^requests$' }
                   stopBy:
                     any:
                       - kind: function_definition

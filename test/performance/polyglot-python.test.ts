@@ -65,6 +65,14 @@ async def reassigned(url):
     requests = {}
     requests.get(url)
 
+async def destructured(url):
+    requests, other = {}, None
+    requests.get(url)
+
+async def attribute_target(holder, url):
+    holder.requests, other = {}, None
+    requests.get(url)
+
 def unrelated_helper(requests):
     return requests
 
@@ -78,7 +86,8 @@ async def still_bad(items, url):
     });
     assert.deepEqual(found, [
       ['python-sync-requests-in-async', 4],
-      ['python-sync-requests-in-async', 18],
+      ['python-sync-requests-in-async', 19],
+      ['python-sync-requests-in-async', 26],
     ]);
   },
 );
