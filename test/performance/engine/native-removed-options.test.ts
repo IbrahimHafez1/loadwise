@@ -28,8 +28,8 @@ const source = [
   '}',
 ].join('\n');
 
-function run(directory: string, engine: string) {
-  return spawnSync(process.execPath, [bin, 'perf', '--engine', engine, '-p', 'tsconfig.json', '--json'], {
+function run(directory: string, engine: string, ...options: string[]) {
+  return spawnSync(process.execPath, [bin, 'perf', '--engine', engine, '-p', 'tsconfig.json', '--json', ...options], {
     cwd: directory,
     encoding: 'utf8',
   });
@@ -125,3 +125,38 @@ for (const [name, compilerOptions] of Object.entries({
     assert.match(run(directory, 'native').stderr, /has been removed|Unknown compiler option/);
   });
 }
+
+test('native keeps the project runtime evidence when translating node10 resolution', { skip }, (context) => {
+  const directory = tempDirectory(context, 'loadwise-native-runtime-');
+  const compilerOptions = {
+    target: 'ES2022',
+    module: 'ESNext',
+    moduleResolution: 'node',
+    lib: ['ES2022', 'DOM'],
+    types: ['web-env'],
+  };
+  fs.writeFileSync(path.join(directory, 'tsconfig.json'), JSON.stringify({ compilerOptions }));
+  const types = path.join(directory, 'node_modules/@types/web-env');
+  fs.mkdirSync(types, { recursive: true });
+  fs.writeFileSync(path.join(types, 'index.d.ts'), 'declare const browserOnlyMarker: true;');
+  fs.writeFileSync(
+    path.join(directory, 'cache.ts'),
+    [
+      'const userCache = new Map<string, object>();',
+      'export async function load(id: string) {',
+      '  const hit = userCache.get(id); if (hit) return hit;',
+      '  const value = { id }; userCache.set(id, value); return value;',
+      '}',
+    ].join('\n'),
+  );
+  const classifications = ['native', 'js'].map((engine) => {
+    const result = run(directory, engine, '--include-contextual');
+    assert.doesNotMatch(result.stderr, /Note:|Unknown compiler option/);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    const cache = findings.filter((finding) => finding.ruleId === 'unbounded-module-cache');
+    assert.equal(cache.length, 1, engine);
+    assert.equal(cache[0].contextualReason, undefined, engine);
+    return { file: cache[0].file, line: cache[0].line, column: cache[0].column };
+  });
+  assert.deepEqual(classifications[0], classifications[1]);
+});

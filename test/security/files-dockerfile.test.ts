@@ -26,6 +26,49 @@ test('the last USER root is reported on its line', () => {
   assert.deepEqual(rules('FROM node:22\nUSER 0:0'), ['dockerfile-runs-as-root:2']);
 });
 
+test('heredoc bodies are skipped through their exact delimiters, retaining physical instruction lines', () => {
+  const doc = [
+    'FROM node:22',
+    'USER 10001',
+    "COPY <<'GUIDE' <<-SECOND /docs/",
+    'USER root',
+    'GUIDE ',
+    'FROM fake',
+    'GUIDE',
+    'ADD https://example.com/a /a',
+    '\tSECOND',
+  ];
+  assert.deepEqual(rules(doc.join('\r\n')), []);
+  assert.deepEqual(rules([...doc, 'USER root'].join('\n')), ['dockerfile-runs-as-root:10']);
+  const windowsDoc = [
+    '# syntax=docker/dockerfile:1',
+    '# escape=`',
+    'FROM node:22',
+    'USER app',
+    'COPY `',
+    '<<GUIDE /guide',
+    'USER root',
+    'GUIDE',
+  ];
+  assert.deepEqual(rules(windowsDoc.join('\n')), []);
+  for (const header of ['RUN <<SCRIPT', "RUN << 'SCRIPT'", 'ADD <<SCRIPT /file', 'ONBUILD COPY <<SCRIPT /file']) {
+    assert.deepEqual(rules(['FROM node:22', 'USER app', header, 'USER root', 'SCRIPT'].join('\n')), []);
+  }
+});
+
+test('literal heredoc-looking arguments leave following instructions visible', () => {
+  for (const command of [
+    'RUN echo "<<GUIDE"',
+    'RUN echo "<<" GUIDE',
+    'COPY ["<<GUIDE", "/guide"]',
+    'ENV NOTE=<<GUIDE',
+  ]) {
+    assert.deepEqual(rules(['FROM node:22', 'USER app', command, 'USER root'].join('\n')), [
+      'dockerfile-runs-as-root:4',
+    ]);
+  }
+});
+
 test('builder stages may run as root; the final stage inherits a user from a stage it extends', () => {
   const multi = 'FROM node:22 AS build\nRUN npm ci\nFROM node:22-alpine\nUSER node\nCOPY --from=build /a /a';
   assert.deepEqual(rules(multi), []);

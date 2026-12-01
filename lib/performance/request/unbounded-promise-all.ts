@@ -1,4 +1,5 @@
 import { ts } from '../engine/compiler.js';
+import { importedFrom } from '../../security/bindings.js';
 import { hasPromiseType } from '../async/awaits.js';
 import { declaredTypeNode, smallLiteralLimit, syncCallback } from '../collections/collection-bindings.js';
 import { hasSmallReadonlyTuple } from '../collections/collection-bounds.js';
@@ -19,29 +20,11 @@ import {
   isStatementLoop,
   valueSymbol,
 } from './phase5-ast.js';
-import type { ArrayLiteralExpression, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type { ArrayLiteralExpression, CallExpression, Expression, Identifier, Node } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
 
 const COLLECTION_TRANSFORMS = new Set(['map', 'flatMap', 'filter', 'sort', 'toSorted', 'reverse', 'toReversed']);
 const COLLECTION_SOURCES = new Set(['findMany', 'find', 'readdir']);
-
-const CONCURRENCY_LIMITER_PACKAGES = new Set([
-  'p-limit',
-  'p-map',
-  '@supercharge/promise-pool',
-  'bottleneck',
-  'p-queue',
-]);
-const CONCURRENCY_LIMITER_NAMES = /^(?:pLimit|limit|limiter|concurrencyLimit|pMap|PromisePool)$/i;
-
-function hasConcurrencyLimiterImport(sourceFile: SourceFile): boolean {
-  for (const stmt of sourceFile.statements) {
-    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-      if (CONCURRENCY_LIMITER_PACKAGES.has(stmt.moduleSpecifier.text)) return true;
-    }
-  }
-  return false;
-}
 
 function isChunkingLoop(loopNode: Node): boolean {
   if (!isStatementLoop(loopNode)) return false;
@@ -54,18 +37,53 @@ function isChunkingLoop(loopNode: Node): boolean {
   );
 }
 
-function usesConcurrencyLimiter(arg: Expression, sourceFile: SourceFile): boolean {
-  const hasLimiterCall = containsMatchingNode(
-    arg,
-    (node) =>
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      CONCURRENCY_LIMITER_NAMES.test(node.expression.text),
-    false,
+function mappedTask(input: Expression, checker: CheckerAdapter): CallExpression | undefined {
+  if (
+    !ts.isCallExpression(input) ||
+    !ts.isPropertyAccessExpression(input.expression) ||
+    input.expression.name.text !== 'map'
+  )
+    return;
+  const mapper = unwrapExpression(input.arguments[0]);
+  if (!mapper || (!ts.isArrowFunction(mapper) && !ts.isFunctionExpression(mapper))) return;
+  let result: Expression | undefined;
+  if (ts.isBlock(mapper.body)) {
+    const setup = mapper.body.statements.slice(0, -1);
+    if (
+      !setup.every(
+        (statement) =>
+          ts.isVariableStatement(statement) &&
+          !containsMatchingNode(
+            statement,
+            (node) => ts.isCallExpression(node) && hasPromiseType(checker.getTypeAtLocation(node), checker),
+          ),
+      )
+    )
+      return;
+    const last = mapper.body.statements.at(-1);
+    if (last && ts.isReturnStatement(last)) result = last.expression;
+  } else result = mapper.body;
+  let task = unwrapExpression(result);
+  if (task && ts.isAwaitExpression(task)) task = unwrapExpression(task.expression);
+  return task && ts.isCallExpression(task) ? task : undefined;
+}
+
+function schedulesLimitedWork(task: CallExpression, checker: CheckerAdapter): boolean {
+  const callee = unwrapExpression(task.expression);
+  const member = ts.isPropertyAccessExpression(callee) ? callee : undefined;
+  const receiver = member ? unwrapExpression(member.expression) : callee;
+  if (!ts.isIdentifier(receiver)) return false;
+  const origin = constSource(receiver, checker);
+  if (!origin || (!ts.isCallExpression(origin) && !ts.isNewExpression(origin))) return false;
+  const binding = importedFrom(origin.expression, checker);
+  const [work] = task.arguments;
+  if (!binding || !work || (!ts.isArrowFunction(work) && !ts.isFunctionExpression(work) && !ts.isIdentifier(work)))
+    return false;
+  return (
+    (binding.module === 'p-limit' && !member) ||
+    (binding.module === 'p-queue' && member?.name.text === 'add') ||
+    (binding.module === 'bottleneck' && member?.name.text === 'schedule')
   );
-  if (hasLimiterCall) return true;
-  if (!hasConcurrencyLimiterImport(sourceFile)) return false;
-  return containsMatchingNode(arg, (node) => ts.isCallExpression(node) && ts.isIdentifier(node.expression), false);
 }
 
 function isUndefinedSeparator(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
@@ -464,13 +482,9 @@ function promiseAllInput(expression: Expression): Expression {
   return ts.isOmittedExpression(element) || ts.isSpreadElement(element) ? value : unwrapExpression(element);
 }
 
-function checkUnboundedPromiseAll(
-  call: CallExpression,
-  sourceFile: SourceFile,
-  context: PerformanceRuleContext,
-  cliReason?: string,
-): void {
-  if (!isGlobalMethodCall(call, 'Promise', 'all', context.checker) || call.arguments.length === 0) return;
+function checkUnboundedPromiseAll(call: CallExpression, context: PerformanceRuleContext, cliReason?: string): void {
+  const settled = isGlobalMethodCall(call, 'Promise', 'allSettled', context.checker);
+  if ((!settled && !isGlobalMethodCall(call, 'Promise', 'all', context.checker)) || call.arguments.length === 0) return;
   const arg = promiseAllInput(call.arguments[0]);
   if (ts.isArrayLiteralExpression(arg) || hasDeclaredReadonlyTupleBound(arg, context.checker)) return;
   if (
@@ -480,14 +494,24 @@ function checkUnboundedPromiseAll(
     return;
   const loop = enclosingLoop(call);
   if (loop && isChunkingLoop(loop)) return;
-  if (usesConcurrencyLimiter(arg, sourceFile)) return;
+  const task = mappedTask(arg, context.checker);
+  if (
+    settled &&
+    (!task ||
+      !hasPromiseType(context.checker.getTypeAtLocation(task), context.checker) ||
+      task.arguments.some((argument) => hasPromiseType(context.checker.getTypeAtLocation(argument), context.checker)))
+  )
+    return;
+  if (task && schedulesLimitedWork(task, context.checker)) return;
   if (isDbQueryInMap(arg)) return;
   if (ts.isCallExpression(arg) && !isUnboundedCollection(arg, context.checker)) return;
   const reason = cliReason;
   context.report(
     call,
     'unbounded-promise-all',
-    'Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.',
+    settled
+      ? 'Promise.allSettled runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.'
+      : 'Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.',
     reason,
   );
 }

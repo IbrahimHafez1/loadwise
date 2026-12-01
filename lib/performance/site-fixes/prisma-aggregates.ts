@@ -74,26 +74,34 @@ interface BatchRows {
 
 const FIXABLE_OPTIONS = new Set(['where', 'select', 'distinct', 'orderBy', 'take', 'skip']);
 const PAGING_OPTIONS = ['take', 'skip'];
+// Prisma materializes object-valued scalars separately for each query, so Map cannot join them by identity.
+const primitiveRelationKeys = new Set(['String', 'Int', 'BigInt', 'Float', 'Boolean']);
 const SORT_DIRECTIONS = new Set(['asc', 'desc']);
 const SCHEMA_FILES = [path.join('prisma', 'schema.prisma'), 'schema.prisma'];
 const SCHEMA_FOLDER = path.join('prisma', 'schema');
 
-// `select: { a: true }` whose keys all belong to the distinct fields.
 // True when the property's key is one of `keys`.
 function keyIn(property: ObjectLiteralElementLike, keys: readonly string[]): boolean {
   const key = propertyKey(property);
   return key !== undefined && keys.includes(key);
 }
 
-function selectsOnly(selectProperty: ObjectLiteralElementLike, fields: readonly string[]): boolean {
+// groupBy returns every field named in by; it cannot preserve a projection that omitted one.
+function selectsExactly(selectProperty: ObjectLiteralElementLike, fields: readonly string[]): boolean {
   const value = propertyValue(selectProperty);
-  if (!value || !ts.isObjectLiteralExpression(value) || !value.properties.length) return false;
-  return value.properties.every(
-    (property) =>
-      ts.isPropertyAssignment(property) &&
-      keyIn(property, fields) &&
-      property.initializer.kind === ts.SyntaxKind.TrueKeyword,
-  );
+  if (!value || !ts.isObjectLiteralExpression(value)) return false;
+  const missing = new Set(fields);
+  for (const property of value.properties) {
+    const name = propertyKey(property);
+    if (
+      !ts.isPropertyAssignment(property) ||
+      property.initializer.kind !== ts.SyntaxKind.TrueKeyword ||
+      name === undefined ||
+      !missing.delete(name)
+    )
+      return false;
+  }
+  return missing.size === 0;
 }
 
 // groupBy only orders by its `by` fields (or aggregates), so a sort on anything else cannot move
@@ -159,7 +167,7 @@ function distinctFix({ node }: SiteFixInput): FixResult | undefined {
   const selectProperty = optionProperty(options, 'select');
   const fields = distinctProperty && distinctFields(distinctProperty);
   const distinctValue = distinctProperty && propertyValue(distinctProperty);
-  if (!fields || !distinctValue || !selectProperty || !selectsOnly(selectProperty, fields)) return;
+  if (!fields || !distinctValue || !selectProperty || !selectsExactly(selectProperty, fields)) return;
   const orderByProperty = optionProperty(options, 'orderBy');
   if (orderByProperty && !ordersOnly(orderByProperty, fields)) return;
   const paged = PAGING_OPTIONS.some((key) => optionProperty(options, key));
@@ -253,14 +261,27 @@ function foreignKeyOf(
   modelName: string,
   relationName: string,
 ): ForeignKey | undefined {
-  const listField = models.get(modelName)?.find((field) => field.name === relationName);
+  const parentFields = models.get(modelName);
+  const listField = parentFields?.find((field) => field.name === relationName);
   if (!listField?.list) return;
-  const backFields = (models.get(listField.type) ?? []).filter(
+  const childFields = models.get(listField.type) ?? [];
+  const backFields = childFields.filter(
     (field) => field.type === modelName && !field.list && field.relation?.fields?.length === 1,
   );
   const matching = backFields.filter((field) => field.relation?.name === listField.relation?.name);
   const relation = matching[0]?.relation;
   if (matching.length !== 1 || !relation?.fields || relation.references?.length !== 1) return;
+  const reference = parentFields?.find((field) => field.name === relation.references?.[0]);
+  const foreignKey = childFields.find((field) => field.name === relation.fields?.[0]);
+  if (
+    !reference ||
+    !foreignKey ||
+    reference.list ||
+    foreignKey.list ||
+    reference.type !== foreignKey.type ||
+    !primitiveRelationKeys.has(reference.type)
+  )
+    return;
   return {
     model: listField.type,
     foreignKey: relation.fields[0],

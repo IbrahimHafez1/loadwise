@@ -1,4 +1,4 @@
-// Reads the packages a lockfile pins: [{ name, version, direct, dev, line, manifestDirectories }]
+// Reads the packages a lockfile pins: [{ name, version, direct, dev, line, declarations }]
 // with one entry per name@version. `dev` is true only when every occurrence is development-only, as
 // far as the lockfile says.
 import fs from 'node:fs';
@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
-import type { Lockfile, LockfilePackage } from '../types/lockfile.js';
+import type { Lockfile, LockfilePackage, ManifestDeclaration } from '../types/lockfile.js';
+import { yarnPackages } from './yarn-lock.js';
 
 /** The dependency groups a manifest or a lockfile entry lists by name. */
 interface DependencyFields {
@@ -27,6 +28,7 @@ interface PackageLockEntry extends DependencyFields {
 }
 
 interface PackageLockFile {
+  lockfileVersion?: number;
   packages?: Record<string, PackageLockEntry>;
 }
 
@@ -36,12 +38,6 @@ interface YamlNode {
   indent: number;
   line: number;
   value: string | undefined;
-}
-
-/** The first line of a yarn.lock block: the specifiers it covers. */
-interface YarnHeader {
-  specifiers: string[];
-  line: number;
 }
 
 /** A direct dependency one pnpm importer declares. */
@@ -58,6 +54,7 @@ interface PnpmImporter {
 
 interface ParseContext {
   root: string;
+  filename: string;
 }
 
 type LockfileParser = (text: string, context: ParseContext) => LockfilePackage[];
@@ -70,6 +67,7 @@ interface LockfileLocation extends Lockfile {
 }
 
 const lockfileKinds: { file: string; manager: string; parse: LockfileParser }[] = [
+  { file: 'npm-shrinkwrap.json', manager: 'npm', parse: parsePackageLock },
   { file: 'package-lock.json', manager: 'npm', parse: parsePackageLock },
   { file: 'pnpm-lock.yaml', manager: 'pnpm', parse: parsePnpmLock },
   { file: 'yarn.lock', manager: 'yarn', parse: parseYarnLock },
@@ -80,7 +78,6 @@ const manifestDependencyFields: readonly DependencyField[] = [
   'optionalDependencies',
   'peerDependencies',
 ];
-const productionFields: readonly DependencyField[] = ['dependencies', 'optionalDependencies', 'peerDependencies'];
 // Versions that are not registry releases cannot be looked up in the advisory database.
 const nonRegistryVersion = /^(?:link|file|workspace|portal|patch|git|github|https?):/;
 
@@ -130,18 +127,17 @@ function manifestNames(manifest: DependencyFields | undefined, fields: readonly 
   return new Set(fields.flatMap((field) => Object.keys(manifest?.[field] ?? {})));
 }
 
-function addPackage(
-  packages: Map<string, LockfilePackage>,
-  { name, version, direct, dev, line, manifestDirectories }: LockfilePackage,
-) {
+function addPackage(packages: Map<string, LockfilePackage>, entry: LockfilePackage) {
+  const { name, version, direct, dev } = entry;
   const key = `${name}@${version}`;
   const known = packages.get(key);
   if (!known) {
-    packages.set(key, { name, version, direct, dev, line, manifestDirectories: direct ? manifestDirectories : [] });
+    packages.set(key, entry);
     return;
   }
   known.dev = known.dev && dev;
-  if (direct && !known.direct) known.manifestDirectories = manifestDirectories;
+  // Peer variants in a pnpm lockfile share one importer declaration list.
+  if (known.declarations !== entry.declarations) known.declarations = known.declarations.concat(entry.declarations);
   known.direct = known.direct || direct;
 }
 
@@ -154,26 +150,58 @@ function lineIndex(text: string, pattern: RegExp) {
   return lines;
 }
 
-function parsePackageLock(text: string, { root }: ParseContext): LockfilePackage[] {
+function npmDependencyLocation(
+  entries: Record<string, PackageLockEntry>,
+  directory: string,
+  name: string,
+): string | undefined {
+  for (let parent = directory || '.'; ; parent = path.posix.dirname(parent)) {
+    const location = path.posix.join(parent, 'node_modules', name);
+    if (Object.hasOwn(entries, location)) return location;
+    if (parent === '.' || parent === path.posix.dirname(parent)) return undefined;
+  }
+}
+
+// Resolve declarations from each project manifest to the nearest installed copy, including hoists.
+function npmManifestOwners(entries: Record<string, PackageLockEntry>, root: string): Map<string, string[]> {
+  const owners = new Map<string, string[]>();
+  for (const [directory, manifest] of Object.entries(entries)) {
+    if (directory && directory.split('/').some((part) => !part || part === '..' || part === 'node_modules')) continue;
+    const absolute = path.resolve(root, directory);
+    const relative = path.relative(root, absolute);
+    if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) continue;
+    for (const name of manifestNames(manifest, manifestDependencyFields)) {
+      const location = npmDependencyLocation(entries, directory, name);
+      if (!location) continue;
+      const directories = owners.get(location) ?? [];
+      directories.push(absolute);
+      owners.set(location, directories);
+    }
+  }
+  return owners;
+}
+
+function parsePackageLock(text: string, { root, filename }: ParseContext): LockfilePackage[] {
   const lock: PackageLockFile = JSON.parse(text);
-  if (!lock.packages)
-    throw new Error('package-lock.json lockfileVersion 1 is not supported; regenerate it with npm 7 or later.');
-  const lines = lineIndex(text, /^\s*"(node_modules\/[^"]+)":\s*\{/);
-  const rootManifest = lock.packages[''] ?? {};
-  const directNames = manifestNames(rootManifest, manifestDependencyFields);
+  if (!lock.packages || ![2, 3].includes(lock.lockfileVersion ?? 0))
+    throw new Error(
+      `${path.basename(filename)} lockfileVersion ${lock.lockfileVersion ?? 'unknown'} is not supported; use npm lockfile version 2 or 3.`,
+    );
+  const lines = lineIndex(text, /^\s*"((?:[^"]+\/)?node_modules\/[^"]+)":\s*\{/);
+  const owners = npmManifestOwners(lock.packages, root);
   const packages = new Map<string, LockfilePackage>();
   for (const [location, entry] of Object.entries(lock.packages)) {
-    const marker = 'node_modules/';
-    if (!location.startsWith(marker) || entry.link || !entry.version) continue;
-    const name = entry.name ?? location.slice(location.lastIndexOf(marker) + marker.length);
-    const direct = location === marker + name && directNames.has(name);
+    const installed = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(location);
+    if (!installed || entry.link || !entry.version) continue;
+    const name = entry.name ?? installed[1];
+    const manifestDirectories = owners.get(location) ?? [];
     addPackage(packages, {
       name,
       version: entry.version,
-      direct,
+      direct: manifestDirectories.length > 0,
       dev: entry.dev === true,
       line: lines.get(location) ?? 1,
-      manifestDirectories: [root],
+      declarations: manifestDirectories.map((directory) => ({ directory, name: installed[1] })),
     });
   }
   return [...packages.values()];
@@ -247,7 +275,7 @@ function pnpmProductionKeys(lock: YamlNode, importers: readonly PnpmImporter[]):
   const pending: string[] = [];
   for (const { node } of importers) {
     for (const { name, version, field } of importerDependencies(node)) {
-      if (field !== 'devDependencies') pending.push(`${name}@${version}`);
+      if (field !== 'devDependencies') pending.push(pnpmReference(name, version));
     }
   }
   for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
@@ -263,19 +291,27 @@ function pnpmProductionKeys(lock: YamlNode, importers: readonly PnpmImporter[]):
 
 function queuePnpmDependencies(snapshot: YamlNode | undefined, field: string, pending: string[]) {
   for (const [name, node] of snapshot?.children.get(field)?.children ?? []) {
-    if (node.value) pending.push(`${name}@${node.value}`);
+    if (node.value) pending.push(pnpmReference(name, node.value));
   }
+}
+
+function pnpmReference(name: string, version: string): string {
+  const reference = version.replace(/^npm:/, '');
+  return splitPnpmKey(reference) ? reference.replace(/^\//, '') : `${name}@${reference}`;
 }
 
 function parsePnpmLock(text: string, { root }: ParseContext): LockfilePackage[] {
   const lock = parseYamlMaps(text);
   const importers = pnpmImporters(lock);
-  const manifestDirectoriesByName = new Map<string, string[]>();
+  const declarations = new Map<string, ManifestDeclaration[]>();
   for (const { importer, node } of importers) {
-    for (const { name } of importerDependencies(node)) {
-      const directories = manifestDirectoriesByName.get(name) ?? [];
-      directories.push(path.join(root, importer));
-      manifestDirectoriesByName.set(name, directories);
+    for (const { name, version } of importerDependencies(node)) {
+      const parsed = splitPnpmKey(pnpmReference(name, version));
+      if (!parsed) continue;
+      const key = `${parsed.name}@${parsed.version}`;
+      const declaration = declarations.get(key) ?? [];
+      declaration.push({ directory: path.join(root, importer), name });
+      declarations.set(key, declaration);
     }
   }
   const productionKeys = pnpmProductionKeys(lock, importers);
@@ -289,69 +325,34 @@ function parsePnpmLock(text: string, { root }: ParseContext): LockfilePackage[] 
     const dev = productionKeys
       ? !productionVersions.has(`${parsed.name}@${parsed.version}`)
       : node.children.get('dev')?.value === 'true';
+    const declaration = declarations.get(`${parsed.name}@${parsed.version}`);
     addPackage(packages, {
       ...parsed,
-      direct: manifestDirectoriesByName.has(parsed.name),
+      direct: Boolean(declaration),
       dev,
       line: node.line,
-      manifestDirectories: manifestDirectoriesByName.get(parsed.name) ?? [],
+      declarations: declaration ?? [],
     });
   }
   return [...packages.values()];
 }
 
-// yarn v1 headers read `name@^1.0.0", name@^1.2.0:`; berry's read `"name@npm:^1.0.0":`. Both give
-// the resolved version on a `version` line inside the block.
 function parseYarnLock(text: string, { root }: ParseContext): LockfilePackage[] {
-  const manifest = readManifest(root);
-  const directNames = manifestNames(manifest, manifestDependencyFields);
-  const productionNames = manifestNames(manifest, productionFields);
   const packages = new Map<string, LockfilePackage>();
-  let header: YarnHeader | undefined;
-  text.split(/\r?\n/).forEach((lineText, index) => {
-    if (/^\S.*:$/.test(lineText) && !lineText.startsWith('#')) {
-      header = {
-        specifiers: lineText
-          .slice(0, -1)
-          .split(',')
-          .map((part) => unquote(part.trim())),
-        line: index + 1,
-      };
-      return;
-    }
-    if (!header) return;
-    const versionMatch = /^ {2}version:? "?([^"\s]+)"?$/.exec(lineText);
-    if (!versionMatch) return;
-    const [firstSpecifier] = header.specifiers;
-    const { line: headerLine } = header;
-    const nameEnd = firstSpecifier.indexOf('@', 1);
-    if (nameEnd < 0) return;
-    const name = firstSpecifier.slice(0, nameEnd);
-    const specifierRange = firstSpecifier.slice(name.length + 1);
-    header = undefined;
-    if (nonRegistryVersion.test(specifierRange.replace(/^npm:/, ''))) return;
-    addPackage(packages, {
-      name,
-      version: versionMatch[1],
-      direct: directNames.has(name),
-      dev: directNames.has(name) && !productionNames.has(name),
-      line: headerLine,
-      manifestDirectories: [root],
-    });
-  });
+  for (const entry of yarnPackages(text, root, readManifest(root))) addPackage(packages, entry);
   return [...packages.values()];
 }
 
 function readLockfilePackages(lockfile: LockfileLocation): LockfilePackage[] {
   const text = fs.readFileSync(lockfile.filename, 'utf8');
-  return lockfile.parse(text, { root: lockfile.root });
+  return lockfile.parse(text, { root: lockfile.root, filename: lockfile.filename });
 }
 
 // The 1-based line of `"name":` in the package.json files that declare the dependency, or
 // undefined.
-function manifestLocation(directories: readonly string[], name: string): { file: string; line: number } | undefined {
-  const needle = `"${name}"`;
-  for (const directory of directories) {
+function manifestLocation(declarations: readonly ManifestDeclaration[]): { file: string; line: number } | undefined {
+  for (const { name, directory } of declarations) {
+    const needle = JSON.stringify(name);
     const filename = path.join(directory, 'package.json');
     let lines: string[];
     try {

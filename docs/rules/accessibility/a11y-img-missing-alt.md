@@ -14,7 +14,7 @@ An image has no alt text, so screen readers announce its file name or nothing.
 
 ## How to review or fix
 
-Review whether the image is informative, which needs descriptive alt text, or decorative, which needs `alt=""`.
+For an image submit button, provide its action name, such as `alt="Search"`. A linked image-map area needs its destination described. For an ordinary image, review whether it is informative, which needs descriptive alt text, or decorative, which needs `alt=""`.
 
 ## Configuration
 
