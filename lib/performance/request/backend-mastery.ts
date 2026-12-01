@@ -129,11 +129,65 @@ function staticSqlText(node: Node | undefined): string | undefined {
   }
 }
 
+const DOLLAR_QUOTE_TAG_RE = /^\$(?:[A-Za-z_]\w*)?\$/;
+
+// Index just past the quoted run that starts at `start` and ends at an unescaped `quote`.
+function endOfQuoted(sql: string, start: number, quote: string): number {
+  let index = start + 1;
+  while (index < sql.length) {
+    if (sql[index] === quote) {
+      if (sql[index + 1] !== quote) return index + 1;
+      index++;
+    }
+    index++;
+  }
+  return sql.length;
+}
+
+function endOfBlockComment(sql: string, start: number): number {
+  let depth = 0;
+  let index = start;
+  while (index < sql.length) {
+    if (sql.startsWith('/*', index)) {
+      depth++;
+      index += 2;
+    } else if (sql.startsWith('*/', index)) {
+      depth--;
+      index += 2;
+      if (depth === 0) return index;
+    } else index++;
+  }
+  return sql.length;
+}
+
+// Comments become a space; string literals, dollar-quoted bodies and quoted identifiers become empty
+// quotes so their commas, stars and keywords are never read as SQL.
 function stripSqlCommentsAndLiterals(sql: string): string {
-  return sql
-    .replaceAll(/\/\*[\s\S]*?\*\//g, ' ')
-    .replaceAll(/--[^\r\n]*/g, ' ')
-    .replaceAll(/'(?:''|[^'])*'/g, "''");
+  let output = '';
+  let index = 0;
+  while (index < sql.length) {
+    const rest = sql.slice(index);
+    const dollarTag = DOLLAR_QUOTE_TAG_RE.exec(rest)?.[0];
+    if (rest.startsWith('/*')) {
+      index = endOfBlockComment(sql, index);
+      output += ' ';
+    } else if (rest.startsWith('--')) {
+      const lineEnd = rest.search(/[\r\n]/);
+      index = lineEnd === -1 ? sql.length : index + lineEnd;
+      output += ' ';
+    } else if (rest[0] === "'" || rest[0] === '"') {
+      index = endOfQuoted(sql, index, rest[0]);
+      output += rest[0] + rest[0];
+    } else if (dollarTag) {
+      const closeIndex = sql.indexOf(dollarTag, index + dollarTag.length);
+      index = closeIndex === -1 ? sql.length : closeIndex + dollarTag.length;
+      output += "''";
+    } else {
+      output += rest[0];
+      index++;
+    }
+  }
+  return output;
 }
 
 function skipBalancedParens(sql: string, openIndex: number): number {
@@ -184,14 +238,15 @@ function topLevelSelectStar(rawSql: string): { isSelectStar: boolean; fromClause
   const fromClause = rest.slice(fromIndex + 4).trimStart();
   if (/^(?:\(|information_schema\b|pg_)/i.test(fromClause)) return undefined;
   // Split top-level projection items at paren depth 0 and look for bare `*` or `alias.*`.
-  let topProjection = '';
+  const projectionItems: string[] = [''];
   depth = 0;
   for (const ch of projection) {
     if (ch === '(') depth++;
     else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (depth === 0) topProjection += ch;
+    if (ch === ',' && depth === 0) projectionItems.push('');
+    else projectionItems[projectionItems.length - 1] += ch;
   }
-  const hasStar = topProjection.split(',').some((item) => /^(?:[\w$]+\.)?\*$/.test(item.trim()));
+  const hasStar = projectionItems.some((item) => /^(?:[\w$]+\.)?\*$/.test(item.trim()));
   return hasStar ? { isSelectStar: true, fromClause } : undefined;
 }
 

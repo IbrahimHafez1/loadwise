@@ -81,6 +81,10 @@ export async function run() {
   await pool.query('SELECT EXISTS (SELECT * FROM orders)');
   await pool.query('SELECT COUNT(*) FROM orders');
   await pool.query('SELECT * FROM information_schema.tables');
+  await pool.query('/* outer /* inner */ SELECT * FROM ignored */ SELECT id FROM orders');
+  await pool.query('SELECT (price) * (quantity) FROM orders');
+  await pool.query('SELECT $$a,*,b$$ FROM orders');
+  await pool.query('SELECT "a,*,b" FROM orders');
 }`;
   assert.deepEqual(findings(source, pgFiles, selectStarRule), []);
 });
