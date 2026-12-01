@@ -220,6 +220,17 @@ test('editor dismissals distinguish repeated statements after reopening and unre
   );
 
   const stored = path.join(root, dismissalsPath);
+  // Pre-occurrence clients read/write only these three fields and match lineText literally.
+  const legacyRows: { file: string; ruleId: string; lineText: string }[] = JSON.parse(fs.readFileSync(stored, 'utf8'));
+  assert.notEqual(legacyRows[0].lineText, common);
+  fs.writeFileSync(
+    stored,
+    JSON.stringify(legacyRows.map(({ file, ruleId, lineText }) => ({ file, ruleId, lineText }))),
+  );
+  assert.deepEqual(
+    scan().map(({ anchor }) => anchor.line),
+    [9, 6],
+  );
   fs.writeFileSync(stored, JSON.stringify([common, distinct].map((lineText) => ({ file, ruleId, lineText }))));
   assert.deepEqual(
     scan().map(({ anchor }) => anchor.line),
