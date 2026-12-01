@@ -264,6 +264,50 @@ test('fix-imports: preserves shebang and directive prologues and merges single-c
   );
   assert.equal(result.applied.length, 1);
   assert.equal(fs.readFileSync(file, 'utf8'), "import { a, b } from 'node:fs';\nexport const v = a;\n");
+
+  const multiRoot = fixture(context, {
+    'coalesce.ts': "import { a } from 'node:fs';\nimport { x } from 'node:path';\nexport const v = a;\n",
+  });
+  const multiFile = path.join(multiRoot, 'coalesce.ts');
+  const coalesced = applyBulkFixes(
+    [
+      {
+        id: 'c1',
+        ruleId: 'r1',
+        checker: 'perf',
+        file: 'coalesce.ts',
+        line: 1,
+        message: 'add b',
+        fix: { changes: [{ file: multiFile, line: 1, before: '', after: "import { b } from 'node:fs';" }] },
+      },
+      {
+        id: 'c2',
+        ruleId: 'r2',
+        checker: 'perf',
+        file: 'coalesce.ts',
+        line: 2,
+        message: 'rename x',
+        fix: {
+          changes: [
+            {
+              file: multiFile,
+              line: 2,
+              before: "import { x } from 'node:path';",
+              after: "import { join } from 'node:path';",
+            },
+          ],
+        },
+      },
+    ],
+    multiRoot,
+    { verifyTypes: false },
+  );
+  assert.equal(coalesced.applied.length, 2);
+  assert.equal(coalesced.refused.length, 0);
+  assert.equal(
+    fs.readFileSync(multiFile, 'utf8'),
+    "import { a, b } from 'node:fs';\nimport { join } from 'node:path';\nexport const v = a;\n",
+  );
 });
 
 test('fix-typecheck: resolves per-package tsconfig.json in monorepos without a root tsconfig', (context) => {

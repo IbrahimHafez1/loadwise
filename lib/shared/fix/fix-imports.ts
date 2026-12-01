@@ -249,7 +249,7 @@ export function coalesceImportChanges(
     if (updated === existingText) continue;
     const existingLines = existingText.replaceAll('\r\n', '\n').split('\n');
     const updatedLines = updated.replaceAll('\r\n', '\n').split('\n');
-    // Compute minimal line-1 prefix/suffix diff for applyFix.
+    // Compute minimal prefix/suffix diff so unrelated lines above and below stay outside the hunk.
     let suffix = 0;
     while (
       suffix < existingLines.length &&
@@ -258,9 +258,18 @@ export function coalesceImportChanges(
     ) {
       suffix++;
     }
-    const beforeSlice = existingLines.slice(0, existingLines.length - suffix).join('\n');
-    const afterSlice = updatedLines.slice(0, updatedLines.length - suffix).join('\n');
-    coalesced.push({ file, line: 1, before: beforeSlice, after: afterSlice });
+    let prefix = 0;
+    while (
+      prefix < existingLines.length - suffix &&
+      prefix < updatedLines.length - suffix &&
+      existingLines[prefix] === updatedLines[prefix]
+    ) {
+      prefix++;
+    }
+    if (prefix === existingLines.length - suffix && suffix > 0) suffix--;
+    const beforeSlice = existingLines.slice(prefix, existingLines.length - suffix).join('\n');
+    const afterSlice = updatedLines.slice(prefix, updatedLines.length - suffix).join('\n');
+    coalesced.push({ file, line: prefix + 1, before: beforeSlice, after: afterSlice });
   }
   return coalesced;
 }
