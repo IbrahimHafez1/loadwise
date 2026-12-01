@@ -517,7 +517,7 @@ function checkAngularClass(classNode: ClassDeclaration, context: PerformanceRule
   const teardown = angularTeardown(classNode, context.checker);
   walkAll(classNode, (node: Node) => {
     if (!ts.isCallExpression(node)) return;
-    const field = subscriptionField(node);
+    const field = subscriptionField(node, teardown);
     if (field && teardown.subscriptions.has(field)) return;
     const kind = unmanagedSubscription(node, context.checker, teardown);
     if (!kind) return;

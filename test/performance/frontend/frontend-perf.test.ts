@@ -778,3 +778,32 @@ export class X {}`;
   const tailSource = `${header}@Component({ selector: 'x', template: ${unterminated} })\nexport class X {}`;
   assert.deepEqual(only(tailSource, 'angular-ngfor-missing-trackby', 'x.ts'), []);
 });
+
+test('Angular field-presence guards, composite subscriptions and replaying notifiers have distinct lifetimes', () => {
+  const source = (destroy: string) =>
+    ANGULAR_HEAD +
+    `import { Subscription, BehaviorSubject, takeUntil } from 'rxjs';
+@Component({}) class Example {
+  children = new Subscription();
+  stop = new BehaviorSubject(false);
+  one = interval(1).subscribe();
+  two = interval(2).subscribe();
+  constructor() {
+    this.children.add(interval(3).subscribe());
+    interval(4).pipe(takeUntil(this.stop)).subscribe();
+  }
+  ngOnDestroy() { ${destroy} }
+}`;
+  const warnings = (body: string) => angular(source(body)).map((finding) => finding.node.getText());
+  assert.deepEqual(
+    warnings(
+      'if (this.one) this.one.unsubscribe(); this.children.unsubscribe(); if (!this.two) return; this.two.unsubscribe();',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    warnings('if (!this.one) return; this.one.unsubscribe(); this.two.unsubscribe(); this.children.unsubscribe();'),
+    ['interval(2).subscribe()', 'interval(3).subscribe()'],
+  );
+  assert.deepEqual(warnings('this.one.unsubscribe(); this.two.unsubscribe();'), ['interval(3).subscribe()']);
+});
