@@ -85,6 +85,7 @@ export async function run() {
   await pool.query('SELECT (price) * (quantity) FROM orders');
   await pool.query('SELECT $$a,*,b$$ FROM orders');
   await pool.query('SELECT "a,*,b" FROM orders');
+  await pool.query("SELECT E'foo\\\\', * FROM orders --' AS label FROM orders");
 }`;
   assert.deepEqual(findings(source, pgFiles, selectStarRule), []);
 });

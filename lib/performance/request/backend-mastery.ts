@@ -132,9 +132,13 @@ function staticSqlText(node: Node | undefined): string | undefined {
 const DOLLAR_QUOTE_TAG_RE = /^\$(?:[A-Za-z_]\w*)?\$/;
 
 // Index just past the quoted run that starts at `start` and ends at an unescaped `quote`.
-function endOfQuoted(sql: string, start: number, quote: string): number {
+function endOfQuoted(sql: string, start: number, quote: string, backslashEscapes = false): number {
   let index = start + 1;
   while (index < sql.length) {
+    if (backslashEscapes && sql[index] === '\\') {
+      index += 2;
+      continue;
+    }
     if (sql[index] === quote) {
       if (sql[index + 1] !== quote) return index + 1;
       index++;
@@ -142,6 +146,11 @@ function endOfQuoted(sql: string, start: number, quote: string): number {
     index++;
   }
   return sql.length;
+}
+
+// PostgreSQL E'...' strings (not preceded by an identifier character) honour backslash escapes.
+function isEscapeStringPrefix(sql: string, quoteIndex: number): boolean {
+  return /[eE]/.test(sql[quoteIndex - 1] ?? '') && !/\w/.test(sql[quoteIndex - 2] ?? '');
 }
 
 function endOfBlockComment(sql: string, start: number): number {
@@ -176,7 +185,7 @@ function stripSqlCommentsAndLiterals(sql: string): string {
       index = lineEnd === -1 ? sql.length : index + lineEnd;
       output += ' ';
     } else if (rest[0] === "'" || rest[0] === '"') {
-      index = endOfQuoted(sql, index, rest[0]);
+      index = endOfQuoted(sql, index, rest[0], rest[0] === "'" && isEscapeStringPrefix(sql, index));
       output += rest[0] + rest[0];
     } else if (dollarTag) {
       const closeIndex = sql.indexOf(dollarTag, index + dollarTag.length);
