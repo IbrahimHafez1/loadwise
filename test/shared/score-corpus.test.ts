@@ -335,6 +335,17 @@ test('incomplete corpus scans are excluded from recall and fail precision/write 
     parseScan(JSON.stringify({ maintainability: { findings: [] } }), 'maint', 0)?.incompleteReason,
     undefined,
   );
+  assert.match(
+    parseScan(JSON.stringify({ maintainability: { findings: [] } }), 'maint', null)?.incompleteReason ?? '',
+    /signal/,
+  );
+  assert.match(
+    parseScan(
+      JSON.stringify({ maintainability: { findings: [] }, _coverage: { maintainability: { status: 'incomplete' } } }),
+      'maint',
+    )?.incompleteReason ?? '',
+    /coverage marked incomplete/,
+  );
 
   fs.writeFileSync(path.join(reports, `${repo}.maint.json`), incompleteJson);
   const output = context.mock.method(console, 'log', () => {});

@@ -282,6 +282,7 @@ function parseScan(text: string, pillar: string, status: number | null = 0): Par
   const scan: Record<string, { findings?: ScoredFinding[]; skippedFiles?: unknown } | undefined> | null = text.trim()
     ? JSON.parse(text)
     : null;
+  const coverage: { _coverage?: Record<string, { status?: unknown } | undefined> } | null = scan;
   const section = scan?.[PILLARS[pillar]];
   if (!section?.findings) return null;
   const skipped = section.skippedFiles;
@@ -289,9 +290,11 @@ function parseScan(text: string, pillar: string, status: number | null = 0): Par
   const incompleteReason =
     skippedFiles > 0
       ? `incomplete scan (${skippedFiles} skipped file${skippedFiles === 1 ? '' : 's'})`
-      : status !== null && status !== 0 && status !== 1
-        ? `incomplete scan (exit status ${status})`
-        : undefined;
+      : status !== 0 && status !== 1
+        ? `incomplete scan (exit status ${status ?? 'signal'})`
+        : coverage?._coverage?.[PILLARS[pillar]]?.status === 'incomplete'
+          ? 'incomplete scan (coverage marked incomplete)'
+          : undefined;
   return { findings: section.findings, skippedFiles, incompleteReason };
 }
 
