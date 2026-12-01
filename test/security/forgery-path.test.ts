@@ -148,17 +148,28 @@ test('basename, a containment check, a root option and server paths are not repo
     0,
   );
   assert.equal(findings(expressRoute("res.download(req.params.name, 'report.pdf', { root: 'public' });")).length, 0);
+  assert.equal(findings(expressRoute('res.sendFile(req.params.name, { root: path.resolve() });')).length, 0);
+  assert.equal(
+    findings(expressRoute("const root = '/srv/public'; res.sendFile(req.params.name, { root });")).length,
+    0,
+  );
+  assert.equal(
+    findings(expressRoute('const root = req.query.dir; res.sendFile(req.params.name, { root });')).length,
+    1,
+  );
   assert.equal(findings(expressRoute('res.sendFile(req.params.name, { root: undefined });')).length, 1);
   assert.equal(findings(expressRoute("res.sendFile(req.params.name, { root: 'public', root: undefined });")).length, 1);
   assert.equal(findings(expressRoute('res.sendFile(req.params.name, { root: req.query.dir });')).length, 1);
   assert.equal(findings(expressRoute("res.sendFile('index.html', { root: req.query.dir });")).length, 1);
-  assert.equal(
-    findings(
-      expressRoute(
-        "res.sendFile(req.params.name, { ...req.body, root: 'public' }); res.sendFile(req.params.name, { root: 'public', ...req.body });",
-      ),
-    ).length,
-    1,
+  const spreadOrder = findings(
+    expressRoute(
+      "res.sendFile(req.params.name, { ...req.body, root: 'public' });\nres.sendFile(req.params.name, { root: 'public', ...req.body });",
+    ),
+  );
+  // Only the second call, where the spread follows `root`, can override it.
+  assert.deepEqual(
+    spreadOrder.map((finding: LocatedFinding) => finding.line),
+    [8],
   );
   assert.equal(findings(expressRoute("res.json({ root: 'public', name: req.params.name });")).length, 0);
   assert.equal(findings(expressRoute("await readFile(path.join('/srv', String(Number(req.params.name))));")).length, 0);

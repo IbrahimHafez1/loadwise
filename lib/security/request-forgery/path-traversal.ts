@@ -105,14 +105,10 @@ function isStaticPathSource(node: Expression, context: SecurityRuleContext, dept
       return true;
     }
     const library = context.libraryCall(value);
-    if (
-      library?.module === 'path' &&
-      (library.method === 'join' ||
-        library.method === 'resolve' ||
-        library.exported === 'join' ||
-        library.exported === 'resolve') &&
-      value.arguments.length > 0
-    ) {
+    const isResolve = library?.method === 'resolve' || library?.exported === 'resolve';
+    const isJoin = library?.method === 'join' || library?.exported === 'join';
+    // `path.resolve()` with no arguments is the working directory, like `process.cwd()`.
+    if (library?.module === 'path' && (isJoin || isResolve) && (value.arguments.length > 0 || isResolve)) {
       return value.arguments.every((argument) => isStaticPathSource(argument, context, depth + 1));
     }
   }
