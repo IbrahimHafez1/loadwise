@@ -1003,3 +1003,36 @@ test('fresh legacy advisory cache still reports findings without unsafe advice o
   assert.match(finding.message, /OLD/);
   assert.equal(finding.fixedVersion, undefined);
 });
+
+test('Yarn Berry patch: protocol retains qualified coverage without replacement commands', async (context) => {
+  const dependencies = {
+    lodash: 'patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch',
+  };
+  const lock = [
+    '__metadata:',
+    '  version: 8',
+    '',
+    '"lodash@patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch":',
+    '  version: 4.17.20',
+    '  resolution: "lodash@patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch"',
+    '',
+  ].join('\n');
+  const root = project(context, {
+    'package.json': JSON.stringify({ dependencies }, null, 2),
+    'yarn.lock': lock,
+  });
+  const packages = packagesOf(root);
+  assert.deepEqual(Object.keys(packages), ['lodash@4.17.20']);
+  assert.equal(packages['lodash@4.17.20'].direct, true);
+  assert.equal(packages['lodash@4.17.20'].patched, true);
+
+  const { findings } = await scanDependencies(
+    root,
+    scanOptionsFor(context, { 'lodash@4.17.20': [vulnerability('GHSA-patch')] }),
+  );
+  assert.equal(findings.length, 1);
+  const [finding] = findings;
+  assert.equal(finding.contextualReason, 'patched via Yarn patch: protocol');
+  assert.match(finding.message, /Patched via Yarn patch: protocol/);
+  assert.doesNotMatch(finding.message, /yarn add|resolutions/);
+});
