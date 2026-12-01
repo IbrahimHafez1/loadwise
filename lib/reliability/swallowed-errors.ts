@@ -23,6 +23,7 @@ const bundleVersion = /^\/\*+!?\s*\*?\s*(?:@license\s+)?[\w@][\w@./-]*[ \t]+v?\d
 // The whole comment webpack's minifier writes when it extracts licenses; the same words in prose are authored.
 const bundleLicenseNotice = /^\/\*! For license information please see \S+\.LICENSE\.txt(?:\?\S*)? \*\/$/;
 const loggerNames = new Set(['console', 'logger', 'log']);
+const loggingMethods = new Set(['log', 'info', 'warn', 'error', 'debug', 'trace', 'fatal', 'dir', 'table']);
 const cleanupMethods = new Set([
   'close',
   'destroy',
@@ -73,7 +74,10 @@ function calleeNames(call: CallExpression): string[] {
 function isLoggingCall(statement: Statement) {
   const call = callOf(statement);
   if (!call) return false;
-  const [base, owner] = calleeNames(call);
+  const names = calleeNames(call);
+  const [base, owner] = names;
+  const method = names.at(-1) ?? '';
+  if (!loggingMethods.has(method)) return false;
   return loggerNames.has(base) || (base === 'this' && /^_?(?:logger|log)$/i.test(owner ?? ''));
 }
 
@@ -322,7 +326,7 @@ function onlySerializesTelemetry(tryBlock: Block): boolean {
 }
 
 const explanatoryComment =
-  /\b(?:error|exception|fail|failure|throw|reject|safe|ignore|ignored|ignoring|fallback|optional|best[- ]effort|non[- ]blocking|retry|swallow|expected|benign|harmless|no[- ]?op|will recover|continu|skipp|lint|eslint|loadwise)\b/i;
+  /\b(?:error|errors|exception|exceptions|fails?|failed|failing|failure|failures|throw|throws|thrown|reject|rejects|rejected|safe|ignore|ignored|ignoring|fallback|optional|best[- ]effort|non[- ]blocking|retry|retries|swallow|swallowed|expected|benign|harmless|no[- ]?op|will recover|continu\w*|skipp\w*|lint|eslint|loadwise)\b/i;
 
 function hasExplanatoryLeadingComment(sourceFile: SourceFile, pos: number): boolean {
   const ranges = ts.getLeadingCommentRanges(sourceFile.text, pos);
@@ -384,6 +388,63 @@ function swallowedErrorApplies(sourceFile: SourceFile, file: string, isGenerated
   );
 }
 
+function isPromiseTypedName(name: string, scopeNode: Node): boolean {
+  for (let current: Node | undefined = scopeNode; current; current = current.parent) {
+    if (ts.isFunctionLike(current)) {
+      for (const param of current.parameters) {
+        if (
+          ts.isIdentifier(param.name) &&
+          param.name.text === name &&
+          param.type &&
+          ts.isTypeReferenceNode(param.type) &&
+          ts.isIdentifier(param.type.typeName) &&
+          (param.type.typeName.text === 'Promise' || param.type.typeName.text === 'PromiseLike')
+        ) {
+          return true;
+        }
+      }
+    }
+    if (ts.isBlock(current) || ts.isSourceFile(current)) {
+      for (const stmt of current.statements) {
+        if (!ts.isVariableStatement(stmt)) continue;
+        for (const decl of stmt.declarationList.declarations) {
+          if (!ts.isIdentifier(decl.name) || decl.name.text !== name) continue;
+          if (
+            decl.type &&
+            ts.isTypeReferenceNode(decl.type) &&
+            ts.isIdentifier(decl.type.typeName) &&
+            (decl.type.typeName.text === 'Promise' || decl.type.typeName.text === 'PromiseLike')
+          ) {
+            return true;
+          }
+          if (decl.initializer && isPromiseReceiver(decl.initializer, false)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function isPromiseReceiver(expression: Expression, allowLookup = true): boolean {
+  const receiver = withoutWrappers(expression);
+  if (ts.isNewExpression(receiver) && ts.isIdentifier(receiver.expression) && receiver.expression.text === 'Promise') {
+    return true;
+  }
+  if (ts.isCallExpression(receiver)) {
+    const callee = withoutWrappers(receiver.expression);
+    if (ts.isPropertyAccessExpression(callee)) {
+      const target = withoutWrappers(callee.expression);
+      if (ts.isIdentifier(target) && target.text === 'Promise') return true;
+      if (['then', 'catch', 'finally'].includes(callee.name.text)) return true;
+    }
+    if (ts.isIdentifier(callee) && callee.text === 'fetch') return true;
+  }
+  if (allowLookup && ts.isIdentifier(receiver)) {
+    return isPromiseTypedName(receiver.text, receiver);
+  }
+  return false;
+}
+
 function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?: boolean): Finding[] {
   if (!swallowedErrorApplies(sourceFile, file, isGenerated)) return [];
   const findings: Finding[] = [];
@@ -413,7 +474,8 @@ function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
       node.expression.name.text === 'catch' &&
-      node.arguments.length >= 1
+      node.arguments.length >= 1 &&
+      isPromiseReceiver(node.expression.expression)
     ) {
       const callback = node.arguments[0];
       if ((!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body)) return;

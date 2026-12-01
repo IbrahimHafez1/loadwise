@@ -170,8 +170,8 @@ test('section headings above try do not excuse empty catches and empty Promise.c
     '}',
   ].join('\n');
   assert.deepEqual(
-    check(sectionHeading).map(({ ruleId }) => ruleId),
-    ['swallowed-error'],
+    check(sectionHeading).map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+    [{ ruleId: 'swallowed-error', line: 3, column: 27 }],
   );
 
   const explained = [
@@ -179,13 +179,32 @@ test('section headings above try do not excuse empty catches and empty Promise.c
     '  // Optional cache write; ignore failures',
     '  try { writeCache(); } catch {}',
     '}',
+    'function continueTelemetry() {',
+    '  // Continue without telemetry if sending fails.',
+    '  try { sendTelemetry(); } catch {}',
+    '  doWork();',
+    '}',
   ].join('\n');
   assert.deepEqual(check(explained), []);
 
   assert.deepEqual(
-    check('function run(p: Promise<void>) { return p.catch(() => {}); }').map(({ ruleId }) => ruleId),
-    ['swallowed-error'],
+    check('function run(p: Promise<void>) { return p.catch(() => {}); }').map(({ ruleId, line, column }) => ({
+      ruleId,
+      line,
+      column,
+    })),
+    [{ ruleId: 'swallowed-error', line: 1, column: 49 }],
   );
   assert.deepEqual(check('function run(p: Promise<string>) { return p.catch(() => "fallback"); }'), []);
   assert.deepEqual(check('function run(p: Promise<void>) { return p.catch((e) => { throw e; }); }'), []);
+  assert.deepEqual(
+    check('function custom(registry: { catch(fn: () => void): void }) { registry.catch(() => {}); }'),
+    [],
+  );
+  assert.deepEqual(
+    check(
+      "function recordStatus(pending: Promise<void>) { const log = new Map<string, unknown>(); return pending.catch((error) => { log.set('failure', error); }); }",
+    ),
+    [],
+  );
 });
