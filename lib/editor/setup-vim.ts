@@ -17,8 +17,9 @@ function unixVimOnWindows(): boolean {
   return version.status === 0 && version.stdout.includes('$HOME/.vimrc');
 }
 
-function vimDirectory(): string {
-  const home = absoluteSetting(process.env.HOME) || os.homedir();
+export function vimDirectory(): string {
+  const home = absoluteSetting(process.env.HOME) || absoluteSetting(os.homedir());
+  if (!home) throw new Error('HOME must be an absolute path to install the Vim plugin.');
   if (process.platform === 'win32' && !unixVimOnWindows()) return path.join(home, 'vimfiles');
   const traditional = path.join(home, '.vim');
   const xdg = path.join(absoluteSetting(process.env.XDG_CONFIG_HOME) || path.join(home, '.config'), 'vim');
