@@ -31,8 +31,8 @@ interface FindingSite {
   message: string;
 }
 
-const nestingLimit = 4;
-const branchComplexityLimit = 15;
+const defaultNestingLimit = 4;
+const defaultBranchComplexityLimit = 15;
 // A run of independent `if (...) return;` guards reads straight through, so each counts half toward the
 // limit. Past this many in one function they count in full again, so a function of twenty guards is
 // still reported. The reported number stays the plain count of decisions.
@@ -89,7 +89,14 @@ function functionAnchor(node: SignatureDeclaration, parent: Node | undefined): N
   return node;
 }
 
-function analyzeFunctions(sourceFile: SourceFile, relativePath: string): Finding[] {
+function analyzeFunctions(
+  sourceFile: SourceFile,
+  relativePath: string,
+  limits?: { maxDepth?: number; maxComplexity?: number },
+): Finding[] {
+  const nestingLimit = limits?.maxDepth === undefined ? defaultNestingLimit : limits.maxDepth + 1;
+  const branchComplexityLimit =
+    limits?.maxComplexity === undefined ? defaultBranchComplexityLimit : limits.maxComplexity + 1;
   const findings: Finding[] = [];
   const invokedQueryArrows = new WeakSet<Node>();
 
@@ -204,7 +211,8 @@ function analyzeFunctions(sourceFile: SourceFile, relativePath: string): Finding
         node,
       );
     }
-    if (weightedComplexity(inner) >= branchComplexityLimit) {
+    const score = weightedComplexity(inner);
+    if (limits?.maxComplexity === undefined ? score >= defaultBranchComplexityLimit : score > limits.maxComplexity) {
       report(
         {
           node: functionAnchor(node, parent),
@@ -270,7 +278,7 @@ function analyzeFunctions(sourceFile: SourceFile, relativePath: string): Finding
   function visitNestedStatement(node: Node, nestedBody: Node, scope: FunctionScope, depth: number): void {
     scope.complexity++;
     const nestedDepth = depth + 1;
-    classifyNestedTraversal(nestedDepth, scope, node);
+    classifyNestedTraversal(nestedDepth, scope, node, nestingLimit);
     if (nestedDepth > scope.maxDepth) {
       scope.maxDepth = nestedDepth;
       scope.deepest = node;
@@ -360,7 +368,7 @@ function analyzeFunctions(sourceFile: SourceFile, relativePath: string): Finding
   return findings;
 }
 
-function classifyNestedTraversal(nestedDepth: number, scope: FunctionScope, node: Node): void {
+function classifyNestedTraversal(nestedDepth: number, scope: FunctionScope, node: Node, nestingLimit: number): void {
   if (nestedDepth >= nestingLimit && scope.traversalOnly) {
     if (nestedDepth > nestingLimit) scope.traversalOnly = false;
     else if (traversalLeaf(node, scope.loops)) scope.hasTraversalLeaf = true;
