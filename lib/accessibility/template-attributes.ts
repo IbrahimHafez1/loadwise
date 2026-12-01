@@ -69,8 +69,8 @@ function plainAttribute(
 
 // The few directives the rules read: what fills the element at runtime, and whether it renders at all.
 function keptDirective(name: string, rawValue: string | undefined): NormalizedAttribute | undefined {
-  if (name === 'v-show')
-    return rawValue?.trim() === 'true' ? ignored : { kind: 'conditional', visibilityDirective: name };
+  if (withoutModifiers(name) === 'v-show')
+    return rawValue?.trim() === 'true' ? ignored : { kind: 'conditional', visibilityDirective: 'v-show' };
   if (vueContentDirectives.has(name)) return dynamicAttribute(name);
   return conditionalDirectiveNames.has(name) ? conditional : undefined;
 }

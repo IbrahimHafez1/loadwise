@@ -38,20 +38,27 @@ function tagNames(document: MarkupDocument): string[] {
   return elements(document).map((element) => element.tagName);
 }
 
-test('Vue visibility directives distinguish possibly hidden Tab stops from rendered controls', () => {
-  for (const [directive, expected] of [
-    ['v-show="false"', 0],
-    ['v-show="visible"', 0],
-    ['v-show="true"', 1],
-    ['v-if="visible"', 1],
-    ['', 1],
+test('Vue and Alpine visibility directives distinguish possibly hidden Tab stops from rendered controls', () => {
+  const rule = 'a11y-aria-hidden-focus';
+  for (const [dialect, directive, exposed] of [
+    ['vue', 'v-show="false"', false],
+    ['vue', 'v-show="visible"', false],
+    ['vue', 'v-show="true"', true],
+    ['vue', 'v-if="visible"', true],
+    ['vue', '', true],
+    ['html', 'x-show.important="false"', false],
+    ['html', 'x-show.important="true"', true],
   ] as const) {
-    for (const source of [
-      `<div ${directive} aria-hidden="true" tabindex="0">Widget</div>`,
-      `<div ${directive} aria-hidden="true"><button>Save</button></div>`,
-    ]) {
-      const findings = checkMarkup(parse(source, 'vue')).filter(({ ruleId }) => ruleId === 'a11y-aria-hidden-focus');
-      assert.equal(findings.length, expected, source);
+    for (const [source, location] of [
+      [`<div ${directive} aria-hidden="true" tabindex="0">Widget</div>`, [1, 1]],
+      [`<div ${directive} aria-hidden="true">\n  <button>Save</button></div>`, [2, 3]],
+    ] as const) {
+      const findings = checkMarkup(parse(source, dialect)).filter(({ ruleId }) => ruleId === rule);
+      assert.deepEqual(
+        findings.map(({ line, column }) => [line, column]),
+        exposed ? [location] : [],
+        source,
+      );
     }
   }
 });
