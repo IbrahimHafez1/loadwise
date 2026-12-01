@@ -10,8 +10,13 @@ const composeName = /^(?:docker-)?compose(?:[.-].+)?\.ya?ml$|\.compose\.ya?ml$/i
 const datastoreImage =
   /^\s*image:\s*["']?(?:[\w.-]+\/)*[\w.-]*(?:postgres|mysql|mariadb|mongo|redis|oracle|mssql|sqlserver|cockroach|minio|rustfs|localstack|rabbitmq|clickhouse|elasticsearch|opensearch)/i;
 const environmentHeader = /^(\s*)environment:\s*(?:#.*)?$/;
+const sequenceLine = /^\s*-(?:\s|$)/;
+// A list item that opens a literal or folded block scalar; its deeper lines are text, not entries.
+const blockScalarItem = /^\s*-\s+[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$/;
 const listEntry = /^\s*-\s*["']?([A-Za-z_][\w.]*)=(.*?)["']?\s*$/;
 const mapEntry = /^\s*["']?([A-Za-z_][\w.]*)["']?\s*:\s*(.+?)\s*$/;
+// A list item or mapping value that opens a quoted scalar; the scalar may continue on later lines.
+const quotedScalarStart = /^\s*(?:-\s+)?(?:["']?[A-Za-z_][\w.]*["']?\s*:\s+)?(["'])/;
 
 function isComposeFile(file: string) {
   return composeName.test(file.split('/').at(-1) ?? '');
@@ -19,6 +24,19 @@ function isComposeFile(file: string) {
 
 function indentOf(line: string) {
   return line.length - line.trimStart().length;
+}
+
+// The quote still open after scanning text, honouring backslash escapes in double quotes and '' in single.
+function openQuoteAfter(text: string, openQuote: string | undefined) {
+  let open = openQuote;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (!open) continue;
+    if (open === '"' && char === '\\') index++;
+    else if (char === open && open === "'" && text[index + 1] === "'") index++;
+    else if (char === open) open = undefined;
+  }
+  return open;
 }
 
 function entryOf(line: string) {
@@ -55,10 +73,28 @@ function checkCompose(text: string, file?: string): FileFinding[] {
   const lines = text.split(/\r?\n/);
   let environmentIndent: number | undefined;
   let datastoreService = false;
+  let blockScalarIndent: number | undefined;
+  let openQuote: string | undefined;
   lines.forEach((line, index) => {
+    if (openQuote) {
+      openQuote = openQuoteAfter(line, openQuote);
+      return;
+    }
     if (!line.trim() || line.trim().startsWith('#')) return;
     const indent = indentOf(line);
-    if (environmentIndent !== undefined && indent <= environmentIndent) environmentIndent = undefined;
+    if (
+      environmentIndent !== undefined &&
+      (indent < environmentIndent || (indent === environmentIndent && !sequenceLine.test(line)))
+    ) {
+      environmentIndent = undefined;
+    }
+    if (blockScalarIndent !== undefined) {
+      if (indent > blockScalarIndent) return;
+      blockScalarIndent = undefined;
+    }
+    if (blockScalarItem.test(line)) blockScalarIndent = indent;
+    const quotedStart = quotedScalarStart.exec(line);
+    if (quotedStart) openQuote = openQuoteAfter(line.slice(quotedStart[0].length), quotedStart[1]);
     const header = environmentHeader.exec(line);
     if (header) {
       environmentIndent = header[1].length;
