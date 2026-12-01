@@ -1,14 +1,16 @@
 import { parseStatements } from '../sql/pg-parser.js';
+import type { TransactionStmt } from '@pgsql/types';
 import type { PgStatementNode } from '../types/pg-statements.js';
 
 interface SessionEffects {
   advisoryLocks: Map<string, number>;
   subscriptions: Set<string>;
   pendingSubscriptions?: Set<string>;
+  savepoints: { name: string; subscriptions: Set<string> }[];
 }
 
 export const sessionSqlCandidate = /\b(?:listen|unlisten|discard|pg_(?:try_)?advisory_)/i;
-const transactionCandidate = /\b(?:begin|start\s+transaction|commit|rollback|abort|end)\b/i;
+const transactionCandidate = /\b(?:begin|start\s+transaction|commit|rollback|abort|end|savepoint|release)\b/i;
 const advisoryAcquire = new Set([
   'pg_advisory_lock',
   'pg_advisory_lock_shared',
@@ -18,7 +20,7 @@ const advisoryAcquire = new Set([
 const advisoryRelease = new Set(['pg_advisory_unlock', 'pg_advisory_unlock_shared']);
 
 export function newSessionEffects(): SessionEffects {
-  return { advisoryLocks: new Map(), subscriptions: new Set() };
+  return { advisoryLocks: new Map(), subscriptions: new Set(), savepoints: [] };
 }
 
 function knownLockKey(args: PgStatementNode[]): string | undefined {
@@ -44,7 +46,8 @@ function decrementLock(locks: Map<string, number>, exactKey: string, kind: strin
 }
 
 function applyAdvisoryEffect(node: PgStatementNode, effects: SessionEffects): void {
-  const value: PgStatementNode | undefined = node.ResTarget?.val;
+  let value: PgStatementNode | undefined = node.ResTarget?.val;
+  while (value?.TypeCast) value = value.TypeCast.arg;
   const call = value?.FuncCall;
   const names: PgStatementNode[] = call?.funcname ?? [];
   if (names.length > 2 || (names.length === 2 && names[0].String?.sval !== 'pg_catalog')) return;
@@ -58,6 +61,21 @@ function applyAdvisoryEffect(node: PgStatementNode, effects: SessionEffects): vo
   else if (name === 'pg_advisory_unlock_all') locks.clear();
 }
 
+function updateSubscriptionSavepoints(transaction: TransactionStmt, effects: SessionEffects): void {
+  const name = transaction.savepoint_name;
+  if (!name || !effects.pendingSubscriptions) return;
+  if (transaction.kind === 'TRANS_STMT_SAVEPOINT') {
+    effects.savepoints.push({ name, subscriptions: new Set(effects.pendingSubscriptions) });
+    return;
+  }
+  const position = effects.savepoints.findLastIndex((savepoint) => savepoint.name === name);
+  if (position < 0) return;
+  if (transaction.kind === 'TRANS_STMT_ROLLBACK_TO') {
+    effects.pendingSubscriptions = new Set(effects.savepoints[position].subscriptions);
+    effects.savepoints.length = position + 1;
+  } else if (transaction.kind === 'TRANS_STMT_RELEASE') effects.savepoints.length = position;
+}
+
 function applySubscriptionEffect(node: PgStatementNode, effects: SessionEffects): void {
   const transaction = node.TransactionStmt;
   if (transaction?.kind === 'TRANS_STMT_BEGIN' || transaction?.kind === 'TRANS_STMT_START')
@@ -66,7 +84,9 @@ function applySubscriptionEffect(node: PgStatementNode, effects: SessionEffects)
     if (transaction.kind === 'TRANS_STMT_COMMIT' && effects.pendingSubscriptions)
       effects.subscriptions = effects.pendingSubscriptions;
     effects.pendingSubscriptions = transaction.chain ? new Set(effects.subscriptions) : undefined;
+    effects.savepoints.length = 0;
   }
+  if (transaction) updateSubscriptionSavepoints(transaction, effects);
   const subscriptions = effects.pendingSubscriptions ?? effects.subscriptions;
   const added = node.ListenStmt?.conditionname;
   if (added) subscriptions.add(added);
@@ -83,7 +103,13 @@ function applyNode(node: PgStatementNode, effects: SessionEffects): void {
     effects.subscriptions.clear();
     effects.advisoryLocks.clear();
   }
-  for (const target of node.SelectStmt?.targetList ?? []) applyAdvisoryEffect(target, effects);
+  const selection = node.SelectStmt;
+  const filter: PgStatementNode | undefined = selection?.whereClause;
+  const limit: PgStatementNode | undefined = selection?.limitCount;
+  const condition = filter?.A_Const;
+  if (condition?.isnull || (condition?.boolval && !condition.boolval.boolval)) return;
+  if (limit?.A_Const?.ival && !limit.A_Const.ival.ival) return;
+  for (const target of selection?.targetList ?? []) applyAdvisoryEffect(target, effects);
 }
 
 // The main scanner initializes the parser before scanning source files. Callers that skip that

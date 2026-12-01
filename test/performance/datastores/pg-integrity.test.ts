@@ -38,6 +38,11 @@ test('literal session ownership is reported on a verified PostgreSQL pool', asyn
       "pool.query('SELECT pg_advisory_lock(4); SELECT pg_advisory_unlock(99);');",
       "other.query('LISTEN job_ready');",
       "other.query('SELECT pg_advisory_lock(4)');",
+      "pool.query('SELECT pg_advisory_lock(4); SELECT pg_advisory_unlock(4)::boolean;');",
+      "pool.query('BEGIN; SAVEPOINT step; LISTEN jobs; ROLLBACK TO step; COMMIT;');",
+      "pool.query('SELECT pg_advisory_lock(4) WHERE false');",
+      "pool.query('SELECT pg_advisory_lock(4) LIMIT 0');",
+      "pool.query('BEGIN; SAVEPOINT step; LISTEN jobs; RELEASE step; COMMIT;');",
     ].join('\n'),
     files,
   );
@@ -49,6 +54,7 @@ test('literal session ownership is reported on a verified PostgreSQL pool', asyn
       ['pg-listen-session', 5],
       ['pg-listen-session', 6],
       ['pg-advisory-lock-session', 14],
+      ['pg-listen-session', 21],
     ],
   );
   assert.ok(findings.every((finding) => finding.fix === undefined));
@@ -67,6 +73,7 @@ test('ordinary release reports an uncleared same-client PostgreSQL lock or subsc
       "async function sameSession() { const client = await pool.connect(); try { await client.query('BEGIN'); await client.query('SELECT pg_advisory_xact_lock(4)'); await client.query('COMMIT'); } finally { client.release(); } }",
       "async function destroyed() { const client = await pool.connect(); await client.query('LISTEN job_ready'); client.release(true); }",
       "async function priorRelease() { const client = await pool.connect(); try { await client.query('LISTEN job_ready'); } finally { client.release(); } }",
+      "async function captured() { const cleanup = () => client.query('UNLISTEN job_ready'); const client = await pool.connect(); await client.query('LISTEN job_ready'); await cleanup(); client.release(); }",
     ].join('\n'),
     files,
   );

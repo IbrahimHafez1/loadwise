@@ -114,7 +114,14 @@ export function effectsAtOrdinaryRelease(call: CallExpression, receiver: Identif
   if (!client || !declaration || !ts.isVariableDeclaration(declaration) || !end) return;
   const start = checkoutDeclaration(declaration, probe);
   const statements = start && visiblePath(start, end);
-  if (!statements) return;
+  if (!start || !statements) return;
+  if (
+    ts.isBlock(start.parent) &&
+    start.parent.statements.some(
+      (statement) => statement.end <= start.getStart() && statementMentionsClient(statement, client, probe.context),
+    )
+  )
+    return;
 
   const effects = newSessionEffects();
   for (const statement of statements) {
