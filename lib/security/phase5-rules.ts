@@ -374,16 +374,21 @@ function extractEncodedSecret(expr: Expression | undefined, sourceFile: SourceFi
 }
 
 const JWT_MODULES = new Set(['jsonwebtoken', 'jose', '@nestjs/jwt', 'hono/jwt']);
+const JWT_CALLEE_NAMES = new Set(['jwtVerify', 'sign', 'signAsync', 'verify', 'verifyAsync', 'register', 'forRoot']);
 
 function checkJwtWeakSecret(call: CallExpression, context: SecurityRuleContext): void {
-  const lib = libraryCall(call, context);
-  if (!lib?.module || !JWT_MODULES.has(lib.module)) return;
   const calleeName = getCalleeName(call);
+  if (!calleeName || !JWT_CALLEE_NAMES.has(calleeName)) return;
+  const lib = context.libraryCall(call);
+  if (!lib?.module || !JWT_MODULES.has(lib.module)) return;
   const objName = getCalleeObjectName(call);
-  if (!calleeName) return;
 
   let secretExpr: Expression | undefined;
-  if (calleeName === 'jwtVerify' || (calleeName === 'sign' && call.arguments.length === 1)) {
+  if (lib.module === '@nestjs/jwt' && objName !== 'JwtModule') {
+    // JwtService takes the payload/token first and the key only via options.secret.
+    const options = unwrapExpr(call.arguments[1]);
+    if (options && ts.isObjectLiteralExpression(options)) secretExpr = getProperty(options, 'secret');
+  } else if (calleeName === 'jwtVerify' || (calleeName === 'sign' && call.arguments.length === 1)) {
     secretExpr = call.arguments[1] ?? call.arguments[0];
   } else if ((calleeName === 'sign' || calleeName === 'verify') && (objName === 'jwt' || !objName)) {
     const second = unwrapExpr(call.arguments[1]);

@@ -161,6 +161,23 @@ test('jwt-weak-secret-literal: reports short or weak literal secrets in jwt call
   );
 });
 
+test('jwt-weak-secret-literal: treats NestJS JwtService string payloads as payload, not secret', () => {
+  assert.deepEqual(
+    scan(
+      'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService) { return jwt.sign("user-id"); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.equal(
+    scan(
+      'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService) { return jwt.sign({ sub: 1 }, { secret: "short" }); }',
+      'jwt-weak-secret-literal',
+    ).length,
+    1,
+  );
+});
+
 test('jwt-weak-secret-literal: allows env vars, PEM keys, and strong 32+ char secrets', () => {
   assert.deepEqual(
     scan('import jwt from "jsonwebtoken";\njwt.sign({ sub: 1 }, process.env.JWT_SECRET);', 'jwt-weak-secret-literal'),
