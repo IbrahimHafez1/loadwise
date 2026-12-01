@@ -26,7 +26,8 @@ function fixAdvice(
   fixed: string | undefined,
   { manager, filename }: Lockfile,
 ) {
-  if (!fixed) return 'No fixed version is published yet; review the advisories, or replace or remove the package.';
+  if (!fixed)
+    return 'The advisory records do not establish a fixed version; review the advisories, or replace or remove the package.';
   const owner = (directory: string) =>
     path.relative(path.dirname(filename), directory).split(path.sep).join('/') || '.';
   const owners = [...new Set(declarations.map(({ directory }) => owner(directory)))];

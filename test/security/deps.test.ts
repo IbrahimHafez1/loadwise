@@ -558,7 +558,7 @@ test('a transitive dependency gets an overrides hint at its lockfile line and a 
         affected: [
           {
             package: { ecosystem: 'npm', name: '@scope/gamma' },
-            ranges: [{ type: 'SEMVER', events: [{ fixed: '3.1.0' }] }],
+            ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '3.1.0' }] }],
           },
         ],
       }),
@@ -574,7 +574,7 @@ test('a transitive dependency gets an overrides hint at its lockfile line and a 
   assert.equal(beta.contextualReason, 'development-only dependency');
   assert.equal(beta.severity, 'medium');
   assert.equal(beta.fixedVersion, undefined);
-  assert.match(beta.message, /No fixed version is published yet/);
+  assert.match(beta.message, /advisory records do not establish a fixed version/);
 });
 
 test('an alias CVE is not reported next to its GHSA and the CVSS calculator matches known scores', async (context) => {
@@ -710,10 +710,8 @@ test('alias records retain usable fixed versions and exclude any boundary still 
       {
         package: { name: 'alpha', ecosystem: 'npm' },
         ranges: [
-          {
-            type: 'SEMVER',
-            events: [{ introduced: '0' }, { last_affected: '1.0.0' }, { introduced: '2.5.0' }, { fixed: '3.0.0' }],
-          },
+          { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '1.0.0' }] },
+          { type: 'SEMVER', events: [{ introduced: '2.5.0' }, { fixed: '3.0.0' }] },
         ],
       },
     ],
@@ -842,4 +840,147 @@ test('OSV lookup deduplicates repeated packages and handles canonical advisory i
   );
   assert.deepEqual(seenQueries, [1]);
   assert.equal(found.get('alpha@1.0.0')?.[0].id, 'GHSA-canonical-1');
+});
+
+test('dependency upgrades clear every OSV interval and explicit affected version', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const records = [
+    vulnerability('MULTIPLE', {
+      affected: [
+        {
+          package: { name: 'alpha', ecosystem: 'npm' },
+          ranges: [
+            {
+              type: 'SEMVER',
+              events: [{ fixed: '2.5.0' }, { introduced: '0' }, { fixed: '1.5.0' }, { introduced: '2.0.0' }],
+            },
+          ],
+        },
+      ],
+    }),
+    vulnerability('SECOND', {
+      affected: [
+        {
+          package: { name: 'alpha', ecosystem: 'npm' },
+          ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '2.1.0' }] }],
+        },
+      ],
+    }),
+  ];
+  async function scan(recordsToCheck: OsvRecord[]) {
+    const report = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.0.0': recordsToCheck }));
+    return findingOfPackage(report.findings, 'alpha');
+  }
+  assert.equal((await scan(records)).fixedVersion, '2.5.0');
+  assert.equal(
+    (
+      await scan([
+        ...records,
+        vulnerability('ENUM', {
+          affected: [{ package: { name: 'alpha', ecosystem: 'npm' }, versions: ['1.0.0', '2.5.0+build'] }],
+        }),
+      ])
+    ).fixedVersion,
+    undefined,
+  );
+  for (const range of [
+    JSON.parse('null'),
+    { type: 'SEMVER', events: [{ introduced: '0' }] },
+    { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '2.5.0' }] },
+    { type: 'GIT', events: [{ introduced: '0' }, { fixed: '2.0.0' }] },
+    { type: 'SEMVER', events: [{ introduced: '0' }, { fixed: 'bad version' }] },
+    { type: 'SEMVER', events: [{ fixed: '2.0.0' }] },
+  ]) {
+    const extra = vulnerability('UNCLEARED', {
+      affected: [{ package: { name: 'alpha', ecosystem: 'npm' }, ranges: [range] }],
+    });
+    const finding = await scan([...records, extra]);
+    assert.equal(finding.fixedVersion, undefined);
+    assert.doesNotMatch(finding.message, /npm install|overrides/);
+  }
+  const invalidVersions = vulnerability('INVALID-VERSIONS', {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        // The response and the disk cache are JSON outside the type system.
+        versions: JSON.parse('4'),
+        ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '2.5.0' }] }],
+      },
+    ],
+  });
+  const invalidOptions = scanOptionsFor(context, { 'alpha@1.0.0': [...records, invalidVersions] });
+  for (let read = 0; read < 2; read++) {
+    const report = await scanDependencies(root, invalidOptions);
+    assert.equal(findingOfPackage(report.findings, 'alpha').fixedVersion, undefined);
+  }
+  const nullRanges = vulnerability('NULL-RANGES', {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        versions: ['1.0.0'],
+        ranges: JSON.parse('null'),
+      },
+    ],
+  });
+  assert.equal((await scan([...records, nullRanges])).fixedVersion, undefined);
+  const bounded = vulnerability('BOUNDED', {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        ranges: [
+          { type: 'SEMVER', events: [{ introduced: '0' }, { limit: '1.3.0' }, { limit: '2.5.0' }] },
+          { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '2.4.9' }] },
+        ],
+      },
+    ],
+  });
+  assert.equal((await scan([...records, bounded])).fixedVersion, '2.5.0');
+});
+
+test('numeric prerelease identifiers use npm SemVer ordering in upgrade suggestions', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock.replaceAll('1.0.0', '1.5.0-rc.2') });
+  const advisory = vulnerability('PRERELEASE', {
+    affected: [
+      {
+        package: { ecosystem: 'npm', name: 'alpha' },
+        ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.5.0-rc.10' }] }],
+      },
+    ],
+  });
+  const report = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.5.0-rc.2': [advisory] }));
+  assert.match(findingOfPackage(report.findings, 'alpha').message, /npm install alpha@1\.5\.0-rc\.10/);
+});
+
+test('fresh legacy advisory cache still reports findings without unsafe advice or network access', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const cache = cacheDirectory(context);
+  const now = Date.now();
+  const queries = Object.fromEntries(
+    ['alpha@1.0.0', 'beta@2.0.0', '@scope/gamma@3.0.0'].map((key) => [
+      key,
+      { at: now, ids: key === 'alpha@1.0.0' ? ['OLD'] : [] },
+    ]),
+  );
+  const old = {
+    id: 'OLD',
+    aliases: [],
+    severity: [],
+    withdrawn: false,
+    summary: 'existing record',
+    affected: [{ name: 'alpha', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.0' }] }] }],
+  };
+  fs.writeFileSync(
+    path.join(cache, 'osv-npm-v1.json'),
+    JSON.stringify({ queries, vulnerabilities: { OLD: { at: now, vulnerability: old } } }),
+  );
+  const report = await scanDependencies(root, {
+    cacheDirectory: cache,
+    now,
+    fetchImpl: async () => {
+      throw new Error('unexpected network request');
+    },
+  });
+  const finding = findingOfPackage(report.findings, 'alpha');
+  assert.match(finding.message, /OLD/);
+  assert.equal(finding.fixedVersion, undefined);
 });

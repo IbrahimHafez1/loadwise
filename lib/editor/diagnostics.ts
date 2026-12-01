@@ -1,8 +1,10 @@
 // Turns checker reports into language server diagnostics and hovers. Each published diagnostic keeps
 // an anchor with what the code actions, code lenses and hovers need: the reported site, the
 // scanner's fix and the dismissal entry.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as ts from 'typescript';
 import { pathToFileURL } from 'node:url';
 import { DiagnosticSeverity } from 'vscode-languageserver';
 import type { Diagnostic, DiagnosticRelatedInformation, Position, Range } from 'vscode-languageserver';
@@ -378,6 +380,7 @@ function flaggedLineText(
   options: PublishOptions,
   savedLines: Map<string, string[]>,
 ): string {
+  if (line < 1) return '';
   const document = options.documentFor(filename);
   if (document && !document.isDirty) return line <= document.lineCount ? document.lineAt(line - 1).text.trim() : '';
   if (!savedLines.has(filename)) savedLines.set(filename, readSavedLines(filename));
@@ -419,6 +422,10 @@ function buildDiagnostic(
     severity: severityFor(finding, options.severity),
     source: anchor.source,
     code: finding.ruleId,
+    // LSP clients can preserve this identity while their tracked ranges move in an unsaved buffer.
+    data: createHash('sha256')
+      .update(JSON.stringify([anchor.line, anchor.column, anchor.dismissal.lineText, anchor.message]))
+      .digest('hex'),
   };
   const documentation = ruleDocUrl(finding.ruleId);
   if (documentation) diagnostic.codeDescription = { href: documentation };
@@ -444,7 +451,6 @@ function publishedFinding(
         ? finding.target
         : undefined;
   const dismissal: DismissalEntry = { file: site.filename, ruleId: finding.ruleId, lineText };
-  if (options.isDismissed?.(dismissal)) return;
   const anchor: DiagnosticAnchor = {
     source,
     ruleId: finding.ruleId,
@@ -466,6 +472,106 @@ function publishedFinding(
   return entry;
 }
 
+type ScopeAt = (line: number, column: number) => readonly string[];
+
+// Python reports use source lines rather than TypeScript nodes. Keep the enclosing declaration
+// headers in the fingerprint so replacing the first function also invalidates its dismissal.
+function indexPythonScopes(text: string): ScopeAt {
+  const declarations: { indent: number; names: readonly string[] }[] = [];
+  const scopes = text.split(/\r?\n/).map((line) => {
+    const code = line.trimStart();
+    const indent = line.length - code.length;
+    // A closing delimiter on a continuation line can align with its enclosing declaration.
+    if (code && !/^[#)\]}]/.test(code)) {
+      while (declarations.length && declarations[declarations.length - 1].indent >= indent) declarations.pop();
+    }
+    const header = /^(?:(?:async\s+)?def|class)\s+([^\s(:[]+)/u.exec(code);
+    if (header) {
+      const names = [...(declarations.at(-1)?.names ?? []), header[1]];
+      declarations.push({ indent, names });
+    }
+    return declarations.at(-1)?.names ?? [];
+  });
+  return (line) => scopes[line - 1] ?? [];
+}
+
+// Walk a repeated-finding file once. Every named scope records its entry and exit offsets in
+// source order, so lookups never rescan all sibling declarations for each diagnostic.
+function indexScopes(file: string, text: string): ScopeAt {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+  const boundaries: { offset: number; names: readonly string[] }[] = [];
+  function visit(node: ts.Node, parents: readonly string[]): void {
+    const named =
+      ts.isFunctionLike(node) ||
+      ts.isClassLike(node) ||
+      ts.isModuleDeclaration(node) ||
+      ts.isVariableDeclaration(node) ||
+      ts.isPropertyAssignment(node);
+    const names = named && node.name ? [...parents, node.name.getText(source)] : parents;
+    if (names !== parents) boundaries.push({ offset: node.getStart(source), names });
+    ts.forEachChild(node, (child) => visit(child, names));
+    if (names !== parents) boundaries.push({ offset: node.end, names: parents });
+  }
+  visit(source, []);
+  const starts = source.getLineStarts();
+  return (line, column) => {
+    const start = starts[line - 1];
+    if (start === undefined) return [];
+    const offset = start + column - 1;
+    let lower = 0;
+    let upper = boundaries.length;
+    while (lower < upper) {
+      const middle = Math.floor((lower + upper) / 2);
+      if (boundaries[middle].offset <= offset) lower = middle + 1;
+      else upper = middle;
+    }
+    return boundaries[lower - 1]?.names ?? [];
+  };
+}
+
+function identifyOccurrences(
+  matches: DiagnosticAnchor[],
+  options: PublishOptions,
+  savedLines: Map<string, string[]>,
+  scopesByFile: Map<string, ScopeAt>,
+): void {
+  if (matches.length === 1) {
+    matches[0].dismissal.occurrence = '1/1';
+    return;
+  }
+  matches.sort((left, right) => left.line - right.line || left.column - right.column);
+  const file = matches[0].dismissal.file;
+  if (!scopesByFile.has(file) && /\.(?:[cm]?[jt]sx?|py)$/i.test(file)) {
+    const document = options.documentFor(file);
+    const text = document && !document.isDirty ? document.getText() : (savedLines.get(file) ?? []).join('\n');
+    scopesByFile.set(file, /\.py$/i.test(file) ? indexPythonScopes(text) : indexScopes(file, text));
+  }
+  const scopesAt = scopesByFile.get(file);
+  const contexts = matches.map(({ line, column }) =>
+    JSON.stringify([
+      scopesAt?.(line, column),
+      flaggedLineText(file, line - 1, options, savedLines),
+      column,
+      flaggedLineText(file, line + 1, options, savedLines),
+    ]),
+  );
+  const groupHash = createHash('sha256').update(JSON.stringify(contexts));
+  if (new Set(contexts).size < matches.length) {
+    // The intervening source distinguishes otherwise identical sites in separate scopes, without
+    // binding the dismissal to unrelated lines above or below the matching group.
+    const document = options.documentFor(file);
+    const lineCount = document && !document.isDirty ? document.lineCount : (savedLines.get(file)?.length ?? 0);
+    const lastLine = Math.min(matches[matches.length - 1].line, lineCount);
+    for (let line = matches[0].line; line <= lastLine; line++) {
+      groupHash.update('\n').update(flaggedLineText(file, line, options, savedLines));
+    }
+  }
+  const group = groupHash.digest('hex');
+  for (const [index, anchor] of matches.entries()) {
+    anchor.dismissal.occurrence = index + 1 + '/' + matches.length + '#' + group;
+  }
+}
+
 /** The diagnostics of one checker report, skipping findings outside the folder or dismissed. */
 function buildDiagnostics(
   rootPath: string,
@@ -474,7 +580,18 @@ function buildDiagnostics(
   options: PublishOptions,
 ): PublishedFinding[] {
   const savedLines = new Map<string, string[]>();
-  return findings.flatMap((finding) => publishedFinding(rootPath, source, finding, options, savedLines) ?? []);
+  const entries = findings.flatMap((finding) => publishedFinding(rootPath, source, finding, options, savedLines) ?? []);
+  const matchingLines = new Map<string, DiagnosticAnchor[]>();
+  for (const { anchor } of entries) {
+    const { file, ruleId, lineText } = anchor.dismissal;
+    const key = JSON.stringify([file, ruleId, lineText]);
+    const matches = matchingLines.get(key);
+    if (matches) matches.push(anchor);
+    else matchingLines.set(key, [anchor]);
+  }
+  const scopesByFile = new Map<string, ScopeAt>();
+  for (const matches of matchingLines.values()) identifyOccurrences(matches, options, savedLines, scopesByFile);
+  return entries.filter(({ anchor }) => !options.isDismissed?.(anchor.dismissal));
 }
 
 // The editor renders hovers as markdown; finding text is shown literally.
