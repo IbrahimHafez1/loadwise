@@ -36,6 +36,9 @@ function isIdentifierShadowed(node: Node, name: string): boolean {
       if (current.parameters.some((param) => bindingHasName(param.name, name))) return true;
       if ((ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current)) && current.name?.text === name)
         return true;
+    } else if (ts.isCatchClause(current)) {
+      const { variableDeclaration } = current;
+      if (variableDeclaration && bindingHasName(variableDeclaration.name, name)) return true;
     } else if (ts.isForStatement(current) || ts.isForInStatement(current) || ts.isForOfStatement(current)) {
       const { initializer } = current;
       if (
@@ -54,7 +57,8 @@ function isIdentifierShadowed(node: Node, name: string): boolean {
           statement.declarationList.declarations.some((decl) => bindingHasName(decl.name, name))
         )
           return true;
-        if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return true;
+        if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name)
+          return true;
         if (ts.isImportDeclaration(statement) && statement.importClause) {
           if (stmtHasBinding(statement.importClause, name)) return true;
         }
@@ -151,8 +155,15 @@ function twoStepStringify(
   if (ts.isSpreadElement(value)) return;
   if (countIdentifierUses(parseStatement.parent, arg.text) !== 2) return;
   if (hasSideEffectBefore(parseStatement, parse)) return;
-  // A loop header re-evaluates the parse, and with it the moved stringify argument, on every iteration.
-  if (ts.isWhileStatement(parseStatement) || ts.isDoStatement(parseStatement) || ts.isForStatement(parseStatement))
+  // A loop header re-evaluates the parse, and with it the moved stringify argument, on every iteration. A for-in/of header
+  // can also declare a binding that shadows the moved argument.
+  if (
+    ts.isWhileStatement(parseStatement) ||
+    ts.isDoStatement(parseStatement) ||
+    ts.isForStatement(parseStatement) ||
+    ts.isForInStatement(parseStatement) ||
+    ts.isForOfStatement(parseStatement)
+  )
     return;
   if (!runsUnconditionally(parse, parseStatement)) return;
   return { statement: previous, value };

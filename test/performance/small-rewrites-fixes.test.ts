@@ -142,6 +142,41 @@ export function run(items: object[]) {
     'json-roundtrip-clone',
   );
   assert.equal(loopHeaderParse[0]?.fix, undefined);
+
+  const forOfHeaderShadow = fixesFor(
+    context,
+    `export function run(items: number[][]) {
+  for (const item of items) {
+    const serialized = JSON.stringify(item);
+    for (const item of JSON.parse(serialized)) void item;
+  }
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(forOfHeaderShadow[0]?.fix, undefined);
+
+  const classShadow = fixesFor(
+    context,
+    `export function run(items: object[]) {
+  class structuredClone {}
+  return items.map((item) => JSON.parse(JSON.stringify(item)));
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(classShadow[0]?.fix, undefined);
+
+  const catchShadow = fixesFor(
+    context,
+    `export function run(item: object) {
+  try {
+    return null;
+  } catch (structuredClone) {
+    return JSON.parse(JSON.stringify(item));
+  }
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(catchShadow[0]?.fix, undefined);
 });
 
 test('return-newline joins the next line into the return', (context) => {
