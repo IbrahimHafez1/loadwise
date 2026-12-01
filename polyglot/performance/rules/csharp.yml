@@ -9,8 +9,11 @@ rule:
   all:
     - any:
         - pattern: new System.Text.RegularExpressions.Regex($PAT)
+        - pattern: new System.Text.RegularExpressions.Regex($PAT, $FLAGS)
         - all:
-            - pattern: new Regex($PAT)
+            - any:
+                - pattern: new Regex($PAT)
+                - pattern: new Regex($PAT, $FLAGS)
             - inside:
                 kind: compilation_unit
                 stopBy: end
@@ -44,6 +47,22 @@ constraints:
       any:
         - kind: string_literal
         - kind: verbatim_string_literal
+  FLAGS:
+    kind: argument
+    not:
+      any:
+        - has: { kind: invocation_expression, stopBy: end }
+        - has: { kind: conditional_expression, stopBy: end }
+        - has:
+            stopBy: end
+            kind: identifier
+            not:
+              any:
+                - regex: '^(System|Text|RegularExpressions|RegexOptions)$'
+                - inside:
+                    kind: member_access_expression
+                    field: name
+                    has: { field: expression, regex: '(^|\.)RegexOptions$' }
 
 ---
 id: csharp-string-concat-in-loop

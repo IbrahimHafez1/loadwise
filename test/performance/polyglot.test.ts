@@ -377,3 +377,48 @@ test('explicit polyglot scans report unavailable coverage when the optional scan
     assert.match(run.stderr, /npm install --include=optional/);
   }
 });
+
+test(
+  'regression: Java and C# fixed-regex-in-loop catch constant options and ignore dynamic options',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Flags.java': `import java.util.regex.Pattern;
+class Flags {
+  void scan(String[] values, int dynamicFlags) {
+    for (String value : values) {
+      Pattern.compile("abc");
+      Pattern.compile("abc", Pattern.CASE_INSENSITIVE);
+      Pattern.compile("abc", Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
+      Pattern.compile("abc", dynamicFlags);
+    }
+  }
+}
+`,
+      'Flags.cs': `using System.Text.RegularExpressions;
+class Flags {
+  void Scan(string[] values, RegexOptions dynamicOptions) {
+    foreach (var value in values) {
+      new Regex("abc");
+      new Regex("abc", RegexOptions.IgnoreCase);
+      new Regex("abc", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+      new Regex("abc", dynamicOptions);
+    }
+  }
+}
+`,
+    });
+    const report = await checkPolyglot([directory]);
+    assert.deepEqual(
+      report.findings.map(({ ruleId, line }) => [ruleId, line]),
+      [
+        ['csharp-fixed-regex-in-loop', 5],
+        ['csharp-fixed-regex-in-loop', 6],
+        ['csharp-fixed-regex-in-loop', 7],
+        ['java-fixed-regex-in-loop', 5],
+        ['java-fixed-regex-in-loop', 6],
+        ['java-fixed-regex-in-loop', 7],
+      ],
+    );
+  },
+);

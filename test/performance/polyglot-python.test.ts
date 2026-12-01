@@ -103,3 +103,29 @@ def scan(values):
     ]);
   },
 );
+
+test(
+  'regression: python-fixed-regex-in-loop catches constant flags and ignores dynamic options',
+  nativeOnly,
+  async (context) => {
+    const found = await findingsFor(context, {
+      'flags.py': `import re
+
+def scan(values, dynamic_flags):
+    for value in values:
+        re.compile("abc")
+        re.compile("abc", re.IGNORECASE)
+        re.compile("abc", re.IGNORECASE | re.MULTILINE)
+        re.compile("abc", flags=re.IGNORECASE)
+        re.compile("abc", dynamic_flags)
+        re.compile("abc", flags=dynamic_flags)
+`,
+    });
+    assert.deepEqual(found, [
+      ['python-fixed-regex-in-loop', 5],
+      ['python-fixed-regex-in-loop', 6],
+      ['python-fixed-regex-in-loop', 7],
+      ['python-fixed-regex-in-loop', 8],
+    ]);
+  },
+);
