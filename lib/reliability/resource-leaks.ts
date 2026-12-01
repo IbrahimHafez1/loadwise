@@ -406,14 +406,38 @@ function isCaughtThrow(node: Node, container: Node): boolean {
   return false;
 }
 
-function exitsBeforeRelease(statement: VariableStatement, release: Node, container: Node): boolean {
+function releaseStatements(references: Identifier[], kinds: ReferenceKind[]): Node[] {
+  return references.flatMap((reference, index) => {
+    if (kinds[index] !== 'release-elsewhere') return [];
+    const access = outermostWrapper(reference).parent;
+    const call = access.parent;
+    const expression = ts.isAwaitExpression(call.parent) ? call.parent : call;
+    return ts.isExpressionStatement(expression.parent) ? [expression.parent] : [];
+  });
+}
+
+function releasedBeforeExit(exit: Node, cleanup: readonly Node[], container: Node): boolean {
+  for (let child = exit; child !== container && child.parent; child = child.parent) {
+    if (!ts.isBlock(child.parent)) continue;
+    if (cleanup.some((release) => release.parent === child.parent && release.end <= child.getStart())) return true;
+  }
+  return false;
+}
+
+function exitsBeforeRelease(
+  statement: VariableStatement,
+  release: Node,
+  container: Node,
+  alternateCleanups: readonly Node[],
+): boolean {
   const start = statement.end;
   const end = release.getStart();
   let exits = false;
   walkNodes(container, (node: Node) => {
     if (exits || node.pos < start || node.end > end) return;
     const abrupt = ts.isReturnStatement(node) || (ts.isThrowStatement(node) && !isCaughtThrow(node, container));
-    if (abrupt && !insideNestedFunction(node, container)) exits = true;
+    if (abrupt && !insideNestedFunction(node, container) && !releasedBeforeExit(node, alternateCleanups, container))
+      exits = true;
   });
   return exits;
 }
@@ -436,9 +460,12 @@ function finallyCanBeSkipped(
   kinds: ReferenceKind[],
   container: Node,
 ): boolean {
+  const alternateCleanups = releaseStatements(references, kinds);
   return references
     .filter((_reference, position) => kinds[position] === 'release-in-finally')
-    .every((reference) => exitsBeforeRelease(statement, cleanupScope(reference, container), container));
+    .every((reference) =>
+      exitsBeforeRelease(statement, cleanupScope(reference, container), container, alternateCleanups),
+    );
 }
 
 function ownedPoolScope(statement: VariableStatement): Node {
@@ -470,7 +497,8 @@ function leakState(acquisition: Acquisition, checker: CheckerAdapter): LeakState
   if (!releasedInCatch && !kinds.includes('release-elsewhere')) return 'never-released';
   if (databasePool) {
     const release = references[kinds.indexOf('release-elsewhere')];
-    if (release && exitsBeforeRelease(statement, release, container)) return 'released-outside-finally';
+    if (release && exitsBeforeRelease(statement, release, container, releaseStatements(references, kinds)))
+      return 'released-outside-finally';
   }
   // Acquired and released with nothing done in between leaves no step that could fail.
   return kinds.includes('use') ? 'released-outside-finally' : undefined;

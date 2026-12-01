@@ -142,6 +142,7 @@ test('package-owned database checkouts are released or handed off on each path',
       'if (skip) return; connection.release();',
       "if (skip) throw new Error('retry'); connection.release();",
       "if (skip) return; try { await connection.query('SELECT 1'); } finally { connection.release(); }",
+      "if (skip) { if (Math.random() > 0.5) connection.release(); return; } try { await connection.query('SELECT 1'); } finally { connection.release(); }",
       "await connection.query('SELECT 1'); connection.release();",
     ]) {
       const source = specimen(leaking);
@@ -156,6 +157,7 @@ test('package-owned database checkouts are released or handed off on each path',
       "try { if (skip) return; await connection.query('SELECT 1'); } finally { connection.release(); }",
       'return connection;',
       'connection.release();',
+      "if (skip) { connection.release(); return; } try { await connection.query('SELECT 1'); } finally { connection.release(); }",
       "try { if (skip) throw new Error('retry'); } catch {} connection.release();",
       'try { if (skip) return; } finally { try { await audit(); } finally { connection.release(); } }',
     ])
