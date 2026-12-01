@@ -399,6 +399,7 @@ test('an atomic event claim with an empty-result early return guards later inser
     `app.post('/webhook', async (req,res) => { ${claim} await Payment.create({eventId:req.body.id}); });`,
     `app.post('/webhook', async (req,res) => { ${claim} if (claimed.length) return; await Payment.create({eventId:req.body.id}); });`,
     "app.post('/webhook', async (req,res) => { const seen = await db.query('SELECT 1'); if (!seen) return; await Payment.create({eventId:req.body.id}); });",
+    `app.post('/webhook', async (req,res) => { ${claim} if (!claimed.length) { await Payment.create({eventId:req.body.id}); return; } });`,
   ].join('\n');
   const packages = {
     ...expressFiles,
@@ -409,7 +410,7 @@ test('an atomic event claim with an empty-result early return guards later inser
   };
   assert.deepEqual(
     findings(source, packages, webhookRule).map(({ line }) => line),
-    [5, 6, 7],
+    [5, 6, 7, 8],
   );
 });
 

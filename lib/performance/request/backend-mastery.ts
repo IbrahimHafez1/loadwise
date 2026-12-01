@@ -575,7 +575,9 @@ function unguardedInsert(handler: FunctionWithBody, context: PerformanceRuleCont
       const found = visit(statements[index]);
       if (found) return found;
       const claimed = claimedEventVariable(statements[index], context);
-      if (claimed && statements[index + 1] && returnsWhenClaimEmpty(statements[index + 1], claimed)) return;
+      if (claimed && statements[index + 1] && returnsWhenClaimEmpty(statements[index + 1], claimed))
+        // The empty-result branch itself still runs for duplicate deliveries, so inspect it before stopping.
+        return visit(statements[index + 1]);
     }
   }
   function visit(node: Node): CallExpression | undefined {
