@@ -104,4 +104,41 @@ export async function serializeUser(res: { json(value: unknown): void }) {
     ).filter(({ ruleId }) => ruleId === 'mongoose-missing-lean'),
     [],
   );
+
+  assert.deepEqual(
+    leanWarnings(`async function withAlias() {
+  const user = await User.findOne({});
+  const alias = user;
+  if (alias) await alias.validate();
+  return user;
+}
+async function withArrayCallbackMethod() {
+  const users = await User.find({});
+  await Promise.all(users.map((user: { validate(): Promise<void> }) => user.validate()));
+  return users;
+}`),
+    [],
+  );
+
+  assert.deepEqual(
+    lint(
+      `import { VirtualUser } from './model.js';
+export async function send(res: { json(value: unknown): void }) {
+  const user = await VirtualUser.findOne({});
+  res.json(user);
+}`,
+      {
+        ...mongooseTypes,
+        'schema.ts': `import type { Schema } from 'mongoose';
+declare const schema: Schema;
+schema.virtual('fullName').get(() => 'name');
+export { schema };`,
+        'model.ts': `import type { Model } from 'mongoose';
+import { schema } from './schema.js';
+declare function buildModel(name: string, s: unknown): Model;
+export const VirtualUser = buildModel('User', schema);`,
+      },
+    ).filter(({ ruleId }) => ruleId === 'mongoose-missing-lean'),
+    [],
+  );
 });

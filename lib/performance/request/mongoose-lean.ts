@@ -255,12 +255,87 @@ function hasSchemaVirtuals(sourceFile: SourceFile): boolean {
 
 function modelUsesVirtuals(callee: PropertyAccessExpression, sourceFile: SourceFile, checker: CheckerAdapter): boolean {
   if (hasSchemaVirtuals(sourceFile)) return true;
-  const receiverFiles = new Set(
-    symbolDeclarations(callee.expression, checker)
-      .map((declaration) => declaration.getSourceFile())
-      .filter((file) => !file.isDeclarationFile && file !== sourceFile),
-  );
-  return [...receiverFiles].some((file) => hasSchemaVirtuals(file));
+  const checkedFiles = new Set<SourceFile>([sourceFile]);
+  const declarations = symbolDeclarations(callee.expression, checker);
+  const queue = [...declarations];
+  while (queue.length > 0) {
+    const declaration = queue.pop();
+    if (!declaration) continue;
+    const file = declaration.getSourceFile();
+    if (file.isDeclarationFile) continue;
+    if (!checkedFiles.has(file)) {
+      checkedFiles.add(file);
+      if (hasSchemaVirtuals(file)) return true;
+    }
+    if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+      (function collectIdentifiers(node: Node): void {
+        if (ts.isIdentifier(node)) {
+          for (const target of symbolDeclarations(node, checker)) {
+            const targetFile = target.getSourceFile();
+            if (!targetFile.isDeclarationFile && !checkedFiles.has(targetFile)) {
+              queue.push(target);
+            }
+          }
+          return;
+        }
+        ts.forEachChild(node, collectIdentifiers);
+      })(declaration.initializer);
+    }
+  }
+  return false;
+}
+
+function isSafeTruthinessCheck(result: Node, parent: Node | undefined): boolean {
+  if (!parent) return false;
+  if (ts.isIfStatement(parent) && parent.expression === result) return true;
+  if (ts.isConditionalExpression(parent) && parent.condition === result) return true;
+  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.kind;
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken && parent.left === result) return true;
+    if (
+      op === ts.SyntaxKind.EqualsEqualsToken ||
+      op === ts.SyntaxKind.ExclamationEqualsToken ||
+      op === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      op === ts.SyntaxKind.ExclamationEqualsEqualsToken
+    ) {
+      const other = parent.left === result ? parent.right : parent.left;
+      const unwrapped = ts.skipOuterExpressions(other);
+      return (
+        unwrapped.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(unwrapped) && unwrapped.text === 'undefined')
+      );
+    }
+  }
+  return false;
+}
+
+function callbackUsesSafeElementReads(callback: Expression, checker: CheckerAdapter): boolean {
+  const fn = ts.skipOuterExpressions(callback);
+  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return false;
+  const firstParam = fn.parameters[0];
+  if (!firstParam || !ts.isIdentifier(firstParam.name)) return false;
+  for (const use of bindingUses(firstParam, checker)) {
+    const result = outsideWrappers(use);
+    const parent = result.parent;
+    if (ts.isAssignmentTarget(result)) return false;
+    if (
+      (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+      parent.expression === result
+    ) {
+      const member = outsideWrappers(parent);
+      const consumer = member.parent;
+      if (
+        ts.isAssignmentTarget(member) ||
+        ts.isDeleteExpression(consumer) ||
+        (ts.isCallExpression(consumer) && consumer.expression === member)
+      ) {
+        return false;
+      }
+      continue;
+    }
+    if (!isSafeTruthinessCheck(result, parent)) return false;
+  }
+  return true;
 }
 
 function isVariableReturnedOrSerialized(
@@ -280,17 +355,19 @@ function isVariableReturnedOrSerialized(
       const member = outsideWrappers(parent);
       const consumer = member.parent;
       const method = staticMemberName(parent);
-      const hydrationCall =
-        ts.isCallExpression(consumer) &&
-        consumer.expression === member &&
-        (!isArrayRead || method === undefined || !SAFE_ARRAY_METHODS.has(method));
-      if (ts.isAssignmentTarget(member) || ts.isDeleteExpression(consumer) || hydrationCall) {
-        return false;
+      if (ts.isAssignmentTarget(member) || ts.isDeleteExpression(consumer)) return false;
+      if (ts.isCallExpression(consumer) && consumer.expression === member) {
+        if (!isArrayRead || method === undefined || !SAFE_ARRAY_METHODS.has(method)) return false;
+        const [callback] = consumer.arguments;
+        if (callback && !callbackUsesSafeElementReads(callback, checker)) return false;
       }
+      continue;
     }
     if ((ts.isReturnStatement(parent) && parent.expression === result) || isJsonSerializationCall(parent, result)) {
       returnedOrSerialized = true;
+      continue;
     }
+    if (!isSafeTruthinessCheck(result, parent)) return false;
   }
   return returnedOrSerialized;
 }
