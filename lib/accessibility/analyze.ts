@@ -8,17 +8,15 @@ import { jsxDocument } from './jsx-elements.js';
 import { inlineAngularTemplates } from './angular-inline.js';
 import { checkMarkup } from './rules.js';
 
-const angularDecorator = '@Component';
-
 function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[] {
   if (sourceFile.isDeclarationFile || isVendoredMinified(sourceFile.fileName)) return [];
   const hasJsx = /\.[jt]sx$/i.test(sourceFile.fileName);
-  const hasAngularComponent = sourceFile.text.includes(angularDecorator);
+  const hasAngularComponent = sourceFile.text.includes('@angular/core') && sourceFile.text.includes('template');
   if (!hasJsx && !hasAngularComponent) return [];
   const file = relativeToProject(sourceFile.fileName).split('\\').join('/');
   const documents = [
     ...(hasJsx ? [jsxDocument(sourceFile, file, program.getTypeChecker())] : []),
-    ...(hasAngularComponent ? inlineAngularTemplates(sourceFile, file) : []),
+    ...(hasAngularComponent ? inlineAngularTemplates(sourceFile, file, program.getTypeChecker()) : []),
   ];
   const findings = documents.flatMap((document) => checkMarkup(document));
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));

@@ -15,6 +15,11 @@ interface AccessibilityExample {
 
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const examples: Record<string, AccessibilityExample> = {
+  'a11y-aria-hidden-focus': {
+    jsx: { before: '<button aria-hidden="true">Close</button>', code: '<button>Close</button>' },
+    html: { before: '<button aria-hidden="true">Close</button>', code: '<button>Close</button>' },
+    note: 'Expose the control if it is interactive. If the entire region is inactive, consider making it inert.',
+  },
   'a11y-button-missing-type': {
     jsx: {
       before: '<button onClick={save}>Save</button>',

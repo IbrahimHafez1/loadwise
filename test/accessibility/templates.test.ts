@@ -11,7 +11,8 @@ import { checkMarkup } from '../../lib/accessibility/rules.js';
 import { templateDocument } from '../../lib/accessibility/template-elements.js';
 import type { TemplateDialect } from '../../lib/accessibility/template-elements.js';
 import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
-import { ts } from '../../lib/performance/engine/compiler.js';
+import { withProgram } from '../performance/helpers.js';
+import { analyzeFile } from '../../lib/accessibility/analyze.js';
 
 function parse(text: string, dialect: TemplateDialect = 'html'): MarkupDocument {
   return templateDocument('sample', text, dialect);
@@ -36,6 +37,45 @@ function attributeSummary(attributes: readonly MarkupAttribute[]): string[] {
 function tagNames(document: MarkupDocument): string[] {
   return elements(document).map((element) => element.tagName);
 }
+
+test('iframe fallback children are outside the rendered document Tab order', () => {
+  for (const [tag, expected] of [
+    ['iframe', []],
+    ['div', [[2, 3]]],
+  ] as const) {
+    const markup = `<${tag} title="Preview" aria-hidden="true">\n  <button>Save</button></${tag}>`;
+    const findings = checkMarkup(parse(markup)).filter(({ ruleId }) => ruleId === 'a11y-aria-hidden-focus');
+    assert.deepEqual(
+      findings.map(({ line, column }) => [line, column]),
+      expected,
+    );
+  }
+});
+
+test('Vue and Alpine visibility directives distinguish possibly hidden Tab stops from rendered controls', () => {
+  const rule = 'a11y-aria-hidden-focus';
+  for (const [dialect, directive, exposed] of [
+    ['vue', 'v-show="false"', false],
+    ['vue', 'v-show="visible"', false],
+    ['vue', 'v-show="true"', true],
+    ['vue', 'v-if="visible"', true],
+    ['vue', '', true],
+    ['html', 'x-show.important="false"', false],
+    ['html', 'x-show.important="true"', true],
+  ] as const) {
+    for (const [source, location] of [
+      [`<div ${directive} aria-hidden="true" tabindex="0">Widget</div>`, [1, 1]],
+      [`<div ${directive} aria-hidden="true">\n  <button>Save</button></div>`, [2, 3]],
+    ] as const) {
+      const findings = checkMarkup(parse(source, dialect)).filter(({ ruleId }) => ruleId === rule);
+      assert.deepEqual(
+        findings.map(({ line, column }) => [line, column]),
+        exposed ? [location] : [],
+        source,
+      );
+    }
+  }
+});
 
 test('comments, doctype and CDATA hold no elements', () => {
   const document = parse('<!doctype html><!-- <img src=x> --><![CDATA[ <b> ]]><p>a</p>');
@@ -259,8 +299,9 @@ test('inline Angular templates point into the .ts file', () => {
     '@Other({ template: "<b></b>" })',
     'export class W {}',
   ].join('\n');
-  const sourceFile = ts.createSourceFile('x.component.ts', source, ts.ScriptTarget.Latest, true);
-  const documents = inlineAngularTemplates(sourceFile, 'x.component.ts');
+  const documents = withProgram(source, {}, (program, sourceFile) =>
+    inlineAngularTemplates(sourceFile, 'x.component.ts', program.getTypeChecker()),
+  );
   assert.equal(documents.length, 2);
   const image = documents[0]?.roots[0];
   assert.equal(image?.tagName, 'img');
@@ -314,6 +355,51 @@ test('click bindings that only stop propagation are not activation handlers', ()
   for (const [dialect, markup] of flagged) {
     assert.deepEqual(clickableRuleIds(dialect, markup), ['a11y-clickable-non-interactive'], markup);
   }
+});
+
+test('Vue balances actual template tags and retains source positions', () => {
+  const source = [
+    '<template>',
+    '  <!-- </template> -->',
+    '  <section title="</template>">',
+    '    <template v-if="shown"><img src="nested"></template>',
+    '    <template v-if="empty" />',
+    '    <img src="after">',
+    '  </section>',
+    '</template>',
+    '<custom><img src="outside"></custom>',
+  ].join('\n');
+  const findings = checkTemplateFile('Card.vue', source).filter(({ ruleId }) => ruleId === 'a11y-img-missing-alt');
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [
+      [4, 28],
+      [6, 5],
+    ],
+  );
+});
+
+test('analyzer resolves Angular decorator imports and ignores shadowed and unrelated decorators', () => {
+  const source = [
+    "import { Component as View } from '@angular/core';",
+    "import * as ng from '@angular/core';",
+    "import { Component } from './foreign';",
+    "@View({template: '<img>'}) class First {}",
+    "@ng.Component({template: '<img>'}) class Second {}",
+    "@Component({template: '<img>'}) class Foreign {}",
+    'function local(View: any, ng: any) {',
+    "  @View({template: '<img>'}) class Shadow {}",
+    "  @ng.Component({template: '<img>'}) class NamespaceShadow {}",
+    '}',
+  ].join('\n');
+  const findings = withProgram(source, {}, analyzeFile);
+  assert.deepEqual(
+    findings.map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [
+      ['a11y-img-missing-alt', 4, 19],
+      ['a11y-img-missing-alt', 5, 27],
+    ],
+  );
 });
 
 test('HTML image-map areas and HTML/Vue custom buttons use native control semantics', () => {
