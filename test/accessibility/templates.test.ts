@@ -38,6 +38,24 @@ function tagNames(document: MarkupDocument): string[] {
   return elements(document).map((element) => element.tagName);
 }
 
+test('Vue visibility directives distinguish possibly hidden Tab stops from rendered controls', () => {
+  for (const [directive, expected] of [
+    ['v-show="false"', 0],
+    ['v-show="visible"', 0],
+    ['v-show="true"', 1],
+    ['v-if="visible"', 1],
+    ['', 1],
+  ] as const) {
+    for (const source of [
+      `<div ${directive} aria-hidden="true" tabindex="0">Widget</div>`,
+      `<div ${directive} aria-hidden="true"><button>Save</button></div>`,
+    ]) {
+      const findings = checkMarkup(parse(source, 'vue')).filter(({ ruleId }) => ruleId === 'a11y-aria-hidden-focus');
+      assert.equal(findings.length, expected, source);
+    }
+  }
+});
+
 test('comments, doctype and CDATA hold no elements', () => {
   const document = parse('<!doctype html><!-- <img src=x> --><![CDATA[ <b> ]]><p>a</p>');
   assert.deepEqual(tagNames(document), ['p']);

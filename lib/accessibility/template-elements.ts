@@ -452,8 +452,13 @@ class TemplateParser {
     normalized: ReturnType<typeof normalizeAttribute>,
   ): void {
     if (normalized.kind === 'spread') parsed.hasSpreadAttributes = true;
-    else if (normalized.kind === 'conditional') parsed.isConditional = true;
-    else if (normalized.kind === 'attribute') {
+    else if (normalized.kind === 'conditional') {
+      parsed.isConditional = true;
+      if (normalized.visibilityDirective) {
+        const position = this.lineAndColumn(nameOffset);
+        parsed.attributes.push({ name: normalized.visibilityDirective, value: { kind: 'dynamic' }, ...position });
+      }
+    } else if (normalized.kind === 'attribute') {
       const { line, column } = this.lineAndColumn(nameOffset);
       parsed.attributes.push({ name: normalized.name, value: normalized.value, line, column });
     }

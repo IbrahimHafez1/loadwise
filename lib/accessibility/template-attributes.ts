@@ -12,7 +12,7 @@ export type NormalizedAttribute =
   /** The attribute may supply attributes the source does not show (`v-bind="obj"`, `{...props}`). */
   | { kind: 'spread' }
   /** `v-if`, `*ngIf` and the like: the element may not render. */
-  | { kind: 'conditional' }
+  | { kind: 'conditional'; visibilityDirective?: 'v-show' }
   /** Directives such as `v-if` or `*ngIf` that are not HTML attributes at all. */
   | { kind: 'ignored' };
 
@@ -68,7 +68,9 @@ function plainAttribute(
 }
 
 // The few directives the rules read: what fills the element at runtime, and whether it renders at all.
-function keptDirective(name: string): NormalizedAttribute | undefined {
+function keptDirective(name: string, rawValue: string | undefined): NormalizedAttribute | undefined {
+  if (name === 'v-show')
+    return rawValue?.trim() === 'true' ? ignored : { kind: 'conditional', visibilityDirective: name };
   if (vueContentDirectives.has(name)) return dynamicAttribute(name);
   return conditionalDirectiveNames.has(name) ? conditional : undefined;
 }
@@ -92,7 +94,7 @@ function vueAttribute(
   }
   if (name === 'v-model' || name.startsWith('v-model.')) return dynamicAttribute('value');
   if (name.startsWith('v-model:')) return dynamicAttribute(withoutModifiers(name.slice(8)));
-  if (name.startsWith('v-') || name.startsWith('#')) return keptDirective(name) ?? ignored;
+  if (name.startsWith('v-') || name.startsWith('#')) return keptDirective(name, rawValue) ?? ignored;
   return plain();
 }
 

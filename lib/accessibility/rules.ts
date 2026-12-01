@@ -143,6 +143,7 @@ function mayPreventTabFocus(element: MarkupElement): boolean {
     hasAttribute(element, 'inert') ||
     hasAttribute(element, 'style') ||
     hasAttribute(element, 'popover') ||
+    hasAttribute(element, 'v-show') ||
     element.tagName === 'template' ||
     element.tagName === 'datalist' ||
     (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
