@@ -184,6 +184,11 @@ test('section headings above try do not excuse empty catches and empty Promise.c
     '  try { sendTelemetry(); } catch {}',
     '  doWork();',
     '}',
+    'function loadSettings() {',
+    '  // Use defaults when the settings file is missing.',
+    '  try { return readSettings(); } catch {}',
+    '  return builtInSettings;',
+    '}',
   ].join('\n');
   assert.deepEqual(check(explained), []);
 
