@@ -61,6 +61,10 @@ function parseChangedRanges(diffText: string): ChangedRanges {
       currentFile = undefined;
     } else if (inHeader && line === '--- /dev/null') {
       addedFile = true;
+    } else if (inHeader && line.startsWith('rename to ')) {
+      // A pure rename has no new-side hunk. Preserve the path for file-level checks only.
+      const destination = unquoteGitPath(line.slice('rename to '.length));
+      if (destination && !changes.has(destination)) changes.set(destination, []);
     } else if (inHeader && line.startsWith('+++ ')) {
       currentFile = newSidePath(line);
       if (currentFile && addedFile) changes.set(currentFile, wholeFile);
@@ -93,6 +97,8 @@ function readChangedRanges(root: string, { staged, since }: ChangeSelection): Ch
     '-U0',
     '--no-color',
     '--no-ext-diff',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
     '--diff-filter=ACMR',
     '--relative',
     ...target,
