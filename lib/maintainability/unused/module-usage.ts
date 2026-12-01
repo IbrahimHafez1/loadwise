@@ -151,6 +151,24 @@ function isContractReference(identifier: Identifier): boolean {
   return Boolean(ts.findAncestor(identifier, ts.isHeritageClause));
 }
 
+function declarationSignatures(statement: Statement): { owner: string; parts: Node[] }[] {
+  if (
+    ts.isVariableStatement(statement) &&
+    hasModifier(statement, ts.SyntaxKind.ExportKeyword) &&
+    !hasModifier(statement, ts.SyntaxKind.DefaultKeyword)
+  ) {
+    return statement.declarationList.declarations.flatMap((declaration) => {
+      const initializer = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
+      const functionParts = initializer && ts.isFunctionLike(initializer) ? functionSignature(initializer) : [];
+      const parts = [...(declaration.type ? [declaration.type] : []), ...functionParts];
+      if (parts.length === 0) return [];
+      return bindingNames(declaration.name).map((name) => ({ owner: name.text, parts }));
+    });
+  }
+  const [outer] = declaredExports(statement);
+  return outer ? [{ owner: outer.name, parts: signatureParts(statement) }] : [];
+}
+
 // For each exported declaration, the other exports whose signature names it.
 function signatureExposure(statements: readonly Statement[]): Map<string, Set<string>> {
   const exportNameByLocal = new Map<string, string>();
@@ -160,17 +178,17 @@ function signatureExposure(statements: readonly Statement[]): Map<string, Set<st
   }
   const exposedBy = new Map<string, Set<string>>();
   for (const statement of statements) {
-    const [outer] = declaredExports(statement);
-    if (!outer) continue;
-    for (const part of signatureParts(statement)) {
-      walkNodes(part, (node: Node) => {
-        if (!ts.isIdentifier(node)) return;
-        const inner = exportNameByLocal.get(node.text);
-        if (!inner || inner === outer.name || !isContractReference(node)) return;
-        const owners = exposedBy.get(inner) ?? new Set<string>();
-        owners.add(outer.name);
-        exposedBy.set(inner, owners);
-      });
+    for (const { owner, parts } of declarationSignatures(statement)) {
+      for (const part of parts) {
+        walkNodes(part, (node: Node) => {
+          if (!ts.isIdentifier(node)) return;
+          const inner = exportNameByLocal.get(node.text);
+          if (!inner || inner === owner || !isContractReference(node)) return;
+          const owners = exposedBy.get(inner) ?? new Set<string>();
+          owners.add(owner);
+          exposedBy.set(inner, owners);
+        });
+      }
     }
   }
   return exposedBy;
