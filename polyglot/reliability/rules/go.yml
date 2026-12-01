@@ -64,8 +64,8 @@ rule:
         - pattern: defer $RES.Body.Close()
         - follows:
             any:
-              - pattern: $RES, $ERR := $CALL
-              - pattern: $RES, $ERR = $CALL
+              - pattern: $RES, $ERR := $CALL($$$ARGS)
+              - pattern: $RES, $ERR = $CALL($$$ARGS)
     - all:
         - pattern: defer $RES.Close()
         - follows:

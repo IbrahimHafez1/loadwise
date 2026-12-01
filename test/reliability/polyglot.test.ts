@@ -141,6 +141,9 @@ func fetch(u string, db *sql.DB) error {
 		return checkedErr
 	}
 	defer checkedResp.Body.Close()
+	cachedResp, found := cache[u]
+	defer cachedResp.Body.Close()
+	_ = found
 	return err
 }
 `,
