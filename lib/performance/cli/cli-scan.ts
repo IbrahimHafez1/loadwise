@@ -225,7 +225,10 @@ export async function checkCode(
     sourcePillar: pillar.jsonKey,
   };
   const policySource = sourcePolicy(values.policy, values.settings);
-  const policy = policySource.read();
+  const basePolicy = policySource.read();
+  const policy = values.settings.ruleOptions
+    ? { ...basePolicy, ruleOptions: values.settings.ruleOptions, projectDirectory: directory }
+    : basePolicy;
   if (withCommands.length)
     return checkWithPillars({
       values,

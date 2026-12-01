@@ -247,6 +247,7 @@ export interface PerformanceRuleContext extends RuleContext {
   verbatimModuleSyntax: boolean;
   fireAndForgetNames: ReadonlySet<string>;
   isRepeated(node: ts.Node): boolean;
+  ruleOption?: (ruleId: string, option: string) => number | string | boolean | undefined;
 }
 
 /** What the security analyzer hands each rule. */
