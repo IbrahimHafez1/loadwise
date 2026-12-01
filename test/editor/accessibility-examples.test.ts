@@ -3,6 +3,7 @@ import test from 'node:test';
 import { exampleFor } from '../../lib/editor/accessibility-examples.js';
 
 const accessibilityRules = [
+  'a11y-aria-hidden-focus',
   'a11y-img-missing-alt',
   'a11y-button-missing-type',
   'a11y-clickable-non-interactive',

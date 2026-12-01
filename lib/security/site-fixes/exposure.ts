@@ -11,7 +11,7 @@ import {
 } from '../../performance/site-fixes/helpers.js';
 import { buildFix as corsOriginRegexFix } from '../exposure/cors-origin-regex.js';
 import { unwrap, findProperty, isFullyLiteral, isFalse, isTrue } from '../exposure/literals.js';
-import type { FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
+import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const cookieMethods = new Set(['cookie', 'setCookie']);
 const nonProductionCheck = "process.env.NODE_ENV !== 'production'";
@@ -83,9 +83,21 @@ function secretInLogFix({ node }: SiteFixInput): FixResult | undefined {
   const call = ts.findAncestor(node, ts.isCallExpression);
   if (!call || call.arguments.length < 1) return;
   const arg = call.arguments.find((candidate) => candidate.pos <= node.pos && node.end <= candidate.end);
-  if (!arg || ts.isStringLiteralLike(arg)) return;
+  if (!arg) return;
+  const marker = "'[REDACTED]'";
+  let edit: TextEdit;
+  if (ts.isIdentifier(arg) && node === arg) edit = replaceNode(arg, marker);
+  else {
+    if (!ts.isObjectLiteralExpression(arg)) return;
+    const property = arg.properties.find((item) => item.pos <= node.pos && node.end <= item.end);
+    if (property && ts.isShorthandPropertyAssignment(property) && !property.objectAssignmentInitializer)
+      edit = replaceNode(property, `${property.name.text}: ${marker}`);
+    else if (property && ts.isPropertyAssignment(property) && ts.isIdentifier(property.initializer))
+      edit = replaceNode(property.initializer, marker);
+    else return;
+  }
   return {
-    edits: [replaceNode(arg, "'[REDACTED]'")],
+    edits: [edit],
     note: "Replaces the logged secret argument with `'[REDACTED]'`.",
   };
 }

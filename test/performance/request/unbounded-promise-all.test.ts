@@ -483,3 +483,29 @@ test('unbounded-promise-all distinguishes standard Array.find from a database co
     [9, 12],
   );
 });
+
+test('a limiter only bounds work scheduled by its binding; allSettled checks newly started work', () => {
+  const findings = (method: string, input: string) =>
+    lint(
+      "import createLimit from 'p-limit'; const schedule = createLimit(4);" +
+        'export function batch(request: { body: { ids: string[], pending: Promise<string>[] } }, work: (id: string) => Promise<string>) {' +
+        '\nfunction reuse(p: Promise<string>) { return p; }\nreturn Promise.' +
+        method +
+        '(' +
+        input +
+        '); }',
+    ).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  for (const method of ['all', 'allSettled']) {
+    assert.deepEqual(
+      findings(method, 'request.body.ids.map(id => work(id))').map((item) => [item.line, item.column]),
+      [[3, 8]],
+    );
+    assert.equal(
+      findings(method, 'request.body.ids.map(id => { const key = id; return schedule(() => work(key)); })').length,
+      0,
+    );
+    assert.equal(findings(method, 'request.body.ids.map(id => schedule(() => work(id)))').length, 0);
+  }
+  assert.equal(findings('allSettled', 'request.body.pending.map(promise => reuse(promise))').length, 0);
+  assert.equal(findings('allSettled', 'request.body.pending').length, 0);
+});
