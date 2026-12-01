@@ -5,7 +5,7 @@
 // makes the finding default. Assembled text with no traced part is
 // contextual: it is usually an internal identifier or a placeholder list, and only a reader can
 // tell.
-import { ts } from '../../performance/engine/compiler.js';
+import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf, isValidatedIdentifier } from '../pg-identifier-guards.js';
 import { isPrunedType } from '../taint/sanitizers.js';
@@ -166,12 +166,13 @@ function isPlaceholderList(node: Expression, call: CallExpression, context: Plac
 }
 
 // A custom `map` or `fill` can return runtime text without calling its callback, so a method the
-// project declares itself loses the placeholder-list exemption; the library's array methods and an
-// unresolved call (plain JavaScript, loose request types) keep it.
+// project or a package declares loses the placeholder-list exemption; the language's own array
+// methods and an unresolved call (plain JavaScript, loose request types) keep it.
 function isBuiltInArrayReceiver(list: CallExpression, context: PlaceholderContext) {
-  if (!ts.isPropertyAccessExpression(list.expression)) return false;
-  const method = context.checker.getSymbolAtLocation(list.expression.name);
-  return !method?.declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile);
+  const callee = ts.skipOuterExpressions(list.expression);
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  const method = context.checker.getSymbolAtLocation(callee.name);
+  return !method?.declarations?.some((declaration) => !isDefaultLibrary(context.checker, declaration.getSourceFile()));
 }
 
 // A project-declared `Array` or `from` can return runtime text without calling its callback.
