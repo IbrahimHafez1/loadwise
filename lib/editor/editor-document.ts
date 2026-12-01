@@ -7,6 +7,8 @@ import type { SourceDocument } from './types/source-document.js';
 
 export interface EditorDocument extends SourceDocument {
   filename: string;
+  /** Last known saved text for this open buffer, captured before edits. */
+  savedDocument?: EditorDocument;
   /** The open buffer's version, or null for text read from disk. */
   version: number | null;
   eol: '\n' | '\r\n';

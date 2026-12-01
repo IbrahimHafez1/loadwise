@@ -12,8 +12,7 @@ import { exampleFor as securityExample } from './security-examples.js';
 import { exampleFor as accessibilityExample } from './accessibility-examples.js';
 import { getFindingComparison, inlineComparison } from './finding-comparison.js';
 import { rangeContains, samePosition, validateRange, wordRangeAt } from './editor-document.js';
-import { isInside, isRealPathInside } from './workspace-paths.js';
-import { realTarget } from '../shared/system/real-target.js';
+import { isRealPathInside } from './workspace-paths.js';
 import { ruleDocUrl } from '../shared/reporting/rule-docs.js';
 import type { EditorDocument } from './editor-document.js';
 import type { Finding, FindingFix, FixChange } from '../shared/types.js';
@@ -75,6 +74,7 @@ interface FileLocation {
   filename: string;
   uri: string;
   range: Range;
+  original?: SavedSource;
 }
 
 const maintainabilitySource = 'loadwise maint';
@@ -260,42 +260,69 @@ function defaultUri(filename: string): string {
 
 // A rescan describes saved text. A dirty document may move its unchanged prefix or suffix to
 // different lines. Keep a single replaced line selectable; withhold ambiguous changed blocks.
-type DirtyLineMap = { prefix: number; savedEnd: number; liveEnd: number; savedCount: number };
+type SavedSource = { root: string; document: EditorDocument };
+type DirtyLineMap = { source: EditorDocument; prefix: number; savedEnd: number; liveEnd: number };
 const dirtyLineMaps = new WeakMap<EditorDocument, DirtyLineMap>();
-// Keep interactive dirty-line mapping bounded. Saved diagnostics do not require this snapshot.
-const maxDirtySnapshotBytes = 4 * 1024 * 1024;
+// A report may stay published over several saves. Keep the original snapshot per reported site,
+// retaining text only for findings of open buffers and only while their report is alive.
+const reportedSources = new WeakMap<object, SavedSource>();
+const publishedSources = new WeakMap<PublishedFinding, SavedSource>();
 
-function liveLine(document: EditorDocument, line: number, root: string): number | undefined {
+function liveLine(
+  document: EditorDocument,
+  line: number,
+  original: SavedSource | undefined,
+  root: string,
+): number | undefined {
+  if (!original || (original.root !== root && !isRealPathInside(root, document.filename))) return;
+  const saved = original.document;
   let map = dirtyLineMaps.get(document);
-  if (!map) {
-    const saved = readSavedLines(document.filename, root);
-    if (!saved.length) return;
+  if (map?.source !== saved) {
     let prefix = 0;
-    let savedEnd = saved.length;
+    let savedEnd = saved.lineCount;
     let liveEnd = document.lineCount;
-    while (prefix < savedEnd && prefix < liveEnd && saved[prefix] === document.lineAt(prefix).text) prefix++;
-    while (savedEnd > prefix && liveEnd > prefix && saved[savedEnd - 1] === document.lineAt(liveEnd - 1).text) {
+    while (prefix < savedEnd && prefix < liveEnd && saved.lineAt(prefix).text === document.lineAt(prefix).text)
+      prefix++;
+    while (
+      savedEnd > prefix &&
+      liveEnd > prefix &&
+      saved.lineAt(savedEnd - 1).text === document.lineAt(liveEnd - 1).text
+    ) {
       savedEnd--;
       liveEnd--;
     }
-    map = { prefix, savedEnd, liveEnd, savedCount: saved.length };
+    map = { source: saved, prefix, savedEnd, liveEnd };
     dirtyLineMaps.set(document, map);
   }
   if (line <= map.prefix) return line;
-  if (line > map.savedCount) return;
+  if (line > saved.lineCount) return;
   if (line > map.savedEnd) return line + map.liveEnd - map.savedEnd;
   if (map.savedEnd === map.prefix + 1 && map.liveEnd === map.prefix + 1) return line;
 }
 
-function location(rootPath: string, site: unknown, options: PublishOptions): FileLocation | undefined {
+function location(
+  rootPath: string,
+  site: unknown,
+  options: PublishOptions,
+  reported?: object,
+): FileLocation | undefined {
   if (!isLocatedSite(site)) return;
   const filename = insideRoot(rootPath, site.file);
   if (filename === undefined) return;
   const uri = (options.uriFor ?? defaultUri)(filename);
   const document = options.documentFor(filename);
-  const line = document?.isDirty ? liveLine(document, site.line, rootPath) : site.line;
+  const identity = reported ?? site;
+  let original = reportedSources.get(identity);
+  if (!original && document && document.version !== null) {
+    const saved = document.isDirty ? document.savedDocument : document;
+    if (saved && isRealPathInside(rootPath, filename)) {
+      original = { root: rootPath, document: saved };
+      reportedSources.set(identity, original);
+    }
+  }
+  const line = document?.isDirty ? liveLine(document, site.line, original, rootPath) : site.line;
   if (line === undefined) return;
-  return { filename, uri, range: sourceRange({ line, column: site.column }, document) };
+  return { filename, uri, range: sourceRange({ line, column: site.column }, document), original };
 }
 
 // Resolves each change of a site fix inside the workspace folder; a path outside it, also through a
@@ -331,13 +358,10 @@ function severityFor(finding: Finding, setting: string | undefined): DiagnosticS
   return chosen ?? (isError ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
 }
 
-function readSavedLines(filename: string, root?: string): string[] {
+function readSavedLines(filename: string): string[] {
   try {
-    const target = root ? realTarget(filename) : filename;
-    if (root && !isInside(realTarget(root), target)) return [];
-    const stat = fs.statSync(target);
-    if (!stat.isFile() || (root && stat.size > maxDirtySnapshotBytes)) return [];
-    return fs.readFileSync(target, 'utf8').split(/\r?\n/);
+    if (!fs.statSync(filename).isFile()) return [];
+    return fs.readFileSync(filename, 'utf8').split(/\r?\n/);
   } catch {
     // A file deleted since the scan has no line text; its findings disappear on the next scan.
     return [];
@@ -408,11 +432,12 @@ function publishedFinding(
 ): PublishedFinding | undefined {
   const finding = databaseFinding(reported);
   if (!isLocatedSite(finding) || typeof finding.message !== 'string' || typeof finding.ruleId !== 'string') return;
-  const site = location(rootPath, finding, options);
+  const site = location(rootPath, finding, options, reported);
   if (!site) return;
   const lineText =
     finding === reported
-      ? flaggedLineText(site.filename, finding.line, options, savedLines)
+      ? (site.original?.document.lineAt(finding.line - 1).text.trim() ??
+        flaggedLineText(site.filename, finding.line, options, savedLines))
       : typeof finding.target === 'string'
         ? finding.target
         : undefined;
@@ -434,7 +459,9 @@ function publishedFinding(
   const diagnostic = buildDiagnostic(site, finding, anchor, options);
   const related = relatedInformation(rootPath, finding, options);
   if (related) diagnostic.relatedInformation = related;
-  return { filename: site.filename, uri: site.uri, diagnostic, anchor };
+  const entry = { filename: site.filename, uri: site.uri, diagnostic, anchor };
+  if (site.original) publishedSources.set(entry, site.original);
+  return entry;
 }
 
 /** The diagnostics of one checker report, skipping findings outside the folder or dismissed. */
@@ -514,7 +541,7 @@ function hoverFor(
     let issueRange = entry.diagnostic.range;
     if (document.isDirty) {
       if (entry.anchor.dismissal.lineText !== currentLine) continue;
-      const line = liveLine(document, entry.anchor.line, root);
+      const line = liveLine(document, entry.anchor.line, publishedSources.get(entry), root);
       if (line !== position.line + 1) continue;
       issueRange = sourceRange({ line, column: entry.anchor.column }, document);
     }

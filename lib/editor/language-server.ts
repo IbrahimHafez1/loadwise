@@ -32,7 +32,7 @@ import { createEditorDocument, readDiskDocument } from './editor-document.js';
 import { createScanSession } from './scan-session.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
-import { isInside } from './workspace-paths.js';
+import { isInside, isRealPathInside } from './workspace-paths.js';
 import type { PublishedFinding } from './diagnostics.js';
 import type { EditorDocument } from './editor-document.js';
 import type { FixWorkspace } from './fix-edits.js';
@@ -135,6 +135,7 @@ function serverCapabilities(): InitializeResult['capabilities'] {
 function startServer(connection: Connection): void {
   const documents = new TextDocuments(TextDocument);
   let openSnapshots = new WeakMap<TextDocument, EditorDocument>();
+  const savedSnapshots = new WeakMap<TextDocument, EditorDocument>();
   const openUris = new Map<string, string>();
   const savedVersions = new Map<string, number>();
   const pendingDiskChecks = new Map<string, number>();
@@ -164,8 +165,11 @@ function startServer(connection: Connection): void {
     const initialVersion = pendingDiskChecks.get(key);
     if (initialVersion !== undefined) {
       pendingDiskChecks.delete(key);
-      if (initialVersion === open.version && readDiskDocument(filename)?.getText() === text) {
-        savedVersions.set(key, initialVersion);
+      if (initialVersion === open.version) {
+        const owner = folderFor(filename);
+        const saved = owner && isRealPathInside(owner.root, filename) ? readDiskDocument(filename) : undefined;
+        if (saved) savedSnapshots.set(open, saved);
+        if (saved?.getText() === text) savedVersions.set(key, initialVersion);
       }
     }
     const snapshot = createEditorDocument(filename, text, {
@@ -173,6 +177,8 @@ function startServer(connection: Connection): void {
       version: open.version,
       isDirty: savedVersions.get(key) !== open.version,
     });
+    if (snapshot.isDirty) snapshot.savedDocument = savedSnapshots.get(open);
+    else savedSnapshots.set(open, snapshot);
     openSnapshots.set(open, snapshot);
     return snapshot;
   }
@@ -452,6 +458,7 @@ function startServer(connection: Connection): void {
     const key = fileKey(filename);
     pendingDiskChecks.delete(key);
     savedVersions.set(key, document.version);
+    savedSnapshots.set(document, createEditorDocument(filename, document.getText()));
     filesChanged([{ filename, type: FileChangeType.Changed }]);
   });
   connection.onDidChangeWatchedFiles(({ changes }) => filesChanged(watchedFileEvents(changes)));

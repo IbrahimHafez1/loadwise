@@ -884,10 +884,8 @@ test('editor refreshes keep dirty diagnostics on their shifted lines', async (co
   assert.equal(await hover(0), null);
   assert.equal(fs.readFileSync(reads, 'utf8'), '', 'unrelated dirty lines need no saved-file read');
   assert.ok(await hover(4));
-  const firstReads = fs.readFileSync(reads, 'utf8');
-  assert.ok(firstReads === '' || firstReads === 'read\n');
   assert.ok(await hover(4));
-  assert.equal(fs.readFileSync(reads, 'utf8'), firstReads, 'repeat hovers reuse the saved-to-buffer map');
+  assert.equal(fs.readFileSync(reads, 'utf8'), '', 'repeat hovers reuse the in-memory report baseline');
   client.notify('textDocument/didOpen', {
     textDocument: { uri: fileUri(workspace, 'other.ts'), languageId: 'typescript', version: 1, text: '' },
   });
@@ -923,6 +921,16 @@ test('editor refreshes keep dirty diagnostics on their shifted lines', async (co
   });
   client.notify('textDocument/didSave', { textDocument: { uri } });
   await until(() => client.diagnostics.get(uri)?.some((item) => startLine(item) === 0) === true, 'saved positions');
+  const saved = '// first save\n' + ordersText;
+  fs.writeFileSync(path.join(workspace.root, 'orders.ts'), saved);
+  client.notify('textDocument/didChange', { textDocument: { uri, version: 5 }, contentChanges: [{ text: saved }] });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 6 },
+    contentChanges: [{ text: '// second edit\n' + saved }],
+  });
+  assert.ok(await hover(2), 'the older report retains its original baseline across a save before the next scan');
+  assert.equal(await hover(1), null);
 });
 
 test('a fix creating a file in a missing folder makes the folder, and removes it when the edit is refused', async (context) => {

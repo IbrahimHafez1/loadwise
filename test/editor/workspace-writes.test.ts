@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
-import { buildDiagnostics } from '../../lib/editor/diagnostics.js';
+import { buildDiagnostics, hoverFor } from '../../lib/editor/diagnostics.js';
 import { createDismissals, dismissalsPath } from '../../lib/editor/dismissals.js';
 import { createEditorDocument, readDiskDocument } from '../../lib/editor/editor-document.js';
 import { fixAllEdit, fixEdit, missingFolders } from '../../lib/editor/fix-edits.js';
@@ -30,7 +30,23 @@ function diskWorkspace(): FixWorkspace {
 const problems: string[] = [];
 const options = { onProblem: (message: string) => problems.push(message) };
 
-test('dirty related locations skip large or non-file snapshots without hiding the primary finding', (context) => {
+test('an in-memory report snapshot supports a large dirty source only in its workspace', (context) => {
+  const root = tempDirectory(context, 'loadwise-snapshot-');
+  const nested = path.join(root, 'pkg');
+  fs.mkdirSync(nested);
+  const filename = path.join(root, 'orders.ts');
+  const text = 'one();\n//' + 'a'.repeat(5 * 1024 * 1024);
+  fs.writeFileSync(filename, text);
+  const saved = createEditorDocument(filename, text, { version: 1 });
+  const report = [{ file: 'orders.ts', line: 1, column: 1, ruleId: 'array-repeated-membership', message: 'Repeated.' }];
+  const entries = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => saved });
+  const dirty = createEditorDocument(filename, '// header\n' + text, { version: 2, isDirty: true });
+  const position = { line: 1, character: 1 };
+  assert.ok(hoverFor(dirty, entries, position, root));
+  assert.equal(hoverFor(dirty, entries, position, nested), undefined);
+});
+
+test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
   const root = tempDirectory(context, 'loadwise-related-');
   const filename = path.join(root, 'orders.ts');
   const related = path.join(root, 'large.ts');
