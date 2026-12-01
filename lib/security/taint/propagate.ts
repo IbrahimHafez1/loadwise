@@ -90,10 +90,13 @@ function ignoresElement(callback: Expression | undefined): boolean {
 const builtinStringOwners = new Set(['String']);
 const builtinConcatOwners = new Set(['String', 'Array', 'ReadonlyArray']);
 
-function isBuiltinReceiverMethod(callee: PropertyAccessExpression, method: string, checker: CheckerAdapter): boolean {
+function isBuiltinReceiverMethod(
+  callee: PropertyAccessExpression,
+  owners: ReadonlySet<string>,
+  checker: CheckerAdapter,
+): boolean {
   const declarations = checker.getSymbolAtLocation(callee.name)?.declarations;
   if (!declarations?.length) return false;
-  const owners = method === 'concat' ? builtinConcatOwners : builtinStringOwners;
   return declarations.every(
     (declaration) =>
       isDefaultLibrary(checker, declaration.getSourceFile()) &&
@@ -107,9 +110,9 @@ function argumentSourcesOf(
   method: string,
   checker: CheckerAdapter,
 ): Propagation['argumentSources'] {
-  if (method === 'concat') return isBuiltinReceiverMethod(callee, method, checker) ? 'all' : undefined;
+  if (method === 'concat') return isBuiltinReceiverMethod(callee, builtinConcatOwners, checker) ? 'all' : undefined;
   if (method === 'replace' || method === 'replaceAll')
-    return isBuiltinReceiverMethod(callee, method, checker) ? 1 : undefined;
+    return isBuiltinReceiverMethod(callee, builtinStringOwners, checker) ? 1 : undefined;
   return undefined;
 }
 
@@ -146,7 +149,7 @@ function propagation(call: CallExpression, checker: CheckerAdapter): Propagation
       name: method,
       stringResult:
         (stringResultMethodNames.has(method) || (method === 'concat' && argumentSources === 'all')) &&
-        couldBeString(callee.expression, checker),
+        (couldBeString(callee.expression, checker) || isBuiltinReceiverMethod(callee, builtinStringOwners, checker)),
       ...(argumentSources !== undefined ? { argumentSources } : {}),
     };
   }

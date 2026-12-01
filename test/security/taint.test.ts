@@ -437,3 +437,13 @@ test('a lookup that throws does not leave the expression cached as clean', () =>
     assert.ok(taint.trace(argument, 'sql'));
   });
 });
+
+test('boxed String receivers on concat produce string results under nosql', () => {
+  const source = expressRoute("sink(new String('prefix-').concat(req.body.name));");
+  withProgram(source, stubs.express, (program: ProgramAdapter, sourceFile: SourceFile) => {
+    const taint = createTaint(program);
+    const argument = sinkArgument(sourceFile);
+    assert.equal(taint.trace(argument, 'nosql'), undefined);
+    assert.ok(taint.trace(argument, 'sql'));
+  });
+});
