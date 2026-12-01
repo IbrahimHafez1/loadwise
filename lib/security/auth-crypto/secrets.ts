@@ -233,6 +233,22 @@ function targetNames(literal: Node): string[] {
   return names.filter((name): name is string => Boolean(name));
 }
 
+const runtimeConfigFile = /(?:^|[\\/])config(?:[\\/]|$)/i;
+
+function isEnvFallback(node: Node): boolean {
+  for (let current: Node | undefined = node.parent; current; current = current.parent) {
+    if (
+      ts.isBinaryExpression(current) &&
+      (current.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+        current.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    ) {
+      return /\bprocess\.env\b/.test(current.left.getText());
+    }
+    if (ts.isStatement(current) || ts.isFunctionLike(current)) break;
+  }
+  return false;
+}
+
 function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleContext) {
   const value = literal.text;
   if (value.length < shortestNamedSecret || /\s/.test(value)) return;
@@ -240,7 +256,9 @@ function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleConte
   if (!name) return;
   if (isEnvironmentVariableName(value) || isUrlOrPath(value) || isIdentifierLike(value)) return;
   if (publicKeyShape.test(value)) return;
-  if (isPlaceholder(value, name)) return;
+  if (hasStrongPlaceholder(value)) return;
+  const deployableFallback = runtimeConfigFile.test(context.sourceFile.fileName) || isEnvFallback(literal);
+  if (!deployableFallback && isPlaceholder(value, name)) return;
   if (characterClasses(value) < 2) return;
   if (isRepeatedCharacters(value)) return;
   const strong = characterClasses(value) >= highEntropyClasses && shannonEntropy(value) >= highEntropyBits;
