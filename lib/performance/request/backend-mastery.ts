@@ -511,10 +511,76 @@ function isInsertWithoutConflictHandling(
   return !!sql && INSERT_SQL_RE.test(sql) && !IDEMPOTENT_INSERT_SQL_RE.test(sql);
 }
 
-// A prior lookup cannot enforce uniqueness across concurrent deliveries.
+// `const claimed = await db.insert(t).values(..).onConflictDoNothing({target: t.eventId}).returning(..)`
+function claimedEventVariable(statement: Node, context: PerformanceRuleContext): string | undefined {
+  if (!ts.isVariableStatement(statement)) return;
+  const [declaration] = statement.declarationList.declarations;
+  if (statement.declarationList.declarations.length !== 1 || !ts.isIdentifier(declaration.name)) return;
+  let chain = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
+  if (chain && ts.isAwaitExpression(chain)) chain = ts.skipOuterExpressions(chain.expression);
+  const steps = ['returning', 'onConflictDoNothing', 'values', 'insert'];
+  for (const step of steps) {
+    const callee = chain && ts.isCallExpression(chain) ? propertyAccessCallee(chain) : undefined;
+    if (!chain || !callee || !ts.isCallExpression(chain) || callee.name.text !== step) return;
+    if (step === 'insert') {
+      const claimsEvent =
+        declaredInPackage(callee, context.checker, drizzlePackages) &&
+        isDatabaseCall(callee, context) &&
+        hasEventConflictTarget(chain, context);
+      return claimsEvent ? declaration.name.text : undefined;
+    }
+    chain = ts.skipOuterExpressions(callee.expression);
+  }
+}
+
+// True for `if (!claimed.length) return`, `if (claimed.length === 0) return` and `if (!claimed[0]) return`.
+function returnsWhenClaimEmpty(statement: Node, claimed: string): boolean {
+  if (!ts.isIfStatement(statement) || statement.elseStatement) return false;
+  const exits = (branch: Node): boolean =>
+    ts.isReturnStatement(branch) ||
+    (ts.isBlock(branch) && branch.statements.length > 0 && exits(branch.statements[branch.statements.length - 1]));
+  if (!exits(statement.thenStatement)) return false;
+  const condition = ts.skipOuterExpressions(statement.expression);
+  const isClaimLength = (node: Expression): boolean => {
+    const inner = ts.skipOuterExpressions(node);
+    return (
+      ts.isPropertyAccessExpression(inner) &&
+      inner.name.text === 'length' &&
+      ts.isIdentifier(inner.expression) &&
+      inner.expression.text === claimed
+    );
+  };
+  if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken) {
+    const operand = ts.skipOuterExpressions(condition.operand);
+    return (
+      isClaimLength(operand) ||
+      (ts.isElementAccessExpression(operand) &&
+        ts.isIdentifier(operand.expression) &&
+        operand.expression.text === claimed)
+    );
+  }
+  return (
+    ts.isBinaryExpression(condition) &&
+    condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+    isClaimLength(condition.left) &&
+    ts.isNumericLiteral(condition.right) &&
+    condition.right.text === '0'
+  );
+}
+
+// A prior lookup cannot enforce uniqueness across concurrent deliveries; an atomic claim that returns early when empty can.
 function unguardedInsert(handler: FunctionWithBody, context: PerformanceRuleContext): CallExpression | undefined {
+  function visitStatements(statements: readonly Node[]): CallExpression | undefined {
+    for (let index = 0; index < statements.length; index++) {
+      const found = visit(statements[index]);
+      if (found) return found;
+      const claimed = claimedEventVariable(statements[index], context);
+      if (claimed && statements[index + 1] && returnsWhenClaimEmpty(statements[index + 1], claimed)) return;
+    }
+  }
   function visit(node: Node): CallExpression | undefined {
     if (ts.isFunctionLike(node)) return;
+    if (ts.isBlock(node)) return visitStatements(node.statements);
     if (ts.isCallExpression(node)) {
       const callee = propertyAccessCallee(node);
       if (callee && isInsertWithoutConflictHandling(node, callee, context)) return node;
