@@ -59,7 +59,14 @@ function destructuredProtection(identifier: Identifier, context: SecurityRuleCon
 // Middleware may be passed directly or inside array literals.
 function middlewareKinds(argument: Expression, context: SecurityRuleContext): MiddlewareKind[] {
   const value = unwrapExpression(argument);
-  if (ts.isArrayLiteralExpression(value)) return value.elements.flatMap((element) => middlewareKinds(element, context));
+  if (ts.isArrayLiteralExpression(value)) {
+    const kinds: MiddlewareKind[] = [];
+    for (const element of value.elements) {
+      kinds.push(...middlewareKinds(element, context));
+      if (endsChain(element)) break;
+    }
+    return kinds;
+  }
   const kind = middlewareFactory(value, context);
   return kind ? [kind] : [];
 }
@@ -174,9 +181,20 @@ function guardsOnCookieIdentity(handler: Expression | undefined, context: Securi
 }
 
 // An inline handler without a `next` parameter cannot pass control to later middleware.
+// A rest parameter may forward `next`, so it is not treated as terminating.
 function cannotContinueChain(argument: Expression) {
   const handler = unwrapExpression(argument);
-  return (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) && handler.parameters.length < 3;
+  return (
+    (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) &&
+    handler.parameters.length < 3 &&
+    !handler.parameters.some((parameter) => parameter.dotDotDotToken)
+  );
+}
+
+// An array argument ends the chain when any of its handlers cannot pass control onward.
+function endsChain(argument: Expression): boolean {
+  const value = unwrapExpression(argument);
+  return ts.isArrayLiteralExpression(value) ? value.elements.some(endsChain) : cannotContinueChain(value);
 }
 
 function checkRegistration(
@@ -205,7 +223,7 @@ function checkRegistration(
   );
   for (const argument of call.arguments.slice(1)) {
     for (const kind of middlewareKinds(argument, context)) kinds.add(kind);
-    if (cannotContinueChain(argument)) break;
+    if (endsChain(argument)) break;
   }
   if (
     kinds.has('csrf') ||

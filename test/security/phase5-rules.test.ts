@@ -344,6 +344,15 @@ test('CSRF cookie middleware after a handler that cannot call next is ignored', 
   );
 });
 
+test('CSRF middleware after a rest-parameter handler that may forward next is still analyzed', () => {
+  const source = [
+    "import express from 'express'; import cookies from 'cookie-parser'; import csrf from 'csurf';",
+    'const app = express(); app.use(cookies());',
+    "app.post('/x', (...args) => args[2](), csrf(), (req, res) => res.sendStatus(200));",
+  ].join('\n');
+  assert.deepEqual(scan(source, 'express-cookie-auth-missing-csrf'), []);
+});
+
 test('CSRF protection is recognized in arrays, csrf-csrf, csrf-sync and Fastify addHook; unknown mount paths add no cookie scope', () => {
   const express = [
     "import express from 'express'; import cookies from 'cookie-parser'; import csrf from 'csurf';",
