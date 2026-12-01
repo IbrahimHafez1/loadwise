@@ -12,6 +12,7 @@ const sourceRules = [
   'check-then-update-race',
   'child-process-without-error-listener',
   'crlf-unsafe-line-split',
+  'db-pool-client-not-released',
   'discarded-error-result',
   'drizzle-unfiltered-write',
   'drizzle-write-preflight',
@@ -37,7 +38,6 @@ const sourceRules = [
   'prisma-transaction-client-escape',
   'promise-return-escapes-catch',
   'query-runner-not-released',
-  'db-pool-client-not-released',
   'react-async-effect-callback',
   'react-effect-sets-state-every-render',
   'react-list-missing-key',
@@ -125,6 +125,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'crlf-unsafe-line-split': 'medium',
   'csharp-async-void': 'high',
   'csharp-disposable-without-using': 'medium',
+  'db-pool-client-not-released': 'high',
   'discarded-error-result': 'high',
   'drizzle-unfiltered-write': 'critical',
   'drizzle-write-preflight': 'medium',
@@ -170,7 +171,6 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'python-bare-except': 'medium',
   'python-swallowed-exception': 'medium',
   'query-runner-not-released': 'critical',
-  'db-pool-client-not-released': 'high',
   'react-async-effect-callback': 'medium',
   'react-effect-sets-state-every-render': 'high',
   'react-list-missing-key': 'medium',
@@ -223,6 +223,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'csharp-async-void': 'An async void method cannot be awaited and can crash the process on unhandled exceptions.',
   'csharp-disposable-without-using':
     'A C# stream, connection or other IDisposable is created without using, so an exception leaks it.',
+  'db-pool-client-not-released':
+    'A locally checked-out database connection can leave its scope without being released.',
   'discarded-error-result': 'A call discards a typed Either or Result that can carry a failure as a value.',
   'drizzle-unfiltered-write': 'A Drizzle update or delete executes without an effective where clause.',
   'drizzle-write-preflight': 'A separate existence check before a Drizzle write can race with another request.',
@@ -286,8 +288,6 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'python-swallowed-exception': 'A Python except block only passes, so the failure is dropped silently.',
   'query-runner-not-released':
     'A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.',
-  'db-pool-client-not-released':
-    'A locally checked-out database connection can leave its scope without being released.',
   'react-async-effect-callback':
     'An async function is passed to useEffect, so its promise is treated as the cleanup function and its errors go unhandled.',
   'react-effect-sets-state-every-render':
