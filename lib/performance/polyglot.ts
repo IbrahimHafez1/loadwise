@@ -31,6 +31,77 @@ const configByPillar = {
 const extensions = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const excludedDirectories =
   '!**/{node_modules,dist,build,coverage,.next,.nuxt,.venv,venv,__pycache__,.cache,.turbo,target,vendor,.worktrees}';
+const excludedDirectoryNames = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.cache',
+  '.turbo',
+  'target',
+  'vendor',
+  '.worktrees',
+]);
+
+type IgnoreCheck = (fileBase: string, file: string) => boolean;
+
+async function collectNonIgnoredDirectory(
+  directory: string,
+  isIgnored: IgnoreCheck,
+): Promise<{ items: string[]; allKept: boolean }> {
+  const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+  const items: string[] = [];
+  let allKept = true;
+  for (const entry of entries) {
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (excludedDirectoryNames.has(entry.name)) continue;
+      if (isIgnored(process.cwd(), fullPath) || isIgnored(process.cwd(), path.join(fullPath, '__loadwise_probe__'))) {
+        allKept = false;
+        continue;
+      }
+      const nested = await collectNonIgnoredDirectory(fullPath, isIgnored);
+      if (!nested.allKept) allKept = false;
+      items.push(...nested.items);
+      continue;
+    }
+    if (!entry.isFile() || !extensions.has(path.extname(entry.name).toLowerCase())) continue;
+    if (isIgnored(process.cwd(), fullPath)) {
+      allKept = false;
+      continue;
+    }
+    items.push(fullPath);
+  }
+  return allKept ? { items: [directory], allKept: true } : { items, allKept: false };
+}
+
+async function applyIgnoreFilter(
+  inputs: Set<string>,
+  explicitFiles: Set<string>,
+  isIgnored: IgnoreCheck | undefined,
+): Promise<{ inputs: Set<string>; explicitFiles: Set<string> }> {
+  if (!isIgnored) return { inputs, explicitFiles };
+  const filteredInputs = new Set<string>();
+  const filteredExplicit = new Set<string>();
+  for (const input of inputs) {
+    if (explicitFiles.has(input)) {
+      if (!isIgnored(process.cwd(), input)) {
+        filteredInputs.add(input);
+        filteredExplicit.add(input);
+      }
+      continue;
+    }
+    const collected = await collectNonIgnoredDirectory(input, isIgnored);
+    for (const item of collected.items) filteredInputs.add(item);
+  }
+  return { inputs: filteredInputs, explicitFiles: filteredExplicit };
+}
 
 async function retryRules(configPath: string, language: string) {
   const name = language.toLowerCase();
@@ -160,9 +231,15 @@ async function finalizePolyglotFindings(
   });
 }
 
-async function scanPolyglot(configPath: string, paths: readonly string[]): Promise<PolyglotScan> {
+async function scanPolyglot(
+  configPath: string,
+  paths: readonly string[],
+  isIgnored?: IgnoreCheck,
+): Promise<PolyglotScan> {
   if (!paths.length) throw new Error('Pass at least one source file or directory to polyglot.');
-  const { inputs, explicitFiles } = await resolveInputs(paths);
+  const resolved = await resolveInputs(paths);
+  const { inputs, explicitFiles } = await applyIgnoreFilter(resolved.inputs, resolved.explicitFiles, isIgnored);
+  if (!inputs.size) return { scannedFiles: 0, skippedFiles: 0, findings: [] };
   const binary = await resolveAstGrepBinary();
   if (!binary) {
     const reason =
@@ -237,8 +314,9 @@ async function scanPolyglot(configPath: string, paths: readonly string[]): Promi
 async function checkPolyglot(
   paths: readonly string[],
   pillar: keyof typeof configByPillar = 'performance',
+  isIgnored?: IgnoreCheck,
 ): Promise<PolyglotScan> {
-  return scanPolyglot(configByPillar[pillar], paths);
+  return scanPolyglot(configByPillar[pillar], paths, isIgnored);
 }
 
 export { checkPolyglot, scanPolyglot };
