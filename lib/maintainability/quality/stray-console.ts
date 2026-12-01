@@ -63,8 +63,28 @@ function statementDeclaresName(statement: ts.Statement, target: string): boolean
   return false;
 }
 
+// `var` is hoisted to the enclosing function or file, even from a nested block.
+function declaresHoistedVar(scope: Node, target: string): boolean {
+  const visit = (node: Node): boolean => {
+    if (ts.isFunctionLike(node)) return false;
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isVariableDeclarationList(node.parent) &&
+      !(node.parent.flags & ts.NodeFlags.BlockScoped) &&
+      bindingHasName(node.name, target)
+    ) {
+      return true;
+    }
+    return ts.forEachChild(node, visit) ?? false;
+  };
+  return ts.forEachChild(scope, visit) ?? false;
+}
+
 function hasLocalConsoleBinding(node: Node): boolean {
   for (let current: Node | undefined = node.parent; current; current = current.parent) {
+    if ((ts.isFunctionLike(current) || ts.isSourceFile(current)) && declaresHoistedVar(current, 'console')) {
+      return true;
+    }
     if (
       (ts.isBlock(current) || ts.isSourceFile(current)) &&
       current.statements.some((s) => statementDeclaresName(s, 'console'))

@@ -354,10 +354,16 @@ test('skips locally constructed or parameter-bound Console instances while flagg
     'export function serveOrder(message: string) {',
     '  console.log(message);',
     '}',
+    'export function writeHoisted(output: Writable, message: string) {',
+    '  {',
+    '    var console = new Console(output);',
+    '  }',
+    '  console.log(message);',
+    '}',
   ].join('\n');
   const findings = check(root, 'src/server/orders.ts', source);
   assert.deepEqual(
-    findings.map((finding) => finding.line),
-    [11],
+    findings.map((finding) => [finding.ruleId, finding.line]),
+    [['stray-console', 11]],
   );
 });
