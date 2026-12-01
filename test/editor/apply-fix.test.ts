@@ -137,6 +137,14 @@ test('fixes that each add names to one import line compose in any order', () => 
   assert.equal(reversed.split('\n')[0], "import { eq, sql, ne, or } from 'drizzle-orm';");
 });
 
+test('the first binding in an empty named import never gets a leading comma', () => {
+  const change = { file: 'source.ts', line: 1, before: "import {} from 'pkg';", after: "import { name } from 'pkg';" };
+  for (const source of [change.before, "import {   } from 'pkg';"]) {
+    assert.equal(applyChangesToText(source, [change]).text, change.after);
+  }
+  assert.equal(applyChangesToText("import { other } from 'pkg';", [change]).text, "import { other, name } from 'pkg';");
+});
+
 test('an import merge never targets another module or an import missing the original names', () => {
   const original = "import { eq } from 'drizzle-orm';";
   const change = { file: 'source.ts', line: 1, before: original, after: "import { eq, ne } from 'drizzle-orm';" };

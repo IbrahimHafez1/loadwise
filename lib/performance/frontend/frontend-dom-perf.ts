@@ -388,6 +388,14 @@ function heavyBarrelOf(moduleName: string, clause: ImportClause): HeavyBarrel | 
 function checkHeavyBarrelImport(node: ImportDeclaration, context: PerformanceRuleContext): void {
   const clause = node.importClause;
   if (!clause || clause.isTypeOnly || !ts.isStringLiteralLike(node.moduleSpecifier)) return;
+  if (
+    clause.namedBindings &&
+    ts.isNamedImports(clause.namedBindings) &&
+    clause.namedBindings.elements.length &&
+    !clause.name &&
+    clause.namedBindings.elements.every((specifier) => specifier.isTypeOnly)
+  )
+    return;
   const barrel = heavyBarrelOf(node.moduleSpecifier.text, clause);
   if (!barrel || !isClientModule(node.getSourceFile())) return;
   context.report(

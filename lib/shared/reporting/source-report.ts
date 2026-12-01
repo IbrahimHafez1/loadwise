@@ -73,6 +73,7 @@ async function printResult(
     options: values.baselineOptions ?? {},
     pillar: 'security',
     findings: result.findings,
+    skippedFiles: result.skippedFiles,
     projectRoot: values.projectDirectory,
     absoluteFileOf: (finding: Finding) => path.resolve(finding.file ?? ''),
     idRoot,

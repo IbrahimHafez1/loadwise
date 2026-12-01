@@ -207,9 +207,10 @@ function splitTopLevelCommas(tokens: MysqlToken[]): MysqlToken[][] {
   const groups: MysqlToken[][] = [[]];
   let depth = 0;
   for (const token of tokens) {
-    if (token.value === '(') depth += 1;
-    else if (token.value === ')') depth -= 1;
-    if (token.value === ',' && depth === 0) groups.push([]);
+    const punctuation = token.type === 'punct' ? token.value : undefined;
+    if (punctuation === '(') depth += 1;
+    else if (punctuation === ')') depth -= 1;
+    if (punctuation === ',' && depth === 0) groups.push([]);
     else groups[groups.length - 1].push(token);
   }
   return groups.filter((group) => group.length > 0);
@@ -283,22 +284,45 @@ function describeAlterAction(tokens: MysqlToken[]): AlterAction {
 }
 
 function isStatementOption(actionTokens: MysqlToken[]): boolean {
-  return ['ALGORITHM', 'LOCK'].includes(actionTokens[0].upper);
+  return actionTokens[0].type === 'word' && ['ALGORITHM', 'LOCK'].includes(actionTokens[0].upper);
+}
+
+function alterTableName(tokens: MysqlToken[]): QualifiedName | null {
+  const position = skipWords(tokens, 1, new Set(['ONLINE', 'IGNORE']));
+  if (tokens[position]?.upper !== 'TABLE') return null;
+  return readQualifiedName(tokens, skipIfClause(tokens, position + 1));
+}
+
+function topLevelTokens(tokens: MysqlToken[]): MysqlToken[] {
+  let depth = 0;
+  return tokens.filter((token) => {
+    if (token.type === 'punct' && token.value === ')') depth--;
+    const atTop = depth === 0;
+    if (token.type === 'punct' && token.value === '(') depth++;
+    return atTop;
+  });
+}
+
+function mysqlOptionTokens(tokens: MysqlToken[]): MysqlToken[] {
+  if (tokens[0]?.upper !== 'ALTER') return topLevelTokens(tokens);
+  const name = alterTableName(tokens);
+  if (!name) return [];
+  return splitTopLevelCommas(tokens.slice(name.next)).filter(isStatementOption).flat();
 }
 
 function recognizeAlterTable(tokens: MysqlToken[]): AlterTableStatement | null {
-  const position = skipWords(tokens, 1, new Set(['ONLINE', 'IGNORE']));
-  if (tokens[position]?.upper !== 'TABLE') return null;
-  const name = readQualifiedName(tokens, skipIfClause(tokens, position + 1));
+  const name = alterTableName(tokens);
   if (!name) return null;
-  const actionGroups = splitTopLevelCommas(tokens.slice(name.next)).filter((group) => !isStatementOption(group));
+  const groups = splitTopLevelCommas(tokens.slice(name.next));
+  const options = groups.filter(isStatementOption).flat();
+  const actionGroups = groups.filter((group) => !isStatementOption(group));
   return {
     kind: 'alter-table',
     table: name.table,
     schema: name.schema,
     actions: actionGroups.map((group) => ({ ...describeAlterAction(group), start: group[0].start })),
-    algorithm: readOptionValue(tokens, 'ALGORITHM'),
-    lock: readOptionValue(tokens, 'LOCK'),
+    algorithm: readOptionValue(options, 'ALGORITHM'),
+    lock: readOptionValue(options, 'LOCK'),
   };
 }
 
@@ -314,14 +338,15 @@ function recognizeCreateIndex(tokens: MysqlToken[]): CreateIndexStatement | null
   const onPosition = tokens.findIndex((token, tokenIndex) => tokenIndex > position && token.upper === 'ON');
   const name = onPosition === -1 ? null : readQualifiedName(tokens, onPosition + 1);
   if (!name) return null;
+  const options = topLevelTokens(tokens.slice(name.next));
   return {
     kind: 'create-index',
     index,
     table: name.table,
     schema: name.schema,
     unique: modifiers.includes('UNIQUE'),
-    algorithm: readOptionValue(tokens, 'ALGORITHM'),
-    lock: readOptionValue(tokens, 'LOCK'),
+    algorithm: readOptionValue(options, 'ALGORITHM'),
+    lock: readOptionValue(options, 'LOCK'),
   };
 }
 
@@ -406,4 +431,4 @@ function parseMysqlStatements(text: string): MysqlStatement[] {
   });
 }
 
-export { parseMysqlStatements, splitStatementRanges, tokenizeRange };
+export { parseMysqlStatements, splitStatementRanges, tokenizeRange, mysqlOptionTokens };

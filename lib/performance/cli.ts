@@ -81,8 +81,7 @@ async function runPolyglot(
   if (!positionals.length) throw new Error('Pass at least one file or directory to polyglot.');
   const result = await (await import('./polyglot.js')).checkPolyglot(positionals, pillar);
   const settings = loadSettings({ directory: process.cwd(), explicit: values['loadwise-config'] });
-  // The polyglot scan reports skippedFiles as a count, which printing never reads but the JSON
-  // output keeps.
+  // The renderer checks skipped-file arrays for exit status. Successful polyglot JSON retains its numeric zero.
   const printable: Omit<PolyglotScan, 'skippedFiles'> = result;
   const code = await printResult(printable, { ...values, ignore: [], settings, sourcePillar: pillar });
   notifyEditor(positionals.length === 1 ? positionals[0] : process.cwd());

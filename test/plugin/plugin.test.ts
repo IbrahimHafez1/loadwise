@@ -51,7 +51,7 @@ function runHook(root: string, relativeFile: string, environment: NodeJS.Process
   const input = JSON.stringify({
     cwd: root,
     tool_name: 'Edit',
-    tool_input: { file_path: path.join(root, relativeFile) },
+    tool_input: { file_path: path.resolve(root, relativeFile) },
   });
   return spawnSync(process.execPath, [hookScript], {
     input,
@@ -117,6 +117,47 @@ test('the slash command reviews candidates before targeted fixes and checks alre
   );
   assert.match(command, /command the user already ran, inspect every applied hunk/);
   assert.match(command, /review-marked and manual findings even when none are manual/);
+});
+
+test('an unreadable optional Angular marker leaves the ordinary source checks active', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const probe = path.join(root, 'deny-marker.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+    const fs = require('node:fs');
+    const read = fs.readFileSync;
+    fs.readFileSync = function(file, ...args) {
+      if (file === ${JSON.stringify(path.join(root, 'src/a.ts'))}) throw Error('marker unreadable');
+      return read.call(this, file, ...args);
+    };`,
+  );
+  const result = runHook(root, 'src/a.ts', {
+    NODE_OPTIONS: '--require ' + JSON.stringify(probe.replaceAll('\\', '/')),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).reason, /#abc123 array-repeated-find/);
+});
+
+test('the edit hook reports missing image text in Angular inline templates from TypeScript files', (context) => {
+  const cli = path.join(repositoryRoot, 'dist/bin/loadwise.js');
+  const root = makeProject(
+    context,
+    `
+    if (process.argv[2] === 'a11y') {
+      const result = require('node:child_process').spawnSync(process.execPath, [${JSON.stringify(cli)}, ...process.argv.slice(2)], {stdio: 'inherit'});
+      process.exit(result.status);
+    }
+    console.log(JSON.stringify({findings: []}));
+  `,
+  );
+  const component = (template: string) =>
+    "import { Component } from '@angular/core';\n@Component({template: '" + template + "'})\nexport class Icon {}\n";
+  const file = path.join(root, 'src/a.ts');
+  fs.writeFileSync(file, component('<img src="icon">'));
+  assert.match(runHook(root, 'src/a.ts').stdout, /a11y-img-missing-alt/);
+  fs.writeFileSync(file, component('<img src="icon" alt="Icon">'));
+  assert.equal(runHook(root, 'src/a.ts').stdout, '');
 });
 
 test('a non-TS/JS file is skipped silently', (context) => {
@@ -210,4 +251,28 @@ test('a crashing loadwise and invalid stdin both exit 0 silently', (context) => 
   const garbage = spawnSync(process.execPath, [hookScript], { input: 'not json', encoding: 'utf8' });
   assert.equal(garbage.status, 0);
   assert.equal(garbage.stdout, '');
+});
+
+test('the edit hook resolves equivalent workspace and file paths without following links outside the project', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const links = makeProject(context);
+  const alias = path.join(links, 'alias');
+  fs.symlinkSync(root, alias, 'junction');
+  for (const [cwd, file] of [
+    [alias, path.join(root, 'src/a.ts')],
+    [root, path.join(alias, 'src/a.ts')],
+  ]) {
+    assert.match(runHook(cwd, file).stdout, /#abc123/);
+  }
+  const outside = makeProject(context, FAKE_WITH_FINDINGS);
+  fs.symlinkSync(outside, path.join(root, 'external'), 'junction');
+  assert.equal(runHook(root, 'external/src/a.ts').stdout, '');
+
+  const dependency = path.join(root, 'node_modules', 'nested');
+  fs.mkdirSync(path.join(dependency, 'src'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'src/a.ts'), path.join(dependency, 'src/a.ts'));
+  fs.mkdirSync(path.join(dependency, 'node_modules/.bin'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'node_modules/.bin/loadwise'), path.join(dependency, 'node_modules/.bin/loadwise'));
+  fs.symlinkSync(dependency, path.join(links, 'dependency'), 'junction');
+  assert.equal(runHook(root, path.join(links, 'dependency/src/a.ts')).stdout, '');
 });

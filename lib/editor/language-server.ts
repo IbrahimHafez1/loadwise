@@ -3,7 +3,7 @@
 // lenses over the Language Server Protocol on stdin and stdout.
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { packageManifest } from '../shared/package-root.js';
+import { packageManifest, packagePath } from '../shared/package-root.js';
 import {
   CodeActionKind,
   CodeLensRefreshRequest,
@@ -32,7 +32,7 @@ import { createEditorDocument, readDiskDocument } from './editor-document.js';
 import { createScanSession } from './scan-session.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
-import { isInside } from './workspace-paths.js';
+import { isInside, isRealPathInside } from './workspace-paths.js';
 import type { PublishedFinding } from './diagnostics.js';
 import type { EditorDocument } from './editor-document.js';
 import type { FixWorkspace } from './fix-edits.js';
@@ -63,7 +63,7 @@ export interface ServerContext {
 }
 
 const usage = 'Usage: loadwise lsp [--stdio]';
-const defaultCli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+const defaultCli = packagePath('dist/bin/loadwise.js');
 const severities = new Set(['default', 'error', 'warning', 'information', 'hint']);
 const defaultSettings: LoadwiseSettings = { enabled: true, project: '', cli: '', severity: 'default', codeLens: true };
 // Only these change what the checkers report; severity and code lenses only change how it is shown.
@@ -134,6 +134,7 @@ function serverCapabilities(): InitializeResult['capabilities'] {
 
 function startServer(connection: Connection): void {
   const documents = new TextDocuments(TextDocument);
+  let openSnapshots = new WeakMap<TextDocument, EditorDocument>();
   const openUris = new Map<string, string>();
   const savedVersions = new Map<string, number>();
   const pendingDiskChecks = new Map<string, number>();
@@ -156,19 +157,26 @@ function startServer(connection: Connection): void {
     const uri = openUris.get(key);
     const open = uri === undefined ? undefined : documents.get(uri);
     if (!open) return readDiskDocument(filename);
+    const previous = openSnapshots.get(open);
+    const dirty = savedVersions.get(key) !== open.version;
+    if (previous?.version === open.version && previous.isDirty === dirty) return previous;
     const text = open.getText();
     const initialVersion = pendingDiskChecks.get(key);
     if (initialVersion !== undefined) {
       pendingDiskChecks.delete(key);
-      if (initialVersion === open.version && readDiskDocument(filename)?.getText() === text) {
-        savedVersions.set(key, initialVersion);
+      if (initialVersion === open.version) {
+        const owner = folderFor(filename);
+        const saved = owner && isRealPathInside(owner.root, filename) ? readDiskDocument(filename) : undefined;
+        if (saved?.getText() === text) savedVersions.set(key, initialVersion);
       }
     }
-    return createEditorDocument(filename, text, {
+    const snapshot = createEditorDocument(filename, text, {
       languageId: open.languageId,
       version: open.version,
       isDirty: savedVersions.get(key) !== open.version,
     });
+    openSnapshots.set(open, snapshot);
+    return snapshot;
   }
   function uriFor(filename: string): string {
     return openUris.get(fileKey(filename)) ?? pathToFileURL(filename).href;
@@ -236,6 +244,7 @@ function startServer(connection: Connection): void {
     }
     refreshCodeLenses();
   }
+  const maxDirtySnapshotBytes = 4 * 1024 * 1024;
   function republish(folder: FolderState): void {
     const settings = settingsFor(folder);
     // One read per file for the whole report, however many findings it has.
@@ -245,12 +254,19 @@ function startServer(connection: Connection): void {
       if (!read.has(key)) read.set(key, documentFor(filename));
       return read.get(key);
     };
+    const saved = new Map<string, EditorDocument | undefined>();
+    const savedDocumentFor = (filename: string) => {
+      const key = fileKey(filename);
+      if (!saved.has(key)) saved.set(key, readDiskDocument(filename, maxDirtySnapshotBytes));
+      return saved.get(key);
+    };
     folder.entries = [...folder.session.reports()].flatMap(({ source, findings }) =>
       buildDiagnostics(folder.root, source, findings, {
         // A nested folder's own dismissal file decides for its files.
         isDismissed: (entry) => (folderFor(entry.file) ?? folder).dismissals.has(entry),
         severity: settings.severity,
         documentFor: cachedDocumentFor,
+        savedDocumentFor,
         uriFor,
       }),
     );
@@ -309,7 +325,10 @@ function startServer(connection: Connection): void {
         settings: () => settingsFor(folder),
         log: (text) => connection.console.info(text),
         logError: (text) => connection.console.error(text),
-        onReports: () => republish(folder),
+        onReports: () => {
+          openSnapshots = new WeakMap();
+          republish(folder);
+        },
         onStatus: updateProgress,
       }),
     };
@@ -466,12 +485,12 @@ function startServer(connection: Connection): void {
     const filename = filenameOf(textDocument.uri);
     const document = filename === undefined ? undefined : documentFor(filename);
     if (!document) return null;
-    const hover = hoverFor(document, findings, position);
+    const folder = folderFor(document.filename);
+    if (!folder) return null;
+    const hover = hoverFor(document, findings, position, folder.root);
     return hover ? { contents: { kind: 'markdown', value: hover.markdown }, range: hover.range } : null;
   });
-  connection.onCodeAction(({ textDocument, range, context: actionContext }) =>
-    codeActions(entriesFor(textDocument.uri), range, actionContext.only, textDocument.uri, fixWorkspace()),
-  );
+  connection.onCodeAction((params) => codeActions(entriesFor(params.textDocument.uri), params, fixWorkspace()));
   connection.onCodeLens(({ textDocument }) => {
     const filename = filenameOf(textDocument.uri);
     const folder = filename === undefined ? undefined : folderFor(filename);

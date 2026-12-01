@@ -145,13 +145,13 @@ test('a map callback that reads the array argument keeps the receiver taint', ()
   assert.equal(routeLines(placeholders, 'command-injection').length, 0);
 });
 
-test('a negated character class holding a slash does not prove a file name has no separator', () => {
+test('separator character classes do not exclude dot-only path components', () => {
   const negated =
     'const name = String(req.query.name); if (/[^a-z/]/.test(name)) return; fs.readFileSync(path.join("/srv", name));';
   assert.equal(routeLines(negated, 'path-traversal').length, 1);
   // `String.raw` keeps both backslashes, so the fixture's regex is the valid `/[/\\]/`.
   const positive = String.raw`const name = String(req.query.name); if (/[/\\]/.test(name)) return; fs.readFileSync(path.join("/srv", name));`;
-  assert.equal(routeLines(positive, 'path-traversal').length, 0);
+  assert.deepEqual(routeLines(positive, 'path-traversal'), [6]);
 });
 
 test('an allowlist guard on an outer binding does not cover a shadowing inner binding', () => {

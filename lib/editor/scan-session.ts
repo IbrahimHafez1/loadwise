@@ -15,6 +15,7 @@ import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
+import { isRecord } from '../shared/system/is-record.js';
 import type { Finding } from '../shared/types.js';
 
 /** The `loadwise` settings of one workspace folder. */
@@ -138,12 +139,24 @@ async function firstExisting(root: string, names: readonly string[]): Promise<st
   for (const name of names) if (await exists(path.join(root, name))) return name;
 }
 
+function parseFindings(stdout: string): Finding[] {
+  const report: { findings?: unknown } | null = JSON.parse(stdout);
+  if (
+    !Array.isArray(report?.findings) ||
+    !report.findings.every(
+      (item: unknown) => isRecord(item) && typeof item.ruleId === 'string' && typeof item.message === 'string',
+    )
+  )
+    throw new Error('Checker returned an invalid findings report.');
+  return report.findings;
+}
+
 async function readFindings(
   script: string,
   args: readonly string[],
   cwd: string,
   signal: AbortSignal,
-): Promise<Finding[]> {
+): Promise<{ findings: Finding[]; coverageNote?: string }> {
   const options: ExecFileOptionsWithStringEncoding = {
     cwd,
     signal,
@@ -157,13 +170,22 @@ async function readFindings(
     ({ stdout } = await run(process.execPath, [script, ...args, '--json'], options));
   } catch (error) {
     const failure = execFailureOf(error);
-    // Exit code 1 means findings met the exit threshold; the report is still complete.
+    if (failure.code === 2) {
+      // Exit 2 can mean partial coverage or a failed invocation. Only a valid report is usable.
+      try {
+        return {
+          findings: parseFindings(failure.stdout ?? ''),
+          coverageNote: failure.stderr?.trim() || 'The checker reported incomplete coverage.',
+        };
+      } catch (parseError) {
+        throw new Error(failure.stderr?.trim() || messageOf(parseError), { cause: error });
+      }
+    }
+    // Exit 1 means findings met the exit threshold; the report is complete.
     if (failure.code !== 1) throw new Error(failure.stderr?.trim() || failure.message, { cause: error });
     stdout = failure.stdout ?? '';
   }
-  const report: { findings?: unknown } = JSON.parse(stdout);
-  if (!Array.isArray(report.findings)) throw new Error('Checker returned an invalid findings report.');
-  return report.findings;
+  return { findings: parseFindings(stdout) };
 }
 
 // A project setting is used only when it stays inside the folder and cannot be read as a flag.
@@ -322,8 +344,9 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     if (!task.args) return clear(task.id);
     if (!path.isAbsolute(script)) throw new Error('The loadwise.cli setting must be an absolute path.');
     if (task.watchProject !== undefined) return ensureWatch(script, task.watchProject, restart);
-    const findings = await readFindings(script, task.args, root, scanSignal);
+    const { findings, coverageNote } = await readFindings(script, task.args, root, scanSignal);
     if (scanSignal.aborted || disposed.signal.aborted) return;
+    if (coverageNote) logError(task.id, coverageNote);
     show(
       task.id,
       task.source,

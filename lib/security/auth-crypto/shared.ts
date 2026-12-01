@@ -116,7 +116,9 @@ function referencesOf(identifier: Identifier, scope: Node, checker: CheckerAdapt
       ts.isIdentifier(node) &&
       node !== identifier &&
       node.text === identifier.text &&
-      checker.getSymbolAtLocation(node) === symbol
+      (ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node)) === symbol
     )
       references.push(node);
     ts.forEachChild(node, visit);
