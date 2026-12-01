@@ -218,7 +218,31 @@ test('react-effect-sets-state-every-render ignores updaters that settle on the c
     ),
     [],
   );
-  assert.deepEqual(ruleIds(stateView('useEffect(() => { setReady((previous) => !previous); });')), loopRule);
+  assert.deepEqual(ruleIds(stateView('useEffect(() => { setReady((previous) => !!previous); });')), []);
+  assert.deepEqual(ruleIds(stateView('useEffect(() => { setReady((previous) => !true); });')), []);
+  const toggleSource = stateView('useEffect(() => { setReady((previous) => !previous); });');
+  const toggleLine = toggleSource.split('\n').findIndex((text) => text.includes('setReady((previous)'));
+  const toggleFindings = withProgram(
+    'export {};',
+    { ...packages, 'view.tsx': toggleSource },
+    (program) => {
+      assert.ok(program.getSourceFiles);
+      const sourceFile = program.getSourceFiles().find((file) => file.fileName.endsWith('view.tsx'));
+      assert.ok(sourceFile);
+      return checkReactBugs(sourceFile, 'view.tsx', program.getTypeChecker());
+    },
+    options,
+  );
+  assert.deepEqual(
+    toggleFindings.map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+    [
+      {
+        ruleId: loopRule[0],
+        line: toggleLine + 1,
+        column: toggleSource.split('\n')[toggleLine].indexOf('setReady') + 1,
+      },
+    ],
+  );
   assert.deepEqual(ruleIds(stateView('useEffect(() => { setReady((previous) => !previous); }, [ready]);')), []);
 });
 
