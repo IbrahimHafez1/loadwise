@@ -183,6 +183,13 @@ test('jwt-weak-secret-literal: treats NestJS JwtService string payloads as paylo
     ),
     [],
   );
+  assert.deepEqual(
+    scan(
+      'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService) { return jwt.sign({}, { secret: "short", ["sec" + "ret"]: "A9vK2mQ7xR4pL8nT6zW3cH5jB0dF1sYg" }); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
 });
 
 test('jwt-weak-secret-literal: allows env vars, PEM keys, and strong 32+ char secrets', () => {
