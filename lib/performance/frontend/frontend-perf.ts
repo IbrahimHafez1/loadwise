@@ -11,7 +11,8 @@
 // frontend-render-perf.ts adds react-component-defined-in-component and angular-ngfor-missing-trackby.
 // Every rule rests on where a name comes from (its import), never on the name alone.
 import { ts } from '../engine/compiler.js';
-import { effectCleanup, effectDisposes, mayExit, releases, type EffectCleanup } from './effect-cleanup.js';
+import { effectCleanup, effectDisposes, releases, type EffectCleanup } from './effect-cleanup.js';
+import { angularTeardown, subscriptionField, thisField, type AngularTeardown } from './angular-teardown.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { declaredInPackage, initializerOf, packageOf, propertyName } from '../schema/ts-helpers.js';
 import { checkComponentInComponent, checkNgForTrackBy, isFunctionNode } from './frontend-render-perf.js';
@@ -91,12 +92,6 @@ const ON_PUSH_REASON =
 
 type SubscriptionKind = 'endless' | 'unknown';
 type OperatorEffect = 'complete' | 'flatten';
-interface AngularTeardown {
-  subscriptions: Set<string>;
-  notifiers: Set<string>;
-  ownedNotifiers: Set<string>;
-}
-
 interface Leak {
   label: string;
   release: string;
@@ -511,49 +506,6 @@ function checkAngularChangeDetection(classNode: ClassDeclaration, context: Perfo
     'This Angular `@Component` uses the default change detection strategy, re-checking the entire component subtree on every browser event. Set `changeDetection: ChangeDetectionStrategy.OnPush` where inputs are immutable or driven by observables/signals.',
     ON_PUSH_REASON,
   );
-}
-
-function thisField(expression: Expression | undefined): string | undefined {
-  return expression &&
-    ts.isPropertyAccessExpression(expression) &&
-    expression.expression.kind === ts.SyntaxKind.ThisKeyword
-    ? expression.name.text
-    : undefined;
-}
-
-function subscriptionField(call: CallExpression): string | undefined {
-  const parent = call.parent;
-  if (ts.isPropertyDeclaration(parent) && parent.initializer === call) return propertyName(parent);
-  if (ts.isBinaryExpression(parent) && parent.right === call && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    return thisField(parent.left);
-}
-
-function angularTeardown(classNode: ClassDeclaration, checker: CheckerAdapter): AngularTeardown {
-  const teardown: AngularTeardown = { subscriptions: new Set(), notifiers: new Set(), ownedNotifiers: new Set() };
-  for (const member of classNode.members) {
-    if (
-      ts.isPropertyDeclaration(member) &&
-      member.initializer &&
-      ts.isNewExpression(member.initializer) &&
-      importedName(member.initializer.expression, checker, ['rxjs'])?.endsWith('Subject')
-    ) {
-      const field = propertyName(member);
-      if (field) teardown.ownedNotifiers.add(field);
-    }
-    if (!ts.isMethodDeclaration(member) || propertyName(member) !== 'ngOnDestroy') continue;
-    for (const statement of member.body?.statements ?? []) {
-      const expression =
-        ts.isExpressionStatement(statement) || ts.isReturnStatement(statement) ? statement.expression : undefined;
-      if (expression && ts.isCallExpression(expression) && ts.isPropertyAccessExpression(expression.expression)) {
-        const callee = expression.expression;
-        const field = thisField(callee.expression);
-        if (field && callee.name.text === 'unsubscribe') teardown.subscriptions.add(field);
-        if (field && callee.name.text === 'next') teardown.notifiers.add(field);
-      }
-      if (mayExit(statement)) break;
-    }
-  }
-  return teardown;
 }
 
 function checkAngularClass(classNode: ClassDeclaration, context: PerformanceRuleContext) {
