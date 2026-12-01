@@ -76,7 +76,10 @@ function manifestSelectors(fields: Manifest | undefined, keys: readonly (keyof M
 
 const nonRegistryRange = /^(?:link|file|workspace|portal|git|github|https?):/;
 
-function resolveYarnTarget(parsed: { name: string; range: string }): { name: string; patched: boolean } | undefined {
+function resolveYarnTarget(parsed: {
+  name: string;
+  range: string;
+}): { name: string; patched: boolean; source?: string } | undefined {
   if (parsed.range.startsWith('patch:')) {
     const locator = parsed.range.slice('patch:'.length).split('#')[0];
     let decoded = locator;
@@ -89,7 +92,7 @@ function resolveYarnTarget(parsed: { name: string; range: string }): { name: str
     if (!inner) return undefined;
     const innerRange = inner.range.replace(/^npm:/, '');
     if (nonRegistryRange.test(innerRange) || innerRange.startsWith('patch:')) return undefined;
-    return { name: inner.name, patched: true };
+    return { name: inner.name, patched: true, source: descriptor(inner.name, innerRange) };
   }
   if (nonRegistryRange.test(parsed.range)) return undefined;
   const aliasTarget = parsed.range.startsWith('npm:') ? packageSelector(parsed.range.slice(4)) : undefined;
@@ -117,10 +120,21 @@ export function yarnPackages(text: string, root: string, manifest: YarnManifest 
   const development = reachable(devRoots, bySelector);
   // Classic lockfiles omit workspace declarations, so a root dev pin may also serve a workspace.
   const complete = production.complete && !(manifest?.workspaces && !/^__metadata:/m.test(text));
+  const patchSources = new Set<string>();
+  for (const entry of entries) {
+    const parsed = packageSelector(entry.selectors[0]);
+    const source = parsed && entry.version ? resolveYarnTarget(parsed)?.source : undefined;
+    if (source) patchSources.add(source);
+  }
+  const referencedSelectors = new Set([...declaredSelectors, ...entries.flatMap((entry) => entry.dependencies)]);
+  // Berry keeps the unpatched base entry only as the patch's source; it is not installed unless something else uses it.
+  const isPatchSourceOnly = (entry: YarnEntry) =>
+    entry.selectors.some((selector) => patchSources.has(selector.replace(/@npm:/, '@'))) &&
+    !entry.selectors.some((selector) => referencedSelectors.has(selector.replace(/@npm:/, '@')));
   return entries.flatMap((entry) => {
     const parsed = packageSelector(entry.selectors[0]);
     const target = parsed && entry.version ? resolveYarnTarget(parsed) : undefined;
-    if (!target) return [];
+    if (!target || (!target.patched && isPatchSourceOnly(entry))) return [];
     const names = entry.selectors.flatMap((selector) => {
       const declared = packageSelector(selector);
       return declared && declaredSelectors.has(descriptor(declared.name, declared.range)) ? [declared.name] : [];

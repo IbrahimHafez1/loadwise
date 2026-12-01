@@ -1028,11 +1028,54 @@ test('Yarn Berry patch: protocol retains qualified coverage without replacement 
 
   const { findings } = await scanDependencies(
     root,
-    scanOptionsFor(context, { 'lodash@4.17.20': [vulnerability('GHSA-patch')] }),
+    scanOptionsFor(context, {
+      'lodash@4.17.20': [
+        vulnerability('GHSA-patch', {
+          affected: [
+            {
+              package: { ecosystem: 'npm', name: 'lodash' },
+              ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.17.21' }] }],
+            },
+          ],
+        }),
+      ],
+    }),
   );
   assert.equal(findings.length, 1);
   const [finding] = findings;
   assert.equal(finding.contextualReason, 'patched via Yarn patch: protocol');
   assert.match(finding.message, /Patched via Yarn patch: protocol/);
   assert.doesNotMatch(finding.message, /yarn add|resolutions/);
+});
+
+test('Yarn Berry patch: source entry keeps patched qualification unless a separate use installs it unpatched', (context) => {
+  const patchRange = 'patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch';
+  const lockFor = (baseKey: string) =>
+    [
+      '__metadata:',
+      '  version: 8',
+      '',
+      `"lodash@${patchRange}":`,
+      '  version: 4.17.20',
+      `  resolution: "lodash@${patchRange}"`,
+      '',
+      `"${baseKey}":`,
+      '  version: 4.17.20',
+      '  resolution: "lodash@npm:4.17.20"',
+      '',
+    ].join('\n');
+  const sourceOnly = project(context, {
+    'package.json': JSON.stringify({ dependencies: { lodash: patchRange } }),
+    'yarn.lock': lockFor('lodash@npm:4.17.20'),
+  });
+  assert.equal(packagesOf(sourceOnly)['lodash@4.17.20'].patched, true);
+
+  const alsoUnpatched = project(context, {
+    'package.json': JSON.stringify({ dependencies: { lodash: patchRange, other: '^1.0.0' } }),
+    'yarn.lock': lockFor('lodash@npm:4.17.20').replace(
+      '__metadata:',
+      '__metadata:\n  version: 8\n\n"other@^1.0.0":\n  version: 1.0.0\n  dependencies:\n    lodash: "npm:4.17.20"\n#',
+    ),
+  });
+  assert.notEqual(packagesOf(alsoUnpatched)['lodash@4.17.20'].patched, true);
 });
