@@ -287,7 +287,7 @@ test('the edit hook formats fix suggestions with spaces and apostrophes safely o
   fs.mkdirSync(spacedDir, { recursive: true });
   const target = path.join(spacedDir, "O'Brien.ts");
   fs.writeFileSync(target, 'const x = 1;\n');
-  const out = runHook(root, target).stdout;
+  const out = JSON.parse(runHook(root, target).stdout).reason;
   assert.match(out, /#abc123/);
   const match = /npx loadwise perf (.+?) --fix --only abc123/.exec(out);
   assert.ok(match, `expected fix command in output: ${out}`);
