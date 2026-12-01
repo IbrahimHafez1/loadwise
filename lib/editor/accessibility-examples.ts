@@ -63,7 +63,7 @@ const examples: Record<string, AccessibilityExample> = {
   'a11y-img-missing-alt': {
     jsx: { before: '<img src={logo} />', code: '<img src={logo} alt="Company logo" />' },
     html: { before: '<img src="logo.png">', code: '<img src="logo.png" alt="Company logo">' },
-    note: 'Describe the image, or use alt="" if it is decorative.',
+    note: 'For an image submit button, describe its action, for example alt="Search". Reserve empty alt text for decorative images.',
   },
   'a11y-input-missing-autocomplete': {
     jsx: { before: '<input type="email" />', code: '<input type="email" autoComplete="email" />' },

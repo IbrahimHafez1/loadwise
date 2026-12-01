@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import * as ts from 'typescript';
+import { packagePath } from '../package-root.js';
 import { pillarOfRule, rulesByPillar } from '../rule-registry.js';
 import { readFixText } from './read-fix-text.js';
 import { writeFileAtomic } from '../system/atomic-write.js';
@@ -34,6 +35,8 @@ import type {
   WrittenChange,
 } from '../types/fix-presentation.js';
 import type { FormattedHunk, FormattedUpdates, HunkedFileUpdate } from '../types/fix-run.js';
+
+const presentationScript = packagePath('dist/lib/shared/fix/fix-presentation.js');
 
 function checkerFor(ruleId: string): RuleDescriptions | undefined {
   const pillar = pillarOfRule(ruleId);
@@ -95,7 +98,7 @@ function formatUpdates(root: string, updates: readonly HunkedFileUpdate[]): Form
       ranges: ranges.map(({ start, end }): [number, number] => [start, end]),
     });
   }
-  const stepsByFile = formatRanges(import.meta.filename, root, files);
+  const stepsByFile = formatRanges(presentationScript, root, files);
   const texts = new Map<string, string>();
   const hunks = new Map<string, FormattedHunk>();
   for (const update of updates) {
@@ -178,7 +181,7 @@ function createWriteTracker(): WriteTracker {
         ranges: bottomFirst(rangesOf(segments)).map(({ start, end }): [number, number] => [start, end]),
       }));
       const stepsByFile = formatRanges(
-        import.meta.filename,
+        presentationScript,
         root,
         files.map(({ file, text, ranges }) => ({ file, text, ranges })),
       );
@@ -203,7 +206,7 @@ function createWriteTracker(): WriteTracker {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+if (process.argv[1] && path.resolve(process.argv[1]) === presentationScript) {
   const input: FormatRequest = JSON.parse(readFileSync(0, 'utf8'));
   formatInChild(input, { projectPrettier, loadTs }).then((output) => process.stdout.write(JSON.stringify(output)));
 }

@@ -1,9 +1,9 @@
 // Finds the inline `template:` strings of Angular @Component decorators in a source file.
-import type { Expression, Node, SourceFile } from 'typescript';
+import type { Node, SourceFile, StringLiteralLike } from 'typescript';
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from '../reliability/walk.js';
 import type { MarkupDocument } from './markup.js';
-import { templateDocument } from './template-elements.js';
+import { angularLiteralDocument } from './angular-literal.js';
 
 import { ANGULAR_MODULES, importedName } from '../performance/frontend/frontend-helpers.js';
 import type { CheckerAdapter } from '../shared/types.js';
@@ -15,7 +15,7 @@ function componentOptions(node: Node, checker: CheckerAdapter): Node | undefined
   return call.arguments[0];
 }
 
-function templateLiteral(options: Node): Expression | undefined {
+function templateLiteral(options: Node): StringLiteralLike | undefined {
   if (!ts.isObjectLiteralExpression(options)) return undefined;
   for (const property of options.properties) {
     if (!ts.isPropertyAssignment(property)) continue;
@@ -28,19 +28,14 @@ function templateLiteral(options: Node): Expression | undefined {
   return undefined;
 }
 
-/**
- * Parses each static inline template with the Angular dialect. The region is the literal's raw source between its
- * quotes, so positions point into the .ts file.
- */
 function inlineAngularTemplates(sourceFile: SourceFile, file: string, checker: CheckerAdapter): MarkupDocument[] {
   const documents: MarkupDocument[] = [];
   walkNodes(sourceFile, (node) => {
     const options = componentOptions(node, checker);
     const literal = options && templateLiteral(options);
     if (!literal) return;
-    documents.push(
-      templateDocument(file, sourceFile.text, 'angular', literal.getStart(sourceFile) + 1, literal.getEnd() - 1),
-    );
+    const document = angularLiteralDocument(file, sourceFile, literal);
+    if (document) documents.push(document);
   });
   return documents;
 }

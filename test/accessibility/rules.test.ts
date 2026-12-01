@@ -106,7 +106,7 @@ test('clickable-non-interactive accepts roles, key handlers, native controls, hi
     '<div onClick={() => {}} />',
     '<div onClick={function () {}} />',
     '<div onClick={(event) => { event.preventDefault(); event.stopPropagation(); }} />',
-    '<div role="button" onClick={open} />',
+    '<div role="button" tabIndex={0} onClick={open} onKeyDown={key} />',
     '<div role={role} onClick={open} />',
     '<div onClick={open} onKeyDown={key} />',
     '<div onClick={open} onKeyUp={key} />',
@@ -335,4 +335,38 @@ test('aria-hidden-focus locates exposed native keyboard stops inside hidden subt
   ])
     assert.ok(!ruleIds('<div aria-hidden="true">' + control + '</div>').includes(target), control);
   assert.ok(!ruleIds('<button aria-hidden={state}>Save</button>').includes(target));
+});
+
+test('image-map alt applies to links and image submit alt identifies its action', () => {
+  for (const markup of [
+    '<area shape="rect" coords="1,2,3,4" />',
+    '<area href="/rooms" alt="Rooms" />',
+    '<input type="image" alt="Search" />',
+    '<input type="image" alt="" aria-label="Search" />',
+    '<input type="image" alt={action} />',
+    '<img alt="" />',
+  ])
+    assert.ok(!ruleIds(markup).includes('a11y-img-missing-alt'), markup);
+  for (const markup of [
+    '<input type="image" />',
+    '<input type="image" alt="" />',
+    '<input type="image" alt="   " />',
+  ]) {
+    const [finding] = check(markup);
+    assert.equal(finding.ruleId, 'a11y-img-missing-alt');
+    assert.match(finding.message, /action.*Search/);
+    assert.doesNotMatch(finding.message, /decorative|alt=""/);
+  }
+});
+
+test('custom button diagnostics identify missing focus and keyboard activation independently', () => {
+  const focused = check('<div role="button" tabIndex={0} onClick={go} />')[0];
+  assert.match(focused.message, /keyboard activation handler/);
+  assert.doesNotMatch(focused.message, /Tab stop/);
+  const keyboard = check('<div role="button" onKeyDown={key} onClick={go} />')[0];
+  assert.match(keyboard.message, /Tab stop/);
+  assert.doesNotMatch(keyboard.message, /keyboard activation handler/);
+  const neither = check('<div role="button" onClick={go} />')[0];
+  assert.deepEqual([neither.ruleId, neither.line, neither.column], ['a11y-clickable-non-interactive', 1, 15]);
+  assert.match(neither.message, /Tab stop and a keyboard activation handler/);
 });

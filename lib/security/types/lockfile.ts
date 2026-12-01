@@ -5,6 +5,11 @@ export interface Lockfile {
   manager: string;
 }
 
+export interface ManifestDeclaration {
+  directory: string;
+  name: string;
+}
+
 /** One package@version a lockfile pins. */
 export interface LockfilePackage {
   name: string;
@@ -14,5 +19,6 @@ export interface LockfilePackage {
   /** Development-only in every occurrence. */
   dev: boolean;
   line: number;
-  manifestDirectories: string[];
+  /** Each manifest key paired with the directory that declared it. */
+  declarations: ManifestDeclaration[];
 }

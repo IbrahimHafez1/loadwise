@@ -124,6 +124,8 @@ function isWhitespace(character: string | undefined): boolean {
   return character === ' ' || character === '\n' || character === '\t' || character === '\r' || character === '\f';
 }
 
+type PositionAt = (offset: number) => { line: number; column: number };
+
 class TemplateParser {
   private position: number;
   private readonly lineStarts: number[];
@@ -135,9 +137,10 @@ class TemplateParser {
     private readonly dialect: TemplateDialect,
     start: number,
     private readonly end: number,
+    private readonly sourcePosition?: PositionAt,
   ) {
     this.position = start;
-    this.lineStarts = lineStartOffsets(text);
+    this.lineStarts = sourcePosition ? [] : lineStartOffsets(text);
     this.stack = [
       this.openElement({
         tagName: '',
@@ -166,6 +169,7 @@ class TemplateParser {
   }
 
   private lineAndColumn(offset: number): { line: number; column: number } {
+    if (this.sourcePosition) return this.sourcePosition(offset);
     let low = 0;
     let high = this.lineStarts.length - 1;
     while (low < high) {
@@ -486,4 +490,9 @@ function vueBlockDocument(file: string, text: string, start: number): MarkupDocu
   return { file, text, roots: new TemplateParser(text, 'vue', start, text.length).parse(true) };
 }
 
-export { templateDocument, vueBlockDocument };
+function mappedAngularDocument(file: string, text: string, sourcePosition: PositionAt): MarkupDocument {
+  const roots = new TemplateParser(text, 'angular', 0, text.length, sourcePosition).parse();
+  return { file, text, roots };
+}
+
+export { templateDocument, mappedAngularDocument, vueBlockDocument };

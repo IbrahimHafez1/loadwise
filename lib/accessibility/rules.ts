@@ -185,28 +185,46 @@ function isPresentationalRole(element: MarkupElement): boolean {
 }
 
 function isImageWithoutAlt(element: MarkupElement): boolean {
-  if (element.tagName === 'input') return isStaticValue(element, 'type', 'image') && !hasAttribute(element, 'alt');
-  return (element.tagName === 'img' || element.tagName === 'area') && !hasAttribute(element, 'alt');
+  if (element.tagName === 'input' && isStaticValue(element, 'type', 'image')) {
+    const alt = attributeNamed(element, 'alt');
+    return !alt || (alt.value.kind === 'static' && !alt.value.text.trim());
+  }
+  const isLinkedArea = element.tagName === 'area' && hasAttribute(element, 'href');
+  return (element.tagName === 'img' || isLinkedArea) && !hasAttribute(element, 'alt');
 }
 
-const imgMissingAlt: ElementRule = (element, { document }) => {
+function maySupplyName(element: MarkupElement, name: string): boolean {
+  const attribute = attributeNamed(element, name);
+  return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
+}
+
+const imgMissingAlt: ElementRule = (element, { document, ancestors, labelledIds, hasDynamicLabelFor }) => {
   if (!element.isIntrinsic || element.hasSpreadAttributes || !isImageWithoutAlt(element)) return [];
-  if (
-    hasAccessibleNameAttribute(element) ||
-    isPresentationalRole(element) ||
-    isHiddenFromAssistiveTechnology(element)
-  ) {
-    return [];
+  if (isHiddenFromAssistiveTechnology(element)) return [];
+  if (element.tagName === 'input') {
+    if (hasAttribute(element, 'hidden') || ancestors.some(isPossiblyHidden)) return [];
+    const id = attributeNamed(element, 'id');
+    if (
+      ['aria-label', 'aria-labelledby', 'title'].some((name) => maySupplyName(element, name)) ||
+      ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.tagName === 'label') ||
+      (id && (hasDynamicLabelFor || id.value.kind === 'dynamic' || labelledIds.has(id.value.text)))
+    )
+      return [];
+    return [
+      finding(
+        document,
+        element,
+        'a11y-img-missing-alt',
+        '<input type="image"> has no action name. Add alt text that describes what submitting the button does, such as alt="Search".',
+      ),
+    ];
   }
-  const kind = element.tagName === 'input' ? '<input type="image">' : `<${element.tagName}>`;
-  return [
-    finding(
-      document,
-      element,
-      'a11y-img-missing-alt',
-      `${kind} has no alt attribute, so screen readers announce its file name or nothing. Add alt text that says what it shows, or alt="" when it is purely decorative.`,
-    ),
-  ];
+  if (hasAccessibleNameAttribute(element) || isPresentationalRole(element)) return [];
+  const message =
+    element.tagName === 'area'
+      ? 'This image-map link has no alternative text. Add alt text that describes its destination.'
+      : '<img> has no alt attribute, so screen readers announce its file name or nothing. Add alt text that says what it shows, or alt="" when it is purely decorative.';
+  return [finding(document, element, 'a11y-img-missing-alt', message)];
 };
 
 // Only a button with its own click handler that the source shows inside a form (or tied to one by its form attribute)
@@ -229,11 +247,36 @@ const buttonMissingType: ElementRule = (element, { document, ancestors }) => {
   ];
 };
 
-const clickableNonInteractive: ElementRule = (element, { document }) => {
+const clickableNonInteractive: ElementRule = (element, { document, ancestors }) => {
   if (!element.isIntrinsic || !nonInteractiveTags.has(element.tagName) || element.hasSpreadAttributes) return [];
-  if (!hasAttribute(element, 'onclick') || hasAttribute(element, 'role')) return [];
-  if (keyHandlerNames.some((name) => hasAttribute(element, name)) || isHiddenFromAssistiveTechnology(element))
-    return [];
+  if (!hasAttribute(element, 'onclick') || isPossiblyHidden(element)) return [];
+  const role = attributeNamed(element, 'role');
+  const hasKeyHandler = keyHandlerNames.some((name) => hasAttribute(element, name));
+  if (role) {
+    if (!isStaticValue(element, 'role', 'button')) return [];
+    if (
+      ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.hasSpreadAttributes || isPossiblyHidden(ancestor))
+    )
+      return [];
+    const focus = attributeNamed(element, 'tabindex');
+    if (focus?.value.kind === 'dynamic' || hasAttribute(element, 'contenteditable')) return [];
+    const hasTabStop = focus?.value.kind === 'static' && /^\+?\d+$/.test(focus.value.text.trim());
+    // A negative tabindex may be intentional for a roving focus pattern.
+    if (focus?.value.kind === 'static' && /^-\d+$/.test(focus.value.text.trim())) return [];
+    if (hasTabStop && hasKeyHandler) return [];
+    const missing = [!hasTabStop && 'a Tab stop', !hasKeyHandler && 'a keyboard activation handler']
+      .filter(Boolean)
+      .join(' and ');
+    return [
+      finding(
+        document,
+        element,
+        'a11y-clickable-non-interactive',
+        `This custom button has a click handler, but its markup does not show ${missing}. Check for delegated handling. Prefer a native button, or support focus and activation with Enter and Space.`,
+      ),
+    ];
+  }
+  if (hasKeyHandler) return [];
   return [
     finding(
       document,
