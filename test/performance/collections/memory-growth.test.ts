@@ -253,3 +253,29 @@ test('module cache evidence follows the binding across same-named properties and
   assert.deepEqual(cacheFindings(source + 'export { userCache as sharedCache };'), []);
   assert.equal(cacheFindings(source + 'export const exposed = { userCache };').length, 0);
 });
+
+test('telemetry size reads and seeded maps do not mask unbounded growth, while constant tables stay quiet', () => {
+  const telemetry = `const userCache = new Map<string, string>();
+declare const gauge: { set(n: number): void };
+export function load(userId: string) {
+  const hit = userCache.get(userId);
+  if (hit) return hit;
+  userCache.set(userId, userId);
+  gauge.set(userCache.size);
+  return userId;
+}`;
+  assert.equal(cacheFindings(telemetry).length, 1);
+
+  const seeded = `const tenantCache = new Map<string, number>([['default', 1]]);
+export function load(tenantId: string) {
+  const hit = tenantCache.get(tenantId);
+  if (hit !== undefined) return hit;
+  tenantCache.set(tenantId, 1);
+  return 1;
+}`;
+  assert.equal(cacheFindings(seeded).length, 1);
+
+  const constantTable = `const lookup = new Map<string, number>([['a', 1], ['b', 2]]);
+export function read(id: string) { return lookup.get(id) ?? 0; }`;
+  assert.deepEqual(cacheFindings(constantTable), []);
+});
