@@ -307,3 +307,43 @@ test('workspace counts describe the selected files in both full and changed scan
     assert.equal(report.dependencyFiles, report.scannedFiles);
   }
 });
+
+test('100%-similarity renames trigger file-placement checks without reporting unchanged lines', (context) => {
+  const root = tempRepo(context);
+  fs.mkdirSync(path.join(root, 'src', 'routes'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'src', 'utils'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'src', 'api'), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, 'loadwise.config.json'),
+    JSON.stringify({
+      maintainability: {
+        placement: [{ suffix: '.route.ts', under: ['src/routes', 'src/api'] }],
+      },
+    }),
+  );
+  fs.writeFileSync(path.join(root, 'src', 'routes', 'users.route.ts'), deepFunction);
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'init');
+
+  git(root, 'mv', 'src/routes/users.route.ts', 'src/utils/users.route.ts');
+  const disallowed = run(root, '--staged', '--fail-on=all', '--json');
+  assert.equal(disallowed.status, 1, disallowed.stderr);
+  const disallowedFindings = parseReport(disallowed.stdout).findings;
+  assert.deepEqual(
+    disallowedFindings.map((finding: { ruleId: string }) => finding.ruleId),
+    ['file-placement'],
+  );
+
+  git(root, 'commit', '-q', '-m', 'move to disallowed');
+  const sinceDisallowed = run(root, '--changed-since', 'HEAD~1', '--fail-on=all', '--json');
+  assert.equal(sinceDisallowed.status, 1, sinceDisallowed.stderr);
+  assert.deepEqual(
+    parseReport(sinceDisallowed.stdout).findings.map((finding: { ruleId: string }) => finding.ruleId),
+    ['file-placement'],
+  );
+
+  git(root, 'mv', 'src/utils/users.route.ts', 'src/api/users.route.ts');
+  const allowed = run(root, '--staged', '--fail-on=all', '--json');
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.deepEqual(parseReport(allowed.stdout).findings, []);
+});

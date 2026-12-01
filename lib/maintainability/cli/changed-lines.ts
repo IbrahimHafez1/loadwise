@@ -55,6 +55,9 @@ function parseChangedRanges(diffText: string): ChangedRanges {
       currentFile = undefined;
     } else if (inHeader && line === '--- /dev/null') {
       addedFile = true;
+    } else if (inHeader && line.startsWith('rename to ')) {
+      currentFile = unquoteGitPath(line.slice('rename to '.length));
+      if (!changes.has(currentFile)) changes.set(currentFile, []);
     } else if (inHeader && line.startsWith('+++ ')) {
       currentFile = newSidePath(line);
       if (currentFile && addedFile) changes.set(currentFile, wholeFile);
