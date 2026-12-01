@@ -123,3 +123,19 @@ test('secret-in-log inspects inline payloads inside unshadowed replacer-free JSO
     [3, 4],
   );
 });
+
+test('secret-in-log skips JSON.stringify values that serialization omits or replaces', () => {
+  const source = [
+    'declare const logger: any;',
+    'export function logOmitted(token: string) {',
+    '  logger.info(JSON.stringify({ token }));',
+    '  logger.info(JSON.stringify({ token: undefined }));',
+    "  logger.info(JSON.stringify({ token, toJSON() { return '[REDACTED]'; } }));",
+    "  logger.info(JSON.stringify({ nested: { token, toJSON: () => 'x' } }));",
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsOf(ruleId, source).map(({ line }) => line),
+    [3],
+  );
+});

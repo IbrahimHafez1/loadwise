@@ -135,8 +135,11 @@ function collectSecrets(expression: Expression, secrets: SecretSite[], checker: 
   }
   if (ts.isArrayLiteralExpression(node))
     return node.elements.forEach((element) => collectSecrets(element, secrets, checker));
-  if (ts.isObjectLiteralExpression(node))
+  if (ts.isObjectLiteralExpression(node)) {
+    // A custom toJSON decides what JSON.stringify emits, so the sibling properties may never be logged.
+    if (node.properties.some((property) => property.name && nameText(property.name) === 'toJSON')) return;
     return node.properties.forEach((property) => collectProperty(property, secrets, checker));
+  }
   if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const name = lastSegment(node) ?? '';
   if (secretNamePattern.test(name)) secrets.push({ node, name });
@@ -151,6 +154,8 @@ function collectProperty(property: ObjectLiteralElementLike, secrets: SecretSite
   if (!ts.isPropertyAssignment(property)) return;
   const value = unwrap(property.initializer);
   const key = nameText(property.name);
+  // JSON.stringify omits properties whose value is undefined, so nothing is logged for them.
+  if (ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker)) return;
   const isReference =
     ts.isIdentifier(value) || ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value);
   if (isReference && key && secretNamePattern.test(key)) secrets.push({ node: property, name: key });
