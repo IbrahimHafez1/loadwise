@@ -1,5 +1,6 @@
 import type { ClassDeclaration, Expression, Node } from 'typescript';
 import { ts } from '../performance/engine/compiler.js';
+import { importedFrom } from '../security/bindings.js';
 import { walkNodes } from '../reliability/walk.js';
 import type { CheckerAdapter } from '../shared/types.js';
 
@@ -20,6 +21,14 @@ function initializedFromFrame(value: Expression, checker: CheckerAdapter): boole
   );
 }
 
+function stateInitializer(binding: Node, checker: CheckerAdapter): Expression | null | undefined {
+  if (!ts.isVariableDeclaration(binding) || !binding.initializer || !ts.isCallExpression(binding.initializer)) return;
+  const hook = importedFrom(binding.initializer.expression, checker);
+  if (hook?.exported !== 'useState' || !['react', 'preact/hooks'].includes(hook.module)) return;
+  const initial = binding.initializer.arguments[0];
+  return !initial || initial.kind === ts.SyntaxKind.NullKeyword ? null : initial;
+}
+
 function frameDocumentState(value: Expression, component: Node, checker: CheckerAdapter): boolean {
   if (!ts.isIdentifier(value)) return false;
   const binding = checker.getSymbolAtLocation(value)?.valueDeclaration;
@@ -27,7 +36,9 @@ function frameDocumentState(value: Expression, component: Node, checker: Checker
   const [document, setter] = binding.parent.elements;
   if (binding !== document || !setter || !ts.isBindingElement(setter) || !ts.isIdentifier(setter.name)) return false;
   const setterSymbol = checker.getSymbolAtLocation(setter.name);
-  let assignedFrame = false;
+  const initial = stateInitializer(binding.parent.parent, checker);
+  if (initial === undefined || (initial && !initializedFromFrame(initial, checker))) return false;
+  let assignedFrame = !!initial;
   let assignedOther = false;
   walkNodes(component, (node) => {
     if (
@@ -48,7 +59,12 @@ function frameHeadProperty(value: Expression): boolean {
 }
 
 function frameHeadField(component: ClassDeclaration, field: string): boolean {
-  let assignedFrame = false;
+  const property = component.members.find(
+    (member) => ts.isPropertyDeclaration(member) && ts.isIdentifier(member.name) && member.name.text === field,
+  );
+  const initial = property && ts.isPropertyDeclaration(property) ? property.initializer : undefined;
+  if (initial && initial.kind !== ts.SyntaxKind.NullKeyword && !frameHeadProperty(initial)) return false;
+  let assignedFrame = !!initial && frameHeadProperty(initial);
   let assignedOther = false;
   walkNodes(component, (node) => {
     if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;

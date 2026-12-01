@@ -101,3 +101,53 @@ test('frame context follows the rendered component, destination document and ret
     { jsx: ts.JsxEmit.Preserve },
   );
 });
+
+test('host initializers and unused nested frame components preserve application viewport findings', () => {
+  const portal = "import {createPortal} from 'react-dom'; ";
+  const initialState = (initial: string) =>
+    portal +
+    `import {useState} from 'react'; export default function Frame({head}) {const [doc, setDoc] = useState(${initial}); return <iframe onLoad={event => setDoc(event.currentTarget.contentDocument)}>{doc && createPortal(head,doc.head)}</iframe>}`;
+  const field = (initial: string) =>
+    portal +
+    `export default class Frame {frameHead = ${initial}; render() {const {head} = this.props; return <iframe onLoad={event => this.frameHead = event.currentTarget.contentDocument.head}>{createPortal(head,this.frameHead)}</iframe>}}`;
+  const implementations = [
+    ['HostState', initialState('document'), false],
+    ['FrameState', initialState('null'), true],
+    ['HostField', field('document.head'), false],
+    ['FrameField', field('null'), true],
+    [
+      'Nested',
+      portal +
+        'export default function Layout({head}) {function Unused({head,frame}) {return <iframe>{createPortal(head,frame.contentDocument.head)}</iframe>} return <head>{head}</head>}',
+      false,
+    ],
+  ] as const;
+  const files: Record<string, string> = {};
+  const lines: string[] = [];
+  for (const [name, implementation] of implementations) {
+    files[name + '.tsx'] = implementation;
+    lines.push(
+      `import ${name} from './${name}';`,
+      `export const use${name} = <${name} head={<><meta name="viewport" content="maximum-scale=1"/></>}/>;`,
+    );
+  }
+  files['Page.tsx'] = lines.join('\n');
+  withProgram(
+    '',
+    files,
+    (program) => {
+      const file = program.getSourceFiles?.().find((entry) => path.basename(entry.fileName) === 'Page.tsx');
+      assert.ok(file);
+      const viewports = analyzeFile(program, file).filter(({ ruleId }) => ruleId === 'a11y-viewport-zoom-disabled');
+      assert.deepEqual(
+        viewports.map(({ line, column, contextualReason }) => [line, column, !!contextualReason]),
+        implementations.map(([, , expected], index) => [
+          2 * index + 2,
+          lines[2 * index + 1].indexOf('<meta') + 1,
+          expected,
+        ]),
+      );
+    },
+    { jsx: ts.JsxEmit.Preserve },
+  );
+});

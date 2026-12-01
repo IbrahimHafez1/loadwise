@@ -36,6 +36,15 @@ function defaultComponent(file: SourceFile, checker: CheckerAdapter): Node | und
   }
 }
 
+function belongsToComponent(node: Node, component: Node): boolean {
+  for (let parent = node.parent; parent && parent !== component; parent = parent.parent) {
+    if (ts.isFunctionDeclaration(parent) || ts.isClassLike(parent)) return false;
+    if ((ts.isFunctionExpression(parent) || ts.isArrowFunction(parent)) && ts.isVariableDeclaration(parent.parent))
+      return false;
+  }
+  return true;
+}
+
 const viewportRule = 'a11y-viewport-zoom-disabled';
 function isFrameModule(module: string, sourceFile: SourceFile, program: ProgramAdapter): boolean {
   if (module === 'react-frame-component') return true;
@@ -51,6 +60,7 @@ function isFrameModule(module: string, sourceFile: SourceFile, program: ProgramA
   let hasIframe = false;
   let rendersHead = false;
   walkNodes(component, (node) => {
+    if (!belongsToComponent(node, component)) return;
     if (
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       ts.isIdentifier(node.tagName) &&
