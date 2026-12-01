@@ -1,7 +1,6 @@
 // Resolves the severity and aliases of OSV advisory records.
 import { fixedVersion } from './fixed-version.js';
-import { cvssV3BaseScore } from './cvss-v3.js';
-import { CVSS } from '@turingpointde/cvss.js';
+import { cvssScore } from './cvss-score.js';
 import type { ImpactLevel } from '../../shared/types.js';
 import type { OsvVulnerability } from '../types/osv-vulnerability.js';
 
@@ -25,15 +24,6 @@ function levelForScore(score: number): ImpactLevel | undefined {
   return cvssBands.find(([minimum]) => score >= minimum)?.[1];
 }
 
-function cvssV4Score(vector: string): number | undefined {
-  if (!vector.startsWith('CVSS:4.0/')) return undefined;
-  try {
-    return CVSS(vector).getScore();
-  } catch {
-    return undefined;
-  }
-}
-
 function severityLevel(vulnerability: OsvVulnerability): ImpactLevel | undefined {
   const fromDatabase = databaseSeverityLevels[String(vulnerability.databaseSeverity).toUpperCase()];
   if (fromDatabase) return fromDatabase;
@@ -41,9 +31,7 @@ function severityLevel(vulnerability: OsvVulnerability): ImpactLevel | undefined
   const levels: ImpactLevel[] = [];
   for (const entry of vulnerability.severity) {
     if (typeof entry?.score !== 'string' || typeof entry.type !== 'string') continue;
-    let value: number | undefined;
-    if (entry.type === 'CVSS_V4') value = cvssV4Score(entry.score);
-    else if (entry.type.startsWith('CVSS_V3')) value = cvssV3BaseScore(entry.score);
+    const value = cvssScore(entry.type, entry.score);
     if (value !== undefined) levels.push(levelForScore(value) ?? 'low');
   }
   return highestSeverity(levels);

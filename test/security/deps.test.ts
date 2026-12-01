@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { scanDependencies } from '../../lib/security/deps/scan.js';
 import { findLockfile, readLockfilePackages } from '../../lib/security/deps/lockfiles.js';
-import { cvssV3BaseScore } from '../../lib/security/deps/cvss-v3.js';
+import { cvssScore } from '../../lib/security/deps/cvss-score.js';
 import { main as depsMain } from '../../lib/security/deps/cli.js';
 import { findVulnerabilities } from '../../lib/security/deps/osv.js';
 import { main as securityMain } from '../../lib/security/cli.js';
@@ -587,8 +587,8 @@ test('an alias CVE is not reported next to its GHSA and the CVSS calculator matc
   });
   const { findings } = await scanDependencies(root, options);
   assert.match(findings[0].message, /1 known vulnerability \(GHSA-aaaa\)/);
-  assert.equal(cvssV3BaseScore('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H'), 9.8);
-  assert.equal(cvssV3BaseScore('CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N'), 6.1);
+  assert.equal(cvssScore('CVSS_V3', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H'), 9.8);
+  assert.equal(cvssScore('CVSS_V3', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N'), 6.1);
 });
 
 test('dependency thresholds use v4 scores, retain database precedence and identify unknown severity', async (context) => {
@@ -655,7 +655,26 @@ test('malformed alias and severity containers do not hide or combine unrelated r
     finding.advisories.map(({ id }: { id: string }) => id),
     ['GHSA-distinct', 'GHSA-known', 'GHSA-other'],
   );
-  assert.equal(cvssV3BaseScore('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/C:H/I:H/A:H'), undefined);
+  assert.equal(cvssScore('CVSS_V3', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/C:H/I:H/A:H'), undefined);
+});
+
+test('a malformed second vector cannot raise a low dependency advisory above a high impact threshold', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [
+      vulnerability('GHSA-low', {
+        database_specific: {},
+        severity: [
+          { type: 'CVSS_V3', score: 'CVSS:3.1/AV:P/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N' },
+          { type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/C:H' },
+        ],
+      }),
+    ],
+  });
+  const high = await captured(() => depsMain(['--online', '--min-impact', 'high', '--json', root], options));
+  assert.equal(high.code, 0);
+  assert.deepEqual(JSON.parse(high.lines[0]).findings, []);
+  assert.equal((await scanDependencies(root, options)).findings[0].severity, 'low');
 });
 
 test('shared and transitive advisory aliases retain the highest known severity for a preferred ID', async (context) => {
