@@ -545,6 +545,16 @@ function createTaint(program: ProgramAdapter): TaintApi {
     return !!escaped(scope);
   }
 
+  // True when `block` contains `use` with no function boundary between them: a later write in an
+  // enclosing block cannot reach a read in a nested block, but can reach one inside a callback.
+  function enclosesWithoutCallback(block: Node, use: Node): boolean {
+    for (let node = use.parent; node; node = node.parent) {
+      if (node === block) return true;
+      if (ts.isFunctionLike(node)) return false;
+    }
+    return false;
+  }
+
   function withFieldWrites(
     initial: TaintResult | undefined,
     declaration: VariableDeclaration,
@@ -571,12 +581,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       result = { ...result, cleanObjectFields: undefined };
     for (const { path, assignment } of fieldWritesTo(declaration, scope, checker)) {
       const sequential = alwaysOverwrites(assignment, declaration);
-      if (
-        sequential &&
-        assignment.pos >= use.end &&
-        ts.findAncestor(use, (node) => ts.isBlock(node) || ts.isSourceFile(node)) === assignment.parent.parent
-      )
-        continue;
+      if (sequential && assignment.pos >= use.end && enclosesWithoutCallback(assignment.parent.parent, use)) continue;
       const written = withStep(partOf(resolve(assignment.right, state), true), assignment);
       const replace = sequential && assignment.end <= use.pos && (written !== undefined || !mayEscape());
       if (!written && !replace) continue;

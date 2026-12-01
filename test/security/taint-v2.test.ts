@@ -271,6 +271,18 @@ test('local record field updates preserve order and unknown spread fields', () =
     ["const row = { title: req.body.label }; row.title = 'local'; exec(row.title);", false],
     ["const row = { title: req.body.label }; if (req.query.keep) row.title = 'local'; exec(row.title);", true],
     ["const row = { title: req.body.label }; exec(row.title); row.title = 'local';", true],
+    [
+      "const row = { nested: { title: 'local' } }; if (req.query.run) { exec(row.nested.title); } row.nested.title = req.body.label;",
+      false,
+    ],
+    [
+      "const row = { nested: { title: 'local' } }; row.nested.title = req.body.label; if (req.query.run) { exec(row.nested.title); }",
+      true,
+    ],
+    [
+      "const row = { nested: { title: 'local' } }; const run = () => exec(row.nested.title); row.nested.title = req.body.label; run();",
+      true,
+    ],
     ["const row = { ...req.body, title: 'local' }; exec(row.title);", false],
     ["const row = { ...req.body, title: 'local' }; exec(row.other);", true],
     ["const row = { title: 'local', ...req.body }; exec(row.title);", true],
