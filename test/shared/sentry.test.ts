@@ -229,3 +229,16 @@ test('global crash handlers explain failures on stderr regardless of telemetry d
     }
   }
 });
+
+test('global crash handlers still exit with status 2 when the thrown value cannot be converted to a string', () => {
+  const moduleUrl = new URL('../../lib/shared/system/sentry.js', import.meta.url).href;
+  const script = [
+    `import {installGlobalCrashHandlers, parseSentryDsn} from ${JSON.stringify(moduleUrl)};`,
+    'globalThis.fetch = async () => ({ok:true});',
+    "installGlobalCrashHandlers('check', parseSentryDsn('http://test@127.0.0.1/1'));",
+    'setImmediate(() => { throw Object.create(null); });',
+  ].join('\n');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(child.status, 2, child.stderr);
+  assert.equal(child.stderr.trim(), 'Unexpected Loadwise error: unprintable error value');
+});

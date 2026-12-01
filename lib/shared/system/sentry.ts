@@ -210,13 +210,22 @@ async function reportCrash(
   }
 }
 
+/** Formats a thrown value for stderr; unprintable values (e.g. Object.create(null)) must not stop the exit-2 path. */
+function describeCrash(error: unknown): string {
+  try {
+    return terminalSafe(errorMessage(error));
+  } catch {
+    return 'unprintable error value';
+  }
+}
+
 /**
  * Installs uncaughtException / unhandledRejection listeners when crash reporting is enabled.
  */
 function installGlobalCrashHandlers(command: string, target: ParsedDsn | null = resolveCrashReportTarget()): void {
   if (!target) return;
   const handleCrash = (error: unknown) => {
-    console.error('Unexpected Loadwise error: ' + terminalSafe(errorMessage(error)));
+    console.error('Unexpected Loadwise error: ' + describeCrash(error));
     void reportCrash(error, command, target).finally(() => process.exit(2));
   };
   process.once('uncaughtException', handleCrash);
