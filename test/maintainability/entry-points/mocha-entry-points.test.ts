@@ -100,3 +100,27 @@ test('a mocha require naming a literal file with brackets stays an entry point',
   });
   assert.deepEqual(findings, ['unreferenced-file src/orphan.js']);
 });
+
+test('a bracketed mocha spec keeps both its glob matches and its source fallback', async () => {
+  const findings = await scanFindings({
+    'package.json': JSON.stringify({
+      main: 'src/index.js',
+      mocha: { require: ['./src/[ab].js', './hooks/[register].js'] },
+    }),
+    'src/index.js': 'module.exports = 1;',
+    'src/a.js': 'module.exports = 2;',
+    'src/[ab].ts': 'export const fallback = 1;',
+    'hooks/[register].ts': 'global.ready = true;',
+    'src/orphan.js': 'module.exports = 3;',
+  });
+  assert.deepEqual(findings, ['unreferenced-file src/orphan.js']);
+});
+
+test('a negated character class in a mocha exclusion does not cross directories', async () => {
+  const findings = await scanFindings({
+    'package.json': JSON.stringify({ main: 'src/index.js', mocha: { spec: ['src/foo/bar.js', '!src/foo[!a]bar.js'] } }),
+    'src/index.js': 'module.exports = 1;',
+    'src/foo/bar.js': 'module.exports = 2;',
+  });
+  assert.deepEqual(findings, []);
+});

@@ -201,7 +201,7 @@ function globPattern(rawGlob: string): RegExp {
       const close = glob.indexOf(']', index + 1);
       if (close > index + 1) {
         const body = glob.slice(index + 1, close);
-        pattern += `[${body.startsWith('!') ? '^' + body.slice(1) : body}]`;
+        pattern += `[${body.startsWith('!') ? '^/' + body.slice(1) : body}]`;
         index = close;
       } else {
         pattern += '\\[';
@@ -467,13 +467,15 @@ function createEntryPoints(
   ): void {
     const normalized = entry.replaceAll('\\', '/');
     if (normalized.startsWith('!')) return;
-    // A bracketed name that resolves to a real file is literal; otherwise brackets are a glob class.
+    // A bracketed name may be a literal file or a glob class, so it gets both.
     const literalFiles = entryFiles(directory, normalized);
-    if (!/[*?{]/.test(normalized) && (!normalized.includes('[') || literalFiles.length > 0)) {
+    const bracketed = normalized.includes('[');
+    if (!/[*?{]/.test(normalized)) {
       for (const file of literalFiles) if (!excluded.some((pattern) => pattern.test(file))) explicit.add(file);
       if (loadsFolder && !sourceExtensions.includes(path.posix.extname(normalized)))
         addFolderFiles(directory, normalized, excluded);
-      return;
+      // Mocha also expands the brackets as a glob, so a bracketed name keeps its glob matches too.
+      if (!bracketed) return;
     }
     const pattern = globPattern(path.posix.normalize(path.posix.join(directory, normalized)));
     for (const file of known)
