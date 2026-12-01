@@ -155,6 +155,13 @@ test('an import merge never targets another module or an import missing the orig
   );
 });
 
+test('applyChangesToText keeps the endings of unchanged lines around an inserted line', () => {
+  const result = applyChangesToText('a();\nb();\r\nc();\n', [
+    { file: 'mixed.ts', line: 1, before: 'a();\nb();\nc();', after: 'a();\ninserted();\nb();\nc();' },
+  ]);
+  assert.equal(result.text, 'a();\ninserted();\nb();\r\nc();\n');
+});
+
 test('applyChangesToText preserves untouched LF and CRLF line endings in mixed-EOL files', () => {
   const before = [
     'function check(rows: number[]) {\n',

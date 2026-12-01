@@ -169,10 +169,22 @@ function applyChangesToText(
       lineEntries[row - 1]?.eol ||
       lineEntries[row + removed]?.eol ||
       fallbackEol;
+    // Unchanged lines keep their own ending wherever they land; only the rest take it by position.
+    const matchedRemoved = new Map<number, number>();
+    let nextRemoved = 0;
+    for (const [index, content] of added.entries()) {
+      const found = removedEntries.findIndex((entry, at) => at >= nextRemoved && entry.content === content);
+      if (found === -1) continue;
+      matchedRemoved.set(index, found);
+      nextRemoved = found + 1;
+    }
+    const matchedRows = new Set(matchedRemoved.values());
     const replacement = added.map((content, index) => {
       if (!removed) return { content, eol: defaultEol };
+      const matchedRow = matchedRemoved.get(index);
+      if (matchedRow !== undefined) return { content, eol: removedEntries[matchedRow].eol };
       if (index === added.length - 1) return { content, eol: removedEntries[removed - 1].eol };
-      if (index < removed - 1) return { content, eol: removedEntries[index].eol };
+      if (index < removed - 1 && !matchedRows.has(index)) return { content, eol: removedEntries[index].eol };
       return { content, eol: defaultEol };
     });
     lineEntries.splice(row, removed, ...replacement);
