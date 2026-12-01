@@ -404,16 +404,19 @@ describe('Postgres column rules', () => {
 
   test('rolling back to a savepoint restores the rows of tables emptied after it', () => {
     const rewrites = (sql: string) =>
-      only(checkSql(withLockTimeout('BEGIN;\n' + sql)), 'migration-column-type-rewrite').length;
+      only(checkSql(withLockTimeout('BEGIN;\n' + sql)), 'migration-column-type-rewrite').map(({ line, column }) => [
+        line,
+        column,
+      ]);
     const renameAndRewrite =
       '\nALTER TABLE orders RENAME TO purchases;\nALTER TABLE purchases ALTER COLUMN code TYPE bigint;\nCOMMIT;';
-    assert.equal(rewrites('SAVEPOINT s;\nTRUNCATE orders;\nROLLBACK TO s;' + renameAndRewrite), 1);
-    assert.equal(
+    assert.deepEqual(rewrites('SAVEPOINT s;\nTRUNCATE orders;\nROLLBACK TO s;' + renameAndRewrite), [[7, 36]]);
+    assert.deepEqual(
       rewrites('SAVEPOINT s;\nTRUNCATE orders;\nSAVEPOINT s;\nRELEASE s;\nROLLBACK TO s;' + renameAndRewrite),
-      1,
+      [[9, 36]],
     );
-    assert.equal(rewrites('TRUNCATE orders;\nSAVEPOINT s;\nROLLBACK TO s;' + renameAndRewrite), 0);
-    assert.equal(rewrites('SAVEPOINT s;\nTRUNCATE orders;\nRELEASE s;' + renameAndRewrite), 0);
+    assert.deepEqual(rewrites('TRUNCATE orders;\nSAVEPOINT s;\nROLLBACK TO s;' + renameAndRewrite), []);
+    assert.deepEqual(rewrites('SAVEPOINT s;\nTRUNCATE orders;\nRELEASE s;' + renameAndRewrite), []);
   });
 
   test('a dropped index warns again once the TRUNCATE of its table is rolled back', () => {
@@ -421,10 +424,18 @@ describe('Postgres column rules', () => {
       const registry = createPostgresRegistry();
       checkSql('CREATE INDEX orders_code ON orders (code);', 'sql', registry);
       const findings = checkSql(withLockTimeout('BEGIN;\n' + sql + '\nDROP INDEX orders_code;'), 'sql', registry);
-      return only(findings, 'migration-index-not-concurrent').length;
+      return only(findings, 'migration-index-not-concurrent').map(({ line, column }) => [line, column]);
     };
-    assert.equal(dropIndexFindings('SAVEPOINT s;\nTRUNCATE orders;\nROLLBACK TO s;'), 1);
-    assert.equal(dropIndexFindings('TRUNCATE orders;\nSAVEPOINT s;\nROLLBACK TO s;'), 0);
+    assert.deepEqual(dropIndexFindings('SAVEPOINT s;\nTRUNCATE orders;\nROLLBACK TO s;'), [[6, 1]]);
+    assert.deepEqual(dropIndexFindings('TRUNCATE orders;\nSAVEPOINT s;\nROLLBACK TO s;'), []);
+    // The rolled-back rename leaves the index recorded under `purchases`, which now names another table.
+    assert.deepEqual(
+      dropIndexFindings(
+        'SAVEPOINT s;\nALTER TABLE orders RENAME TO purchases;\nROLLBACK TO s;\n' +
+          'TRUNCATE other;\nALTER TABLE other RENAME TO purchases;',
+      ),
+      [[8, 1]],
+    );
   });
 
   test('a change through a qualified or unqualified name makes the records of the other uncertain', () => {

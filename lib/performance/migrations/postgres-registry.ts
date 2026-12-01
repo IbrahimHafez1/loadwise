@@ -82,6 +82,11 @@ function indexTargetContext(
   const recent = schema
     ? earlier
     : earlier.slice(earlier.findLastIndex((operation) => operation.changesSearchPath) + 1);
+  // The registry cannot undo a rename that a savepoint rollback reverted, so it may map this index to
+  // a name that now belongs to another table.
+  const renameMayBeRolledBack =
+    earlier.some((operation) => operation.savepointAction === 'rollback') &&
+    earlier.some((operation) => operation.kind === 'rename-table');
   return {
     table,
     created: recent.some(
@@ -89,7 +94,7 @@ function indexTargetContext(
         (postgresTableIdentity(previous) === tableIdentity && previous.createdInSameUnit) ||
         (previous.kind === 'create-index' && tableKey(previous.index, 'postgres', previous.indexSchema) === index),
     ),
-    emptied: emptiedTables?.has(tableIdentity),
+    emptied: !renameMayBeRolledBack && emptiedTables?.has(tableIdentity),
   };
 }
 
