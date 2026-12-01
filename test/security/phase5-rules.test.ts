@@ -331,6 +331,19 @@ test('credential-consuming handlers follow transparent wrappers and direct cooki
   );
 });
 
+test('CSRF cookie middleware after a handler that cannot call next is ignored', () => {
+  const source = [
+    "import express from 'express'; import cookies from 'cookie-parser';",
+    'const app = express();',
+    "app.post('/x', (req, res) => res.sendStatus(200), [cookies()]);",
+    "app.post('/y', [cookies()], (req, res) => res.sendStatus(200));",
+  ].join('\n');
+  assert.deepEqual(
+    scan(source, 'express-cookie-auth-missing-csrf').map(({ line }) => line),
+    [4],
+  );
+});
+
 test('CSRF protection is recognized in arrays, csrf-csrf, csrf-sync and Fastify addHook; unknown mount paths add no cookie scope', () => {
   const express = [
     "import express from 'express'; import cookies from 'cookie-parser'; import csrf from 'csurf';",

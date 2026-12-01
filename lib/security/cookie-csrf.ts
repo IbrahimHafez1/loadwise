@@ -173,6 +173,12 @@ function guardsOnCookieIdentity(handler: Expression | undefined, context: Securi
   );
 }
 
+// An inline handler without a `next` parameter cannot pass control to later middleware.
+function cannotContinueChain(argument: Expression) {
+  const handler = unwrapExpression(argument);
+  return (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) && handler.parameters.length < 3;
+}
+
 function checkRegistration(
   call: CallExpression,
   apps: Map<VariableDeclaration, Mount[]>,
@@ -199,6 +205,7 @@ function checkRegistration(
   );
   for (const argument of call.arguments.slice(1)) {
     for (const kind of middlewareKinds(argument, context)) kinds.add(kind);
+    if (cannotContinueChain(argument)) break;
   }
   if (
     kinds.has('csrf') ||
