@@ -249,3 +249,21 @@ test('pg dynamic text built only from code-owned constants, config objects and r
   const marked = source.split('\n').flatMap((line, index) => (line.endsWith('// report') ? [index + 1] : []));
   assert.deepEqual(reported, marked);
 });
+
+test('bound numeric placeholder lists from built-in Array.from or map are allowed when values are bound separately', () => {
+  const source = `import type { Pool } from 'pg';
+    declare const pool: Pool, ids: string[];
+    declare function buildMarkers(count: number): string;
+    async function run() {
+      const markers = Array.from({ length: ids.length }, (_, index) => '$' + (index + 1)).join(', ');
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${markers})\`, ids);
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${ids.map((_, i) => '$' + (i + 1)).join(', ')})\`, ids);
+      await pool.query({ text: \`SELECT * FROM items WHERE id IN (\${markers})\`, values: ids });
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${markers})\`); // report
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${buildMarkers(ids.length)})\`, ids); // report
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${ids.map((id) => '$' + id).join(', ')})\`, ids); // report
+    }`;
+  const reported = lint(source, files).map((finding: Finding) => finding.line);
+  const marked = source.split('\n').flatMap((line, index) => (line.endsWith('// report') ? [index + 1] : []));
+  assert.deepEqual(reported, marked);
+});
