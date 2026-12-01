@@ -139,3 +139,17 @@ test('secret-in-log skips JSON.stringify values that serialization omits or repl
     [3],
   );
 });
+
+test('secret-in-log still inspects raw logger arguments that define toJSON or undefined fields', () => {
+  const source = [
+    'declare const logger: any;',
+    'export function logRaw(token: string) {',
+    "  logger.info({ token, toJSON() { return '[REDACTED]'; } });",
+    '  logger.info({ token: undefined });',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsOf(ruleId, source).map(({ line }) => line),
+    [3, 4],
+  );
+});

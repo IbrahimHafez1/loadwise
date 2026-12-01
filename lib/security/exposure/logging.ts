@@ -109,7 +109,12 @@ function isNullishArgument(argument: Expression | undefined, checker: CheckerAda
   return ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker);
 }
 
-function collectSecrets(expression: Expression, secrets: SecretSite[], checker: CheckerAdapter): void {
+function collectSecrets(
+  expression: Expression,
+  secrets: SecretSite[],
+  checker: CheckerAdapter,
+  serialized = false,
+): void {
   const node = unwrap(expression);
   if (!node) return;
   if (ts.isCallExpression(node) && isJsonStringify(node)) {
@@ -122,30 +127,36 @@ function collectSecrets(expression: Expression, secrets: SecretSite[], checker: 
     ) {
       const payload = node.arguments[0] && unwrap(node.arguments[0]);
       if (payload && (ts.isObjectLiteralExpression(payload) || ts.isArrayLiteralExpression(payload))) {
-        collectSecrets(payload, secrets, checker);
+        collectSecrets(payload, secrets, checker, true);
       }
     }
     return;
   }
   if (ts.isTemplateExpression(node))
-    return node.templateSpans.forEach((span) => collectSecrets(span.expression, secrets, checker));
+    return node.templateSpans.forEach((span) => collectSecrets(span.expression, secrets, checker, serialized));
   if (ts.isBinaryExpression(node) && joiningOperators().has(node.operatorToken.kind)) {
-    collectSecrets(node.left, secrets, checker);
-    return collectSecrets(node.right, secrets, checker);
+    collectSecrets(node.left, secrets, checker, serialized);
+    return collectSecrets(node.right, secrets, checker, serialized);
   }
   if (ts.isArrayLiteralExpression(node))
-    return node.elements.forEach((element) => collectSecrets(element, secrets, checker));
+    return node.elements.forEach((element) => collectSecrets(element, secrets, checker, serialized));
   if (ts.isObjectLiteralExpression(node)) {
     // A custom toJSON decides what JSON.stringify emits, so the sibling properties may never be logged.
-    if (node.properties.some((property) => property.name && nameText(property.name) === 'toJSON')) return;
-    return node.properties.forEach((property) => collectProperty(property, secrets, checker));
+    // Raw logger arguments are inspected instead, so toJSON does not protect them.
+    if (serialized && node.properties.some((property) => property.name && nameText(property.name) === 'toJSON')) return;
+    return node.properties.forEach((property) => collectProperty(property, secrets, checker, serialized));
   }
   if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const name = lastSegment(node) ?? '';
   if (secretNamePattern.test(name)) secrets.push({ node, name });
 }
 
-function collectProperty(property: ObjectLiteralElementLike, secrets: SecretSite[], checker: CheckerAdapter) {
+function collectProperty(
+  property: ObjectLiteralElementLike,
+  secrets: SecretSite[],
+  checker: CheckerAdapter,
+  serialized: boolean,
+) {
   if (ts.isShorthandPropertyAssignment(property)) {
     if (secretNamePattern.test(property.name.text)) secrets.push({ node: property, name: property.name.text });
     return;
@@ -155,11 +166,11 @@ function collectProperty(property: ObjectLiteralElementLike, secrets: SecretSite
   const value = unwrap(property.initializer);
   const key = nameText(property.name);
   // JSON.stringify omits properties whose value is undefined, so nothing is logged for them.
-  if (ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker)) return;
+  if (serialized && ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker)) return;
   const isReference =
     ts.isIdentifier(value) || ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value);
   if (isReference && key && secretNamePattern.test(key)) secrets.push({ node: property, name: key });
-  else collectSecrets(value, secrets, checker);
+  else collectSecrets(value, secrets, checker, serialized);
 }
 
 function requestObjectText(argument: Expression) {
