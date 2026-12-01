@@ -19,6 +19,7 @@ import {
   compareFindings,
   isInScope,
   isSourceInput,
+  scopedProjectRoots,
   mergeFinding,
   scanEntries,
   relativeToWorkingDirectory,
@@ -442,7 +443,7 @@ function standaloneReliabilityFindings({
   return findings;
 }
 
-// `project` is one config or an array of them. `onlyFiles` limits the roots of each config to the changed files;
+// `project` is one config or an array of them. `onlyFiles` limits reportable roots while retaining configured declarations;
 // imports still resolve through the config.
 function analyzeSources(options: SourceScanOptions): ScanResult {
   return withPrismaPackageInventory(() => withCallNameInventory(() => scanSources(options)));
@@ -585,7 +586,7 @@ function scanSources({
       }
     }
     scan(
-      onlyFiles ? rootFiles.filter(onlyFiles) : rootFiles,
+      scopedProjectRoots(rootFiles, onlyFiles),
       parsed.options,
       (filename: string) => isInScope(scope, filename) && isNew(filename),
     );

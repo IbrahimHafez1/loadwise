@@ -7,7 +7,11 @@ import type { Finding } from '../../shared/types.js';
 import type { ChangedRanges, ChangeSelection, LineRange } from '../types/changed-lines.js';
 
 const sourceExtensions = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', ...Object.keys(nonJsLanguages)];
-const sourcePathspecs = sourceExtensions.map((extension) => `:(icase)*${extension}`);
+const sourcePathspecs = [
+  ...sourceExtensions.map((extension) => `:(icase)*${extension}`),
+  ':(icase,glob)**/tsconfig.json',
+  ':(icase,glob)**/tsconfig.*.json',
+];
 const declarationFile = /\.d\.[cm]?ts$/i;
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 const wholeFile: LineRange[] = [[1, Infinity]];
@@ -48,13 +52,17 @@ function parseChangedRanges(diffText: string): ChangedRanges {
   let inHeader = false;
   let addedFile = false;
   let currentFile: string | undefined;
-  for (const line of diffText.split('\n')) {
+  for (const line of diffText.split(/\r?\n/)) {
     if (line.startsWith('diff --git ')) {
       inHeader = true;
       addedFile = false;
       currentFile = undefined;
     } else if (inHeader && line === '--- /dev/null') {
       addedFile = true;
+    } else if (inHeader && line.startsWith('rename to ')) {
+      // A pure rename has no new-side hunk. Preserve the path for file-level checks only.
+      const destination = unquoteGitPath(line.slice('rename to '.length));
+      if (destination && !changes.has(destination)) changes.set(destination, []);
     } else if (inHeader && line.startsWith('+++ ')) {
       currentFile = newSidePath(line);
       if (currentFile && addedFile) changes.set(currentFile, wholeFile);
