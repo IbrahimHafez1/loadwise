@@ -248,6 +248,14 @@ function isProcessEnvAccess(node: Node): boolean {
 // The left operand must itself yield the env value; `'Bearer ' + process.env.X` is always truthy.
 function suppliesEnvValue(node: Node): boolean {
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return suppliesEnvValue(node.expression);
+  // `x || 'configured'` is always truthy, so a fallback after it never runs.
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    ts.isStringLiteralLike(node.right) &&
+    node.right.text !== ''
+  )
+    return false;
   if (
     ts.isBinaryExpression(node) &&
     (node.operatorToken.kind === ts.SyntaxKind.BarBarToken ||

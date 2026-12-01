@@ -224,6 +224,19 @@ test('runtime config and env fallbacks with placeholder words are reported while
   );
   assert.deepEqual(concatenatedEnv, []);
 
+  const unreachableFallback = secretFindings(
+    "export const s = { apiKey: (process.env.API_KEY || 'configured') || 'test_secret_123' };",
+  );
+  assert.deepEqual(unreachableFallback, []);
+
+  const reachableFallback = secretFindings(
+    "export const s = { apiKey: (process.env.API_KEY || '') || 'test_secret_123' };",
+  );
+  assert.deepEqual(
+    reachableFallback.map(({ ruleId }) => ruleId),
+    ['hardcoded-secret'],
+  );
+
   const envOnly = secretFindings('export const s = { cookieSecret: process.env.COOKIE_SECRET };');
   assert.deepEqual(envOnly, []);
 
