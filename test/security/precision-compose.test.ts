@@ -74,6 +74,7 @@ test('multiline quoted list items under environment are not read as entries, and
     ].join('\n');
     const findings = checkCompose(compose);
     assert.equal(findings.length, 1);
+    assert.equal(findings[0].ruleId, 'compose-hardcoded-secret');
     assert.equal(findings[0].line, 7);
   }
 });
