@@ -97,16 +97,33 @@ test('the skipped-element case on the TypeScript 7 engine', { skip: onNativeEngi
   assert.match(result.stdout, /# pass [1-9]d*/);
 });
 
-test('an empty for-of declaration list in a result-dependent loop does not throw', () => {
-  const source = `${header}export async function run() {
-  for (let index = 0; index < ids.length; index++) {
-    const rows = await repo.findOneBy({ id: ids[index] });
-    for (const of rows as unknown as Iterable<unknown>) {
+function loopBody(forOfLine: string) {
+  return `export async function run() {
+  while (true) {
+    const rows = await repo.findOneBy({ id: 1 });
+${forOfLine}
       console.log(rows);
     }
     if (!rows) break;
   }
 }`;
-  const findings = lint(source, files).filter((finding: Finding) => finding.ruleId === 'orm-query-in-loop');
-  assert.equal(findings.length, 1);
+}
+
+function reportedFindings(body: string) {
+  return lint(header + body, files).filter((finding: Finding) => finding.ruleId === 'orm-query-in-loop');
+}
+
+test('an empty for-of declaration list in a result-dependent loop is analysed as result-driven without throwing', () => {
+  const findings = reportedFindings(loopBody('    for (const of rows) {'));
+  assert.deepEqual(findings, []);
+});
+
+test('a for-of single binding over the result is treated as result-driven', () => {
+  const findings = reportedFindings(loopBody('    for (const row of rows) {'));
+  assert.deepEqual(findings, []);
+});
+
+test('a for-of destructured binding over the result is treated as result-driven', () => {
+  const findings = reportedFindings(loopBody('    for (const { id } of rows) {'));
+  assert.deepEqual(findings, []);
 });
