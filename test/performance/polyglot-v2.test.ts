@@ -136,3 +136,28 @@ class AsyncSample {
     );
   },
 );
+
+test('regression: python-unbounded-comprehension catches sum with positional or keyword start and leaves generators and list consumers quiet', async (context) => {
+  const directory = fixture(context, {
+    'agg.py': `def totals(items):
+    a = sum([x for x in items])
+    b = sum([x for x in items], 0)
+    c = sum([x for x in items], start=0)
+    d = sum((x for x in items), 0)
+    e = sum(x for x in items)
+    f = len([x for x in items])
+    g = sorted([x for x in items])
+    return a, b, c, d, e, f, g
+`,
+  });
+
+  const result = await checkPolyglot([directory]);
+  assert.deepEqual(
+    result.findings.map((finding) => ({ ruleId: finding.ruleId, line: finding.line })),
+    [
+      { ruleId: 'python-unbounded-comprehension', line: 2 },
+      { ruleId: 'python-unbounded-comprehension', line: 3 },
+      { ruleId: 'python-unbounded-comprehension', line: 4 },
+    ],
+  );
+});
