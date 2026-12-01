@@ -352,7 +352,14 @@ test('frontend-storage-secret-token: credentials stored under a sensitive key in
     "declare const value: string;\nconst KEY = 'accessToken';\nlocalStorage.setItem(KEY, value);",
     'declare const value: string; declare const user: string;\nlocalStorage.setItem(`apiKey:${user}`, value);',
   ];
-  for (const source of sources) assert.equal(findingsOf('frontend-storage-secret-token', source).length, 1, source);
+  for (const source of sources) {
+    const lastLine = source.split('\n').length;
+    assert.deepEqual(
+      findingsOf('frontend-storage-secret-token', source).map((finding) => finding.line),
+      [lastLine],
+      source,
+    );
+  }
 });
 
 test('frontend-storage-secret-token: matches the key, not the value, and only on Storage', () => {
