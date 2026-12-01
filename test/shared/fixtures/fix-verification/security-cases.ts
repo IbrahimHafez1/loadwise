@@ -83,8 +83,9 @@ const securityCases: FixVerificationCase[] = [
     files: {
       'app.ts': [
         "import jwt from 'jsonwebtoken';",
-        'export const issue = (id: string, secret: string) => jwt.sign({ id }, secret, { expiresIn: 60 });',
-        'export const check = (token: string, secret: string) => jwt.verify(token, secret);',
+        'declare const secret: string;',
+        'export const issue = (id: string) => jwt.sign({ id }, secret, { expiresIn: 60 });',
+        'export const check = (token: string) => jwt.verify(token, secret);',
         '',
       ].join('\n'),
       ...packages.jsonwebtoken,
@@ -169,7 +170,7 @@ const securityCases: FixVerificationCase[] = [
     files: {
       'app.ts': [
         "import jwt from 'jsonwebtoken';",
-        "export const check = (token: string, secret: string) => jwt.verify(token, secret, { algorithms: ['HS256', 'none'] });",
+        "export const check = (token: string) => jwt.verify(token, secret, { algorithms: ['HS256', 'none'] });",
         '',
       ].join('\n'),
       ...packages.jsonwebtoken,
@@ -180,7 +181,8 @@ const securityCases: FixVerificationCase[] = [
     files: {
       'app.ts': [
         "import jwt from 'jsonwebtoken';",
-        'export const issue = (id: string, secret: string) => jwt.sign({ id }, secret);',
+        'declare const secret: string;',
+        'export const issue = (id: string) => jwt.sign({ id }, secret);',
         '',
       ].join('\n'),
       ...packages.jsonwebtoken,

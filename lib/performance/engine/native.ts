@@ -256,7 +256,7 @@ function scanNative({
   function scan(roots: string[], options: CompilerOptions, analyzes: (filename: string) => boolean): void {
     const inputs = roots.filter((filename: string) => isSourceInput(filename) && analyzes(filename));
     if (!inputs.length) return;
-    const program = api.createProgram(roots, { ...options, noEmit: true });
+    const program = api.createProgram(roots, { ...withoutRemovedOptions(options, binding), noEmit: true });
     try {
       checkErrors(program.getProgramDiagnostics());
       // The native service accepts an array, saving a round-trip per input.
@@ -349,10 +349,7 @@ function scanNative({
           !isIgnorableUnknownOption(diagnostic) && !(diagnostic.code === noInputsCode && !allowsJs && !explicit),
       ),
     );
-    const options = withWorkspaceSources(
-      withoutRemovedOptions(withoutBaseUrl(withoutEmitOptions(parsed.options)), binding),
-      path.dirname(filename),
-    );
+    const options = withWorkspaceSources(withoutBaseUrl(withoutEmitOptions(parsed.options)), path.dirname(filename));
     for (const reference of parsed.projectReferences ?? []) {
       visitConfig(resolveConfig(reference.path), projects, scope, false, explicit);
     }
@@ -373,7 +370,7 @@ function scanNative({
     const rootFiles = onlyFiles ? existing.filter(onlyFiles) : existing;
     if (!rootFiles.some((filename: string) => isSourceInput(filename) && isInScope(scope, filename))) return;
     // Option diagnostics do not depend on root files, so an empty program reports them cheaply.
-    const optionsProgram = api.createProgram([], { ...options, noEmit: true });
+    const optionsProgram = api.createProgram([], { ...withoutRemovedOptions(options, binding), noEmit: true });
     try {
       checkConfig(optionsProgram.getProgramDiagnostics());
     } finally {

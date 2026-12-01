@@ -43,6 +43,34 @@ const complexityFindings = (report: { findings: Finding[] }) =>
 const readBaseline = (root: string) => JSON.parse(fs.readFileSync(path.join(root, 'loadwise-baseline.json'), 'utf8'));
 const sha1 = (parts: string[]) => crypto.createHash('sha1').update(parts.join('\0')).digest('hex').slice(0, 12);
 
+test('a refresh preserves a skipped file until a clean scan can confirm its findings were fixed', (context) => {
+  const source = complexFunction('orders');
+  const root = project(context, { 'tsconfig.json': tsconfig, 'orders.ts': source });
+  const refresh = () => loadwise(root, 'check', '.', '--only', 'maint', '--write-baseline', '--json');
+  assert.equal(refresh().code, 0);
+  const baseline = readBaseline(root);
+  assert.ok(baseline.pillars.maintainability.findings.some((entry: Finding) => entry.file === 'orders.ts'));
+  baseline.pillars.performance = { findings: [] };
+  const saved = JSON.stringify(baseline);
+  const filename = path.join(root, 'loadwise-baseline.json');
+  fs.writeFileSync(filename, saved);
+  const orders = path.join(root, 'orders.ts');
+  fs.writeFileSync(orders, 'export function { , ;');
+  const partial = refresh();
+  assert.equal(partial.code, 2, partial.stderr);
+  assert.match(partial.stderr, /Cannot refresh the maintainability baseline.*orders\.ts/);
+  assert.equal(fs.readFileSync(filename, 'utf8'), saved);
+  assert.equal(maintJson(root, '--baseline').baselineStale, null);
+
+  fs.writeFileSync(orders, source);
+  assert.equal(complexityFindings(maintJson(root, '--baseline')).length, 0);
+  fs.writeFileSync(orders, 'export const orders = [];\n');
+  assert.equal(refresh().code, 0);
+  assert.deepEqual(readBaseline(root).pillars, { maintainability: { findings: [] }, performance: { findings: [] } });
+  fs.writeFileSync(orders, source);
+  assert.ok(complexityFindings(maintJson(root, '--baseline')).length);
+});
+
 test('extractBaselineFlags takes an optional .json file and leaves other arguments alone', () => {
   assert.deepEqual(extractBaselineFlags(['src', '--baseline', 'src', '--json']), {
     args: ['src', 'src', '--json'],

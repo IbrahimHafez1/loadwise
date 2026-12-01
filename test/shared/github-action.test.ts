@@ -13,7 +13,7 @@ interface SarifResult {
 }
 
 interface SarifReport {
-  runs: { results: SarifResult[] }[];
+  runs: { automationDetails: { id: string }; results: SarifResult[] }[];
 }
 
 const repository = packageRoot;
@@ -146,6 +146,24 @@ test('a skipped checker exits successfully without scheduling an empty SARIF upl
   fs.mkdirSync(directory);
   const { outputs } = actionRun.run({ LOADWISE_PATH: directory });
   assert.deepEqual(outputs, { 'exit-code': '0' });
+});
+
+test('package uploads have stable categories distinct from sibling packages across checkouts', (context) => {
+  const first = fixture(context);
+  const second = fixture(context);
+  fs.cpSync(first.project, path.join(path.dirname(first.project), 'another app'), { recursive: true });
+  function categories(run: typeof first, scanPath: string) {
+    const { outputs } = run.run({ LOADWISE_PATH: scanPath, LOADWISE_CHECKERS: 'perf,rel' });
+    const sarif: SarifReport = JSON.parse(fs.readFileSync(outputs['sarif-file'] ?? '', 'utf8'));
+    return sarif.runs.map(({ automationDetails }) => automationDetails.id);
+  }
+  const expected = ['loadwise/performance/example%20app/', 'loadwise/reliability/example%20app/'];
+  assert.deepEqual(categories(first, 'example app'), expected);
+  assert.deepEqual(categories(second, './example app'), expected);
+  assert.deepEqual(categories(first, 'another app'), [
+    'loadwise/performance/another%20app/',
+    'loadwise/reliability/another%20app/',
+  ]);
 });
 
 test('a completed clean scan uploads its empty results', (context) => {

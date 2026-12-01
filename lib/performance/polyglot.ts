@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/analysis/polyglot-compatibility.js';
 import { packagePath } from '../shared/package-root.js';
-import type { Finding } from '../shared/types.js';
+import type { Finding, SkippedFile } from '../shared/types.js';
 import type { AstGrepMatch } from './types/ast-grep-match.js';
 
 interface PolyglotFinding extends Finding {
@@ -17,7 +17,7 @@ interface PolyglotFinding extends Finding {
 
 interface PolyglotScan {
   scannedFiles: number;
-  skippedFiles: number;
+  skippedFiles: 0 | SkippedFile[];
   findings: PolyglotFinding[];
 }
 
@@ -165,8 +165,11 @@ async function scanPolyglot(configPath: string, paths: readonly string[]): Promi
   const { inputs, explicitFiles } = await resolveInputs(paths);
   const binary = await resolveAstGrepBinary();
   if (!binary) {
-    process.stderr.write('Note: @ast-grep/cli is not installed; skipping polyglot checks.\n');
-    return { scannedFiles: 0, skippedFiles: 0, findings: [] };
+    const reason =
+      'The optional @ast-grep/cli scanner is unavailable. Run npm install --include=optional in the project that provides Loadwise.';
+    console.error(reason);
+    const skippedFiles = [...inputs].map((input) => ({ file: path.relative(process.cwd(), input) || '.', reason }));
+    return { scannedFiles: 0, skippedFiles, findings: [] };
   }
   const child = spawn(
     binary,

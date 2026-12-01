@@ -95,6 +95,7 @@ export async function printResult(
     options: values.baselineOptions ?? {},
     pillar: values.sourcePillar ?? 'performance',
     findings: result.findings,
+    skippedFiles: result.skippedFiles,
     projectRoot: values.projectDirectory ?? process.cwd(),
     absoluteFileOf: (finding: Finding) => path.resolve(finding.file ?? ''),
     idRoot,

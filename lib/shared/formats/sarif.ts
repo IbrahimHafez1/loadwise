@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
@@ -78,6 +79,11 @@ function invocationsFor(repositoryPath: RepositoryPath, skippedFiles: readonly S
 function runFor({ pillar, root, repositoryDirectory, report }: RanReportEntry) {
   const findings = report.findings;
   const repositoryPath = repositoryPathFor(root, repositoryDirectory);
+  // Findings can be relative to the caller's cwd even when this scan only covers a package.
+  const scope = repositoryPath(path.resolve(repositoryDirectory ?? root));
+  const category = scope
+    ? `loadwise/${pillar}/${scope.split('/').map(encodeURIComponent).join('/')}/`
+    : `loadwise/${pillar}/`;
   return {
     tool: {
       driver: {
@@ -87,7 +93,7 @@ function runFor({ pillar, root, repositoryDirectory, report }: RanReportEntry) {
         rules: rulesFor(pillar, findings),
       },
     },
-    automationDetails: { id: `loadwise/${pillar}/` },
+    automationDetails: { id: category },
     originalUriBaseIds: { [sourceRootId]: { description: { text: 'Root of the checked repository or project.' } } },
     results: findings.map((finding: Finding) => resultFor(pillar, repositoryPath, finding)),
     ...invocationsFor(repositoryPath, report.skippedFiles),

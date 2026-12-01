@@ -6,6 +6,8 @@ export interface DismissalEntry {
   file: string;
   ruleId: string;
   lineText?: string | null;
+  /** Position among matching findings and, for repeated lines, a fingerprint of their source context. */
+  occurrence?: string;
 }
 
 export interface Dismissals {

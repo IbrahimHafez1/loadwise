@@ -6,7 +6,7 @@ import path from 'node:path';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { impactRank } from './impact-levels.js';
 import { errorCode } from '../system/error-code.js';
-import type { Finding } from '../types.js';
+import type { Finding, SkippedFile } from '../types.js';
 import type {
   BaselineCount,
   BaselineDocument,
@@ -33,6 +33,7 @@ interface ApplyBaselineInput {
   options: BaselineRunOptions;
   pillar: PillarName;
   findings: Finding[];
+  skippedFiles?: readonly SkippedFile[];
   projectRoot: string;
   absoluteFileOf: (finding: Finding) => string;
   /** The folder the finding ids were computed against. */
@@ -200,15 +201,19 @@ function writePillarBaseline(
   pillar: PillarName,
   findings: Finding[],
   findingKeys: FindingKeys,
-  isOutsideScan: OutsideScan,
+  { isOutsideScan, skippedFiles }: { isOutsideScan: OutsideScan; skippedFiles: readonly SkippedFile[] },
 ): number {
+  const document = readDocument(baselineFile);
+  if (document && skippedFiles.length && (document.pillars[pillar] || recordedEntries(document, pillar).length))
+    throw new Error(
+      `Cannot refresh the ${pillar} baseline because the scan skipped ${skippedFiles[0].file}. Resolve skipped files and retry.`,
+    );
   const counts = new Map<string, BaselineCount>();
   for (const { key } of findingKeys(findings)) {
     const entry = counts.get(keyText(key)) ?? { ...key, count: 0 };
     entry.count++;
     counts.set(keyText(key), entry);
   }
-  const document = readDocument(baselineFile);
   for (const entry of document?.pillars[pillar]?.findings ?? []) {
     if (isOutsideScan(entry) && !counts.has(keyText(entry))) counts.set(keyText(entry), entry);
   }
@@ -274,6 +279,7 @@ function applyBaselineOptions({
   options,
   pillar,
   findings,
+  skippedFiles = [],
   projectRoot,
   absoluteFileOf,
   idRoot,
@@ -285,9 +291,9 @@ function applyBaselineOptions({
   const findingKeys = createFindingKeys(file, absoluteFileOf, idRoot);
   if (options.writeBaseline) {
     const isOutsideScan = createOutsideScan(file, pillar, options.scope, projectRoot);
-    return { written: writePillarBaseline(file, pillar, findings, findingKeys, isOutsideScan), file };
+    return { written: writePillarBaseline(file, pillar, findings, findingKeys, { isOutsideScan, skippedFiles }), file };
   }
-  const partialScan = options.partialScan || limitedToPaths(file, options.scope);
+  const partialScan = options.partialScan || skippedFiles.length > 0 || limitedToPaths(file, options.scope);
   return filterPillarBaseline(file, pillar, findings, findingKeys, partialScan);
 }
 

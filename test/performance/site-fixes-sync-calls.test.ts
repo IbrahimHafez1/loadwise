@@ -451,7 +451,7 @@ export async function register(password: string) {
   });
 });
 
-test('a named bcrypt import is renamed with an import note', (context) => {
+test('a named bcrypt rewrite adds its async binding', (context) => {
   const { change, note } = changeFor(
     context,
     bcryptRule,
@@ -460,8 +460,10 @@ export async function register(password: string) {
   return hashSync(password, 10);
 }`,
   );
-  assert.deepEqual(change, { before: 'return hashSync(password, 10);', after: 'return await hash(password, 10);' });
-  assert.equal(note, "Import `hash` from 'bcrypt'.");
+  assert.ok(change);
+  assert.match(change.after, /import \{ hash \} from 'bcrypt';/);
+  assert.match(change.after, /return await hash\(password, 10\);/);
+  assert.equal(note, undefined);
 });
 
 test('no bcrypt fix in a sync request handler', (context) => {
@@ -533,5 +535,26 @@ export async function seed(keys: string[]) {
   const build = () => keys.map((key) => bcrypt.hashSync(key, 10));
   return build();
 }`,
+  );
+});
+
+test('withholds a bcrypt require insertion after an immediately invoked initializer in the same declaration', (context) => {
+  assertNoFix(
+    context,
+    bcryptRule,
+    `declare const require: (name: 'bcrypt') => typeof import('bcrypt');
+const { hashSync } = require('bcrypt'), result = (async () => hashSync('sample', 10))();
+export { result };`,
+  );
+});
+
+test('withholds a separate bcrypt require after a sibling initializer calls a hoisted function', (context) => {
+  assertNoFix(
+    context,
+    bcryptRule,
+    `declare const require: (name: 'bcrypt') => typeof import('bcrypt');
+const { hashSync } = require('bcrypt'), result = run();
+async function run() { return hashSync('sample', 10); }
+export { result };`,
   );
 });

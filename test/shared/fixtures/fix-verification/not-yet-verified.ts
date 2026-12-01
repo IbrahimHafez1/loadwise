@@ -26,7 +26,6 @@ const reasonsByRule = {
   'secret-in-log': reviewVerificationReason,
   'xml-external-entities': reviewVerificationReason,
   'insecure-cipher': reviewVerificationReason,
-  'jwt-decode-for-auth': reviewVerificationReason,
   'react-dangerously-set-inner-html': reviewVerificationReason,
   'dockerfile-runs-as-root': reviewVerificationReason,
   'dockerfile-add-remote-url': reviewVerificationReason,

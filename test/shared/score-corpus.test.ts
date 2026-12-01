@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { packagePath } from '../../lib/shared/package-root.js';
 import { formatScorecard } from '../../scripts/scorecard.js';
 import {
   MINIMUM_LABELS_FOR_FLOOR,
@@ -245,6 +246,48 @@ test('main skips missing repos and wrong-commit checkouts in json mode', async (
     console.log = oldLog;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('empty corpus input preserves scores and cannot pass an explicit precision gate', async (context) => {
+  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-test-'));
+  context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
+  const args = ['--from', reports, '--json'];
+  const output = context.mock.method(console, 'log', () => {});
+  const errors = context.mock.method(console, 'error', () => {});
+  const writes = context.mock.method(fs, 'writeFileSync', () => {});
+  assert.equal(await main(args), 0);
+  assert.equal(await main([...args, '--min-precision', '0']), 1);
+  const report = JSON.parse(output.mock.calls.at(-1)?.arguments[0]);
+  assert.deepEqual(report.scanned, []);
+  assert.equal(report.insufficientPrecisionEvidence, true);
+  assert.match(errors.mock.calls.at(-1)?.arguments[0], /no labelled TP or FP/);
+  assert.equal(await main([...args, '--write-scores']), 1);
+  assert.match(errors.mock.calls.at(-1)?.arguments[0], /no corpus units were scanned/);
+  assert.equal(writes.mock.callCount(), 0);
+});
+
+test('score refresh honours requested precision with a partial set of scanned units', async (context) => {
+  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-test-'));
+  context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
+  const repo = 'cal.com';
+  const labels: Label[] = JSON.parse(fs.readFileSync(packagePath('bench/corpus/labels/cal.com.json'), 'utf8'));
+  const truePositive = labels.find(({ pillar, verdict }) => pillar === 'maint' && verdict === 'tp');
+  assert.ok(truePositive);
+  const reportPath = path.join(reports, repo + '.maint.json');
+  const writeReport = fs.writeFileSync;
+  const args = ['--from', reports, '--repos', repo, '--min-precision', '1', '--write-scores'];
+  context.mock.method(console, 'log', () => {});
+  context.mock.method(console, 'error', () => {});
+  const writes = context.mock.method(fs, 'writeFileSync', () => {});
+  writeReport(reportPath, JSON.stringify({ maintainability: { findings: [] } }));
+  assert.equal(await main(args), 1);
+  assert.equal(writes.mock.callCount(), 0);
+  writeReport(reportPath, JSON.stringify({ maintainability: { findings: [truePositive] } }));
+  assert.equal(await main(args), 0);
+  assert.equal(writes.mock.callCount(), 1);
+  const snapshot = JSON.parse(String(writes.mock.calls[0].arguments[1]));
+  assert.deepEqual(snapshot.scanned, [repo + '.maint']);
+  assert.equal(snapshot.rules['maint/' + truePositive.ruleId].precision, 1);
 });
 
 test('scorecard displays active denominators and exact one-sided lower confidence bounds', () => {

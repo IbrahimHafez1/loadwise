@@ -78,22 +78,11 @@ Use loadwise fix --help for fix options.`;
 // the scanners.
 async function main(args: readonly string[]): Promise<number> {
   const [command, ...rest] = args;
-  if (command === 'perf') return (await import('../lib/performance/cli.js')).main(rest);
-  if (command === 'rel') return (await import('../lib/reliability/cli.js')).main(rest);
-  if (command === 'maint') return (await import('../lib/maintainability/cli.js')).main(rest);
-  if (command === 'sec') return (await import('../lib/security/cli.js')).main(rest);
-  if (command === 'a11y') return (await import('../lib/accessibility/cli.js')).main(rest);
-  if (command === 'fix') return (await import('../lib/shared/fix.js')).runFix(rest);
-  if (command === 'explain') return (await import('../lib/shared/explain.js')).runExplain(rest);
-  if (command === 'report-fp') return (await import('../lib/shared/report-fp.js')).runReportFp(rest);
-  if (command === 'lsp') return (await import('../lib/editor/language-server.js')).runLanguageServer(rest);
-  if (command === 'editor') return (await import('../lib/editor/setup.js')).runEditor(rest);
   if (command === '--version' || command === '-v') {
     if (rest.length) throw new Error('Usage: loadwise --version');
     console.log(version);
     return 0;
   }
-  if (command === 'agent') return (await import('../lib/shared/agent/agent-init.js')).runAgentCommand(rest);
   if (command === '--help' || command === '-h') {
     console.log(usage);
     return 0;
@@ -102,7 +91,12 @@ async function main(args: readonly string[]): Promise<number> {
     console.log(checkUsage);
     return 0;
   }
-  return (await import('../lib/shared/check.js')).runCheck(command === 'check' ? rest : args, checkUsage);
+  if (command === 'explain') return (await import('../lib/shared/explain.js')).runExplain(rest);
+  if (command === 'report-fp') return (await import('../lib/shared/report-fp.js')).runReportFp(rest);
+  if (command === 'lsp') return (await import('../lib/editor/language-server.js')).runLanguageServer(rest);
+  if (command === 'editor') return (await import('../lib/editor/setup.js')).runEditor(rest);
+  if (command === 'agent') return (await import('../lib/shared/agent/agent-init.js')).runAgentCommand(rest);
+  return (await import('../lib/shared/cli-dispatch.js')).dispatch(args, checkUsage);
 }
 
 // perf, rel, maint, sec and a11y run in this process, whose default heap limit is too small for very large
