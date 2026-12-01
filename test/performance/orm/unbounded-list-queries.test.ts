@@ -195,8 +195,9 @@ test('follows Mongoose query modifiers like .session() before .limit() or .exec(
     ...files,
     'node_modules/mongoose/index.d.ts': `export declare class Query<T> {
       session(s: unknown): this;
-      where(field: string): this;
+      where(filter: string | object): this;
       equals(v: unknown): this;
+      setOptions(options: object): this;
       collation(opts: object): this;
       limit(n: number): this;
       exec(): Promise<T>;
@@ -207,25 +208,22 @@ test('follows Mongoose query modifiers like .session() before .limit() or .exec(
 import type { Model } from 'mongoose';
 declare const UserModel: Model<{ id: number }>;
 `;
-  const capped = lint(
-    mongooseHeader +
-      `@Controller() export class Users {
-  @Get('capped') capped(tx: unknown) {
-    return UserModel.find().session(tx).where('active').equals(true).collation({ locale: 'en' }).limit(50).exec();
-  }
-}`,
-    mongooseFiles,
-  ).filter((finding: Finding) => finding.ruleId === RULE_ID);
-  assert.deepEqual(capped, []);
-
-  const unbounded = lint(
-    mongooseHeader +
-      `@Controller() export class Users {
+  const findingsOf = (chain: string) =>
+    lint(
+      `${mongooseHeader}@Controller() export class Users {
   @Get('all') all(tx: unknown) {
-    return UserModel.find().session(tx).exec();
+    return ${chain};
   }
 }`,
-    mongooseFiles,
-  ).filter((finding: Finding) => finding.ruleId === RULE_ID);
+      mongooseFiles,
+    ).filter((finding: Finding) => finding.ruleId === RULE_ID);
+  assert.deepEqual(findingsOf('UserModel.find().session(tx).collation({ locale: "en" }).limit(50).exec()'), []);
+  assert.deepEqual(findingsOf("UserModel.find().where({ _id: '507f1f77bcf86cd799439011' }).exec()"), []);
+  assert.deepEqual(findingsOf('UserModel.find().setOptions({ limit: 50 }).exec()'), []);
+  assert.equal(findingsOf('UserModel.find().where({ active: true }).exec()').length, 1);
+  assert.equal(findingsOf('UserModel.find().setOptions({ lean: true }).exec()').length, 1);
+
+  const unbounded = findingsOf('UserModel.find().session(tx).exec()');
   assert.equal(unbounded.length, 1);
+  assert.equal(lineOf(unbounded[0]), mongooseHeader.split('\n').length + 2, 'the finding sits on the find() call');
 });

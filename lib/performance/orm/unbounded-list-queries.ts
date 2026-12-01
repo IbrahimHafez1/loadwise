@@ -256,7 +256,12 @@ const mongooseList: ListRecogniser = (call, access, context) => {
     ts.isCallExpression(top.parent.parent) &&
     MONGOOSE_CHAIN_STEPS.has(top.parent.name.text)
   ) {
-    if (top.parent.name.text === 'limit') return;
+    const step = top.parent.name.text;
+    const [stepArgument] = top.parent.parent.arguments;
+    if (step === 'limit') return;
+    // Bounds supplied through chained modifiers: `.where({ _id })` and `.setOptions({ limit })`.
+    if (step === 'where' && pinsDocumentId(stepArgument)) return;
+    if (step === 'setOptions' && !lacksLimit(stepArgument, 'limit')) return;
     top = top.parent.parent;
   }
   return { label: 'find()', top, reportNode: access.name, idList: idListOf(filter, undefined) };
