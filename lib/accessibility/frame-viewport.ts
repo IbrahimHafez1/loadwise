@@ -75,7 +75,7 @@ function contextualizeFrameViewports(findings: Finding[], sourceFile: SourceFile
     if (!ts.isJsxAttribute(node) || node.name.getText(sourceFile) !== 'head') return;
     const owner = node.parent.parent.tagName;
     const binding = importedFrom(owner, checker);
-    if (!binding || !isFrameModule(binding.module, sourceFile, program)) return;
+    if (binding?.exported !== 'default' || !isFrameModule(binding.module, sourceFile, program)) return;
     const value = node.initializer;
     if (!value || !ts.isJsxExpression(value) || !value.expression) return;
     const head = headSource(value.expression, checker, sourceFile);

@@ -25,20 +25,21 @@ test('HTML language notes recognize fixture evidence independently of a tooling-
 
 test('frame head use is contextual and a separate viewport in the application document stays actionable', () => {
   const source = [
-    "import Frame from './iframe';",
+    "import Frame, {PageLayout} from './iframe';",
     'const embedded = <meta name="viewport" content="maximum-scale=1" />;',
     'export const widget = <Frame head={embedded} />;',
     'const shared = <meta name="viewport" content="maximum-scale=1" />;',
     'export const sharedWidget = <Frame head={shared} />;',
     'export const normalHead = <head>{shared}</head>;',
     'export const page = <html lang="en"><head><meta name="viewport" content="maximum-scale=1" /></head></html>;',
+    'export const layout = <PageLayout head={<meta name="viewport" content="maximum-scale=1" />} />;',
   ].join('\n');
   withProgram(
     '',
     {
       'Page.tsx': source,
       'iframe.tsx':
-        "import {createPortal} from 'react-dom'; export default function Frame({head}:any){return <iframe>{createPortal(head, ref.contentDocument.head)}</iframe>}",
+        "import {createPortal} from 'react-dom'; export function PageLayout({head}:any){return <head>{head}</head>} export default function Frame({head}:any){return <iframe>{createPortal(head, ref.contentDocument.head)}</iframe>}",
     },
     (program) => {
       const file = program.getSourceFiles?.().find((entry) => path.basename(entry.fileName) === 'Page.tsx');
@@ -50,6 +51,7 @@ test('frame head use is contextual and a separate viewport in the application do
           [2, true],
           [4, false],
           [7, false],
+          [8, false],
         ],
       );
       assert.match(findings[0].message, /maximum-scale=1.*embedded document/);
