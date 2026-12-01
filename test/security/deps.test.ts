@@ -637,6 +637,27 @@ test('malformed v4 records and lower v4 scores cannot mask a known v3 critical r
   assert.equal(JSON.parse(critical.lines[0]).findings[0].severity, 'critical');
 });
 
+test('malformed alias and severity containers do not hide or combine unrelated records', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [
+      vulnerability('GHSA-known', { aliases: ['CVE-partial'] }),
+      vulnerability('CVE-partial', JSON.parse('{"aliases":{},"database_specific":{},"severity":{}}')),
+      vulnerability('GHSA-distinct', JSON.parse('{"aliases":"invalid"}')),
+      vulnerability('GHSA-other', JSON.parse('{"aliases":"invalid"}')),
+    ],
+  });
+  const result = await captured(() => depsMain(['--online', '--json', root], options));
+  assert.equal(result.code, 1);
+  const [finding] = JSON.parse(result.lines[0]).findings;
+  assert.equal(finding.severity, 'high');
+  assert.deepEqual(
+    finding.advisories.map(({ id }: { id: string }) => id),
+    ['GHSA-distinct', 'GHSA-known', 'GHSA-other'],
+  );
+  assert.equal(cvssV3BaseScore('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/C:H/I:H/A:H'), undefined);
+});
+
 test('shared and transitive advisory aliases retain the highest known severity for a preferred ID', async (context) => {
   const root = project(context, { 'package-lock.json': npmLock });
   const options = scanOptionsFor(context, {

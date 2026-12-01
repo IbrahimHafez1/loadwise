@@ -25,6 +25,7 @@ function roundUp(value: number) {
 
 // CVSS v3.x base score from a vector such as 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H'.
 export function cvssV3BaseScore(vector: string): number | undefined {
+  if (!/^CVSS:3\.[01]\//.test(vector)) return undefined;
   const metrics = Object.fromEntries(
     vector
       .split('/')
@@ -34,6 +35,7 @@ export function cvssV3BaseScore(vector: string): number | undefined {
         return [metric, value];
       }),
   );
+  if (metrics.S !== 'U' && metrics.S !== 'C') return undefined;
   const scopeChanged = metrics.S === 'C';
   const privileges = weightOf(scopeChanged ? privilegesChanged : privilegesUnchanged, metrics.PR);
   const parts = [
