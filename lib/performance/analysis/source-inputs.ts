@@ -15,8 +15,15 @@ interface ScanEntry {
   explicit?: boolean;
 }
 
+const declarationFile = /\.d\.[cm]?ts$/i;
+
 function isSourceInput(filename: string): boolean {
-  return /\.[cm]?[jt]sx?$/i.test(filename) && !/\.d\.[cm]?ts$/i.test(filename);
+  return /\.[cm]?[jt]sx?$/i.test(filename) && !declarationFile.test(filename);
+}
+
+// Unimported declarations can contribute globals and module augmentations to selected sources.
+function scopedProjectRoots(roots: string[], onlyFiles?: (filename: string) => boolean): string[] {
+  return onlyFiles ? roots.filter((file) => declarationFile.test(file) || onlyFiles(file)) : roots;
 }
 
 function compareFindings(left: Finding, right: Finding): number {
@@ -106,6 +113,7 @@ export {
   compareFindings,
   isInScope,
   isSourceInput,
+  scopedProjectRoots,
   mergeFinding,
   relativeToWorkingDirectory,
   resolveConfig,
