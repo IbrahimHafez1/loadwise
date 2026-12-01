@@ -266,7 +266,8 @@ export function coalesceImportChanges(
     ) {
       prefix++;
     }
-    if (prefix === existingLines.length - suffix && suffix > 0) suffix--;
+    if (prefix === existingLines.length - suffix && prefix > 0) prefix--;
+    else if (prefix === existingLines.length - suffix && suffix > 0) suffix--;
     const beforeSlice = existingLines.slice(prefix, existingLines.length - suffix).join('\n');
     const afterSlice = updatedLines.slice(prefix, updatedLines.length - suffix).join('\n');
     coalesced.push({ file, line: prefix + 1, before: beforeSlice, after: afterSlice });
