@@ -294,6 +294,23 @@ test('fetch cleanup preserves existing bindings and requires review of cancellat
     assert.ok(fix.after.includes(expected));
     assert.ok(fix.after.includes('return () => controller2.abort();'));
   }
+
+  const conditionalAfterFetch =
+    "function Panel(props: { id: string; skip: boolean }) { useEffect(() => { fetch('/route/' + props.id).catch(() => {}); if (props.skip) return; void props.id; }, [props.id, props.skip]); }";
+  assert.equal(runBuilder(frontendPerf[rule], rule, conditionalAfterFetch, 'fetch('), undefined);
+
+  const earlyBeforeFetch =
+    "function Panel(props: { id: string; skip: boolean }) { useEffect(() => { if (props.skip) return; fetch('/route/' + props.id).catch(() => {}); }, [props.id, props.skip]); }";
+  const earlyFix = runBuilder(frontendPerf[rule], rule, earlyBeforeFetch, 'fetch(');
+  assert.ok(earlyFix);
+  assert.ok(earlyFix.after.includes('if (props.skip) return;'));
+  assert.ok(earlyFix.after.includes('return () => controller.abort();'));
+
+  const nestedReturn =
+    "function Panel(props: { id: string }) { useEffect(() => { fetch('/route/' + props.id).then((res) => { return res.json(); }); }, [props.id]); }";
+  const nestedFix = runBuilder(frontendPerf[rule], rule, nestedReturn, 'fetch(');
+  assert.ok(nestedFix);
+  assert.ok(nestedFix.after.includes('return () => controller.abort();'));
 });
 
 test('structured redaction preserves surrounding fields and does not discard effectful arguments', () => {

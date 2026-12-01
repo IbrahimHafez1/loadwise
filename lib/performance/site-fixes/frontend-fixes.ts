@@ -92,6 +92,20 @@ function angularOnPushFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
+function hasEffectExitSince(root: Node, targetStart: number): boolean {
+  let exits = false;
+  function visit(node: Node): void {
+    if (exits || (node !== root && ts.isFunctionLike(node))) return;
+    if (ts.isReturnStatement(node) && node.end >= targetStart) {
+      exits = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(root);
+  return exits;
+}
+
 function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile || text === undefined) return;
   const fetchCall = calleeCall(node);
@@ -107,7 +121,7 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body))
     return;
   if (
-    callback.body.statements.some(ts.isReturnStatement) ||
+    hasEffectExitSince(callback.body, fetchCall.getStart(sourceFile)) ||
     /\bAbortController\b/.test(callback.body.getText(sourceFile))
   )
     return;
