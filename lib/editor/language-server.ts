@@ -469,16 +469,7 @@ function startServer(connection: Connection): void {
     const hover = hoverFor(document, findings, position);
     return hover ? { contents: { kind: 'markdown', value: hover.markdown }, range: hover.range } : null;
   });
-  connection.onCodeAction(({ textDocument, range, context: actionContext }) =>
-    codeActions(
-      entriesFor(textDocument.uri),
-      range,
-      actionContext.only,
-      textDocument.uri,
-      fixWorkspace(),
-      actionContext.diagnostics,
-    ),
-  );
+  connection.onCodeAction((params) => codeActions(entriesFor(params.textDocument.uri), params, fixWorkspace()));
   connection.onCodeLens(({ textDocument }) => {
     const filename = filenameOf(textDocument.uri);
     const folder = filename === undefined ? undefined : folderFor(filename);

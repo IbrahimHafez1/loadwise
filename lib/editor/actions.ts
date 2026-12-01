@@ -1,6 +1,6 @@
 // Code actions and code lenses for the published findings of one file.
 import { CodeActionKind } from 'vscode-languageserver';
-import type { CodeAction, CodeLens, Command, Diagnostic, Range } from 'vscode-languageserver';
+import type { CodeAction, CodeActionParams, CodeLens, Command, Diagnostic, Range } from 'vscode-languageserver';
 import { locateChange } from './apply-fix.js';
 import { bulkFixesFor, fixAllEdit, fixEdit, missingFolders } from './fix-edits.js';
 import type { FixWorkspace } from './fix-edits.js';
@@ -142,11 +142,8 @@ function findingsForAction(
 
 function codeActions(
   entries: readonly PublishedFinding[],
-  range: Range,
-  only: readonly string[] | undefined,
-  uri: string,
+  { range, context: { only, diagnostics }, textDocument: { uri } }: CodeActionParams,
   workspace: FixWorkspace,
-  diagnostics: readonly Diagnostic[] = [],
 ): CodeAction[] {
   const actions: CodeAction[] = [];
   if (kindRequested(only, CodeActionKind.QuickFix))
