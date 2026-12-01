@@ -590,15 +590,19 @@ function createTaint(program: ProgramAdapter): TaintApi {
       result = { ...result, cleanObjectFields: undefined };
     for (const { path, assignment } of fieldWritesTo(declaration, scope, checker)) {
       const sequential = alwaysOverwrites(assignment, declaration);
+      const loopCarried = loopCarriedBeforeInitializer(declaration, assignment, use);
       if (
         sequential &&
         assignment.pos >= use.end &&
         enclosesWithoutCallback(assignment.parent.parent, use) &&
-        !loopCarriedBeforeInitializer(declaration, assignment, use)
+        !loopCarried
       )
         continue;
       const written = withStep(partOf(resolve(assignment.right, state), true), assignment);
-      const replace = sequential && assignment.end <= use.pos && (written !== undefined || !mayEscape());
+      // A loop-carried write after the read still runs before the next iteration's read, so a later
+      // unconditional overwrite replaces it.
+      const replace =
+        sequential && (assignment.end <= use.pos || loopCarried) && (written !== undefined || !mayEscape());
       if (!written && !replace) continue;
       result = updateField(result, path, written, replace);
     }

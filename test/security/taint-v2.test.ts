@@ -288,6 +288,10 @@ test('local record field updates preserve order and unknown spread fields', () =
       true,
     ],
     [
+      "for (let iteration = 0; iteration < 2; iteration++) { if (iteration > 0) { exec(row.nested.title); } var row = { nested: { title: 'local' } }; row.nested.title = req.body.label; row.nested.title = 'local'; }",
+      false,
+    ],
+    [
       "for (let iteration = 0; iteration < 2; iteration++) { var row = { nested: { title: 'local' } }; if (iteration > 0) { exec(row.nested.title); } row.nested.title = req.body.label; }",
       false,
     ],
