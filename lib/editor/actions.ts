@@ -2,6 +2,7 @@
 import { CodeActionKind } from 'vscode-languageserver';
 import type { CodeAction, CodeActionParams, CodeLens, Command, Diagnostic, Range } from 'vscode-languageserver';
 import { locateChange } from './apply-fix.js';
+import { samePosition } from './editor-document.js';
 import { bulkFixesFor, fixAllEdit, fixEdit, missingFolders } from './fix-edits.js';
 import type { FixWorkspace } from './fix-edits.js';
 import type { PublishedFinding, WorkspaceFix } from './diagnostics.js';
@@ -135,7 +136,12 @@ function findingsForAction(
     // Without an echoed identity, identical diagnostics cannot safely identify a moved occurrence.
     if (matches.length !== 1) continue;
     const [entry] = matches;
-    if (diagnostic.data === undefined && !onLines(entry.diagnostic.range, diagnostic.range)) continue;
+    const published = entry.diagnostic.range;
+    if (
+      diagnostic.data === undefined &&
+      (!samePosition(published.start, diagnostic.range.start) || !samePosition(published.end, diagnostic.range.end))
+    )
+      continue;
     selected.set(entry, { ...entry, diagnostic: { ...entry.diagnostic, range: diagnostic.range } });
   }
   return [...selected.values()];

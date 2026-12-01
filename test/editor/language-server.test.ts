@@ -864,6 +864,8 @@ test('quick actions follow the selected diagnostic after its client range shifts
   assert.deepEqual(await request(original.range, selected), []);
   assert.deepEqual(await request(shiftedRange, { ...selected, data: 'obsolete' }), []);
   assert.deepEqual(await request(shiftedRange, { ...selected, data: undefined }), []);
+  const differentColumns = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } };
+  assert.deepEqual(await request(differentColumns, { ...original, data: undefined, range: differentColumns }), []);
   const atPublishedLine = await request(original.range, { ...original, data: undefined });
   assert.ok(atPublishedLine.some((item) => String(record(item).title).startsWith('Dismiss this')));
 });
