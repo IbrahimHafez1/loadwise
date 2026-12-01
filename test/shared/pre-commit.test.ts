@@ -398,14 +398,24 @@ test('a lint error in the staged snapshot leaves both copies untouched', (contex
   assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), working);
 });
 
-async function holdIndexWithoutDeleteShare(indexPath: string, durationMs: number): Promise<() => Promise<void>> {
+async function holdIndexWithoutDeleteShare(
+  indexPath: string,
+  durationMs: number,
+  waitForPath?: string,
+): Promise<(kill?: boolean) => Promise<void>> {
   const script = [
     "$stream = [System.IO.File]::Open($env:INDEX_PATH, 'Open', 'Read', 'ReadWrite')",
     "Write-Output 'LOCKED'",
-    'try { Start-Sleep -Milliseconds ([int]$env:HOLD_MS) } finally { $stream.Dispose() }',
+    'try {',
+    '  if ($env:WAIT_PATH) {',
+    '    $deadline = [DateTime]::UtcNow.AddSeconds(20)',
+    '    while (-not (Test-Path $env:WAIT_PATH) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 10 }',
+    '  }',
+    '  Start-Sleep -Milliseconds ([int]$env:HOLD_MS)',
+    '} finally { $stream.Dispose() }',
   ].join('; ');
   const child = spawn('powershell', ['-NoProfile', '-Command', script], {
-    env: { ...process.env, INDEX_PATH: indexPath, HOLD_MS: String(durationMs) },
+    env: { ...process.env, INDEX_PATH: indexPath, HOLD_MS: String(durationMs), WAIT_PATH: waitForPath ?? '' },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -420,10 +430,13 @@ async function holdIndexWithoutDeleteShare(indexPath: string, durationMs: number
       if (!out.includes('LOCKED')) reject(new Error(`Locker exited early (${code})`));
     });
   });
-  return () =>
+  return (kill = false) =>
     new Promise<void>((resolve) => {
       if (child.exitCode !== null) resolve();
-      else child.once('exit', () => resolve());
+      else {
+        child.once('exit', () => resolve());
+        if (kill) child.kill();
+      }
     });
 }
 
@@ -439,7 +452,7 @@ test(
 
     fs.writeFileSync(path.join(root, file), unformatted);
     git(root, 'add', '--', file);
-    const waitShort = await holdIndexWithoutDeleteShare(indexPath, 80);
+    const waitShort = await holdIndexWithoutDeleteShare(indexPath, 80, indexPath + '.lock');
     const recovered = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
       cwd: root,
       encoding: 'utf8',
@@ -452,13 +465,17 @@ test(
 
     fs.writeFileSync(path.join(root, file), unformatted);
     git(root, 'add', '--', file);
-    const waitLong = await holdIndexWithoutDeleteShare(indexPath, 1500);
-    const failed = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
-      cwd: root,
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    await waitLong();
+    const waitLong = await holdIndexWithoutDeleteShare(indexPath, 30_000);
+    let failed: ReturnType<typeof spawnSync>;
+    try {
+      failed = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+    } finally {
+      await waitLong(true);
+    }
     assert.notEqual(failed.status, 0);
     assert.equal(git(root, 'show', `:${file}`), unformatted);
     assert.equal(fs.existsSync(indexPath + '.lock'), false);
