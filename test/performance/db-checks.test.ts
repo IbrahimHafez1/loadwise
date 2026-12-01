@@ -87,6 +87,31 @@ test('an FK with no index starting with its columns is reported with the CREATE 
   assert.equal(findings[0].contextualReason, undefined);
 });
 
+test('dotted schema and table identifiers keep their own catalog rows and recommendations', () => {
+  const model = buildPostgresModel({
+    tables: [table('orders', { schema_name: 'sales.eu' }), table('eu.orders', { schema_name: 'sales' })],
+    columns: [
+      { schema_name: 'sales.eu', table_name: 'orders', column_name: 'customer_id' },
+      { schema_name: 'sales', table_name: 'eu.orders', column_name: 'description' },
+    ],
+    indexes: [index('eu.orders', 'description_idx', ['description'], { schema_name: 'sales' })],
+    foreignKeys: [{ ...foreignKey('orders', 'orders_customer_fkey', ['customer_id']), schema_name: 'sales.eu' }],
+  });
+  assert.deepEqual(
+    [...model.values()].map(({ columns, indexes }) => [columns, indexes.map(({ name }) => name)]),
+    [
+      [['customer_id'], []],
+      [['description'], ['description_idx']],
+    ],
+  );
+  const [finding] = byRule(postgresCatalogFindings(model), 'db-unindexed-foreign-key');
+  assert.equal(finding.target, '"sales.eu".orders');
+  assert.equal(
+    finding.suggestion,
+    'CREATE INDEX CONCURRENTLY "orders_customer_id_idx" ON "sales.eu"."orders" ("customer_id");',
+  );
+});
+
 test('an FK is covered by a btree index leading with its columns in any order, not by a partial or later one', () => {
   const base = {
     tables: [table('orders')],
