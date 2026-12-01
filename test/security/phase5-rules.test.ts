@@ -98,6 +98,8 @@ test('redirect checks use each bound HTTP client’s option slot and redirect po
     '  got({url}, {followRedirect:false});',
     '  got({url}, {followRedirect:true});',
     '  got({url, followRedirect:false}, {followRedirect:true});',
+    '  got({url, followRedirect:false}, {followRedirect:void 0});',
+    '  got({url, followRedirect:false}, {followRedirect:undefined});',
     '});',
   ].join('\n');
   assert.deepEqual(

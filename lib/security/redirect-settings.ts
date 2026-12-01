@@ -29,6 +29,12 @@ function scalar(expression: Expression | undefined, context: SecurityRuleContext
   return value;
 }
 
+// Got skips an undefined override and keeps the earlier configuration's value.
+function isKnownUndefined(expression: Expression, context: SecurityRuleContext) {
+  const value = unwrapExpression(expression);
+  return ts.isVoidExpression(value) || isUnshadowedGlobal(value, 'undefined', context.checker);
+}
+
 function clientCall(call: CallExpression, context: SecurityRuleContext) {
   const callee = unwrapExpression(call.expression);
   if (isUnshadowedGlobal(callee, 'fetch', context.checker)) return { client: 'fetch', method: 'fetch' };
@@ -71,7 +77,8 @@ export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRul
   const setting = (key: string) => {
     for (const config of configs) {
       const value = config && ts.isObjectLiteralExpression(config) ? option(config, key) : undefined;
-      if (value) return scalar(value, context);
+      if (!value || isKnownUndefined(value, context)) continue;
+      return scalar(value, context);
     }
   };
   const key = target.client === 'axios' ? 'maxRedirects' : target.client === 'got' ? 'followRedirect' : 'redirect';
