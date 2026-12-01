@@ -493,7 +493,7 @@ function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): S
     return { ...shape, keepsUnknownFields: argument?.kind !== ts.SyntaxKind.FalseKeyword };
   }
   if (shape.kind === 'object' && name === 'passthrough') return { ...shape, keepsUnknownFields: true };
-  if (shape.kind === 'object' && (name === 'strict' || name === 'strip'))
+  if (shape.kind === 'object' && (name === 'strict' || name === 'strip') && chainLibrary(receiver, checker) === 'zod')
     return { ...shape, keepsUnknownFields: false };
   if (closedRefinement(name, expression, checker)) return { kind: 'closed' };
   if (shape.kind === 'object' && (name === 'extend' || name === 'keys' || name === 'shape')) {
