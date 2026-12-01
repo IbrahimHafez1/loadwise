@@ -88,6 +88,7 @@ function jumpBefore(body: Node, initializer: Node): boolean {
 }
 
 function branchExecution(parent: Node, child: Node, initializer: Node) {
+  if (ts.isForStatement(parent) && parent.initializer === child) return true;
   // A prior break/continue can skip even the first iteration's initializer.
   if (ts.isDoStatement(parent)) return jumpBefore(child, initializer) ? undefined : true;
   if (ts.isWhileStatement(parent) || ts.isForStatement(parent)) {
@@ -107,10 +108,14 @@ function branchExecution(parent: Node, child: Node, initializer: Node) {
 function bindingInitialization(declaration: Declaration, use: Node, block: Node) {
   let binding = declaration;
   while (ts.isBindingElement(binding)) binding = binding.parent.parent;
-  if (!ts.isVariableDeclaration(binding) || !binding.initializer || binding.end > use.pos) return;
-  const statement = binding.parent.parent;
-  if (!ts.isVariableStatement(statement)) return;
-  let possible = false;
+  if (!ts.isVariableDeclaration(binding) || binding.end > use.pos) return;
+  const container = binding.parent.parent;
+  const loop = ts.isForOfStatement(container) || ts.isForInStatement(container) ? container : undefined;
+  // The iterated expression is read before the loop binds anything.
+  if (loop ? use.pos < loop.statement.pos : !binding.initializer) return;
+  const statement = loop || ts.isVariableStatement(container) ? container : binding.parent;
+  // A loop that iterates nothing leaves the earlier value for a use after it.
+  let possible = !!loop && use.pos >= loop.end;
   for (let child: Node = statement; child.parent !== block; child = child.parent) {
     const parent = child.parent;
     if (!parent || ts.isFunctionLike(parent)) return;
@@ -127,7 +132,7 @@ function bindingInitialization(declaration: Declaration, use: Node, block: Node)
 // later statement cannot establish the value used at this site.
 function bindingWritesBefore(declaration: Declaration, use: Node, checker: CheckerAdapter) {
   const block = ts.findAncestor(use, (node) => ts.isBlock(node) || ts.isSourceFile(node));
-  if (!block) return [];
+  if (!block) return;
   let scopes = writesByChecker.get(checker);
   if (!scopes) writesByChecker.set(checker, (scopes = new WeakMap()));
   let writes = scopes.get(block);
@@ -152,7 +157,7 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
   );
   // Plain variable writes outside a destructuring chain use the engine's existing variable analysis.
   const last = preceding.at(-1);
-  if (!last || !(ts.isBindingElement(declaration) || preceding.some((write) => write.field !== undefined))) return [];
+  if (!last || !(ts.isBindingElement(declaration) || preceding.some((write) => write.field !== undefined))) return;
   // A conditional or compound write after the last definite value can still supply input.
   const owner = ts.findAncestor(use, ts.isFunctionLike);
   const possible = assignmentsTo(declaration, block, checker).filter(
@@ -161,13 +166,26 @@ function bindingWritesBefore(declaration: Declaration, use: Node, checker: Check
       assignment.end <= use.pos &&
       ts.findAncestor(assignment, ts.isFunctionLike) === owner,
   );
-  const inputs: (BindingWrite | BindingElement)[] = [
+  const inputs: (BindingWrite | BindingElement | VariableDeclaration)[] = [
     last,
     ...possible.map((assignment): BindingWrite => ({ assignment })),
   ];
-  if (initialization?.possible && last.assignment.end < initialization.end && ts.isBindingElement(declaration))
+  if (
+    initialization?.possible &&
+    last.assignment.end < initialization.end &&
+    (ts.isBindingElement(declaration) || ts.isVariableDeclaration(declaration))
+  )
     inputs.push(declaration);
-  return inputs;
+  return { inputs, last: last.assignment };
+}
+
+// Whether a field write changes the value bound by `last`. A function nested beside the use may run
+// between them; a write in a function around the use is ordered by `last` itself.
+function writesAfter(assignment: BinaryExpression, last: BinaryExpression, use: Node) {
+  const writer = ts.findAncestor(assignment, ts.isFunctionLike);
+  if (writer === ts.findAncestor(use, ts.isFunctionLike))
+    return assignment.pos >= last.end && assignment.end <= use.pos;
+  return !!writer && !ts.findAncestor(use, (node) => node === writer);
 }
 
 type RestSelector = number | Set<string>;
@@ -244,4 +262,5 @@ export {
   restProjection,
   selectedBindingDefault,
   parameterInput,
+  writesAfter,
 };

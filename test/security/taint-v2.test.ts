@@ -214,6 +214,41 @@ test('the final direct write controls projected bindings and array rest indices 
   assert.equal(Boolean(trace(read(1))), false);
 });
 
+test('a destructuring rebind keeps later field writes and possible hoisted initializers', () => {
+  const rebind = "let record = { name: 'a' }; ({ record } = { record: { name: 'b' } });";
+  const local = "({ label } = { label: 'local' });";
+  const request = '({ label } = { label: req.body.label });';
+  const cases: [string, boolean][] = [
+    [`${rebind} record.name = req.body.name; exec(record.name);`, true],
+    [`${rebind} if (req.body.flag) record.name = req.body.name; exec(record.name);`, true],
+    [`${rebind} function fill() { record.name = req.body.name; } fill(); exec(record.name);`, true],
+    [`${rebind} record.other = req.body.name; exec(record.name);`, false],
+    [`${rebind} exec(record.name); record.name = req.body.name;`, false],
+    [
+      "let record = { name: 'a' }; record.name = req.body.name; ({ record } = { record: { name: 'b' } }); exec(record.name);",
+      false,
+    ],
+    [
+      "let record = { name: 'a' }; record.name = req.body.name; const run = () => { ({ record } = { record: { name: 'b' } }); exec(record.name); }; run();",
+      false,
+    ],
+    [`${local} if (req.body.flag) { var label = req.body.label; } exec(label);`, true],
+    [`${local} if (false) { var label = req.body.label; } exec(label);`, false],
+    [`${request} if (req.body.flag) { var label = 'other'; } exec(label);`, true],
+    [`${request} var label = 'other'; exec(label);`, false],
+    [`${local} for (var label = req.body.label; req.body.flag; ) break; exec(label);`, true],
+    [`${request} for (var label = 'other'; req.body.flag; ) break; exec(label);`, false],
+    [`${request} for (var label = 'other'; false; ) break; exec(label);`, false],
+    [`${local} for (var label of req.body.labels) break; exec(label);`, true],
+    [`${local} for (var { label } of req.body.labels) break; exec(label);`, true],
+    [`${request} for (var label of ['other']) break; exec(label);`, true],
+    [`${request} for (var label of ['other']) exec(label);`, false],
+    [`${local} for (var label of req.body.labels) exec(label);`, true],
+  ];
+  const wrong = cases.filter(([body, expected]) => routeLines(body, 'command-injection').length > 0 !== expected);
+  assert.deepEqual(wrong, []);
+});
+
 test('a local Number shadow does not make Number.isInteger a guard', () => {
   const shadowed = 'const Number = { isInteger: (_value: unknown) => true }; const cmd = String(req.query.cmd);';
   assert.equal(routeLines(`${shadowed} if (!Number.isInteger(cmd)) return; exec(cmd);`, 'command-injection').length, 1);

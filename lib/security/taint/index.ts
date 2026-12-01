@@ -20,6 +20,7 @@ import {
   restProjection,
   selectedBindingDefault,
   parameterInput,
+  writesAfter,
 } from './binding-inputs.js';
 import { createResolutionCache } from './resolution-cache.js';
 import type {
@@ -355,19 +356,31 @@ function createTaint(program: ProgramAdapter): TaintApi {
       (ts.isVariableDeclaration(declaration) && !(declaration.parent.flags & ts.NodeFlags.Const))
     ) {
       const writes = bindingWritesBefore(declaration, identifier, checker);
-      if (writes.length) return resolveBindingWrites(writes, state);
+      if (writes) {
+        const bound = resolveBindingWrites(writes.inputs, state);
+        if (ts.isBindingElement(declaration)) return bound;
+        return withFieldWrites(bound, declaration, state, (write) => writesAfter(write, writes.last, identifier));
+      }
     }
     if (ts.isBindingElement(declaration)) return resolveBinding(declaration, state);
     if (ts.isVariableDeclaration(declaration)) return resolveVariable(declaration, identifier, state);
   }
 
-  function resolveBindingWrites(writes: ReturnType<typeof bindingWritesBefore>, state: TaintState) {
+  function resolveBindingWrites(
+    writes: NonNullable<ReturnType<typeof bindingWritesBefore>>['inputs'],
+    state: TaintState,
+  ) {
     let reachable: TaintResult | undefined;
     for (const write of writes) {
-      const traced = 'kind' in write ? resolveBinding(write, state) : traceWrite(write);
+      const traced = 'kind' in write ? traceDeclaration(write) : traceWrite(write);
       if (traced) reachable = eitherField(reachable, traced);
     }
     return reachable;
+    function traceDeclaration(declaration: BindingElement | VariableDeclaration) {
+      if (ts.isBindingElement(declaration)) return resolveBinding(declaration, state);
+      const { initializer } = declaration;
+      return withStep(initializer ? resolve(initializer, state) : resolveLoopVariable(declaration, state), declaration);
+    }
     function traceWrite(write: { assignment: BinaryExpression; field?: string }) {
       const value = resolve(write.assignment.right, state);
       const projected =
@@ -539,6 +552,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     initial: TaintResult | undefined,
     declaration: VariableDeclaration,
     state: TaintState,
+    reaches?: (assignment: BinaryExpression) => boolean,
   ): TaintResult | undefined {
     if (initial && !initial.objectFields) return initial;
     const initializer = strip(declaration.initializer);
@@ -547,6 +561,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (!scope) return initial;
     let result = initial;
     for (const { name, assignment } of fieldWritesTo(declaration, scope, checker)) {
+      if (reaches && !reaches(assignment)) continue;
       const written = withStep(partOf(resolve(assignment.right, state), true), assignment);
       if (!written) continue;
       if (name === undefined) return partOf(written);
