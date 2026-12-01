@@ -387,7 +387,10 @@ function checkJwtWeakSecret(call: CallExpression, context: SecurityRuleContext):
   if (lib.module === '@nestjs/jwt' && objName !== 'JwtModule') {
     // JwtService takes the payload/token first and the key only via options.secret.
     const options = unwrapExpr(call.arguments[1]);
-    if (options && ts.isObjectLiteralExpression(options)) secretExpr = getProperty(options, 'secret');
+    // A spread can overwrite `secret`, so the literal is not the effective key.
+    if (options && ts.isObjectLiteralExpression(options) && !options.properties.some(ts.isSpreadAssignment)) {
+      secretExpr = getProperty(options, 'secret');
+    }
   } else if (calleeName === 'jwtVerify' || (calleeName === 'sign' && call.arguments.length === 1)) {
     secretExpr = call.arguments[1] ?? call.arguments[0];
   } else if ((calleeName === 'sign' || calleeName === 'verify') && (objName === 'jwt' || !objName)) {

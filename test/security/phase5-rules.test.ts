@@ -169,12 +169,19 @@ test('jwt-weak-secret-literal: treats NestJS JwtService string payloads as paylo
     ),
     [],
   );
-  assert.equal(
+  const optionsSecret = scan(
+    'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService) { return jwt.sign({ sub: 1 }, { secret: "short" }); }',
+    'jwt-weak-secret-literal',
+  );
+  assert.equal(optionsSecret.length, 1);
+  assert.equal(optionsSecret[0].line, 2);
+  assert.equal(optionsSecret[0].column, 73);
+  assert.deepEqual(
     scan(
-      'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService) { return jwt.sign({ sub: 1 }, { secret: "short" }); }',
+      'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService, extra: object) { return jwt.sign({}, { secret: "short", ...extra }); }',
       'jwt-weak-secret-literal',
-    ).length,
-    1,
+    ),
+    [],
   );
 });
 
