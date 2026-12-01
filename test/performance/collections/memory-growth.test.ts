@@ -264,7 +264,10 @@ export function load(userId: string) {
   gauge.set(userCache.size);
   return userId;
 }`;
-  assert.equal(cacheFindings(telemetry).length, 1);
+  assert.deepEqual(
+    cacheFindings(telemetry).map((finding) => finding.line),
+    [6],
+  );
 
   const seeded = `const tenantCache = new Map<string, number>([['default', 1]]);
 export function load(tenantId: string) {
@@ -273,7 +276,17 @@ export function load(tenantId: string) {
   tenantCache.set(tenantId, 1);
   return 1;
 }`;
-  assert.equal(cacheFindings(seeded).length, 1);
+  assert.deepEqual(
+    cacheFindings(seeded).map((finding) => finding.line),
+    [5],
+  );
+
+  const truncated = `const historyCache: string[] = [];
+export function record(userId: string) {
+  historyCache.push(userId);
+  historyCache.length = 0;
+}`;
+  assert.deepEqual(cacheFindings(truncated), []);
 
   const constantTable = `const lookup = new Map<string, number>([['a', 1], ['b', 2]]);
 export function read(id: string) { return lookup.get(id) ?? 0; }`;

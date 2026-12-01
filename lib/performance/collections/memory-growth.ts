@@ -152,6 +152,7 @@ function classifyUse(reference: Node): CollectionUse {
   if (ts.isPropertyAccessExpression(parent) && parent.expression === reference) {
     const member = parent.name.text;
     if (EVICTION_MEMBERS.has(member)) return { kind: 'bounded' };
+    if (member === 'length' && isAssignmentTarget(parent)) return { kind: 'bounded' };
     if (SIZE_MEMBERS.has(member)) return { kind: isSizeCapCheck(parent) ? 'bounded' : 'read' };
     const call = parent.parent;
     const isCall = ts.isCallExpression(call) && call.expression === parent;
