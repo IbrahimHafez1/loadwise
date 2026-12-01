@@ -38,6 +38,20 @@ function tagNames(document: MarkupDocument): string[] {
   return elements(document).map((element) => element.tagName);
 }
 
+test('iframe fallback children are outside the rendered document Tab order', () => {
+  for (const [tag, expected] of [
+    ['iframe', []],
+    ['div', [[2, 3]]],
+  ] as const) {
+    const markup = `<${tag} title="Preview" aria-hidden="true">\n  <button>Save</button></${tag}>`;
+    const findings = checkMarkup(parse(markup)).filter(({ ruleId }) => ruleId === 'a11y-aria-hidden-focus');
+    assert.deepEqual(
+      findings.map(({ line, column }) => [line, column]),
+      expected,
+    );
+  }
+});
+
 test('Vue and Alpine visibility directives distinguish possibly hidden Tab stops from rendered controls', () => {
   const rule = 'a11y-aria-hidden-focus';
   for (const [dialect, directive, exposed] of [
