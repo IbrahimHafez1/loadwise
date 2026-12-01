@@ -86,7 +86,7 @@ function uploadLimitFix(site: SiteFixInput): FixResult | undefined {
     // Every upload site in a file adds the same declaration, so it has to stay a separate,
     // shareable hunk.
     separateEdits: true,
-    note: `${LIMIT_NAME} is a placeholder of 10 MiB, not a recommendation. Choose the limit against a real upload (a workbook with embedded images can be larger) and check the gateway request limit. Preserve any inherited Multer limits when setting route options.`,
+    note: `${LIMIT_NAME} is a starting value, not a recommendation. Choose the limit against a real upload (a workbook with embedded images can be larger) and check the gateway request limit. Preserve any inherited Multer limits when setting route options.`,
   };
 }
 
