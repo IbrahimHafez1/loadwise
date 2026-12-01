@@ -287,3 +287,24 @@ test('cookie and CSRF mounts respect literal path scope and Fastify hook registr
     [4],
   );
 });
+
+test('CSRF findings distinguish incoming credential gates from response cookies and UI preferences', () => {
+  const source = [
+    "import express from 'express'; import cookies from 'cookie-parser';",
+    'const app = express(); app.use(cookies());',
+    "app.post('/refresh', (req, res) => { if (!req.cookies.refresh_token) return res.sendStatus(401); rotate(req.cookies.refresh_token); });",
+    "app.post('/login', (req, res) => { res.cookie('session', login(req.body)); });",
+    "app.post('/profile', (req, res) => { if (!req.cookies.theme) return; save(req.body); });",
+    "app.patch('/settings', (req, res) => { if (!req.session.userId) throw new Error(); save(req.body); });",
+  ].join('\n');
+  const findings = scan(source, 'express-cookie-auth-missing-csrf');
+  assert.deepEqual(
+    findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [3, false],
+      [4, true],
+      [5, true],
+      [6, false],
+    ],
+  );
+});

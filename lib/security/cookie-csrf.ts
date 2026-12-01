@@ -1,6 +1,6 @@
 import { importedFrom } from './bindings.js';
 import { ts } from '../performance/engine/compiler.js';
-import { effectiveProperty, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { effectiveProperty, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { constantDeclaration } from './request-forgery/shared.js';
 import type {
   CallExpression,
@@ -101,6 +101,31 @@ function fastifyHook(call: CallExpression, router: VariableDeclaration, context:
   });
 }
 
+// A leading rejection based on the handler's request parameter distinguishes a credential read
+// from merely issuing a response cookie. Other handler shapes keep contextual guidance.
+function guardsOnCookieIdentity(handler: Expression | undefined, context: SecurityRuleContext) {
+  if (!handler || !(ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) || !ts.isBlock(handler.body))
+    return false;
+  const request = handler.parameters[0];
+  const guard = handler.body.statements[0];
+  if (!request || !ts.isIdentifier(request.name) || !guard || !ts.isIfStatement(guard)) return false;
+  const rejection = ts.isBlock(guard.thenStatement) ? guard.thenStatement.statements[0] : guard.thenStatement;
+  if (!rejection || !(ts.isReturnStatement(rejection) || ts.isThrowStatement(rejection))) return false;
+  const condition = unwrapExpression(guard.expression);
+  if (!ts.isPrefixUnaryExpression(condition) || condition.operator !== ts.SyntaxKind.ExclamationToken) return false;
+  const field = unwrapExpression(condition.operand);
+  if (!(ts.isPropertyAccessExpression(field) || ts.isElementAccessExpression(field))) return false;
+  const store = unwrapExpression(field.expression);
+  if (!ts.isPropertyAccessExpression(store) || !ts.isIdentifier(store.expression)) return false;
+  if (context.checker.getSymbolAtLocation(store.expression)?.valueDeclaration !== request) return false;
+  const name = staticMemberName(field) ?? '';
+  if (store.name.text === 'session') return /^(?:user|userId|account|accountId|passport)$/i.test(name);
+  return (
+    ['cookies', 'signedCookies'].includes(store.name.text) &&
+    /^(?:session(?:id)?|sid|auth(?:token)?|(?:access|refresh)[_-]?token|jwt)$/i.test(name)
+  );
+}
+
 function checkRegistration(
   call: CallExpression,
   apps: Map<VariableDeclaration, Mount[]>,
@@ -131,6 +156,14 @@ function checkRegistration(
   }
   if (!kinds.has('cookie') || kinds.has('csrf') || (kinds.has('csrf-plugin') && fastifyHook(call, app, context)))
     return;
+  if (guardsOnCookieIdentity(call.arguments.at(-1), context)) {
+    context.report(
+      call,
+      'express-cookie-auth-missing-csrf',
+      'This state-changing route gates access on an incoming cookie credential or session identity. Check for CSRF protection before the handler changes state.',
+    );
+    return;
+  }
   context.report(
     call,
     'express-cookie-auth-missing-csrf',
