@@ -136,4 +136,20 @@ test('extension retries startup after initial rejection, deduplicates pending st
   await pendingActivate;
   await deactivating;
   assert.equal(state.stopCalls, 1);
+
+  // A rejected first start must not reject activation, so the host keeps deactivate() ownership.
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/repo' } }];
+  state.nextStart = async () => {
+    throw new Error('boom');
+  };
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    await assert.doesNotReject(async () => mod.activate({ asAbsolutePath: (p: string) => p, subscriptions: [] }));
+  } finally {
+    console.error = originalConsoleError;
+  }
+  assert.equal(state.startCalls, 1);
+  await mod.deactivate();
 });

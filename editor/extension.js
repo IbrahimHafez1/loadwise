@@ -71,7 +71,10 @@ export function activate(context) {
     vscode.workspace.onDidChangeWorkspaceFolders(retryStart),
     vscode.workspace.onDidGrantWorkspaceTrust(retryStart),
   );
-  return start();
+  // Swallow the initial rejection so the host records a successful activation and still calls deactivate().
+  return start()?.catch((error) => {
+    console.error('Loadwise language client failed to start', error);
+  });
 }
 
 export async function deactivate() {
