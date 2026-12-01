@@ -85,6 +85,13 @@ export async function oppositeBranches(redis: Redis, key: string, flag: boolean)
     await redis.expire(key, 60);
   }
 }
+export async function unreachableExpire(redis: Redis, key: string, flag: boolean) {
+  await redis.incr(key);
+  if (flag) {
+    return;
+    await redis.expire(key, 60);
+  }
+}
 export async function switchCases(redis: Redis, key: string, mode: number) {
   switch (mode) {
     case 1:
@@ -98,6 +105,21 @@ export async function switchCases(redis: Redis, key: string, mode: number) {
     redisFiles,
   );
   assert.deepEqual(ruleFindings(findings, 'redis-incr-then-expire'), []);
+});
+
+test('an expire before a return inside a nested branch is still reported', () => {
+  const findings = lint(
+    `import { Redis } from 'ioredis';
+export async function hit(redis: Redis, key: string, flag: boolean) {
+  await redis.incr(key);
+  if (flag) {
+    await redis.expire(key, 60);
+    return;
+  }
+}`,
+    redisFiles,
+  );
+  assert.equal(ruleFindings(findings, 'redis-incr-then-expire').length, 1);
 });
 
 const serviceSource = `import { CryptoRepository } from './main';

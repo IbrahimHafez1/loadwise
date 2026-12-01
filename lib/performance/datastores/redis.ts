@@ -161,6 +161,15 @@ function findExpireInSubtree(
   ) {
     return node.expression;
   }
+  if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)) {
+    // Statements after an unconditional exit never run, so an expiry there is not a real match.
+    for (const statement of node.statements) {
+      const match = findExpireInSubtree(statement, minPos, receiverText, keyText);
+      if (match) return match;
+      if (unconditionalExit(statement)) return undefined;
+    }
+    return undefined;
+  }
   let found: PropertyAccessExpression | undefined;
   ts.forEachChild(node, (child) => {
     if (!found) found = findExpireInSubtree(child, minPos, receiverText, keyText);
