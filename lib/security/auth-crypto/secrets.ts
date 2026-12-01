@@ -235,6 +235,23 @@ function targetNames(literal: Node): string[] {
 
 const runtimeConfigFile = /(?:^|[\\/])config(?:[\\/]|$)/i;
 
+function hasProcessEnvAccess(node: Node): boolean {
+  if (
+    (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === 'process' &&
+    node.expression.name.text === 'env'
+  ) {
+    return true;
+  }
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (!found) found = hasProcessEnvAccess(child);
+  });
+  return found;
+}
+
 function isEnvFallback(node: Node): boolean {
   for (let current: Node | undefined = node.parent; current; current = current.parent) {
     if (
@@ -242,7 +259,7 @@ function isEnvFallback(node: Node): boolean {
       (current.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
         current.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
     ) {
-      return /\bprocess\.env\b/.test(current.left.getText());
+      return node.pos >= current.right.pos && node.end <= current.right.end && hasProcessEnvAccess(current.left);
     }
     if (ts.isStatement(current) || ts.isFunctionLike(current)) break;
   }

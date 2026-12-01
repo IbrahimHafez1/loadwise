@@ -195,25 +195,36 @@ test('a table of realistic non-secrets is never reported', () => {
 test('runtime config and env fallbacks with placeholder words are reported while sample files stay quiet', () => {
   const runtimeConfig = withProgram(
     'export {};',
-    { 'config/env/all.js': "module.exports = { cookieSecret: 'session_secret_123' };" },
+    { 'config/env/all.js': "module.exports = { cookieSecret: 'test_secret_123' };" },
     (program: ProgramAdapter) => {
       const sf = findSourceFile(program, (file) => file.fileName.endsWith('config/env/all.js'));
       return analyzeFile(program, sf).filter((finding) => finding.ruleId === 'hardcoded-secret');
     },
   );
-  assert.equal(runtimeConfig.length, 1);
+  assert.deepEqual(
+    runtimeConfig.map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+    [{ ruleId: 'hardcoded-secret', line: 1, column: 34 }],
+  );
 
   const envFallback = secretFindings(
-    "export const s = { cookieSecret: process.env.COOKIE_SECRET || 'session_secret_123' };",
+    "export const s = { cookieSecret: process.env.COOKIE_SECRET || 'test_secret_123' };",
   );
-  assert.equal(envFallback.length, 1);
+  assert.deepEqual(
+    envFallback.map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+    [{ ruleId: 'hardcoded-secret', line: 1, column: 63 }],
+  );
+
+  const quotedProcessEnv = secretFindings(
+    "export const s = { cookieSecret: 'process.env.COOKIE_SECRET' || 'test_secret_123' };",
+  );
+  assert.deepEqual(quotedProcessEnv, []);
 
   const envOnly = secretFindings('export const s = { cookieSecret: process.env.COOKIE_SECRET };');
   assert.deepEqual(envOnly, []);
 
   const sampleFile = withProgram(
     'export {};',
-    { 'config/env/example.js': "module.exports = { cookieSecret: 'session_secret_123' };" },
+    { 'config/env/example.js': "module.exports = { cookieSecret: 'test_secret_123' };" },
     (program: ProgramAdapter) => {
       const sf = findSourceFile(program, (file) => file.fileName.endsWith('config/env/example.js'));
       return analyzeFile(program, sf).filter((finding) => finding.ruleId === 'hardcoded-secret');
