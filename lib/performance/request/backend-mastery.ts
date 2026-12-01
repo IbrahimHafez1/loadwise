@@ -150,7 +150,7 @@ function endOfQuoted(sql: string, start: number, quote: string, backslashEscapes
 
 // PostgreSQL E'...' strings (not preceded by an identifier character) honour backslash escapes.
 function isEscapeStringPrefix(sql: string, quoteIndex: number): boolean {
-  return /[eE]/.test(sql[quoteIndex - 1] ?? '') && !/\w/.test(sql[quoteIndex - 2] ?? '');
+  return /[eE]/.test(sql[quoteIndex - 1] ?? '') && !/[\w$\u0080-￿]/.test(sql[quoteIndex - 2] ?? '');
 }
 
 function endOfBlockComment(sql: string, start: number): number {
