@@ -409,6 +409,27 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
       !staticDestroyRefSkipped.after.includes('this.sharedRef'),
     'static DestroyRef fields are skipped in favor of the instance DestroyRef',
   );
+  const aliasedDestroyRef = runBuilder(
+    frontendPerf['angular-subscribe-without-cleanup'],
+    'angular-subscribe-without-cleanup',
+    "import { DestroyRef as AngularDestroyRef } from '@angular/core';\nimport { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass DestroyRef {}\nclass C { unrelated: DestroyRef = new DestroyRef(); constructor(private readonly destroyRef: AngularDestroyRef) {} ngOnInit() { src$.subscribe(() => {}); } }\n",
+    'subscribe',
+  );
+  assert.ok(
+    aliasedDestroyRef?.after.includes('takeUntilDestroyed(this.destroyRef)') &&
+      !aliasedDestroyRef.after.includes('this.unrelated'),
+    'only the Angular DestroyRef binding (including aliases) is accepted',
+  );
+  const ninePipeOperators = runBuilder(
+    frontendPerf['angular-subscribe-without-cleanup'],
+    'angular-subscribe-without-cleanup',
+    `import { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { constructor() { src$.pipe(${Array(9).fill('tap()').join(', ')}).subscribe(() => {}); } }\n`,
+    'subscribe',
+  );
+  assert.ok(
+    ninePipeOperators?.after.includes('tap()).pipe(takeUntilDestroyed()).subscribe'),
+    'nine-operator pipes get a separate pipe so the element type is preserved',
+  );
 
   const barrel = runBuilder(
     frontendPerf['frontend-barrel-heavy-import'],

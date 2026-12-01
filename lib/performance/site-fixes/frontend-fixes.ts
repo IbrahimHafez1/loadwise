@@ -201,35 +201,35 @@ function takeUntilDestroyedLocalName(sourceFile: SourceFile): string | undefined
   return undefined;
 }
 
-function hasDestroyRefImport(sourceFile: SourceFile): boolean {
+function destroyRefLocalName(sourceFile: SourceFile): string | undefined {
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
     if (statement.moduleSpecifier.text !== '@angular/core') continue;
     const named = statement.importClause?.namedBindings;
     if (!named || !ts.isNamedImports(named)) continue;
     for (const spec of named.elements) {
-      if ((spec.propertyName ?? spec.name).text === 'DestroyRef') return true;
+      if ((spec.propertyName ?? spec.name).text === 'DestroyRef') return spec.name.text;
     }
   }
-  return false;
+  return undefined;
 }
 
-function isDestroyRefType(typeNode: TypeNode | undefined): boolean {
+function isDestroyRefType(typeNode: TypeNode | undefined, destroyRefName: string): boolean {
   return Boolean(
     typeNode &&
     ts.isTypeReferenceNode(typeNode) &&
     ts.isIdentifier(typeNode.typeName) &&
-    typeNode.typeName.text === 'DestroyRef',
+    typeNode.typeName.text === destroyRefName,
   );
 }
 
-function isInjectDestroyRefCall(expr: Expression | undefined): boolean {
+function isInjectDestroyRefCall(expr: Expression | undefined, destroyRefName: string): boolean {
   if (!expr || !ts.isCallExpression(expr)) return false;
   if (!ts.isIdentifier(expr.expression) || expr.expression.text !== 'inject') return false;
-  return expr.arguments.length === 1 && ts.isIdentifier(expr.arguments[0]) && expr.arguments[0].text === 'DestroyRef';
+  return expr.arguments.length === 1 && ts.isIdentifier(expr.arguments[0]) && expr.arguments[0].text === destroyRefName;
 }
 
-function findDestroyRefMember(call: Node): string | undefined {
+function findDestroyRefMember(call: Node, destroyRefName: string): string | undefined {
   const cls = ancestor(call, ts.isClassLike);
   if (!cls) return undefined;
   for (const member of cls.members) {
@@ -237,8 +237,8 @@ function findDestroyRefMember(call: Node): string | undefined {
       ts.isPropertyDeclaration(member) &&
       ts.isIdentifier(member.name) &&
       !member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) &&
-      (isInjectDestroyRefCall(member.initializer) ||
-        (isDestroyRefType(member.type) && !member.questionToken && member.initializer !== undefined))
+      (isInjectDestroyRefCall(member.initializer, destroyRefName) ||
+        (isDestroyRefType(member.type, destroyRefName) && !member.questionToken && member.initializer !== undefined))
     ) {
       return member.name.text;
     }
@@ -247,7 +247,7 @@ function findDestroyRefMember(call: Node): string | undefined {
         if (
           ts.isParameterPropertyDeclaration(param, member) &&
           ts.isIdentifier(param.name) &&
-          isDestroyRefType(param.type)
+          isDestroyRefType(param.type, destroyRefName)
         ) {
           return param.name.text;
         }
@@ -309,6 +309,8 @@ function isInAngularInjectionContext(call: Node): boolean {
   return false;
 }
 
+const MAX_TYPED_PIPE_OPERATORS = 9;
+
 function angularSubscribeCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile) return;
   const localTakeUntilDestroyed = takeUntilDestroyedLocalName(sourceFile);
@@ -320,7 +322,8 @@ function angularSubscribeCleanupFix({ node, sourceFile }: SiteFixInput): FixResu
   let destroyRefArg = '';
   if (!isInAngularInjectionContext(call)) {
     if (!hasLexicalClassReceiver(call)) return;
-    const memberName = hasDestroyRefImport(sourceFile) ? findDestroyRefMember(call) : undefined;
+    const destroyRefName = destroyRefLocalName(sourceFile);
+    const memberName = destroyRefName ? findDestroyRefMember(call, destroyRefName) : undefined;
     if (!memberName) return;
     destroyRefArg = `this.${memberName}`;
   }
@@ -331,6 +334,13 @@ function angularSubscribeCleanupFix({ node, sourceFile }: SiteFixInput): FixResu
     ts.isPropertyAccessExpression(receiver.expression) &&
     receiver.expression.name.text === 'pipe'
   ) {
+    // RxJS types pipe() with 9 operators precisely; a 10th falls back to Observable<unknown>.
+    if (receiver.arguments.length >= MAX_TYPED_PIPE_OPERATORS) {
+      return {
+        edits: [{ start: receiver.end, end: receiver.end, text: `.pipe(${operatorCall})` }],
+        note: `Pipes through \`${operatorCall}\` so the subscription completes when the component is destroyed.`,
+      };
+    }
     const insertPos =
       receiver.arguments.length > 0 ? receiver.arguments[receiver.arguments.length - 1].end : receiver.end - 1;
     const prefix = receiver.arguments.length > 0 ? ', ' : '';
