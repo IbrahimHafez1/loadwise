@@ -68,7 +68,7 @@ function createEditorDocument(
   const lines = text.split(/\r?\n/);
   return {
     filename,
-    languageId,
+    languageId: languageId === 'cs' ? 'csharp' : languageId,
     version,
     isDirty,
     eol: text.includes('\r\n') ? '\r\n' : '\n',
