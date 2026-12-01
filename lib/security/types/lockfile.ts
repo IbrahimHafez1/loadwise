@@ -15,4 +15,6 @@ export interface LockfilePackage {
   dev: boolean;
   line: number;
   manifestDirectories: string[];
+  /** Manifest keys that refer to this registry package through an npm alias. */
+  aliases?: string[];
 }

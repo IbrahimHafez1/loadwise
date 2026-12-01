@@ -232,6 +232,101 @@ test('package-lock.json v3 gives direct, dev and nested packages with their lock
   assert.equal(gammaLine.trim(), '"node_modules/alpha/node_modules/@scope/gamma": {');
 });
 
+test('npm resolves workspace declarations to local and hoisted packages', async (context) => {
+  const workspaceManifest = { name: 'app', dependencies: { alpha: '^2', shared: '^1' } };
+  const text = JSON.stringify(
+    {
+      lockfileVersion: 3,
+      packages: {
+        '': { dependencies: { alpha: '^1' } },
+        'packages/app': workspaceManifest,
+        'node_modules/app': { link: true, resolved: 'packages/app' },
+        'node_modules/alpha': { version: '1.0.0' },
+        'packages/app/node_modules/alpha': { version: '2.0.0' },
+        'node_modules/shared': { version: '1.0.0' },
+      },
+    },
+    null,
+    2,
+  );
+  const root = project(context, {
+    'package-lock.json': text,
+    'packages/app/package.json': JSON.stringify(workspaceManifest, null, 2),
+  });
+  const packages = packagesOf(root);
+  assert.deepEqual(Object.keys(packages).sort(), ['alpha@1.0.0', 'alpha@2.0.0', 'shared@1.0.0']);
+  for (const key of ['alpha@2.0.0', 'shared@1.0.0'])
+    assert.deepEqual(packages[key].manifestDirectories, [path.join(root, 'packages/app')]);
+  assert.match(text.split('\n')[packages['alpha@2.0.0'].line - 1], /packages\/app\/node_modules\/alpha/);
+  const options = scanOptionsFor(context, {
+    'alpha@2.0.0': [
+      vulnerability('GHSA-workspace', {
+        affected: [
+          {
+            package: { ecosystem: 'npm', name: 'alpha' },
+            ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '2.0.1' }] }],
+          },
+        ],
+      }),
+    ],
+  });
+  const { findings } = await scanDependencies(root, options);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, path.join(root, 'packages/app/package.json'));
+  assert.equal(findings[0].line, 4);
+  assert.equal(findings[0].ruleId, 'dependency-known-vulnerability');
+  assert.match(findings[0].message, /Declaring project directories: packages\/app/);
+  assert.doesNotMatch(findings[0].message, /npm install/);
+  assert.equal(findings[0].contextualReason, undefined);
+});
+
+test('npm shrinkwrap has precedence, including when its format is unsupported', (context) => {
+  const shrinkwrap = npmLock.replace('"version": "1.0.0"', '"version": "1.1.0"');
+  const layouts: Record<string, string>[] = [{}, { 'package-lock.json': npmLock }];
+  for (const files of layouts) {
+    const root = project(context, { ...files, 'npm-shrinkwrap.json': shrinkwrap });
+    const lockfile = findLockfile(root);
+    assert.ok(lockfile);
+    assert.equal(path.basename(lockfile.filename), 'npm-shrinkwrap.json');
+    assert.ok(packagesOf(root)['alpha@1.1.0']);
+    assert.equal(packagesOf(root)['alpha@1.0.0'], undefined);
+  }
+  const root = project(context, { 'package-lock.json': npmLock, 'npm-shrinkwrap.json': '{"lockfileVersion":1}' });
+  assert.throws(() => packagesOf(root), /npm-shrinkwrap\.json lockfileVersion 1/);
+});
+
+test('a transitive alias does not become a project declaration', (context) => {
+  const nested = { name: 'alpha', version: '1.0.0' };
+  for (const direct of [false, true]) {
+    const packages = {
+      '': { dependencies: direct ? { alpha: '1' } : {} },
+      'node_modules/parent/node_modules/compat': nested,
+      ...(direct && { 'node_modules/alpha': { version: '1.0.0' } }),
+    };
+    const root = project(context, { 'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages }) });
+    const entry = packagesOf(root)['alpha@1.0.0'];
+    assert.equal(entry.direct, direct);
+    assert.equal(entry.aliases, undefined);
+  }
+});
+
+test('a workspace alias points to its declared key and avoids a root-level install command', async (context) => {
+  const manifest = { dependencies: { compat: 'npm:alpha@1.0.0' } };
+  const packages = { '': {}, 'packages/app': manifest, 'node_modules/compat': { name: 'alpha', version: '1.0.0' } };
+  const root = project(context, {
+    'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages }),
+    'packages/app/package.json': JSON.stringify(manifest, null, 2),
+  });
+  const options = scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-workspace-alias')] });
+  const { findings } = await scanDependencies(root, options);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, path.join(root, 'packages/app/package.json'));
+  assert.equal(findings[0].line, 3);
+  assert.equal(findings[0].ruleId, 'dependency-known-vulnerability');
+  assert.match(findings[0].message, /alias compat.*alpha@1\.0\.5.*packages\/app/);
+  assert.doesNotMatch(findings[0].message, /npm install/);
+});
+
 test('pnpm-lock.yaml v9 and v6 give packages, direct flags and dev-only reachability', (context) => {
   const v9 = packagesOf(project(context, { 'pnpm-lock.yaml': pnpmV9Lock }));
   assert.deepEqual(Object.keys(v9), ['@scope/gamma@3.0.0', 'alpha@1.0.0', 'beta@2.0.0', 'devtool@4.0.0']);
@@ -416,7 +511,7 @@ test('sec deps --online without a lockfile exits 2 with a message', (context) =>
   const args = [bin, 'sec', 'deps', '--online', root];
   const run = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });
   assert.equal(run.status, 2);
-  assert.match(run.stderr, /No package-lock\.json, pnpm-lock\.yaml or yarn\.lock found/);
+  assert.match(run.stderr, /No package-lock\.json, npm-shrinkwrap\.json, pnpm-lock\.yaml or yarn\.lock found/);
 });
 
 test('OSV lookup deduplicates repeated packages and handles canonical advisory id mismatches', async (context) => {
