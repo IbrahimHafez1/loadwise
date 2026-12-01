@@ -21,6 +21,7 @@ import type {
   Expression,
   FunctionDeclaration,
   FunctionExpression,
+  Identifier,
   NewExpression,
   Node,
   ObjectLiteralExpression,
@@ -110,23 +111,58 @@ function isStaticStringLike(expr: Expression | undefined): boolean {
   return false;
 }
 
+function findLexicalDeclaration(
+  identifier: Identifier,
+): { kind: 'const'; initializer: Expression } | { kind: 'other' } | undefined {
+  const target = identifier.text;
+  for (let current: Node | undefined = identifier.parent; current; current = current.parent) {
+    if (ts.isFunctionLike(current)) {
+      for (const param of current.parameters) {
+        if (ts.isIdentifier(param.name) && param.name.text === target) return { kind: 'other' };
+      }
+      if (ts.isFunctionExpression(current) && current.name && current.name.text === target) return { kind: 'other' };
+    } else if (
+      (ts.isForStatement(current) || ts.isForOfStatement(current) || ts.isForInStatement(current)) &&
+      current.initializer &&
+      ts.isVariableDeclarationList(current.initializer)
+    ) {
+      for (const decl of current.initializer.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.name.text === target) {
+          return current.initializer.flags & ts.NodeFlags.Const && decl.initializer
+            ? { kind: 'const', initializer: decl.initializer }
+            : { kind: 'other' };
+        }
+      }
+    } else if (ts.isBlock(current) || ts.isSourceFile(current) || ts.isCaseBlock(current)) {
+      const statements = ts.isCaseBlock(current)
+        ? current.clauses.flatMap((clause) => clause.statements)
+        : current.statements;
+      for (const stmt of statements) {
+        if (!ts.isVariableStatement(stmt)) continue;
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name) && decl.name.text === target) {
+            return stmt.declarationList.flags & ts.NodeFlags.Const && decl.initializer
+              ? { kind: 'const', initializer: decl.initializer }
+              : { kind: 'other' };
+          }
+        }
+      }
+    } else if (ts.isCatchClause(current) && current.variableDeclaration) {
+      if (ts.isIdentifier(current.variableDeclaration.name) && current.variableDeclaration.name.text === target)
+        return { kind: 'other' };
+    }
+  }
+  return undefined;
+}
+
 function resolveConstString(expr: Expression | undefined, sourceFile: SourceFile, depth = 0): string | undefined {
   const direct = getStringLiteral(expr);
   if (direct !== undefined) return direct;
   const unwrapped = unwrapExpr(expr);
   if (!unwrapped || !ts.isIdentifier(unwrapped) || depth > 3) return undefined;
-  let resolved: string | undefined;
-  (function findDecl(node: Node): void {
-    if (resolved !== undefined) return;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === unwrapped.text) {
-      if (node.parent.flags & ts.NodeFlags.Const && node.initializer) {
-        resolved = resolveConstString(node.initializer, sourceFile, depth + 1);
-      }
-      return;
-    }
-    ts.forEachChild(node, findDecl);
-  })(sourceFile);
-  return resolved;
+  const binding = findLexicalDeclaration(unwrapped);
+  if (!binding || binding.kind !== 'const') return undefined;
+  return resolveConstString(binding.initializer, sourceFile, depth + 1);
 }
 
 function getProperty(obj: ObjectLiteralExpression, name: string): Expression | undefined {
