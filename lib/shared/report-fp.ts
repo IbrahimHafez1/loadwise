@@ -20,14 +20,14 @@ const fpUsage =
 function sanitizeFpText(text: string): string {
   return text
     .replaceAll(/\b(?:postgres|mysql|mongodb|redis|https?):\/\/[^/\s]+@[^\s]+/gi, '<redacted-url>')
+    .replaceAll(/(['"`])[A-Za-z]:\\(?:(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
+    .replaceAll(/(['"`])\/(?:(?:(?!\1)[^/\r\n])+\/)*(?:(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
     .replaceAll(/\bBearer\s+\S+/gi, 'Bearer <redacted-token>')
     .replaceAll(
       /\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*)\b/g,
       '<redacted-token>',
     )
     .replaceAll(/\b[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|DSN|AUTH)[A-Z0-9_]*=[^\s'"]+/gi, '<redacted-env>')
-    .replaceAll(/(['"`])[A-Za-z]:\\(?:(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
-    .replaceAll(/(['"`])\/(?:(?!\1)[^/\r\n]+\/)+(?:(?!\1)[^\r\n])+\1/g, '$1<redacted-path>$1')
     .replaceAll(/[A-Za-z]:\\[^\s'"`]+/g, '<redacted-path>')
     .replaceAll(/(?<![:\w])\/(?:[^\s'"`/]+\/)+[^\s'"`]+/g, '<redacted-path>')
     .replaceAll(/\b(?![0-9]+\/[0-9]+)[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\.[A-Za-z0-9]{1,10}\b/g, '<redacted-path>')

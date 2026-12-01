@@ -82,6 +82,15 @@ test('buildFpIssueUrl validates rule id and populates false-positive template pa
   assert.ok(decoded.get('command')?.includes('npx loadwise check "<redacted-path>" --only perf'));
 });
 
+test('sanitizeFpText redacts quoted paths before Bearer, keeps text after the closing quote, and handles root-level files', () => {
+  assert.ok(!sanitizeFpText('"/Users/Alice Smith/Bearer Project/file.ts"').includes('Smith'));
+  assert.equal(
+    sanitizeFpText('Run "/tmp/a b/file" and then "/x/y"'),
+    'Run "<redacted-path>" and then "<redacted-path>"',
+  );
+  assert.ok(!sanitizeFpText('"/Private Project.txt"').includes('Private'));
+});
+
 test('CLI smoke: loadwise agent prompt and loadwise report-fp run without network or browser', () => {
   const promptRun = spawnSync(process.execPath, [binEntry, 'agent', 'prompt', '--pr', '--report-fp'], {
     encoding: 'utf8',
