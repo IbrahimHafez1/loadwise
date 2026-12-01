@@ -91,6 +91,24 @@ test('retained diagnostics withhold ambiguous duplicate lines on insertion and d
   }
 });
 
+test('an alternate dependency directory spelling is ignored only on an equivalent filesystem path', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  fs.mkdirSync(path.join(root, 'node_modules'));
+  const alternate = path.join(root, 'NODE_MODULES');
+  const aliases = fs.existsSync(alternate);
+  if (!aliases) fs.mkdirSync(alternate);
+  assert.equal(classifyChange(root, path.join(alternate, 'demo.ts')), aliases ? 'ignored' : 'source');
+  assert.equal(classifyChange(root, path.join(root, 'node_modules', 'demo.ts')), 'ignored');
+  const config = path.join(root, 'tsconfig.json');
+  const upperConfig = path.join(root, 'TSCONFIG.JSON');
+  fs.writeFileSync(config, '{}');
+  if (!aliases) {
+    assert.equal(classifyChange(root, upperConfig, '', true), 'ignored');
+  }
+  fs.unlinkSync(config);
+  assert.equal(classifyChange(root, upperConfig, '', true), 'config');
+});
+
 test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
   const root = tempDirectory(context, 'loadwise-related-');
   const filename = path.join(root, 'orders.ts');

@@ -364,7 +364,12 @@ function startServer(connection: Connection): void {
     let dismissalsChanged = false;
     for (const { filename, type } of changes) {
       for (const folder of foldersFor(filename)) {
-        const kind = classifyChange(folder.root, filename, settingsFor(folder).project);
+        const kind = classifyChange(
+          folder.root,
+          filename,
+          settingsFor(folder).project,
+          type === FileChangeType.Deleted,
+        );
         if (kind === 'ignored') continue;
         if (kind === 'dismissals') {
           folder.dismissals.reload();
