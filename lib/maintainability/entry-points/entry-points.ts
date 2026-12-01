@@ -467,9 +467,10 @@ function createEntryPoints(
   ): void {
     const normalized = entry.replaceAll('\\', '/');
     if (normalized.startsWith('!')) return;
-    if (!/[*?{[]/.test(normalized)) {
-      for (const file of entryFiles(directory, normalized))
-        if (!excluded.some((pattern) => pattern.test(file))) explicit.add(file);
+    // A bracketed name that resolves to a real file is literal; otherwise brackets are a glob class.
+    const literalFiles = entryFiles(directory, normalized);
+    if (!/[*?{]/.test(normalized) && (!normalized.includes('[') || literalFiles.length > 0)) {
+      for (const file of literalFiles) if (!excluded.some((pattern) => pattern.test(file))) explicit.add(file);
       if (loadsFolder && !sourceExtensions.includes(path.posix.extname(normalized)))
         addFolderFiles(directory, normalized, excluded);
       return;

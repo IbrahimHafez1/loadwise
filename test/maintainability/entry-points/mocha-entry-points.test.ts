@@ -90,3 +90,13 @@ test('aliases of a tsconfig above the scanned folder resolve through its extends
   );
   assert.deepEqual(findings, ['unused-export utils/helper.ts']);
 });
+
+test('a mocha require naming a literal file with brackets stays an entry point', async () => {
+  const findings = await scanFindings({
+    'package.json': JSON.stringify({ main: 'src/index.js', mocha: { require: ['./hooks/[register].js'] } }),
+    'src/index.js': 'module.exports = 1;',
+    'hooks/[register].js': 'global.ready = true;',
+    'src/orphan.js': 'module.exports = 2;',
+  });
+  assert.deepEqual(findings, ['unreferenced-file src/orphan.js']);
+});
