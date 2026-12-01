@@ -1,5 +1,5 @@
 import type { Finding } from '../../shared/types.js';
-import type { DataAccessPolicy, SizeLimits } from './policy.js';
+import type { DataAccessPolicy, AnalysisLimits } from './policy.js';
 import type { ExtractedImplementations } from './duplicates.js';
 import type { ModuleEdge } from './module-graph.js';
 import type { ModuleUsage } from './module-usage.js';
@@ -21,7 +21,7 @@ export type SourceRead =
 /** What `analyzeSource` needs besides the file itself. */
 export interface AnalysisOptions {
   dataAccess?: DataAccessPolicy;
-  limits?: SizeLimits;
+  limits?: AnalysisLimits;
   indexIdentifiers?: boolean;
   disk?: SourceRead;
 }
