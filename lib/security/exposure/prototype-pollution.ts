@@ -1,5 +1,6 @@
 // prototype-pollution: request-controlled keys written into an object without filtering.
 import { ts } from '../../performance/engine/compiler.js';
+import { isGuardedByCondition, isReassigned } from '../taint/guards.js';
 import { unwrap } from './literals.js';
 import { reportTraced } from './report.js';
 import type { BinaryExpression, CallExpression, Expression, ForInStatement, ForOfStatement, Node } from 'typescript';
@@ -15,7 +16,7 @@ const libraryMethods = new Set([...deepMergeFunctions, ...pathWriteFunctions]);
 const pathLibraries = /^(?:lodash(?:-es)?(?:\/.*)?|object-path|dot-prop)$/;
 const parameterPathReason =
   'Contextual: the key path is a function parameter; confirm callers never pass request-controlled keys.';
-const prototypeWords = /__proto__|prototype|constructor/;
+const prototypeKeys = ['__proto__', 'constructor', 'prototype'];
 
 function reportMessage(traced: Pick<Trace, 'label'>) {
   return message.replace('<source>', traced.label);
@@ -35,27 +36,46 @@ function isNullPrototypeRoot(expression: Expression, checker: CheckerAdapter) {
   );
 }
 
-// An `if`, ternary or `&&` before the write whose condition names the key and a prototype word:
-// `key === '__proto__'`,
-// `['__proto__', 'constructor'].includes(key)`. Either branch may be the safe one, so the write is
-// not reported.
-function hasPrototypeKeyGuard(key: Expression, write: Node) {
-  const keyText = unwrap(key).getText();
-  const scope = ts.findAncestor(write, ts.isFunctionLike) ?? write.getSourceFile();
-  let guarded = false;
-  (function visit(node: Node): void {
-    const condition = ts.isIfStatement(node)
-      ? node.expression
-      : ts.isConditionalExpression(node)
-        ? node.condition
-        : undefined;
-    if (condition && condition.end <= write.getStart()) {
-      const text = condition.getText();
-      guarded ||= prototypeWords.test(text) && text.includes(keyText);
-    }
-    ts.forEachChild(node, visit);
-  })(scope);
-  return guarded;
+// Every sensitive name must be excluded on the control-flow path that reaches this use.
+function hasPrototypeKeyGuard(key: Expression, use: Node, checker: CheckerAdapter) {
+  const binding = unwrap(key);
+  if (!ts.isIdentifier(binding)) return false;
+  const symbol = checker.getSymbolAtLocation(binding);
+  const declaration = symbol?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration)) return false;
+  const scope = ts.findAncestor(use, ts.isFunctionLike) ?? use.getSourceFile();
+  if (!(declaration.parent.flags & ts.NodeFlags.Const) && isReassigned(scope, symbol, checker)) return false;
+  return prototypeKeys.every((excluded) =>
+    isGuardedByCondition(use, (condition, truth) => {
+      if (ts.isCallExpression(condition) && ts.isPropertyAccessExpression(condition.expression)) {
+        const method = condition.expression;
+        if (
+          method.name.text !== 'includes' ||
+          condition.arguments.length !== 1 ||
+          checker.getSymbolAtLocation(unwrap(condition.arguments[0])) !== symbol
+        )
+          return false;
+        const options = unwrap(method.expression);
+        if (!ts.isArrayLiteralExpression(options) || !options.elements.every(ts.isStringLiteralLike)) return false;
+        const contains = options.elements.some((option) => ts.isStringLiteralLike(option) && option.text === excluded);
+        return truth ? !contains : contains;
+      }
+      if (!ts.isBinaryExpression(condition)) return false;
+      const operator = condition.operatorToken.kind;
+      if (operator !== ts.SyntaxKind.EqualsEqualsEqualsToken && operator !== ts.SyntaxKind.ExclamationEqualsEqualsToken)
+        return false;
+      const equal = truth === (operator === ts.SyntaxKind.EqualsEqualsEqualsToken);
+      for (const [subject, literal] of [
+        [condition.left, condition.right],
+        [condition.right, condition.left],
+      ]) {
+        const value = unwrap(literal);
+        if (!ts.isStringLiteralLike(value) || checker.getSymbolAtLocation(unwrap(subject)) !== symbol) continue;
+        return equal ? value.text !== excluded : value.text === excluded;
+      }
+      return false;
+    }),
+  );
 }
 
 const primitiveTypes =
@@ -91,14 +111,14 @@ function checkAssignment(node: BinaryExpression, context: SecurityRuleContext) {
     if (!ts.isElementAccessExpression(access) && !ts.isPropertyAccessExpression(access)) break;
     if (!ts.isElementAccessExpression(access) || ts.isStringLiteralLike(access.argumentExpression)) continue;
     const traced = context.taint.trace(access.argumentExpression, 'proto-key');
-    if (traced && hasPrototypeKeyGuard(access.argumentExpression, node)) return;
+    if (traced && hasPrototypeKeyGuard(access.argumentExpression, node, context.checker)) continue;
     if (traced) return reportTraced(context, node, ruleId, reportMessage(traced), traced);
   }
   if (!ts.isElementAccessExpression(target) || ts.isStringLiteralLike(target.argumentExpression)) return;
   if (isPrimitiveValue(node.right, context.checker)) return;
   const traced = context.taint.trace(target.argumentExpression, 'proto-key');
   if (!traced) return checkParameterPathWrite(node, context);
-  if (!hasPrototypeKeyGuard(target.argumentExpression, node))
+  if (!hasPrototypeKeyGuard(target.argumentExpression, node, context.checker))
     context.report(node, ruleId, reportMessage(traced), singleKeyReason, { taint: traced });
 }
 
@@ -139,15 +159,83 @@ function isWalkedPathVariable(expression: Expression, scope: Node) {
   return walked;
 }
 
+// A guarded path array must be the one used at every step of the walk. Decline aliases,
+// mutations and uses outside element reads, length checks and the membership tests themselves.
+function protectedPathArray(index: Expression, scope: Node, checker: CheckerAdapter) {
+  const entry = unwrap(index);
+  if (!ts.isElementAccessExpression(entry) || !ts.isIdentifier(entry.expression)) return false;
+  const symbol = checker.getSymbolAtLocation(entry.expression);
+  const parameter = symbol?.valueDeclaration;
+  if (
+    !parameter ||
+    !ts.isParameter(parameter) ||
+    !parameter.type ||
+    !ts.isArrayTypeNode(parameter.type) ||
+    isReassigned(scope, symbol, checker, true)
+  )
+    return false;
+  const declaredName = parameter.name;
+  function unchecked(node: Node): boolean | undefined {
+    if (ts.isIdentifier(node) && node !== declaredName && checker.getSymbolAtLocation(node) === symbol) {
+      const access = node.parent;
+      if (
+        ts.isPropertyAccessExpression(access) &&
+        access.expression === node &&
+        (access.name.text === 'length' ||
+          (access.name.text === 'includes' &&
+            ts.isCallExpression(access.parent) &&
+            access.parent.expression === access))
+      )
+        return false;
+      if (
+        ts.isPropertyAccessExpression(access) &&
+        access.expression === node &&
+        access.name.text === 'push' &&
+        ts.isCallExpression(access.parent) &&
+        access.parent.expression === access &&
+        access.parent.arguments.every(
+          (argument) => ts.isStringLiteralLike(argument) && !prototypeKeys.includes(argument.text),
+        )
+      )
+        return false;
+      if (!ts.isElementAccessExpression(access) || access.expression !== node) return true;
+      return !prototypeKeys.every((key) =>
+        isGuardedByCondition(access, (test, truth) => {
+          if (
+            truth ||
+            !ts.isCallExpression(test) ||
+            test.arguments.length !== 1 ||
+            !ts.isPropertyAccessExpression(test.expression)
+          )
+            return false;
+          const arg = test.arguments[0];
+          return (
+            test.expression.name.text === 'includes' &&
+            checker.getSymbolAtLocation(test.expression.expression) === symbol &&
+            ts.isStringLiteralLike(arg) &&
+            arg.text === key
+          );
+        }),
+      );
+    }
+    return ts.forEachChild(node, (child) => unchecked(child) || undefined);
+  }
+  return !unchecked(scope);
+}
+
 // minimist's setKey: a key path handed in by the caller is walked and written with no `__proto__`
 // check. Whether the path is attacker-controlled depends on the callers, so this stays contextual.
 function checkParameterPathWrite(node: BinaryExpression, context: SecurityRuleContext) {
   const target = unwrap(node.left);
   if (!ts.isElementAccessExpression(target) || ts.isStringLiteralLike(target.argumentExpression)) return;
   const scope = ts.findAncestor(node, ts.isFunctionLike);
-  if (!scope || prototypeWords.test(scope.getText())) return;
+  if (!scope) return;
   if (!derivesFromParameter(target.argumentExpression, context.checker)) return;
-  if (!isWalkedPathVariable(target.expression, scope)) return;
+  if (
+    !isWalkedPathVariable(target.expression, scope) ||
+    protectedPathArray(target.argumentExpression, scope, context.checker)
+  )
+    return;
   context.report(node, ruleId, reportMessage({ label: 'the key path argument' }), parameterPathReason);
 }
 
@@ -183,8 +271,7 @@ function checkLibraryCall(call: CallExpression, context: SecurityRuleContext) {
   } else if (pathWriteFunctions.has(name) && call.arguments.length >= 3) {
     if (isNullPrototypeRoot(call.arguments[0], context.checker)) return;
     const traced = context.taint.trace(call.arguments[1], 'proto-key');
-    if (traced && !hasPrototypeKeyGuard(call.arguments[1], call))
-      reportTraced(context, call.arguments[1], ruleId, reportMessage(traced), traced);
+    if (traced) reportTraced(context, call.arguments[1], ruleId, reportMessage(traced), traced);
   }
 }
 
@@ -206,57 +293,52 @@ function localFunctionOf(call: CallExpression, checker: CheckerAdapter): LocalFu
     return { name: callee.text, body: initializer };
 }
 
-function assignsLoopKey(loop: Node, keyName: string) {
-  let found = false;
+function hasUnguardedMergeStep(loop: Node, key: Expression, name: string, checker: CheckerAdapter) {
+  const symbol = checker.getSymbolAtLocation(key);
+  if (!symbol) return false;
+  let writesKey = false;
+  let callsMerge = false;
+  let unguarded = false;
   (function visit(node: Node): void {
-    if (found) return;
-    if (
+    if (ts.isFunctionLike(node)) return;
+    const writes =
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
       ts.isElementAccessExpression(node.left) &&
-      node.left.argumentExpression.getText() === keyName
-    )
-      found = true;
+      checker.getSymbolAtLocation(node.left.argumentExpression) === symbol;
+    const recurses = ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name;
+    writesKey ||= writes;
+    callsMerge ||= recurses;
+    if (writes || recurses) unguarded ||= !hasPrototypeKeyGuard(key, node, checker);
     ts.forEachChild(node, visit);
   })(loop);
-  return found;
+  return writesKey && callsMerge && unguarded;
 }
 
-function loopKeyName(loop: ForInStatement | ForOfStatement) {
+function loopKey(loop: ForInStatement | ForOfStatement) {
   const declaration = loop.initializer;
   if (!ts.isVariableDeclarationList(declaration) || declaration.declarations.length !== 1) return;
   const [variable] = declaration.declarations;
-  return ts.isIdentifier(variable.name) ? variable.name.text : undefined;
-}
-
-function callsItself(body: Node, name: string) {
-  let found = false;
-  (function visit(node: Node): void {
-    if (found) return;
-    if (ts.isCallExpression(node) && node.expression.getText() === name) found = true;
-    ts.forEachChild(node, visit);
-  })(body);
-  return found;
+  return ts.isIdentifier(variable.name) ? variable.name : undefined;
 }
 
 // A project-local recursive merge: a key loop that assigns `target[key]` and calls the function
 // again.
-function isUnguardedRecursiveMerge({ name, body }: LocalFunction) {
-  if (prototypeWords.test(body.getText())) return false;
+function isUnguardedRecursiveMerge({ name, body }: LocalFunction, checker: CheckerAdapter) {
   let merges = false;
   (function visit(node: Node): void {
     if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && !merges) {
-      const key = loopKeyName(node);
-      merges = key !== undefined && assignsLoopKey(node, key);
+      const key = loopKey(node);
+      merges = key !== undefined && hasUnguardedMergeStep(node, key, name, checker);
     }
     ts.forEachChild(node, visit);
   })(body);
-  return merges && callsItself(body, name);
+  return merges;
 }
 
 const localMergeCache = new WeakMap<Node, Map<string, boolean>>();
 
-function isCachedUnguardedRecursiveMerge(local: LocalFunction): boolean {
+function isCachedUnguardedRecursiveMerge(local: LocalFunction, checker: CheckerAdapter): boolean {
   let byName = localMergeCache.get(local.body);
   if (byName) {
     const cached = byName.get(local.name);
@@ -265,7 +347,7 @@ function isCachedUnguardedRecursiveMerge(local: LocalFunction): boolean {
     byName = new Map();
     localMergeCache.set(local.body, byName);
   }
-  const result = isUnguardedRecursiveMerge(local);
+  const result = isUnguardedRecursiveMerge(local, checker);
   byName.set(local.name, result);
   return result;
 }
@@ -273,7 +355,7 @@ function isCachedUnguardedRecursiveMerge(local: LocalFunction): boolean {
 function checkLocalMerge(call: CallExpression, context: SecurityRuleContext) {
   if (call.arguments.length < 2) return;
   const local = localFunctionOf(call, context.checker);
-  if (!local || !isCachedUnguardedRecursiveMerge(local)) return;
+  if (!local || !isCachedUnguardedRecursiveMerge(local, context.checker)) return;
   for (const argument of call.arguments.slice(1)) {
     const traced = wholeRequest(argument, context);
     if (traced) return reportTraced(context, argument, ruleId, reportMessage(traced), traced);

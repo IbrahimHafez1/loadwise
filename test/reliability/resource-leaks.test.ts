@@ -6,6 +6,8 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { checkResourceLeaks } from '../../lib/reliability/resource-leaks.js';
 import { buildFix, createFileCache, loadBuilders } from '../../lib/performance/site-fix.js';
+import { verifyFix } from '../shared/fix-verification.js';
+import { anyNodeModules } from '../shared/fixtures/fix-verification/package-stubs.js';
 import { withProgram } from '../performance/helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { tempDirectory } from '../shared/temp-project.js';
@@ -309,6 +311,29 @@ test('the fix wraps the work after the acquisition in try/finally', async (conte
   const after = (fix?.changes ?? []).map((change) => change.after).join('\n');
   assert.match(after, /try \{/);
   assert.match(after, /\} finally \{\n\s+await handle\.close\(\);\n\s+\}/);
+});
+
+test('the fix keeps hoisted helpers visible to calls before or inside the acquisition', async (context) => {
+  const source = (before: string, filename: string) =>
+    lines(
+      "import { open } from 'node:fs/promises';",
+      'export async function head(path: string) {',
+      before,
+      `  const handle = await open(${filename}, 'r');`,
+      '  function helper() { return path; }',
+      '  await handle.stat();',
+      '  helper();',
+      '}',
+    );
+  assert.equal(await fixedHunks(context, source('  helper();', 'path')), undefined);
+  assert.equal(await fixedHunks(context, source('', 'helper()')), undefined);
+  const safe = source('', 'path');
+  assert.deepEqual(ruleIds(safe), ['file-handle-not-closed']);
+  await verifyFix({
+    pillar: 'reliability',
+    ruleId: 'file-handle-not-closed',
+    files: { 'main.ts': safe, ...anyNodeModules },
+  });
 });
 
 test('the fix moves an existing close into finally', async (context) => {

@@ -1,5 +1,7 @@
 // The accessibility rules over the shared element model; see markup.ts. Every rule favours silence: a spread, a dynamic
 // value or a component may supply what the source does not show.
+import path from 'node:path';
+import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
 import { attributeNamed, serverTemplateMarker, staticAttributeText, walkElements } from './markup.js';
@@ -122,6 +124,54 @@ function isCertainlyHidden(element: MarkupElement): boolean {
   return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
 }
 
+const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
+
+function isKnownTabStop(element: MarkupElement): boolean {
+  const tabindex = attributeNamed(element, 'tabindex');
+  if (tabindex && (tabindex.value.kind !== 'static' || !/^\+?\d+$/.test(tabindex.value.text.trim()))) return false;
+  if (nonInteractiveTags.has(element.tagName)) return tabindex !== undefined;
+  if (element.tagName === 'a') return tabindex !== undefined || staticAttributeText(element, 'href') !== undefined;
+  if (!tabbableControls.has(element.tagName) || hasAttribute(element, 'disabled')) return false;
+  if (element.tagName !== 'input') return true;
+  const type = attributeNamed(element, 'type');
+  return !type || (type.value.kind === 'static' && !['hidden', 'radio'].includes(type.value.text.trim().toLowerCase()));
+}
+
+function mayPreventTabFocus(element: MarkupElement): boolean {
+  return (
+    !element.isIntrinsic ||
+    element.hasSpreadAttributes ||
+    hasAttribute(element, 'hidden') ||
+    hasAttribute(element, 'inert') ||
+    hasAttribute(element, 'style') ||
+    hasAttribute(element, 'popover') ||
+    hasAttribute(element, 'v-show') ||
+    element.tagName === 'template' ||
+    element.tagName === 'datalist' ||
+    element.tagName === 'iframe' ||
+    (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
+    (['dialog', 'details'].includes(element.tagName) && staticAttributeText(element, 'open') === undefined)
+  );
+}
+
+function hasStaticAriaHidden(element: MarkupElement): boolean {
+  return isStaticValue(element, 'aria-hidden', 'true');
+}
+
+function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleContext): Finding[] {
+  if (!isKnownTabStop(element) || mayPreventTabFocus(element)) return [];
+  if (!hasStaticAriaHidden(element) && !ancestors.some(hasStaticAriaHidden)) return [];
+  if (ancestors.some(mayPreventTabFocus)) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-aria-hidden-focus',
+      'Keyboard users can tab to this control while aria-hidden removes it from the accessibility tree. Keep an interactive control exposed, or make hidden content inert.',
+    ),
+  ];
+}
+
 function isPossiblyHidden(element: MarkupElement): boolean {
   return hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element);
 }
@@ -138,28 +188,46 @@ function isPresentationalRole(element: MarkupElement): boolean {
 }
 
 function isImageWithoutAlt(element: MarkupElement): boolean {
-  if (element.tagName === 'input') return isStaticValue(element, 'type', 'image') && !hasAttribute(element, 'alt');
-  return (element.tagName === 'img' || element.tagName === 'area') && !hasAttribute(element, 'alt');
+  if (element.tagName === 'input' && isStaticValue(element, 'type', 'image')) {
+    const alt = attributeNamed(element, 'alt');
+    return !alt || (alt.value.kind === 'static' && !alt.value.text.trim());
+  }
+  const isLinkedArea = element.tagName === 'area' && hasAttribute(element, 'href');
+  return (element.tagName === 'img' || isLinkedArea) && !hasAttribute(element, 'alt');
 }
 
-const imgMissingAlt: ElementRule = (element, { document }) => {
+function maySupplyName(element: MarkupElement, name: string): boolean {
+  const attribute = attributeNamed(element, name);
+  return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
+}
+
+const imgMissingAlt: ElementRule = (element, { document, ancestors, labelledIds, hasDynamicLabelFor }) => {
   if (!element.isIntrinsic || element.hasSpreadAttributes || !isImageWithoutAlt(element)) return [];
-  if (
-    hasAccessibleNameAttribute(element) ||
-    isPresentationalRole(element) ||
-    isHiddenFromAssistiveTechnology(element)
-  ) {
-    return [];
+  if (isHiddenFromAssistiveTechnology(element)) return [];
+  if (element.tagName === 'input') {
+    if (hasAttribute(element, 'hidden') || ancestors.some(isPossiblyHidden)) return [];
+    const id = attributeNamed(element, 'id');
+    if (
+      ['aria-label', 'aria-labelledby', 'title'].some((name) => maySupplyName(element, name)) ||
+      ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.tagName === 'label') ||
+      (id && (hasDynamicLabelFor || id.value.kind === 'dynamic' || labelledIds.has(id.value.text)))
+    )
+      return [];
+    return [
+      finding(
+        document,
+        element,
+        'a11y-img-missing-alt',
+        '<input type="image"> has no action name. Add alt text that describes what submitting the button does, such as alt="Search".',
+      ),
+    ];
   }
-  const kind = element.tagName === 'input' ? '<input type="image">' : `<${element.tagName}>`;
-  return [
-    finding(
-      document,
-      element,
-      'a11y-img-missing-alt',
-      `${kind} has no alt attribute, so screen readers announce its file name or nothing. Add alt text that says what it shows, or alt="" when it is purely decorative.`,
-    ),
-  ];
+  if (hasAccessibleNameAttribute(element) || isPresentationalRole(element)) return [];
+  const message =
+    element.tagName === 'area'
+      ? 'This image-map link has no alternative text. Add alt text that describes its destination.'
+      : '<img> has no alt attribute, so screen readers announce its file name or nothing. Add alt text that says what it shows, or alt="" when it is purely decorative.';
+  return [finding(document, element, 'a11y-img-missing-alt', message)];
 };
 
 // Only a button with its own click handler that the source shows inside a form (or tied to one by its form attribute)
@@ -182,11 +250,36 @@ const buttonMissingType: ElementRule = (element, { document, ancestors }) => {
   ];
 };
 
-const clickableNonInteractive: ElementRule = (element, { document }) => {
+const clickableNonInteractive: ElementRule = (element, { document, ancestors }) => {
   if (!element.isIntrinsic || !nonInteractiveTags.has(element.tagName) || element.hasSpreadAttributes) return [];
-  if (!hasAttribute(element, 'onclick') || hasAttribute(element, 'role')) return [];
-  if (keyHandlerNames.some((name) => hasAttribute(element, name)) || isHiddenFromAssistiveTechnology(element))
-    return [];
+  if (!hasAttribute(element, 'onclick') || isPossiblyHidden(element)) return [];
+  const role = attributeNamed(element, 'role');
+  const hasKeyHandler = keyHandlerNames.some((name) => hasAttribute(element, name));
+  if (role) {
+    if (!isStaticValue(element, 'role', 'button')) return [];
+    if (
+      ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.hasSpreadAttributes || isPossiblyHidden(ancestor))
+    )
+      return [];
+    const focus = attributeNamed(element, 'tabindex');
+    if (focus?.value.kind === 'dynamic' || hasAttribute(element, 'contenteditable')) return [];
+    const hasTabStop = focus?.value.kind === 'static' && /^\+?\d+$/.test(focus.value.text.trim());
+    // A negative tabindex may be intentional for a roving focus pattern.
+    if (focus?.value.kind === 'static' && /^-\d+$/.test(focus.value.text.trim())) return [];
+    if (hasTabStop && hasKeyHandler) return [];
+    const missing = [!hasTabStop && 'a Tab stop', !hasKeyHandler && 'a keyboard activation handler']
+      .filter(Boolean)
+      .join(' and ');
+    return [
+      finding(
+        document,
+        element,
+        'a11y-clickable-non-interactive',
+        `This custom button has a click handler, but its markup does not show ${missing}. Check for delegated handling. Prefer a native button, or support focus and activation with Enter and Space.`,
+      ),
+    ];
+  }
+  if (hasKeyHandler) return [];
   return [
     finding(
       document,
@@ -284,14 +377,27 @@ const missingFormLabel: ElementRule = (element, context) => {
 const htmlMissingLang: ElementRule = (element, { document }) => {
   if (element.tagName !== 'html' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   if (staticAttributeText(element, 'lang')?.trim() === '' || !hasAttribute(element, 'lang')) {
-    return [
-      finding(
-        document,
-        element,
-        'a11y-html-missing-lang',
-        'The <html> element has no lang, so screen readers guess the language and may read the page with the wrong pronunciation. Add lang with the page language, such as lang="en".',
-      ),
-    ];
+    const result = finding(
+      document,
+      element,
+      'a11y-html-missing-lang',
+      'The <html> element has no lang, so screen readers guess the language and may read the page with the wrong pronunciation. Add lang with the page language, such as lang="en".',
+    );
+    if (plainHtmlFile.test(document.file)) {
+      const scopedPath = path.isAbsolute(document.file)
+        ? workspaceScopedPath(document.file)
+        : document.file.replaceAll('\\', '/');
+      const kind = testPathKind(scopedPath);
+      if (kind === 'fixture' && /(?:^|\/)(?:tests?|__tests__|specs?)\//i.test(scopedPath))
+        result.contextualReason = 'HTML fixture for tests; verify whether this document is served to users.';
+      else if (
+        kind === 'test-directory' &&
+        /<td\s[^>]*\bdata-t=/i.test(document.text) &&
+        /<title>SheetJS Table Export<\/title>/i.test(document.text)
+      )
+        result.contextualReason = 'Spreadsheet data exported as an HTML table for a test.';
+    }
+    return [result];
   }
   return [];
 };
@@ -360,7 +466,7 @@ const viewportZoomDisabled: ElementRule = (element, { document }) => {
       document,
       element,
       'a11y-viewport-zoom-disabled',
-      `The viewport meta tag sets ${restriction}, so people with low vision cannot pinch-zoom the page. Remove it, or allow a maximum-scale of at least 2.`,
+      `The viewport meta tag sets ${restriction}, which can limit pinch zoom in the document where it is rendered. Remove it, or allow a maximum-scale of at least 2.`,
     ),
   ];
 };
@@ -467,6 +573,7 @@ const elementRules: readonly ElementRule[] = [
   missingFormLabel,
   htmlMissingLang,
   iframeMissingTitle,
+  ariaHiddenFocus,
   positiveTabindex,
   viewportZoomDisabled,
   linkTextNotDescriptive,

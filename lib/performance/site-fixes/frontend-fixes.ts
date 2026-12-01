@@ -186,6 +186,7 @@ function barrelHeavyImportFix({ node, sourceFile }: SiteFixInput): FixResult | u
   const named = decl.importClause?.namedBindings;
   if (!named || !ts.isNamedImports(named) || named.elements.length !== 1 || decl.importClause?.name) return;
   const [spec] = named.elements;
+  if (decl.importClause?.isTypeOnly || spec.isTypeOnly) return;
   const imported = (spec.propertyName ?? spec.name).text;
   const local = spec.name.text;
   const dateFnsSpecifier = imported === local ? local : `${imported} as ${local}`;

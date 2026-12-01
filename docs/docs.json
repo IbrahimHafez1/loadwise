@@ -444,6 +444,7 @@
           {
             "group": "Accessibility",
             "pages": [
+              "rules/accessibility/a11y-aria-hidden-focus",
               "rules/accessibility/a11y-button-missing-type",
               "rules/accessibility/a11y-clickable-non-interactive",
               "rules/accessibility/a11y-heading-level-skipped",
@@ -476,6 +477,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/rules/a11y-aria-hidden-focus",
+      "destination": "/rules/accessibility/a11y-aria-hidden-focus"
+    },
     {
       "source": "/rules/a11y-button-missing-type",
       "destination": "/rules/accessibility/a11y-button-missing-type"
