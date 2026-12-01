@@ -220,6 +220,33 @@ test('deduplicates repeated span IDs and splits different services, merging matc
   assert.equal(nestedFinding.count, 2);
 });
 
+test('does not merge resources whose nested map values or array order differ', () => {
+  const withMeta = (index: number, entries: unknown[], arrayOrder: string[]) => ({
+    resource: {
+      attributes: [
+        { key: 'service.name', value: { stringValue: 'web' } },
+        { key: 'service.meta', value: { kvlistValue: { values: entries } } },
+        { key: 'service.tags', value: { arrayValue: { values: arrayOrder.map((stringValue) => ({ stringValue })) } } },
+      ],
+    },
+    scopeSpans: resource([span(index, mongo)]).scopeSpans,
+  });
+  const entries = (nestedValue: string) => [
+    { key: 'b', value: { stringValue: '2' } },
+    { key: 'a', value: { kvlistValue: { values: [{ key: 'x', value: { stringValue: nestedValue } }] } } },
+  ];
+  const differentScalar = analyzeTraces(
+    { resourceSpans: [withMeta(1, entries('1'), ['p', 'q']), withMeta(2, entries('2'), ['p', 'q'])] },
+    { threshold: 2 },
+  );
+  assert.equal(differentScalar.length, 0);
+  const reversedArray = analyzeTraces(
+    { resourceSpans: [withMeta(1, entries('1'), ['p', 'q']), withMeta(2, entries('1'), ['q', 'p'])] },
+    { threshold: 2 },
+  );
+  assert.equal(reversedArray.length, 0);
+});
+
 test('supports a summary without statement text and redacts custom DB systems', () => {
   const db = { 'db.system.name': 'private-system', 'db.query.summary': 'GET private-table' };
   const spans = [span(1, db, { kind: undefined }), span(2, db, { kind: 0 })];
