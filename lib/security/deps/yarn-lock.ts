@@ -7,7 +7,7 @@ type YarnManifest = Manifest & { workspaces?: unknown };
 interface YarnEntry {
   selectors: string[];
   dependencies: string[];
-  peerDependencies: string[];
+  installDependencies: string[];
   version: string;
   line: number;
   unknownEdges: boolean;
@@ -34,7 +34,14 @@ function yarnEntries(text: string): YarnEntry[] {
         .slice(0, -1)
         .split(',')
         .map((part) => part.trim().replaceAll(/^"|"$/g, ''));
-      entry = { selectors, dependencies: [], peerDependencies: [], version: '', line: index + 1, unknownEdges: false };
+      entry = {
+        selectors,
+        dependencies: [],
+        installDependencies: [],
+        version: '',
+        line: index + 1,
+        unknownEdges: false,
+      };
       entries.push(entry);
       readingEdges = false;
       readingPeers = false;
@@ -48,7 +55,7 @@ function yarnEntries(text: string): YarnEntry[] {
       if (edge) {
         const edgeDescriptor = descriptor(edge[1], edge[2] ?? edge[3]);
         entry.dependencies.push(edgeDescriptor);
-        if (readingPeers) entry.peerDependencies.push(edgeDescriptor);
+        if (!readingPeers) entry.installDependencies.push(edgeDescriptor);
       } else entry.unknownEdges = true;
     }
   }
@@ -134,12 +141,7 @@ export function yarnPackages(text: string, root: string, manifest: YarnManifest 
     if (source) patchSources.add(source);
   }
   // Peer requirements inherit their provider from an ancestor, so they never install the source entry themselves.
-  const referencedSelectors = new Set([
-    ...declaredSelectors,
-    ...entries.flatMap((entry) =>
-      entry.dependencies.filter((dependency) => !entry.peerDependencies.includes(dependency)),
-    ),
-  ]);
+  const referencedSelectors = new Set([...declaredSelectors, ...entries.flatMap((entry) => entry.installDependencies)]);
   // Berry keeps the unpatched base entry only as the patch's source; it is not installed unless something else uses it.
   const isPatchSourceOnly = (entry: YarnEntry) =>
     entry.selectors.some((selector) => patchSources.has(selector.replace(/@npm:/, '@'))) &&

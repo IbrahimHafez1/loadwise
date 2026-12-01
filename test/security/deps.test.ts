@@ -1108,6 +1108,17 @@ test('Yarn Berry patch: source entry ignores peer requirements but keeps quoted 
   });
   assert.equal(packagesOf(peerOnly)['lodash@4.17.20'].patched, true);
 
+  const peerAndDependency = project(context, {
+    'package.json': manifest,
+    'yarn.lock': lockWith('lodash@npm:4.17.20', [
+      '  dependencies:',
+      '    lodash: "npm:4.17.20"',
+      '  peerDependencies:',
+      '    lodash: "npm:4.17.20"',
+    ]),
+  });
+  assert.notEqual(packagesOf(peerAndDependency)['lodash@4.17.20'].patched, true);
+
   const spacedRange = project(context, {
     'package.json': manifest,
     'yarn.lock': lockWith('lodash@npm:4.17.20, lodash@npm:>=4.17.0 <4.17.21', [
