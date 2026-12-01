@@ -25,6 +25,7 @@ import type {
   ForStatement,
   Identifier,
   Node,
+  ObjectLiteralExpression,
   PropertyAccessExpression,
   VariableDeclaration,
   WhileStatement,
@@ -439,25 +440,38 @@ function isDatabaseCall(callee: PropertyAccessExpression, context: PerformanceRu
   return declaredInPackage(callee, context.checker, DATABASE_PACKAGES);
 }
 
+function unwrapConflictTarget(expr: Expression): Expression {
+  const inner = ts.skipOuterExpressions(expr);
+  return ts.isArrayLiteralExpression(inner) && inner.elements.length === 1
+    ? ts.skipOuterExpressions(inner.elements[0])
+    : inner;
+}
+
+function insertRows(arg: Expression | undefined): readonly ObjectLiteralExpression[] | undefined {
+  if (!arg) return undefined;
+  const expr = ts.skipOuterExpressions(arg);
+  if (ts.isObjectLiteralExpression(expr)) return [expr];
+  if (!ts.isArrayLiteralExpression(expr) || expr.elements.length === 0) return undefined;
+  const rows: ObjectLiteralExpression[] = [];
+  for (const el of expr.elements) {
+    const inner = ts.skipOuterExpressions(el);
+    if (!ts.isObjectLiteralExpression(inner)) return undefined;
+    rows.push(inner);
+  }
+  return rows;
+}
+
 // Recognize the narrow Drizzle chain that inserts an event ID and ignores conflicts on that column.
 function hasEventConflictTarget(insert: CallExpression, context: PerformanceRuleContext): boolean {
   const table = insert.arguments[0];
   const values = chainedCall(insert, 'values');
   const conflict = values && chainedCall(values, 'onConflictDoNothing');
-  const options = conflict?.arguments[0];
-  const row = values?.arguments[0];
-  if (
-    !table ||
-    !ts.isIdentifier(table) ||
-    !row ||
-    !ts.isObjectLiteralExpression(row) ||
-    !options ||
-    !ts.isObjectLiteralExpression(options)
-  )
-    return false;
+  const options = conflict?.arguments[0] && ts.skipOuterExpressions(conflict.arguments[0]);
+  const rows = insertRows(values?.arguments[0]);
+  if (!table || !ts.isIdentifier(table) || !rows || !options || !ts.isObjectLiteralExpression(options)) return false;
   const target = effectiveProperty(options, 'target');
   if (!target || target === 'unknown' || !ts.isPropertyAssignment(target)) return false;
-  const column = ts.skipOuterExpressions(target.initializer);
+  const column = unwrapConflictTarget(target.initializer);
   if (
     !ts.isPropertyAccessExpression(column) ||
     !ts.isIdentifier(column.expression) ||
@@ -466,8 +480,12 @@ function hasEventConflictTarget(insert: CallExpression, context: PerformanceRule
     return false;
   const binding = context.checker.getSymbolAtLocation(table);
   if (!binding || binding !== context.checker.getSymbolAtLocation(column.expression)) return false;
-  const value = effectiveProperty(row, column.name.text);
-  return !!value && value !== 'unknown' && (ts.isPropertyAssignment(value) || ts.isShorthandPropertyAssignment(value));
+  return rows.every((row) => {
+    const value = effectiveProperty(row, column.name.text);
+    return (
+      !!value && value !== 'unknown' && (ts.isPropertyAssignment(value) || ts.isShorthandPropertyAssignment(value))
+    );
+  });
 }
 
 function chainedCall(call: CallExpression, method: string): CallExpression | undefined {

@@ -367,8 +367,13 @@ test('webhook inserts require conflict handling on the same event identity', () 
     '  if(req.body.flag) { await db.query("SELECT 1"); } else { await db.insert(events).values({eventId:req.body.id}); }',
     '});',
     "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:events.eventId}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values([{eventId:req.body.id}]).onConflictDoNothing({target:events.eventId}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[events.eventId]}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values([{eventId:req.body.id}]); });",
     "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:other.eventId}); });",
     "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:events.name}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[other.eventId]}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[events.name]}); });",
   ].join('\n');
   const packages = {
     ...expressFiles,
@@ -379,7 +384,7 @@ test('webhook inserts require conflict handling on the same event identity', () 
   };
   assert.deepEqual(
     findings(source, packages, webhookRule).map(({ line }) => line),
-    [4, 7, 8],
+    [4, 9, 10, 11, 12, 13],
   );
 });
 
