@@ -710,12 +710,18 @@ test('nested folder severity overrides parent-reported findings for its files an
   const { client, nested, uri, otherUri } = await startNestedFolders(context);
   await until(() => record(client.diagnostics.get(uri)?.[0]).severity === 2, 'initial parent warning on nested file');
   assert.equal(record(client.diagnostics.get(otherUri)?.[0]).severity, 2);
+  let childSeverity = 'hint';
   client.onRequest('workspace/configuration', (params) => {
     const [item] = list(record(params).items).map(record);
-    return [item.scopeUri === nested.uri ? { severity: 'hint' } : null];
+    return [item.scopeUri === nested.uri ? { severity: childSeverity } : null];
   });
   client.notify('workspace/didChangeWorkspaceFolders', { event: { added: [nested], removed: [] } });
   await until(() => record(client.diagnostics.get(uri)?.[0]).severity === 4, 'nested hint severity on child file');
+  assert.equal(record(client.diagnostics.get(otherUri)?.[0]).severity, 2);
+  childSeverity = 'error';
+  client.notify('workspace/didChangeConfiguration', { settings: null });
+  await until(() => record(client.diagnostics.get(uri)?.[0]).severity === 1, 'live child severity change to error');
+  assert.equal(client.diagnostics.get(uri)?.length, 1);
   assert.equal(record(client.diagnostics.get(otherUri)?.[0]).severity, 2);
   client.notify('workspace/didChangeWorkspaceFolders', { event: { added: [], removed: [nested] } });
   await until(
