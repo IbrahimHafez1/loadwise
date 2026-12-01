@@ -145,6 +145,79 @@ test('deduplicates repeated span IDs and splits different services, merging matc
   assert.equal(scannedSpans, 6);
   assert.equal(eligibleDbSpans, 4);
   assert.equal(finding.count, 3);
+
+  const nestedA = {
+    resource: {
+      attributes: [
+        { key: 'service.name', value: { stringValue: 'web' } },
+        {
+          key: 'service.meta',
+          value: {
+            kvlistValue: {
+              values: [
+                { key: 'b', value: { stringValue: '2' } },
+                {
+                  key: 'a',
+                  value: {
+                    arrayValue: {
+                      values: [
+                        {
+                          kvlistValue: {
+                            values: [
+                              { key: 'y', value: { intValue: '2' } },
+                              { key: 'x', value: { intValue: '1' } },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
+    scopeSpans: resource([span(1, mongo)]).scopeSpans,
+  };
+  const nestedB = {
+    resource: {
+      attributes: [
+        { key: 'service.name', value: { stringValue: 'web' } },
+        {
+          key: 'service.meta',
+          value: {
+            kvlistValue: {
+              values: [
+                {
+                  key: 'a',
+                  value: {
+                    arrayValue: {
+                      values: [
+                        {
+                          kvlistValue: {
+                            values: [
+                              { key: 'x', value: { intValue: '1' } },
+                              { key: 'y', value: { intValue: '2' } },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+                { key: 'b', value: { stringValue: '2' } },
+              ],
+            },
+          },
+        },
+      ],
+    },
+    scopeSpans: resource([span(2, mongo)]).scopeSpans,
+  };
+  const [nestedFinding] = analyzeTraces({ resourceSpans: [nestedA, nestedB] }, { threshold: 2 });
+  assert.equal(nestedFinding.count, 2);
 });
 
 test('supports a summary without statement text and redacts custom DB systems', () => {
