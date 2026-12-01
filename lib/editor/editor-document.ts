@@ -78,8 +78,10 @@ function createEditorDocument(
   };
 }
 
-function readDiskDocument(filename: string): EditorDocument | undefined {
+function readDiskDocument(filename: string, maxBytes = Infinity): EditorDocument | undefined {
   try {
+    const stats = fs.statSync(filename);
+    if (!stats.isFile() || stats.size > maxBytes) return;
     return createEditorDocument(filename, fs.readFileSync(filename, 'utf8'));
   } catch {
     // A file deleted since the scan has no text; its findings disappear on the next scan.
