@@ -129,6 +129,8 @@ test(
         'yaml.load_all(stream, Loader=yaml.FullLoader)',
         'yaml.safe_load_all(stream)',
         'yaml.load_all(stream, Loader=yaml.SafeLoader)',
+        'yaml.load_all(stream, yaml.SafeLoader)',
+        'yaml.load_all(stream, yaml.Loader)',
       ].join('\n'),
     });
     const result = await checkSecurityPolyglot([directory]);
@@ -138,6 +140,7 @@ test(
         [2, 'python-unsafe-yaml-load'],
         [3, 'python-unsafe-yaml-load'],
         [4, 'python-unsafe-yaml-load'],
+        [8, 'python-unsafe-yaml-load'],
       ],
     );
   },

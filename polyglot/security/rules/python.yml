@@ -25,10 +25,15 @@ rule:
             - pattern: yaml.load($$$ARGS)
             - pattern: yaml.load_all($$$ARGS)
         - not:
-            has:
-              stopBy: end
-              kind: keyword_argument
-              regex: 'SafeLoader'
+            any:
+              - has:
+                  stopBy: end
+                  kind: keyword_argument
+                  regex: 'SafeLoader'
+              - has:
+                  stopBy: end
+                  kind: attribute
+                  regex: '^yaml\.SafeLoader$'
 
 ---
 id: python-subprocess-shell-true
