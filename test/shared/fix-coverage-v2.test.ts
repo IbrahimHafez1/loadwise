@@ -382,6 +382,17 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
     ngOnInitWithDestroyRef?.after.includes('.pipe(map(Boolean), takeUntilDestroyed(this.destroyRef)).subscribe'),
     'ngOnInit with injected DestroyRef preserves existing operators and passes this.destroyRef',
   );
+  const staticDestroyRefSkipped = runBuilder(
+    frontendPerf['angular-subscribe-without-cleanup'],
+    'angular-subscribe-without-cleanup',
+    "import { DestroyRef } from '@angular/core';\nimport { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { static sharedRef: DestroyRef = root.get(DestroyRef); constructor(private readonly destroyRef: DestroyRef) {} ngOnInit() { src$.subscribe(() => {}); } }\n",
+    'subscribe',
+  );
+  assert.ok(
+    staticDestroyRefSkipped?.after.includes('takeUntilDestroyed(this.destroyRef)') &&
+      !staticDestroyRefSkipped.after.includes('this.sharedRef'),
+    'static DestroyRef fields are skipped in favor of the instance DestroyRef',
+  );
 
   const barrel = runBuilder(
     frontendPerf['frontend-barrel-heavy-import'],

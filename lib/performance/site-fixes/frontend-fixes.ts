@@ -214,6 +214,7 @@ function findDestroyRefMember(call: Node): string | undefined {
     if (
       ts.isPropertyDeclaration(member) &&
       ts.isIdentifier(member.name) &&
+      !member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) &&
       (isInjectDestroyRefCall(member.initializer) ||
         (isDestroyRefType(member.type) && !member.questionToken && member.initializer !== undefined))
     ) {
