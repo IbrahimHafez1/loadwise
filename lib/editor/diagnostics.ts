@@ -1,6 +1,7 @@
 // Turns checker reports into language server diagnostics and hovers. Each published diagnostic keeps
 // an anchor with what the code actions, code lenses and hovers need: the reported site, the
 // scanner's fix and the dismissal entry.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -419,6 +420,10 @@ function buildDiagnostic(
     severity: severityFor(finding, options.severity),
     source: anchor.source,
     code: finding.ruleId,
+    // LSP clients can preserve this identity while their tracked ranges move in an unsaved buffer.
+    data: createHash('sha256')
+      .update(JSON.stringify([anchor.line, anchor.column, anchor.dismissal.lineText, anchor.message]))
+      .digest('hex'),
   };
   const documentation = ruleDocUrl(finding.ruleId);
   if (documentation) diagnostic.codeDescription = { href: documentation };
