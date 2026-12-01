@@ -162,6 +162,20 @@ test('applyChangesToText keeps the endings of unchanged lines around an inserted
   assert.equal(result.text, 'a();\ninserted();\nb();\r\nc();\n');
 });
 
+test('applyChangesToText gives an inserted line the terminator of the line before it', () => {
+  const result = applyChangesToText('a();\r\nb();\nc();\n', [
+    { file: 'mixed.ts', line: 1, before: 'a();\nb();\nc();', after: 'a();\nb();\ninserted();\nc();' },
+  ]);
+  assert.equal(result.text, 'a();\r\nb();\ninserted();\nc();\n');
+});
+
+test('applyChangesToText keeps a separator when lines are appended after an unterminated last line', () => {
+  const result = applyChangesToText('// header', [
+    { file: 'eof.ts', line: 1, before: '// header', after: '// header\nrun();' },
+  ]);
+  assert.equal(result.text, '// header\nrun();');
+});
+
 test('applyChangesToText preserves untouched LF and CRLF line endings in mixed-EOL files', () => {
   const before = [
     'function check(rows: number[]) {\n',

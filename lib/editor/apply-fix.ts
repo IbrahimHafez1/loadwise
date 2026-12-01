@@ -179,15 +179,23 @@ function applyChangesToText(
       nextRemoved = found + 1;
     }
     const matchedRows = new Set(matchedRemoved.values());
-    const replacement = added.map((content, index) => {
+    const replacement = added.map((content, index): { content: string; eol: string | undefined } => {
       if (!removed) return { content, eol: defaultEol };
       const matchedRow = matchedRemoved.get(index);
       if (matchedRow !== undefined) return { content, eol: removedEntries[matchedRow].eol };
       if (index === added.length - 1) return { content, eol: removedEntries[removed - 1].eol };
       if (index < removed - 1 && !matchedRows.has(index)) return { content, eol: removedEntries[index].eol };
-      return { content, eol: defaultEol };
+      return { content, eol: undefined };
     });
-    lineEntries.splice(row, removed, ...replacement);
+    // An inserted line takes the terminator of its neighbour in the replacement, not a distant one.
+    for (const [index, entry] of replacement.entries()) {
+      if (entry.eol !== undefined) continue;
+      entry.eol =
+        replacement[index - 1]?.eol || replacement.slice(index + 1).find((later) => later.eol)?.eol || defaultEol;
+    }
+    // Only the file's last line may lack a terminator; one kept mid-replacement would join its neighbour.
+    for (const entry of replacement.slice(0, -1)) entry.eol ||= defaultEol;
+    lineEntries.splice(row, removed, ...replacement.map(({ content, eol }) => ({ content, eol: eol ?? defaultEol })));
     const original = removedEntries.map((entry) => entry.content);
     capture?.({ file: changes[0].file, line: row + 1, before: original.join('\n'), after: added.join('\n') });
   }
