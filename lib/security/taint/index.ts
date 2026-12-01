@@ -555,6 +555,15 @@ function createTaint(program: ProgramAdapter): TaintApi {
     return false;
   }
 
+  // A hoisted `var` read before its initializer in a loop sees the previous iteration's write.
+  function loopCarriedBeforeInitializer(declaration: VariableDeclaration, assignment: Node, use: Node): boolean {
+    if (declaration.pos < use.end) return false;
+    for (let node = use.parent; node && !ts.isFunctionLike(node); node = node.parent) {
+      if (ts.isIterationStatement(node, false) && node.pos <= assignment.pos && assignment.end <= node.end) return true;
+    }
+    return false;
+  }
+
   function withFieldWrites(
     initial: TaintResult | undefined,
     declaration: VariableDeclaration,
@@ -581,7 +590,13 @@ function createTaint(program: ProgramAdapter): TaintApi {
       result = { ...result, cleanObjectFields: undefined };
     for (const { path, assignment } of fieldWritesTo(declaration, scope, checker)) {
       const sequential = alwaysOverwrites(assignment, declaration);
-      if (sequential && assignment.pos >= use.end && enclosesWithoutCallback(assignment.parent.parent, use)) continue;
+      if (
+        sequential &&
+        assignment.pos >= use.end &&
+        enclosesWithoutCallback(assignment.parent.parent, use) &&
+        !loopCarriedBeforeInitializer(declaration, assignment, use)
+      )
+        continue;
       const written = withStep(partOf(resolve(assignment.right, state), true), assignment);
       const replace = sequential && assignment.end <= use.pos && (written !== undefined || !mayEscape());
       if (!written && !replace) continue;
