@@ -30,14 +30,17 @@ const PARALLEL_FROM_FILES = 600;
 const MAXIMUM_WORKERS = 8;
 const BATCH_SIZE = 16;
 
-// Analyses files on worker threads. Results come back in file order, whichever thread finishes
-// first.
+type ScanAnalysisOptions = AnalysisOptions & Pick<MaintainabilityPolicy, 'limitsFor'>;
+
+// Resolve per-file settings on the main thread; only numeric limits cross the worker boundary.
+
 async function analyzeInParallel(
   root: string,
   jsFiles: readonly string[],
   workerCount: number,
-  analysisOptions: AnalysisOptions,
+  analysisOptions: ScanAnalysisOptions,
 ): Promise<SourceAnalysis[]> {
+  const { limitsFor, ...workerOptions } = analysisOptions;
   const results = Array.from<SourceAnalysis>({ length: jsFiles.length });
   let next = 0;
   const workers: Worker[] = [];
@@ -46,9 +49,15 @@ async function analyzeInParallel(
       function dispatch(): void {
         if (next >= jsFiles.length) return resolve();
         const first = next;
-        next = Math.min(jsFiles.length, next + BATCH_SIZE);
-        const request: BatchRequest = { batch: first, files: jsFiles.slice(first, next) };
-        worker.postMessage(request);
+        const end = Math.min(jsFiles.length, first + BATCH_SIZE);
+        try {
+          const files = jsFiles.slice(first, end);
+          const request: BatchRequest = { batch: first, files, limits: limitsFor && files.map(limitsFor) };
+          worker.postMessage(request);
+          next = end;
+        } catch (error) {
+          reject(error);
+        }
       }
       worker.on('message', ({ batch, results: batchResults }: BatchReply) => {
         batchResults.forEach((result, offset) => (results[batch + offset] = result));
@@ -61,8 +70,9 @@ async function analyzeInParallel(
   }
   try {
     for (let index = 0; index < workerCount; index += 1) {
-      const workerData: ScanWorkerData = { root, jsFiles, analysisOptions };
-      workers.push(new Worker(path.join(import.meta.dirname, 'scan-worker.js'), { workerData }));
+      const workerData: ScanWorkerData = { root, jsFiles, analysisOptions: workerOptions };
+      // The CLI's unbundled scanner and the editor's checker bundle are both one directory below lib/.
+      workers.push(new Worker(new URL('../maintainability/scan-worker.js', import.meta.url), { workerData }));
     }
     await Promise.all(workers.map(drive));
   } finally {
@@ -76,12 +86,16 @@ async function analyzeInParallel(
 async function analyzeSequentially(
   root: string,
   jsFiles: readonly string[],
-  analysisOptions: AnalysisOptions,
+  analysisOptions: ScanAnalysisOptions,
 ): Promise<SourceAnalysis[]> {
   const resolve = createResolver(root, new Set(jsFiles));
   const entries = await readSourceFiles(root, jsFiles);
   return jsFiles.map((file, index) =>
-    analyzeSource(root, file, entries[index].text, resolve, { ...analysisOptions, disk: entries[index] }),
+    analyzeSource(root, file, entries[index].text, resolve, {
+      ...analysisOptions,
+      limits: analysisOptions.limitsFor?.(file) ?? analysisOptions.limits,
+      disk: entries[index],
+    }),
   );
 }
 
@@ -89,7 +103,7 @@ function analyzeFiles(
   root: string,
   jsFiles: readonly string[],
   parallelFrom: number,
-  analysisOptions: AnalysisOptions,
+  analysisOptions: ScanAnalysisOptions,
 ): Promise<SourceAnalysis[]> {
   const workerCount = Math.min(MAXIMUM_WORKERS, os.availableParallelism() - 1);
   return jsFiles.length >= parallelFrom && workerCount > 1
@@ -196,7 +210,7 @@ async function analyzeWithPolyglot(
   jsFiles: readonly string[],
   otherSources: readonly string[],
   parallelFrom: number,
-  options: AnalysisOptions,
+  options: ScanAnalysisOptions,
 ): Promise<{ analyses: SourceAnalysis[]; polyglot: PolyglotAnalysis }> {
   const polyglotPromise = analyzePolyglot({ root, files: otherSources });
   try {
@@ -245,6 +259,7 @@ async function scan(
   const { analyses, polyglot } = await analyzeWithPolyglot(root, jsFiles, otherSources, parallelFrom, {
     dataAccess: policy.dataAccess,
     limits: policy.limits,
+    limitsFor: policy.limitsFor,
     indexIdentifiers: identifierIndex !== undefined,
   });
   for (const [index, file] of jsFiles.entries()) {

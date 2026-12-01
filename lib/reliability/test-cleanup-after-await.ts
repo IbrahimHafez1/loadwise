@@ -93,8 +93,12 @@ function testCallback(
   const runner = isAccess(callee) && staticMemberName(callee) === 'only' ? unwrapExpression(callee.expression) : callee;
   const name = runnerName(runner, checker, bindings);
   if (!name || !testNames.has(name)) return;
-  const callback = unwrapExpression(call.arguments.at(-1));
-  if (isTestCallback(callback)) return callback;
+  const last = unwrapExpression(call.arguments.at(-1));
+  if (isTestCallback(last)) return last;
+  // Jest's timeout and Vitest's legacy timeout/options overloads follow the callback.
+  if (call.arguments.length !== 3) return;
+  const middle = unwrapExpression(call.arguments[1]);
+  if (isTestCallback(middle)) return middle;
 }
 
 // A test double written as an object literal listens to nothing, whatever its name.

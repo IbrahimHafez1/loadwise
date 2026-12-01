@@ -1,6 +1,8 @@
 // Code actions and code lenses for the published findings of one file.
 import { CodeActionKind } from 'vscode-languageserver';
-import type { CodeAction, CodeLens, Command, Range } from 'vscode-languageserver';
+import type { CodeAction, CodeActionParams, CodeLens, Command, Diagnostic, Range } from 'vscode-languageserver';
+import { locateChange } from './apply-fix.js';
+import { samePosition } from './editor-document.js';
 import { bulkFixesFor, fixAllEdit, fixEdit, missingFolders } from './fix-edits.js';
 import type { FixWorkspace } from './fix-edits.js';
 import type { PublishedFinding, WorkspaceFix } from './diagnostics.js';
@@ -25,8 +27,7 @@ function kindRequested(only: readonly string[] | undefined, kind: string): boole
 }
 
 // The lightbulb appears with the cursor anywhere on a flagged line, not only on the reported token.
-function onLines(entry: PublishedFinding, range: Range): boolean {
-  const flagged = entry.diagnostic.range;
+function onLines(flagged: Range, range: Range): boolean {
   return flagged.start.line <= range.end.line && flagged.end.line >= range.start.line;
 }
 
@@ -42,6 +43,24 @@ function applyFixAction(entry: PublishedFinding, fix: WorkspaceFix, workspace: F
     diagnostics: [entry.diagnostic],
     isPreferred: !fix.requiresReview,
   };
+  const shiftedLine = entry.diagnostic.range.start.line;
+  if (shiftedLine !== entry.anchor.line - 1) {
+    const [change] = fix.changes;
+    const document = workspace.documentFor(entry.filename);
+    const relativeLine = change ? entry.anchor.line - change.line : -1;
+    const lines = document?.getText().split(/\r?\n/);
+    if (
+      fix.changes.length !== 1 ||
+      change.create ||
+      workspace.keyOf(change.filename) !== workspace.keyOf(entry.filename) ||
+      relativeLine < 0 ||
+      relativeLine >= change.before.split(/\r?\n/).length ||
+      !lines ||
+      locateChange(lines, change) !== shiftedLine - relativeLine
+    ) {
+      return { ...action, disabled: { reason: 'Save and rescan to verify the edit target for this moved finding.' } };
+    }
+  }
   const result = fixEdit(fix, workspace);
   if (result.edit === undefined) action.disabled = { reason: result.error };
   // A new file in a missing folder goes through the command, which makes the folder first.
@@ -61,13 +80,13 @@ function dismissAction(entry: PublishedFinding, title: string, dismissal: Dismis
 
 function quickFixes(
   entries: readonly PublishedFinding[],
-  range: Range,
+  selected: readonly PublishedFinding[],
   uri: string,
   workspace: FixWorkspace,
 ): CodeAction[] {
   const actions: CodeAction[] = [];
   const fileWide = new Set<string>();
-  for (const entry of entries.filter((candidate) => onLines(candidate, range))) {
+  for (const entry of selected) {
     const { fix, dismissal, ruleId } = entry.anchor;
     if (fix) actions.push(applyFixAction(entry, fix, workspace));
     actions.push(dismissAction(entry, 'Dismiss this finding (' + ruleId + ')', dismissal));
@@ -77,7 +96,7 @@ function quickFixes(
       dismissAction(entry, 'Dismiss ' + ruleId + ' in this file', { file: dismissal.file, ruleId: dismissal.ruleId }),
     );
   }
-  if (actions.length && bulkFixesFor(entries).eligible.length > 1) {
+  if (actions.length && !actions.some((action) => action.disabled) && bulkFixesFor(entries).eligible.length > 1) {
     actions.push({
       title: applyAllTitle,
       kind: CodeActionKind.QuickFix,
@@ -99,15 +118,43 @@ function fixAllActions(entries: readonly PublishedFinding[], uri: string, worksp
   return [{ title: applyAllTitle, kind: fixAllKind, edit }];
 }
 
-function codeActions(
+function findingsForAction(
   entries: readonly PublishedFinding[],
   range: Range,
-  only: readonly string[] | undefined,
-  uri: string,
+  diagnostics: readonly Diagnostic[],
+): PublishedFinding[] {
+  if (!diagnostics.length) return entries.filter((entry) => onLines(entry.diagnostic.range, range));
+  const selected = new Map<PublishedFinding, PublishedFinding>();
+  for (const diagnostic of diagnostics) {
+    if (!onLines(diagnostic.range, range)) continue;
+    const matches = entries.filter(
+      ({ diagnostic: saved }) =>
+        saved.source === diagnostic.source &&
+        saved.code === diagnostic.code &&
+        (diagnostic.data !== undefined ? diagnostic.data === saved.data : diagnostic.message === saved.message),
+    );
+    // Without an echoed identity, identical diagnostics cannot safely identify a moved occurrence.
+    if (matches.length !== 1) continue;
+    const [entry] = matches;
+    const published = entry.diagnostic.range;
+    if (
+      diagnostic.data === undefined &&
+      (!samePosition(published.start, diagnostic.range.start) || !samePosition(published.end, diagnostic.range.end))
+    )
+      continue;
+    selected.set(entry, { ...entry, diagnostic: { ...entry.diagnostic, range: diagnostic.range } });
+  }
+  return [...selected.values()];
+}
+
+function codeActions(
+  entries: readonly PublishedFinding[],
+  { range, context: { only, diagnostics }, textDocument: { uri } }: CodeActionParams,
   workspace: FixWorkspace,
 ): CodeAction[] {
   const actions: CodeAction[] = [];
-  if (kindRequested(only, CodeActionKind.QuickFix)) actions.push(...quickFixes(entries, range, uri, workspace));
+  if (kindRequested(only, CodeActionKind.QuickFix))
+    actions.push(...quickFixes(entries, findingsForAction(entries, range, diagnostics), uri, workspace));
   // Building the fix-all edit reads files, so it runs only when the editor asks for that kind.
   if (only && kindRequested(only, fixAllKind)) actions.push(...fixAllActions(entries, uri, workspace));
   return actions;

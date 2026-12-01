@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { configuredLimits } from './quality/limits.js';
 import { parseArgs } from 'node:util';
 import { exampleFor } from './examples.js';
 import { impactByRule } from './rule-ids.js';
@@ -261,6 +262,7 @@ async function scanProject(
   const { loadPolicy, checkImportedGraph } = await import('./project.js');
   const settings = loadSettings({ directory: root, explicit: values['loadwise-config'], ignore: values.ignore });
   const policy = loadPolicy(values.config, settings.maintainability);
+  if (settings.filename) policy.limitsFor = configuredLimits(settings, root, policy.limits);
   // Ignored files leave file discovery, so duplicates, cycles and boundaries never see them.
   const { isIgnored } = settings;
   if (isIgnored) policy.isIgnored = (file) => isIgnored(root, file);
@@ -333,6 +335,7 @@ async function processBaseline(
     options: baselineForScan(baselineOptions, values, values.graph === undefined ? [root] : []),
     pillar: 'maintainability',
     findings: report.findings,
+    skippedFiles: report.skippedFiles,
     projectRoot: root,
     absoluteFileOf: (finding: Finding) => path.resolve(root, finding.file ?? ''),
     idRoot: root,
