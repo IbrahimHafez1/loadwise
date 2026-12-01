@@ -311,7 +311,10 @@ test('tools read only original validated receipts from the configured package wi
   assert.ok(replaced);
   assert.equal(resultOf(replaced).isError, true);
 
-  const shifted = { ...local.event, report: { note: 'a' + '🥘'.repeat(9000) } };
+  // Start the emoji run at an odd UTF-16 offset, where the old 12000-unit cut splits it, whatever the temp path length.
+  const emojiOffset = JSON.stringify({ ...local.event, report: { note: '🥘' } }).indexOf('🥘');
+  const shifted = { ...local.event, report: { note: (emojiOffset % 2 === 1 ? '' : 'a') + '🥘'.repeat(9000) } };
+  assert.equal(JSON.stringify(shifted).indexOf('🥘') % 2, 1);
   const shiftedFile = await savePendingReview(selectedProject, JSON.stringify(shifted));
   const shiftedId = path.basename(path.dirname(shiftedFile));
   const [, shiftedFirst] = await exchange(selectedProject, [
