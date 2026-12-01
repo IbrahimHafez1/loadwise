@@ -18,6 +18,7 @@ interface OpenApiNode {
   allOf?: OpenApiNode[];
   /** A list of property names on a schema, a flag on a parameter or request body. */
   required?: string[] | boolean;
+  readOnly?: boolean;
   enum?: unknown[];
   in?: string;
   name?: string;
@@ -49,6 +50,7 @@ interface SchemaSource {
 interface FlatField {
   type: string;
   required: boolean;
+  readOnly: boolean;
   enumValues: unknown[] | undefined;
   segments: string[];
 }
@@ -226,9 +228,11 @@ function flattenSchema(
   prefix = '',
   depth = 0,
   seen = new Set<OpenApiNode>(),
+  parentReadOnly = false,
 ): Map<string, FlatField> {
   if (depth > maxSchemaDepth) return fields;
   const { schema, segments: schemaSegments } = resolveSchema(document, rawSchema, segments);
+  const currentReadOnly = parentReadOnly || schema?.readOnly === true;
   if (schema?.type === 'array') {
     return flattenSchema(
       { document, rawSchema: schema.items, segments: [...schemaSegments, 'items'] },
@@ -236,6 +240,7 @@ function flattenSchema(
       `${prefix}[]`,
       depth + 1,
       seen,
+      currentReadOnly,
     );
   }
   const visited = new Set(seen);
@@ -246,9 +251,11 @@ function flattenSchema(
       const propertySegments = [...part.segments, 'properties', name];
       const resolved = resolveSchema(document, property, propertySegments);
       const fieldPath = prefix ? `${prefix}.${name}` : name;
+      const readOnly = currentReadOnly || resolved.schema?.readOnly === true;
       fields.set(fieldPath, {
         type: schemaType(document, property),
         required: required.has(name),
+        readOnly,
         enumValues: resolved.schema?.enum,
         segments: propertySegments,
       });
@@ -258,6 +265,7 @@ function flattenSchema(
         fieldPath,
         depth + 1,
         visited,
+        readOnly,
       );
     }
   }
@@ -438,7 +446,7 @@ function compareRequestBody({ report, label }: ComparisonContext, oldPart: Opera
     const oldField = oldFields.get(fieldPath);
     const parentPath = fieldPath.replace(/\.?[^.]+$/, '');
     if (!oldField && parentPath && !oldFields.has(parentPath)) continue;
-    if (newField.required && !oldField?.required) {
+    if (newField.required && !newField.readOnly && !oldField?.required) {
       report(
         'api-required-input',
         'new',
