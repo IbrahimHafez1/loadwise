@@ -30,6 +30,8 @@ const sourceRules = [
   'next-server-env-in-client',
   'parse-failure-resets-file',
   'payment-missing-idempotency-key',
+  'pg-advisory-lock-session',
+  'pg-listen-session',
   'pg-transaction-on-pool',
   'pool-without-connection-timeout',
   'prisma-dependent-writes',
@@ -160,6 +162,8 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'next-server-env-in-client': 'high',
   'parse-failure-resets-file': 'high',
   'payment-missing-idempotency-key': 'high',
+  'pg-advisory-lock-session': 'high',
+  'pg-listen-session': 'high',
   'pg-transaction-on-pool': 'critical',
   'pool-without-connection-timeout': 'medium',
   'prisma-dependent-writes': 'high',
@@ -270,6 +274,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
     'A write after a read or parse failure can replace unreadable contents at the same path.',
   'payment-missing-idempotency-key':
     'A Stripe call that moves money has no idempotency key, so a retry can charge or pay out twice.',
+  'pg-advisory-lock-session': 'A PostgreSQL session can return to the pool while it holds an advisory lock.',
+  'pg-listen-session': 'A PostgreSQL listener connection can return to the pool while it is still subscribed.',
   'pg-transaction-on-pool':
     'A transaction statement is sent to a pool, so its statements can run on different connections.',
   'pool-without-connection-timeout':

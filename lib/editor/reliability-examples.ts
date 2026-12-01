@@ -72,6 +72,16 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: "let entries = [];\ntry {\n  entries = JSON.parse(fs.readFileSync(file, 'utf8'));\n} catch (error) {\n  if (error.code !== 'ENOENT') throw error; }\nfs.writeFileSync(file, JSON.stringify([...entries, entry]));",
     note: 'A file that fails to parse would be overwritten with the default, losing everything it held.',
   },
+  'pg-advisory-lock-session': {
+    before: "await pool.query('SELECT pg_advisory_lock($1)', [key]);\nawait updateOrders();",
+    code: "const client = await pool.connect();\ntry { await client.query('SELECT pg_advisory_lock($1)', [key]); await updateOrders(); }\nfinally {\n  try { await client.query('SELECT pg_advisory_unlock($1)', [key]); }\n  catch (error) { client.release(true); throw error; }\n  client.release(); }",
+    note: 'Use the same PostgreSQL connection for the lock and its cleanup.',
+  },
+  'pg-listen-session': {
+    before: "await pool.query('LISTEN jobs');",
+    code: "const client = await pool.connect();\ntry { await client.query('LISTEN jobs'); await listenUntilStopped(client); }\nfinally {\n  try { await client.query('UNLISTEN jobs'); }\n  catch (error) { client.release(true); throw error; }\n  client.release(); }",
+    note: 'Retain the client until the listener stops, then unsubscribe before returning it.',
+  },
   'pool-without-connection-timeout': {
     before: 'const pool = new Pool({ connectionString });',
     code: 'const pool = new Pool({ connectionString, connectionTimeoutMillis: 5000 });',
