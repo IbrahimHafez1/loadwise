@@ -59,6 +59,8 @@ export interface PublishOptions {
   severity?: string;
   /** The open buffer or the file on disk; undefined when the file does not exist. */
   documentFor(filename: string): EditorDocument | undefined;
+  /** Reads the current saved text once when assigning new report sites to a dirty buffer. */
+  savedDocumentFor?(filename: string): EditorDocument | undefined;
   /** The URI the editor uses for a file, so an open buffer gets its own diagnostics. */
   uriFor?(filename: string): string;
 }
@@ -74,6 +76,7 @@ interface FileLocation {
   filename: string;
   uri: string;
   range: Range;
+  original?: SavedSource;
 }
 
 const maintainabilitySource = 'loadwise maint';
@@ -257,12 +260,71 @@ function defaultUri(filename: string): string {
   return pathToFileURL(filename).href;
 }
 
-function location(rootPath: string, site: unknown, options: PublishOptions): FileLocation | undefined {
+// A rescan describes saved text. A dirty document may move its unchanged prefix or suffix to
+// different lines. Keep a single replaced line selectable; withhold ambiguous changed blocks.
+type SavedSource = { root: string; document: EditorDocument };
+type DirtyLineMap = { source: EditorDocument; prefix: number; savedEnd: number; liveEnd: number };
+const dirtyLineMaps = new WeakMap<EditorDocument, DirtyLineMap>();
+// A report may stay published over several saves. Keep the original snapshot per reported site,
+// retaining text only for findings of open buffers and only while their report is alive.
+const reportedSources = new WeakMap<object, SavedSource>();
+const publishedSources = new WeakMap<PublishedFinding, SavedSource>();
+
+function liveLine(
+  document: EditorDocument | undefined,
+  line: number,
+  original: SavedSource | undefined,
+  root: string,
+): number | undefined {
+  if (!document || (!document.isDirty && (!original || original.document === document))) return line;
+  if (!original || (original.root !== root && !isRealPathInside(root, document.filename))) return;
+  const saved = original.document;
+  let map = dirtyLineMaps.get(document);
+  if (map?.source !== saved) {
+    let prefix = 0;
+    let savedEnd = saved.lineCount;
+    let liveEnd = document.lineCount;
+    while (prefix < savedEnd && prefix < liveEnd && saved.lineAt(prefix).text === document.lineAt(prefix).text)
+      prefix++;
+    while (savedEnd > 0 && liveEnd > 0 && saved.lineAt(savedEnd - 1).text === document.lineAt(liveEnd - 1).text) {
+      savedEnd--;
+      liveEnd--;
+    }
+    // Equal lines at an insertion or deletion can belong to either side.
+    // Only positions common to both alignments have an unambiguous counterpart.
+    const overlap = saved.lineCount === document.lineCount ? 0 : Math.max(0, prefix - Math.min(savedEnd, liveEnd));
+    map = { source: saved, prefix: prefix - overlap, savedEnd: savedEnd + overlap, liveEnd: liveEnd + overlap };
+    dirtyLineMaps.set(document, map);
+  }
+  if (line <= map.prefix) return line;
+  if (line > saved.lineCount) return;
+  if (line > map.savedEnd) return line + map.liveEnd - map.savedEnd;
+  if (map.savedEnd === map.prefix + 1 && map.liveEnd === map.prefix + 1) return line;
+}
+
+function location(
+  rootPath: string,
+  site: unknown,
+  options: PublishOptions,
+  reported?: object,
+): FileLocation | undefined {
   if (!isLocatedSite(site)) return;
   const filename = insideRoot(rootPath, site.file);
   if (filename === undefined) return;
   const uri = (options.uriFor ?? defaultUri)(filename);
-  return { filename, uri, range: sourceRange(site, options.documentFor(filename)) };
+  const document = options.documentFor(filename);
+  const identity = reported ?? site;
+  let original = reportedSources.get(identity);
+  if (!original && document && document.version !== null && isRealPathInside(rootPath, filename)) {
+    const saved = document.isDirty ? options.savedDocumentFor?.(filename) : document;
+    if (saved) {
+      original = { root: rootPath, document: saved };
+      reportedSources.set(identity, original);
+    }
+  }
+  const line = liveLine(document, site.line, original, rootPath);
+  if (line === undefined) return;
+  return { filename, uri, range: sourceRange({ line, column: site.column }, document), original };
 }
 
 // Resolves each change of a site fix inside the workspace folder; a path outside it, also through a
@@ -300,6 +362,7 @@ function severityFor(finding: Finding, setting: string | undefined): DiagnosticS
 
 function readSavedLines(filename: string): string[] {
   try {
+    if (!fs.statSync(filename).isFile()) return [];
     return fs.readFileSync(filename, 'utf8').split(/\r?\n/);
   } catch {
     // A file deleted since the scan has no line text; its findings disappear on the next scan.
@@ -371,11 +434,12 @@ function publishedFinding(
 ): PublishedFinding | undefined {
   const finding = databaseFinding(reported);
   if (!isLocatedSite(finding) || typeof finding.message !== 'string' || typeof finding.ruleId !== 'string') return;
-  const site = location(rootPath, finding, options);
+  const site = location(rootPath, finding, options, reported);
   if (!site) return;
   const lineText =
     finding === reported
-      ? flaggedLineText(site.filename, finding.line, options, savedLines)
+      ? (site.original?.document.lineAt(finding.line - 1).text.trim() ??
+        flaggedLineText(site.filename, finding.line, options, savedLines))
       : typeof finding.target === 'string'
         ? finding.target
         : undefined;
@@ -397,7 +461,9 @@ function publishedFinding(
   const diagnostic = buildDiagnostic(site, finding, anchor, options);
   const related = relatedInformation(rootPath, finding, options);
   if (related) diagnostic.relatedInformation = related;
-  return { filename: site.filename, uri: site.uri, diagnostic, anchor };
+  const entry = { filename: site.filename, uri: site.uri, diagnostic, anchor };
+  if (site.original) publishedSources.set(entry, site.original);
+  return entry;
 }
 
 /** The diagnostics of one checker report, skipping findings outside the folder or dismissed. */
@@ -442,12 +508,11 @@ function comparisonMarkdown(
   return parts;
 }
 
-function hoverMarkdown(document: EditorDocument, entry: PublishedFinding): string | undefined {
-  const { anchor, diagnostic } = entry;
-  const { example, comparison } = examplesFor(document, diagnostic.range, anchor);
+function hoverMarkdown(document: EditorDocument, { anchor }: PublishedFinding, range: Range): string | undefined {
+  const { example, comparison } = examplesFor(document, range, anchor);
   if (!comparison && !example) return;
   const parts: string[] = [];
-  const firstLine = recommendation(document, diagnostic.range, anchor);
+  const firstLine = recommendation(document, range, anchor);
   if (firstLine) parts.push('**' + escapeMarkdown(firstLine) + '**');
   parts.push(paragraphs(anchor.message));
   if (comparison) parts.push(...comparisonMarkdown(comparison, example, document, anchor.ruleId));
@@ -467,16 +532,25 @@ function hoverFor(
   document: EditorDocument,
   entries: readonly PublishedFinding[],
   position: Position,
+  root: string,
 ): { markdown: string; range: Range } | undefined {
   const sections: string[] = [];
   const shown = new Set<string>();
   let hoverRange: Range | undefined;
   const word = wordRangeAt(document, position);
+  const currentLine = document.lineAt(position.line).text.trim();
   for (const entry of entries) {
-    const issueRange = entry.diagnostic.range;
+    let issueRange = entry.diagnostic.range;
+    const original = publishedSources.get(entry);
+    if (document.isDirty || (original && original.document !== document)) {
+      if (original?.document.lineAt(entry.anchor.line - 1).text.trim() !== currentLine) continue;
+      const line = liveLine(document, entry.anchor.line, original, root);
+      if (line !== position.line + 1) continue;
+      issueRange = sourceRange({ line, column: entry.anchor.column }, document);
+    }
     const range = word && samePosition(word.start, issueRange.start) ? word : issueRange;
     if (!rangeContains(range, position) || shown.has(entry.anchor.ruleId)) continue;
-    const markdown = hoverMarkdown(document, entry);
+    const markdown = hoverMarkdown(document, entry, issueRange);
     if (!markdown) continue;
     sections.push(markdown);
     shown.add(entry.anchor.ruleId);

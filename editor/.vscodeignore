@@ -2,3 +2,9 @@
 server/node_modules/@ast-grep/cli-*/sg
 server/node_modules/@ast-grep/cli-*/sg.exe
 **/.package-lock.json
+
+# The server bundle includes these pure JavaScript language-server libraries. Retain their notices.
+server/node_modules/vscode-languageserver*/**
+server/node_modules/vscode-jsonrpc/**
+!server/node_modules/vscode-*/License.txt
+!server/node_modules/vscode-*/thirdpartynotices.txt
