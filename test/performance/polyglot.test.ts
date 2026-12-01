@@ -378,6 +378,30 @@ test('explicit polyglot scans report unavailable coverage when the optional scan
   }
 });
 
+test(
+  'polyglot keeps real sources in a subdirectory when an ignore glob matches only underscore names',
+  nativeOnly,
+  (context) => {
+    const root = fixture(context, {});
+    const project = path.join(root, 'project');
+    fs.mkdirSync(path.join(project, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(project, 'src', 'app.py'),
+      'def grow(items):\n    values = []\n    for item in items:\n        values = values + [item]\n    return values\n',
+    );
+    fs.writeFileSync(path.join(project, 'src', '_skip.py'), 'from (\n');
+    const config = path.join(project, 'loadwise.config.json');
+    fs.writeFileSync(config, JSON.stringify({ ignore: ['**/_*'] }));
+    const run = spawnSync(
+      process.execPath,
+      [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', '.', '--loadwise-config', config, '--json'],
+      { cwd: project, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(run.status, 1, run.stderr);
+    assert.equal(JSON.parse(run.stdout).scannedFiles, 1);
+  },
+);
+
 test('polyglot excludes configured ignore globs before parsing across perf, rel, and sec', nativeOnly, (context) => {
   const root = fixture(context, {});
   const project = path.join(root, 'project');

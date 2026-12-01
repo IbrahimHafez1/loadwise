@@ -62,7 +62,7 @@ async function collectNonIgnoredDirectory(
     const fullPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       if (excludedDirectoryNames.has(entry.name)) continue;
-      if (isIgnored(process.cwd(), fullPath) || isIgnored(process.cwd(), path.join(fullPath, '__loadwise_probe__'))) {
+      if (isIgnored(process.cwd(), fullPath)) {
         allKept = false;
         continue;
       }
