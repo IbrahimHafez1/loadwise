@@ -6,6 +6,7 @@ import { constantDeclaration } from './request-forgery/shared.js';
 import type {
   CallExpression,
   Expression,
+  Identifier,
   Node,
   ObjectLiteralExpression,
   SourceFile,
@@ -42,6 +43,27 @@ function strictCookie(options: Expression | undefined, sessionModule: string) {
   return !!value && ts.isStringLiteralLike(value) && value.text.toLowerCase() === 'strict';
 }
 
+// csrf-csrf and csrf-sync return their protection middleware inside a destructured result.
+function destructuredProtection(identifier: Identifier, context: SecurityRuleContext) {
+  const element = context.checker.getSymbolAtLocation(identifier)?.valueDeclaration;
+  if (!element || !ts.isBindingElement(element)) return;
+  const declaration = element.parent.parent;
+  const factory = ts.isVariableDeclaration(declaration) && declaration.initializer;
+  if (!factory) return;
+  const call = unwrapExpression(factory);
+  if (!ts.isCallExpression(call)) return;
+  const module = context.libraryCall(call)?.module;
+  return module === 'csrf-csrf' || module === 'csrf-sync' ? 'csrf' : undefined;
+}
+
+// Middleware may be passed directly or inside array literals.
+function middlewareKinds(argument: Expression, context: SecurityRuleContext): MiddlewareKind[] {
+  const value = unwrapExpression(argument);
+  if (ts.isArrayLiteralExpression(value)) return value.elements.flatMap((element) => middlewareKinds(element, context));
+  const kind = middlewareFactory(value, context);
+  return kind ? [kind] : [];
+}
+
 // Recognize middleware factories by import and follow a local immutable middleware alias once.
 function middlewareFactory(argument: Expression, context: SecurityRuleContext) {
   let value = unwrapExpression(argument);
@@ -49,6 +71,7 @@ function middlewareFactory(argument: Expression, context: SecurityRuleContext) {
     const initializer = constantDeclaration(value, context.checker)?.initializer;
     if (initializer) value = unwrapExpression(initializer);
   }
+  if (ts.isIdentifier(value)) return destructuredProtection(value, context);
   if (!ts.isCallExpression(value)) return;
   const binding = context.libraryCall(value);
   const method = binding?.method ?? binding?.exported;
@@ -63,14 +86,38 @@ function middlewareFactory(argument: Expression, context: SecurityRuleContext) {
   return 'cookie';
 }
 
+type MiddlewareKind = 'cookie' | 'csrf' | 'strict';
+
 interface Mount {
   prefix: string;
-  kind: 'cookie' | 'csrf' | 'csrf-plugin' | 'strict';
+  kind: MiddlewareKind | 'csrf-plugin';
 }
 
-function mountedMiddleware(call: CallExpression, method: string, context: SecurityRuleContext): Mount[] {
+function isRouterCsrfProtection(value: Expression, router: VariableDeclaration, context: SecurityRuleContext) {
+  const hook = unwrapExpression(value);
+  return (
+    ts.isPropertyAccessExpression(hook) &&
+    hook.name.text === 'csrfProtection' &&
+    ts.isIdentifier(hook.expression) &&
+    constantDeclaration(hook.expression, context.checker) === router
+  );
+}
+
+function mountedMiddleware(
+  call: CallExpression,
+  method: string,
+  router: VariableDeclaration,
+  context: SecurityRuleContext,
+): Mount[] {
   const first = call.arguments[0];
   if (!first) return [];
+  if (method === 'addHook') {
+    const hook = call.arguments[1];
+    const hookName = ts.isStringLiteralLike(first) ? first.text : '';
+    return hook && ['onRequest', 'preHandler'].includes(hookName) && isRouterCsrfProtection(hook, router, context)
+      ? [{ prefix: '/', kind: 'csrf' }]
+      : [];
+  }
   if (method === 'register') {
     const module = importedFrom(first, context.checker)?.module;
     if (module === '@fastify/csrf-protection' || module === 'fastify-csrf')
@@ -82,10 +129,13 @@ function mountedMiddleware(call: CallExpression, method: string, context: Securi
   }
   const scoped = ts.isStringLiteralLike(first);
   const prefix = scoped ? first.text.replace(/\/$/, '') || '/' : '/';
-  return call.arguments.slice(scoped ? 1 : 0).flatMap((argument) => {
-    const kind = middlewareFactory(argument, context);
-    return kind === 'cookie' || kind === 'csrf' || kind === 'strict' ? [{ kind, prefix }] : [];
-  });
+  // A mount path that is not a string literal cannot be matched, so it adds no cookie scope.
+  const pathUnknown = !scoped && middlewareKinds(first, context).length === 0;
+  return call.arguments.slice(scoped ? 1 : 0).flatMap((argument) =>
+    middlewareKinds(argument, context)
+      .filter((kind) => kind === 'csrf' || !pathUnknown)
+      .map((kind) => ({ kind, prefix })),
+  );
 }
 
 function fastifyHook(call: CallExpression, router: VariableDeclaration, context: SecurityRuleContext) {
@@ -93,13 +143,8 @@ function fastifyHook(call: CallExpression, router: VariableDeclaration, context:
   if (!options || !ts.isObjectLiteralExpression(options)) return false;
   return ['onRequest', 'preHandler'].some((key) => {
     const hook = ownValue(options, key);
-    return (
-      !!hook &&
-      ts.isPropertyAccessExpression(hook) &&
-      hook.name.text === 'csrfProtection' &&
-      ts.isIdentifier(hook.expression) &&
-      constantDeclaration(hook.expression, context.checker) === router
-    );
+    const hooks = hook && ts.isArrayLiteralExpression(hook) ? hook.elements : hook ? [hook] : [];
+    return hooks.some((candidate) => isRouterCsrfProtection(candidate, router, context));
   });
 }
 
@@ -135,13 +180,13 @@ function checkRegistration(
 ) {
   if (!ts.isPropertyAccessExpression(call.expression)) return;
   const method = call.expression.name.text;
-  const mount = method === 'use' || method === 'register';
+  const mount = method === 'use' || method === 'register' || method === 'addHook';
   if (!mount && !routes.has(method)) return;
   const app = routerBinding(call, context);
   if (!app) return;
   const existing = apps.get(app) ?? [];
   if (mount) {
-    existing.push(...mountedMiddleware(call, method, context));
+    existing.push(...mountedMiddleware(call, method, app, context));
     apps.set(app, existing);
     return;
   }
@@ -153,8 +198,7 @@ function checkRegistration(
       .map(({ kind }) => kind),
   );
   for (const argument of call.arguments.slice(1, -1)) {
-    const kind = middlewareFactory(argument, context);
-    if (kind === 'cookie' || kind === 'csrf' || kind === 'strict') kinds.add(kind);
+    for (const kind of middlewareKinds(argument, context)) kinds.add(kind);
   }
   if (
     kinds.has('csrf') ||
@@ -170,6 +214,10 @@ function checkRegistration(
       call,
       'express-cookie-auth-missing-csrf',
       'This state-changing route can use an incoming cookie credential or session identity. Check for CSRF protection before the handler changes state.',
+      // A router with no recognized mount may be protected by the app that mounts it.
+      kinds.size === 0
+        ? 'A parent app, gateway or custom middleware may verify requests before this route.'
+        : undefined,
     );
     return;
   }

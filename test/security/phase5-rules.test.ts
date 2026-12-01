@@ -325,8 +325,43 @@ test('credential-consuming handlers follow transparent wrappers and direct cooki
   assert.deepEqual(
     found.map(({ line, contextualReason }) => [line, contextualReason]),
     [
-      [6, undefined],
-      [7, undefined],
+      [6, 'A parent app, gateway or custom middleware may verify requests before this route.'],
+      [7, 'A parent app, gateway or custom middleware may verify requests before this route.'],
     ],
+  );
+});
+
+test('CSRF protection is recognized in arrays, csrf-csrf, csrf-sync and Fastify addHook; unknown mount paths add no cookie scope', () => {
+  const express = [
+    "import express from 'express'; import cookies from 'cookie-parser'; import csrf from 'csurf';",
+    "import { doubleCsrf } from 'csrf-csrf'; import { csrfSync } from 'csrf-sync';",
+    'const { doubleCsrfProtection } = doubleCsrf({}); const { csrfSynchronisedProtection } = csrfSync({});',
+    'const app = express(); const other = express(); const third = express(); const router = express.Router();',
+    'app.use([cookies(), csrf()]);',
+    "app.post('/a', handler);",
+    "other.use(cookies()); other.post('/b', [doubleCsrfProtection], handler); other.post('/c', csrfSynchronisedProtection, handler);",
+    "third.use(cookies(), doubleCsrfProtection); third.post('/d', handler);",
+    "router.post('/logout', async (req) => { const service = new AuthenticationService(); await service.logout(req.cookies[key]); });",
+    "const scoped = express(); scoped.use(['/public'], cookies()); scoped.use(/^\\/public/, cookies()); scoped.post('/x', handler);",
+  ].join('\n');
+  assert.deepEqual(
+    scan(express, 'express-cookie-auth-missing-csrf').map(({ line, contextualReason }) => [
+      line,
+      Boolean(contextualReason),
+    ]),
+    [[9, true]],
+  );
+  const fastify = [
+    "import fastify from 'fastify'; import cookie from '@fastify/cookie'; import protection from '@fastify/csrf-protection';",
+    'const app = fastify(); const other = fastify();',
+    "app.register(cookie); app.register(protection); app.addHook('onRequest', app.csrfProtection);",
+    "app.post('/a', handler);",
+    "other.register(cookie); other.register(protection); other.addHook('onSend', other.csrfProtection);",
+    "other.post('/b', handler);",
+    "other.post('/c', {preHandler: [other.csrfProtection]}, handler);",
+  ].join('\n');
+  assert.deepEqual(
+    scan(fastify, 'express-cookie-auth-missing-csrf').map(({ line }) => line),
+    [6],
   );
 });
