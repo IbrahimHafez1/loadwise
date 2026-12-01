@@ -189,3 +189,43 @@ test('one-hop findings stay quiet for paged methods, bounded queries and unretur
     [],
   );
 });
+
+test('follows Mongoose query modifiers like .session() before .limit() or .exec()', () => {
+  const mongooseFiles = {
+    ...files,
+    'node_modules/mongoose/index.d.ts': `export declare class Query<T> {
+      session(s: unknown): this;
+      where(field: string): this;
+      equals(v: unknown): this;
+      collation(opts: object): this;
+      limit(n: number): this;
+      exec(): Promise<T>;
+    }
+    export declare class Model<T> { find(filter?: object): Query<T[]>; }`,
+  };
+  const mongooseHeader = `import { Controller, Get } from '@nestjs/common';
+import type { Model } from 'mongoose';
+declare const UserModel: Model<{ id: number }>;
+`;
+  const capped = lint(
+    mongooseHeader +
+      `@Controller() export class Users {
+  @Get('capped') capped(tx: unknown) {
+    return UserModel.find().session(tx).where('active').equals(true).collation({ locale: 'en' }).limit(50).exec();
+  }
+}`,
+    mongooseFiles,
+  ).filter((finding: Finding) => finding.ruleId === RULE_ID);
+  assert.deepEqual(capped, []);
+
+  const unbounded = lint(
+    mongooseHeader +
+      `@Controller() export class Users {
+  @Get('all') all(tx: unknown) {
+    return UserModel.find().session(tx).exec();
+  }
+}`,
+    mongooseFiles,
+  ).filter((finding: Finding) => finding.ruleId === RULE_ID);
+  assert.equal(unbounded.length, 1);
+});

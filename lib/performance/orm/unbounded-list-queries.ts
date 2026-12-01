@@ -82,7 +82,23 @@ const TYPEORM_LIST_METHODS = new Set(['find', 'findBy']);
 const SEQUELIZE_PACKAGES = ['sequelize', 'sequelize-typescript'];
 const SEQUELIZE_LIST_METHODS = new Set(['findAll', 'findAndCountAll']);
 // Query steps that keep a Mongoose find() a list of documents; `limit` among them bounds it.
-const MONGOOSE_CHAIN_STEPS = new Set(['sort', 'select', 'lean', 'populate', 'skip', 'limit', 'exec']);
+const MONGOOSE_CHAIN_STEPS = new Set([
+  'sort',
+  'select',
+  'lean',
+  'populate',
+  'skip',
+  'limit',
+  'exec',
+  'where',
+  'session',
+  'collation',
+  'hint',
+  'maxTimeMS',
+  'read',
+  'batchSize',
+  'setOptions',
+]);
 const BUILDER_LIMITS = new Set(['take', 'limit']);
 const DRIZZLE_SELECTS = new Set(['select', 'selectDistinct']);
 const DRIZZLE_CHAIN_STEPS = new Set([
