@@ -161,3 +161,31 @@ test('empty catches still report when a success path can silently continue', () 
       source,
     );
 });
+
+test('section headings above try do not excuse empty catches and empty Promise.catch callbacks are flagged', () => {
+  const sectionHeading = [
+    'function saveInvoice() {',
+    '  // Save invoice',
+    '  try { writeInvoice(); } catch {}',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    check(sectionHeading).map(({ ruleId }) => ruleId),
+    ['swallowed-error'],
+  );
+
+  const explained = [
+    'function saveCache() {',
+    '  // Optional cache write; ignore failures',
+    '  try { writeCache(); } catch {}',
+    '}',
+  ].join('\n');
+  assert.deepEqual(check(explained), []);
+
+  assert.deepEqual(
+    check('function run(p: Promise<void>) { return p.catch(() => {}); }').map(({ ruleId }) => ruleId),
+    ['swallowed-error'],
+  );
+  assert.deepEqual(check('function run(p: Promise<string>) { return p.catch(() => "fallback"); }'), []);
+  assert.deepEqual(check('function run(p: Promise<void>) { return p.catch((e) => { throw e; }); }'), []);
+});

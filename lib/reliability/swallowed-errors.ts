@@ -321,12 +321,20 @@ function onlySerializesTelemetry(tryBlock: Block): boolean {
   return hasStringify && !hasOtherCall;
 }
 
+const explanatoryComment =
+  /\b(?:error|exception|fail|failure|throw|reject|safe|ignore|ignored|ignoring|fallback|optional|best[- ]effort|non[- ]blocking|retry|swallow|expected|benign|harmless|no[- ]?op|will recover|continu|skipp|lint|eslint|loadwise)\b/i;
+
+function hasExplanatoryLeadingComment(sourceFile: SourceFile, pos: number): boolean {
+  const ranges = ts.getLeadingCommentRanges(sourceFile.text, pos);
+  return Boolean(ranges?.some((range) => explanatoryComment.test(sourceFile.text.slice(range.pos, range.end))));
+}
+
 function swallowKind(sourceFile: SourceFile, clause: CatchClause): 'empty' | 'logs' | undefined {
   const tryStatement = clause.parent;
   const statements = clause.block.statements;
   if (hasComment(sourceFile, clause.block)) return;
-  // A comment directly above the try, such as "non-blocking", explains the catch just as well.
-  if (ts.getLeadingCommentRanges(sourceFile.text, tryStatement.pos)?.length) return;
+  // A comment directly above the try, such as "non-blocking", explains the catch only when it mentions error/fallback handling.
+  if (hasExplanatoryLeadingComment(sourceFile, tryStatement.pos)) return;
   if (probesOptionalModule(tryStatement.tryBlock) || insideCleanupPath(tryStatement)) return;
   if (tryStatement.tryBlock.statements.length && tryStatement.tryBlock.statements.every(isCleanupCall)) return;
   if (assignsOverDefault(tryStatement) || throwsAfter(tryStatement) || returnsEmptyAfter(tryStatement)) return;
@@ -380,25 +388,53 @@ function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?
   if (!swallowedErrorApplies(sourceFile, file, isGenerated)) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
-    if (!ts.isCatchClause(node)) return;
-    const kind = swallowKind(sourceFile, node);
-    if (!kind) return;
-    const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-    findings.push({
-      file,
-      line: position.line + 1,
-      column: position.character + 1,
-      ruleId: 'swallowed-error',
-      message:
-        (kind === 'empty'
-          ? 'This catch block is empty.'
-          : 'This catch block only logs the error and the code after it continues.') + advice,
-      ...(kind === 'logs' &&
-        parsesInput(node.parent.tryBlock) && {
-          contextualReason:
-            'The try block parses input, so the logged failure may just mean no valid value was supplied.',
-        }),
-    });
+    if (ts.isCatchClause(node)) {
+      const kind = swallowKind(sourceFile, node);
+      if (!kind) return;
+      const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+      findings.push({
+        file,
+        line: position.line + 1,
+        column: position.character + 1,
+        ruleId: 'swallowed-error',
+        message:
+          (kind === 'empty'
+            ? 'This catch block is empty.'
+            : 'This catch block only logs the error and the code after it continues.') + advice,
+        ...(kind === 'logs' &&
+          parsesInput(node.parent.tryBlock) && {
+            contextualReason:
+              'The try block parses input, so the logged failure may just mean no valid value was supplied.',
+          }),
+      });
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'catch' &&
+      node.arguments.length >= 1
+    ) {
+      const callback = node.arguments[0];
+      if ((!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body)) return;
+      if (hasComment(sourceFile, callback.body)) return;
+      const statements = callback.body.statements;
+      const kind = !statements.length
+        ? 'empty'
+        : statements.every(isLoggingCall) && !logExplainsFallback(statements)
+          ? 'logs'
+          : undefined;
+      if (!kind) return;
+      const position = sourceFile.getLineAndCharacterOfPosition(callback.getStart(sourceFile));
+      findings.push({
+        file,
+        line: position.line + 1,
+        column: position.character + 1,
+        ruleId: 'swallowed-error',
+        message:
+          (kind === 'empty' ? 'This catch callback is empty.' : 'This catch callback only logs the error.') + advice,
+      });
+    }
   });
   return findings;
 }
