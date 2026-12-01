@@ -114,6 +114,17 @@ test('a deleted config spelling is ignored when the directory holds no evidence 
   assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), '', true), 'ignored');
 });
 
+test('a separately listed alias symlink is not evidence of case folding', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  fs.writeFileSync(path.join(root, 'README'), 'x');
+  try {
+    fs.symlinkSync(path.join(root, 'README'), path.join(root, 'readme'), 'file');
+  } catch {
+    return; // Case-folding filesystem or no symlink rights: the alias cannot exist.
+  }
+  assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), '', true), 'ignored');
+});
+
 test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
   const root = tempDirectory(context, 'loadwise-related-');
   const filename = path.join(root, 'orders.ts');

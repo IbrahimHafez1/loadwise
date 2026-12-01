@@ -70,9 +70,12 @@ function foldsCase(directory: string): boolean {
   } catch {
     return false;
   }
+  const listed = new Set(names);
   for (const base of names) {
     const swapped = base === base.toLowerCase() ? base.toUpperCase() : base.toLowerCase();
-    if (swapped !== base) return samePathSpelling(path.join(directory, base), path.join(directory, swapped));
+    // Both spellings listed means two separate entries (an alias symlink), not one folded name.
+    if (swapped !== base && !listed.has(swapped))
+      return samePathSpelling(path.join(directory, base), path.join(directory, swapped));
   }
   return false;
 }
