@@ -198,6 +198,22 @@ test('only field writes before the call change its shell setting, and an unresol
   ]);
 });
 
+test('a compound shell assignment does not replace the setting, while a plain one does', () => {
+  const source = route(
+    'const enabled = true;',
+    'const andAssigned = { shell: false };',
+    'andAssigned.shell &&= enabled;',
+    "spawn('tool', [req.body.value], andAssigned);",
+    'const nullishAssigned = { shell: false };',
+    'nullishAssigned.shell ??= enabled;',
+    "spawn('tool', [req.body.value], nullishAssigned);",
+    'const plainAssigned = { shell: false };',
+    'plainAssigned.shell = enabled;',
+    "spawn('tool', [req.body.value], plainAssigned);",
+  );
+  assert.deepEqual(commandFindings(source), [[18, 'D']]);
+});
+
 test('a write in another function is unresolved, and a spread copies only writes made before it', () => {
   const source = route(
     'const shared = { shell: true };',

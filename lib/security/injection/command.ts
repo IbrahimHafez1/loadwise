@@ -112,7 +112,9 @@ function shellSetting(
         if (enclosingFunction(assignment) !== enclosingFunction(before)) setting = false;
         continue;
       }
-      if (name === 'shell') setting = isShellValue(assignment.right, context);
+      if (name === 'shell')
+        setting =
+          assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken && isShellValue(assignment.right, context);
       else if (name === undefined) setting = false;
     }
     return setting;
