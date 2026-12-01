@@ -21,6 +21,7 @@ import {
   overallPrecision,
   parseArgs,
   parseMinPrecision,
+  parseScan,
   scoreUnits,
 } from '../../scripts/score-corpus.js';
 
@@ -311,4 +312,41 @@ test('scorecard displays active denominators and exact one-sided lower confidenc
   assert.match(markdown, /larger .*\| 100% \(59\) \| 95% \| 100% \(59\) \| 95% \|/);
   assert.match(markdown, /all-fp .*\| 0% \(3\) \| 0% \| - \| - \|/);
   assert.match(markdown, /empty .*\| - \| - \| - \| - \|/);
+});
+
+test('incomplete corpus scans are excluded from recall and fail precision/write gates when nothing complete remains', async (context) => {
+  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-incomplete-'));
+  context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
+  const repo = 'cal.com';
+  const incompleteJson = JSON.stringify({
+    maintainability: {
+      findings: [],
+      skippedFiles: [{ file: 'src/broken.ts', reason: 'parse error' }],
+    },
+  });
+  const parsed = parseScan(incompleteJson, 'maint', 2);
+  assert.equal(parsed?.skippedFiles, 1);
+  assert.match(parsed?.incompleteReason ?? '', /1 skipped file/);
+  assert.match(
+    parseScan(JSON.stringify({ maintainability: { findings: [] } }), 'maint', 2)?.incompleteReason ?? '',
+    /exit status 2/,
+  );
+  assert.equal(
+    parseScan(JSON.stringify({ maintainability: { findings: [] } }), 'maint', 0)?.incompleteReason,
+    undefined,
+  );
+
+  fs.writeFileSync(path.join(reports, `${repo}.maint.json`), incompleteJson);
+  const output = context.mock.method(console, 'log', () => {});
+  const errors = context.mock.method(console, 'error', () => {});
+  const writes = context.mock.method(fs, 'writeFileSync', () => {});
+
+  assert.equal(await main(['--from', reports, '--repos', repo, '--json']), 0);
+  const report = JSON.parse(output.mock.calls.at(-1)?.arguments[0]);
+  assert.deepEqual(report.scanned, []);
+  assert.ok(report.skipped.some((entry: string) => /cal\.com\.maint: incomplete scan \(1 skipped file\)/.test(entry)));
+  assert.equal(await main(['--from', reports, '--repos', repo, '--min-precision', '0', '--json']), 1);
+  assert.equal(await main(['--from', reports, '--repos', repo, '--write-scores']), 1);
+  assert.equal(writes.mock.callCount(), 0);
+  assert.ok(errors.mock.calls.length > 0);
 });
