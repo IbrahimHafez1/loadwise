@@ -32,7 +32,7 @@ import type {
   SourceFile,
   VariableDeclaration,
 } from 'typescript';
-import type { CheckerAdapter, Finding } from '../shared/types.js';
+import type { CheckerAdapter, Finding, TypeAdapter } from '../shared/types.js';
 
 type TestCallback = (ArrowFunction | FunctionExpression) & { body: Block };
 type Cleanup = 'kill' | 'close' | 'terminate' | 'clearInterval';
@@ -299,12 +299,83 @@ function containsOwnStatement(body: Node, matches: (node: Node) => boolean): boo
   return found;
 }
 
-// `await ready().catch(handler)` does not reject unless the handler throws.
-function catchesOwnRejection(awaited: AwaitExpression): boolean {
+function isSafeLiteralValue(expression: Expression): boolean {
+  const inner = unwrapExpression(expression);
+  if (
+    ts.isLiteralExpression(inner) ||
+    inner.kind === ts.SyntaxKind.TrueKeyword ||
+    inner.kind === ts.SyntaxKind.FalseKeyword ||
+    inner.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isIdentifier(inner) && inner.text === 'undefined')
+  )
+    return true;
+  if (
+    ts.isPrefixUnaryExpression(inner) &&
+    (inner.operator === ts.SyntaxKind.MinusToken || inner.operator === ts.SyntaxKind.PlusToken)
+  )
+    return ts.isNumericLiteral(inner.operand);
+  return false;
+}
+
+function isSafeLiteralHandler(argument: Expression | undefined): boolean {
+  const fn = argument && unwrapExpression(argument);
+  if (!fn || (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn))) return false;
+  if (fn.asteriskToken || fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return false;
+  if (!ts.isBlock(fn.body)) return isSafeLiteralValue(fn.body);
+  return fn.body.statements.every(
+    (statement) =>
+      ts.isEmptyStatement(statement) ||
+      (ts.isReturnStatement(statement) && (!statement.expression || isSafeLiteralValue(statement.expression))),
+  );
+}
+
+function isNativePromiseType(type: TypeAdapter): boolean {
+  if (type.isUnion()) return Boolean(type.types?.length && type.types.every(isNativePromiseType));
+  const symbol = type.getSymbol() ?? type.aliasSymbol;
+  return (
+    symbol?.name === 'Promise' &&
+    Boolean(symbol.declarations?.some((decl: Node) => decl.getSourceFile().isDeclarationFile))
+  );
+}
+
+function isSafeSettledArgument(argument: Expression, checker: CheckerAdapter): boolean {
+  const unwrapped = unwrapExpression(argument);
+  if (ts.isArrayLiteralExpression(unwrapped)) {
+    return unwrapped.elements.every((element) => {
+      if (ts.isSpreadElement(element)) return false;
+      const item = unwrapExpression(element);
+      return ts.isIdentifier(item) || isSafeLiteralValue(item);
+    });
+  }
+  if (!ts.isIdentifier(unwrapped)) return false;
+  const symbolName = checker.getTypeAtLocation(unwrapped).getSymbol()?.name;
+  return symbolName === 'Array' || symbolName === 'ReadonlyArray';
+}
+
+// `await ready().catch(handler)`, `await Promise.allSettled([p1, p2])`, or a native `promise.then(ok, err)`
+// with non-throwing literal-return handlers does not reject.
+function catchesOwnRejection(awaited: AwaitExpression, checker: CheckerAdapter): boolean {
   const call = unwrapExpression(awaited.expression);
   if (!ts.isCallExpression(call)) return false;
   const callee = unwrapExpression(call.expression);
-  if (!isAccess(callee) || staticMemberName(callee) !== 'catch') return false;
+  if (!isAccess(callee)) return false;
+  const method = staticMemberName(callee);
+  if (method === 'allSettled') {
+    return (
+      call.arguments.length === 1 &&
+      isUnshadowedGlobal(callee.expression, 'Promise', checker) &&
+      isSafeSettledArgument(call.arguments[0], checker)
+    );
+  }
+  if (method === 'then') {
+    return (
+      call.arguments.length >= 2 &&
+      isNativePromiseType(checker.getTypeAtLocation(callee.expression)) &&
+      isSafeLiteralHandler(call.arguments[0]) &&
+      isSafeLiteralHandler(call.arguments[1])
+    );
+  }
+  if (method !== 'catch') return false;
   const handler = unwrapExpression(call.arguments[0]);
   if (!handler) return false;
   if (!ts.isArrowFunction(handler) && !ts.isFunctionExpression(handler)) return true;
@@ -312,8 +383,8 @@ function catchesOwnRejection(awaited: AwaitExpression): boolean {
 }
 
 // True when a rejection is handled and execution still reaches the release.
-function rejectionReaches(awaited: AwaitExpression, release: Node): boolean {
-  if (catchesOwnRejection(awaited)) return true;
+function rejectionReaches(awaited: AwaitExpression, release: Node, checker: CheckerAdapter): boolean {
+  if (catchesOwnRejection(awaited, checker)) return true;
   for (let child: Node = awaited, parent = child.parent; parent; child = parent, parent = parent.parent) {
     if (!ts.isTryStatement(parent) || parent.tryBlock !== child || !parent.catchClause) continue;
     const leaves = (node: Node) => ts.isThrowStatement(node) || ts.isReturnStatement(node);
@@ -350,7 +421,7 @@ function cleanupAfterAwait(
     if (hasProtectedCleanup) continue;
     const late = releases.find(
       ({ action, protectsOnly }) =>
-        !protectsOnly && action.getStart() >= awaited.end && !rejectionReaches(awaited, action),
+        !protectsOnly && action.getStart() >= awaited.end && !rejectionReaches(awaited, action, checker),
     );
     if (late) return late.action;
   }
