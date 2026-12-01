@@ -367,3 +367,24 @@ test('skips locally constructed or parameter-bound Console instances while flagg
     [['stray-console', 11]],
   );
 });
+
+test('keeps a class static block var console from shadowing global console outside the block', (context) => {
+  const root = project(context, { dependencies: { express: '^4.0.0' } });
+  const source = [
+    "import { Console } from 'node:console';",
+    'class ReceiptCache {',
+    '  static {',
+    '    var console = { log() {} };',
+    '    console.log("local");',
+    '  }',
+    '}',
+    'export function handleRequest(message: string) {',
+    '  console.log(message);',
+    '}',
+  ].join('\n');
+  const findings = check(root, 'src/server/orders.ts', source);
+  assert.deepEqual(
+    findings.map((finding) => [finding.ruleId, finding.line]),
+    [['stray-console', 9]],
+  );
+});
