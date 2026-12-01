@@ -5,7 +5,7 @@ import test from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import { buildDiagnostics } from '../../lib/editor/diagnostics.js';
 import { createDismissals, dismissalsPath } from '../../lib/editor/dismissals.js';
-import { readDiskDocument } from '../../lib/editor/editor-document.js';
+import { createEditorDocument, readDiskDocument } from '../../lib/editor/editor-document.js';
 import { fixAllEdit, fixEdit, missingFolders } from '../../lib/editor/fix-edits.js';
 import { classifyChange, watchedGlobs } from '../../lib/editor/workspace-files.js';
 import type { FixWorkspace } from '../../lib/editor/fix-edits.js';
@@ -29,6 +29,39 @@ function diskWorkspace(): FixWorkspace {
 
 const problems: string[] = [];
 const options = { onProblem: (message: string) => problems.push(message) };
+
+test('dirty related locations skip large or non-file snapshots without hiding the primary finding', (context) => {
+  const root = tempDirectory(context, 'loadwise-related-');
+  const filename = path.join(root, 'orders.ts');
+  const related = path.join(root, 'large.ts');
+  fs.writeFileSync(filename, 'run();');
+  fs.writeFileSync(related, 'same();\n');
+  fs.truncateSync(related, 5 * 1024 * 1024);
+  fs.mkdirSync(path.join(root, 'directory'));
+  const skipped = new Set([related, path.join(root, 'directory')]);
+  const diagnostics = buildDiagnostics(
+    root,
+    'loadwise maint',
+    [
+      {
+        file: 'orders.ts',
+        line: 1,
+        column: 1,
+        ruleId: 'duplicate-implementation',
+        message: 'Similar.',
+        related: [...skipped].map((file) => ({ file: path.basename(file), line: 1, column: 1 })),
+      },
+    ],
+    {
+      documentFor: (file) =>
+        skipped.has(file)
+          ? createEditorDocument(file, 'same();\nchanged();', { isDirty: true })
+          : readDiskDocument(file),
+    },
+  );
+  assert.equal(diagnostics.length, 1);
+  assert.deepEqual(diagnostics[0].diagnostic.relatedInformation, []);
+});
 
 test('a dismissal file that does not parse is reported and never overwritten', async (context) => {
   const root = tempDirectory(context, 'loadwise-writes-');

@@ -261,11 +261,14 @@ function defaultUri(filename: string): string {
 // different lines. Keep a single replaced line selectable; withhold ambiguous changed blocks.
 type DirtyLineMap = { prefix: number; savedEnd: number; liveEnd: number; savedCount: number };
 const dirtyLineMaps = new WeakMap<EditorDocument, DirtyLineMap>();
+// Related locations are optional. Avoid loading a large on-disk source solely for one such link.
+const maxRelatedSnapshotBytes = 4 * 1024 * 1024;
 
-function liveLine(document: EditorDocument, line: number): number | undefined {
+function liveLine(document: EditorDocument, line: number, related = false): number | undefined {
   let map = dirtyLineMaps.get(document);
   if (!map) {
-    const saved = readSavedLines(document.filename);
+    const saved = readSavedLines(document.filename, related ? maxRelatedSnapshotBytes : Infinity);
+    if (!saved.length) return;
     let prefix = 0;
     let savedEnd = saved.length;
     let liveEnd = document.lineCount;
@@ -283,13 +286,13 @@ function liveLine(document: EditorDocument, line: number): number | undefined {
   if (map.savedEnd === map.prefix + 1 && map.liveEnd === map.prefix + 1) return line;
 }
 
-function location(rootPath: string, site: unknown, options: PublishOptions): FileLocation | undefined {
+function location(rootPath: string, site: unknown, options: PublishOptions, related = false): FileLocation | undefined {
   if (!isLocatedSite(site)) return;
   const filename = insideRoot(rootPath, site.file);
   if (filename === undefined) return;
   const uri = (options.uriFor ?? defaultUri)(filename);
   const document = options.documentFor(filename);
-  const line = document?.isDirty ? liveLine(document, site.line) : site.line;
+  const line = document?.isDirty ? liveLine(document, site.line, related) : site.line;
   if (line === undefined) return;
   return { filename, uri, range: sourceRange({ line, column: site.column }, document) };
 }
@@ -327,8 +330,10 @@ function severityFor(finding: Finding, setting: string | undefined): DiagnosticS
   return chosen ?? (isError ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
 }
 
-function readSavedLines(filename: string): string[] {
+function readSavedLines(filename: string, maxBytes = Infinity): string[] {
   try {
+    const stat = fs.statSync(filename);
+    if (!stat.isFile() || stat.size > maxBytes) return [];
     return fs.readFileSync(filename, 'utf8').split(/\r?\n/);
   } catch {
     // A file deleted since the scan has no line text; its findings disappear on the next scan.
@@ -366,7 +371,7 @@ function relatedInformation(
   if (!Array.isArray(finding.related)) return;
   const label = finding.ruleId === 'dependency-cycle' ? 'Import in this cycle' : 'Matching implementation';
   return finding.related.flatMap((item: unknown) => {
-    const link = location(rootPath, item, options);
+    const link = location(rootPath, item, options, true);
     return link ? [{ location: { uri: link.uri, range: link.range }, message: label }] : [];
   });
 }

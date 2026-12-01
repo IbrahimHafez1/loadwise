@@ -80,6 +80,7 @@ function createEditorDocument(
 
 function readDiskDocument(filename: string): EditorDocument | undefined {
   try {
+    if (!fs.statSync(filename).isFile()) return;
     return createEditorDocument(filename, fs.readFileSync(filename, 'utf8'));
   } catch {
     // A file deleted since the scan has no text; its findings disappear on the next scan.
