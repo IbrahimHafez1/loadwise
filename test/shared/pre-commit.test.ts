@@ -397,3 +397,55 @@ test('a lint error in the staged snapshot leaves both copies untouched', (contex
   assert.equal(git(root, 'show', `:${file}`), staged);
   assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), working);
 });
+
+test('the pre-commit hook syncs a fully staged JSON file from normal and uppercase Windows cwd', (context) => {
+  const file = 'data.json';
+  const unformatted = '{"a":1,"b":2}\n';
+  const formatted = '{ "a": 1, "b": 2 }\n';
+  const root = repository(context, { [file]: '{"a":1}\n' });
+  git(root, 'config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(root, file), unformatted);
+  git(root, 'add', '--', file);
+  const normal = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(normal.status, 0, normal.stderr + normal.stdout);
+  assert.equal(git(root, 'show', `:${file}`), formatted);
+  assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), formatted);
+
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(root, file), unformatted);
+    git(root, 'add', '--', file);
+    const upper = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+      cwd: root.toUpperCase(),
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(upper.status, 0, upper.stderr + upper.stdout);
+    assert.equal(git(root, 'show', `:${file}`), formatted);
+    assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), formatted);
+  }
+});
+
+test('the pre-commit hook leaves partially staged JSON working edits untouched from uppercase Windows cwd', (context) => {
+  const file = 'data.json';
+  const staged = '{"a":1,"b":2}\n';
+  const working = '{"a":1,"b":2,"c":3}\n';
+  const formatted = '{ "a": 1, "b": 2 }\n';
+  const root = repository(context, { [file]: '{"a":1}\n' });
+  git(root, 'config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(root, file), staged);
+  git(root, 'add', '--', file);
+  fs.writeFileSync(path.join(root, file), working);
+  const cwd = process.platform === 'win32' ? root.toUpperCase() : root;
+  const result = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(git(root, 'show', `:${file}`), formatted);
+  assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), working);
+});
