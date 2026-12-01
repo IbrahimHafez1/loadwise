@@ -62,7 +62,7 @@ export interface MarkupDocument {
   file: string;
   /** The top-level elements; each element carries its children. */
   roots: readonly MarkupElement[];
-  /** The full text the positions refer to. */
+  /** Text for content checks. Escaped Angular literals are decoded here, while positions refer to the original source file. */
   text: string;
 }
 

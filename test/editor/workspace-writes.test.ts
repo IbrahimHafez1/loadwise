@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
-import { buildDiagnostics } from '../../lib/editor/diagnostics.js';
+import { buildDiagnostics, hoverFor } from '../../lib/editor/diagnostics.js';
 import { createDismissals, dismissalsPath } from '../../lib/editor/dismissals.js';
-import { readDiskDocument } from '../../lib/editor/editor-document.js';
+import { createEditorDocument, readDiskDocument } from '../../lib/editor/editor-document.js';
 import { fixAllEdit, fixEdit, missingFolders } from '../../lib/editor/fix-edits.js';
 import { classifyChange, watchedGlobs } from '../../lib/editor/workspace-files.js';
 import type { FixWorkspace } from '../../lib/editor/fix-edits.js';
@@ -29,6 +29,101 @@ function diskWorkspace(): FixWorkspace {
 
 const problems: string[] = [];
 const options = { onProblem: (message: string) => problems.push(message) };
+
+test('an in-memory report snapshot supports a large dirty source only in its workspace', (context) => {
+  const root = tempDirectory(context, 'loadwise-snapshot-');
+  const nested = path.join(root, 'pkg');
+  fs.mkdirSync(nested);
+  const filename = path.join(root, 'orders.ts');
+  const text = 'one();\n//' + 'a'.repeat(5 * 1024 * 1024);
+  fs.writeFileSync(filename, text);
+  const saved = createEditorDocument(filename, text, { version: 1 });
+  const report = [{ file: 'orders.ts', line: 1, column: 1, ruleId: 'array-repeated-membership', message: 'Repeated.' }];
+  const entries = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => saved });
+  const dirty = createEditorDocument(filename, '// header\n' + text, { version: 2, isDirty: true });
+  const position = { line: 1, character: 1 };
+  assert.ok(hoverFor(dirty, entries, position, root));
+  assert.equal(hoverFor(dirty, entries, position, nested), undefined);
+
+  const afterSave = createEditorDocument(filename, dirty.getText(), { version: 2 });
+  const republished = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => afterSave });
+  assert.equal(republished[0].diagnostic.range.start.line, position.line);
+  assert.ok(hoverFor(afterSave, republished, position, root));
+  assert.equal(hoverFor(afterSave, republished, { line: 0, character: 1 }, root), undefined);
+  const newReport = [{ ...report[0], line: 2 }];
+  const fresh = buildDiagnostics(root, 'loadwise perf', newReport, { documentFor: () => afterSave });
+  assert.equal(fresh[0].diagnostic.range.start.line, position.line);
+});
+
+test('retained diagnostics withhold ambiguous duplicate lines on insertion and deletion', (context) => {
+  const root = tempDirectory(context, 'loadwise-duplicate-line-');
+  const filename = path.join(root, 'orders.ts');
+  const stable = 'stable();';
+  const repeated = 'repeated();';
+  for (const [before, after] of [
+    [
+      [repeated, stable],
+      [repeated, repeated, stable],
+    ],
+    [
+      [repeated, repeated, stable],
+      [repeated, stable],
+    ],
+  ]) {
+    fs.writeFileSync(filename, before.join('\n'));
+    const saved = createEditorDocument(filename, before.join('\n'), { version: 1 });
+    const report = before.map((message, index) => ({
+      file: 'orders.ts',
+      line: index + 1,
+      column: 1,
+      ruleId: 'array-repeated-membership',
+      message,
+    }));
+    const initial = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => saved });
+    const dirty = createEditorDocument(filename, after.join('\n'), { version: 2, isDirty: true });
+    const republished = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => dirty });
+    assert.deepEqual(
+      republished.map(({ diagnostic }) => diagnostic.range.start.line),
+      [after.length - 1],
+    );
+    assert.equal(hoverFor(dirty, initial, { line: 0, character: 1 }, root), undefined);
+    assert.ok(hoverFor(dirty, initial, { line: after.length - 1, character: 1 }, root));
+  }
+});
+
+test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
+  const root = tempDirectory(context, 'loadwise-related-');
+  const filename = path.join(root, 'orders.ts');
+  const related = path.join(root, 'large.ts');
+  fs.writeFileSync(filename, 'run();');
+  fs.writeFileSync(related, 'same();\n');
+  fs.truncateSync(related, 5 * 1024 * 1024);
+  fs.mkdirSync(path.join(root, 'directory'));
+  const skipped = new Set([related, path.join(root, 'directory')]);
+  const diagnostics = buildDiagnostics(
+    root,
+    'loadwise maint',
+    [
+      {
+        file: 'orders.ts',
+        line: 1,
+        column: 1,
+        ruleId: 'duplicate-implementation',
+        message: 'Similar.',
+        related: [...skipped].map((file) => ({ file: path.basename(file), line: 1, column: 1 })),
+      },
+    ],
+    {
+      documentFor: (file) =>
+        skipped.has(file)
+          ? createEditorDocument(file, 'same();\nchanged();', { version: 1, isDirty: true })
+          : readDiskDocument(file),
+      savedDocumentFor: (file) => readDiskDocument(file, 4 * 1024 * 1024),
+    },
+  );
+  assert.equal(diagnostics.length, 1);
+  assert.deepEqual(diagnostics[0].diagnostic.relatedInformation, []);
+});
 
 test('a dismissal file that does not parse is reported and never overwritten', async (context) => {
   const root = tempDirectory(context, 'loadwise-writes-');

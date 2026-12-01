@@ -847,6 +847,112 @@ test('a dismissal from a buffer opened with unsaved edits records the saved line
   assert.equal(record(commandArgument(dismissThis)).lineText, 'one();');
 });
 
+test('editor refreshes keep dirty diagnostics on their shifted lines', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    'other.ts': '',
+  });
+  seedOrders(workspace);
+  const reads = path.join(workspace.reports, 'hover-reads.txt');
+  const probe = path.join(workspace.base, 'observe-hover.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+    const fs = require('node:fs');
+    const read = fs.readFileSync;
+    fs.readFileSync = function(file, ...args) {
+      if (typeof file === 'string' && require('node:path').basename(file) === 'orders.ts') fs.appendFileSync(${JSON.stringify(reads)}, 'read\\n');
+      return read.call(this, file, ...args);
+    };`,
+  );
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probe] });
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 4, 'initial diagnostics');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, languageId: 'typescript', version: 1, text: ordersText },
+  });
+  const hover = (line: number) =>
+    client.request('textDocument/hover', {
+      textDocument: { uri },
+      position: { line, character: 1 },
+    });
+  assert.ok(await hover(0));
+  const dirty = '// header\n'.repeat(4) + ordersText;
+  client.notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: dirty }] });
+  fs.writeFileSync(reads, '');
+  assert.equal(await hover(0), null);
+  assert.equal(fs.readFileSync(reads, 'utf8'), '', 'unrelated dirty lines need no saved-file read');
+  assert.ok(await hover(4));
+  assert.ok(await hover(4));
+  assert.equal(fs.readFileSync(reads, 'utf8'), '', 'repeat hovers reuse the in-memory report baseline');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri: fileUri(workspace, 'other.ts'), languageId: 'typescript', version: 1, text: '' },
+  });
+  client.notify('workspace/didChangeConfiguration', {
+    settings: { loadwise: { cli: workspace.cli, severity: 'hint' } },
+  });
+  await until(
+    () =>
+      client.diagnostics.get(uri)?.every((item) => Number(startLine(item)) >= 4) === true &&
+      client.diagnostics.get(uri)?.length === 4,
+    'rebased dirty diagnostics',
+  );
+  const selected = client.diagnostics.get(uri)?.find((item) => startLine(item) === 4);
+  assert.ok(selected);
+  const related = list(record(selected).relatedInformation);
+  const firstLocation = record(record(related[0]).location);
+  assert.equal(startLine(firstLocation), 6);
+
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 3 },
+    contentChanges: [{ text: 'entirely();\ndifferent();\n' }],
+  });
+  client.notify('textDocument/didClose', { textDocument: { uri: fileUri(workspace, 'other.ts') } });
+  client.notify('workspace/didChangeConfiguration', {
+    settings: { loadwise: { cli: workspace.cli, severity: 'warning' } },
+  });
+  await until(() => client.diagnostics.get(uri)?.length === 0, 'ambiguous changed block to clear');
+
+  // The next saved report again names the file on disk at its original positions.
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 4 },
+    contentChanges: [{ text: ordersText }],
+  });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  await until(() => client.diagnostics.get(uri)?.some((item) => startLine(item) === 0) === true, 'saved positions');
+  const saved = '// first save\n' + ordersText;
+  fs.writeFileSync(path.join(workspace.root, 'orders.ts'), saved);
+  client.notify('textDocument/didChange', { textDocument: { uri, version: 5 }, contentChanges: [{ text: saved }] });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 6 },
+    contentChanges: [{ text: '// second edit\n' + saved }],
+  });
+  assert.ok(await hover(2), 'the older report retains its original baseline across a save before the next scan');
+  assert.equal(await hover(1), null);
+
+  const external = '// external 1\n// external 2\n' + saved;
+  fs.writeFileSync(path.join(workspace.root, 'orders.ts'), external);
+  writeReport(workspace, 'watch.json', [{ ...fixed(4, 'one();', 'ONE();'), message: 'External scan anchor.' }]);
+  await until(
+    () =>
+      client.diagnostics
+        .get(uri)
+        ?.some((item) => startLine(item) === 2 && String(record(item).message).includes('External scan anchor.')) ===
+      true,
+    'new external scan maps its own saved positions to the dirty buffer',
+  );
+  assert.ok(await hover(2));
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 7 },
+    contentChanges: [{ text: external }],
+  });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  assert.equal(await hover(2), null, 'a previous dirty range does not describe a different line after a save');
+  assert.ok(await hover(3));
+});
+
 test('a fix creating a file in a missing folder makes the folder, and removes it when the edit is refused', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   seedOrders(workspace);
@@ -869,4 +975,43 @@ test('a fix creating a file in a missing folder makes the folder, and removes it
   });
   assert.equal(folderExisted, true);
   assert.equal(fs.existsSync(migrations), false, 'a refused edit leaves no empty folder behind');
+});
+
+test('partial checker output publishes healthy findings and surfaces skipped coverage', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'partial', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  seedOrders(workspace);
+  const output = path.join(workspace.reports, 'sec-result.json');
+  const findings = JSON.parse(fs.readFileSync(path.join(workspace.reports, 'sec.json'), 'utf8'));
+  const result = (code: number, stdout: string, stderr: string) =>
+    fs.writeFileSync(output, JSON.stringify({ code, stdout, stderr }));
+  fs.writeFileSync(
+    workspace.cli,
+    `if (process.argv[2] === 'sec') {
+       const result = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(output)}, 'utf8'));
+       require('node:fs').writeSync(1, result.stdout);
+       require('node:fs').writeSync(2, result.stderr);
+       process.exit(result.code);
+     }\n` + fakeCli,
+  );
+  result(2, JSON.stringify({ findings }), 'Skipped a sibling file.');
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  const hasFinding = () => codes(client.diagnostics.get(uri)).includes('pg-dynamic-query-text');
+  await until(hasFinding, 'findings from healthy files in a partial report');
+  assert.ok(client.logs().some((line) => line.includes('Skipped a sibling file.')));
+
+  for (const [code, stdout, message] of [
+    [2, '{', 'Malformed partial report.'],
+    [2, '{}', 'Partial report lacked findings.'],
+    [2, '{"findings":[null]}', 'Partial report contained a malformed finding.'],
+    [3, JSON.stringify({ findings }), 'Checker process failed.'],
+  ] as const) {
+    result(code, stdout, message);
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
+    await until(() => client.logs().some((line) => line.includes(message)), message);
+    assert.equal(hasFinding(), false);
+    result(0, JSON.stringify({ findings }), '');
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
+    await until(hasFinding, 'the complete report recovers after ' + message);
+  }
 });
