@@ -65,7 +65,6 @@ const SQL_QUERY_PACKAGES = [
   '.prisma',
 ];
 const SQL_QUERY_METHODS = new Set(['query', 'execute', 'raw', '$queryRawUnsafe']);
-const SELECT_STAR_RE = /^\s*select\s+(?:\w+\.)?\*\s+from\s+(?!\(|information_schema\b|pg_)/i;
 const SINGLE_ROW_RE = /\bwhere\b[\s\S]*\bid\s*=|\blimit\s+1\b/i;
 
 const HTTP_MODULES = new Set(['got', 'ky', 'undici', 'node-fetch', 'axios']);
@@ -125,7 +124,75 @@ function staticSqlText(node: Node | undefined): string | undefined {
   if (!node) return;
   const expression = ts.skipOuterExpressions(node);
   if (ts.isStringLiteralLike(expression)) return expression.text;
-  if (ts.isTemplateExpression(expression)) return expression.head.text;
+  if (ts.isTemplateExpression(expression)) {
+    return expression.head.text + expression.templateSpans.map((span) => ` ? ${span.literal.text}`).join('');
+  }
+}
+
+function stripSqlCommentsAndLiterals(sql: string): string {
+  return sql
+    .replaceAll(/\/\*[\s\S]*?\*\//g, ' ')
+    .replaceAll(/--[^\r\n]*/g, ' ')
+    .replaceAll(/'(?:''|[^'])*'/g, "''");
+}
+
+function skipBalancedParens(sql: string, openIndex: number): number {
+  let depth = 0;
+  for (let index = openIndex; index < sql.length; index++) {
+    if (sql[index] === '(') depth++;
+    else if (sql[index] === ')') {
+      depth--;
+      if (depth === 0) return index + 1;
+    }
+  }
+  return sql.length;
+}
+
+function topLevelSelectStar(rawSql: string): { isSelectStar: boolean; fromClause: string } | undefined {
+  const sql = stripSqlCommentsAndLiterals(rawSql).trimStart();
+  let cursor = 0;
+  if (/^with\b/i.test(sql)) {
+    cursor = /^with\s+recursive\b/i.test(sql) ? sql.search(/\brecursive\b/i) + 'recursive'.length : 'with'.length;
+    for (;;) {
+      const asMatch = /\bas\s*\(/i.exec(sql.slice(cursor));
+      if (!asMatch) return undefined;
+      cursor = skipBalancedParens(sql, cursor + asMatch.index + asMatch[0].length - 1);
+      while (cursor < sql.length && /\s/.test(sql[cursor])) cursor++;
+      if (sql[cursor] === ',') {
+        cursor++;
+        continue;
+      }
+      break;
+    }
+  }
+  const rest = sql.slice(cursor).trimStart();
+  const selectMatch = /^select\s+(?:(?:distinct|all)\s+)?/i.exec(rest);
+  if (!selectMatch) return undefined;
+  let depth = 0;
+  let fromIndex = -1;
+  for (let index = selectMatch[0].length; index < rest.length; index++) {
+    const ch = rest[index];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && /^from\b/i.test(rest.slice(index)) && (index === 0 || /\s/.test(rest[index - 1]))) {
+      fromIndex = index;
+      break;
+    }
+  }
+  if (fromIndex === -1) return undefined;
+  const projection = rest.slice(selectMatch[0].length, fromIndex);
+  const fromClause = rest.slice(fromIndex + 4).trimStart();
+  if (/^(?:\(|information_schema\b|pg_)/i.test(fromClause)) return undefined;
+  // Split top-level projection items at paren depth 0 and look for bare `*` or `alias.*`.
+  let topProjection = '';
+  depth = 0;
+  for (const ch of projection) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0) topProjection += ch;
+  }
+  const hasStar = topProjection.split(',').some((item) => /^(?:[\w$]+\.)?\*$/.test(item.trim()));
+  return hasStar ? { isSelectStar: true, fromClause } : undefined;
 }
 
 // ---- sql-select-star-in-query ----
@@ -134,13 +201,15 @@ function checkSelectStar(call: CallExpression, context: PerformanceRuleContext):
   const callee = propertyAccessCallee(call);
   if (!callee || !SQL_QUERY_METHODS.has(callee.name.text)) return;
   const sql = staticSqlText(call.arguments[0]);
-  if (!sql || !SELECT_STAR_RE.test(sql)) return;
+  if (!sql) return;
+  const parsed = topLevelSelectStar(sql);
+  if (!parsed?.isSelectStar) return;
   if (!declaredInPackage(callee, context.checker, SQL_QUERY_PACKAGES)) return;
   context.report(
     call.arguments[0],
     'sql-select-star-in-query',
     'Raw SQL uses `SELECT *`, which transfers columns the code may not need, defeats covering-index scans, and exposes any column added later. List the columns you need.',
-    SINGLE_ROW_RE.test(sql)
+    SINGLE_ROW_RE.test(parsed.fromClause)
       ? 'A single-row lookup transfers little data; an explicit column list still keeps newly added sensitive columns out of the result.'
       : undefined,
   );

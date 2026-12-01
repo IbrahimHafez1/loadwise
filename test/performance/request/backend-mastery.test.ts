@@ -91,6 +91,24 @@ db.query('SELECT * FROM orders');`;
   assert.deepEqual(findings(source, {}, selectStarRule), []);
 });
 
+test('SELECT * detects CTE projections, mixed projections, comments, and template LIMIT 1', () => {
+  const source = `import { Pool } from 'pg';
+const pool = new Pool();
+export async function run(id: string, cols: string) {
+  await pool.query('WITH active AS (SELECT id FROM orders) SELECT * FROM active');
+  await pool.query('SELECT u.*, 1 AS flag FROM users u');
+  await pool.query('/* SELECT * FROM ignored */ SELECT COUNT(*), \\'SELECT *\\' FROM orders');
+  await pool.query(\`SELECT * FROM orders WHERE account_id = \${id} LIMIT 1\`);
+  await pool.query(\`SELECT \${cols} FROM orders\`);
+}`;
+  const found = findings(source, pgFiles, selectStarRule);
+  assert.deepEqual(
+    found.map((f: Finding) => f.line),
+    [4, 5, 7],
+  );
+  assert.match(reasonOf(found[2]), /single-row/);
+});
+
 const axiosFiles = {
   'node_modules/axios/index.d.ts': `
     export interface AxiosInstance { get(url: string): Promise<{ data: unknown }>; post(url: string, body?: unknown): Promise<unknown> }
