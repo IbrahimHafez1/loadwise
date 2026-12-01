@@ -119,7 +119,10 @@ export async function hit(redis: Redis, key: string, flag: boolean) {
 }`,
     redisFiles,
   );
-  assert.equal(ruleFindings(findings, 'redis-incr-then-expire').length, 1);
+  assert.deepEqual(
+    ruleFindings(findings, 'redis-incr-then-expire').map(({ line }) => line),
+    [3],
+  );
 });
 
 const serviceSource = `import { CryptoRepository } from './main';
