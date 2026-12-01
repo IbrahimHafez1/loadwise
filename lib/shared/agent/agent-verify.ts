@@ -133,8 +133,10 @@ function recordFindings(rows: unknown, source: string, state: VerifyState, check
 
 function recordFixRun(run: unknown, source: string, state: VerifyState): void {
   const fields: JsonRecord = isRecord(run) ? run : {};
-  for (const field of ['applied', 'manual', 'pendingReview', 'notApplied'])
+  for (const field of ['applied', 'manual', 'pendingReview'])
     recordFindings(fields[field], source + '.' + field, state);
+  // History receipts predate notApplied and never store it.
+  if ('notApplied' in fields) recordFindings(fields.notApplied, source + '.notApplied', state);
   if ('alreadyApplied' in fields) recordFindings(fields.alreadyApplied, source + '.alreadyApplied', state);
   if ('failed' in fields) {
     for (const finding of recordFindings(fields.failed, source + '.failed', state)) {

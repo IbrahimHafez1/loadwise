@@ -196,3 +196,15 @@ test('agent verify accounts for refused fixes in notApplied output', (context) =
   });
   assert.equal(verifyOk.status, 0, verifyOk.stderr);
 });
+
+test('agent verify accepts fix runs that omit notApplied', (context) => {
+  const root = tempRoot(context);
+  const reportPath = path.join(root, 'fix-without-not-applied.json');
+  fs.writeFileSync(reportPath, JSON.stringify({ applied: [], manual: [], pendingReview: [] }));
+  const verifyResult = spawnSync(process.execPath, [bin, 'agent', 'verify', reportPath], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(verifyResult.status, 0, verifyResult.stderr);
+});
