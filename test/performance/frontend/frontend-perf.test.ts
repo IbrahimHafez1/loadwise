@@ -26,6 +26,7 @@ const packages = {
     export declare function interval(period: number): Observable<number>;
     export declare function of<T>(value: T): Observable<T>;
     export declare function first(): unknown;
+    export declare function takeUntil(notifier: unknown): unknown;
     export declare function last(): unknown;
     export declare function takeLast(count: number): unknown;
     export declare function switchMap<T>(project: () => Observable<T>): unknown;
@@ -143,6 +144,67 @@ test('react-missing-cleanup reports observers as contextual and rxjs subscriptio
   assert.deepEqual(only(finite, 'react-missing-cleanup'), []);
 });
 
+test('React effect teardown matches each listener, timer and fetch independently', () => {
+  const source = (cleanup: string) => `${REACT_IMPORT}
+export function Panel(onA: EventListener, onB: EventListener, flag: boolean) {
+  useEffect(() => {
+    window.addEventListener('a', onA, true);
+    window.addEventListener('b', onB);
+    const timer = setInterval(onA, 1000);
+    const controller = new AbortController();
+    fetch('/owned', {signal: controller.signal});
+    fetch('/unowned');
+    return () => {
+      window.removeEventListener('a', onA, {capture:true});
+      clearInterval(timer);
+      controller.abort();
+      ${cleanup}
+    };
+  }, [flag]);
+}`;
+  for (const cleanup of ['', "if (flag) window.removeEventListener('b', onB);"]) {
+    const leaks = only(source(cleanup), 'react-missing-cleanup');
+    assert.deepEqual(
+      leaks.map((finding) => finding.node.getText()),
+      ["window.addEventListener('b', onB)"],
+    );
+  }
+  assert.equal(only(source("window.removeEventListener('b', onB);"), 'react-missing-cleanup').length, 0);
+  assert.deepEqual(
+    only(source(''), 'react-fetch-in-effect-no-abort').map((finding) => finding.node.getText()),
+    ["fetch('/unowned')"],
+  );
+});
+
+test('a conditional disposer must release the interval on either branch', () => {
+  const effect = (alternative: string) => `${REACT_IMPORT}export function Panel(flag: boolean) {
+    useEffect(() => { const id = setInterval(() => {}, 1);
+      return flag ? () => clearInterval(id) : ${alternative};
+    }, [flag]); }`;
+  assert.equal(only(effect('undefined'), 'react-missing-cleanup').length, 1);
+  assert.equal(only(effect('() => clearInterval(id)'), 'react-missing-cleanup').length, 0);
+});
+
+test('all reachable returns must dispose the timer using the actual timer API', () => {
+  const found = (body: string) =>
+    only(
+      `${REACT_IMPORT} export function P(flag: boolean, other: {clearInterval(id:number):void}) {
+    useEffect(() => { const id = setInterval(() => {}, 100); ${body} }, [flag]);
+  }`,
+      'react-missing-cleanup',
+    );
+  assert.deepEqual(found('return () => window.clearInterval(id);'), []);
+  const timers = (body: string) => found(body).map((finding) => finding.node.getText());
+  const timer = ['setInterval(() => {}, 100)'];
+  assert.deepEqual(timers('return () => other.clearInterval(id);'), timer);
+  assert.deepEqual(timers('const dispose = () => clearInterval(id); return () => dispose();'), []);
+  assert.deepEqual(timers('const dispose = () => clearInterval(42); return () => dispose();'), timer);
+  assert.deepEqual(timers('function dispose() { dispose(); } return () => dispose();'), timer);
+  assert.deepEqual(found('return () => { if (flag) clearInterval(id); else window.clearInterval(id); };'), []);
+  assert.deepEqual(found('if (flag) return () => clearInterval(id); return () => window.clearInterval(id);'), []);
+  assert.deepEqual(timers('if (flag) return; return () => clearInterval(id);'), timer);
+});
+
 test('react-fetch-in-effect-no-abort is firm with dependencies and contextual with an empty array', () => {
   const withDeps = `${REACT_IMPORT}export function A(p: { id: string }) { useEffect(() => { fetch('/x/' + p.id); }, [p.id]); return null; }`;
   const once = `${REACT_IMPORT}export function A() { useEffect(() => { const load = async () => { await fetch('/x'); }; load(); }, []); return null; }`;
@@ -155,7 +217,7 @@ test('react-fetch-in-effect-no-abort is firm with dependencies and contextual wi
 test('react-fetch-in-effect-no-abort accepts an AbortController, a signal option, or a cleanup', () => {
   const abort = `${REACT_IMPORT}export function A() { useEffect(() => { const c = new AbortController(); fetch('/x', { signal: c.signal }); return () => c.abort(); }, []); return null; }`;
   const signalOnly = `${REACT_IMPORT}export function A(s: AbortSignal) { useEffect(() => { fetch('/x', { signal: s }); }, []); return null; }`;
-  const ignoreFlag = `${REACT_IMPORT}export function A() { useEffect(() => { let live = true; fetch('/x'); return () => { live = false; }; }, []); return null; }`;
+  const ignoreFlag = `${REACT_IMPORT}export function A() { useEffect(() => { let live = true; fetch('/x').then(() => { if (live) render(); }); return () => { live = false; }; }, []); return null; }`;
   const notBrowserFetch = `${REACT_IMPORT}const api = { fetch(url: string) {} };\nexport function A() { useEffect(() => { api.fetch('/x'); }, []); return null; }`;
   for (const source of [abort, signalOnly, ignoreFlag, notBrowserFetch]) {
     assert.deepEqual(only(source, 'react-fetch-in-effect-no-abort'), []);
@@ -216,6 +278,24 @@ test('angular-subscribe-without-cleanup stays quiet for HttpClient, completing o
   const operator = `${ANGULAR_HEAD}@Component({})\nexport class A { constructor() { interval(5).pipe(first()).subscribe(() => {}); } }`;
   const destroyed = `${ANGULAR_HEAD}@Component({})\nexport class A { s = interval(5).subscribe(() => {}); ngOnDestroy() { this.s.unsubscribe(); } }`;
   for (const source of [http, operator, destroyed]) assert.deepEqual(angular(source), []);
+});
+
+test('Angular teardown covers only its subscription field or its emitting notifier', () => {
+  const source = (cleanup: string) => `${ANGULAR_HEAD}import { Subject, takeUntil } from 'rxjs';
+@Component({}) export class A {
+  stop = new Subject<void>();
+  first = interval(5).subscribe();
+  second = interval(10).subscribe();
+  constructor() { interval(15).pipe(takeUntil(this.stop)).subscribe(); }
+  ngOnDestroy() { this.first.unsubscribe(); ${cleanup} }
+}`;
+  assert.deepEqual(
+    angular(source('this.stop.complete(); const later = () => this.second.unsubscribe();')).map((finding) =>
+      finding.node.getText(),
+    ),
+    ['interval(10).subscribe()', 'interval(15).pipe(takeUntil(this.stop)).subscribe()'],
+  );
+  assert.deepEqual(angular(source('this.stop.next(); return this.second.unsubscribe();')), []);
 });
 
 test('Angular subscription cleanup must cover the active inner stream', () => {
@@ -719,5 +799,42 @@ test('barrel import reasons are package-specific and type-only MUI imports stay 
       [1, 1],
       [2, 1],
     ],
+  );
+});
+
+test('Angular field-presence guards, composite subscriptions and replaying notifiers have distinct lifetimes', () => {
+  const source = (destroy: string) =>
+    ANGULAR_HEAD +
+    `import { Subscription, BehaviorSubject, takeUntil } from 'rxjs';
+@Component({}) class Example {
+  children = new Subscription();
+  stop = new BehaviorSubject(false);
+  one = interval(1).subscribe();
+  two = interval(2).subscribe();
+  constructor() {
+    this.children.add(interval(3).subscribe());
+    interval(4).pipe(takeUntil(this.stop)).subscribe();
+  }
+  ngOnDestroy() { ${destroy} }
+}`;
+  const warnings = (body: string) => angular(source(body)).map((finding) => finding.node.getText());
+  assert.deepEqual(
+    warnings(
+      'if (this.one) this.one.unsubscribe(); this.children.unsubscribe(); if (!this.two) return; this.two.unsubscribe();',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    warnings('if (!this.one) return; this.one.unsubscribe(); this.two.unsubscribe(); this.children.unsubscribe();'),
+    ['interval(2).subscribe()', 'interval(3).subscribe()'],
+  );
+  assert.deepEqual(warnings('this.one.unsubscribe(); this.two.unsubscribe();'), ['interval(3).subscribe()']);
+  assert.deepEqual(
+    warnings('this.one && this.one.unsubscribe(); this.two.unsubscribe(); this.children.unsubscribe();'),
+    [],
+  );
+  assert.deepEqual(
+    warnings('this.two && this.one.unsubscribe(); this.two.unsubscribe(); this.children.unsubscribe();'),
+    ['interval(1).subscribe()'],
   );
 });

@@ -1,7 +1,12 @@
 // Apply schema changes in migration order so later rules can use known types, indexes and validated
 // checks.
 import type { MigrationOperation, MigrationUnit } from '../types/migration-operations.js';
-import type { CheckName, NotNullCheck, PostgresRegistry } from '../types/postgres-registry.js';
+import type { CheckName, NotNullCheck, PostgresRegistry, PostgresTableIdentity } from '../types/postgres-registry.js';
+import { tableKey } from './operations.js';
+
+export function postgresTableIdentity({ table, tableSchema }: PostgresTableIdentity): string | null {
+  return tableKey(table, 'postgres', tableSchema);
+}
 
 function createPostgresRegistry(): PostgresRegistry {
   return { columnTypes: new Map(), notNullChecks: new Map(), indexTables: new Map() };
@@ -50,38 +55,75 @@ function updateConstraintName(
 }
 
 // Repoints (or, with `to` null, forgets) the indexes of a renamed or dropped table.
-function renameIndexTable(indexTables: Map<string, string>, from: string, to: string | null | undefined): void {
+function renameIndexTable(
+  indexTables: PostgresRegistry['indexTables'],
+  from: string,
+  to?: PostgresTableIdentity,
+): void {
   for (const [index, table] of indexTables) {
-    if (table !== from) continue;
+    if (postgresTableIdentity(table) !== from) continue;
     if (to) indexTables.set(index, to);
     else indexTables.delete(index);
   }
 }
 
-// A plain DROP INDEX gets the table of the scanned migration that created the index, and that
-// table's unit context.
+function indexTargetContext(
+  { name, schema }: { name: string | null | undefined; schema?: string },
+  earlier: MigrationOperation[],
+  registry: PostgresRegistry,
+) {
+  const index = tableKey(name, 'postgres', schema);
+  // A bare name could resolve to a different index earlier in the server search path.
+  const table = index && registry.indexTables.get(index);
+  if (!table) return;
+  const tableIdentity = postgresTableIdentity(table);
+  // An unqualified index lookup refers to the search path in effect at this statement.
+  const recent = schema
+    ? earlier
+    : earlier.slice(earlier.findLastIndex((operation) => operation.changesSearchPath) + 1);
+  const transaction = recent.slice(recent.findLastIndex((operation) => operation.kind === 'transaction-end') + 1);
+  return {
+    table,
+    created: recent.some(
+      (previous) =>
+        (postgresTableIdentity(previous) === tableIdentity && previous.createdInSameUnit) ||
+        (previous.kind === 'create-index' && tableKey(previous.index, 'postgres', previous.indexSchema) === index),
+    ),
+    emptied: transaction.some(
+      (previous) =>
+        previous.kind === 'truncate' && postgresTableIdentity(previous) === tableIdentity && previous.inTransaction,
+    ),
+  };
+}
+
+// For multiple indexes, every target must be proven safe before the statement can be exempted.
 function resolveDroppedIndexTable(
   operation: MigrationOperation,
   unit: MigrationUnit,
   registry: PostgresRegistry,
 ): void {
-  if (operation.kind !== 'drop-index' || operation.table || !operation.index) return;
-  const table = registry.indexTables.get(operation.index);
-  if (!table) return;
+  if (operation.kind !== 'drop-index' || operation.table) return;
   const earlier = unit.operations.slice(0, unit.operations.indexOf(operation));
-  operation.table = table;
-  operation.createdInSameUnit = earlier.some(
-    (previous: MigrationOperation) =>
-      (previous.table === table && (previous.kind === 'create-table' || previous.createdInSameUnit)) ||
-      (previous.kind === 'create-index' && previous.index === operation.index),
+  const targets = (operation.dropIndexes ?? [{ name: operation.index, schema: operation.indexSchema }]).map((target) =>
+    indexTargetContext(target, earlier, registry),
   );
-  operation.emptiedInSameUnit = earlier.some(
-    (previous) => previous.kind === 'truncate' && previous.table === table && previous.inTransaction,
-  );
+  if (targets.length === 0) return;
+  if (targets.length === 1 && targets[0]) Object.assign(operation, targets[0].table);
+  operation.createdInSameUnit = targets.every((target) => target?.created);
+  operation.emptiedInSameUnit = targets.every((target) => target?.created || target?.emptied);
 }
 
 function recordOperation(registry: PostgresRegistry, operation: MigrationOperation): void {
-  const { table, columnName } = operation;
+  const { columnName } = operation;
+  if (operation.kind === 'drop-index') {
+    const objects = operation.dropIndexes ?? [{ name: operation.index, schema: operation.indexSchema }];
+    for (const { name, schema } of objects) {
+      const index = tableKey(name, 'postgres', schema);
+      if (index) registry.indexTables.delete(index);
+    }
+    return;
+  }
+  const table = postgresTableIdentity(operation);
   if (!table) return;
   switch (operation.kind) {
     case 'create-table':
@@ -100,22 +142,24 @@ function recordOperation(registry: PostgresRegistry, operation: MigrationOperati
       renameEntry(registry.columnTypes.get(table), columnName, operation.newName);
       updateColumnChecks(registry.notNullChecks.get(table), columnName, operation.newName);
       break;
-    case 'rename-table':
-      renameEntry(registry.columnTypes, table, operation.newName);
-      renameEntry(registry.notNullChecks, table, operation.newName);
-      renameIndexTable(registry.indexTables, table, operation.newName);
+    case 'rename-table': {
+      const replacement = { table: operation.newName ?? null, tableSchema: operation.tableSchema };
+      const renamed = postgresTableIdentity(replacement);
+      renameEntry(registry.columnTypes, table, renamed);
+      renameEntry(registry.notNullChecks, table, renamed);
+      renameIndexTable(registry.indexTables, table, renamed ? replacement : undefined);
       break;
+    }
     case 'drop-table':
       registry.columnTypes.delete(table);
       registry.notNullChecks.delete(table);
-      renameIndexTable(registry.indexTables, table, null);
+      renameIndexTable(registry.indexTables, table);
       break;
-    case 'create-index':
-      if (operation.index) registry.indexTables.set(operation.index, table);
+    case 'create-index': {
+      const index = tableKey(operation.index, 'postgres', operation.indexSchema);
+      if (index) registry.indexTables.set(index, { table: operation.table, tableSchema: operation.tableSchema });
       break;
-    case 'drop-index':
-      if (operation.index) registry.indexTables.delete(operation.index);
-      break;
+    }
     case 'add-constraint':
       if (operation.checkNotNullColumn) {
         tableEntry(registry.notNullChecks, table).set(operation.constraintName ?? Symbol(), {
@@ -138,9 +182,10 @@ function recordOperation(registry: PostgresRegistry, operation: MigrationOperati
   }
 }
 
-function hasValidatedNotNullCheck(registry: PostgresRegistry, table: string | null, column: string | null): boolean {
+function hasValidatedNotNullCheck(registry: PostgresRegistry, operation: MigrationOperation): boolean {
+  const table = postgresTableIdentity(operation);
   const checks = table === null ? undefined : registry.notNullChecks.get(table);
-  return [...(checks?.values() ?? [])].some((check) => check.column === column && check.validated);
+  return [...(checks?.values() ?? [])].some((check) => check.column === operation.columnName && check.validated);
 }
 
 export { createPostgresRegistry, hasValidatedNotNullCheck, resolveDroppedIndexTable, recordOperation };
