@@ -44,6 +44,15 @@ test('an in-memory report snapshot supports a large dirty source only in its wor
   const position = { line: 1, character: 1 };
   assert.ok(hoverFor(dirty, entries, position, root));
   assert.equal(hoverFor(dirty, entries, position, nested), undefined);
+
+  const afterSave = createEditorDocument(filename, dirty.getText(), { version: 2 });
+  const republished = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => afterSave });
+  assert.equal(republished[0].diagnostic.range.start.line, position.line);
+  assert.ok(hoverFor(afterSave, republished, position, root));
+  assert.equal(hoverFor(afterSave, republished, { line: 0, character: 1 }, root), undefined);
+  const newReport = [{ ...report[0], line: 2 }];
+  const fresh = buildDiagnostics(root, 'loadwise perf', newReport, { documentFor: () => afterSave });
+  assert.equal(fresh[0].diagnostic.range.start.line, position.line);
 });
 
 test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {

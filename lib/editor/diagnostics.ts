@@ -271,11 +271,12 @@ const reportedSources = new WeakMap<object, SavedSource>();
 const publishedSources = new WeakMap<PublishedFinding, SavedSource>();
 
 function liveLine(
-  document: EditorDocument,
+  document: EditorDocument | undefined,
   line: number,
   original: SavedSource | undefined,
   root: string,
 ): number | undefined {
+  if (!document || (!document.isDirty && (!original || original.document === document))) return line;
   if (!original || (original.root !== root && !isRealPathInside(root, document.filename))) return;
   const saved = original.document;
   let map = dirtyLineMaps.get(document);
@@ -322,7 +323,7 @@ function location(
       reportedSources.set(identity, original);
     }
   }
-  const line = document?.isDirty ? liveLine(document, site.line, original, rootPath) : site.line;
+  const line = liveLine(document, site.line, original, rootPath);
   if (line === undefined) return;
   return { filename, uri, range: sourceRange({ line, column: site.column }, document), original };
 }
