@@ -370,6 +370,23 @@ test('requires persistent storage before treating pool initialization as cached'
   assert.deepEqual(persistent, []);
 });
 
+test('treats an imported shared cache object as persistent storage', () => {
+  assert.deepEqual(
+    lint(
+      [
+        "import { Pool } from 'pg';",
+        "import { shared } from './cache.js';",
+        'for (const req of [1, 2]) {',
+        '  shared.pool ??= new Pool();',
+        '  void req;',
+        '}',
+      ].join('\n'),
+      { ...files, 'cache.ts': 'export const shared: { pool?: object } = {};' },
+    ),
+    [],
+  );
+});
+
 test('resolves the real this receiver and shared aliases for property pool caches', () => {
   const persistent = lintCommonJs(
     [

@@ -194,7 +194,7 @@ function thisBindingOwner(target: Node): Node | undefined {
 function aliasedDeclaration(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
   let current = identifier;
   for (let depth = 0; depth < 8; depth++) {
-    const declaration = checker.getSymbolAtLocation(current)?.valueDeclaration;
+    const declaration = resolvedSymbol(current, checker)?.valueDeclaration;
     if (
       !declaration ||
       !ts.isVariableDeclaration(declaration) ||
@@ -206,7 +206,13 @@ function aliasedDeclaration(identifier: Identifier, checker: CheckerAdapter): No
     if (!ts.isIdentifier(initializer)) return declaration;
     current = initializer;
   }
-  return checker.getSymbolAtLocation(current)?.valueDeclaration;
+  return resolvedSymbol(current, checker)?.valueDeclaration;
+}
+
+// An imported binding has no value declaration of its own; follow it to the exporting module.
+function resolvedSymbol(identifier: Identifier, checker: CheckerAdapter) {
+  const symbol = checker.getSymbolAtLocation(identifier);
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 }
 
 function cachedInitialization(node: Node, owner: RepeatOwner, checker: CheckerAdapter) {
