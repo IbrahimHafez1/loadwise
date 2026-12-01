@@ -36,6 +36,14 @@ function isIdentifierShadowed(node: Node, name: string): boolean {
       if (current.parameters.some((param) => bindingHasName(param.name, name))) return true;
       if ((ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current)) && current.name?.text === name)
         return true;
+    } else if (ts.isForStatement(current) || ts.isForInStatement(current) || ts.isForOfStatement(current)) {
+      const { initializer } = current;
+      if (
+        initializer &&
+        ts.isVariableDeclarationList(initializer) &&
+        initializer.declarations.some((declaration) => bindingHasName(declaration.name, name))
+      )
+        return true;
     } else if (ts.isBlock(current) || ts.isSourceFile(current) || ts.isCaseBlock(current)) {
       const statements = ts.isCaseBlock(current)
         ? current.clauses.flatMap((clause) => clause.statements)
@@ -101,6 +109,24 @@ function hasSideEffectBefore(statement: Statement, target: CallExpression): bool
   return found;
 }
 
+// The two-step rewrite moves the stringified argument into the parse call, so the parse must run whenever its statement does.
+function runsUnconditionally(parse: CallExpression, statement: Statement): boolean {
+  let child: Node = parse;
+  for (let current: Node = parse.parent; current !== statement; child = current, current = current.parent) {
+    if (ts.isFunctionLike(current)) return false;
+    if (ts.isConditionalExpression(current) && current.condition !== child) return false;
+    if (
+      ts.isBinaryExpression(current) &&
+      current.right === child &&
+      (current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+        current.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+        current.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    )
+      return false;
+  }
+  return true;
+}
+
 function twoStepStringify(
   parse: CallExpression,
   arg: Expression,
@@ -122,6 +148,7 @@ function twoStepStringify(
   if (ts.isSpreadElement(value)) return;
   if (countIdentifierUses(parseStatement.parent, arg.text) !== 2) return;
   if (hasSideEffectBefore(parseStatement, parse)) return;
+  if (!runsUnconditionally(parse, parseStatement)) return;
   return { statement: previous, value };
 }
 

@@ -90,6 +90,35 @@ export function run(items: object[]) {
     'json-roundtrip-clone',
   );
   assert.equal(sideEffectBefore[0]?.fix, undefined);
+
+  const loopInitializerShadow = fixesFor(
+    context,
+    `export function run(items: object[]) {
+  const copies: object[] = [];
+  for (const structuredClone of [(_value: unknown) => null]) {
+    for (const item of items) {
+      copies.push(JSON.parse(JSON.stringify(item)));
+    }
+  }
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(loopInitializerShadow[0]?.fix, undefined);
+
+  const conditionalParse = fixesFor(
+    context,
+    `export function run(items: object[], enabled: boolean, nextItem: (item: object) => object) {
+  const copies: unknown[] = [];
+  for (const item of items) {
+    const serialized = JSON.stringify(nextItem(item));
+    copies.push(enabled && JSON.parse(serialized));
+  }
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(conditionalParse[0]?.fix, undefined);
 });
 
 test('return-newline joins the next line into the return', (context) => {
