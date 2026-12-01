@@ -134,6 +134,7 @@ function serverCapabilities(): InitializeResult['capabilities'] {
 
 function startServer(connection: Connection): void {
   const documents = new TextDocuments(TextDocument);
+  let openSnapshots = new WeakMap<TextDocument, EditorDocument>();
   const openUris = new Map<string, string>();
   const savedVersions = new Map<string, number>();
   const pendingDiskChecks = new Map<string, number>();
@@ -156,6 +157,9 @@ function startServer(connection: Connection): void {
     const uri = openUris.get(key);
     const open = uri === undefined ? undefined : documents.get(uri);
     if (!open) return readDiskDocument(filename);
+    const previous = openSnapshots.get(open);
+    const dirty = savedVersions.get(key) !== open.version;
+    if (previous?.version === open.version && previous.isDirty === dirty) return previous;
     const text = open.getText();
     const initialVersion = pendingDiskChecks.get(key);
     if (initialVersion !== undefined) {
@@ -164,11 +168,13 @@ function startServer(connection: Connection): void {
         savedVersions.set(key, initialVersion);
       }
     }
-    return createEditorDocument(filename, text, {
+    const snapshot = createEditorDocument(filename, text, {
       languageId: open.languageId,
       version: open.version,
       isDirty: savedVersions.get(key) !== open.version,
     });
+    openSnapshots.set(open, snapshot);
+    return snapshot;
   }
   function uriFor(filename: string): string {
     return openUris.get(fileKey(filename)) ?? pathToFileURL(filename).href;
@@ -309,7 +315,10 @@ function startServer(connection: Connection): void {
         settings: () => settingsFor(folder),
         log: (text) => connection.console.info(text),
         logError: (text) => connection.console.error(text),
-        onReports: () => republish(folder),
+        onReports: () => {
+          openSnapshots = new WeakMap();
+          republish(folder);
+        },
         onStatus: updateProgress,
       }),
     };
@@ -466,7 +475,9 @@ function startServer(connection: Connection): void {
     const filename = filenameOf(textDocument.uri);
     const document = filename === undefined ? undefined : documentFor(filename);
     if (!document) return null;
-    const hover = hoverFor(document, findings, position);
+    const folder = folderFor(document.filename);
+    if (!folder) return null;
+    const hover = hoverFor(document, findings, position, folder.root);
     return hover ? { contents: { kind: 'markdown', value: hover.markdown }, range: hover.range } : null;
   });
   connection.onCodeAction(({ textDocument, range, context: actionContext }) =>

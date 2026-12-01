@@ -854,7 +854,19 @@ test('editor refreshes keep dirty diagnostics on their shifted lines', async (co
     'other.ts': '',
   });
   seedOrders(workspace);
-  const client = await startServer(context, workspace);
+  const reads = path.join(workspace.reports, 'hover-reads.txt');
+  const probe = path.join(workspace.base, 'observe-hover.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+    const fs = require('node:fs');
+    const read = fs.readFileSync;
+    fs.readFileSync = function(file, ...args) {
+      if (typeof file === 'string' && require('node:path').basename(file) === 'orders.ts') fs.appendFileSync(${JSON.stringify(reads)}, 'read\\n');
+      return read.call(this, file, ...args);
+    };`,
+  );
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probe] });
   const uri = fileUri(workspace, 'orders.ts');
   await until(() => client.diagnostics.get(uri)?.length === 4, 'initial diagnostics');
   client.notify('textDocument/didOpen', {
@@ -868,8 +880,14 @@ test('editor refreshes keep dirty diagnostics on their shifted lines', async (co
   assert.ok(await hover(0));
   const dirty = '// header\n'.repeat(4) + ordersText;
   client.notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: dirty }] });
+  fs.writeFileSync(reads, '');
   assert.equal(await hover(0), null);
+  assert.equal(fs.readFileSync(reads, 'utf8'), '', 'unrelated dirty lines need no saved-file read');
   assert.ok(await hover(4));
+  const firstReads = fs.readFileSync(reads, 'utf8');
+  assert.ok(firstReads === '' || firstReads === 'read\n');
+  assert.ok(await hover(4));
+  assert.equal(fs.readFileSync(reads, 'utf8'), firstReads, 'repeat hovers reuse the saved-to-buffer map');
   client.notify('textDocument/didOpen', {
     textDocument: { uri: fileUri(workspace, 'other.ts'), languageId: 'typescript', version: 1, text: '' },
   });
