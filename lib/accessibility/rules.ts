@@ -7,6 +7,7 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 
 interface RuleContext {
   document: MarkupDocument;
+  formsById: ReadonlyMap<string, MarkupElement>;
   /** The enclosing elements, outermost first. */
   ancestors: readonly MarkupElement[];
   /** Static ids that a label's `for` points at. */
@@ -485,7 +486,21 @@ function isPersonalDataInput(element: MarkupElement): boolean {
   return hasPersonalDataName(element);
 }
 
-const inputMissingAutocomplete: ElementRule = (element, { document }) => {
+function formMayDisableAutocomplete(element: MarkupElement, { ancestors, formsById }: RuleContext): boolean {
+  const form = attributeNamed(element, 'form');
+  if (form?.value.kind === 'dynamic') return true;
+  const owner =
+    form?.value.kind === 'static'
+      ? formsById.get(form.value.text)
+      : ancestors.findLast((ancestor) => ancestor.isIntrinsic && ancestor.tagName === 'form');
+  if (!owner) return !!form;
+  const policy = attributeNamed(owner, 'autocomplete');
+  return (
+    owner.hasSpreadAttributes || policy?.value.kind === 'dynamic' || policy?.value.text.trim().toLowerCase() === 'off'
+  );
+}
+
+const inputMissingAutocomplete: ElementRule = (element, context) => {
   if (element.tagName !== 'input' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   const autocomplete = attributeNamed(element, 'autocomplete');
   if (autocomplete?.value.kind === 'dynamic' || autocomplete?.value.text.trim() || hasAttribute(element, 'hidden'))
@@ -493,10 +508,10 @@ const inputMissingAutocomplete: ElementRule = (element, { document }) => {
   if (hasAttribute(element, 'disabled') || hasAttribute(element, 'readonly')) return [];
   // A field that already holds a value edits existing data, such as a settings or admin form, not the visitor's own details.
   if (hasExistingValue(element)) return [];
-  if (!isPersonalDataInput(element)) return [];
+  if (!isPersonalDataInput(element) || formMayDisableAutocomplete(element, context)) return [];
   return [
     finding(
-      document,
+      context.document,
       element,
       'a11y-input-missing-autocomplete',
       'This input asks for personal data but has no autocomplete, so browsers and assistive technology cannot fill it in for people who find typing hard. Add autocomplete with the matching token, such as autocomplete="email".',
@@ -524,15 +539,20 @@ function isLabelLike(element: MarkupElement): boolean {
 }
 
 // Labels of components count too: a `<Label htmlFor="x">` names the control with that id just as a `<label>` does.
-function labelTargets(document: MarkupDocument): { labelledIds: Set<string>; hasDynamicLabelFor: boolean } {
+function formAndLabelTargets(document: MarkupDocument) {
+  const formsById = new Map<string, MarkupElement>();
   const labelledIds = new Set<string>();
   let hasDynamicLabelFor = false;
   for (const element of walkElements(document.roots)) {
+    if (element.isIntrinsic && element.tagName === 'form') {
+      const id = staticAttributeText(element, 'id');
+      if (id && !formsById.has(id)) formsById.set(id, element);
+    }
     const target = isLabelLike(element) ? attributeNamed(element, 'for') : undefined;
     if (target?.value.kind === 'static') labelledIds.add(target.value.text);
     else if (target) hasDynamicLabelFor = true;
   }
-  return { labelledIds, hasDynamicLabelFor };
+  return { labelledIds, hasDynamicLabelFor, formsById };
 }
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
@@ -624,7 +644,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
   const context: RuleContext = {
     document,
     ancestors: stack,
-    ...labelTargets(document),
+    ...formAndLabelTargets(document),
     includesOtherTemplates: includesOtherTemplates(document),
   };
   const findings: Finding[] = [];

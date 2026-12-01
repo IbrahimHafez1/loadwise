@@ -303,6 +303,11 @@ test('button type fix works on html text and rejects a position that is not a bu
 
 test('missing button type preserves case for HTML while respecting JSX component names', (context) => {
   const source = '<form>\n  <BuTtOn onclick="save()">Save</BuTtOn>\n</form>';
+  const original = checkTemplateFile('form.html', source);
+  assert.deepEqual(
+    original.map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [['a11y-button-missing-type', 2, 3]],
+  );
   const fix = fixFixture(context, source, 'form.html');
   assert.equal(fix?.requiresReview, true);
   const edit = fix?.edits?.[0];

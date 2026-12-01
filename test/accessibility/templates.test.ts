@@ -314,7 +314,12 @@ test('click bindings that only stop propagation are not activation handlers', ()
     ['svelte', '<div on:click>x</div>'],
   ];
   for (const [dialect, markup] of flagged) {
-    assert.deepEqual(clickableRuleIds(dialect, markup), ['a11y-clickable-non-interactive'], markup);
+    const findings = checkMarkup(templateDocument(`panel.${dialect}`, '\n  ' + markup, dialect));
+    assert.deepEqual(
+      findings.map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [['a11y-clickable-non-interactive', 2, 3]],
+      markup,
+    );
   }
 });
 
