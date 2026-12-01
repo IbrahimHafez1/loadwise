@@ -46,7 +46,10 @@ async function scanChangedFiles(
   const generated = new Set<string>();
   const skippedFiles: SkippedFile[] = [];
   targets.forEach((file, index: number) => {
-    const analysis = analyzeSource(root, file, texts[index], resolve, policy);
+    const analysis = analyzeSource(root, file, texts[index], resolve, {
+      ...policy,
+      limits: policy.limitsFor?.(file) ?? policy.limits,
+    });
     if (analysis.parseErrors !== undefined) return reportUnparsable(root, skippedFiles, file, analysis.parseErrors);
     if (analysis.generated) generated.add(file);
     for (const finding of analysis.findings) findings.push(finding);
