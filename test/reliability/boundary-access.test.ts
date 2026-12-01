@@ -169,6 +169,33 @@ test('a has check on another key does not guard the lookup', (context) => {
   assert.equal(analyze(context, body, false).findings.length, 1);
 });
 
+test('requires a present value on the path that reaches the read', (context) => {
+  const statements = [
+    'if (req.body.user) return; return req.body.user.email;',
+    'if (!req.body.user) { [1].forEach(() => { return; }); } return req.body.user.email;',
+    'if (!req.body.user) { if (flag) return; } return req.body.user.email;',
+    'if (!req.body.user) return req.body.user.email;',
+    'return req.body.user ?? req.body.user.email;',
+    'if (!req.body.user && flag) return; return req.body.user.email;',
+    'if (req.body.user === null) return; return req.body.user.email;',
+    'if (!req.body.user) { try { throw Error(); } catch {} } return req.body.user.email;',
+    'if (req.body.user == null) return; return req.body.user.email;',
+    'if (req.body.user === null || req.body.user === undefined) return; return req.body.user.email;',
+    'if (!req.body.user) { try { return; } finally {} } return req.body.user.email;',
+    'req.body.user || (req.body.user = { email: "" }); return req.body.user.email;',
+    '(registry.get("key")) || registry.set("key", { label: "" }); return registry.get("key").label;',
+    'if (req.body.user != null) {} else return; return req.body.user.email;',
+    'if (!req.body.user) { if (flag) return; else throw Error(); } return req.body.user.email;',
+    'if (!req.body.user || flag) return; return req.body.user.email;',
+  ];
+  const cases = statements.map((body, index) => `export function case${index}(req: Req, flag:boolean) { ${body} }`);
+  const { findings } = analyze(context, cases.join('\n'), false);
+  assert.deepEqual(
+    findings.map((finding) => [finding.ruleId, finding.line]),
+    cases.slice(0, 8).map((_, index) => [ruleId, prelude.split('\n').length + index]),
+  );
+});
+
 test('skips values checked by a preceding assert, invariant or assert.ok', (context) => {
   const body = [
     'declare function assert(value: unknown): void;',
@@ -410,7 +437,6 @@ test('skips reads guarded inside the same expression', (context) => {
     'export function a(req: Req) { return req.body.user?.email ?? ""; }',
     'export function b(req: Req) { return req.body.user ? req.body.user.email : ""; }',
     'export function c(req: Req) { return !req.body.user || req.body.user.email; }',
-    'export function d(req: Req) { return req.body.user ?? req.body.user.email; }',
   ].join('\n');
   assert.deepEqual(analyze(context, body, false).findings, []);
 });
@@ -449,12 +475,29 @@ test('propagates alias candidates linearly regardless of declaration order', (co
   assert.equal(analyze(context, forward, true).findings.length, 1);
   assert.equal(analyze(context, reverse, true).findings.length, 1);
 
-  const chainedAlias = [
-    'export function bad(req: Req) { const a = req.body; const b = a; const c = b; return c.nested.field; }',
-    'export function optionalSafe(req: Req) { const a = req.body; const b = a; return b?.nested.field; }',
-  ].join('\n');
-  assert.equal(analyze(context, chainedAlias, true).findings.length, 1);
+  const badSource =
+    'export function bad(req: Req) { const a = req.body; const b = a; const c = b; return c.nested.field; }';
+  const badFindings = analyze(context, badSource, true).findings;
+  assert.deepEqual(
+    badFindings.map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+    [{ ruleId: 'unguarded-boundary-access', line: prelude.split('\n').length, column: 95 }],
+  );
+  const optionalSafeSource =
+    'export function optionalSafe(req: Req) { const a = req.body; const b = a; return b?.nested.field; }';
+  assert.deepEqual(analyze(context, optionalSafeSource, true).findings, []);
 
   const lookupCase = 'export function lookup(key: string) { const row = registry.get(key); return row.label; }';
   assert.equal(analyze(context, lookupCase, false).findings.length, 1);
+});
+
+test('optional chains and nested fallback initializers prove presence on the matching paths', (context) => {
+  const source = [
+    'export function a(req: Req) { if (req.body.user?.email) return req.body.user.email; }',
+    'export function b(req: Req) { if (!req.body.user?.email) return req.body.user.email; }',
+    'export function c(req: Req, flag: boolean) { if (!req.body.user) { if (flag) req.body.user = {}; else req.body.user = {}; } return req.body.user.email; }',
+    'export function d(req: Req, flag: boolean) { if (!req.body.user) { if (flag) req.body.user = {}; } return req.body.user.email; }',
+  ].join('\n');
+  const { findings } = analyze(context, source, false);
+  const first = prelude.split('\n').length;
+  assert.deepEqual(lineCount(findings), [first + 1, first + 3]);
 });
