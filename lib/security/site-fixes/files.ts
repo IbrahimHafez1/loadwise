@@ -1,3 +1,4 @@
+import { previousNumericUser } from '../files/dockerfile.js';
 import { requireReview } from '../../performance/site-fixes/helpers.js';
 import type { FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 
@@ -7,19 +8,14 @@ function dockerfileRunsAsRootFix({ finding, text }: SiteFixInput): FixResult | u
   const lineIndex = finding.line - 1;
   if (lineIndex < 0 || lineIndex >= lines.length) return;
   const targetLine = lines[lineIndex];
-  if (/^\s*USER\s+(?:root|0)\b/i.test(targetLine)) {
-    const start = lines.slice(0, lineIndex).join('\n').length + (lineIndex > 0 ? 1 : 0);
-    return {
-      edits: [{ start, end: start + targetLine.length, text: 'USER nonroot' }],
-      note: 'Switches the final container user from `root` to `nonroot`.',
-    };
-  }
-  const cmdIndex = lines.findLastIndex((line) => /^\s*(?:CMD|ENTRYPOINT)\b/i.test(line));
-  const insertAt = cmdIndex >= 0 ? lines.slice(0, cmdIndex).join('\n').length + (cmdIndex > 0 ? 1 : 0) : text.length;
-  const prefix = insertAt === text.length && text.length > 0 && !text.endsWith('\n') ? '\n' : '';
+  const explicitRoot = /^(\s*USER[ \t]+)((?:root|0)(?::[a-z0-9_.-]+)?)[ \t]*\r?$/i.exec(targetLine);
+  if (!explicitRoot) return;
+  const user = previousNumericUser(text, finding.line);
+  if (!user) return;
+  const start = lines.slice(0, lineIndex).join('\n').length + (lineIndex > 0 ? 1 : 0) + explicitRoot[1].length;
   return {
-    edits: [{ start: insertAt, end: insertAt, text: `${prefix}USER nonroot\n` }],
-    note: 'Adds `USER nonroot` before the container entrypoint.',
+    edits: [{ start, end: start + explicitRoot[2].length, text: user }],
+    note: 'Restores the numeric USER selected earlier in the final stage.',
   };
 }
 
@@ -39,7 +35,7 @@ function dockerfileAddRemoteUrlFix({ finding, text }: SiteFixInput): FixResult |
 
 const builders: Record<string, SiteFixBuilder> = {
   'dockerfile-runs-as-root': requireReview(
-    'Ensure the `nonroot` user exists in the base image and owns any required runtime files.',
+    'Confirm the earlier UID is appropriate for runtime and can access the required files.',
     dockerfileRunsAsRootFix,
   ),
   'dockerfile-add-remote-url': requireReview(

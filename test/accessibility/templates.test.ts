@@ -317,3 +317,24 @@ test('click bindings that only stop propagation are not activation handlers', ()
     assert.deepEqual(clickableRuleIds(dialect, markup), ['a11y-clickable-non-interactive'], markup);
   }
 });
+
+test('HTML image-map areas and HTML/Vue custom buttons use native control semantics', () => {
+  const markup = '<map name="places"><area shape="rect"><area href="/rooms"><area href="/rooms" alt="Rooms"></map>';
+  assert.deepEqual(
+    missingAltFindings('map.html', markup).map(({ column }) => column),
+    [markup.indexOf('<area href') + 1],
+  );
+  for (const [file, source] of [
+    ['Page.html', '<div role="button" onclick="go()">Open</div><button onclick="go()">Open</button>'],
+    [
+      'Page.vue',
+      '<template><div role="button" tabindex="0" @click="go">Open</div><button @click="go">Open</button></template>',
+    ],
+  ]) {
+    const findings = checkTemplateFile(file, source);
+    assert.deepEqual(
+      findings.map(({ ruleId, column }) => [ruleId, column]),
+      [['a11y-clickable-non-interactive', source.indexOf('<div') + 1]],
+    );
+  }
+});

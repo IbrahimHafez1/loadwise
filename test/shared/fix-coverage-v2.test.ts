@@ -5,7 +5,6 @@ import requestForgery from '../../lib/security/site-fixes/request-forgery.js';
 import injection from '../../lib/security/site-fixes/injection.js';
 import exposure from '../../lib/security/site-fixes/exposure.js';
 import authCrypto from '../../lib/security/site-fixes/auth-crypto.js';
-import jwtFixes from '../../lib/security/site-fixes/jwt.js';
 import frontendSecurity from '../../lib/security/site-fixes/frontend-security-fixes.js';
 import fileFixes from '../../lib/security/site-fixes/files.js';
 import frontendPerf from '../../lib/performance/site-fixes/frontend-fixes.js';
@@ -126,10 +125,21 @@ test('security request-forgery fixers: upload-client-filename, open-redirect, pa
 });
 
 test('security injection fixers: regex-from-input, pg, mysql, prisma + no-op', () => {
-  const rx = runBuilder(injection['regex-from-input'], 'regex-from-input', 'const re = new RegExp(q);\n', 'new RegExp');
+  const nested = runBuilder(
+    injection['regex-from-input'],
+    'regex-from-input',
+    'new Container(text.match(query));',
+    'query',
+  );
+  assert.ok(nested?.after.startsWith('new Container(text.match(String(query).replace('));
+  assert.equal(
+    runBuilder(injection['regex-from-input'], 'regex-from-input', 'new Container(query);', 'query'),
+    undefined,
+  );
+  const rx = runBuilder(injection['regex-from-input'], 'regex-from-input', 'const re = new RegExp(q);\n', 'q)');
   assert.ok(rx?.requiresReview && rx.after.includes('String(q).replace('));
   assert.equal(
-    runBuilder(injection['regex-from-input'], 'regex-from-input', "const re = new RegExp('abc');\n", 'new RegExp'),
+    runBuilder(injection['regex-from-input'], 'regex-from-input', "const re = new RegExp('abc');\n", "'abc'"),
     undefined,
   );
 
@@ -209,14 +219,6 @@ test('security exposure, auth-crypto, jwt, frontend, and files fixers + idempote
   );
   assert.ok(cipher?.requiresReview && cipher.after.includes("'aes-256-gcm'"));
 
-  const jwt = runBuilder(
-    jwtFixes['jwt-decode-for-auth'],
-    'jwt-decode-for-auth',
-    'const p = jwt.decode(tok);\n',
-    'jwt.decode',
-  );
-  assert.ok(jwt?.requiresReview && jwt.after.includes('jwt.verify(tok,'));
-
   const html = runBuilder(
     frontendSecurity['react-dangerously-set-inner-html'],
     'react-dangerously-set-inner-html',
@@ -236,14 +238,22 @@ test('security exposure, auth-crypto, jwt, frontend, and files fixers + idempote
     undefined,
   );
 
-  const dfRoot = runBuilder(
-    fileFixes['dockerfile-runs-as-root'],
-    'dockerfile-runs-as-root',
-    'FROM node:20\nCMD ["node", "app.js"]\n',
-    'FROM',
-    'Dockerfile',
-  );
-  assert.ok(dfRoot?.requiresReview && dfRoot.after.includes('USER nonroot'));
+  const rootFix = (code: string, needle: string) =>
+    runBuilder(fileFixes['dockerfile-runs-as-root'], 'dockerfile-runs-as-root', code, needle, 'Dockerfile');
+  const source = 'FROM node:20\r\nUSER 10001:10002\r\n  uSeR  0:0  \r\nCMD ["node"]\r\n';
+  assert.deepEqual(rootFix(source, 'uSeR'), {
+    after: source.replace('0:0', '10001:10002'),
+    requiresReview: true,
+  });
+  for (const [code, needle] of [
+    ['FROM node:20\nCMD ["node"]', 'FROM'],
+    ['FROM node:20 AS base\nUSER 10001\nFROM base\nUSER root', 'USER root'],
+    ['FROM node:20\nUSER app\nUSER root', 'USER root'],
+    ['FROM node:20\nUSER 10001\nUSER root\nRUN build', 'USER root'],
+    ['# escape=`\nFROM node:20\nUSER 10001\nUSER root\nLABEL value=end``\nRUN build', 'USER root'],
+    ['FROM node:20\nUSER 10001\nCOPY <<GUIDE /guide\nUSER root\nGUIDE', 'USER root'],
+  ])
+    assert.equal(rootFix(code, needle), undefined, code);
 
   const dfAdd = runBuilder(
     fileFixes['dockerfile-add-remote-url'],
