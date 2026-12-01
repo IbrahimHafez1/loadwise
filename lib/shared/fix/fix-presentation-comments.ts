@@ -194,7 +194,7 @@ function createWhyCommentTools({
   const commentByRule = new Map<string, string | undefined>();
   // The file and original row each built fix's why-comment goes above, so fixes that share it can
   // be found.
-  const commentAnchors = new WeakMap<FindingFix, { file: string; row: number }>();
+  const commentAnchors = new WeakMap<FindingFix, Array<{ file: string; row: number }>>();
 
   // Why a fix for the rule changed the code: its fix rationale, which describes the code after the
   // fix, or else the first sentence of the rule's description. Both are site-neutral, unlike the
@@ -237,7 +237,9 @@ function createWhyCommentTools({
   }
 
   function rememberCommentRow(fix: FindingFix, file: string, row: number): void {
-    commentAnchors.set(fix, { file, row });
+    const anchors = commentAnchors.get(fix) ?? [];
+    anchors.push({ file, row });
+    commentAnchors.set(fix, anchors);
   }
 
   // `--no-comments`: the fix as it would be built without its why-comment. A fix that wrote its
@@ -281,8 +283,8 @@ function createWhyCommentTools({
     const commentedChanges = new Map<string, Set<string>>();
     for (const finding of findings) {
       const { fix } = finding;
-      const anchor = fix && commentAnchors.get(fix);
-      if (!fix || !anchor) continue;
+      const anchors = fix && commentAnchors.get(fix);
+      if (!fix || !anchors?.length) continue;
       const comment = fix.comment ?? whyComment(finding.ruleId);
       const withComment = fix.changes
         .filter((change: FixChange) => withoutComment(change.after, comment) !== change.after)
@@ -290,15 +292,26 @@ function createWhyCommentTools({
       const own = new Set(
         withoutWhyComment(fix, finding.ruleId).changes.map((change: FixChange) => JSON.stringify(change)),
       );
-      const overlapsOther = (changedRows.get(anchor.file) ?? []).some(
-        (range: ChangedRowRange) =>
-          range.finding !== finding && !own.has(range.key) && range.start <= anchor.row && anchor.row < range.end,
-      );
-      const anchorKey = anchor.file + '\0' + anchor.row;
-      const earlier = commentedChanges.get(anchorKey);
-      if (overlapsOther || (earlier && !withComment.every((change: string) => earlier.has(change))))
-        finding.fix = withoutWhyComment(fix, finding.ruleId);
-      else if (!earlier) commentedChanges.set(anchorKey, new Set(withComment));
+      let conflict = false;
+      for (const anchor of anchors) {
+        const overlapsOther = (changedRows.get(anchor.file) ?? []).some(
+          (range: ChangedRowRange) =>
+            range.finding !== finding && !own.has(range.key) && range.start <= anchor.row && anchor.row < range.end,
+        );
+        const anchorKey = anchor.file + '\0' + anchor.row;
+        const earlier = commentedChanges.get(anchorKey);
+        if (overlapsOther || (earlier && !withComment.every((change: string) => earlier.has(change)))) {
+          conflict = true;
+          break;
+        }
+      }
+      if (conflict) finding.fix = withoutWhyComment(fix, finding.ruleId);
+      else {
+        for (const anchor of anchors) {
+          const anchorKey = anchor.file + '\0' + anchor.row;
+          if (!commentedChanges.has(anchorKey)) commentedChanges.set(anchorKey, new Set(withComment));
+        }
+      }
     }
   }
 
