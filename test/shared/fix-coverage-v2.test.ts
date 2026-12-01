@@ -327,6 +327,22 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
     undefined,
   );
 
+  const awareFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  fetch('/api').then(render).catch((err) => { if (err.name === 'AbortError') return; report(err); });\n}, []);\n",
+    'fetch(',
+  );
+  assert.ok(awareFix?.after.includes('controller.abort()'));
+
+  const fulfillOnlyFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  fetch('/api').then(render);\n}, []);\n",
+    'fetch(',
+  );
+  assert.equal(fulfillOnlyFix?.requiresReview, true);
+
   const domFix = runBuilder(
     frontendPerf['dom-listener-without-cleanup'],
     'dom-listener-without-cleanup',

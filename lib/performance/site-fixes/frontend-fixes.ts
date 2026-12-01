@@ -92,6 +92,58 @@ function angularOnPushFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
+function isCancellationAwareText(text: string): boolean {
+  return /\bAbortError\b|\.aborted\b/.test(text);
+}
+
+function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: Node, sourceFile: SourceFile): boolean {
+  let current: Node = fetchCall;
+  while (current.parent && current.parent !== effectCallback) {
+    const parent = current.parent;
+    if (ts.isParenthesizedExpression(parent)) {
+      current = parent;
+      continue;
+    }
+    if (
+      ts.isPropertyAccessExpression(parent) &&
+      parent.expression === current &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent
+    ) {
+      const chainCall = parent.parent;
+      const method = parent.name.text;
+      if (
+        method === 'catch' &&
+        chainCall.arguments[0] &&
+        isCancellationAwareText(chainCall.arguments[0].getText(sourceFile))
+      )
+        return true;
+      if (
+        method === 'then' &&
+        chainCall.arguments[1] &&
+        isCancellationAwareText(chainCall.arguments[1].getText(sourceFile))
+      )
+        return true;
+      current = chainCall;
+      continue;
+    }
+    if (ts.isAwaitExpression(parent)) {
+      let child: Node = parent;
+      for (
+        let ancestorNode: Node | undefined = parent.parent;
+        ancestorNode && ancestorNode !== effectCallback;
+        child = ancestorNode, ancestorNode = ancestorNode.parent
+      ) {
+        if (ts.isTryStatement(ancestorNode) && ancestorNode.tryBlock === child && ancestorNode.catchClause) {
+          if (isCancellationAwareText(ancestorNode.catchClause.block.getText(sourceFile))) return true;
+        }
+      }
+    }
+    break;
+  }
+  return false;
+}
+
 function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile || text === undefined) return;
   const fetchCall = calleeCall(node);
@@ -126,9 +178,13 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   }
   const closeBrace = callback.body.end - 1;
   edits.push({ start: closeBrace, end: closeBrace, text: `  return () => ${controller}.abort();\n` });
+  const cancellationAware = hasCancellationAwareHandler(fetchCall, callback, sourceFile);
   return {
     edits,
-    note: 'Creates an `AbortController`, passes `controller.signal` to `fetch()`, and aborts on unmount.',
+    ...(cancellationAware ? {} : { requiresReview: true }),
+    note: cancellationAware
+      ? 'Creates an `AbortController`, passes `controller.signal` to `fetch()`, and aborts on unmount.'
+      : 'Creates an `AbortController`, passes `controller.signal` to `fetch()`, and aborts on unmount. Aborting rejects with `AbortError`; verify rejection handling so unmount does not trigger unhandled rejections.',
   };
 }
 
