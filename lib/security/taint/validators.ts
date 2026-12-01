@@ -437,29 +437,41 @@ function baseShape(
   }
 }
 
-// These Joi methods share one output flag. The outermost setting takes precedence over
-// earlier calls and the value constraints applied during validation.
-function joiOutputShape(node: Node, checker: CheckerAdapter): SchemaShape | undefined {
+const joiOutputMethods = new Set(['strip', 'raw', 'result']);
+const joiConversionMethods = new Set(['strict', 'prefs', 'preferences', 'options']);
+
+function lastSchemaSetting(node: Node, methods: ReadonlySet<string>, checker: CheckerAdapter) {
   let current = schemaExpression(node, checker);
   for (let depth = 0; current && ts.isCallExpression(current) && depth < maxSchemaDepth; depth++) {
     const callee = ts.skipOuterExpressions(current.expression);
     if (!ts.isPropertyAccessExpression(callee)) return;
-    const method = callee.name.text;
-    if (method === 'strip' || method === 'raw' || method === 'result') {
-      if (chainLibrary(callee.expression, checker) !== 'joi') return;
-      const argument = current.arguments[0] && ts.skipOuterExpressions(current.arguments[0]);
-      if (method === 'result')
-        return { kind: argument && ts.isStringLiteralLike(argument) && argument.text === 'strip' ? 'closed' : 'open' };
-      if (argument?.kind === ts.SyntaxKind.FalseKeyword) return;
-      if (method === 'raw') return { kind: 'open' };
-      return !argument || argument.kind === ts.SyntaxKind.TrueKeyword ? { kind: 'closed' } : undefined;
-    }
+    const name = callee.name.text;
+    if (methods.has(name))
+      return { name, argument: current.arguments[0] && ts.skipOuterExpressions(current.arguments[0]) };
     current = schemaExpression(callee.expression, checker);
   }
 }
 
+// These Joi methods share one output flag. Raw input satisfies a closed scalar constraint only
+// when conversion was disabled; it can otherwise differ from the validated value.
 function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShape | undefined {
-  return joiOutputShape(node, checker) ?? schemaValueShape(node, checker, depth);
+  const shape = schemaValueShape(node, checker, depth);
+  if (chainLibrary(node, checker) !== 'joi') return shape;
+  const setting = lastSchemaSetting(node, joiOutputMethods, checker);
+  if (!setting) return shape;
+  const { name, argument } = setting;
+  if (name === 'result' && argument && ts.isStringLiteralLike(argument) && argument.text === 'strip')
+    return { kind: 'closed' };
+  if (name !== 'result' && argument?.kind === ts.SyntaxKind.FalseKeyword) return shape;
+  if (name === 'strip') return !argument || argument.kind === ts.SyntaxKind.TrueKeyword ? { kind: 'closed' } : shape;
+  const conversion = lastSchemaSetting(node, joiConversionMethods, checker);
+  if (
+    shape?.kind === 'closed' &&
+    conversion?.name === 'strict' &&
+    (!conversion.argument || conversion.argument.kind === ts.SyntaxKind.TrueKeyword)
+  )
+    return shape;
+  return { kind: 'open' };
 }
 
 // { kind: 'open' }, { kind: 'closed' }, { kind: 'object', fields }, or undefined when the schema is

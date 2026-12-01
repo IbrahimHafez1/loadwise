@@ -3,7 +3,7 @@
 // installed types.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withContext, sinkArgument, localFiles, stubs } from './helpers.js';
+import { lintBothWays, withContext, sinkArgument, localFiles, stubs } from './helpers.js';
 import type { SourceFile } from 'typescript';
 import type { SecurityRuleContext, SinkKind } from '../../lib/shared/types.js';
 
@@ -196,6 +196,29 @@ test('recognized parsers retain unconstrained outputs and distinguish known fiel
   const transformed = 'z.string().transform(text => text.trim()).safeParse(req.body.label)';
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.data);`), schemaFiles), 'req.body.label');
   assert.equal(tracedLabel(expressRoute('', `sink(${transformed}.success);`), schemaFiles), null);
+});
+
+test('schema output metadata is independent of payload fields and raw numeric validation respects strict mode', () => {
+  const parsed = 'z.object({ success: z.string() }).transform(item => item).safeParse({success: req.body.success})';
+  const trace = (body: string) => tracedLabel(expressRoute('', body), schemaFiles);
+  assert.equal(trace(`sink(${parsed}.success);`), null);
+  assert.equal(trace(`sink(${parsed}.data.success);`), 'req.body.success');
+  assert.equal(trace(`const {success} = ${parsed}; sink(success);`), null);
+  assert.equal(trace(`const {data: { success }} = ${parsed}; sink(success);`), 'req.body.success');
+  assert.equal(trace('sink(await Joi.number().strict().raw().validateAsync(req.body.count));'), null);
+  assert.equal(trace('sink(await Joi.number().raw().validateAsync(req.body.count));'), 'req.body.count');
+});
+
+test('a rule reports the location of a request value preserved by a schema transform', () => {
+  const check = (schema: string) =>
+    lintBothWays(
+      expressRoute("import { exec } from 'node:child_process';", `exec(${schema}.parse(req.body.label));`),
+      schemaFiles,
+    )
+      .typed.filter(({ ruleId }) => ruleId === 'command-injection')
+      .map(({ ruleId, line }) => [ruleId, line]);
+  assert.deepEqual(check('z.string().transform(value => value.trim())'), [['command-injection', 9]]);
+  assert.deepEqual(check('z.number()'), []);
 });
 
 test('a schema imported from a project file is read the same way', () => {

@@ -244,6 +244,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (name === 'length') return;
     const receiver = next(expression.expression);
     if (!receiver) return;
+    if (receiver.wrapper) return withStep(fieldOf(receiver, name, state.sinkKind), expression);
     if (receiver.objectFields) return withStep(objectField(receiver, name), expression);
     if (receiver.container) {
       const field =
@@ -408,7 +409,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
               steps: [...result.steps, step(element)],
             }
           : { ...result, container: field };
-      } else if (result.objectFields) result = name === null ? result : objectField(result, name);
+      } else if (result.objectFields && !result.wrapper) result = objectField(result, name);
       else result = boundField(result, name, state.sinkKind);
     }
     return withStep(result, element);
