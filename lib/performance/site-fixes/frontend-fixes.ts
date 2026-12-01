@@ -9,6 +9,7 @@ import {
   addOptionsArgument,
   addProperty,
 } from './helpers.js';
+import { listenerCapture } from '../frontend/effect-cleanup.js';
 import type { CallExpression, Expression, ImportSpecifier, Node, SourceFile } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -149,6 +150,14 @@ function isCancellationSafeBody(node: Node, sourceFile: SourceFile): boolean {
   return false;
 }
 
+// A safe catch only covers the chain when nothing chained after it can reject on the fulfilled
+// `undefined` it produces.
+function isTerminalChainCall(chainCall: Node): boolean {
+  let current = chainCall;
+  while (current.parent && ts.isParenthesizedExpression(current.parent)) current = current.parent;
+  return !(ts.isPropertyAccessExpression(current.parent) && current.parent.expression === current);
+}
+
 function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: Node, sourceFile: SourceFile): boolean {
   let current: Node = fetchCall;
   while (current.parent && current.parent !== effectCallback) {
@@ -168,13 +177,15 @@ function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: 
       if (
         method === 'catch' &&
         chainCall.arguments[0] &&
-        isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[0]), sourceFile)
+        isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[0]), sourceFile) &&
+        isTerminalChainCall(chainCall)
       )
         return true;
       if (
         method === 'then' &&
         chainCall.arguments[1] &&
-        isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[1]), sourceFile)
+        isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[1]), sourceFile) &&
+        isTerminalChainCall(chainCall)
       )
         return true;
       current = chainCall;
@@ -189,7 +200,8 @@ function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: 
       ) {
         if (ts.isFunctionLike(ancestorNode)) break;
         if (ts.isTryStatement(ancestorNode) && ancestorNode.tryBlock === child && ancestorNode.catchClause) {
-          if (isCancellationSafeBody(ancestorNode.catchClause, sourceFile)) return true;
+          // An intervening catch may rewrap the error, so the outer catch no longer sees AbortError.
+          return isCancellationSafeBody(ancestorNode.catchClause, sourceFile);
         }
       }
     }
@@ -242,13 +254,29 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   };
 }
 
+function containsReturn(node: Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  return ts.isReturnStatement(node) || (ts.forEachChild(node, (child) => containsReturn(child) || undefined) ?? false);
+}
+
 function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile) return;
   const call = calleeCall(node);
   if (!call || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'addEventListener')
     return;
   const [eventArg, handlerArg] = call.arguments;
-  if (!eventArg || !handlerArg || !ts.isIdentifier(handlerArg)) return;
+  const target = call.expression.expression;
+  if (
+    !eventArg ||
+    !ts.isStringLiteralLike(eventArg) ||
+    !handlerArg ||
+    !ts.isIdentifier(handlerArg) ||
+    !ts.isIdentifier(target) ||
+    !['window', 'document', 'globalThis'].includes(target.text)
+  )
+    return;
+  const capture = listenerCapture(call.arguments[2]);
+  if (capture === undefined) return;
   const effectCall = ts.findAncestor(
     call,
     (candidate): candidate is CallExpression =>
@@ -259,7 +287,12 @@ function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | 
   const callback = effectCall?.arguments[0];
   if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body))
     return;
-  if (callback.body.statements.some(ts.isReturnStatement)) return;
+  if (
+    !ts.isExpressionStatement(call.parent) ||
+    call.parent.parent !== callback.body ||
+    callback.body.statements.some(containsReturn)
+  )
+    return;
   const receiver = call.expression.expression.getText(sourceFile);
   const closeBrace = callback.body.end - 1;
   return {
@@ -267,7 +300,7 @@ function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | 
       {
         start: closeBrace,
         end: closeBrace,
-        text: `  return () => ${receiver}.removeEventListener(${eventArg.getText(sourceFile)}, ${handlerArg.text});\n`,
+        text: `  return () => ${receiver}.removeEventListener(${eventArg.getText(sourceFile)}, ${handlerArg.text}${capture ? ', true' : ''});\n`,
       },
     ],
     note: 'Adds a cleanup function that calls `removeEventListener` on unmount.',
