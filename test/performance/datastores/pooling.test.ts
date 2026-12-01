@@ -339,3 +339,33 @@ test('a required module that is not a default-exporting client stays quiet when 
     [],
   );
 });
+
+test('requires persistent storage before treating pool initialization as cached', () => {
+  const repeated = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      'for (const opts of [{}, {}]) {',
+      '  const a = opts.pool ?? new Pool();',
+      '  let local; local ??= new Pool();',
+      '  let guard; if (!guard) guard = new Pool();',
+      '  void [a, local, guard];',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    repeated.map(({ ruleId, line }) => [ruleId, line]),
+    [3, 4, 5].map((line) => ['pool-created-per-request-or-item', line]),
+  );
+
+  const persistent = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      'let modulePool;',
+      'for (const req of [1, 2]) {',
+      '  modulePool ??= new Pool();',
+      '  void [req, modulePool];',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(persistent, []);
+});
