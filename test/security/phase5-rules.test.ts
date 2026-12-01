@@ -95,11 +95,14 @@ test('redirect checks use each bound HTTP client’s option slot and redirect po
     '  got({url});',
     '  got(url, {maxRedirects:0});',
     '  got(url, {maxRedirects:1});',
+    '  got({url}, {followRedirect:false});',
+    '  got({url}, {followRedirect:true});',
+    '  got({url, followRedirect:false}, {followRedirect:true});',
     '});',
   ].join('\n');
   assert.deepEqual(
     scan(source, 'ssrf-redirect-bypass').map(({ line }) => line),
-    [4, 6, 8, 11, 12, 14, 16, 18],
+    [4, 6, 8, 11, 12, 14, 16, 18, 20, 21],
   );
   assert.deepEqual(
     scan(

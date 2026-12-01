@@ -65,20 +65,26 @@ export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRul
   const url = configFirst ? option(first, 'url') : first;
   if (!url || ts.isStringLiteralLike(url)) return;
   const index = target.client === 'axios' && axiosBodyMethods.has(target.method) ? 2 : 1;
-  const config = configFirst ? first : call.arguments[index] && unwrapExpression(call.arguments[index]);
-  if (config && ts.isObjectLiteralExpression(config)) {
-    const key = target.client === 'axios' ? 'maxRedirects' : target.client === 'got' ? 'followRedirect' : 'redirect';
-    const value = scalar(option(config, key), context);
-    const gotBudget = target.client === 'got' ? scalar(option(config, 'maxRedirects'), context) : undefined;
-    if (
-      (value &&
-        ((target.client === 'axios' && ts.isNumericLiteral(value) && Number(value.text) === 0) ||
-          (target.client === 'got' && value.kind === ts.SyntaxKind.FalseKeyword) ||
-          (target.client === 'fetch' && ts.isStringLiteralLike(value) && ['manual', 'error'].includes(value.text)))) ||
-      (gotBudget && ts.isNumericLiteral(gotBudget) && Number(gotBudget.text) === 0)
-    )
-      return;
-  }
+  const secondArgument = call.arguments[configFirst && target.client === 'got' ? 1 : index];
+  // Got merges the second options object after the first, so it takes precedence.
+  const configs = [secondArgument && unwrapExpression(secondArgument), configFirst ? first : undefined];
+  const setting = (key: string) => {
+    for (const config of configs) {
+      const value = config && ts.isObjectLiteralExpression(config) ? option(config, key) : undefined;
+      if (value) return scalar(value, context);
+    }
+  };
+  const key = target.client === 'axios' ? 'maxRedirects' : target.client === 'got' ? 'followRedirect' : 'redirect';
+  const value = setting(key);
+  const gotBudget = target.client === 'got' ? setting('maxRedirects') : undefined;
+  if (
+    (value &&
+      ((target.client === 'axios' && ts.isNumericLiteral(value) && Number(value.text) === 0) ||
+        (target.client === 'got' && value.kind === ts.SyntaxKind.FalseKeyword) ||
+        (target.client === 'fetch' && ts.isStringLiteralLike(value) && ['manual', 'error'].includes(value.text)))) ||
+    (gotBudget && ts.isNumericLiteral(gotBudget) && Number(gotBudget.text) === 0)
+  )
+    return;
   const trace = context.taint.trace(url, 'url');
   if (!trace) return;
   context.report(
