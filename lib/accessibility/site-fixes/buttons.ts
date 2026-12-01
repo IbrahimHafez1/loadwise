@@ -21,7 +21,10 @@ function buttonTypeFix({ finding, text, load }: SiteFixInput): FixResult | undef
   const source = text ?? (typeof file === 'string' ? load(file)?.text : undefined);
   if (source === undefined) return;
   const start = offsetOf(source, line, column);
-  if (start === undefined || !source.startsWith(buttonTagOpening, start)) return;
+  if (start === undefined) return;
+  const opening = source.slice(start, start + buttonTagOpening.length);
+  const isHtml = typeof file === 'string' && /\.html?$/i.test(file);
+  if ((isHtml ? opening.toLowerCase() : opening) !== buttonTagOpening) return;
   const tagNameEnd = start + buttonTagOpening.length;
   if (tagNameCharacter.test(source.charAt(tagNameEnd))) return;
   return {
