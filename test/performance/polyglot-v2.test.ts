@@ -162,5 +162,8 @@ test('regression: python-unbounded-comprehension catches sum with positional or 
       { ruleId: 'python-unbounded-comprehension', line: 9 },
     ],
   );
-  assert.match(result.findings[3].message, /does not depend on or affect the iterated data/);
+  assert.match(
+    result.findings[3].message,
+    /does not affect the iterated data or any other state the comprehension reads/,
+  );
 });
