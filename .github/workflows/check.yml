@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -21,24 +22,51 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      build-vsix: ${{ steps.vsix.outputs.build }}
+      build-vsix: ${{ steps.scope.outputs.build-vsix }}
+      full-matrix: ${{ steps.scope.outputs.full-matrix }}
+      docs-only: ${{ steps.scope.outputs.docs-only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      - name: Select editor package checks
-        id: vsix
+      - name: Select pull request check scope
+        id: scope
+        env:
+          HAS_FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          # Only skip pull requests whose entire diff is outside the VSIX inventory.
-          # Unknown paths and unavailable merge parents take the full build path.
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
-            git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)docs/**' ':(exclude)changes/**' \
-              ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' ':(exclude)SECURITY.md' \
-              ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md'; then
-            echo "build=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Documentation-only changes; skipping the VSIX matrix."
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            echo "docs-only=false" >> "$GITHUB_OUTPUT"
+            echo "build-vsix=true" >> "$GITHUB_OUTPUT"
+            echo "full-matrix=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)docs/**' ':(exclude)changes/**' \
+            ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' ':(exclude)SECURITY.md' \
+            ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)README.md'; then
+            echo "docs-only=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Documentation-only changes; skipping native-engine, compat, macOS, and VSIX matrices."
           else
-            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "docs-only=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- \
+            editor/ lib/editor/ package.json package-lock.json ':(top,glob)tsconfig*.json' \
+            bin/ scripts/ .github/workflows/check.yml .github/workflows/editor-package.yml \
+            .github/scripts/smoke-editor-package.mjs; then
+            echo "build-vsix=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build-vsix=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- \
+            .github/ editor/ hooks/ bin/ package.json package-lock.json ':(top,glob)tsconfig*.json' \
+            scripts/ plugin/ polyglot/ lib/editor/ lib/shared/system/ \
+            lib/shared/analysis/scan-cache.ts lib/maintainability/cli/changed-lines.ts; then
+            echo "full-matrix=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "full-matrix=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Scoped PR run; skipping Windows, macOS, and Node 22 matrices (add 'full-ci' label to force)."
           fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -49,24 +77,61 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
 
-  # Both supported Node versions run on Linux. Windows exercises its platform-specific behavior on Node 24.
+  # Fast PR baseline: Ubuntu + Node 24 shards run on every push and pull request.
   check:
+    name: tests (ubuntu-latest, node 24, shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ matrix.shard == 1 && 2 || 1 }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: build
+        run: npm run build
+      - name: Smoke-test the installed tarball
+        if: matrix.shard == 1
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json ':(top,glob)tsconfig*.json' \
+              scripts/pack-smoke.ts .github/workflows/check.yml bin/ lib/performance/vendor/ plugin/ polyglot/; then
+            echo "::notice::No packaging inputs changed; skipping the package smoke test."
+          else
+            node dist/scripts/pack-smoke.js
+          fi
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
+
+  # Node 22 and Windows run on main pushes and on OS/packaging/CI-sensitive PRs (or with the `full-ci` label).
+  check-compat:
     name: tests (${{ matrix.os }}, node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
+    needs: lint
+    if: needs.lint.outputs.full-matrix != 'false'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        node: [22, 24]
-        shard: [1, 2, 3]
-        exclude:
-          - os: windows-latest
-            node: 22
+        include:
+          - { os: ubuntu-latest, node: 22, shard: 1 }
+          - { os: ubuntu-latest, node: 22, shard: 2 }
+          - { os: ubuntu-latest, node: 22, shard: 3 }
+          - { os: windows-latest, node: 24, shard: 1 }
+          - { os: windows-latest, node: 24, shard: 2 }
+          - { os: windows-latest, node: 24, shard: 3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ matrix.node == 24 && matrix.shard == 1 && 2 || 1 }}
+          fetch-depth: ${{ matrix.os == 'windows-latest' && matrix.shard == 1 && 2 || 1 }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
@@ -75,7 +140,7 @@ jobs:
       - id: build
         run: npm run build
       - name: Smoke-test the installed tarball
-        if: matrix.node == 24 && matrix.shard == 1
+        if: matrix.os == 'windows-latest' && matrix.shard == 1
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
@@ -91,6 +156,8 @@ jobs:
   # Each macOS runner covers a shard of both engines from the same checkout and build.
   macos:
     name: tests (macos-latest, node 24, shard ${{ matrix.shard }}/2)
+    needs: lint
+    if: needs.lint.outputs.full-matrix != 'false'
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -118,6 +185,8 @@ jobs:
 
   native-engine:
     name: performance tests on the native engine
+    needs: lint
+    if: needs.lint.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -146,7 +215,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [lint, check, macos, native-engine, editor-package]
+    needs: [lint, check, check-compat, macos, native-engine, editor-package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -156,9 +225,18 @@ jobs:
         run: |
           node <<'NODE'
           const results = JSON.parse(process.env.RESULTS);
-          const skipEditor = results.lint.outputs['build-vsix'] === 'false';
+          const outputs = results.lint.outputs ?? {};
+          const skipEditor = outputs['build-vsix'] === 'false';
+          const skipFullMatrix = outputs['full-matrix'] === 'false';
+          const skipNative = outputs['docs-only'] === 'true';
+          const skippedWhen = {
+            'editor-package': skipEditor,
+            'check-compat': skipFullMatrix,
+            macos: skipFullMatrix,
+            'native-engine': skipNative,
+          };
           for (const [job, { result }] of Object.entries(results)) {
-            const expected = job === 'editor-package' && skipEditor ? 'skipped' : 'success';
+            const expected = skippedWhen[job] ? 'skipped' : 'success';
             if (result !== expected) throw new Error(`${job}: expected ${expected}, received ${result}`);
           }
           NODE
