@@ -1,8 +1,14 @@
 // path-traversal: a file-system path built from request data.
 import { ts } from '../../performance/engine/compiler.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
-import { strip, hasProperty, isResponseReceiver, hopReason, isContainedPath, isProjectValidated } from './shared.js';
-import type { CallExpression, Expression } from 'typescript';
+import {
+  constInitializer,
+  effectiveProperty,
+  staticNullish,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
+import { strip, isResponseReceiver, hopReason, isContainedPath, isProjectValidated } from './shared.js';
+import type { CallExpression, Expression, ObjectLiteralExpression } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
 
 const ruleId = 'path-traversal';
@@ -59,8 +65,88 @@ function baseName(name: string | undefined) {
   return name?.endsWith('Sync') ? name.slice(0, -4) : name;
 }
 
+function optionsObject(argument: Expression, context: SecurityRuleContext): ObjectLiteralExpression | undefined {
+  let current = unwrapExpression(argument);
+  for (let depth = 0; depth < 4 && ts.isIdentifier(current); depth++) {
+    const initializer = constInitializer(current, context.checker);
+    if (!initializer) return;
+    current = initializer;
+  }
+  return ts.isObjectLiteralExpression(current) ? current : undefined;
+}
+
+function isStaticPathSource(node: Expression, context: SecurityRuleContext, depth = 0): boolean {
+  if (depth >= 4) return false;
+  const value = unwrapExpression(node);
+  if (ts.isStringLiteralLike(value)) return depth > 0 || value.text.trim().length > 0;
+  if (ts.isTemplateExpression(value))
+    return value.templateSpans.every((span) => isStaticPathSource(span.expression, context, depth + 1));
+  if (ts.isIdentifier(value)) {
+    if (value.text === '__dirname' || value.text === '__filename') return true;
+    const initializer = constInitializer(value, context.checker);
+    return initializer !== undefined && isStaticPathSource(initializer, context, depth + 1);
+  }
+  if (
+    ts.isPropertyAccessExpression(value) &&
+    value.name.text === 'dirname' &&
+    ts.isMetaProperty(unwrapExpression(value.expression))
+  ) {
+    return true;
+  }
+  if (ts.isCallExpression(value)) {
+    const callee = unwrapExpression(value.expression);
+    if (
+      ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      callee.expression.text === 'process' &&
+      callee.name.text === 'cwd' &&
+      value.arguments.length === 0
+    ) {
+      return true;
+    }
+    const library = context.libraryCall(value);
+    if (
+      library?.module === 'path' &&
+      (library.method === 'join' ||
+        library.method === 'resolve' ||
+        library.exported === 'join' ||
+        library.exported === 'resolve') &&
+      value.arguments.length > 0
+    ) {
+      return value.arguments.every((argument) => isStaticPathSource(argument, context, depth + 1));
+    }
+  }
+  return false;
+}
+
+function responseRootEvaluation(
+  call: CallExpression,
+  context: SecurityRuleContext,
+): { confined: boolean; rootValue?: Expression } {
+  let rootValue: Expression | undefined;
+  for (const argument of call.arguments.slice(1)) {
+    const options = optionsObject(argument, context);
+    if (!options) continue;
+    const property = effectiveProperty(options, 'root', { guardSpreadGetters: true });
+    if (property === undefined || property === 'unknown') return { confined: false };
+    const value: Expression | undefined = ts.isPropertyAssignment(property)
+      ? property.initializer
+      : ts.isShorthandPropertyAssignment(property)
+        ? property.name
+        : undefined;
+    if (!value) return { confined: false };
+    rootValue = value;
+  }
+  if (!rootValue) return { confined: false };
+  const unwrapped = unwrapExpression(rootValue);
+  const resolved = ts.isIdentifier(unwrapped) ? (constInitializer(unwrapped, context.checker) ?? unwrapped) : unwrapped;
+  if (staticNullish(resolved, context.checker)) return { confined: false };
+  if (context.taint.trace(rootValue, 'path')) return { confined: false, rootValue };
+  return isStaticPathSource(rootValue, context) ? { confined: true } : { confined: false, rootValue };
+}
+
 // The path arguments of an fs call, or of `res.sendFile` / `res.download` / `res.render` without a
-// `root` option.
+// trusted static `root` option.
 function pathArguments(call: CallExpression, context: SecurityRuleContext): readonly Expression[] {
   if (!call.arguments.length) return [];
   const callee = strip(call.expression);
@@ -68,10 +154,10 @@ function pathArguments(call: CallExpression, context: SecurityRuleContext): read
     const method = callee.name.text;
     if (method === 'render') return call.arguments.slice(0, 1);
     if (method !== 'sendFile' && method !== 'download') return [];
-    // `send` rejects `..` above `root`, so a root option makes the name safe.
-    return call.arguments.slice(1).some((argument: Expression) => hasProperty(argument, 'root'))
-      ? []
-      : call.arguments.slice(0, 1);
+    // `send` rejects `..` above `root`, so a trusted static root option makes the name safe.
+    const root = responseRootEvaluation(call, context);
+    if (root.confined) return [];
+    return root.rootValue ? [call.arguments[0], root.rootValue] : call.arguments.slice(0, 1);
   }
   if (ts.isPropertyAccessExpression(callee)) {
     const base = baseName(callee.name.text);

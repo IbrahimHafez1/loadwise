@@ -530,6 +530,7 @@ export {
   resolveRequiredModule,
   staticFalsy,
   staticMemberName,
+  staticNullish,
   staticPropertyName,
   symbolOf,
   unwrapExpression,

@@ -139,6 +139,28 @@ test('basename, a containment check, a root option and server paths are not repo
     1,
   );
   assert.equal(findings(expressRoute("res.sendFile(req.params.name, { root: 'public' });")).length, 0);
+  assert.equal(
+    findings(
+      expressRoute(
+        "const opts = { root: path.join(import.meta.dirname, 'public') }; res.sendFile(req.params.name, opts);",
+      ),
+    ).length,
+    0,
+  );
+  assert.equal(findings(expressRoute("res.download(req.params.name, 'report.pdf', { root: 'public' });")).length, 0);
+  assert.equal(findings(expressRoute('res.sendFile(req.params.name, { root: undefined });')).length, 1);
+  assert.equal(findings(expressRoute("res.sendFile(req.params.name, { root: 'public', root: undefined });")).length, 1);
+  assert.equal(findings(expressRoute('res.sendFile(req.params.name, { root: req.query.dir });')).length, 1);
+  assert.equal(findings(expressRoute("res.sendFile('index.html', { root: req.query.dir });")).length, 1);
+  assert.equal(
+    findings(
+      expressRoute(
+        "res.sendFile(req.params.name, { ...req.body, root: 'public' }); res.sendFile(req.params.name, { root: 'public', ...req.body });",
+      ),
+    ).length,
+    1,
+  );
+  assert.equal(findings(expressRoute("res.json({ root: 'public', name: req.params.name });")).length, 0);
   assert.equal(findings(expressRoute("await readFile(path.join('/srv', String(Number(req.params.name))));")).length, 0);
   assert.equal(findings(expressRoute("await readFile(path.join('/srv', req.user.id));")).length, 0);
   assert.equal(findings(expressRoute('storage.download(req.params.name);', 'declare const storage: any;')).length, 0);
