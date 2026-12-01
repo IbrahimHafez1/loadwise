@@ -169,12 +169,24 @@ function findExpireInSubtree(
 }
 
 function unconditionalExit(statement: Node): boolean {
-  return (
+  if (
     ts.isReturnStatement(statement) ||
     ts.isThrowStatement(statement) ||
     ts.isBreakStatement(statement) ||
     ts.isContinueStatement(statement)
-  );
+  ) {
+    return true;
+  }
+  if (ts.isBlock(statement)) return statement.statements.some(unconditionalExit);
+  if (ts.isIfStatement(statement)) {
+    return (
+      statement.elseStatement !== undefined &&
+      unconditionalExit(statement.thenStatement) &&
+      unconditionalExit(statement.elseStatement)
+    );
+  }
+  if (ts.isLabeledStatement(statement)) return unconditionalExit(statement.statement);
+  return false;
 }
 
 // The first `expire`-family call reachable after `counter` on the same execution path, on the same
