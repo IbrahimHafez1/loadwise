@@ -2,7 +2,7 @@
 // table rewrites.
 import { quoteIdentifier } from '../migrations/operations.js';
 import { mysqlOptionTokens, parseMysqlStatements, tokenizeRange } from '../sql/mysql-tokens.js';
-import { ts, ancestor, insertLinesBefore } from './helpers.js';
+import { ts, ancestor, enclosingStatement, insertLinesBefore, lineStart } from './helpers.js';
 import {
   IDENT,
   alterParts,
@@ -149,24 +149,36 @@ function upFunction(node: Node): BlockBodyFunction | undefined {
 
 function lockTimeoutInCode(context: MigrationContext): FixResult | undefined {
   const receiver = LOCK_TIMEOUT_RECEIVERS[context.framework];
-  const fn = context.node && upFunction(context.node);
-  if (!receiver || !fn) return;
-  const first = fn.body.statements[0];
+  if (!receiver || !context.node) return;
+  const fn = upFunction(context.node);
+  if (!fn) return;
+  const target = enclosingStatement(context.node);
   const parameter = fn.parameters[0]?.name;
   const isAsync = (ts.getModifiers(fn) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
-  if (!first || !parameter || !ts.isIdentifier(parameter) || !isAsync) return;
+  if (
+    !target ||
+    target.parent !== fn.body ||
+    !ts.isExpressionStatement(target) ||
+    !parameter ||
+    !ts.isIdentifier(parameter) ||
+    !isAsync
+  )
+    return;
+  const statement = `await ${parameter.text}${receiver}("${LOCK_TIMEOUT_SQL}");`;
+  const start = target.getStart();
+  const inline = Boolean(context.text.slice(lineStart(context.text, start), start).trim());
   return {
-    edits: [insertLinesBefore(first, [`await ${parameter.text}${receiver}("${LOCK_TIMEOUT_SQL}");`])],
-    note: 'Skip this if the migration runner already sets `lock_timeout` on its connection. Retry the migration when it times out.',
+    edits: [inline ? { start, end: start, text: statement + ' ' } : insertLinesBefore(target, [statement])],
+    note: 'Verify the effective `lock_timeout` on the DDL connection. Retry the migration when it times out.',
   };
 }
 
 export function missingLockTimeout(context: MigrationContext): FixResult | undefined {
-  if (context.sourceFile) return lockTimeoutInCode(context);
+  if (context.sourceFile && context.statements.length <= 1) return lockTimeoutInCode(context);
   if (!context.statement) return;
   return place(context, {
     sqls: [LOCK_TIMEOUT_SQL, context.statement.sql],
-    note: 'Skip this if the migration runner already sets `lock_timeout` on its connection. Retry the migration when it times out.',
+    note: 'Verify the effective `lock_timeout` on the DDL connection. Retry the migration when it times out.',
   });
 }
 
