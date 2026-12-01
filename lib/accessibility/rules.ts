@@ -4,17 +4,14 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText, walkElements } from './markup.js';
+import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
-interface RuleContext {
+import { formAndLabelTargets, formMayDisableAutocomplete } from './form-context.js';
+import type { FormContext } from './form-context.js';
+
+interface RuleContext extends FormContext {
   document: MarkupDocument;
-  /** The enclosing elements, outermost first. */
-  ancestors: readonly MarkupElement[];
-  /** Static ids that a label's `for` points at. */
-  labelledIds: ReadonlySet<string>;
-  /** A label with a computed `for` may point at any control. */
-  hasDynamicLabelFor: boolean;
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
 }
@@ -449,7 +446,7 @@ function viewportDirectives(content: string): Map<string, string> {
 
 function zoomRestriction(directives: ReadonlyMap<string, string>): string | undefined {
   const userScalable = directives.get('user-scalable');
-  if (userScalable === 'no' || userScalable === '0') return `user-scalable=${userScalable}`;
+  if (userScalable === 'no' || userScalable === '0' || userScalable === 'false') return `user-scalable=${userScalable}`;
   const maximumScaleText = directives.get('maximum-scale');
   const maximumScale = maximumScaleText === undefined ? Number.NaN : Number.parseFloat(maximumScaleText);
   if (maximumScale < minimumZoomLimit) return `maximum-scale=${maximumScaleText}`;
@@ -548,16 +545,18 @@ function isPersonalDataInput(element: MarkupElement): boolean {
   return hasPersonalDataName(element);
 }
 
-const inputMissingAutocomplete: ElementRule = (element, { document }) => {
+const inputMissingAutocomplete: ElementRule = (element, context) => {
   if (element.tagName !== 'input' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
-  if (hasAttribute(element, 'autocomplete') || hasAttribute(element, 'hidden')) return [];
+  const autocomplete = attributeNamed(element, 'autocomplete');
+  if (autocomplete?.value.kind === 'dynamic' || autocomplete?.value.text.trim() || hasAttribute(element, 'hidden'))
+    return [];
   if (hasAttribute(element, 'disabled') || hasAttribute(element, 'readonly')) return [];
   // A field that already holds a value edits existing data, such as a settings or admin form, not the visitor's own details.
   if (hasExistingValue(element)) return [];
-  if (!isPersonalDataInput(element)) return [];
+  if (!isPersonalDataInput(element) || formMayDisableAutocomplete(element, context)) return [];
   return [
     finding(
-      document,
+      context.document,
       element,
       'a11y-input-missing-autocomplete',
       'This input asks for personal data but has no autocomplete, so browsers and assistive technology cannot fill it in for people who find typing hard. Add autocomplete with the matching token, such as autocomplete="email".',
@@ -580,22 +579,6 @@ const elementRules: readonly ElementRule[] = [
   mediaAutoplay,
   inputMissingAutocomplete,
 ];
-
-function isLabelLike(element: MarkupElement): boolean {
-  return element.tagName === 'label' || !element.isIntrinsic;
-}
-
-// Labels of components count too: a `<Label htmlFor="x">` names the control with that id just as a `<label>` does.
-function labelTargets(document: MarkupDocument): { labelledIds: Set<string>; hasDynamicLabelFor: boolean } {
-  const labelledIds = new Set<string>();
-  let hasDynamicLabelFor = false;
-  for (const element of walkElements(document.roots)) {
-    const target = isLabelLike(element) ? attributeNamed(element, 'for') : undefined;
-    if (target?.value.kind === 'static') labelledIds.add(target.value.text);
-    else if (target) hasDynamicLabelFor = true;
-  }
-  return { labelledIds, hasDynamicLabelFor };
-}
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {
@@ -686,7 +669,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
   const context: RuleContext = {
     document,
     ancestors: stack,
-    ...labelTargets(document),
+    ...formAndLabelTargets(document),
     includesOtherTemplates: includesOtherTemplates(document),
   };
   const findings: Finding[] = [];
