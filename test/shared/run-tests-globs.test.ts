@@ -151,3 +151,15 @@ test('glob matcher handles nested brace alternatives, flat braces, and unmatched
   assert.equal(unmatched.test('{src/a'), true);
   assert.equal(unmatched.test('src/a'), false);
 });
+
+test('glob matcher keeps braces beyond the depth limit literal and paired', () => {
+  const eightLevels = globExpression('{'.repeat(8) + 'a,b' + '}'.repeat(8));
+  assert.equal(eightLevels.test('a'), true);
+  assert.equal(eightLevels.test('b'), true);
+
+  const nineLevels = globExpression('{'.repeat(8) + 'a,{b,c}' + '}'.repeat(8));
+  assert.equal(nineLevels.test('a'), true);
+  assert.equal(nineLevels.test('{b,c}'), true);
+  assert.equal(nineLevels.test('a}'), false);
+  assert.equal(nineLevels.test('c}'), false);
+});

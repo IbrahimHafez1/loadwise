@@ -2,22 +2,26 @@
 // within a folder, `**` any depth, `?` one character and `{a,b}` alternatives.
 const MAX_BRACE_DEPTH = 8;
 
-function hasMatchingBrace(pattern: string, openIndex: number): boolean {
-  let depth = 0;
-  for (let index = openIndex; index < pattern.length; index++) {
-    if (pattern[index] === '{') depth++;
-    else if (pattern[index] === '}') {
-      depth--;
-      if (depth === 0) return true;
+// Maps each opening brace that has a closing brace to whether it is a real alternation group. Braces nested
+// deeper than MAX_BRACE_DEPTH stay paired but literal, so their commas and closers never alter an outer group.
+function pairBraces(pattern: string): Map<number, boolean> {
+  const pairs = new Map<number, boolean>();
+  const openIndexes: number[] = [];
+  for (let index = 0; index < pattern.length; index++) {
+    if (pattern[index] === '{') openIndexes.push(index);
+    else if (pattern[index] === '}' && openIndexes.length) {
+      const openIndex = openIndexes.pop() ?? index;
+      pairs.set(openIndex, openIndexes.length < MAX_BRACE_DEPTH);
     }
   }
-  return false;
+  return pairs;
 }
 
 function globSource(rawPattern: string) {
   const pattern = rawPattern.replaceAll(/(?:\*\*\/)+/g, '**/').replaceAll(/\*{3,}/g, '**');
   let source = '';
-  let braceDepth = 0;
+  const bracePairs = pairBraces(pattern);
+  const openBraceIsGroup: boolean[] = [];
   for (let index = 0; index < pattern.length; index++) {
     const character = pattern[index];
     if (character === '*' && pattern[index + 1] === '*') {
@@ -26,13 +30,13 @@ function globSource(rawPattern: string) {
       index += slashFollows ? 2 : 1;
     } else if (character === '*') source += '[^/]*';
     else if (character === '?') source += '[^/]';
-    else if (character === '{' && braceDepth < MAX_BRACE_DEPTH && hasMatchingBrace(pattern, index)) {
-      braceDepth++;
-      source += '(?:';
-    } else if (character === ',' && braceDepth > 0) source += '|';
-    else if (character === '}' && braceDepth > 0) {
-      braceDepth--;
-      source += ')';
+    else if (character === '{' && bracePairs.has(index)) {
+      const isGroup = bracePairs.get(index) === true;
+      openBraceIsGroup.push(isGroup);
+      source += isGroup ? '(?:' : String.raw`\{`;
+    } else if (character === ',' && openBraceIsGroup.at(-1)) source += '|';
+    else if (character === '}' && openBraceIsGroup.length) {
+      source += openBraceIsGroup.pop() ? ')' : String.raw`\}`;
     } else source += character.replaceAll(/[.+^$[\]\\(){}|]/g, '\\$&');
   }
   return source;
