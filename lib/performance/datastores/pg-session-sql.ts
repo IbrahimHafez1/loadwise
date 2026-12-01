@@ -33,12 +33,21 @@ function knownLockKey(args: PgStatementNode[]): string | undefined {
 }
 
 function decrementLock(locks: Map<string, number>, exactKey: string, kind: string): void {
-  // An opaque unlock key can match a held key of the same lock mode. Different literal keys
-  // cannot.
-  let key: string | undefined;
-  if (locks.has(exactKey)) key = exactKey;
-  else if (locks.has(kind)) key = kind;
-  else if (exactKey === kind) key = [...locks.keys()].find((held) => held.startsWith(kind));
+  const candidates = [...locks.keys()].filter(
+    (held) => held === exactKey || held === kind || (exactKey === kind && held.startsWith(kind)),
+  );
+  // An ambiguous unlock can discharge any matching entry. Keep the remaining count while
+  // deferring which specific key remains, so a later literal unlock can still match it.
+  if (candidates.length > 1) {
+    let remaining = -1;
+    for (const candidate of candidates) {
+      remaining += locks.get(candidate) ?? 0;
+      locks.delete(candidate);
+    }
+    if (remaining > 0) locks.set(kind, remaining);
+    return;
+  }
+  const [key] = candidates;
   if (key === undefined) return;
   const count = locks.get(key) ?? 0;
   if (count > 1) locks.set(key, count - 1);

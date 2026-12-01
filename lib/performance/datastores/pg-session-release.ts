@@ -86,7 +86,11 @@ function visibleClientSql(
   if (!access || (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access))) return;
   if (probe.context.checker.getSymbolAtLocation(ts.skipOuterExpressions(access.expression)) !== client) return;
   const method = staticMemberName(access);
-  if (method && eventMethods.has(method)) return '';
+  if (method && eventMethods.has(method)) {
+    return call?.arguments.some((argument) => statementMentionsClient(argument, client, probe.context))
+      ? undefined
+      : '';
+  }
   const expression = ts.isExpressionStatement(statement) && ts.skipOuterExpressions(statement.expression);
   if (
     method === 'query' &&

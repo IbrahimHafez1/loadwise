@@ -74,6 +74,10 @@ test('ordinary release reports an uncleared same-client PostgreSQL lock or subsc
       "async function destroyed() { const client = await pool.connect(); await client.query('LISTEN job_ready'); client.release(true); }",
       "async function priorRelease() { const client = await pool.connect(); try { await client.query('LISTEN job_ready'); } finally { client.release(); } }",
       "async function captured() { const cleanup = () => client.query('UNLISTEN job_ready'); const client = await pool.connect(); await client.query('LISTEN job_ready'); await cleanup(); client.release(); }",
+      "async function handlerSetup() { const client = await pool.connect(); await client.query('LISTEN job_ready'); client.on('notification', (await client.query('UNLISTEN job_ready'), onNotification)); client.release(); }",
+      "async function closesBoth() { const client = await pool.connect(); await client.query('SELECT pg_advisory_lock($1)', [4]); await client.query('SELECT pg_advisory_lock(5)'); await client.query('SELECT pg_advisory_unlock($1)', [5]); await client.query('SELECT pg_advisory_unlock(4)'); client.release(); }",
+      "async function listenerActive() { const client = await pool.connect(); await client.query('LISTEN job_ready'); client.on('notification', onNotification); client.release(); }",
+      "async function someLockHeld() { const client = await pool.connect(); await client.query('SELECT pg_advisory_lock(4)'); await client.query('SELECT pg_advisory_lock(5)'); await client.query('SELECT pg_advisory_unlock($1)', [5]); client.release(); }",
     ].join('\n'),
     files,
   );
@@ -83,6 +87,8 @@ test('ordinary release reports an uncleared same-client PostgreSQL lock or subsc
       ['pg-advisory-lock-session', 3],
       ['pg-listen-session', 4],
       ['pg-listen-session', 9],
+      ['pg-listen-session', 13],
+      ['pg-advisory-lock-session', 14],
     ],
   );
   assert.ok(findings.every((finding) => finding.fix === undefined));
