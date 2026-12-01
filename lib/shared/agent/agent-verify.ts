@@ -133,7 +133,7 @@ function recordFindings(rows: unknown, source: string, state: VerifyState, check
 
 function recordFixRun(run: unknown, source: string, state: VerifyState): void {
   const fields: JsonRecord = isRecord(run) ? run : {};
-  for (const field of ['applied', 'manual', 'pendingReview'])
+  for (const field of ['applied', 'manual', 'pendingReview', 'notApplied'])
     recordFindings(fields[field], source + '.' + field, state);
   if ('alreadyApplied' in fields) recordFindings(fields.alreadyApplied, source + '.alreadyApplied', state);
   if ('failed' in fields) {
@@ -223,7 +223,7 @@ function recordCombinedScan(report: JsonRecord, source: string, state: VerifySta
 function recordReport(report: unknown, source: string, state: VerifyState, selectedChecker?: string): void {
   if (!isRecord(report)) throw new Error(source + ' must be a report object.');
   const isHistory = 'runs' in report || 'enabled' in report;
-  const isFix = 'applied' in report || 'manual' in report || 'pendingReview' in report;
+  const isFix = 'applied' in report || 'manual' in report || 'pendingReview' in report || 'notApplied' in report;
   const isScan = Object.keys(report).some((name) => checkerNames.has(name));
   const isStandalone = 'findings' in report;
   if ([isHistory, isFix, isScan, isStandalone].filter(Boolean).length !== 1)

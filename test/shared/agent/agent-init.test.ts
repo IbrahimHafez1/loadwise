@@ -139,3 +139,60 @@ test('agent init imports AGENTS.md when distinct file ids round to the same numb
   runInit(root);
   assert.equal(fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8'), '# Claude notes\n\n@AGENTS.md\n');
 });
+
+test('agent verify accounts for refused fixes in notApplied output', (context) => {
+  const root = tempRoot(context);
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(
+    path.join(root, 'site.ts'),
+    'export function labels(names: string[]) {\n  return names.reduce<string[]>((labels, name) => [...labels, name], []);\n}\n',
+  );
+  const git = (...args: string[]) => assert.equal(spawnSync('git', args, { cwd: root }).status, 0);
+  git('init', '--quiet');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  git('add', 'site.ts');
+  fs.appendFileSync(path.join(root, 'site.ts'), '// unstaged\n');
+
+  const fixRun = spawnSync(process.execPath, [bin, 'fix', '--apply', '--only', 'perf', '--staged', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  const fixPath = path.join(root, 'fix.json');
+  fs.writeFileSync(fixPath, fixRun.stdout);
+  const fixJson = JSON.parse(fixRun.stdout);
+  assert.equal(fixJson.notApplied.length, 1);
+  assert.equal(fixJson.notApplied[0].checker, 'perf');
+  assert.equal(fixJson.notApplied[0].ruleId, 'reduce-copy-accumulator');
+
+  const emptyOutcomes = path.join(root, 'outcomes.json');
+  fs.writeFileSync(emptyOutcomes, JSON.stringify({ outcomes: [] }));
+  const verifyMissing = spawnSync(process.execPath, [bin, 'agent', 'verify', '--outcomes', emptyOutcomes, fixPath], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(verifyMissing.status, 1);
+
+  const validOutcomes = path.join(root, 'outcomes-valid.json');
+  fs.writeFileSync(
+    validOutcomes,
+    JSON.stringify({
+      outcomes: [
+        {
+          checker: 'perf',
+          id: fixJson.notApplied[0].id,
+          status: 'deferred',
+          evidence: 'Staged guard refused because site.ts has unstaged edits.',
+        },
+      ],
+    }),
+  );
+  const verifyOk = spawnSync(process.execPath, [bin, 'agent', 'verify', '--outcomes', validOutcomes, fixPath], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(verifyOk.status, 0, verifyOk.stderr);
+});
