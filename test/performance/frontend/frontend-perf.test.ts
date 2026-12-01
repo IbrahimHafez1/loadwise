@@ -806,4 +806,12 @@ test('Angular field-presence guards, composite subscriptions and replaying notif
     ['interval(2).subscribe()', 'interval(3).subscribe()'],
   );
   assert.deepEqual(warnings('this.one.unsubscribe(); this.two.unsubscribe();'), ['interval(3).subscribe()']);
+  assert.deepEqual(
+    warnings('this.one && this.one.unsubscribe(); this.two.unsubscribe(); this.children.unsubscribe();'),
+    [],
+  );
+  assert.deepEqual(
+    warnings('this.two && this.one.unsubscribe(); this.two.unsubscribe(); this.children.unsubscribe();'),
+    ['interval(1).subscribe()'],
+  );
 });

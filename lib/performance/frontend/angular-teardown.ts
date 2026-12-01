@@ -55,11 +55,17 @@ function releasedOnPath(statement: Statement, field: string, method: string, con
   }
   const expression =
     ts.isExpressionStatement(statement) || ts.isReturnStatement(statement) ? statement.expression : undefined;
-  if (expression && ts.isCallExpression(expression) && ts.isPropertyAccessExpression(expression.expression)) {
-    const callee = expression.expression;
-    if (callee.name.text === method && thisField(callee.expression) === field) return true;
-  }
-  return continuation && !mayExit(statement);
+  return (
+    (expression !== undefined && releasesField(expression, field, method)) || (continuation && !mayExit(statement))
+  );
+}
+
+function releasesField(expression: Expression, field: string, method: string): boolean {
+  const value = ts.skipOuterExpressions(expression);
+  if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+    return thisField(ts.skipOuterExpressions(value.left)) === field && releasesField(value.right, field, method);
+  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return false;
+  return value.expression.name.text === method && thisField(value.expression.expression) === field;
 }
 
 function collectReleases(body: Block, teardown: AngularTeardown): void {
