@@ -4,6 +4,21 @@ language: Go
 severity: warning
 message: This assignment drops the error result with _, so a failure goes unnoticed. Check the error and return or log it.
 ignores: ['**/*_test.go']
+utils:
+  selector-local-shadow:
+    inside:
+      kind: block
+      stopBy: end
+      has:
+        kind: statement_list
+        has:
+          any:
+            - all:
+                - kind: short_var_declaration
+                - has: { field: left, has: { kind: identifier, pattern: $OWNER } }
+            - all:
+                - kind: var_declaration
+                - has: { kind: var_spec, stopBy: end, has: { kind: identifier, pattern: $OWNER } }
 rule:
   any:
     # value, _ := call(...): reported only for an allow-list of calls known to return (T, error): selected stdlib packages,
@@ -52,7 +67,7 @@ rule:
     # A single discarded result from these standard APIs is an error. Require the matching
     # import and, for Scan, a visible database/sql receiver type.
     - all:
-        - pattern: _ = $PACKAGE.$METHOD($$$ARGS)
+        - pattern: _ = $OWNER.$METHOD($$$ARGS)
         - any:
             - all:
                 - pattern: _ = json.Unmarshal($$$ARGS)
@@ -71,13 +86,11 @@ rule:
               stopBy: end
               has:
                 field: parameters
-                has: { kind: parameter_declaration, has: { field: name, pattern: $PACKAGE } }
-        - not:
-            follows: { stopBy: end, pattern: $PACKAGE := $$$VALUES }
+                has: { kind: parameter_declaration, has: { kind: identifier, pattern: $OWNER } }
+        - not: { matches: selector-local-shadow }
     - all:
-        - pattern: _ = $ROWS.Scan($$$ARGS)
-        - not:
-            follows: { stopBy: end, pattern: $ROWS := $$$VALUES }
+        - pattern: _ = $OWNER.Scan($$$ARGS)
+        - not: { matches: selector-local-shadow }
         - inside: { kind: source_file, stopBy: end, has: { kind: import_spec, regex: '^"database/sql"$', stopBy: end } }
         - inside:
             any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
@@ -87,8 +100,19 @@ rule:
               has:
                 kind: parameter_declaration
                 all:
-                  - has: { field: name, pattern: $ROWS }
+                  - has: { kind: identifier, pattern: $OWNER }
                   - has: { field: type, regex: '^\*sql\.(Row|Rows)$' }
+        - not:
+            inside:
+              any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
+              stopBy: end
+              has:
+                field: parameters
+                has:
+                  kind: parameter_declaration
+                  all:
+                    - has: { kind: identifier, pattern: $OWNER }
+                    - not: { has: { field: type, regex: '^\*sql\.(Row|Rows)$' } }
 
 ---
 id: go-defer-before-error-check
