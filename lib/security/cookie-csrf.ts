@@ -197,7 +197,7 @@ function checkRegistration(
       .filter(({ prefix }) => prefix === '/' || path.text === prefix || path.text.startsWith(prefix + '/'))
       .map(({ kind }) => kind),
   );
-  for (const argument of call.arguments.slice(1, -1)) {
+  for (const argument of call.arguments.slice(1)) {
     for (const kind of middlewareKinds(argument, context)) kinds.add(kind);
   }
   if (

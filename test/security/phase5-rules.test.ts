@@ -343,6 +343,7 @@ test('CSRF protection is recognized in arrays, csrf-csrf, csrf-sync and Fastify 
     "third.use(cookies(), doubleCsrfProtection); third.post('/d', handler);",
     "router.post('/logout', async (req) => { const service = new AuthenticationService(); await service.logout(req.cookies[key]); });",
     "const scoped = express(); scoped.use(['/public'], cookies()); scoped.use(/^\\/public/, cookies()); scoped.post('/x', handler);",
+    "const wrapped = express(); wrapped.use(cookies()); wrapped.post('/w', [csrf()], handler); wrapped.post('/v', handler, [csrf()]);",
   ].join('\n');
   assert.deepEqual(
     scan(express, 'express-cookie-auth-missing-csrf').map(({ line, contextualReason }) => [
