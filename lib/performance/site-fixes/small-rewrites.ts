@@ -1,7 +1,15 @@
 import { ts, textOf, replaceNode, calleeCall, requireReview } from './helpers.js';
 import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { awaitedResult, outsideWrappers } from '../query-loops/query-results.js';
-import type { BinaryExpression, CallExpression, Expression, ImportClause, Node, Statement } from 'typescript';
+import type {
+  BinaryExpression,
+  BindingName,
+  CallExpression,
+  Expression,
+  ImportClause,
+  Node,
+  Statement,
+} from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
 
 // --- json-roundtrip-clone ---
@@ -17,10 +25,15 @@ function isJsonCall(node: Node, methodName: string): node is CallExpression {
   );
 }
 
+function bindingHasName(binding: BindingName, name: string): boolean {
+  if (ts.isIdentifier(binding)) return binding.text === name;
+  return binding.elements.some((element) => ts.isBindingElement(element) && bindingHasName(element.name, name));
+}
+
 function isIdentifierShadowed(node: Node, name: string): boolean {
   for (let current: Node | undefined = node.parent; current; current = current.parent) {
     if (ts.isFunctionLike(current)) {
-      if (current.parameters.some((param) => ts.isIdentifier(param.name) && param.name.text === name)) return true;
+      if (current.parameters.some((param) => bindingHasName(param.name, name))) return true;
       if ((ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current)) && current.name?.text === name)
         return true;
     } else if (ts.isBlock(current) || ts.isSourceFile(current) || ts.isCaseBlock(current)) {
@@ -30,7 +43,7 @@ function isIdentifierShadowed(node: Node, name: string): boolean {
       for (const statement of statements) {
         if (
           ts.isVariableStatement(statement) &&
-          statement.declarationList.declarations.some((decl) => ts.isIdentifier(decl.name) && decl.name.text === name)
+          statement.declarationList.declarations.some((decl) => bindingHasName(decl.name, name))
         )
           return true;
         if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return true;
@@ -62,6 +75,32 @@ function countIdentifierUses(scope: Node, name: string): number {
   return count;
 }
 
+function hasSideEffectBefore(statement: Statement, target: CallExpression): boolean {
+  let found = false;
+  (function visit(node: Node): void {
+    if (found || node.pos >= target.pos) return;
+    if (node.end <= target.pos) {
+      if (
+        ts.isCallExpression(node) ||
+        ts.isNewExpression(node) ||
+        ts.isDeleteExpression(node) ||
+        ts.isAwaitExpression(node) ||
+        ts.isYieldExpression(node) ||
+        ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+          (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) ||
+        (ts.isBinaryExpression(node) &&
+          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
+      ) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  })(statement);
+  return found;
+}
+
 function twoStepStringify(
   parse: CallExpression,
   arg: Expression,
@@ -82,6 +121,7 @@ function twoStepStringify(
   const [value] = stringify.arguments;
   if (ts.isSpreadElement(value)) return;
   if (countIdentifierUses(parseStatement.parent, arg.text) !== 2) return;
+  if (hasSideEffectBefore(parseStatement, parse)) return;
   return { statement: previous, value };
 }
 

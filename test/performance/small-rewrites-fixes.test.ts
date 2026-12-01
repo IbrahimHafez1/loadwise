@@ -65,6 +65,31 @@ export function run(items: object[]) {
     'json-roundtrip-clone',
   );
   assert.equal(fixedAfter(bracket), 'for (const item of items) copies.push(structuredClone(item));');
+
+  const destructuredShadow = fixesFor(
+    context,
+    `export function run(items: object[], { structuredClone }: { structuredClone: (value: unknown) => unknown }) {
+  const copies: object[] = [];
+  for (const item of items) copies.push(JSON.parse(JSON.stringify(item)));
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(destructuredShadow[0]?.fix, undefined);
+
+  const sideEffectBefore = fixesFor(
+    context,
+    `export function run(items: { n: number }[]) {
+  const copies: object[] = [];
+  for (const item of items) {
+    const serialized = JSON.stringify(item);
+    copies.push((item.n = 2, JSON.parse(serialized)));
+  }
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(sideEffectBefore[0]?.fix, undefined);
 });
 
 test('return-newline joins the next line into the return', (context) => {
