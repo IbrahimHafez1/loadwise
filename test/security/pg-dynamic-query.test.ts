@@ -249,3 +249,25 @@ test('pg dynamic text built only from code-owned constants, config objects and r
   const marked = source.split('\n').flatMap((line, index) => (line.endsWith('// report') ? [index + 1] : []));
   assert.deepEqual(reported, marked);
 });
+
+test('pg.escapeIdentifier fragments are allowed when bound to pg while lookalikes and mixed dynamic fragments remain reported', () => {
+  const source = `import pg, { escapeIdentifier as esc, type Pool } from 'pg';
+    import { escapeIdentifier as reexportedEsc } from './reexport';
+    declare const pool: Pool, col: string, dir: string, id: number;
+    function escapeIdentifier(name: string) { return name; }
+    async function run() {
+      await pool.query(\`SELECT \${pg.escapeIdentifier(col)} FROM accounts WHERE id = $1\`, [id]);
+      await pool.query(\`SELECT \${esc(col)} FROM accounts WHERE id = $1\`, [id]);
+      await pool.query(\`SELECT \${reexportedEsc(col)} FROM accounts WHERE id = $1\`, [id]);
+      await pool.query({ text: \`SELECT \${esc(col)} FROM accounts WHERE id = $1\`, values: [id] });
+      await pool.query(\`SELECT \${escapeIdentifier(col)} FROM accounts WHERE id = $1\`, [id]); // report
+      await pool.query(\`SELECT \${esc(col)} FROM accounts ORDER BY \${dir}\`, [id]); // report
+    }`;
+  const pgFiles = {
+    'node_modules/@types/pg/index.d.ts': `${declarations}\nexport function escapeIdentifier(str: string): string;\nexport default { Pool, Client, escapeIdentifier };`,
+    'reexport.ts': "export { escapeIdentifier } from 'pg';",
+  };
+  const reported = lint(source, pgFiles).map((finding: Finding) => finding.line);
+  const marked = source.split('\n').flatMap((line, index) => (line.endsWith('// report') ? [index + 1] : []));
+  assert.deepEqual(reported, marked);
+});

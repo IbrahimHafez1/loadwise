@@ -1,7 +1,8 @@
 import { ts } from '../performance/engine/compiler.js';
 import { analyzeFragment } from '../performance/datastores/pg-fragments.js';
+import { importedFrom } from './bindings.js';
 import type { CallExpression, Expression, Identifier, Node, Statement } from 'typescript';
-import type { CheckerAdapter } from '../shared/types.js';
+import type { CheckerAdapter, SymbolAdapter } from '../shared/types.js';
 
 // A wildcard, negated class, whitespace, broad escape (\S, \x, \u, \p), quote or semicolon could
 // let SQL syntax through.
@@ -165,12 +166,73 @@ function isValidatedIdentifier(identifier: Identifier, call: CallExpression, che
   return false;
 }
 
-// True when every runtime part of the SQL text is an identifier validated before the query runs.
+function resolveAliasedSymbol(symbol: SymbolAdapter | undefined, checker: CheckerAdapter): SymbolAdapter | undefined {
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+function isPgSourceDeclaration(node: Node): boolean {
+  const file = node.getSourceFile().fileName.replaceAll('\\', '/');
+  return /(?:^|\/)node_modules\/(?:@types\/)?pg(?:\/|$)/.test(file);
+}
+
+function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, depth = 2): boolean {
+  const value = ts.skipOuterExpressions(node);
+  if (ts.isIdentifier(value)) {
+    if (depth <= 0) return false;
+    const declaration = resolveAliasedSymbol(checker.getSymbolAtLocation(value), checker)?.valueDeclaration;
+    return Boolean(
+      declaration &&
+      ts.isVariableDeclaration(declaration) &&
+      Boolean(declaration.parent.flags & ts.NodeFlags.Const) &&
+      declaration.initializer &&
+      isPgEscapeIdentifierCall(declaration.initializer, checker, depth - 1),
+    );
+  }
+  if (!ts.isCallExpression(value) || value.arguments.length !== 1) return false;
+  const callee = ts.skipOuterExpressions(value.expression);
+  if (ts.isPropertyAccessExpression(callee)) {
+    if (callee.name.text !== 'escapeIdentifier') return false;
+    const target = resolveAliasedSymbol(checker.getSymbolAtLocation(callee.name), checker);
+    if (target?.declarations?.some(isPgSourceDeclaration)) return true;
+    const receiver = ts.skipOuterExpressions(callee.expression);
+    if (ts.isIdentifier(receiver)) {
+      const binding = importedFrom(receiver, checker);
+      if (binding?.module === 'pg' && (!binding.exported || binding.exported === 'default')) return true;
+    }
+    return false;
+  }
+  if (!ts.isIdentifier(callee)) return false;
+  const target = resolveAliasedSymbol(checker.getSymbolAtLocation(callee), checker);
+  if (target?.name === 'escapeIdentifier' && target.declarations?.some(isPgSourceDeclaration)) return true;
+  if (
+    target?.valueDeclaration &&
+    ts.isVariableDeclaration(target.valueDeclaration) &&
+    target.valueDeclaration.initializer
+  ) {
+    const init = ts.skipOuterExpressions(target.valueDeclaration.initializer);
+    if (
+      ts.isPropertyAccessExpression(init) &&
+      init.name.text === 'escapeIdentifier' &&
+      resolveAliasedSymbol(checker.getSymbolAtLocation(init.name), checker)?.declarations?.some(isPgSourceDeclaration)
+    ) {
+      return true;
+    }
+  }
+  const binding = importedFrom(callee, checker);
+  return binding?.module === 'pg' && binding.exported === 'escapeIdentifier';
+}
+
+// True when every runtime part of the SQL text is an identifier validated before the query runs
+// or escaped with node-postgres's `escapeIdentifier`.
 function allRuntimePartsValidated(query: Expression, call: CallExpression, checker: CheckerAdapter) {
   const unknown = operandsOf(query).filter((operand) => analyzeFragment(operand, checker) === undefined);
   return (
     unknown.length > 0 &&
-    unknown.every((operand) => ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker))
+    unknown.every(
+      (operand) =>
+        isPgEscapeIdentifierCall(operand, checker) ||
+        (ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker)),
+    )
   );
 }
 
