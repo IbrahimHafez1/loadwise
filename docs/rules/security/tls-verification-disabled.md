@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-A literal `rejectUnauthorized: false`, `strictSSL: false` or `NODE_TLS_REJECT_UNAUTHORIZED = '0'`. Under a non-production guard it is contextual; database `ssl` options count too.
+A literal `rejectUnauthorized: false`, `strictSSL: false` or `NODE_TLS_REJECT_UNAUTHORIZED = '0'`. Under a non-production guard it is contextual; database `ssl` options count too. A Node TLS or HTTPS `createServer` call, or an HTTP/2 `createSecureServer` call, with `rejectUnauthorized: false` is not flagged when `requestCert` is absent or `false`. When `requestCert: true`, the finding states that client certificate verification is turned off.
 
 ## Configuration
 
