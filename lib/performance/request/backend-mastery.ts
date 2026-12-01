@@ -14,6 +14,7 @@ import { isSequentialByDesign, iteratesArrayLiteral, loopReviewReason } from '..
 import { declaredInPackage } from '../schema/ts-helpers.js';
 import { importedFrom } from '../../security/bindings.js';
 import { calleeName, isFunctionWithBody } from '../analysis/call-syntax.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { createReferenceChecks } from '../engine/reference-checks.js';
 import type {
   CallExpression,
@@ -269,10 +270,11 @@ function hasTransactionOption(argument: Expression): boolean {
   return (
     !!expression &&
     ts.isObjectLiteralExpression(expression) &&
-    expression.properties.some(
-      (property) =>
-        ts.isSpreadAssignment(property) || (property.name && TRANSACTION_OPTIONS.has(property.name.getText())),
-    )
+    expression.properties.some((property) => {
+      if (ts.isSpreadAssignment(property)) return true;
+      const name = staticPropertyName(property.name);
+      return name !== undefined && TRANSACTION_OPTIONS.has(name);
+    })
   );
 }
 
@@ -426,7 +428,7 @@ function hasIdempotencyKey(optionsArgument: Expression): boolean {
   // Anything but a literal (a variable, a spread) may already carry the key.
   if (!ts.isObjectLiteralExpression(options)) return true;
   return options.properties.some(
-    (property) => ts.isSpreadAssignment(property) || property.name?.getText() === 'idempotencyKey',
+    (property) => ts.isSpreadAssignment(property) || staticPropertyName(property.name) === 'idempotencyKey',
   );
 }
 
