@@ -135,6 +135,7 @@ function findingsForAction(
     // Without an echoed identity, identical diagnostics cannot safely identify a moved occurrence.
     if (matches.length !== 1) continue;
     const [entry] = matches;
+    if (diagnostic.data === undefined && !onLines(entry.diagnostic.range, diagnostic.range)) continue;
     selected.set(entry, { ...entry, diagnostic: { ...entry.diagnostic, range: diagnostic.range } });
   }
   return [...selected.values()];

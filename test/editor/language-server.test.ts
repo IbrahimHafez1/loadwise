@@ -863,6 +863,9 @@ test('quick actions follow the selected diagnostic after its client range shifts
   assert.equal(record(commandArgument(dismiss)).lineText, 'one();');
   assert.deepEqual(await request(original.range, selected), []);
   assert.deepEqual(await request(shiftedRange, { ...selected, data: 'obsolete' }), []);
+  assert.deepEqual(await request(shiftedRange, { ...selected, data: undefined }), []);
+  const atPublishedLine = await request(original.range, { ...original, data: undefined });
+  assert.ok(atPublishedLine.some((item) => String(record(item).title).startsWith('Dismiss this')));
 });
 
 test('a tracked fix never edits an identical line left at its former position', async (context) => {
