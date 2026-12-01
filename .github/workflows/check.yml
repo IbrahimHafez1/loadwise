@@ -4,16 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its superseded run, but every commit merged to main gets its own group so
-# each one finishes with a result.
+# A new push to a pull request cancels its superseded run. On main the running check always finishes and only the
+# newest commit waits behind it, so merging many pull requests in a row does not queue a full matrix for each.
 concurrency:
-  group: check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: true
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Formatting and lint run once; they do not depend on the Node version.
@@ -21,6 +20,9 @@ jobs:
     name: format and lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       build-vsix: ${{ steps.scope.outputs.build-vsix }}
       full-matrix: ${{ steps.scope.outputs.full-matrix }}
@@ -32,7 +34,8 @@ jobs:
       - name: Select pull request check scope
         id: scope
         env:
-          HAS_FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
@@ -40,6 +43,10 @@ jobs:
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          # Read labels live: a re-run replays the original event, which would miss a label added since. Reacting to
+          # label events instead would restart every check whenever any label changes.
+          HAS_FULL_CI_LABEL=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq 'any(.[]; .name == "full-ci")')
 
           if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)docs/**' ':(exclude)changes/**' \
             ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' ':(exclude)SECURITY.md' \
@@ -66,7 +73,7 @@ jobs:
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
           else
             echo "full-matrix=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Scoped PR run; skipping Windows, macOS, and Node 22 matrices (add 'full-ci' label to force)."
+            echo "::notice::Scoped PR run; skipping Windows, macOS, and Node 22 matrices (add the 'full-ci' label and re-run all jobs to force)."
           fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
