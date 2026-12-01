@@ -1,3 +1,4 @@
+import type { AnalysisLimits } from './policy.js';
 import type { AnalysisOptions, SourceAnalysis } from './source-analysis.js';
 
 /** What the scan hands each worker thread when it starts it. */
@@ -11,6 +12,7 @@ export interface ScanWorkerData {
 export interface BatchRequest {
   batch: number;
   files: string[];
+  limits?: AnalysisLimits[];
 }
 
 /** The analyses of one batch, in the order the files were sent. */
