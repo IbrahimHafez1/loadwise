@@ -120,8 +120,10 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   const callback = effectCall?.arguments[0];
   if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body))
     return;
+  // A fetch inside a nested function may run at any point, so any effect-level return can precede it.
+  const fetchInNestedFunction = ts.findAncestor(fetchCall, ts.isFunctionLike) !== callback;
   if (
-    hasEffectExitSince(callback.body, fetchCall.getStart(sourceFile)) ||
+    hasEffectExitSince(callback.body, fetchInNestedFunction ? 0 : fetchCall.getStart(sourceFile)) ||
     /\bAbortController\b/.test(callback.body.getText(sourceFile))
   )
     return;
