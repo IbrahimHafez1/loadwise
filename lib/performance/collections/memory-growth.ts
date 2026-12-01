@@ -3,6 +3,7 @@
 import { ts } from '../engine/compiler.js';
 import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { enclosingRequestHandler, parameterName } from '../request/request-handlers.js';
+import { valueSymbol } from '../request/phase5-ast.js';
 import { hasFunctionBody } from '../analysis/function-kinds.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import type {
@@ -343,7 +344,7 @@ function reportGrowth(context: PerformanceRuleContext, write: WriteUse, label: s
   );
 }
 
-function moduleLevelCaches(sourceFile: SourceFile): CacheCandidate[] {
+function moduleLevelCaches(sourceFile: SourceFile, checker: CheckerAdapter): CacheCandidate[] {
   const caches: CacheCandidate[] = [];
   for (const statement of sourceFile.statements) {
     if (!ts.isVariableStatement(statement) || isExported(statement)) continue;
@@ -354,7 +355,12 @@ function moduleLevelCaches(sourceFile: SourceFile): CacheCandidate[] {
         caches.push({
           name: declaration.name.text,
           shape,
-          references: identifierReferences(sourceFile, declaration.name.text, declaration.name),
+          references: identifierReferences(sourceFile, declaration.name.text, declaration.name).filter((reference) => {
+            const symbol = valueSymbol(reference, checker);
+            if (!symbol) return false;
+            const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+            return target?.valueDeclaration === declaration;
+          }),
         });
       }
     }
@@ -384,7 +390,7 @@ const cacheCandidates = new WeakMap<SourceFile, GrowthFinding[]>();
 function candidatesOf(sourceFile: SourceFile, checker: CheckerAdapter): GrowthFinding[] {
   const known = cacheCandidates.get(sourceFile);
   if (known) return known;
-  const found = [...moduleLevelCaches(sourceFile), ...serviceFieldCaches(sourceFile)].flatMap(
+  const found = [...moduleLevelCaches(sourceFile, checker), ...serviceFieldCaches(sourceFile)].flatMap(
     (candidate): GrowthFinding[] => {
       const growth = growingWrite(candidate.references, candidate.shape, candidate.name, checker);
       return growth ? [{ write: growth.write, contextual: growth.contextual, shape: candidate.shape }] : [];
