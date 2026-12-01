@@ -9,7 +9,7 @@ import {
   addOptionsArgument,
   addProperty,
 } from './helpers.js';
-import type { CallExpression, ImportSpecifier, Node, SourceFile } from 'typescript';
+import type { CallExpression, Expression, ImportSpecifier, Node, SourceFile } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const PASSIVE_CAPABLE_EVENTS = new Set(['wheel', 'touchmove', 'touchstart']);
@@ -96,6 +96,59 @@ function isCancellationAwareText(text: string): boolean {
   return /\bAbortError\b|\.aborted\b/.test(text);
 }
 
+function containsThrow(node: Node): boolean {
+  let found = false;
+  function visit(current: Node): void {
+    if (found) return;
+    if (ts.isFunctionLike(current)) return;
+    if (ts.isThrowStatement(current)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(current, visit);
+  }
+  if (ts.isFunctionLike(node) && 'body' in node && node.body) visit(node.body);
+  else visit(node);
+  return found;
+}
+
+function isNegatedCancellationCondition(expression: Expression): boolean {
+  const unwrapped = ts.skipOuterExpressions(expression);
+  if (ts.isPrefixUnaryExpression(unwrapped) && unwrapped.operator === ts.SyntaxKind.ExclamationToken) return true;
+  if (!ts.isBinaryExpression(unwrapped)) return false;
+  const op = unwrapped.operatorToken.kind;
+  return op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+}
+
+function isCancellationSafeBody(node: Node, sourceFile: SourceFile): boolean {
+  const body =
+    ts.isArrowFunction(node) || ts.isFunctionExpression(node) ? node.body : ts.isCatchClause(node) ? node.block : node;
+  if (!body) return false;
+  if (!isCancellationAwareText(body.getText(sourceFile))) return false;
+  if (!containsThrow(body)) return true;
+  if (!ts.isBlock(body)) return false;
+  for (let index = 0; index < body.statements.length; index++) {
+    const statement = body.statements[index];
+    if (ts.isIfStatement(statement) && isCancellationAwareText(statement.expression.getText(sourceFile))) {
+      const negated = isNegatedCancellationCondition(statement.expression);
+      const cancelBranch = negated ? statement.elseStatement : statement.thenStatement;
+      if (cancelBranch && containsThrow(cancelBranch)) return false;
+      const tailHasThrow = body.statements.slice(index + 1).some(containsThrow);
+      if (!negated && tailHasThrow) {
+        const returnsOrExits =
+          ts.isReturnStatement(statement.thenStatement) ||
+          (ts.isBlock(statement.thenStatement) &&
+            statement.thenStatement.statements.some((inner) => ts.isReturnStatement(inner)));
+        return returnsOrExits;
+      }
+      if (negated && tailHasThrow) return false;
+      return true;
+    }
+    if (containsThrow(statement)) return false;
+  }
+  return false;
+}
+
 function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: Node, sourceFile: SourceFile): boolean {
   let current: Node = fetchCall;
   while (current.parent && current.parent !== effectCallback) {
@@ -115,13 +168,13 @@ function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: 
       if (
         method === 'catch' &&
         chainCall.arguments[0] &&
-        isCancellationAwareText(chainCall.arguments[0].getText(sourceFile))
+        isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[0]), sourceFile)
       )
         return true;
       if (
         method === 'then' &&
         chainCall.arguments[1] &&
-        isCancellationAwareText(chainCall.arguments[1].getText(sourceFile))
+        isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[1]), sourceFile)
       )
         return true;
       current = chainCall;
@@ -134,8 +187,9 @@ function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: 
         ancestorNode && ancestorNode !== effectCallback;
         child = ancestorNode, ancestorNode = ancestorNode.parent
       ) {
+        if (ts.isFunctionLike(ancestorNode)) break;
         if (ts.isTryStatement(ancestorNode) && ancestorNode.tryBlock === child && ancestorNode.catchClause) {
-          if (isCancellationAwareText(ancestorNode.catchClause.block.getText(sourceFile))) return true;
+          if (isCancellationSafeBody(ancestorNode.catchClause, sourceFile)) return true;
         }
       }
     }
@@ -262,10 +316,7 @@ export default {
     'OnPush skips change detection for @Input() objects mutated in place; confirm inputs are immutable or signal/observable-driven.',
     angularOnPushFix,
   ),
-  'react-fetch-in-effect-no-abort': requireReview(
-    'Aborting the fetch during cleanup can reject its promise. Confirm the effect handles cancellation and preserves other errors.',
-    reactFetchAbortFix,
-  ),
+  'react-fetch-in-effect-no-abort': reactFetchAbortFix,
   'dom-listener-without-cleanup': domListenerCleanupFix,
   'angular-subscribe-without-cleanup': requireReview(
     'Confirm `takeUntilDestroyed()` is called inside an injection context (constructor or field initializer).',

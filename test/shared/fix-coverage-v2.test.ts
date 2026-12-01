@@ -334,6 +334,23 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
     'fetch(',
   );
   assert.ok(awareFix?.after.includes('controller.abort()'));
+  assert.equal(Boolean(awareFix?.requiresReview), false);
+
+  const rethrowAwareFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  fetch('/api').then(render).catch((err) => { if (err.name === 'AbortError') throw err; report(err); });\n}, []);\n",
+    'fetch(',
+  );
+  assert.equal(rethrowAwareFix?.requiresReview, true);
+
+  const outerTryFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  try {\n    void (async () => {\n      await fetch('/api');\n    })();\n  } catch (err) {\n    if (err.name !== 'AbortError') report(err);\n  }\n}, []);\n",
+    'fetch(',
+  );
+  assert.equal(outerTryFix?.requiresReview, true);
 
   const fulfillOnlyFix = runBuilder(
     frontendPerf['react-fetch-in-effect-no-abort'],
