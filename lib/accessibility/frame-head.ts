@@ -41,13 +41,13 @@ function frameDocumentState(value: Expression, component: Node, checker: Checker
   let assignedFrame = !!initial;
   let assignedOther = false;
   walkNodes(component, (node) => {
-    if (
-      !ts.isCallExpression(node) ||
-      !ts.isIdentifier(node.expression) ||
-      checker.getSymbolAtLocation(node.expression) !== setterSymbol
-    )
+    if (!ts.isIdentifier(node) || node === setter.name || checker.getSymbolAtLocation(node) !== setterSymbol) return;
+    const call = node.parent;
+    if (!ts.isCallExpression(call) || call.expression !== node) {
+      assignedOther = true;
       return;
-    const [next] = node.arguments;
+    }
+    const [next] = call.arguments;
     if (next && initializedFromFrame(next, checker)) assignedFrame = true;
     else assignedOther = true;
   });

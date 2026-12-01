@@ -113,6 +113,14 @@ test('host initializers and unused nested frame components preserve application 
   const implementations = [
     ['HostState', initialState('document'), false],
     ['FrameState', initialState('null'), true],
+    [
+      'Aliased',
+      initialState('frame.contentDocument').replace(
+        'return <iframe',
+        'const change = setDoc; change(document); return <iframe',
+      ),
+      false,
+    ],
     ['HostField', field('document.head'), false],
     ['FrameField', field('null'), true],
     [
