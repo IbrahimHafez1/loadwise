@@ -370,6 +370,14 @@ test('frontend-storage-secret-token: matches the key, not the value, and only on
   for (const source of clean) assert.equal(findingsOf('frontend-storage-secret-token', source).length, 0, source);
 });
 
+test('frontend-storage-secret-token: awaited and mutable-property values are still reported', () => {
+  const sources = [
+    "declare const pending: Promise<''>;\nasync function save() { localStorage.setItem('access_token', await pending); }",
+    "const state = { value: '' };\nfunction load(token: string) { state.value = token; }\nload('x');\nif (state.value === '') localStorage.setItem('access_token', state.value);",
+  ];
+  for (const source of sources) assert.equal(findingsOf('frontend-storage-secret-token', source).length, 1, source);
+});
+
 test('postmessage-missing-origin-check: wildcard target origin', () => {
   const sensitive = "declare const secret: string;\nwindow.parent.postMessage({ token: secret }, '*');";
   assert.equal(defaultFindingsOf('postmessage-missing-origin-check', sensitive).length, 1);
