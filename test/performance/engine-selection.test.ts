@@ -1,10 +1,11 @@
 import test from 'node:test';
-import { tempDirectory } from '../shared/temp-project.js';
+import { tempDirectory, tempProject } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { parseReport } from '../types/cli-report.js';
 import * as nativeRuntime from '../../lib/performance/engine/native-runtime.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -118,3 +119,61 @@ test('engine options are validated', (context) => {
     assert.ok(result.stderr.trim());
   }
 });
+
+for (const engine of ['js', 'native']) {
+  test(
+    `${engine} retains ambient roots and module augmentations for changed sources`,
+    { skip: engine === 'native' && nativeSkip },
+    (context) => {
+      const source = [
+        "import type { Directory } from './model';",
+        'export function visibleNames(orders: Orders, customers: Directory["customers"], request: UserRequest) {',
+        '  const allowed = request.body.allowed;',
+        '  const visible = orders.filter(order => allowed.includes(order.customerId));',
+        '  return visible.map(order => customers.find(customer => customer.id === order.customerId)?.name);',
+        '}',
+      ].join('\n');
+      const directory = tempProject(context, {
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: { target: 'ES2022', module: 'CommonJS', types: [] },
+          files: ['route.ts', 'other.ts', 'env.d.ts', 'model-augmentation.d.cts', 'request.d.mts'],
+        }),
+        'env.d.ts': '/// <reference path="./types/order.d.ts" />\ntype Orders = Order[];',
+        'types/order.d.ts': 'interface Order { customerId: number; }',
+        'request.d.mts': 'export {}; declare global { type UserRequest = { body: { allowed: number[] } }; }',
+        'model.ts': 'export interface Directory {}',
+        'model-augmentation.d.cts':
+          "import './model'; declare module './model' { interface Directory { customers: { id: number; name: string }[]; } }",
+        'route.ts': 'export {};',
+        'other.ts': source,
+      });
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, stdio: 'pipe' });
+      git('init', '-q');
+      git('add', '.');
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'baseline');
+      fs.writeFileSync(path.join(directory, 'route.ts'), source);
+      git('add', 'route.ts');
+      function scan(...scope: string[]) {
+        const result = spawnSync(
+          process.execPath,
+          [bin, 'perf', '--project', 'tsconfig.json', '--engine', engine, '--json', ...scope],
+          { cwd: directory, encoding: 'utf8' },
+        );
+        assert.equal(result.status, 1, result.stderr);
+        return parseReport(result.stdout).findings.map(({ file, ruleId, line }) => ({ file, ruleId, line }));
+      }
+      const expected = [
+        { file: 'route.ts', ruleId: 'array-repeated-membership', line: 4 },
+        { file: 'route.ts', ruleId: 'array-repeated-find', line: 5 },
+      ];
+      const full = scan();
+      assert.ok(full.some(({ file }) => file === 'other.ts'));
+      assert.deepEqual(
+        full.filter(({ file }) => file === 'route.ts'),
+        expected,
+      );
+      assert.deepEqual(scan('--staged'), expected);
+      assert.deepEqual(scan('--changed-since', 'HEAD'), expected);
+    },
+  );
+}
