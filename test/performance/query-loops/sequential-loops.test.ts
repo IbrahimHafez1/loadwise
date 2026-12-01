@@ -96,3 +96,17 @@ test('the skipped-element case on the TypeScript 7 engine', { skip: onNativeEngi
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /# pass [1-9]d*/);
 });
+
+test('an empty for-of declaration list in a result-dependent loop does not throw', () => {
+  const source = `${header}export async function run() {
+  for (let index = 0; index < ids.length; index++) {
+    const rows = await repo.findOneBy({ id: ids[index] });
+    for (const of rows as unknown as Iterable<unknown>) {
+      console.log(rows);
+    }
+    if (!rows) break;
+  }
+}`;
+  const findings = lint(source, files).filter((finding: Finding) => finding.ruleId === 'orm-query-in-loop');
+  assert.equal(findings.length, 1);
+});
