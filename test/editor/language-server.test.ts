@@ -976,3 +976,42 @@ test('a fix creating a file in a missing folder makes the folder, and removes it
   assert.equal(folderExisted, true);
   assert.equal(fs.existsSync(migrations), false, 'a refused edit leaves no empty folder behind');
 });
+
+test('partial checker output publishes healthy findings and surfaces skipped coverage', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'partial', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  seedOrders(workspace);
+  const output = path.join(workspace.reports, 'sec-result.json');
+  const findings = JSON.parse(fs.readFileSync(path.join(workspace.reports, 'sec.json'), 'utf8'));
+  const result = (code: number, stdout: string, stderr: string) =>
+    fs.writeFileSync(output, JSON.stringify({ code, stdout, stderr }));
+  fs.writeFileSync(
+    workspace.cli,
+    `if (process.argv[2] === 'sec') {
+       const result = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(output)}, 'utf8'));
+       require('node:fs').writeSync(1, result.stdout);
+       require('node:fs').writeSync(2, result.stderr);
+       process.exit(result.code);
+     }\n` + fakeCli,
+  );
+  result(2, JSON.stringify({ findings }), 'Skipped a sibling file.');
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  const hasFinding = () => codes(client.diagnostics.get(uri)).includes('pg-dynamic-query-text');
+  await until(hasFinding, 'findings from healthy files in a partial report');
+  assert.ok(client.logs().some((line) => line.includes('Skipped a sibling file.')));
+
+  for (const [code, stdout, message] of [
+    [2, '{', 'Malformed partial report.'],
+    [2, '{}', 'Partial report lacked findings.'],
+    [2, '{"findings":[null]}', 'Partial report contained a malformed finding.'],
+    [3, JSON.stringify({ findings }), 'Checker process failed.'],
+  ] as const) {
+    result(code, stdout, message);
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
+    await until(() => client.logs().some((line) => line.includes(message)), message);
+    assert.equal(hasFinding(), false);
+    result(0, JSON.stringify({ findings }), '');
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
+    await until(hasFinding, 'the complete report recovers after ' + message);
+  }
+});
