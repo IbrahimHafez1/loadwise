@@ -153,10 +153,14 @@ test('basename, a containment check, a root option and server paths are not repo
     findings(expressRoute("const root = '/srv/public'; res.sendFile(req.params.name, { root });")).length,
     0,
   );
-  assert.equal(
-    findings(expressRoute('const root = req.query.dir; res.sendFile(req.params.name, { root });')).length,
-    1,
+  const taintedShorthandRoot = findings(
+    expressRoute("const root = req.query.dir; res.sendFile('index.html', { root });"),
   );
+  assert.deepEqual(
+    taintedShorthandRoot.map((finding: LocatedFinding) => finding.line),
+    [7],
+  );
+  assert.equal(findings(expressRoute('res.sendFile(req.params.name, { root: path.resolve(path.join()) });')).length, 0);
   assert.equal(findings(expressRoute('res.sendFile(req.params.name, { root: undefined });')).length, 1);
   assert.equal(findings(expressRoute("res.sendFile(req.params.name, { root: 'public', root: undefined });")).length, 1);
   assert.equal(findings(expressRoute('res.sendFile(req.params.name, { root: req.query.dir });')).length, 1);

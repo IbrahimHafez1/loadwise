@@ -107,8 +107,8 @@ function isStaticPathSource(node: Expression, context: SecurityRuleContext, dept
     const library = context.libraryCall(value);
     const isResolve = library?.method === 'resolve' || library?.exported === 'resolve';
     const isJoin = library?.method === 'join' || library?.exported === 'join';
-    // `path.resolve()` with no arguments is the working directory, like `process.cwd()`.
-    if (library?.module === 'path' && (isJoin || isResolve) && (value.arguments.length > 0 || isResolve)) {
+    // `path.resolve()` and `path.join()` with no arguments are the working directory, like `process.cwd()`.
+    if (library?.module === 'path' && (isJoin || isResolve)) {
       return value.arguments.every((argument) => isStaticPathSource(argument, context, depth + 1));
     }
   }
