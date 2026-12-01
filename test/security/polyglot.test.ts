@@ -131,6 +131,7 @@ test(
         'yaml.load_all(stream, Loader=yaml.SafeLoader)',
         'yaml.load_all(stream, yaml.SafeLoader)',
         'yaml.load_all(stream, yaml.Loader)',
+        'yaml.load_all(stream, yaml.CSafeLoader)',
       ].join('\n'),
     });
     const result = await checkSecurityPolyglot([directory]);

@@ -33,7 +33,7 @@ rule:
               - has:
                   stopBy: end
                   kind: attribute
-                  regex: '^yaml\.SafeLoader$'
+                  regex: '^yaml\.C?SafeLoader$'
 
 ---
 id: python-subprocess-shell-true
