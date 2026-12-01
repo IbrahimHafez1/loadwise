@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { scanDependencies } from '../../lib/security/deps/scan.js';
 import { findLockfile, readLockfilePackages } from '../../lib/security/deps/lockfiles.js';
-import { cvssV3BaseScore } from '../../lib/security/deps/advisory.js';
+import { cvssScore } from '../../lib/security/deps/cvss-score.js';
 import { main as depsMain } from '../../lib/security/deps/cli.js';
 import { findVulnerabilities } from '../../lib/security/deps/osv.js';
 import { main as securityMain } from '../../lib/security/cli.js';
@@ -256,7 +257,9 @@ test('npm resolves workspace declarations to local and hoisted packages', async 
   const packages = packagesOf(root);
   assert.deepEqual(Object.keys(packages).sort(), ['alpha@1.0.0', 'alpha@2.0.0', 'shared@1.0.0']);
   for (const key of ['alpha@2.0.0', 'shared@1.0.0'])
-    assert.deepEqual(packages[key].manifestDirectories, [path.join(root, 'packages/app')]);
+    assert.deepEqual(packages[key].declarations, [
+      { directory: path.join(root, 'packages/app'), name: packages[key].name },
+    ]);
   assert.match(text.split('\n')[packages['alpha@2.0.0'].line - 1], /packages\/app\/node_modules\/alpha/);
   const options = scanOptionsFor(context, {
     'alpha@2.0.0': [
@@ -306,7 +309,7 @@ test('a transitive alias does not become a project declaration', (context) => {
     const root = project(context, { 'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages }) });
     const entry = packagesOf(root)['alpha@1.0.0'];
     assert.equal(entry.direct, direct);
-    assert.equal(entry.aliases, undefined);
+    assert.ok(entry.declarations.every(({ name }) => name === 'alpha'));
   }
 });
 
@@ -341,6 +344,17 @@ test('pnpm-lock.yaml v9 and v6 give packages, direct flags and dev-only reachabi
   assert.deepEqual([v6['alpha@1.0.0'].dev, v6['beta@2.0.0'].dev], [false, true]);
 });
 
+test('pnpm peer variants retain one importer declaration per manifest key', (context) => {
+  const lock = pnpmV9Lock.replace(
+    '  alpha@1.0.0:\n    resolution:',
+    '  alpha@1.0.0(peer@1.0.0): {}\n  alpha@1.0.0(peer@2.0.0):\n    resolution:',
+  );
+  const root = project(context, { 'pnpm-lock.yaml': lock });
+  const entry = packagesOf(root)['alpha@1.0.0'];
+  assert.deepEqual(entry.declarations, [{ directory: root, name: 'alpha' }]);
+  assert.equal(entry.dev, false);
+});
+
 test('yarn.lock v1 and berry give resolved versions and skip workspace entries', (context) => {
   for (const lock of [yarnV1Lock, yarnBerryLock]) {
     const packages = packagesOf(project(context, { 'yarn.lock': lock }));
@@ -349,6 +363,165 @@ test('yarn.lock v1 and berry give resolved versions and skip workspace entries',
     assert.deepEqual([packages['beta@2.0.0'].direct, packages['beta@2.0.0'].dev], [true, true]);
     assert.equal(packages['@scope/gamma@3.0.0'].direct, false);
   }
+});
+
+test('grouped Classic and Berry descriptors retain the scoped registry name', (context) => {
+  const manifests = JSON.stringify({ dependencies: { '@demo/lib': '^1.0' } });
+  for (const lock of [
+    '"@demo/lib@^1", "@demo/lib@^1.0":\n  version "1.2.3"\n',
+    '"@demo/lib@npm:^1, @demo/lib@npm:^1.0":\n  version: 1.2.3\n',
+  ]) {
+    const root = project(context, { 'package.json': manifests, 'yarn.lock': lock });
+    const packages = packagesOf(root);
+    assert.deepEqual(Object.keys(packages), ['@demo/lib@1.2.3']);
+    assert.equal(packages['@demo/lib@1.2.3'].direct, true);
+  }
+});
+
+test('an npm alias retains its registry identity, manifest key and production use across managers', async (context) => {
+  const dependencies = { pinned: 'npm:alpha@1.0.0' };
+  const npm = JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      '': { dependencies },
+      'node_modules/pinned': { name: 'alpha', version: '1.0.0' },
+    },
+  });
+  const yarn = '"pinned@npm:alpha@1.0.0":\n  version: 1.0.0\n  resolution: "alpha@npm:1.0.0"\n';
+  const pnpm = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      pinned:
+        specifier: npm:alpha@1.0.0
+        version: alpha@1.0.0
+packages:
+  alpha@1.0.0: {}
+snapshots:
+  alpha@1.0.0: {}
+`;
+  for (const [filename, text] of [
+    ['package-lock.json', npm],
+    ['pnpm-lock.yaml', pnpm],
+    ['yarn.lock', yarn],
+  ]) {
+    const root = project(context, { 'package.json': JSON.stringify({ dependencies }, null, 2), [filename]: text });
+    const { findings } = await scanDependencies(
+      root,
+      scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-alias')] }),
+    );
+    assert.equal(findings.length, 1, filename);
+    const [finding] = findings;
+    assert.equal(finding.ruleId, 'dependency-known-vulnerability');
+    assert.deepEqual(finding.package, {
+      name: 'alpha',
+      version: '1.0.0',
+      direct: true,
+      dev: false,
+      aliases: ['pinned'],
+    });
+    assert.equal(finding.file, path.join(root, 'package.json'));
+    assert.equal(finding.line, 3);
+    assert.equal(finding.contextualReason, undefined);
+    assert.match(finding.message, /alias pinned/);
+    assert.doesNotMatch(finding.message, /npm install|pnpm add|yarn add|overrides|resolutions/);
+    fs.writeFileSync(path.join(root, filename), text.replaceAll('1.0.0', '1.0.1'));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies: { pinned: 'npm:alpha@1.0.1' } }));
+    const safe = await scanDependencies(
+      root,
+      scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-alias')] }),
+    );
+    assert.deepEqual(safe.findings, []);
+  }
+});
+
+test('a workspace alias and canonical root package retain their own manifest keys', async (context) => {
+  const rootManifest = { dependencies: { pinned: 'npm:beta@1', alpha: '^1' } };
+  const workspace = { dependencies: { pinned: 'npm:alpha@1' } };
+  const root = project(context, {
+    'package.json': JSON.stringify(rootManifest, null, 2),
+    'packages/app/package.json': JSON.stringify(workspace, null, 2),
+    'package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': rootManifest,
+        'packages/app': workspace,
+        'node_modules/alpha': { version: '1.0.0' },
+        'node_modules/pinned': { name: 'beta', version: '1.0.0' },
+        'packages/app/node_modules/pinned': { name: 'alpha', version: '1.0.0' },
+      },
+    }),
+  });
+  const result = await scanDependencies(
+    root,
+    scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-alpha')] }),
+  );
+  assert.equal(result.findings.length, 1);
+  const [finding] = result.findings;
+  const declaration = fs.readFileSync(finding.file, 'utf8').split('\n')[finding.line - 1];
+  assert.match(declaration, /"alpha": "\^1"|"pinned": "npm:alpha@1"/);
+  assert.match(finding.message, /\.\/package\.json \(alpha\)/);
+  assert.match(finding.message, /packages\/app\/package\.json \(pinned\)/);
+});
+
+test('grouped Yarn selectors retain the declared aliases and uncertain workspace reachability', async (context) => {
+  const root = project(context, {
+    'package.json': JSON.stringify({ devDependencies: { first: 'npm:alpha@^1', second: 'npm:alpha@^1' } }, null, 2),
+    'yarn.lock': `__metadata:
+  version: 8
+"alpha@npm:^1, first@npm:alpha@^1, second@npm:alpha@^1":
+  version: 1.0.0
+"app@workspace:packages/app":
+  version: 0.0.0-use.local
+  dependencies:
+    alpha: "npm:>=1 <2"
+`,
+  });
+  const result = await scanDependencies(
+    root,
+    scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-alpha')] }),
+  );
+  const [finding] = result.findings;
+  assert.equal(result.findings.length, 1);
+  assert.equal(finding.file, path.join(root, 'package.json'));
+  assert.equal(finding.line, 3);
+  assert.equal(finding.contextualReason, undefined);
+  assert.match(finding.message, /alias first, second/);
+});
+
+test('Yarn retains production-reachable versions and classifies dev-only releases by resolved edge', async (context) => {
+  const declarations = { dependencies: { runtime: '^1' }, devDependencies: { alpha: '^1', tool: '^1' } };
+  const lock = `"runtime@npm:^1":
+  version: 1.0.0
+  dependencies:
+    alpha: "npm:^2"
+    shared: "npm:^3"
+"alpha@npm:^1":
+  version: 1.0.0
+"alpha@npm:^2":
+  version: 2.0.0
+"tool@npm:^1":
+  version: 1.1.0
+  dependencies:
+    shared: "npm:^3"
+"shared@npm:^3":
+  version: 3.1.0
+`;
+  const root = project(context, { 'package.json': JSON.stringify(declarations, null, 2), 'yarn.lock': lock });
+  const packages = packagesOf(root);
+  assert.deepEqual([packages['alpha@2.0.0'].direct, packages['alpha@2.0.0'].dev], [false, false]);
+  assert.deepEqual([packages['alpha@1.0.0'].direct, packages['alpha@1.0.0'].dev], [true, true]);
+  assert.deepEqual([packages['shared@3.1.0'].direct, packages['shared@3.1.0'].dev], [false, false]);
+  const { findings } = await scanDependencies(
+    root,
+    scanOptionsFor(context, { 'alpha@2.0.0': [vulnerability('GHSA-yarn-edge')] }),
+  );
+  assert.equal(findings[0].file, path.join(root, 'yarn.lock'));
+  assert.equal(findings[0].ruleId, 'dependency-known-vulnerability');
+  assert.equal(lock.split('\n')[findings[0].line - 1], '"alpha@npm:^2":');
+  assert.equal(findings[0].contextualReason, undefined);
+  fs.writeFileSync(path.join(root, 'yarn.lock'), lock.replace('alpha: "npm:^2"', 'alpha: "npm:unknown"'));
+  assert.equal(packagesOf(root)['alpha@1.0.0'].dev, false);
 });
 
 test('a vulnerable direct dependency is one finding at its package.json line with an install command', async (context) => {
@@ -385,7 +558,7 @@ test('a transitive dependency gets an overrides hint at its lockfile line and a 
         affected: [
           {
             package: { ecosystem: 'npm', name: '@scope/gamma' },
-            ranges: [{ type: 'SEMVER', events: [{ fixed: '3.1.0' }] }],
+            ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '3.1.0' }] }],
           },
         ],
       }),
@@ -401,7 +574,7 @@ test('a transitive dependency gets an overrides hint at its lockfile line and a 
   assert.equal(beta.contextualReason, 'development-only dependency');
   assert.equal(beta.severity, 'medium');
   assert.equal(beta.fixedVersion, undefined);
-  assert.match(beta.message, /No fixed version is published yet/);
+  assert.match(beta.message, /advisory records do not establish a fixed version/);
 });
 
 test('an alias CVE is not reported next to its GHSA and the CVSS calculator matches known scores', async (context) => {
@@ -414,8 +587,156 @@ test('an alias CVE is not reported next to its GHSA and the CVSS calculator matc
   });
   const { findings } = await scanDependencies(root, options);
   assert.match(findings[0].message, /1 known vulnerability \(GHSA-aaaa\)/);
-  assert.equal(cvssV3BaseScore('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H'), 9.8);
-  assert.equal(cvssV3BaseScore('CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N'), 6.1);
+  assert.equal(cvssScore('CVSS_V3', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H'), 9.8);
+  assert.equal(cvssScore('CVSS_V3', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N'), 6.1);
+});
+
+test('dependency thresholds use v4 scores, retain database precedence and identify unknown severity', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const vector = 'CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H';
+  const severity = [{ type: 'CVSS_V4', score: vector }];
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [vulnerability('GHSA-v4', { database_specific: {}, severity })],
+    '@scope/gamma@3.0.0': [vulnerability('GHSA-low', { database_specific: { severity: 'LOW' }, severity })],
+    'beta@2.0.0': [
+      vulnerability('GHSA-unscored', {
+        database_specific: {},
+        severity: [{ type: 'CVSS_V4', score: 'CVSS:4.0/AV:N' }],
+      }),
+    ],
+  });
+  const high = await captured(() => depsMain(['--online', '--min-impact', 'high', '--json', root], options));
+  assert.equal(high.code, 1);
+  const highFindings = JSON.parse(high.lines[0]).findings;
+  assert.equal(highFindings.length, 1);
+  assert.equal(highFindings[0].severity, 'critical');
+  const { findings } = await scanDependencies(root, options);
+  assert.equal(findingOfPackage(findings, '@scope/gamma').severity, 'low');
+  const unknown = findingOfPackage(findings, 'beta');
+  assert.equal(unknown.severity, 'unknown');
+  assert.equal(unknown.impactLevel, 'medium');
+  assert.match(unknown.message, /severity unknown/);
+});
+
+test('malformed v4 records and lower v4 scores cannot mask a known v3 critical rating', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [
+      vulnerability('GHSA-mixed', {
+        database_specific: {},
+        severity: [
+          JSON.parse('{"type":"CVSS_V4"}'),
+          { type: 'CVSS_V4', score: 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N' },
+          { type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' },
+        ],
+      }),
+    ],
+  });
+  const critical = await captured(() => depsMain(['--online', '--min-impact', 'critical', '--json', root], options));
+  assert.equal(critical.code, 1);
+  assert.equal(JSON.parse(critical.lines[0]).findings[0].severity, 'critical');
+});
+
+test('malformed alias and severity containers do not hide or combine unrelated records', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [
+      vulnerability('GHSA-known', { aliases: ['CVE-partial'] }),
+      vulnerability('CVE-partial', JSON.parse('{"aliases":{},"database_specific":{},"severity":{}}')),
+      vulnerability('GHSA-distinct', JSON.parse('{"aliases":"invalid"}')),
+      vulnerability('GHSA-other', JSON.parse('{"aliases":"invalid"}')),
+    ],
+  });
+  const result = await captured(() => depsMain(['--online', '--json', root], options));
+  assert.equal(result.code, 1);
+  const [finding] = JSON.parse(result.lines[0]).findings;
+  assert.equal(finding.severity, 'high');
+  assert.deepEqual(
+    finding.advisories.map(({ id }: { id: string }) => id),
+    ['GHSA-distinct', 'GHSA-known', 'GHSA-other'],
+  );
+  assert.equal(cvssScore('CVSS_V3', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/C:H/I:H/A:H'), undefined);
+});
+
+test('a malformed second vector cannot raise a low dependency advisory above a high impact threshold', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [
+      vulnerability('GHSA-low', {
+        database_specific: {},
+        severity: [
+          { type: 'CVSS_V3', score: 'CVSS:3.1/AV:P/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N' },
+          { type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/C:H' },
+        ],
+      }),
+    ],
+  });
+  const high = await captured(() => depsMain(['--online', '--min-impact', 'high', '--json', root], options));
+  assert.equal(high.code, 0);
+  assert.deepEqual(JSON.parse(high.lines[0]).findings, []);
+  assert.equal((await scanDependencies(root, options)).findings[0].severity, 'low');
+});
+
+test('shared and transitive advisory aliases retain the highest known severity for a preferred ID', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const options = scanOptionsFor(context, {
+    'alpha@1.0.0': [
+      vulnerability('CVE-1', { aliases: ['ABSENT-ID', 'LOCAL-1'], database_specific: {} }),
+      vulnerability('GHSA-preferred', { aliases: ['ABSENT-ID'], database_specific: {} }),
+      vulnerability('LOCAL-1', { database_specific: { severity: 'CRITICAL' } }),
+      vulnerability('UNRELATED', { database_specific: { severity: 'LOW' } }),
+    ],
+  });
+  const high = await captured(() => depsMain(['--online', '--min-impact', 'high', '--json', root], options));
+  assert.equal(high.code, 1);
+  const [finding] = JSON.parse(high.lines[0]).findings;
+  assert.equal(finding.severity, 'critical');
+  assert.deepEqual(
+    finding.advisories.map(({ id, severity }: { id: string; severity: string }) => [id, severity]),
+    [
+      ['GHSA-preferred', 'critical'],
+      ['UNRELATED', 'low'],
+    ],
+  );
+});
+
+test('alias records retain usable fixed versions and exclude any boundary still affected by an equivalent record', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const alias = 'CVE-alias';
+  const id = 'GHSA-original';
+  const fixed = vulnerability(id, { aliases: [alias] });
+  const versionsOnly = vulnerability(alias, {
+    affected: [{ package: { name: 'alpha', ecosystem: 'npm' }, versions: ['1.0.0'] }],
+  });
+  const known = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.0.0': [fixed, versionsOnly] }));
+  assert.equal(known.findings[0].fixedVersion, '1.0.5');
+  const reintroduced = vulnerability(id, {
+    aliases: [alias],
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        ranges: [
+          {
+            type: 'SEMVER',
+            events: [{ introduced: '0' }, { fixed: '2.0.0' }, { introduced: '3.0.0' }, { fixed: '4.0.0' }],
+          },
+        ],
+      },
+    ],
+  });
+  const second = vulnerability(alias, {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        ranges: [
+          { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '1.0.0' }] },
+          { type: 'SEMVER', events: [{ introduced: '2.5.0' }, { fixed: '3.0.0' }] },
+        ],
+      },
+    ],
+  });
+  const union = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.0.0': [reintroduced, second] }));
+  assert.equal(union.findings[0].fixedVersion, '2.0.0');
 });
 
 test('requests are batched at 1000 packages and carry only names and versions', async (context) => {
@@ -538,4 +859,147 @@ test('OSV lookup deduplicates repeated packages and handles canonical advisory i
   );
   assert.deepEqual(seenQueries, [1]);
   assert.equal(found.get('alpha@1.0.0')?.[0].id, 'GHSA-canonical-1');
+});
+
+test('dependency upgrades clear every OSV interval and explicit affected version', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const records = [
+    vulnerability('MULTIPLE', {
+      affected: [
+        {
+          package: { name: 'alpha', ecosystem: 'npm' },
+          ranges: [
+            {
+              type: 'SEMVER',
+              events: [{ fixed: '2.5.0' }, { introduced: '0' }, { fixed: '1.5.0' }, { introduced: '2.0.0' }],
+            },
+          ],
+        },
+      ],
+    }),
+    vulnerability('SECOND', {
+      affected: [
+        {
+          package: { name: 'alpha', ecosystem: 'npm' },
+          ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '2.1.0' }] }],
+        },
+      ],
+    }),
+  ];
+  async function scan(recordsToCheck: OsvRecord[]) {
+    const report = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.0.0': recordsToCheck }));
+    return findingOfPackage(report.findings, 'alpha');
+  }
+  assert.equal((await scan(records)).fixedVersion, '2.5.0');
+  assert.equal(
+    (
+      await scan([
+        ...records,
+        vulnerability('ENUM', {
+          affected: [{ package: { name: 'alpha', ecosystem: 'npm' }, versions: ['1.0.0', '2.5.0+build'] }],
+        }),
+      ])
+    ).fixedVersion,
+    undefined,
+  );
+  for (const range of [
+    JSON.parse('null'),
+    { type: 'SEMVER', events: [{ introduced: '0' }] },
+    { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '2.5.0' }] },
+    { type: 'GIT', events: [{ introduced: '0' }, { fixed: '2.0.0' }] },
+    { type: 'SEMVER', events: [{ introduced: '0' }, { fixed: 'bad version' }] },
+    { type: 'SEMVER', events: [{ fixed: '2.0.0' }] },
+  ]) {
+    const extra = vulnerability('UNCLEARED', {
+      affected: [{ package: { name: 'alpha', ecosystem: 'npm' }, ranges: [range] }],
+    });
+    const finding = await scan([...records, extra]);
+    assert.equal(finding.fixedVersion, undefined);
+    assert.doesNotMatch(finding.message, /npm install|overrides/);
+  }
+  const invalidVersions = vulnerability('INVALID-VERSIONS', {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        // The response and the disk cache are JSON outside the type system.
+        versions: JSON.parse('4'),
+        ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '2.5.0' }] }],
+      },
+    ],
+  });
+  const invalidOptions = scanOptionsFor(context, { 'alpha@1.0.0': [...records, invalidVersions] });
+  for (let read = 0; read < 2; read++) {
+    const report = await scanDependencies(root, invalidOptions);
+    assert.equal(findingOfPackage(report.findings, 'alpha').fixedVersion, undefined);
+  }
+  const nullRanges = vulnerability('NULL-RANGES', {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        versions: ['1.0.0'],
+        ranges: JSON.parse('null'),
+      },
+    ],
+  });
+  assert.equal((await scan([...records, nullRanges])).fixedVersion, undefined);
+  const bounded = vulnerability('BOUNDED', {
+    affected: [
+      {
+        package: { name: 'alpha', ecosystem: 'npm' },
+        ranges: [
+          { type: 'SEMVER', events: [{ introduced: '0' }, { limit: '1.3.0' }, { limit: '2.5.0' }] },
+          { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '2.4.9' }] },
+        ],
+      },
+    ],
+  });
+  assert.equal((await scan([...records, bounded])).fixedVersion, '2.5.0');
+});
+
+test('numeric prerelease identifiers use npm SemVer ordering in upgrade suggestions', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock.replaceAll('1.0.0', '1.5.0-rc.2') });
+  const advisory = vulnerability('PRERELEASE', {
+    affected: [
+      {
+        package: { ecosystem: 'npm', name: 'alpha' },
+        ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.5.0-rc.10' }] }],
+      },
+    ],
+  });
+  const report = await scanDependencies(root, scanOptionsFor(context, { 'alpha@1.5.0-rc.2': [advisory] }));
+  assert.match(findingOfPackage(report.findings, 'alpha').message, /npm install alpha@1\.5\.0-rc\.10/);
+});
+
+test('fresh legacy advisory cache still reports findings without unsafe advice or network access', async (context) => {
+  const root = project(context, { 'package-lock.json': npmLock });
+  const cache = cacheDirectory(context);
+  const now = Date.now();
+  const queries = Object.fromEntries(
+    ['alpha@1.0.0', 'beta@2.0.0', '@scope/gamma@3.0.0'].map((key) => [
+      key,
+      { at: now, ids: key === 'alpha@1.0.0' ? ['OLD'] : [] },
+    ]),
+  );
+  const old = {
+    id: 'OLD',
+    aliases: [],
+    severity: [],
+    withdrawn: false,
+    summary: 'existing record',
+    affected: [{ name: 'alpha', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.0' }] }] }],
+  };
+  fs.writeFileSync(
+    path.join(cache, 'osv-npm-v1.json'),
+    JSON.stringify({ queries, vulnerabilities: { OLD: { at: now, vulnerability: old } } }),
+  );
+  const report = await scanDependencies(root, {
+    cacheDirectory: cache,
+    now,
+    fetchImpl: async () => {
+      throw new Error('unexpected network request');
+    },
+  });
+  const finding = findingOfPackage(report.findings, 'alpha');
+  assert.match(finding.message, /OLD/);
+  assert.equal(finding.fixedVersion, undefined);
 });

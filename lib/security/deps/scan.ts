@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { findLockfile, readLockfilePackages, manifestLocation } from './lockfiles.js';
 import { findVulnerabilities } from './osv.js';
-import { severityLevel, highestSeverity, fixedVersion, withoutAliasDuplicates } from './advisory.js';
+import { severityLevel, highestSeverity, fixedVersion, advisoryGroups } from './advisory.js';
 import type { Finding } from '../../shared/types.js';
 import type { Lockfile, LockfilePackage } from '../types/lockfile.js';
 import type { OsvVulnerability, VulnerabilityLookupOptions } from '../types/osv-vulnerability.js';
@@ -21,16 +21,24 @@ const overrideHints: Record<string, (name: string, fixed: string) => string> = {
 };
 
 function fixAdvice(
-  { name, direct, aliases, manifestDirectories }: LockfilePackage,
+  { name, direct, declarations }: LockfilePackage,
+  aliases: string[],
   fixed: string | undefined,
   { manager, filename }: Lockfile,
 ) {
-  if (!fixed) return 'No fixed version is published yet; review the advisories, or replace or remove the package.';
-  const owners = manifestDirectories.map(
-    (directory) => path.relative(path.dirname(filename), directory).split(path.sep).join('/') || '.',
-  );
+  if (!fixed)
+    return 'The advisory records do not establish a fixed version; review the advisories, or replace or remove the package.';
+  const owner = (directory: string) =>
+    path.relative(path.dirname(filename), directory).split(path.sep).join('/') || '.';
+  const owners = [...new Set(declarations.map(({ directory }) => owner(directory)))];
   const scope = owners.some((owner) => owner !== '.') ? ` Declaring project directories: ${owners.join(', ')}.` : '';
-  if (aliases?.length)
+  if (aliases.length && owners.length > 1) {
+    const keys = declarations.map(
+      (declaration) => `${owner(declaration.directory)}/package.json (${declaration.name})`,
+    );
+    return `Update the declarations resolving to ${name}@${fixed} in ${[...new Set(keys)].join(', ')}.`;
+  }
+  if (aliases.length)
     return `Review the npm alias ${aliases.join(', ')} and update its registry target to ${name}@${fixed}.` + scope;
   if (scope) return `Update the declaration of ${name} to ${fixed} in each listed project.` + scope;
   return direct
@@ -50,12 +58,17 @@ function buildFinding(
   vulnerabilities: OsvVulnerability[],
   lockfile: Lockfile,
 ): DependencyFinding {
-  const advisories = withoutAliasDuplicates(vulnerabilities);
-  const severity = highestSeverity(advisories.map(severityLevel));
-  const fixed = fixedVersion(advisories, entry.name, entry.version);
-  const declaredNames = [...(entry.aliases ?? []), entry.name];
-  const location = (entry.direct &&
-    declaredNames.map((name) => manifestLocation(entry.manifestDirectories, name)).find(Boolean)) || {
+  const advisories = advisoryGroups(vulnerabilities).map((group) => ({
+    id: group[0].id,
+    severity: highestSeverity(group.map(severityLevel)),
+    summary: group[0].summary,
+    url: advisoryUrl + group[0].id,
+  }));
+  const severity = highestSeverity(advisories.map((advisory) => advisory.severity));
+  const impactLevel = highestSeverity(advisories.map((advisory) => advisory.severity ?? 'medium'));
+  const fixed = fixedVersion(vulnerabilities, entry.name, entry.version);
+  const aliases = [...new Set(entry.declarations.map(({ name }) => name).filter((name) => name !== entry.name))];
+  const location = (entry.direct && manifestLocation(entry.declarations)) || {
     file: lockfile.filename,
     line: entry.line,
   };
@@ -67,23 +80,18 @@ function buildFinding(
     ruleId,
     message:
       `${entry.name}@${entry.version} has ${advisories.length} known ${advisories.length === 1 ? 'vulnerability' : 'vulnerabilities'} ` +
-      `(${ids}), highest severity ${severity}. ${fixAdvice(entry, fixed, lockfile)}`,
-    severity,
-    impactLevel: severity,
+      `(${ids}), highest known severity ${severity ?? 'unknown'}. ${fixAdvice(entry, aliases, fixed, lockfile)}`,
+    severity: severity ?? 'unknown',
+    impactLevel,
     package: {
       name: entry.name,
       version: entry.version,
       direct: entry.direct,
       dev: entry.dev,
-      ...(entry.aliases && { aliases: entry.aliases }),
+      ...(aliases.length && { aliases }),
     },
     fixedVersion: fixed,
-    advisories: advisories.map((advisory) => ({
-      id: advisory.id,
-      severity: severityLevel(advisory),
-      summary: advisory.summary,
-      url: advisoryUrl + advisory.id,
-    })),
+    advisories: advisories.map((advisory) => ({ ...advisory, severity: advisory.severity ?? 'unknown' })),
   };
   if (entry.dev) finding.contextualReason = devOnlyReason;
   return finding;

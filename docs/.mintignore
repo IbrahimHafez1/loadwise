@@ -1,4 +1,5 @@
 # Compatibility pages for old GitHub links
+/rules/a11y-aria-hidden-focus.md
 /rules/a11y-button-missing-type.md
 /rules/a11y-clickable-non-interactive.md
 /rules/a11y-heading-level-skipped.md

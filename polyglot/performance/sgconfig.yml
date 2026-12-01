@@ -1,5 +1,6 @@
 ruleDirs:
   - rules
+  - ../shared-rules
 languageGlobs:
   Python: ['*.[pP][yY]']
   Go: ['*.[gG][oO]']

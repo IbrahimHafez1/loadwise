@@ -119,6 +119,47 @@ test('the slash command reviews candidates before targeted fixes and checks alre
   assert.match(command, /review-marked and manual findings even when none are manual/);
 });
 
+test('an unreadable optional Angular marker leaves the ordinary source checks active', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const probe = path.join(root, 'deny-marker.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+    const fs = require('node:fs');
+    const read = fs.readFileSync;
+    fs.readFileSync = function(file, ...args) {
+      if (file === ${JSON.stringify(path.join(root, 'src/a.ts'))}) throw Error('marker unreadable');
+      return read.call(this, file, ...args);
+    };`,
+  );
+  const result = runHook(root, 'src/a.ts', {
+    NODE_OPTIONS: '--require ' + JSON.stringify(probe.replaceAll('\\', '/')),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).reason, /#abc123 array-repeated-find/);
+});
+
+test('the edit hook reports missing image text in Angular inline templates from TypeScript files', (context) => {
+  const cli = path.join(repositoryRoot, 'dist/bin/loadwise.js');
+  const root = makeProject(
+    context,
+    `
+    if (process.argv[2] === 'a11y') {
+      const result = require('node:child_process').spawnSync(process.execPath, [${JSON.stringify(cli)}, ...process.argv.slice(2)], {stdio: 'inherit'});
+      process.exit(result.status);
+    }
+    console.log(JSON.stringify({findings: []}));
+  `,
+  );
+  const component = (template: string) =>
+    "import { Component } from '@angular/core';\n@Component({template: '" + template + "'})\nexport class Icon {}\n";
+  const file = path.join(root, 'src/a.ts');
+  fs.writeFileSync(file, component('<img src="icon">'));
+  assert.match(runHook(root, 'src/a.ts').stdout, /a11y-img-missing-alt/);
+  fs.writeFileSync(file, component('<img src="icon" alt="Icon">'));
+  assert.equal(runHook(root, 'src/a.ts').stdout, '');
+});
+
 test('a non-TS/JS file is skipped silently', (context) => {
   const result = runHook(makeProject(context, FAKE_WITH_FINDINGS), 'src/notes.md');
   assert.equal(result.status, 0);

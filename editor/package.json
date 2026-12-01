@@ -79,7 +79,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "semver": "7.8.2",
+    "semver": "7.8.6",
     "vscode-languageclient": "12.0.0"
   },
   "devDependencies": {

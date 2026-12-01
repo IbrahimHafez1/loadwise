@@ -86,6 +86,21 @@ function releaseStatementOf(call: CallExpression): ExpressionStatement | undefin
   return ts.isExpressionStatement(statement) ? statement : undefined;
 }
 
+// A strict-mode function declaration moved into try is no longer visible to earlier calls
+// or closures. The acquisition itself may reference it too.
+function hidesHoistedFunction(statements: readonly Statement[], boundary: number): boolean {
+  const names = new Set(
+    statements
+      .slice(boundary)
+      .flatMap((statement) => (ts.isFunctionDeclaration(statement) && statement.name ? [statement.name.text] : [])),
+  );
+  if (!names.size) return false;
+  const referencesName = (node: Node): boolean =>
+    (ts.isIdentifier(node) && names.has(node.text)) ||
+    (ts.forEachChild(node, (child) => referencesName(child) || undefined) ?? false);
+  return statements.slice(0, boundary).some(referencesName);
+}
+
 function wrapInFinally({ finding, node, sourceFile, text }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile || text === undefined) return;
   const declaration = ancestor(node, ts.isVariableDeclaration);
@@ -97,7 +112,9 @@ function wrapInFinally({ finding, node, sourceFile, text }: SiteFixInput): FixRe
   // block and relies on top-level await, which only ES modules have.
   const block = statement.parent;
   if (!ts.isBlock(block)) return;
-  const following = block.statements.slice(block.statements.indexOf(statement) + 1);
+  const boundary = block.statements.indexOf(statement) + 1;
+  if (hidesHoistedFunction(block.statements, boundary)) return;
+  const following = block.statements.slice(boundary);
   const last = following.at(-1);
   const spec = releaseSpecFor(finding.ruleId, declaration);
   if (!last || !spec || following.some(declaresVar) || !isAsyncContext(statement)) return;

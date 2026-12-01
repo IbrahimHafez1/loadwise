@@ -471,7 +471,7 @@ function checkPhase5PerfNode(
   cliReason?: string,
 ): void {
   if (ts.isCallExpression(node)) {
-    checkUnboundedPromiseAll(node, sourceFile, context, cliReason);
+    checkUnboundedPromiseAll(node, context, cliReason);
     checkMongooseMissingLean(node, sourceFile, context);
     checkNodeEventListenerLeak(node, context);
     checkJsonStringifyInLoop(node, context, cliReason);

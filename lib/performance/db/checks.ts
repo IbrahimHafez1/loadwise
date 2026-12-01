@@ -61,6 +61,15 @@ function tableKey(schema: string, name: string) {
   return `${schema}.${name}`;
 }
 
+function quoteDottedPart(name: string) {
+  return /[."]/.test(name) ? quoteIdent(name) : name;
+}
+
+// Keep ordinary catalog keys stable. Quote a component when it could otherwise be read as
+// multiple components or be mistaken for an already quoted name.
+function postgresTableKey(schema: string, name: string) {
+  return `${quoteDottedPart(schema)}.${quoteDottedPart(name)}`;
+}
 function qualified(schema: string, name: string) {
   return `${quoteIdent(schema)}.${quoteIdent(name)}`;
 }
@@ -116,7 +125,7 @@ function buildPostgresModel({
 }: PostgresCatalogRows): SchemaModel {
   const model: SchemaModel = new Map();
   for (const row of tables) {
-    model.set(tableKey(row.schema_name, row.table_name), {
+    model.set(postgresTableKey(row.schema_name, row.table_name), {
       schema: row.schema_name,
       name: row.table_name,
       rowEstimate: rowEstimateOf(row),
@@ -131,14 +140,17 @@ function buildPostgresModel({
     });
   }
   const tableOf = (row: { schema_name: string; table_name: string }) =>
-    model.get(tableKey(row.schema_name, row.table_name));
+    model.get(postgresTableKey(row.schema_name, row.table_name));
   for (const row of columns) tableOf(row)?.columns.push(row.column_name);
   for (const row of indexes) tableOf(row)?.indexes.push(normalizeIndex(row));
   for (const row of foreignKeys) {
     tableOf(row)?.foreignKeys.push({
       name: row.constraint_name,
       columns: row.columns,
-      references: { table: tableKey(row.referenced_schema, row.referenced_table), columns: row.referenced_columns },
+      references: {
+        table: postgresTableKey(row.referenced_schema, row.referenced_table),
+        columns: row.referenced_columns,
+      },
     });
   }
   return model;
@@ -176,7 +188,7 @@ function unindexedForeignKeys(model: SchemaModel) {
       const fix = createIndexSql(table, foreignKey.columns);
       const columnList = foreignKey.columns.map((column) => `\`${column}\``).join(', ');
       findings.push({
-        target: tableKey(table.schema, table.name),
+        target: postgresTableKey(table.schema, table.name),
         ruleId: 'db-unindexed-foreign-key',
         message:
           `Foreign key \`${foreignKey.name}\` (${columnList}) references \`${foreignKey.references.table}\` and no ` +
@@ -207,7 +219,7 @@ function unusedIndexes(model: SchemaModel, statsAgeDays: number | undefined) {
       const size = index.sizeBytes === undefined ? '' : ` It takes ${formatBytes(index.sizeBytes)} (measured) and`;
       const age = sinceEvent(statsAgeDays, 'statistics were reset');
       const finding: DbFinding = {
-        target: tableKey(table.schema, table.name),
+        target: postgresTableKey(table.schema, table.name),
         ruleId: 'db-unused-index',
         message:
           `Index \`${index.name}\` on \`${table.name}\` was scanned 0 times (measured) ${age} on this server; ` +
@@ -270,7 +282,7 @@ function tableDuplicateIndexes(table: TableModel) {
       const fix = dropIndexSql(table, redundant);
       const relation = redundant.keys.length === kept.keys.length ? 'has the same keys as' : 'is a leading prefix of';
       findings.push({
-        target: tableKey(table.schema, table.name),
+        target: postgresTableKey(table.schema, table.name),
         ruleId: 'db-duplicate-index',
         message:
           `Index \`${redundant.name}\` (${describeKeys(redundant)}) ${relation} \`${kept.name}\` ` +
@@ -295,7 +307,7 @@ function seqScanHeavyTables(model: SchemaModel, statsAgeDays: number | undefined
     if (seqTupRead < heavyScanMultiple * liveTuples) continue;
     const period = sinceEvent(statsAgeDays, 'statistics were reset');
     findings.push({
-      target: tableKey(table.schema, table.name),
+      target: postgresTableKey(table.schema, table.name),
       ruleId: 'db-seq-scan-heavy-table',
       message:
         `\`${table.name}\` had ${formatCount(seqScan)} sequential scans reading ${formatCount(seqTupRead)} rows ` +
@@ -443,6 +455,7 @@ export {
   sinceEvent,
   formatBytes,
   tableKey,
+  postgresTableKey,
   generatedIndexName,
   createIndexSql,
   buildPostgresModel,
