@@ -506,3 +506,26 @@ test('parenthesized or type-asserted new URL / import.meta.dirname / __dirname d
   });
   assert.deepEqual(summary(findings), []);
 });
+
+test('HTML scripts following self-closing <svg/> or <math/> stay reachable while nested ones stay inert', async () => {
+  const { htmlScriptEntries } = await import('../../../lib/maintainability/entry-points/html-entry-points.js');
+  assert.deepEqual(
+    htmlScriptEntries(
+      '<svg/><script src="after-svg.js"></script><math/><script type="module" src="after-math.js"></script>',
+    ),
+    ['after-svg.js', 'after-math.js'],
+  );
+  assert.deepEqual(
+    htmlScriptEntries('<svg><script src="inside-svg.js"></script></svg><script src="outside.js"></script>'),
+    ['outside.js'],
+  );
+
+  const findings = await scanProject({
+    'package.json': '{"main":"src/index.ts"}',
+    'src/index.ts': 'export const ok = 1;\n',
+    'public/index.html':
+      '<!doctype html><html><body><svg/><script type="module" src="../src/app.ts"></script></body></html>',
+    'src/app.ts': 'export const boot = true;\n',
+  });
+  assert.deepEqual(summary(findings), []);
+});

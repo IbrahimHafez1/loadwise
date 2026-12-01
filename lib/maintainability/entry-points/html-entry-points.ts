@@ -11,6 +11,7 @@ const rawTextTags = new Set([
   'xmp',
 ]);
 const inertTags = new Set(['math', 'svg', 'template']);
+const foreignSelfClosingTags = new Set(['math', 'svg']);
 const scriptTypes = new Set([
   '',
   'module',
@@ -50,7 +51,8 @@ function htmlScriptEntries(text = ''): string[] {
       if (inert.at(-1) === name) inert.pop();
       continue;
     }
-    if (inertTags.has(name)) inert.push(name);
+    const isSelfClosingForeign = foreignSelfClosingTags.has(name) && attributes.trimEnd().endsWith('/');
+    if (inertTags.has(name) && !isSelfClosingForeign) inert.push(name);
     if (name === 'plaintext') break;
     if (!inert.length && (name === 'base' || name === 'script')) {
       const values = parseAttributes(attributes);
