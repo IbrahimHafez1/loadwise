@@ -224,7 +224,7 @@ function addFactoryReturns(call: CallExpression, checker: CheckerAdapter, pendin
   const factory = directFactory(call, checker);
   const body = factory?.body;
   if (!factory || !body || body.getSourceFile().isDeclarationFile) return false;
-  pending.push(...call.arguments);
+  for (const argument of call.arguments) pending.push(argument);
   const addReturned = (expression: Expression) => {
     const value = ts.skipOuterExpressions(expression);
     pending.push(returnedDefault(call, factory, value, checker) ?? value);
@@ -236,7 +236,7 @@ function addFactoryReturns(call: CallExpression, checker: CheckerAdapter, pendin
   walkSkippingFunctions(body, (node) => {
     if (!ts.isReturnStatement(node) || !node.expression) return;
     addReturned(node.expression);
-    pending.push(...returnedArrayAppends(node, body, checker));
+    for (const route of returnedArrayAppends(node, body, checker)) pending.push(route);
   });
   return true;
 }
@@ -286,7 +286,7 @@ function reachableSources(roots: SourceFile[], dependencies: (source: SourceFile
     const source = pending.pop();
     if (!source || visited.has(source.fileName)) continue;
     visited.add(source.fileName);
-    pending.push(...dependencies(source));
+    for (const dependency of dependencies(source)) pending.push(dependency);
   }
   return visited;
 }
@@ -307,7 +307,7 @@ function bootstrapModes(context: PerformanceRuleContext): ReadonlyMap<string, bo
       if (!root || !ts.isClassDeclaration(root)) return;
       const value = literalValue(config, checker);
       const roots = [root.getSourceFile()];
-      if (value) roots.push(...configSources(value, checker));
+      for (const configSource of value ? configSources(value, checker) : []) roots.push(configSource);
       const zoneless = hasZonelessProvider(value, checker);
       for (const filename of reachableSources(roots, dependencies))
         modes.set(filename, zoneless && modes.get(filename) !== false);
