@@ -80,6 +80,7 @@ const descriptionByRule = {
   'python-insecure-deserialization': 'pickle or marshal deserialization of untrusted data can execute arbitrary code.',
   'python-requests-tls-verify-disabled':
     'Calling Python requests with verify=False disables TLS certificate verification.',
+  'python-sqlite-unbound-value': 'A Python sqlite3 query inserts a value into SQL text instead of binding it.',
   'python-subprocess-shell-true':
     'subprocess with shell=True or os.system passes input through a shell, risking command injection.',
   'python-unsafe-yaml-load': 'yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.',
