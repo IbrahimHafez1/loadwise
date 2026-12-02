@@ -133,3 +133,39 @@ pickle.loads(payload)
   assert.equal(parsed.findings.length, 1);
   assert.equal(parsed.findings[0].ruleId, 'python-insecure-deserialization');
 });
+
+test(
+  'regression: go-sql-sprintf-injection inspects only the SQL text argument across standard and context methods',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'queries.go': `package demo
+import (
+  "context"
+  "database/sql"
+  "fmt"
+)
+func run(ctx context.Context, db *sql.DB, user string) {
+  db.Query(fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", user))
+  db.Query("SELECT " + fmt.Sprintf("%s", user))
+  db.QueryContext(ctx, fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", user), user)
+  db.ExecContext(ctx, fmt.Sprintf("DELETE FROM users WHERE name = '%s'", user))
+  db.Query("SELECT * FROM users WHERE name = $1", fmt.Sprintf("prefix-%s", user))
+  db.QueryContext(ctx, "SELECT * FROM users WHERE name = $1", fmt.Sprintf("prefix-%s", user))
+  db.Exec("UPDATE users SET note = $1 WHERE id = $2", fmt.Sprintf("u:%s", user), 1)
+}
+`,
+    });
+
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.map((finding) => ({ ruleId: finding.ruleId, line: finding.line })),
+      [
+        { ruleId: 'go-sql-sprintf-injection', line: 8 },
+        { ruleId: 'go-sql-sprintf-injection', line: 9 },
+        { ruleId: 'go-sql-sprintf-injection', line: 10 },
+        { ruleId: 'go-sql-sprintf-injection', line: 11 },
+      ],
+    );
+  },
+);

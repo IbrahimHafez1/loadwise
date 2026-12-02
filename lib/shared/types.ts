@@ -351,6 +351,7 @@ export interface ParameterSource {
 export interface SchemaShape {
   kind: string;
   fields?: ReadonlyMap<string, ts.Node>;
+  keepsUnknownFields?: boolean;
 }
 
 /** The function whose parameter a return summary treats as the only tainted value. */

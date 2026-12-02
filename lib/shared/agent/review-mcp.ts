@@ -147,8 +147,14 @@ async function readReport(directory: string, args: ToolArguments, session: McpSe
 function reportPage(document: string, args: ToolArguments, offset: number): ToolResult {
   if (offset >= document.length) return toolText('Offset exceeds the report length.', true);
   if (document.length <= pageLength && args.offset === undefined) return toolText(document);
-  const text = document.slice(offset, offset + pageLength);
-  const end = offset + text.length;
+  let end = Math.min(offset + pageLength, document.length);
+  if (end < document.length && end > offset) {
+    const last = document.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) {
+      end = end - 1 > offset ? end - 1 : Math.min(end + 1, document.length);
+    }
+  }
+  const text = document.slice(offset, end);
   return toolText(
     JSON.stringify({
       id: args.id,
