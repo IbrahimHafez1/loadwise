@@ -21,6 +21,8 @@ const descriptionByRule = {
     'Process.Start launches an external process and risks command injection with untrusted arguments.',
   'database-error-in-response': 'An HTTP response includes a raw database error message.',
   'dependency-known-vulnerability': 'A resolved dependency version is listed in a published vulnerability advisory.',
+  'discarded-signature-verification-result':
+    'A standalone call discards the result of Node.js synchronous signature verification.',
   'dockerfile-add-remote-url': 'A Dockerfile ADD instruction retrieves a resource from a remote URL.',
   'dockerfile-runs-as-root': 'The final image selects root or inherits an unverified base-image user.',
   'dockerfile-secret-in-build': 'A Dockerfile exposes a secret through a build argument or environment variable.',
@@ -84,6 +86,7 @@ const descriptionByRule = {
   'python-insecure-deserialization': 'pickle or marshal deserialization of untrusted data can execute arbitrary code.',
   'python-requests-tls-verify-disabled':
     'Calling Python requests with verify=False disables TLS certificate verification.',
+  'python-sqlite-unbound-value': 'A Python sqlite3 query inserts a value into SQL text instead of binding it.',
   'python-subprocess-shell-true':
     'subprocess with shell=True or os.system passes input through a shell, risking command injection.',
   'python-unsafe-yaml-load': 'yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.',
@@ -112,6 +115,7 @@ const descriptionByRule = {
   'storage-object-public-acl': 'A storage upload makes the object publicly readable.',
   'template-autoescape-disabled': 'A template engine is configured to render values without HTML escaping.',
   'template-injection': 'Request data is interpreted as template source rather than a template value.',
+  'template-raw-html-binding': 'A Vue or Svelte template inserts a dynamic value as raw HTML.',
   'tls-verification-disabled': 'A TLS client skips certificate or server hostname verification.',
   'typeorm-dynamic-query-text': 'A dynamic SQL fragment reaches TypeORM without parameter binding.',
   'upload-client-filename': 'A file upload is stored under the original name supplied by the client.',

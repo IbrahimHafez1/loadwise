@@ -10,6 +10,7 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
 import { placeholderLinkAction, roleMissingChecked } from './interaction-semantics.js';
+import { dataTableMissingHeaders } from './table-headers.js';
 import {
   finding,
   hasAttribute,
@@ -23,6 +24,7 @@ interface RuleContext extends FormContext {
   document: MarkupDocument;
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  isStaticHtml: boolean;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -99,6 +101,7 @@ const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'
 const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
 // A branch of a Svelte `{#if}` / `{#await}` or an Angular `@if` renders instead of its sibling branch, which the element
 // model does not show, so headings in such a file are not compared.
+const htmlScript = /<script(?=[\s/>])/i;
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
 
 // The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
@@ -544,6 +547,7 @@ const inputMissingAutocomplete: ElementRule = (element, context) => {
 };
 
 const elementRules: readonly ElementRule[] = [
+  dataTableMissingHeaders,
   imgMissingAlt,
   buttonMissingType,
   clickableNonInteractive,
@@ -652,6 +656,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     ancestors: stack,
     ...formAndLabelTargets(document),
     includesOtherTemplates: includesOtherTemplates(document),
+    isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);

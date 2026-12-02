@@ -2,6 +2,24 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "loadwise.config.json",
   "type": "object",
+  "definitions": {
+    "projectRelativeFolder": {
+      "type": "string",
+      "description": "A project-relative folder, or . for the project root.",
+      "anyOf": [
+        {
+          "pattern": "^\\.(?:[/\\\\]\\.[/\\\\]?)?$"
+        },
+        {
+          "pattern": "^(?:\\.[/\\\\])?[^/\\\\\\u0000]+(?:[/\\\\][^/\\\\\\u0000]+)*[/\\\\]?$",
+          "not": {
+            "$comment": "The runtime trims a trailing separator only when it follows a character matched by JavaScript's dot.",
+            "pattern": "^(?:(?:\\.[/\\\\])?[A-Za-z]:|\\.\\.(?:[/\\\\]|$)|\\.[/\\\\]?$)|[/\\\\]\\.{1,2}(?:[/\\\\]|$)|[\\r\\n\\u2028\\u2029][/\\\\]$"
+          }
+        }
+      ]
+    }
+  },
   "properties": {
     "$schema": {
       "type": "string"
@@ -30,6 +48,7 @@
           "a11y-aria-role-missing-checked",
           "a11y-button-missing-type",
           "a11y-clickable-non-interactive",
+          "a11y-data-table-missing-headers",
           "a11y-heading-level-skipped",
           "a11y-html-missing-lang",
           "a11y-iframe-missing-title",
@@ -87,6 +106,7 @@
           "dependency-known-vulnerability",
           "deprecated-node-api",
           "discarded-error-result",
+          "discarded-signature-verification-result",
           "dockerfile-add-remote-url",
           "dockerfile-runs-as-root",
           "dockerfile-secret-in-build",
@@ -173,6 +193,7 @@
           "migration-mysql-table-copy",
           "migration-not-null-without-default",
           "migration-set-not-null-scan",
+          "migration-table-access-exclusive-lock",
           "migration-table-rewrite-command",
           "migration-unparsed",
           "migration-volatile-default",
@@ -284,6 +305,7 @@
           "switch-not-exhaustive",
           "template-autoescape-disabled",
           "template-injection",
+          "template-raw-html-binding",
           "test-cleanup-after-await",
           "throw-non-error",
           "tls-verification-disabled",
@@ -611,6 +633,7 @@
                 "a11y-aria-role-missing-checked",
                 "a11y-button-missing-type",
                 "a11y-clickable-non-interactive",
+                "a11y-data-table-missing-headers",
                 "a11y-heading-level-skipped",
                 "a11y-html-missing-lang",
                 "a11y-iframe-missing-title",
@@ -668,6 +691,7 @@
                 "dependency-known-vulnerability",
                 "deprecated-node-api",
                 "discarded-error-result",
+                "discarded-signature-verification-result",
                 "dockerfile-add-remote-url",
                 "dockerfile-runs-as-root",
                 "dockerfile-secret-in-build",
@@ -754,6 +778,7 @@
                 "migration-mysql-table-copy",
                 "migration-not-null-without-default",
                 "migration-set-not-null-scan",
+                "migration-table-access-exclusive-lock",
                 "migration-table-rewrite-command",
                 "migration-unparsed",
                 "migration-volatile-default",
@@ -865,6 +890,7 @@
                 "switch-not-exhaustive",
                 "template-autoescape-disabled",
                 "template-injection",
+                "template-raw-html-binding",
                 "test-cleanup-after-await",
                 "throw-non-error",
                 "tls-verification-disabled",
@@ -1187,7 +1213,30 @@
           "type": "object"
         },
         "parallelReads": {
-          "type": "array"
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "description": "A stable module specifier for the read functions.",
+                "pattern": "^(?:#|@(?:[\\w-][\\w.-]*)?/)?[\\w-][\\w.-]*(?:/[\\w-][\\w.-]*)*$"
+              },
+              "exports": {
+                "type": "array",
+                "description": "Distinct named exports that can be read independently.",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_$][\\w$]*$"
+                }
+              }
+            },
+            "required": ["from", "exports"],
+            "additionalProperties": false
+          }
         },
         "fireAndForget": {
           "type": "array",
@@ -1212,7 +1261,25 @@
           }
         },
         "boundaries": {
-          "type": "array"
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "$ref": "#/definitions/projectRelativeFolder"
+              },
+              "disallow": {
+                "type": "array",
+                "description": "Folders that source files under from may not import.",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/definitions/projectRelativeFolder"
+                }
+              }
+            },
+            "required": ["from", "disallow"],
+            "additionalProperties": false
+          }
         },
         "placement": {
           "type": "array"

@@ -303,6 +303,7 @@
                   "rules/reliability/migration-mysql-table-copy",
                   "rules/reliability/migration-not-null-without-default",
                   "rules/reliability/migration-set-not-null-scan",
+                  "rules/reliability/migration-table-access-exclusive-lock",
                   "rules/reliability/migration-table-rewrite-command",
                   "rules/reliability/migration-unparsed",
                   "rules/reliability/migration-volatile-default"
@@ -366,6 +367,7 @@
                   "rules/security/cors-credentials-any-origin",
                   "rules/security/cors-origin-regex-unanchored",
                   "rules/security/database-error-in-response",
+                  "rules/security/discarded-signature-verification-result",
                   "rules/security/dockerfile-add-remote-url",
                   "rules/security/dockerfile-runs-as-root",
                   "rules/security/dockerfile-secret-in-build",
@@ -422,6 +424,7 @@
                   "rules/security/storage-object-public-acl",
                   "rules/security/template-autoescape-disabled",
                   "rules/security/template-injection",
+                  "rules/security/template-raw-html-binding",
                   "rules/security/tls-verification-disabled",
                   "rules/security/typeorm-dynamic-query-text",
                   "rules/security/upload-client-filename",
@@ -447,6 +450,7 @@
                   "rules/security/java-sql-string-concat",
                   "rules/security/python-insecure-deserialization",
                   "rules/security/python-requests-tls-verify-disabled",
+                  "rules/security/python-sqlite-unbound-value",
                   "rules/security/python-subprocess-shell-true",
                   "rules/security/python-unsafe-yaml-load",
                   "rules/security/rust-command-shell",
@@ -467,6 +471,7 @@
               "rules/accessibility/a11y-aria-role-missing-checked",
               "rules/accessibility/a11y-button-missing-type",
               "rules/accessibility/a11y-clickable-non-interactive",
+              "rules/accessibility/a11y-data-table-missing-headers",
               "rules/accessibility/a11y-heading-level-skipped",
               "rules/accessibility/a11y-html-missing-lang",
               "rules/accessibility/a11y-iframe-missing-title",
@@ -513,6 +518,10 @@
     {
       "source": "/rules/a11y-clickable-non-interactive",
       "destination": "/rules/accessibility/a11y-clickable-non-interactive"
+    },
+    {
+      "source": "/rules/a11y-data-table-missing-headers",
+      "destination": "/rules/accessibility/a11y-data-table-missing-headers"
     },
     {
       "source": "/rules/a11y-heading-level-skipped",
@@ -773,6 +782,10 @@
     {
       "source": "/rules/discarded-error-result",
       "destination": "/rules/reliability/discarded-error-result"
+    },
+    {
+      "source": "/rules/discarded-signature-verification-result",
+      "destination": "/rules/security/discarded-signature-verification-result"
     },
     {
       "source": "/rules/dockerfile-add-remote-url",
@@ -1191,6 +1204,10 @@
       "destination": "/rules/reliability/migration-set-not-null-scan"
     },
     {
+      "source": "/rules/migration-table-access-exclusive-lock",
+      "destination": "/rules/reliability/migration-table-access-exclusive-lock"
+    },
+    {
       "source": "/rules/migration-table-rewrite-command",
       "destination": "/rules/reliability/migration-table-rewrite-command"
     },
@@ -1495,6 +1512,10 @@
       "destination": "/rules/security/python-requests-tls-verify-disabled"
     },
     {
+      "source": "/rules/python-sqlite-unbound-value",
+      "destination": "/rules/security/python-sqlite-unbound-value"
+    },
+    {
       "source": "/rules/python-subprocess-shell-true",
       "destination": "/rules/security/python-subprocess-shell-true"
     },
@@ -1753,6 +1774,10 @@
     {
       "source": "/rules/template-injection",
       "destination": "/rules/security/template-injection"
+    },
+    {
+      "source": "/rules/template-raw-html-binding",
+      "destination": "/rules/security/template-raw-html-binding"
     },
     {
       "source": "/rules/test-cleanup-after-await",
