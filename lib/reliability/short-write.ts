@@ -40,24 +40,41 @@ function writableNodeFile(
     : opened?.module === 'fs/promises' && opened.name === 'open';
 }
 
-function isStraightLine(block: Block, checked: WeakMap<Block, boolean>): boolean {
+function neverReturns(expression: Expression | undefined, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(expression);
+  if (!value) return false;
+  const call = ts.isAwaitExpression(value) ? unwrapExpression(value.expression) : value;
+  return (
+    ts.isCallExpression(call) &&
+    !ts.isCallChain(call) &&
+    (checker.getTypeAtLocation(value).flags & ts.TypeFlags.Never) !== 0
+  );
+}
+
+function isStraightLine(block: Block, checker: CheckerAdapter, checked: WeakMap<Block, boolean>): boolean {
   const saved = checked.get(block);
   if (saved !== undefined) return saved;
-  const result = block.statements.every(
-    (statement) =>
-      ts.isExpressionStatement(statement) || ts.isVariableStatement(statement) || ts.isEmptyStatement(statement),
-  );
+  const result = block.statements.every((statement) => {
+    if (ts.isExpressionStatement(statement)) return !neverReturns(statement.expression, checker);
+    if (ts.isVariableStatement(statement))
+      return statement.declarationList.declarations.every(({ initializer }) => !neverReturns(initializer, checker));
+    return ts.isEmptyStatement(statement);
+  });
   checked.set(block, result);
   return result;
 }
 
-function loopItem(statement: ExpressionStatement, checked: WeakMap<Block, boolean>): Identifier | undefined {
+function loopItem(
+  statement: ExpressionStatement,
+  checker: CheckerAdapter,
+  checked: WeakMap<Block, boolean>,
+): Identifier | undefined {
   const body = statement.parent;
   const loop = ts.isBlock(body) ? body.parent : body;
   const initializer = ts.isForOfStatement(loop) ? loop.initializer : undefined;
   if (!initializer || !ts.isVariableDeclarationList(initializer)) return;
   if ((initializer.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
-  if (ts.isBlock(body) && !isStraightLine(body, checked)) return;
+  if (ts.isBlock(body) && !isStraightLine(body, checker, checked)) return;
   const [binding] = initializer.declarations;
   return binding && ts.isIdentifier(binding.name) ? binding.name : undefined;
 }
@@ -84,7 +101,7 @@ function hasLocalHandleDispatch(expression: Expression, scan: Scan): boolean {
 
 function discardedChunk(statement: ExpressionStatement, scan: Scan, checked: WeakMap<Block, boolean>): boolean {
   const { checker } = scan;
-  const item = loopItem(statement, checked);
+  const item = loopItem(statement, checker, checked);
   if (!item) return false;
   const value = unwrapExpression(statement.expression);
   const awaited = ts.isAwaitExpression(value);

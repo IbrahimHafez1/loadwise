@@ -89,6 +89,30 @@ test('discarded Node low-level writes stay quiet when the loop cannot prove adva
   assert.deepEqual(findingsFor(source, 'discarded-file-write-count'), []);
 });
 
+test('discarded Node low-level writes distinguish calls that never return from ordinary loop work', () => {
+  const source = `
+    import { openSync, writeSync } from 'node:fs';
+    declare function stop(): never;
+    declare function stopAsync(): Promise<never>;
+    declare function record(): void;
+    declare const optionalStop: (() => never) | undefined;
+    export async function copy(file: string, blocks: Uint8Array[]) {
+      const descriptor = openSync(file, 'w');
+      for (const block of blocks) { writeSync(descriptor, block); stop(); }
+      for (const block of blocks) { writeSync(descriptor, block); const result = stop(); }
+      for (const block of blocks) { writeSync(descriptor, block); await stopAsync(); }
+      for (const block of blocks) { stop(); writeSync(descriptor, block); }
+      for (const block of blocks) { writeSync(descriptor, block); record(); }
+      for (const block of blocks) { writeSync(descriptor, block); stopAsync(); }
+      for (const block of blocks) { writeSync(descriptor, block); optionalStop?.(); }
+    }
+  `;
+  assert.deepEqual(
+    findingsFor(source, 'discarded-file-write-count').map(({ line }) => line),
+    [13, 14, 15],
+  );
+});
+
 test('discarded Node low-level writes require a local FileHandle with proven dispatch', () => {
   const source = `
     import { open } from 'node:fs/promises';
