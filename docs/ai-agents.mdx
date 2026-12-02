@@ -55,7 +55,9 @@ The hook runs `loadwise check --staged` from the project folder, so every tool t
 
 Git's default hooks directory is shared between linked worktrees. To update the shared hook, run the installer in the corresponding project in the primary checkout if its hooks directory is inside that checkout. A primary checkout created with an external `--separate-git-dir` can also refuse this operation.
 
-For a checkout-local hook, prepare the replacement before changing Git's persistent settings.
+Keep the hook manager's existing routing in managed checkouts. For installation with a detected Lefthook configuration, Loadwise prints the command to add to that configuration. Otherwise, when `.husky/` exists, the installer updates `.husky/pre-commit` even if a command temporarily overrides `core.hooksPath`.
+
+The following checkout-local procedure is for unmanaged Git hooks. Prepare the replacement before changing Git's persistent settings.
 
 1. In the linked checkout, use `git rev-parse --git-path hooks` to identify the active hooks directory. Prepare `.loadwise-hooks` at the checkout root with every active hook and helper it needs. Preserve executable permissions and any hook-manager configuration. Changing `core.hooksPath` redirects every Git hook in that checkout.
 2. From the project directory, run the installer with a temporary override. For example, in Git Bash or a POSIX shell with Loadwise installed locally:
@@ -64,5 +66,5 @@ For a checkout-local hook, prepare the replacement before changing Git's persist
    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=.loadwise-hooks npx --no loadwise agent init --hook block
    ```
 
-3. Test the replacement using `git -c core.hooksPath=.loadwise-hooks hook run pre-commit` and your normal checks for the other active hooks. The previous directory remains active for ordinary Git commands while you prepare and verify the replacement.
+3. Confirm that `.loadwise-hooks/pre-commit` contains the Loadwise block. Test the replacement using `git -c core.hooksPath=.loadwise-hooks hook run pre-commit` and verify the Loadwise check and your existing checks run. Exercise the other active hooks with their normal checks. The previous directory remains active for ordinary Git commands while you prepare and verify the replacement.
 4. After verification, enable worktree-specific configuration following `git help worktree` if needed. Then run `git config --worktree core.hooksPath .loadwise-hooks` in the linked checkout.

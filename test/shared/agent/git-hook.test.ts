@@ -12,6 +12,12 @@ isolateHistory();
 const blockMarker = '# >>> loadwise pre-commit';
 const hasSh = spawnSync('sh', ['-c', 'exit 0']).status === 0;
 
+function git(cwd: string, ...args: string[]) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout + result.stderr;
+}
+
 function repository(context: TestContext) {
   const root = tempDirectory(context, 'loadwise-hook-');
   spawnSync('git', ['init', '-q'], { cwd: root });
@@ -83,11 +89,6 @@ test('.husky takes precedence and core.hooksPath is honoured', (context) => {
 test('linked checkout explains the shared default hook and accepts an explicitly local path', (context) => {
   const { root, hookFile } = repository(context);
   const linked = tempDirectory(context, 'loadwise-linked-hook-');
-  const git = (cwd: string, ...args: string[]) => {
-    const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout + result.stderr;
-  };
   git(root, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '--allow-empty', '-qm', 'base');
   git(root, 'worktree', 'add', '--detach', linked);
   const install = (temporaryHooksPath?: string) =>
@@ -146,6 +147,51 @@ test('linked checkout explains the shared default hook and accepts an explicitly
   git(linked, 'config', '--worktree', 'core.hooksPath', '.loadwise-hooks');
   assert.equal(path.resolve(linked, activeHooks()), localFolder);
   assert.equal(fs.readFileSync(hookFile, 'utf8'), sharedCheck);
+});
+
+test('a temporary hooks path leaves Husky and Lefthook routing intact in a linked checkout', (context) => {
+  const { root } = repository(context);
+  const linked = tempDirectory(context, 'loadwise-linked-manager-');
+  git(root, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '--allow-empty', '-qm', 'base');
+  git(root, 'worktree', 'add', '--detach', linked);
+  git(root, 'config', 'core.hooksPath', '.husky/_');
+  const managedHook = path.join(linked, '.husky', 'pre-commit');
+  fs.mkdirSync(path.join(linked, '.husky', '_'), { recursive: true });
+  fs.writeFileSync(managedHook, '#!/bin/sh\necho existing-manager-check\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(linked, '.husky', '_', 'pre-commit'), '#!/bin/sh\nexec sh .husky/pre-commit\n', {
+    mode: 0o755,
+  });
+  const preparedHook = path.join(linked, '.loadwise-hooks', 'pre-commit');
+  fs.mkdirSync(path.dirname(preparedHook));
+  const prepared = '#!/bin/sh\necho prepared-check\n';
+  fs.writeFileSync(preparedHook, prepared, { mode: 0o755 });
+  const install = () =>
+    spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'block'], {
+      cwd: linked,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'core.hooksPath',
+        GIT_CONFIG_VALUE_0: '.loadwise-hooks',
+      },
+    });
+  const husky = install();
+  assert.equal(husky.status, 0, husky.stderr);
+  const installed = fs.readFileSync(managedHook, 'utf8');
+  assert.ok(installed.includes(blockMarker));
+  assert.match(git(linked, 'hook', 'run', 'pre-commit'), /existing-manager-check/);
+  assert.equal(fs.readFileSync(preparedHook, 'utf8'), prepared);
+  const config = path.join(linked, 'lefthook.yml');
+  fs.writeFileSync(config, 'pre-commit:\n  commands: {}\n');
+  const lefthook = install();
+  assert.equal(lefthook.status, 0, lefthook.stderr);
+  assert.match(lefthook.stdout, /loadwise check --staged/);
+  assert.equal(fs.readFileSync(config, 'utf8'), 'pre-commit:\n  commands: {}\n');
+  assert.equal(fs.readFileSync(managedHook, 'utf8'), installed);
+  assert.equal(fs.readFileSync(preparedHook, 'utf8'), prepared);
+  assert.equal(git(linked, 'config', '--get', 'core.hooksPath').trim(), '.husky/_');
 });
 
 test('a primary checkout with a separate Git directory keeps the outside-root refusal', (context) => {
