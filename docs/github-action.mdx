@@ -34,10 +34,10 @@ jobs:
 | `upload-sarif` | `true`          | Uploads the SARIF report with `github/codeql-action/upload-sarif@v4`; needs `security-events: write`. |
 | `annotations`  | `true`          | Prints findings as workflow annotations.                                                              |
 
-For `changed-only`, a pull request uses its base SHA, a push uses its `before` SHA, and a merge queue run uses the `merge_group` base SHA. Set `base-sha` to override the event, including for other triggers. Use `actions/checkout` with `fetch-depth: 0` and make sure it has the base commit. If the base is missing, all zeros, invalid, or cannot be compared with `HEAD`, the action warns and runs a full scan.
+For `changed-only`, a pull request uses its base SHA, a push uses its `before` SHA, and a merge queue run uses the `merge_group` base SHA. Set `base-sha` to override the event, including for other triggers. Use `actions/checkout` with `fetch-depth: 0` and make sure it has the base commit. If the base is missing, all zeros, invalid, or cannot be compared with `HEAD`, the action warns and runs a full source scan.
 
-An event-derived push base must be an ancestor of `HEAD`. Rollbacks and divergent force pushes fall back to a full source scan since a common ancestor can omit files reintroduced by the push. An explicit `base-sha` still uses the regular changed-since comparison.
+An event-derived push base must be an ancestor of `HEAD`. Rollbacks and divergent force pushes fall back to a full source scan since a common ancestor can omit files reintroduced by the push. If you pass the previous tip as `base-sha` for such a push, the comparison starts at its common ancestor with `HEAD`.
 
-When Reliability is selected, an unusable base leaves the API contract comparison incomplete if `fail-on: contract` is set or the pull request event supplied a nonzero base SHA and no override was set. The action runs the full source scan and reports exit code 2 without uploading the incomplete SARIF report.
+When Reliability is selected, an unusable base leaves the API contract comparison incomplete if `fail-on: contract` is set, a nonzero `base-sha` override was supplied, or a nonzero pull request base was supplied by the event and used. The action runs the full source scan and reports exit code 2 without uploading the incomplete SARIF report.
 
 The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.

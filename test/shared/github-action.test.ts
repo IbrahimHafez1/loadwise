@@ -211,7 +211,7 @@ test('changed-only contract gating reports an incomplete comparison when the bas
   assert.doesNotMatch(sourceOnly.stderr, /cannot compare API contracts/);
 });
 
-test('changed-only keeps unavailable pull request contract comparisons incomplete by default', (context) => {
+test('changed-only keeps unavailable pull request and explicit base contract comparisons incomplete', (context) => {
   const actionRun = fixture(context);
   const git = (...args: string[]) => fixtureGit(actionRun.project, ...args);
   git('init', '-q');
@@ -231,6 +231,22 @@ test('changed-only keeps unavailable pull request contract comparisons incomplet
     assert.deepEqual(result.outputs, { 'exit-code': '2' });
     assert.match(result.stderr, /no usable base commit; running a full scan/);
     assert.match(result.stderr, /pull request base commit.*changed-only scan is incomplete/);
+  }
+
+  const valid = git('rev-parse', 'HEAD');
+  fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: valid } } }));
+  for (const [trigger, threshold] of [
+    ['pull_request', ''],
+    ['workflow_dispatch', 'all'],
+  ]) {
+    const result = actionRun.run({
+      ...options,
+      GITHUB_EVENT_NAME: trigger,
+      LOADWISE_BASE_SHA: unavailable,
+      LOADWISE_FAIL_ON: threshold,
+    });
+    assert.deepEqual(result.outputs, { 'exit-code': '2' });
+    assert.match(result.stderr, /base-sha override.*changed-only scan is incomplete/);
   }
 
   fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: '0'.repeat(40) } } }));

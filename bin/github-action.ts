@@ -53,10 +53,17 @@ const unavailableBaseWarning =
   'Warning: changed-only has no usable base commit; running a full scan. Fetch the base and full history with actions/checkout fetch-depth: 0.';
 const nonFastForwardWarning = "Warning: the push's earlier commit is outside HEAD's history; running a full scan.";
 
-function changedOnlyComparison(directory: string): { base: string } | { warning: string; pullRequestBase?: boolean } {
+type RequiredBase = 'base-sha override' | 'pull request base commit';
+
+function changedOnlyComparison(directory: string): { base: string } | { warning: string; requiredBase?: RequiredBase } {
   const base = LOADWISE_BASE_SHA || eventBase();
   if (typeof base !== 'string' || !base || /^0+$/.test(base)) return { warning: unavailableBaseWarning };
-  const unavailable = { warning: unavailableBaseWarning, pullRequestBase: pullRequestEvent && !LOADWISE_BASE_SHA };
+  const requiredBase: RequiredBase | undefined = LOADWISE_BASE_SHA
+    ? 'base-sha override'
+    : pullRequestEvent
+      ? 'pull request base commit'
+      : undefined;
+  const unavailable = { warning: unavailableBaseWarning, requiredBase };
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(base)) return unavailable;
   try {
     const commonAncestor = mergeBaseSince(base, directory).base;
@@ -92,12 +99,12 @@ async function run(): Promise<number> {
       console.warn(comparison.warning);
       const contractGate = LOADWISE_FAIL_ON === 'contract';
       incompleteContractComparison =
-        (contractGate || comparison.pullRequestBase === true) && includesReliability(absoluteDirectory);
+        (contractGate || comparison.requiredBase !== undefined) && includesReliability(absoluteDirectory);
       if (incompleteContractComparison) {
         console.error(
           contractGate
             ? 'Cannot compare API contracts without a usable base commit. The contract-gated scan is incomplete.'
-            : 'Cannot compare API contracts without a usable pull request base commit. The changed-only scan is incomplete.',
+            : `Cannot compare API contracts without a usable ${comparison.requiredBase}. The changed-only scan is incomplete.`,
         );
       }
     }
