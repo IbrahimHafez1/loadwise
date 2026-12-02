@@ -343,14 +343,54 @@ test('angular-default-change-detection is contextual and skips components that s
   const missing = `${ANGULAR_HEAD}@Component({ selector: 'x' })\nexport class A {}`;
   const set = `${ANGULAR_HEAD}@Component({ selector: 'x', changeDetection: 1 })\nexport class A {}`;
   const foreign = 'declare function Component(metadata: object): ClassDecorator;\n@Component({})\nexport class A {}';
-  const zoneless = `${ANGULAR_HEAD}const provider = 'provideZonelessChangeDetection';\n@Component({})\nexport class A {}`;
+  const mentionsZoneless = `${ANGULAR_HEAD}const provider = 'provideZonelessChangeDetection';\n@Component({})\nexport class A {}`;
   const found = angular(missing, 'angular-default-change-detection');
   assert.equal(found.length, 1);
   assert.ok(found[0].contextualReason);
   assert.match(requireContextualReason(found[0]), /mutated in place/);
-  for (const source of [set, foreign, zoneless]) {
+  assert.equal(angular(mentionsZoneless, 'angular-default-change-detection').length, 1);
+  for (const source of [set, foreign]) {
     assert.deepEqual(angular(source, 'angular-default-change-detection'), []);
   }
+});
+
+test('a resolved zoneless bootstrap applies only to the components its app imports', () => {
+  const ruleId = 'angular-default-change-detection';
+  const componentFile = "import { Component } from '@angular/core';\n@Component({})\nexport class App {}";
+  const files = {
+    'node_modules/@angular/core/index.d.ts':
+      'export declare function Component(metadata: object): ClassDecorator; export declare function provideZonelessChangeDetection(): unknown;',
+    'node_modules/@angular/platform-browser/index.d.ts':
+      'export declare function bootstrapApplication(component: unknown, config?: unknown): Promise<unknown>;',
+    'apps/zone-free/main.ts': `
+      import { bootstrapApplication as start } from '@angular/platform-browser';
+      import { App } from './app.js';
+      import { appConfig } from './app.config.js';
+      start(App, appConfig).catch(console.error);
+    `,
+    'apps/zone-free/app.config.ts': `
+      import { provideZonelessChangeDetection as zoneless } from '@angular/core';
+      export const appConfig = { providers: [zoneless()] };
+    `,
+    'apps/zone-based/main.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './app.js';
+      bootstrapApplication(App);
+    `,
+    'apps/zone-free/app.ts':
+      "import './child.js'; import '../../shared/icon.js'; import './barrel.js';\n" + componentFile,
+    'apps/zone-free/barrel.ts': "export { type App } from '../../shared/type-only.js';",
+    'shared/type-only.ts': componentFile,
+    'apps/zone-free/child.ts': componentFile,
+    'apps/zone-based/app.ts':
+      "export const routes = [{ path: 'icon', loadComponent: () => import('../../shared/icon.js').then(module => module.App) }];\n" +
+      componentFile,
+    'shared/icon.ts': componentFile,
+  };
+  for (const file of ['apps/zone-free/app.ts', 'apps/zone-free/child.ts'] as const)
+    assert.equal(only(files[file], ruleId, file, files).length, 0, file);
+  for (const file of ['apps/zone-based/app.ts', 'shared/icon.ts', 'shared/type-only.ts'] as const)
+    assert.equal(only(files[file], ruleId, file, files).length, 1);
 });
 
 const ANGULAR_WITH_ENUM = {
