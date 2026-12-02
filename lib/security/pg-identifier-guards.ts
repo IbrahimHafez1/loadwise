@@ -260,14 +260,21 @@ function isInsideSingleQuotes(query: Expression, target: Expression, checker: Ch
   return open;
 }
 
-// True when every runtime part of the SQL text is an identifier validated before the query runs
-// or escaped with node-postgres's `escapeIdentifier`.
-function allRuntimePartsValidated(query: Expression, call: CallExpression, checker: CheckerAdapter) {
+// True when every runtime part of the SQL text is an identifier validated before the query runs,
+// escaped with node-postgres's `escapeIdentifier`, or satisfies an optional caller-provided exemption
+// (such as a bound placeholder list).
+function allRuntimePartsValidated(
+  query: Expression,
+  call: CallExpression,
+  checker: CheckerAdapter,
+  isExtraSafe?: (operand: Expression) => boolean,
+) {
   const unknown = operandsOf(query).filter((operand) => analyzeFragment(operand, checker) === undefined);
   return (
     unknown.length > 0 &&
     unknown.every(
       (operand) =>
+        isExtraSafe?.(operand) ||
         (isPgEscapeIdentifierCall(operand, checker) && !isInsideSingleQuotes(query, operand, checker)) ||
         (ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker)),
     )

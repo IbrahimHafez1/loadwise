@@ -290,3 +290,35 @@ test('pg.escapeIdentifier fragments are allowed when bound to pg while lookalike
     .flatMap((line, index) => (line.endsWith('// report') ? [['pg-dynamic-query-text', index + 1]] : []));
   assert.deepEqual(reported, marked);
 });
+
+test('bound numeric placeholder lists from built-in Array.from or map are allowed when values are bound separately', () => {
+  const source = `import type { Pool } from 'pg';
+    import type { Rows } from 'rows-lib';
+    declare const pool: Pool, ids: string[];
+    declare function buildMarkers(count: number): string;
+    async function run() {
+      const markers = Array.from({ length: ids.length }, (_, index) => '$' + (index + 1)).join(', ');
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${markers})\`, ids);
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${ids.map((_, i) => '$' + (i + 1)).join(', ')})\`, ids);
+      await pool.query({ text: \`SELECT * FROM items WHERE id IN (\${markers})\`, values: ids });
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${(Array.from)({ length: 1 }, () => '$1').join(', ')})\`, ids);
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${markers})\`); // report
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${buildMarkers(ids.length)})\`, ids); // report
+      await pool.query(\`SELECT * FROM items WHERE id IN (\${ids.map((id) => '$' + id).join(', ')})\`, ids); // report
+    }
+    function shadowed(Array: { from(source: object, mapper: unknown): string[] }) {
+      return pool.query(\`SELECT * FROM items WHERE id IN (\${Array.from({ length: 1 }, () => '$1').join(', ')})\`, ids); // report
+    }
+    function packageMap(rows: Rows) {
+      return pool.query(\`SELECT * FROM items WHERE id IN (\${rows.map((_, index) => '$' + (index + 1)).join(', ')})\`, ids); // report
+    }`;
+  const reported = lint(source, {
+    ...files,
+    'node_modules/rows-lib/index.d.ts':
+      'export interface Rows { map(callback: (item: unknown, index: number) => string): string[] }',
+  }).map((finding: Finding) => [finding.ruleId, finding.line]);
+  const marked = source
+    .split('\n')
+    .flatMap((line, index) => (line.endsWith('// report') ? [['pg-dynamic-query-text', index + 1]] : []));
+  assert.deepEqual(reported, marked);
+});
