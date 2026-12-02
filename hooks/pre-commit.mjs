@@ -152,12 +152,16 @@ async function stageFormattedFiles(snapshot, changed, originalDiff) {
   }
 }
 
+function sameDirectoryIdentity(actual, lexical) {
+  return process.platform === 'win32' ? actual.toLowerCase() === lexical.toLowerCase() : actual === lexical;
+}
+
 function syncWorkingFile(file, before, formatted, stagedExecutable) {
   const target = path.resolve(file);
   const parent = path.dirname(target);
   let replacement;
   try {
-    if (fs.realpathSync.native(parent) !== parent) return;
+    if (!sameDirectoryIdentity(fs.realpathSync.native(parent), parent)) return;
     const initial = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
     if (!initial?.isFile()) return;
     if (stagedExecutable !== undefined && Boolean(initial.mode & 0o100n) !== stagedExecutable) return;
@@ -175,7 +179,7 @@ function syncWorkingFile(file, before, formatted, stagedExecutable) {
     fs.chmodSync(replacement, mode);
 
     // Recheck before publishing the complete file. An editor can still race the rename.
-    if (fs.realpathSync.native(parent) !== parent) return;
+    if (!sameDirectoryIdentity(fs.realpathSync.native(parent), parent)) return;
     const current = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
     if (
       !current?.isFile() ||

@@ -117,6 +117,45 @@ fn run(ptr: *const i32) -> i32 {
   ]);
 });
 
+test(
+  'regression: Python rules catch unsafe yaml multi-document loaders and allow safe variants',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'loaders.py': [
+        'import yaml',
+        'yaml.load_all(stream)',
+        'yaml.unsafe_load_all(stream)',
+        'yaml.load_all(stream, Loader=yaml.FullLoader)',
+        'yaml.safe_load_all(stream)',
+        'yaml.load_all(stream, Loader=yaml.SafeLoader)',
+        'yaml.load_all(stream, yaml.SafeLoader)',
+        'yaml.load_all(stream, yaml.Loader)',
+        'yaml.load_all(stream, yaml.CSafeLoader)',
+        'from yaml import CSafeLoader, Loader',
+        'yaml.load_all(stream, CSafeLoader)',
+        'yaml.load_all(stream, Loader)',
+        'yaml.load(stream, yaml.CSafeLoader if use_safe else yaml.UnsafeLoader)',
+        'yaml.load_all(stream, (yaml.SafeLoader))',
+        'yaml.load_all(stream, (yaml.Loader))',
+      ].join('\n'),
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.map(({ line, ruleId }) => [line, ruleId]),
+      [
+        [2, 'python-unsafe-yaml-load'],
+        [3, 'python-unsafe-yaml-load'],
+        [4, 'python-unsafe-yaml-load'],
+        [8, 'python-unsafe-yaml-load'],
+        [12, 'python-unsafe-yaml-load'],
+        [13, 'python-unsafe-yaml-load'],
+        [15, 'python-unsafe-yaml-load'],
+      ],
+    );
+  },
+);
+
 test('loadwise sec polyglot CLI dispatches and outputs JSON findings', nativeOnly, (context) => {
   const directory = fixture(context, {
     'vuln.py': `import pickle
@@ -133,3 +172,39 @@ pickle.loads(payload)
   assert.equal(parsed.findings.length, 1);
   assert.equal(parsed.findings[0].ruleId, 'python-insecure-deserialization');
 });
+
+test(
+  'regression: go-sql-sprintf-injection inspects only the SQL text argument across standard and context methods',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'queries.go': `package demo
+import (
+  "context"
+  "database/sql"
+  "fmt"
+)
+func run(ctx context.Context, db *sql.DB, user string) {
+  db.Query(fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", user))
+  db.Query("SELECT " + fmt.Sprintf("%s", user))
+  db.QueryContext(ctx, fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", user), user)
+  db.ExecContext(ctx, fmt.Sprintf("DELETE FROM users WHERE name = '%s'", user))
+  db.Query("SELECT * FROM users WHERE name = $1", fmt.Sprintf("prefix-%s", user))
+  db.QueryContext(ctx, "SELECT * FROM users WHERE name = $1", fmt.Sprintf("prefix-%s", user))
+  db.Exec("UPDATE users SET note = $1 WHERE id = $2", fmt.Sprintf("u:%s", user), 1)
+}
+`,
+    });
+
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.map((finding) => ({ ruleId: finding.ruleId, line: finding.line })),
+      [
+        { ruleId: 'go-sql-sprintf-injection', line: 8 },
+        { ruleId: 'go-sql-sprintf-injection', line: 9 },
+        { ruleId: 'go-sql-sprintf-injection', line: 10 },
+        { ruleId: 'go-sql-sprintf-injection', line: 11 },
+      ],
+    );
+  },
+);

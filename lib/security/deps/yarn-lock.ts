@@ -23,6 +23,17 @@ function packageSelector(value: string): { name: string; range: string } | undef
   return { name: value.slice(0, boundary), range: value.slice(boundary + 1) };
 }
 
+function addYarnEdge(entry: YarnEntry, line: string, isPeerEdge: boolean): void {
+  const edge = /^    "?([^"\s:]+)"?:?\s+(?:"([^"]+)"|(\S+))$/.exec(line);
+  if (!edge) {
+    entry.unknownEdges = true;
+    return;
+  }
+  const edgeDescriptor = descriptor(edge[1], edge[2] ?? edge[3]);
+  entry.dependencies.push(edgeDescriptor);
+  if (!isPeerEdge) entry.installDependencies.push(edgeDescriptor);
+}
+
 function yarnEntries(text: string): YarnEntry[] {
   const entries: YarnEntry[] = [];
   let entry: YarnEntry | undefined;
@@ -51,12 +62,7 @@ function yarnEntries(text: string): YarnEntry[] {
       readingEdges = /^  (?:dependencies|optionalDependencies|peerDependencies):$/.test(line);
       readingPeers = line === '  peerDependencies:';
     } else if (entry && readingEdges && line.trim() && !line.trimStart().startsWith('#')) {
-      const edge = /^    "?([^"\s:]+)"?:?\s+(?:"([^"]+)"|(\S+))$/.exec(line);
-      if (edge) {
-        const edgeDescriptor = descriptor(edge[1], edge[2] ?? edge[3]);
-        entry.dependencies.push(edgeDescriptor);
-        if (!readingPeers) entry.installDependencies.push(edgeDescriptor);
-      } else entry.unknownEdges = true;
+      addYarnEdge(entry, line, readingPeers);
     }
   }
   return entries;

@@ -208,9 +208,56 @@ function parsePackageLock(text: string, { root, filename }: ParseContext): Lockf
   return [...packages.values()];
 }
 
+function splitFlowEntries(text: string): string[] {
+  const entries: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let quote: string | undefined;
+  for (let index = 0; index < text.length; index++) {
+    const ch = text[index];
+    if (quote) {
+      if (ch === '\\' && quote === '"') index++;
+      else if (ch === quote) quote = undefined;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '{' || ch === '[') {
+      depth++;
+    } else if (ch === '}' || ch === ']') {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === ',' && depth === 0) {
+      entries.push(text.slice(start, index));
+      start = index + 1;
+    }
+  }
+  entries.push(text.slice(start));
+  return entries;
+}
+
+function populateFlowMap(node: YamlNode, rawValue: string, indent: number, line: number): void {
+  const inner = rawValue.slice(1, -1).trim();
+  if (!inner) return;
+  for (const part of splitFlowEntries(inner)) {
+    const colon = part.indexOf(':');
+    if (colon === -1) continue;
+    const rawKey = part.slice(0, colon).trim();
+    const key = unquote(rawKey);
+    const val = part.slice(colon + 1).trim();
+    if (!key) continue;
+    const child: YamlNode = {
+      children: new Map(),
+      indent: indent + 2,
+      line,
+      value: val ? unquote(val) : undefined,
+    };
+    if (val.startsWith('{') && val.endsWith('}')) populateFlowMap(child, val, indent + 2, line);
+    node.children.set(key, child);
+  }
+}
+
 // A minimal reader for the block-style YAML of a pnpm lockfile: nested maps with plain or quoted
-// keys. Flow values such as { integrity: ... } and list items are kept as raw text or skipped,
-// since only the structure is needed.
+// keys, plus inline YAML flow maps (`{ k: v }`).
 function parseYamlMaps(text: string): YamlNode {
   const rootNode: YamlNode = { children: new Map(), indent: -1, line: 0, value: undefined };
   const stack = [rootNode];
@@ -230,6 +277,9 @@ function parseYamlMaps(text: string): YamlNode {
       line: index + 1,
       value: rawValue ? unquote(rawValue) : undefined,
     };
+    if (rawValue && rawValue.startsWith('{') && rawValue.endsWith('}')) {
+      populateFlowMap(node, rawValue, indent, index + 1);
+    }
     stack.at(-1)?.children.set(key, node);
     stack.push(node);
   });

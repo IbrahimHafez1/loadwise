@@ -7,7 +7,7 @@ import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
 import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
-import { checkTemplateFile } from './template-file.js';
+import { analyzeTemplateFile } from './template-file.js';
 
 const markupFilePattern = /\.(?:html?|vue|svelte)$/i;
 
@@ -39,7 +39,16 @@ function findingsOfFile(absolute: string, skippedFiles: SkippedFile[]): Finding[
   try {
     // The absolute path lets Angular .html templates find their component's sibling .ts file; findings report the path
     // relative to the working directory, as program findings do.
-    return checkTemplateFile(absolute, fs.readFileSync(absolute, 'utf8')).map((finding) => ({ ...finding, file }));
+    const result = analyzeTemplateFile(absolute, fs.readFileSync(absolute, 'utf8'));
+    if (result.skipReason) {
+      recordSkippedFile(
+        skippedFiles,
+        { file, reason: result.skipReason },
+        `The accessibility analysis of ${file} was skipped (${result.skipReason}).`,
+      );
+      return [];
+    }
+    return result.findings.map((finding) => ({ ...finding, file }));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     recordSkippedFile(

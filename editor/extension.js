@@ -3,6 +3,9 @@ import languageClient from 'vscode-languageclient/node';
 import { projectCli } from './project-cli.js';
 
 let client;
+let starting;
+let startingCandidate;
+let deactivated = false;
 
 async function configuration(params, token, next) {
   const settings = await next(params, token);
@@ -19,14 +22,17 @@ async function configuration(params, token, next) {
 }
 
 export function activate(context) {
+  deactivated = false;
   function start() {
     if (
+      deactivated ||
       client ||
+      starting ||
       !vscode.workspace.isTrusted ||
       !vscode.workspace.workspaceFolders?.some((folder) => folder.uri.scheme === 'file')
     )
-      return;
-    client = new languageClient.LanguageClient(
+      return starting;
+    const candidate = new languageClient.LanguageClient(
       'loadwise',
       'Loadwise',
       {
@@ -39,16 +45,53 @@ export function activate(context) {
         middleware: { workspace: { configuration } },
       },
     );
-    return client.start();
+    const promise = Promise.resolve(candidate.start())
+      .then(
+        async () => {
+          // A stop() issued by deactivate() mid-startup can be a no-op, so stop the finished candidate here.
+          if (deactivated) {
+            await candidate.stop().catch(() => {});
+          } else {
+            client = candidate;
+          }
+        },
+        async (error) => {
+          client = undefined;
+          // Stopping disables the default error handler's restart so a failed attempt cannot leave an unowned client running.
+          await candidate.stop().catch(() => {});
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (starting === promise) {
+          starting = undefined;
+          startingCandidate = undefined;
+        }
+      });
+    starting = promise;
+    startingCandidate = candidate;
+    return promise;
   }
+  const retryStart = () => {
+    start()?.catch(() => {});
+  };
   context.subscriptions.push(
-    vscode.workspace.onDidChangeWorkspaceFolders(start),
-    vscode.workspace.onDidGrantWorkspaceTrust(start),
+    vscode.workspace.onDidChangeWorkspaceFolders(retryStart),
+    vscode.workspace.onDidGrantWorkspaceTrust(retryStart),
   );
-  return start();
+  // Swallow the initial rejection so the host records a successful activation and still calls deactivate().
+  return start()?.catch((error) => {
+    console.error('Loadwise language client failed to start', error);
+  });
 }
 
 export async function deactivate() {
-  await client?.stop();
+  deactivated = true;
+  const active = client;
   client = undefined;
+  const pending = startingCandidate;
+  starting = undefined;
+  startingCandidate = undefined;
+  // Stop an unsettled startup directly instead of waiting on it, which may never resolve.
+  await Promise.all([active?.stop(), pending?.stop().catch(() => {})]);
 }

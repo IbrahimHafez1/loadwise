@@ -1128,3 +1128,36 @@ test('Yarn Berry patch: source entry ignores peer requirements but keeps quoted 
   });
   assert.notEqual(packagesOf(spacedRange)['lodash@4.17.20'].patched, true);
 });
+
+test('pnpm v9 lockfiles written with YAML flow maps preserve production reachability and attribution', (context) => {
+  const manifest = JSON.stringify({
+    dependencies: { alpha: '^1.0.0' },
+    devDependencies: { beta: '^2.0.0' },
+  });
+  const flowLock = `lockfileVersion: '9.0'
+
+importers:
+  .:
+    dependencies: { alpha: { specifier: ^1.0.0, version: 1.0.0 } }
+    devDependencies: { beta: { specifier: ^2.0.0, version: 2.0.0 } }
+
+packages:
+  alpha@1.0.0: { resolution: { integrity: sha512-a } }
+  beta@2.0.0: { resolution: { integrity: sha512-b } }
+  gamma@3.0.0: { resolution: { integrity: sha512-g } }
+
+snapshots:
+  alpha@1.0.0: { optionalDependencies: { gamma: 3.0.0 } }
+  beta@2.0.0: {}
+  gamma@3.0.0: {}
+`;
+  const root = project(context, { 'package.json': manifest, 'pnpm-lock.yaml': flowLock });
+  const packages = packagesOf(root);
+  assert.deepEqual(Object.keys(packages), ['alpha@1.0.0', 'beta@2.0.0', 'gamma@3.0.0']);
+  assert.equal(packages['alpha@1.0.0'].direct, true);
+  assert.equal(packages['alpha@1.0.0'].dev, false);
+  assert.equal(packages['beta@2.0.0'].direct, true);
+  assert.equal(packages['beta@2.0.0'].dev, true);
+  assert.equal(packages['gamma@3.0.0'].direct, false);
+  assert.equal(packages['gamma@3.0.0'].dev, false);
+});
