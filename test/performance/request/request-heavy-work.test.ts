@@ -332,3 +332,28 @@ test('express-missing-compression fix declares a CommonJS require before the mid
   // The later binding is not reusable and its name is taken, so no edit is offered.
   assert.equal(applyCompressionFix(laterBinding), undefined);
 });
+
+test('express-missing-compression fix sees a later shrink-ray import and withholds on destructured app reassignment', () => {
+  const shrinkRayAfterCompression = [
+    "import express from 'express';",
+    "import compression from 'compression';",
+    "import shrinkRay from 'shrink-ray-current';",
+    'const app = express();',
+    'app.use(shrinkRay({ threshold: 0 }));',
+    'app.listen(3000);',
+  ].join('\n');
+  assert.equal(applyCompressionFix(shrinkRayAfterCompression), undefined);
+
+  const destructured = [
+    "import express from 'express';",
+    'let app = express();',
+    '[app] = [express()];',
+    "app.get('/', (_request, response) => response.send('hello'));",
+    'app.listen(3000);',
+  ].join('\n');
+  assert.equal(applyCompressionFix(destructured), undefined);
+  assert.equal(
+    applyCompressionFix(destructured.replace('[app] = [express()];', '({ app } = { app: express() });')),
+    undefined,
+  );
+});

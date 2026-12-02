@@ -130,9 +130,11 @@ function collectCompressionBindings(
   const bindings = new Set<string>();
   let callableDefault: string | undefined;
   for (const statement of sourceFile.statements) {
-    if (ts.isImportDeclaration(statement)) callableDefault ??= collectImportBindings(statement, bindings);
-    else if (ts.isVariableStatement(statement))
-      callableDefault ??= collectRequireBindings(statement, appStart, bindings);
+    // Collect before `??=` so a later statement is never skipped once a callable default is found.
+    let callable: string | undefined;
+    if (ts.isImportDeclaration(statement)) callable = collectImportBindings(statement, bindings);
+    else if (ts.isVariableStatement(statement)) callable = collectRequireBindings(statement, appStart, bindings);
+    callableDefault ??= callable;
   }
   return { bindings, callableDefault };
 }
@@ -232,6 +234,18 @@ function isNameDeclaration(node: Node, name: string): boolean {
   return false;
 }
 
+// A destructuring target such as `[app] = [...]` or `({ app } = ...)` rebinds the name too.
+function destructuresName(target: Node, name: string): boolean {
+  if (!ts.isArrayLiteralExpression(target) && !ts.isObjectLiteralExpression(target)) return false;
+  let found = false;
+  (function visit(node: Node): void {
+    if (found) return;
+    if (ts.isIdentifier(node) && node.text === name) found = true;
+    else ts.forEachChild(node, visit);
+  })(target);
+  return found;
+}
+
 function findUnambiguousAppCreation(
   sourceFile: SourceFile,
   listenCall: CallExpression,
@@ -249,8 +263,9 @@ function findUnambiguousAppCreation(
     if (
       ts.isBinaryExpression(node) &&
       assignmentOperators.has(node.operatorToken.kind) &&
-      ts.isIdentifier(ts.skipOuterExpressions(node.left)) &&
-      ts.skipOuterExpressions(node.left).getText(sourceFile) === appName
+      ((ts.isIdentifier(ts.skipOuterExpressions(node.left)) &&
+        ts.skipOuterExpressions(node.left).getText(sourceFile) === appName) ||
+        destructuresName(ts.skipOuterExpressions(node.left), appName))
     ) {
       hasReassignment = true;
     }
