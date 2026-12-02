@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { MAX_OUTPUT_BYTES, createBoundedCapture, spawnCaptured, spawnWithBoundedOutput } from './bounded-spawn.js';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
 import {
   PILLARS,
@@ -31,8 +32,6 @@ const SCORECARD_PATH = path.join(CORPUS_DIR, 'scorecard.md');
 const FLOOR_EXCEPTIONS_PATH = path.join(CORPUS_DIR, 'precision-floor-exceptions.json');
 const PRECISION_FLOOR = 0.8;
 const MINIMUM_LABELS_FOR_FLOOR = 10;
-const RUN_TIMEOUT_MS = 20 * 60 * 1000;
-const MAX_OUTPUT_BYTES = 1024 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const CORPUS_PATH_MARKER = 'loadwise-corpus/';
 const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'concurrency', 'min-precision']);
@@ -322,114 +321,6 @@ function readFromDirectory(directory: string, repo: string, pillar: string): Par
 function gitHead(repoDir: string): string | null {
   const result = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS });
   return result.status === 0 ? result.stdout.trim() : null;
-}
-
-const MAX_STDERR_BYTES = 4096;
-
-interface BoundedCapture {
-  push(chunk: Buffer | string): void;
-  text(): string;
-  readonly truncated: boolean;
-  readonly bytes: number;
-}
-
-const UTF8_CONTINUATION_MASK = 0xc0;
-const UTF8_CONTINUATION_BITS = 0x80;
-
-// Length of the longest prefix that does not end in the middle of a multi-byte character.
-function utf8SafeLength(buffer: Buffer): number {
-  let end = buffer.length;
-  while (end > 0 && (buffer[end - 1] & UTF8_CONTINUATION_MASK) === UTF8_CONTINUATION_BITS) end--;
-  if (end === 0) return 0;
-  const lead = buffer[end - 1];
-  const expected = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
-  return buffer.length - (end - 1) >= expected ? buffer.length : end - 1;
-}
-
-function createBoundedCapture(maxBytes: number): BoundedCapture {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  let truncated = false;
-  return {
-    push(chunk: Buffer | string) {
-      const buffer = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
-      if (truncated) return;
-      if (bytes + buffer.length > maxBytes) {
-        truncated = true;
-        // Keep the raw prefix: a character split across chunks is trimmed once in text().
-        chunks.push(buffer.subarray(0, maxBytes - bytes));
-        return;
-      }
-      chunks.push(buffer);
-      bytes += buffer.length;
-    },
-    text() {
-      const retained = Buffer.concat(chunks);
-      return (truncated ? retained.subarray(0, utf8SafeLength(retained)) : retained).toString('utf8');
-    },
-    get truncated() {
-      return truncated;
-    },
-    get bytes() {
-      return bytes;
-    },
-  };
-}
-
-interface CapturedRun {
-  stdout: string;
-  status: number | null;
-}
-
-function spawnCaptured(
-  command: string,
-  args: readonly string[],
-  cwd: string,
-  label: string,
-  maxOutputBytes = MAX_OUTPUT_BYTES,
-): Promise<CapturedRun> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const stdout = createBoundedCapture(maxOutputBytes);
-    const stderr = createBoundedCapture(MAX_STDERR_BYTES);
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      reject(new Error(`${label}: timed out`));
-    }, RUN_TIMEOUT_MS);
-    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
-    child.on('error', (error: Error) => {
-      clearTimeout(timer);
-      reject(new Error(`${label}: ${error.message}`));
-    });
-    child.on('close', (code: number | null) => {
-      clearTimeout(timer);
-      const errText = stderr.text().trim();
-      const errSuffix = errText ? `: ${errText}${stderr.truncated ? ' (stderr truncated)' : ''}` : '';
-      if (stdout.truncated) {
-        reject(new Error(`${label}: stdout exceeded ${maxOutputBytes} bytes (truncated)${errSuffix}`));
-        return;
-      }
-      if (code !== 0 && code !== null) {
-        const outText = stdout.text();
-        if (!outText.trim()) {
-          reject(new Error(`${label}: exited with code ${code}${errSuffix}`));
-          return;
-        }
-      }
-      resolve({ stdout: stdout.text(), status: code });
-    });
-  });
-}
-
-async function spawnWithBoundedOutput(
-  command: string,
-  args: readonly string[],
-  cwd: string,
-  label: string,
-  maxOutputBytes = MAX_OUTPUT_BYTES,
-): Promise<string> {
-  return (await spawnCaptured(command, args, cwd, label, maxOutputBytes)).stdout;
 }
 
 async function runLoadwiseAsync(
