@@ -6,6 +6,8 @@ import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import { modelFallback } from '../models/index.js';
 import { declaredTypeormOwner, isTypeormPackage, methodOwner, symbolOwner, typeormImportOf } from './orm-owners.js';
 import { returnedRowMap, checkTypeormProjection, isWhereOnlyOptions } from './typeorm-projection.js';
+import { datastoreRead, skipsDatastoreRead } from '../datastores/repeated-reads.js';
+import { supabaseReadSteps } from '../datastores/supabase.js';
 import type {
   AwaitExpression,
   Block,
@@ -93,6 +95,8 @@ const payloadReads = new Set(['find', 'findByID', 'findGlobal', 'findVersions', 
 const batchReadExamples: Record<string, string> = {
   MikroORM: '`{ id: ids }`, which MikroORM reads as `$in`',
   Payload: '`where: { id: { in: ids } }`',
+  DynamoDB: '`BatchGetItem` or `BatchGetCommand` in supported batch sizes, retrying unprocessed keys',
+  Supabase: 'one bounded PostgREST `.in(column, ids)` read',
 };
 // ORMs whose project models are recognised from source when the package types are missing (reduced
 // precision).
@@ -118,6 +122,10 @@ const candidateNames = new Set([
   ...kyselyExecutors,
   ...mikroOrmReads,
   ...payloadReads,
+  'get',
+  'search',
+  'send',
+  ...supabaseReadSteps,
 ]);
 const knexPackages = ['knex'];
 const knexDatabases = ['Knex', 'Transaction'];
@@ -482,6 +490,12 @@ function reportLoopQuery(call: CallExpression, facts: LoopQueryFacts, context: P
   )
     return;
   const operation = `${owner}${name ? '.' + name : ''}()`;
+  const batchRead =
+    owner === 'Elasticsearch' || owner === 'OpenSearch'
+      ? name === 'get'
+        ? '`mget`'
+        : '`msearch`'
+      : (batchReadExamples[owner] ?? '`In(ids)` or `$in`');
   const combinator = promiseCombinatorOf(findRepeatOwner(call, context.checker));
   // Started together through a Promise combinator, the calls overlap instead of adding up.
   const cost = combinator
@@ -492,7 +506,7 @@ function reportLoopQuery(call: CallExpression, facts: LoopQueryFacts, context: P
     'orm-query-in-loop',
     write
       ? `${operation} runs one write per item, ${cost ?? 'adding a round trip each time.'} Write the rows in one statement where the per-row values allow it (for example \`insert(rows)\`, \`save(entities)\` in chunks, or \`update({ id: In(ids) }, values)\` when every row gets the same change); keep per-row hooks, ordering and transaction.`
-      : `${operation} can run one database operation per item, ${cost ?? 'adding a round trip each time.'} For independent reads, fetch all keys at once (for example ${batchReadExamples[owner] ?? '`In(ids)` or `$in`'}) and index the rows in a Map; keep per-item filters, ordering and transaction.`,
+      : `${operation} can run one database operation per item, ${cost ?? 'adding a round trip each time.'} For independent reads, fetch all keys at once (for example ${batchRead}) and index the rows in a Map; keep per-item filters, ordering and transaction.`,
     recognisedFromSource && write && !isObjectLiteralArgument(call) ? UNKNOWN_WRITE_SHAPE_REASON : undefined,
   );
 }
@@ -604,6 +618,15 @@ function checkOrmQuery(call: CallExpression, context: PerformanceRuleContext) {
   if (callableTable && !length && !consumesLazyQuery(call, context.checker)) return;
   const repeated = context.isRepeated(call);
   if (!length && !repeated && !exists && !rowMap) return;
+  if (repeated && propertyAccess) {
+    const read = datastoreRead(call, propertyAccess, context);
+    if (read) {
+      if (!skipsDatastoreRead(call, read, context.checker)) {
+        reportLoopQuery(call, { owner: read.owner, name, write: false, recognisedFromSource: false }, context);
+      }
+      return;
+    }
+  }
   const { owner: resolvedOwner, recognisedFromSource } = resolveOrmOwner(access, propertyAccess, member, context);
   const { owner, executes, countMethod, write } = classifyExecution(
     call,
