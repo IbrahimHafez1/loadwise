@@ -443,6 +443,29 @@ test('malformed and non-list pnpm workspace declarations retain diagnostics', (c
   }
 });
 
+test('pnpm flow sequences reject plain mapping entries', (context) => {
+  const root = monorepo(context, { ...packageFiles('packages/api', 'api') });
+  for (const entry of ['packages/*: ignored', 'packages/*:', '? packages/*']) {
+    fs.writeFileSync(path.join(root, 'pnpm-workspace.yaml'), `packages: [${entry}]`);
+    assert.throws(() => names(root), /Invalid packages flow sequence/, entry);
+  }
+});
+
+test('pnpm flow sequences require quotes around base-prefixed integers', (context) => {
+  const root = monorepo(context, {
+    ...packageFiles('0x2a', 'hex'),
+    ...packageFiles('0o52', 'octal'),
+    ...packageFiles('0X2B', 'upper-x'),
+  });
+  const workspace = path.join(root, 'pnpm-workspace.yaml');
+  for (const entry of ['0x2a', '0xAB', '0o52']) {
+    fs.writeFileSync(workspace, `packages: [${entry}]`);
+    assert.throws(() => names(root), /Invalid packages flow sequence/, entry);
+  }
+  fs.writeFileSync(workspace, 'packages: ["0x2a", \'0o52\', 0X2B]');
+  assert.deepEqual(names(root).sort(), ['hex', 'octal', 'upper-x']);
+});
+
 test('explicit workspace selectors report an error when no typed workspace can run', (context) => {
   const root = monorepo(context, { 'package.json': { name: 'plain' }, 'index.ts': quietSource });
   for (const checkers of ['perf', 'sec', 'perf,sec']) {

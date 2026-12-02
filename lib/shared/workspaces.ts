@@ -61,6 +61,12 @@ function projectConfig(directory: string): string | undefined {
   return projectConfigs.map((name) => path.join(directory, name)).find(isFile);
 }
 
+function isPlainWorkspaceGlob(pattern: string): boolean {
+  // YAML permits compact mappings as flow entries and resolves unquoted base-prefixed integers.
+  if (/(?:^\?(?:[ \t]|$)|:(?:[ \t]|$))/.test(pattern) || /^(?:0o[0-7]+|0x[0-9a-fA-F]+)$/.test(pattern)) return false;
+  return !/^(?:[!&*]|[-+.]?\d+(?:\.\d*)?(?:e[-+]?\d+)?$|true$|false$|null$|~$)/i.test(pattern);
+}
+
 function pnpmFlowPatterns(text: string, filename: string): string[] {
   const patterns: string[] = [];
   const separator = /(?:\s|#[^\r\n]*(?:\r?\n|$))*/y;
@@ -81,11 +87,7 @@ function pnpmFlowPatterns(text: string, filename: string): string[] {
     } catch {
       break;
     }
-    if (
-      !pattern.trim() ||
-      (plain !== undefined && /^(?:[!&*]|[-+.]?\d+(?:\.\d*)?(?:e[-+]?\d+)?$|true$|false$|null$|~$)/i.test(pattern))
-    )
-      break;
+    if (!pattern.trim() || (plain !== undefined && !isPlainWorkspaceGlob(pattern))) break;
     patterns.push(pattern);
     separator.lastIndex = value.lastIndex;
     separator.exec(text);
