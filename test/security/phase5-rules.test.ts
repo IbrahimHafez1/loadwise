@@ -214,6 +214,69 @@ test('jwt-weak-secret-literal: allows env vars, PEM keys, and strong 32+ char se
     ),
     [],
   );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nfunction testHelper() { const KEY = "short"; return KEY; }\nexport function verifyToken(tok: string, KEY: string) { return jwt.verify(tok, KEY); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, getKey: () => string) { let KEY = getKey(); return jwt.verify(tok, KEY); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, { KEY }: { KEY: string }) { return jwt.verify(tok, KEY); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, getKey: () => string) { try { run(); } catch ({ KEY }) { return jwt.verify(tok, KEY); } }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, done: () => void) { function KEY() { return "k"; } return jwt.verify(tok, KEY, done); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nconst KEY = "short";\nexport function verifyToken(tok: string, getKey: () => string) { if (tok) { var KEY = getKey(); } return jwt.verify(tok, KEY); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nnamespace Auth {\n  const KEY = "K9#mP2$vL8@xQ5!wR7&zN4*jT6^cB3%yH";\n  export function verifyToken(tok: string) { return jwt.verify(tok, KEY); }\n}\nconst KEY = "short";',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import jwt from "jsonwebtoken";\nnamespace Keys {\n  export const KEY = "K9#mP2$vL8@xQ5!wR7&zN4*jT6^cB3%yH";\n}\nconst KEY = "short";\nnamespace Auth {\n  import KEY = Keys.KEY;\n  export function verifyToken(tok: string) { return jwt.verify(tok, KEY); }\n}',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.equal(
+    scan(
+      'import jwt from "jsonwebtoken";\nnamespace Auth {\n  const KEY = "short";\n  export function verifyToken(tok: string) { return jwt.verify(tok, KEY); }\n}',
+      'jwt-weak-secret-literal',
+    ).length,
+    1,
+  );
 });
 
 test('graphql-batching-unbounded: reports GraphQL batching enabled without limits', () => {
