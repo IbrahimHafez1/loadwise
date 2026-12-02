@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import ts from 'typescript';
-import { createRuleContext, withProgram, requireContextualReason } from '../helpers.js';
+import { createRuleContext, lint, withProgram, requireContextualReason } from '../helpers.js';
 import { checkFrontendFile } from '../../../lib/performance/frontend/frontend-perf.js';
 import siteFixes from '../../../lib/performance/site-fixes/frontend-fixes.js';
 import type { Node } from 'typescript';
@@ -56,8 +56,14 @@ function findings(
   source: string,
   fileName = 'view.tsx',
   extraFiles: Readonly<Record<string, string>> = {},
+  verbatimModuleSyntax = false,
 ): NodeFinding[] {
-  const options = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'], jsx: ts.JsxEmit.Preserve, experimentalDecorators: true };
+  const options = {
+    lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+    jsx: ts.JsxEmit.Preserve,
+    experimentalDecorators: true,
+    verbatimModuleSyntax,
+  };
   return withProgram(
     'export {};',
     { ...packages, [fileName]: source, ...extraFiles },
@@ -343,13 +349,384 @@ test('angular-default-change-detection is contextual and skips components that s
   const missing = `${ANGULAR_HEAD}@Component({ selector: 'x' })\nexport class A {}`;
   const set = `${ANGULAR_HEAD}@Component({ selector: 'x', changeDetection: 1 })\nexport class A {}`;
   const foreign = 'declare function Component(metadata: object): ClassDecorator;\n@Component({})\nexport class A {}';
-  const zoneless = `${ANGULAR_HEAD}const provider = 'provideZonelessChangeDetection';\n@Component({})\nexport class A {}`;
+  const mentionsZoneless = `${ANGULAR_HEAD}const provider = 'provideZonelessChangeDetection';\n@Component({})\nexport class A {}`;
   const found = angular(missing, 'angular-default-change-detection');
   assert.equal(found.length, 1);
   assert.ok(found[0].contextualReason);
   assert.match(requireContextualReason(found[0]), /mutated in place/);
-  for (const source of [set, foreign, zoneless]) {
+  assert.equal(angular(mentionsZoneless, 'angular-default-change-detection').length, 1);
+  for (const source of [set, foreign]) {
     assert.deepEqual(angular(source, 'angular-default-change-detection'), []);
+  }
+});
+
+const zonelessRuleId = 'angular-default-change-detection';
+const angularComponentFile = "import { Component } from '@angular/core';\n@Component({})\nexport class App {}";
+const zonelessAngularPackages = {
+  'node_modules/@angular/core/index.d.ts':
+    'export declare function Component(metadata: object): ClassDecorator; export declare function provideZonelessChangeDetection(): unknown;',
+  'node_modules/@angular/platform-browser/index.d.ts':
+    'export declare function bootstrapApplication(component: unknown, config?: unknown): Promise<unknown>;',
+};
+
+function zonelessWarningLines(
+  files: Readonly<Record<string, string>>,
+  file: string,
+  verbatimModuleSyntax = false,
+): number[] {
+  return findings(files[file], file, { ...zonelessAngularPackages, ...files }, verbatimModuleSyntax)
+    .filter(({ ruleId }) => ruleId === zonelessRuleId)
+    .map(({ node }) => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1);
+}
+
+test('a resolved zoneless bootstrap applies only to the components its app imports', () => {
+  const files = {
+    'apps/zone-free/main.ts': `
+      import { bootstrapApplication as start } from '@angular/platform-browser';
+      import { App } from './app.js';
+      import { appConfig } from './app.config.js';
+      start(App, appConfig).catch(console.error);
+    `,
+    'apps/zone-free/app.config.ts': `
+      import { provideZonelessChangeDetection as zoneless } from '@angular/core';
+      export const appConfig = { providers: [zoneless()] };
+    `,
+    'apps/zone-based/main.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './app.js';
+      bootstrapApplication(App);
+    `,
+    'apps/zone-free/app.ts':
+      "import './child.js'; import '../../shared/icon.js'; import './barrel.js';\n" + angularComponentFile,
+    'apps/zone-free/barrel.ts': "export { type App } from '../../shared/type-only.js';",
+    'shared/type-only.ts': angularComponentFile,
+    'apps/zone-free/child.ts': angularComponentFile,
+    'apps/zone-based/app.ts':
+      "export const routes = [{ path: 'icon', loadComponent: () => import('../../shared/icon.js').then(module => module.App) }];\n" +
+      angularComponentFile,
+    'shared/icon.ts': angularComponentFile,
+  };
+  for (const file of ['apps/zone-free/app.ts', 'apps/zone-free/child.ts'] as const)
+    assert.deepEqual(zonelessWarningLines(files, file), [], file);
+  assert.deepEqual(zonelessWarningLines(files, 'apps/zone-based/app.ts'), [3]);
+  assert.deepEqual(zonelessWarningLines(files, 'shared/icon.ts'), [2]);
+  assert.deepEqual(zonelessWarningLines(files, 'shared/type-only.ts'), [2]);
+});
+
+test('Angular ownership respects compiler import elision and verbatim runtime edges', () => {
+  const files = {
+    'zone-free/main.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { App } from './app.js';
+      bootstrapApplication(App, { providers: [provideZonelessChangeDetection()] });
+    `,
+    'zone-free/app.ts': `import '../shared.js'; import '../verbatim.js'; import '../reexported.js'; import '../declaration-type.js';\n${angularComponentFile}`,
+    'zone-based/main.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './app.js';
+      bootstrapApplication(App);
+    `,
+    'zone-based/app.ts': `
+      import { App as Shared } from '../shared.js';
+      import { type App as Verbatim } from '../verbatim.js';
+      import './barrel.js';
+      interface Data { shared: Shared; verbatim: Verbatim }
+      ${angularComponentFile}
+    `,
+    'shared.ts': angularComponentFile,
+    'verbatim.ts': angularComponentFile,
+    'zone-based/barrel.ts': `
+      export { type App } from '../reexported.js';
+      export type { App as DeclarationType } from '../declaration-type.js';
+    `,
+    'reexported.ts': angularComponentFile,
+    'declaration-type.ts': angularComponentFile,
+  };
+  for (const file of ['shared.ts', 'verbatim.ts', 'reexported.ts']) {
+    assert.deepEqual(zonelessWarningLines(files, file), [], file);
+    assert.deepEqual(zonelessWarningLines(files, file, true), [2], file);
+  }
+  assert.deepEqual(zonelessWarningLines(files, 'declaration-type.ts', true), []);
+});
+
+test('an invoked Angular bootstrap owns lazy routes from its configuration', () => {
+  const files = {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './app.js';
+      import { appConfig } from './app.config.js';
+      void (async () => bootstrapApplication(App, appConfig))();
+      void (() => () => bootstrapApplication(App))();
+      function configureAnotherApp() {
+        bootstrapApplication(App);
+      }
+    `,
+    'app.config.ts': `
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { routes } from './routes.js';
+      export const appConfig = { providers: [provideZonelessChangeDetection(), provideRouter(routes)] };
+    `,
+    'routes.ts': "export const routes = [{ path: 'view', loadComponent: () => import('./view.js') }];",
+    'app.ts': angularComponentFile,
+    'view.ts': angularComponentFile,
+  };
+  assert.deepEqual(zonelessWarningLines(files, 'view.ts'), []);
+  assert.deepEqual(zonelessWarningLines(files, 'app.ts'), []);
+});
+
+test('an inline Angular configuration does not acquire the other app’s imports from a shared entry point', () => {
+  const files = {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { App as ZonelessApp } from './zoneless-app.js';
+      import { App as ZoneBasedApp } from './zone-based-app.js';
+      import { routes } from './routes.js';
+      function startZoneless() {
+        bootstrapApplication(ZonelessApp, { providers: [provideZonelessChangeDetection(), provideRouter(routes)] });
+      }
+      startZoneless();
+      bootstrapApplication(ZoneBasedApp, { providers: [] });
+    `,
+    'routes.ts': "export const routes = [{ path: 'view', loadComponent: () => import('./view.js') }];",
+    'zoneless-app.ts': angularComponentFile,
+    'zone-based-app.ts': angularComponentFile,
+    'view.ts': angularComponentFile,
+  };
+  assert.deepEqual(zonelessWarningLines(files, 'view.ts'), []);
+  assert.deepEqual(zonelessWarningLines(files, 'zoneless-app.ts'), []);
+  assert.deepEqual(zonelessWarningLines(files, 'zone-based-app.ts'), [2]);
+});
+
+test('shared Angular configuration and route modules belong to the selected bootstrap only', () => {
+  const files = {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'free-entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './free-app.js';
+      import { freeConfig } from './configs.js';
+      bootstrapApplication(App, freeConfig);
+    `,
+    'zone-entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideRouter } from '@angular/router';
+      import { App } from './zone-app.js';
+      import { zoneRoutes } from './routes.js';
+      bootstrapApplication(App, { providers: [provideRouter(zoneRoutes)] });
+    `,
+    'configs.ts': `
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { freeRoutes, zoneRoutes } from './routes.js';
+      export const freeConfig = { providers: [provideZonelessChangeDetection(), provideRouter(freeRoutes)] };
+      export const zoneConfig = { providers: [provideRouter(zoneRoutes)] };
+    `,
+    'routes.ts': `
+      export const freeRoutes = [{ path: 'free', loadComponent: () => import('./free-view.js') }];
+      export const zoneRoutes = [{ path: 'zone', loadComponent: () => import('./zone-view.js') }];
+    `,
+    'free-app.ts': angularComponentFile,
+    'zone-app.ts': angularComponentFile,
+    'free-view.ts': angularComponentFile,
+    'zone-view.ts': angularComponentFile,
+  };
+  assert.deepEqual(zonelessWarningLines(files, 'free-view.ts'), []);
+  assert.deepEqual(zonelessWarningLines(files, 'zone-view.ts'), [2]);
+  const imported = {
+    ...files,
+    'zone-entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './zone-app.js';
+      import { zoneConfig } from './configs.js';
+      bootstrapApplication(App, zoneConfig);
+    `,
+  };
+  assert.deepEqual(zonelessWarningLines(imported, 'free-view.ts'), []);
+  assert.deepEqual(zonelessWarningLines(imported, 'zone-view.ts'), [2]);
+});
+
+test('Angular configuration follows a lazy import chained through a callback', () => {
+  const files = {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { App } from './app.js';
+      bootstrapApplication(App, {
+        providers: [provideZonelessChangeDetection(), provideRouter([
+          { path: 'view', loadComponent: () => import('./main.js').then(module => module.makeView()) },
+        ])],
+      });
+    `,
+    'app.ts': angularComponentFile,
+  };
+  const view = angularComponentFile + '\nexport function makeView() { return App; }';
+  assert.deepEqual(
+    lint(view, { ...zonelessAngularPackages, ...files }).filter(({ ruleId }) => ruleId === zonelessRuleId),
+    [],
+  );
+  assert.deepEqual(zonelessWarningLines(files, 'app.ts'), []);
+});
+
+test('Angular configuration follows only returned routes of an invoked factory', () => {
+  const files = {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './app.js';
+      import { config } from './config.js';
+      bootstrapApplication(App, config);
+    `,
+    'config.ts': `
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { makeRoutes } from './routes.js';
+      export const config = { providers: [provideZonelessChangeDetection(), provideRouter(makeRoutes())] };
+    `,
+    'routes.ts': `
+      import { App as View } from './main.js';
+      import { App as Unused } from './unused.js';
+      export function makeRoutes() {
+        function otherRoutes() { return [{ path: 'unused', component: Unused }]; }
+        return [{ path: 'view', component: View }];
+      }
+    `,
+    'app.ts': angularComponentFile,
+    'unused.ts': angularComponentFile,
+  };
+  assert.deepEqual(
+    lint(angularComponentFile, { ...zonelessAngularPackages, ...files }).filter(
+      ({ ruleId }) => ruleId === zonelessRuleId,
+    ),
+    [],
+  );
+  assert.deepEqual(zonelessWarningLines({ ...files, 'main.ts': angularComponentFile }, 'unused.ts'), [2]);
+});
+
+function angularRouteFactoryProject(factory: string, args = ''): Readonly<Record<string, string>> {
+  return {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { App } from './app.js';
+      import { App as Explicit } from './explicit.js';
+      import { makeRoutes } from './routes.js';
+      bootstrapApplication(App, { providers: [provideZonelessChangeDetection(), provideRouter(makeRoutes(${args}))] });
+    `,
+    'app.ts': angularComponentFile,
+    'explicit.ts': angularComponentFile,
+    'unused.ts': angularComponentFile,
+    'routes.ts': factory,
+  };
+}
+
+test('Angular route factories use only the selected parameter defaults', () => {
+  for (const body of ['routes', '{ return routes; }']) {
+    const factory = `
+      import { App as View } from './main.js';
+      import { App as Unused } from './unused.js';
+      export const makeRoutes = (routes = [{ component: View }], unused = [{ component: Unused }]) => ${body};
+    `;
+    const omitted = angularRouteFactoryProject(factory);
+    const explicit = angularRouteFactoryProject(factory, '[{ component: Explicit }]');
+    for (const [files, expected] of [
+      [omitted, []],
+      [explicit, [2]],
+    ] as const) {
+      const results = lint(angularComponentFile, { ...zonelessAngularPackages, ...files });
+      assert.deepEqual(
+        results.filter(({ ruleId }) => ruleId === zonelessRuleId).map(({ line }) => line),
+        expected,
+      );
+    }
+    assert.deepEqual(zonelessWarningLines({ ...omitted, 'main.ts': angularComponentFile }, 'unused.ts'), [2]);
+    assert.deepEqual(zonelessWarningLines({ ...explicit, 'main.ts': angularComponentFile }, 'explicit.ts'), []);
+  }
+});
+
+test('an overwritten route default does not give a zone-based app ownership', () => {
+  const factory = `
+    import { App as View } from './main.js';
+    export function makeRoutes(routes = [{ component: View }]) {
+      routes = [];
+      return routes;
+    }
+  `;
+  const zoneBased = angularRouteFactoryProject(factory);
+  const files = {
+    ...zonelessAngularPackages,
+    ...zoneBased,
+    'entry.ts': zoneBased['entry.ts'].replace('provideZonelessChangeDetection(), ', ''),
+    'free-entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { App } from './free-app.js';
+      bootstrapApplication(App, { providers: [provideZonelessChangeDetection()] });
+    `,
+    'free-app.ts': `import './main.js';\n${angularComponentFile}`,
+  };
+  const locations = (sourceFiles: Readonly<Record<string, string>>) =>
+    lint(angularComponentFile, sourceFiles)
+      .filter(({ ruleId }) => ruleId === zonelessRuleId)
+      .map(({ line }) => line);
+  assert.deepEqual(locations(files), []);
+  assert.deepEqual(locations({ ...files, 'routes.ts': factory.replace('routes = [];', '') }), [2]);
+  const shadowed = factory.replace('routes = [];', '{ let routes = 0; routes = 1; }');
+  assert.deepEqual(locations({ ...files, 'routes.ts': shadowed }), [2]);
+});
+
+test('Angular configuration follows direct array appends only on the returned local routes', () => {
+  const factory = `
+    import { App as View } from './main.js';
+    import { App as Unused } from './unused.js';
+    export function makeRoutes() {
+      const unused = [];
+      unused.push({ component: Unused });
+      const routes = [];
+      routes.push({ path: 'view', component: View });
+      return routes;
+    }
+  `;
+  const appended = angularRouteFactoryProject(factory);
+  const removed = angularRouteFactoryProject(factory.replace('return routes;', 'routes.pop(); return routes;'));
+  for (const [files, expected] of [
+    [appended, []],
+    [removed, [2]],
+  ] as const) {
+    const results = lint(angularComponentFile, { ...zonelessAngularPackages, ...files });
+    assert.deepEqual(
+      results.filter(({ ruleId }) => ruleId === zonelessRuleId).map(({ line }) => line),
+      expected,
+    );
+  }
+  assert.deepEqual(zonelessWarningLines({ ...appended, 'main.ts': angularComponentFile }, 'unused.ts'), [2]);
+});
+
+test('Angular runtime edges reach a component on the selected compiler engine', () => {
+  for (const zoneless of [false, true]) {
+    const result = lint(angularComponentFile, {
+      ...zonelessAngularPackages,
+      'entry.ts': `
+        import { bootstrapApplication } from '@angular/platform-browser';
+        import { provideZonelessChangeDetection } from '@angular/core';
+        import { App } from './app.js';
+        bootstrapApplication(App, { providers: [${zoneless ? 'provideZonelessChangeDetection()' : ''}] });
+      `,
+      'app.ts': `import './routes.js';\n${angularComponentFile}`,
+      'routes.ts': "export const routes = [{ path: 'view', loadComponent: () => import('./main.js') }];",
+    });
+    assert.deepEqual(
+      result.filter(({ ruleId }) => ruleId === zonelessRuleId).map(({ line }) => line),
+      zoneless ? [] : [2],
+    );
   }
 });
 

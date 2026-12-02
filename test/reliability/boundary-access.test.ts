@@ -9,6 +9,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Node } from 'typescript';
 import { ts } from '../../lib/performance/engine/compiler.js';
+import { analyzeProgram, reliabilityAnalyzer } from '../../lib/performance/projects.js';
 import { checkBoundaryAccess } from '../../lib/reliability/boundary-access.js';
 import fixBuilders from '../../lib/reliability/site-fixes/boundary-access.js';
 import type { Finding } from '../../lib/shared/types.js';
@@ -441,13 +442,256 @@ test('skips reads guarded inside the same expression', (context) => {
   assert.deepEqual(analyze(context, body, false).findings, []);
 });
 
-test('does not report a project reading its own package.json or a config file', (context) => {
-  const manifest =
-    "export function a(raw: string) { return JSON.parse(readFileSync('package.json', 'utf8')).exports.import; }";
+const committedManifest = '{"scripts":{"build":"build-fixture","test":"test-fixture"}}\n';
+
+function manifestFixture(context: TestContext, source: string) {
+  const directory = scratch(context);
+  const manifest = path.join(directory, 'package.json');
+  const file = path.join(directory, 'tool.mts');
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', ['-c', 'core.autocrlf=false', ...args], {
+      cwd: directory,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '--quiet');
+  fs.writeFileSync(manifest, committedManifest);
+  git('add', 'package.json');
+  fs.writeFileSync(file, source);
+  const program = ts.createProgram([file], { noEmit: true, types: [], module: ts.ModuleKind.NodeNext });
+  const sourceFile = program.getSourceFile(file);
+  assert.ok(sourceFile);
+  const checker = program.getTypeChecker();
+  const locations = (findings: Finding[]) =>
+    findings.filter((finding) => finding.ruleId === ruleId).map(({ ruleId, line }) => ({ ruleId, line }));
+  return {
+    manifest,
+    findings: () => locations(checkBoundaryAccess(sourceFile, 'source/tool.mts', checker)),
+    refresh: () => locations(analyzeProgram({ program, analyzers: [reliabilityAnalyzer] }).findings),
+    commit: () =>
+      git(
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '--quiet',
+        '-m',
+        'Track manifest',
+      ),
+  };
+}
+
+test('distinguishes tracked, source-relative package manifest fields from unverified parsing', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    "import { fileURLToPath } from 'node:url';",
+    'const filename = fileURLToPath(import.meta.url);',
+    'const directory = path.dirname(filename);',
+    "const manifestFile = path.join(directory, 'package.json');",
+    "const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));",
+    'export const buildScript = manifest.scripts.build;',
+    'export const missingParent = manifest.absentFixtureProperty.build;',
+    "const direct = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'export const testScript = direct.scripts.test;',
+    "export function uncertain(raw: string) { return JSON.parse(raw + 'package.json').value.key; }",
+    "export function dynamic(file: string) { return JSON.parse(fs.readFileSync(file, 'utf8')).scripts.test; }",
+    'const alias = manifest;',
+    'delete alias.scripts;',
+    'export const removedParent = manifest.scripts.build;',
+    'const directAlias = direct;',
+    'directAlias.scripts = undefined;',
+    'export const replacedParent = direct.scripts.build;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
   assert.deepEqual(
-    analyze(context, `declare function readFileSync(p: string, e: string): string;\n${manifest}`, true).findings,
-    [],
+    fixture.findings(),
+    [9, 12, 13, 16, 19].map((line) => ({ ruleId, line })),
   );
+});
+
+test('keeps verified manifest primitives through calls and subsequent reads, but withholds proof after object escapes', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    'declare function consume(value: unknown): void;',
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'consume(manifest.scripts.build);',
+    'export const scriptLength = manifest.scripts.test.length;',
+    'consume(manifest.scripts);',
+    'export const afterCall = manifest.scripts.test;',
+    "const other = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'const wrapped = { other };',
+    'export const afterAlias = other.scripts.test;',
+    "const shared = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'export { shared };',
+    'export function afterExport() { return shared.scripts.test; }',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(
+    fixture.findings(),
+    [7, 10, 13].map((line) => ({ ruleId, line })),
+  );
+});
+
+test('rechecks committed manifest evidence when the same program is scanned again', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'export const command = manifest.scripts.build;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  assert.deepEqual(fixture.refresh(), [{ ruleId, line: 3 }]);
+  fixture.commit();
+  assert.deepEqual(fixture.refresh(), []);
+  fs.writeFileSync(fixture.manifest, '{"scripts":{"build":"modified"}}\n');
+  assert.deepEqual(fixture.refresh(), [{ ruleId, line: 3 }]);
+  fs.writeFileSync(fixture.manifest, committedManifest);
+  assert.deepEqual(fixture.refresh(), []);
+});
+
+test('withholds manifest proof after a conditional alias can escape', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    'declare function consume(value: unknown): void;',
+    'declare const enabled: boolean;',
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'const candidate = enabled ? manifest : undefined;',
+    'consume(candidate);',
+    'export const command = manifest.scripts.build;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(fixture.findings(), [{ ruleId, line: 7 }]);
+});
+
+test('a logical-and can pass an object only through its right operand', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    'declare function consume(value: unknown): void;',
+    'declare const enabled: boolean;',
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'consume(manifest.scripts && manifest.scripts.build);',
+    'export const afterPrimitive = manifest.scripts.test;',
+    'consume(enabled && manifest.scripts);',
+    'export const afterObject = manifest.scripts.test;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(fixture.findings(), [{ ruleId, line: 8 }]);
+});
+
+test('a previous call may change a shared manifest but cannot change a fresh parse', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const shared = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export function sharedRead() {',
+    '  const command = shared.scripts.build;',
+    '  delete shared.scripts;',
+    '  return command;',
+    '}',
+    'export function freshRead() {',
+    '  const local = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    '  const command = local.scripts.build;',
+    '  delete local.scripts;',
+    '  return command;',
+    '}',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(fixture.findings(), [{ ruleId, line: 5 }]);
+});
+
+test('concise arrows can return mutable manifest objects without escaping primitive fields', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const primitiveOnly = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'const getBuild = () => primitiveOnly.scripts.build;',
+    'getBuild();',
+    'export const beforeEscape = primitiveOnly.scripts.test;',
+    'const manifest = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'const getManifest = () => manifest;',
+    'const shared = getManifest();',
+    'delete shared.scripts;',
+    'export const afterEscape = manifest.scripts.test;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(fixture.findings(), [{ ruleId, line: 11 }]);
+});
+
+test('only functions that can run before the read invalidate verified manifest proof', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const topLevel = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export const topLevelRead = topLevel.scripts.build;',
+    '(() => { delete topLevel.scripts; })();',
+    'export function freshRead() {',
+    '  const fresh = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    '  const beforeIife = fresh.scripts.build;',
+    '  (function () { delete fresh.scripts; })();',
+    '  return beforeIife;',
+    '}',
+    'const shared = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export function sharedRead() {',
+    '  const beforeIife = shared.scripts.build;',
+    '  (() => { delete shared.scripts; })();',
+    '  return beforeIife;',
+    '}',
+    'const hoisted = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'change();',
+    'export const afterHoisted = hoisted.scripts.build;',
+    'function change() { (() => { delete hoisted.scripts; })(); }',
+    'const repeated = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'for (const step of [1, 2]) {',
+    '  const duringLoop = repeated.scripts.build;',
+    '  (() => { delete repeated.scripts; })();',
+    '}',
+    'const switched = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'switch (2) {',
+    '  default: { const current = switched.scripts.build; break; }',
+    '  case (() => { delete switched.scripts; return 1; })(): break;',
+    '}',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(
+    fixture.findings(),
+    [14, 20, 24, 29].map((line) => ({ ruleId, line })),
+  );
+});
+
+test('destructuring targets invalidate manifest proof while destructuring reads keep it', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const objectTarget = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    '({ replacement: objectTarget.scripts.build } = { replacement: undefined });',
+    'export const afterObjectWrite = objectTarget.scripts.build.length;',
+    'const arrayTarget = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    '([{ replacement: arrayTarget.scripts.build }] = [{ replacement: undefined }]);',
+    'export const afterArrayWrite = arrayTarget.scripts.build.length;',
+    'const original = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'const [script] = [original.scripts.build];',
+    'const { [original.scripts.test]: extracted } = {};',
+    'export const stillVerified = original.scripts.build.length;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(
+    fixture.findings(),
+    [5, 8].map((line) => ({ ruleId, line })),
+  );
+});
+
+test('does not report a project config file', (context) => {
   const configBody = 'export function b(req: Req) { return req.body.user.email; }';
   assert.deepEqual(analyze(context, configBody, true, 'ts', 'rollup.config.js').findings, []);
 });

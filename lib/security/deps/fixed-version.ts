@@ -61,7 +61,12 @@ function upgradeBoundaries(timeline: Timeline, installed: string): string[] {
     .map(({ version }) => version.trim());
 }
 
-function fixedVersion(vulnerabilities: OsvVulnerability[], name: string, installed: string): string | undefined {
+function fixedVersion(
+  vulnerabilities: OsvVulnerability[],
+  name: string,
+  installed: string,
+  ecosystem: 'npm' | 'crates.io' = 'npm',
+): string | undefined {
   if (!semver.valid(installed)) return;
   const candidates = new Set<string>();
   const timelines: Timeline[] = [];
@@ -69,7 +74,9 @@ function fixedVersion(vulnerabilities: OsvVulnerability[], name: string, install
   const affectedPackages: AffectedPackage[] = [];
   for (const advisory of vulnerabilities) {
     if (!Array.isArray(advisory.affected)) return;
-    const entries = advisory.affected.filter((entry) => entry?.name === name);
+    const entries = advisory.affected.filter(
+      (entry) => entry?.name === name && (entry.ecosystem ?? 'npm') === ecosystem,
+    );
     if (!entries.length) return;
     affectedPackages.push(...entries);
   }

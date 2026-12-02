@@ -61,6 +61,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'cookie-missing-security-flags': 'high',
   'cors-credentials-any-origin': 'high',
   'cors-origin-regex-unanchored': 'medium',
+  'csharp-binaryformatter-request-deserialization': 'high',
   'csharp-ef-from-sql-raw': 'high',
   'csharp-process-start': 'medium',
   'database-error-in-response': 'medium',
@@ -86,6 +87,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'hardcoded-secret': 'critical',
   'insecure-cipher': 'medium',
   'insecure-random-for-secret': 'high',
+  'java-objectinputstream-request-deserialization': 'high',
   'java-runtime-exec': 'medium',
   'java-sql-string-concat': 'high',
   'js-yaml-unsafe-schema': 'high',
@@ -148,11 +150,13 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
 // they are not in ruleInfo, which lists only the TypeScript source rules that --ignore accepts.
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const polyglotRules = [
+  'csharp-binaryformatter-request-deserialization',
   'csharp-ef-from-sql-raw',
   'csharp-process-start',
   'go-exec-command-shell',
   'go-sql-sprintf-injection',
   'go-tls-insecure-skip-verify',
+  'java-objectinputstream-request-deserialization',
   'java-runtime-exec',
   'java-sql-string-concat',
   'python-insecure-deserialization',

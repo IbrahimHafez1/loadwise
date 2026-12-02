@@ -108,11 +108,13 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 {/* loadwise:rules:start checker=security group=polyglot-source-checks */}
 
+- [`csharp-binaryformatter-request-deserialization`](/rules/security/csharp-binaryformatter-request-deserialization) (high): Legacy BinaryFormatter.Deserialize consumes an ASP.NET Core request stream.
 - [`csharp-ef-from-sql-raw`](/rules/security/csharp-ef-from-sql-raw) (high): FromSqlRaw or ExecuteSqlRaw receives a concatenated or interpolated string, risking SQL injection.
 - [`csharp-process-start`](/rules/security/csharp-process-start) (medium): Process.Start launches an external process and risks command injection with untrusted arguments.
 - [`go-exec-command-shell`](/rules/security/go-exec-command-shell) (high): exec.Command invokes a shell, which risks command injection.
 - [`go-sql-sprintf-injection`](/rules/security/go-sql-sprintf-injection) (high): SQL text formatted with fmt.Sprintf risks SQL injection.
 - [`go-tls-insecure-skip-verify`](/rules/security/go-tls-insecure-skip-verify) (high): Setting InsecureSkipVerify: true on tls.Config disables TLS certificate verification.
+- [`java-objectinputstream-request-deserialization`](/rules/security/java-objectinputstream-request-deserialization) (high): Java ObjectInputStream.readObject consumes a servlet request body.
 - [`java-runtime-exec`](/rules/security/java-runtime-exec) (medium): Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.
 - [`java-sql-string-concat`](/rules/security/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.
 - [`python-insecure-deserialization`](/rules/security/python-insecure-deserialization) (high): pickle or marshal deserialization of untrusted data can execute arbitrary code.
