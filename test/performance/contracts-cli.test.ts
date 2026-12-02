@@ -205,6 +205,63 @@ test('Protobuf preserves an RPC with the same qualified name moved to a new file
   assert.deepEqual(contracts(root), result);
 });
 
+test('Protobuf recognizes RPC moves between existing files with and without file deletion', (context) => {
+  const old =
+    'package shop; service Orders { rpc Get (Order) returns (Order); rpc Delete (Order) returns (Order); } service Legacy { rpc Ping (Order) returns (Order); }';
+  const survivor = 'package shop; service Bundle {}';
+  const root = repository(
+    context,
+    { 'first.proto': old, 'second.proto': survivor },
+    {
+      'first.proto': 'package shop; service Legacy { rpc Ping (Order) returns (Order); }',
+      'second.proto': survivor + ' service Orders { rpc Get (Order) returns (Order); }',
+    },
+  );
+  const moved = contracts(root);
+  assert.equal(moved.code, 1, moved.stderr);
+  assert.deepEqual(ruleLines(moved), ['api-removed-operation first.proto']);
+  assert.match(moved.report.findings[0].message, /shop\.Orders\.Delete/);
+
+  fs.unlinkSync(path.join(root, 'first.proto'));
+  const deleted = contracts(root);
+  assert.equal(deleted.code, 1, deleted.stderr);
+  assert.equal(deleted.report.findings.length, 2);
+  assert.ok(deleted.report.findings.every(({ message }) => !message.includes('shop.Orders.Get')));
+  assert.ok(deleted.report.findings.some(({ message }) => message.includes('shop.Legacy.Ping')));
+});
+
+test('tRPC recognizes a uniquely matched moved router with revision-local imports', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const router =
+    "import { t } from './factory'; export const appRouter = t.router({ get: t.procedure.query(() => null) });";
+  const moved = router.replace('./factory', '../factory');
+  const root = repository(context, { 'factory.ts': factory, 'router.ts': router }, { 'server/router.ts': moved });
+  fs.unlinkSync(path.join(root, 'router.ts'));
+  const result = contracts(root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(result.report.findings, []);
+
+  write(root, 'server/another.ts', moved);
+  const ambiguous = contracts(root);
+  assert.equal(ambiguous.code, 1, ambiguous.stderr);
+  assert.deepEqual(ruleLines(ambiguous), ['api-removed-operation router.ts']);
+});
+
+test('tRPC only treats a same-file export rename as unchanged when the full route contract matches', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; import { z } from 'zod'; const t = initTRPC.create(); export const appRouter = t.router({ get: t.procedure.input(z.string()).query(() => null) });";
+  const renamed = router.replace('appRouter', 'renamedRouter');
+  const root = repository(context, { 'router.ts': router }, { 'router.ts': renamed });
+  const result = contracts(root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(result.report.findings, []);
+
+  write(root, 'router.ts', renamed.replace('z.string()', 'z.string().min(3)'));
+  const narrowed = contracts(root);
+  assert.equal(narrowed.code, 1, narrowed.stderr);
+  assert.deepEqual(ruleLines(narrowed), ['api-removed-operation router.ts']);
+});
+
 test('tRPC distinguishes unavailable router imports from unsupported input validators', (context) => {
   const t = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
   const entry =

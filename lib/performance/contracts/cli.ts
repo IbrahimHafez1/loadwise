@@ -17,6 +17,7 @@ import {
 import { compareOpenApi } from './openapi.js';
 import { compareProtobuf, protobufRpcNames } from './protobuf.js';
 import { compareTrpc } from './trpc.js';
+import { movedTrpcExports } from './trpc-moves.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
 import { findProjectRoot } from '../schema/context.js';
@@ -31,6 +32,7 @@ import type {
   ContractFinding,
   ContractRole,
   ContractSide,
+  ModuleReader,
   ModuleSource,
 } from '../types/contract-findings.js';
 
@@ -330,18 +332,20 @@ function changedContractFile(context: ContractContext, file: string): boolean {
   return context.changed.has(file) || context.deleted.has(file);
 }
 
-function movedProtobufRpcs(
+function changedProtobufRpcs(
   context: ContractContext,
   files: readonly string[],
   read: ReturnType<typeof cacheContractReads>,
   unavailable: (file: string, error: unknown) => void,
 ) {
   const names = new Set<string>();
-  if (!files.some((file) => context.deleted.has(file))) return names;
   for (const file of files) {
-    if (!context.changed.has(file) || read('old', file) !== null) continue;
+    if (!context.changed.has(file) || context.deleted.has(file)) continue;
     const source = read('new', file);
-    if (source === null) continue;
+    if (source === null) {
+      unavailable(file, 'Protobuf source is unavailable.');
+      continue;
+    }
     try {
       for (const name of protobufRpcNames(source)) names.add(name);
     } catch (error) {
@@ -354,12 +358,16 @@ function movedProtobufRpcs(
 function protobufFindings(context: ContractContext, files: string[], scanned: Set<string>) {
   const read = cacheContractReads((side, file) => readProjectFile(context, side, file));
   let incomplete = false;
+  const skipped = new Set<string>();
   const unavailable = (file: string, error: unknown) => {
     incomplete = true;
+    if (skipped.has(file)) return;
+    skipped.add(file);
     console.error(terminalSafe(`Skipped ${file}: ${error instanceof Error ? error.message : String(error)}`));
   };
-  const movedRpcs = movedProtobufRpcs(context, files, read, unavailable);
+  const movedRpcs = changedProtobufRpcs(context, files, read, unavailable);
   const findings = files.flatMap((file) => {
+    if (skipped.has(file)) return [];
     const oldText = read('old', file);
     if (oldText === null) return [];
     const newText = context.deleted.has(file) ? '' : read('new', file);
@@ -377,7 +385,7 @@ function protobufFindings(context: ContractContext, files: string[], scanned: Se
           affected ||= changedContractFile(context, dependency);
           return read(side, dependency);
         },
-        context.deleted.has(file) ? movedRpcs : undefined,
+        movedRpcs,
       );
       if (!affected) return [];
       scanned.add(file);
@@ -393,9 +401,27 @@ function protobufFindings(context: ContractContext, files: string[], scanned: Se
   return { findings, incomplete };
 }
 
+function trpcModuleReader(read: ReturnType<typeof cacheContractReads>, dependencies?: Set<string>): ModuleReader {
+  return (side, fromFile, specifier) => {
+    const joined = path.posix.join(path.posix.dirname(fromFile), specifier).replace(/\.[cm]?[jt]s$/, '');
+    for (const candidate of [`${joined}.ts`, `${joined}/index.ts`]) {
+      dependencies?.add(candidate);
+      const text = read(side, candidate);
+      if (text !== null) return { text, file: candidate };
+    }
+    return null;
+  };
+}
+
 function trpcFindings(context: ContractContext, files: string[], scanned: Set<string>) {
   // A shared router factory can be read from Git for multiple entry files.
   const read = cacheContractReads((side, file) => readProjectFile(context, side, file));
+  const moved = movedTrpcExports(
+    files.filter((file) => context.deleted.has(file)),
+    files.filter((file) => context.changed.has(file) && !context.deleted.has(file)),
+    read,
+    trpcModuleReader(read),
+  );
   let incomplete = false;
   const findings = files.flatMap((file) => {
     const deleted = context.deleted.has(file);
@@ -411,16 +437,7 @@ function trpcFindings(context: ContractContext, files: string[], scanned: Set<st
       return [];
     }
     const dependencies = new Set([file]);
-    const compared = compareTrpc(oldText, newText, file, (side, fromFile, specifier) => {
-      const joined = path.posix.join(path.posix.dirname(fromFile), specifier).replace(/\.[cm]?[jt]s$/, '');
-      const candidates = [`${joined}.ts`, `${joined}/index.ts`];
-      for (const candidate of candidates) {
-        dependencies.add(candidate);
-        const text = read(side, candidate);
-        if (text !== null) return { text, file: candidate };
-      }
-      return null;
-    });
+    const compared = compareTrpc(oldText, newText, file, trpcModuleReader(read, dependencies), moved.get(file));
     if (![...dependencies].some((candidate) => changedContractFile(context, candidate))) return [];
     scanned.add(file);
     incomplete ||= compared.incomplete.length > 0;

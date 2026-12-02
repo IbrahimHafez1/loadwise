@@ -9,7 +9,7 @@ type NamedExpression = { expression: ts.Expression; scope: Scope };
 type Binding = { module: string; name: string };
 
 interface Scope {
-  source: ts.SourceFile;
+  source: ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] };
   values: Map<string, ts.Expression>;
   exported: Map<string, string | null>;
   imports: Map<string, Binding>;
@@ -261,7 +261,50 @@ function hasRouterEvidence(scope: Scope, lookup: Lookup): boolean {
   return false;
 }
 
-export function compareTrpc(oldText: string, newText: string, file: string, read: ModuleReader) {
+function orderedEntries<Value>(entries: ReadonlyMap<string, Value>) {
+  return [...entries].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+}
+
+function routerSignature(router: Inventory | undefined): string | undefined {
+  if (!router?.procedures.size || router.unknown.length) return undefined;
+  const procedures = orderedEntries(router.procedures).map(([route, { kind, input }]) => [route, kind, input]);
+  if (procedures.some(([, , input]) => input === undefined)) return undefined;
+  return JSON.stringify(procedures, (_key, value: unknown) => (value instanceof Map ? orderedEntries(value) : value));
+}
+
+export function trpcRouterSignatures(text: string, file: string, side: ContractSide, read: ModuleReader) {
+  const scope = parseScope(file, text);
+  const signatures = new Map<string, string>();
+  if (scope.source.parseDiagnostics?.length || scope.runtimeWildcard) return signatures;
+  const unavailable = new Set<string>();
+  const lookup = sourceModules(side, read, unavailable);
+  for (const [name, localName] of scope.exported) {
+    const expression = localName && scope.values.get(localName);
+    if (!expression) continue;
+    unavailable.clear();
+    const signature = routerSignature(inventory({ scope, expression }, lookup));
+    if (signature && !unavailable.size) signatures.set(name, signature);
+  }
+  return signatures;
+}
+
+function renamedRouter(before: Scope, after: Scope): [string, ts.Expression] | undefined {
+  if (before.runtimeWildcard || after.runtimeWildcard) return undefined;
+  const removed = [...before.exported.keys()].filter((name) => !after.exported.has(name));
+  const added = [...after.exported].filter(([name]) => !before.exported.has(name));
+  if (removed.length !== 1 || added.length !== 1) return undefined;
+  const [, localName] = added[0];
+  const expression = localName && after.values.get(localName);
+  if (expression) return [removed[0], expression];
+}
+
+export function compareTrpc(
+  oldText: string,
+  newText: string,
+  file: string,
+  read: ModuleReader,
+  movedExports?: ReadonlySet<string>,
+) {
   const before = parseScope(file, oldText);
   const after = parseScope(file, newText);
   const incomplete = new Set<string>();
@@ -274,6 +317,7 @@ export function compareTrpc(oldText: string, newText: string, file: string, read
   }
   const findings: ContractFinding[] = [];
   const unknown: string[] = [];
+  const rename = renamedRouter(before, after);
   for (const [name, oldName] of before.exported) {
     const oldRoot = oldName && before.values.get(oldName);
     if (!oldRoot) continue;
@@ -288,6 +332,12 @@ export function compareTrpc(oldText: string, newText: string, file: string, read
     if (!next && (after.exported.has(name) || after.runtimeWildcard)) {
       unknown.push(`${name} router composition is unknown.`);
       continue;
+    }
+    if (!next && movedExports?.has(name)) continue;
+    if (!next && rename?.[0] === name) {
+      const previousSignature = routerSignature(previous);
+      const replacement = inventory({ scope: after, expression: rename[1] }, newLookup);
+      if (previousSignature && previousSignature === routerSignature(replacement) && !unavailable.size) continue;
     }
     const unknownPaths = [...new Set([...previous.unknown, ...(next?.unknown ?? [])])];
     for (const route of unknownPaths) unknown.push(`${name}${route ? '.' + route : ''} router composition is unknown.`);
