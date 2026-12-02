@@ -36,6 +36,7 @@ type RuleOptionsSchema = Record<string, RuleOptionSpec>;
 const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
   'deep-control-flow': { maxDepth: { type: 'integer', min: 1 } },
   'high-branch-complexity': { maxComplexity: { type: 'integer', min: 1 } },
+  'duplicate-implementation': { minNodes: { type: 'integer', min: 1, max: 8192 } },
   'long-parameter-list': { maxParams: { type: 'integer', min: 1 } },
   'large-module': { maxLines: { type: 'integer', min: 1 } },
   'large-class': { maxMethods: { type: 'integer', min: 1 }, maxLines: { type: 'integer', min: 1 } },
