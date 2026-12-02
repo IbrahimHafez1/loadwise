@@ -1,5 +1,7 @@
 // What the Postgres migration rules know about the schema after the migrations scanned so far.
-import type { ColumnType } from './migration-operations.js';
+import type { ColumnType, MigrationOperation } from './migration-operations.js';
+
+export type PostgresTableIdentity = Pick<MigrationOperation, 'table' | 'tableSchema'>;
 
 /**
  * A named CHECK (col IS NOT NULL); unnamed ones are keyed by a symbol because Postgres picks their
@@ -15,5 +17,5 @@ export interface NotNullCheck {
 export interface PostgresRegistry {
   columnTypes: Map<string, Map<string | null, ColumnType | null>>;
   notNullChecks: Map<string, Map<CheckName, NotNullCheck>>;
-  indexTables: Map<string, string>;
+  indexTables: Map<string, PostgresTableIdentity>;
 }

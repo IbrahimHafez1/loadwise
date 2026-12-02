@@ -455,6 +455,12 @@ test('check help covers scan options without loading project settings', (context
   const run = loadwise(root, 'check', '--help');
   assert.equal(run.code, 0, run.stderr);
   assert.equal(loadwise(root, 'check', '-h').stdout, run.stdout);
+  assert.equal(loadwise(root, 'check', '--only', 'perf', '--help').code, 0);
+  assert.equal(loadwise(root, 'check', '--only', 'perf', '--help').stdout, run.stdout);
+  assert.equal(loadwise(root, 'check', './missing-dir', '--help').code, 0);
+  assert.equal(loadwise(root, 'check', './missing-dir', '--help').stdout, run.stdout);
+  assert.equal(loadwise(root, 'check', '--only', 'perf').code, 2);
+  assert.equal(loadwise(root, 'check', './missing-dir').code, 2);
   assert.match(run.stdout, /^Usage: loadwise check /);
   for (const flag of ['--only', '--skip', '--uncommitted', '--changed-since', '--review', '--write-baseline']) {
     assert.ok(run.stdout.includes(flag), flag);
@@ -484,4 +490,48 @@ test('--min-impact reaches the checkers: it filters their findings and an invali
   const invalid = loadwise(root, 'check', '--min-impact', 'severe');
   assert.equal(invalid.code, 2);
   assert.match(invalid.stderr, /--min-impact must be one of/);
+});
+
+test('parallel source failure preserves verified API contract findings in reliability report', (context) => {
+  const openApi = (paths: string) =>
+    JSON.stringify({
+      openapi: '3.0.3',
+      info: { title: 'Users', version: '1.0.0' },
+      paths: JSON.parse(paths),
+    });
+  const root = project(context, {
+    'tsconfig.json': tsconfig,
+    'a.ts': quietSource,
+    'openapi.json': openApi('{"/users":{"delete":{"responses":{"204":{"description":"Deleted"}}}}}'),
+  });
+  const git = (...args: string[]) => assert.equal(spawnSync('git', args, { cwd: root }).status, 0);
+  git('init', '--quiet');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  git('add', '.');
+  git('commit', '-m', 'init', '--quiet');
+
+  fs.writeFileSync(path.join(root, 'openapi.json'), openApi('{}'));
+  const validRun = loadwise(root, 'check', '--only', 'perf,rel', '--changed-since', 'HEAD', '--json');
+  assert.equal(validRun.code, 1, validRun.stderr);
+  const validJson = JSON.parse(validRun.stdout);
+  assert.ok(validJson.reliability.findings.some(({ ruleId }: Finding) => ruleId === 'api-removed-operation'));
+
+  fs.writeFileSync(
+    path.join(root, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { module: 'definitely-bad' }, include: ['*.ts'] }),
+  );
+  const partialRun = loadwise(root, 'check', '--only', 'perf,rel', '--changed-since', 'HEAD', '--json');
+  assert.equal(partialRun.code, 2, partialRun.stderr);
+  const partialJson = JSON.parse(partialRun.stdout);
+  assert.equal(partialJson.performance, null);
+  assert.ok(partialJson.reliability.findings.some(({ ruleId }: Finding) => ruleId === 'api-removed-operation'));
+
+  fs.writeFileSync(path.join(root, 'openapi.json'), '{not-json');
+  const bothFailed = loadwise(root, 'check', '--only', 'perf,rel', '--changed-since', 'HEAD', '--json');
+  assert.equal(bothFailed.code, 2);
+  const bothFailedJson = JSON.parse(bothFailed.stdout);
+  assert.equal(bothFailedJson.performance, null);
+  assert.deepEqual(bothFailedJson.reliability, { findings: [] });
+  assert.equal(bothFailedJson._coverage?.reliability?.status, 'incomplete');
 });
