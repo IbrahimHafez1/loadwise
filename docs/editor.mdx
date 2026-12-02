@@ -62,13 +62,18 @@ Run `npx loadwise check` from a terminal in the project folder. In Visual Studio
 
 ### Neovim
 
-Start Neovim from the project root. For Neovim 0.11+ (`init.lua`), use the built-in client. With an older version, register the same command, filetypes and root markers as a custom nvim-lspconfig server.
+For Neovim 0.11+ (`init.lua`), use the built-in client. It looks for a project marker, including a Ruby `Gemfile`, and falls back to the source file's directory. With an older version, register the same command and filetypes as a custom nvim-lspconfig server.
 
 ```lua
 vim.lsp.config('loadwise', {
   cmd = { 'node', '/absolute/path/to/loadwise.js', 'lsp', '--stdio' },
   filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'python', 'ruby', 'php', 'kotlin', 'c', 'cpp' },
-  root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
+  root_dir = function(bufnr, on_dir)
+    local file = vim.api.nvim_buf_get_name(bufnr)
+    if file == '' then return end
+    local root = vim.fs.root(bufnr, { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', 'Gemfile', '.git' })
+    on_dir(root or vim.fs.dirname(file))
+  end,
   init_options = { loadwise = { severity = 'default' } },
 })
 vim.lsp.enable('loadwise')
