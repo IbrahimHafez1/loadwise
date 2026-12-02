@@ -119,3 +119,38 @@ test('placeholder links reuse ancestor visibility within one markup scan', () =>
   assert.deepEqual(findings(), []);
   assert.ok(reads <= maxReadsPerScan, `Read shared aria-hidden value ${reads} times`);
 });
+
+test('SVG placeholder links reuse their nearest namespace boundary', (context) => {
+  const ancestorName = 'x'.repeat(2048);
+  const svgLink = '<a xlink:href="/help" onclick="show()">Open</a>';
+  const linkCount = 24;
+  const document = templateDocument(
+    'page.html',
+    `<svg><${ancestorName}>\n${Array.from({ length: linkCount }, () => svgLink).join('\n')}\n</${ancestorName}></svg>`,
+    'html',
+  );
+  const original = String.prototype.toLowerCase;
+  let folds = 0;
+  context.mock.method(String.prototype, 'toLowerCase', function (this: string) {
+    if (this === ancestorName) folds++;
+    return original.call(this);
+  });
+
+  assert.deepEqual(
+    checkMarkup(document).filter(({ ruleId }) => ruleId === placeholderLink),
+    [],
+  );
+  assert.ok(folds <= 1, `Case-folded the same ancestor tag ${folds} times`);
+  const mixed = `<svg><foreignObject>
+${svgLink}
+<svg><g>${svgLink}</g></svg>
+${svgLink}
+</foreignObject></svg>`;
+  assert.deepEqual(
+    htmlFindings(mixed, placeholderLink).map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [
+      [placeholderLink, 2, 1],
+      [placeholderLink, 4, 1],
+    ],
+  );
+});

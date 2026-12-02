@@ -6,14 +6,37 @@ import type { ElementRule } from './rules.js';
 
 const noOpLinkDestination = /^javascript:\s*(?:void\s*\(\s*0\s*\)\s*)?;?$/i;
 
-function linkDestination(element: MarkupElement, ancestors: readonly MarkupElement[]) {
+function inSvgScope(ancestors: readonly MarkupElement[], cache: WeakMap<MarkupElement, boolean>): boolean {
+  let inSvg = false;
+  let boundary = ancestors.length - 1;
+  for (; boundary >= 0; boundary--) {
+    const ancestor = ancestors[boundary];
+    const known = cache.get(ancestor);
+    if (known !== undefined) {
+      inSvg = known;
+      break;
+    }
+    // foreignObject returns to HTML. A nested SVG establishes a new SVG scope.
+    const { tagName } = ancestor;
+    if (tagName === 'svg' || tagName.toLowerCase() === 'foreignobject') {
+      inSvg = tagName === 'svg';
+      break;
+    }
+  }
+  for (let index = Math.max(boundary, 0); index < ancestors.length; index++) cache.set(ancestors[index], inSvg);
+  return inSvg;
+}
+
+function linkDestination(
+  element: MarkupElement,
+  ancestors: readonly MarkupElement[],
+  svgLinkScopes: WeakMap<MarkupElement, boolean>,
+) {
   const href = attributeNamed(element, 'href');
   if (href) return href.value;
   const xlink = attributeNamed(element, 'xlink:href') ?? attributeNamed(element, 'xlinkhref');
   if (!xlink) return;
-  // foreignObject returns to HTML. A nested SVG establishes a new SVG scope.
-  const boundary = ancestors.findLast(({ tagName }) => tagName === 'svg' || tagName.toLowerCase() === 'foreignobject');
-  return boundary?.tagName === 'svg' ? xlink.value : undefined;
+  return inSvgScope(ancestors, svgLinkScopes) ? xlink.value : undefined;
 }
 
 function isHiddenLinkAncestor(element: MarkupElement, cache: WeakMap<MarkupElement, boolean>): boolean {
@@ -26,7 +49,7 @@ function isHiddenLinkAncestor(element: MarkupElement, cache: WeakMap<MarkupEleme
 
 const placeholderLinkAction: ElementRule = (
   element,
-  { document, ancestors, includesOtherTemplates, hiddenLinkAncestors },
+  { document, ancestors, includesOtherTemplates, hiddenLinkAncestors, svgLinkScopes },
 ) => {
   if (element.tagName !== 'a' || !element.isIntrinsic || element.hasSpreadAttributes || includesOtherTemplates)
     return [];
@@ -35,7 +58,7 @@ const placeholderLinkAction: ElementRule = (
   if (['download', 'routerlink', 'to'].some((name) => hasAttribute(element, name)) || isPossiblyHidden(element))
     return [];
   if (ancestors.some((ancestor) => isHiddenLinkAncestor(ancestor, hiddenLinkAncestors))) return [];
-  const destination = linkDestination(element, ancestors);
+  const destination = linkDestination(element, ancestors, svgLinkScopes);
   if (destination?.kind === 'dynamic') return [];
   const href = destination?.text.trim() ?? '';
   if (href && !noOpLinkDestination.test(href) && !(href === '#' && isStaticValue(element, 'role', 'button'))) return [];

@@ -26,6 +26,7 @@ interface RuleContext extends FormContext {
   includesOtherTemplates: boolean;
   isStaticHtml: boolean;
   hiddenLinkAncestors: WeakMap<MarkupElement, boolean>;
+  svgLinkScopes: WeakMap<MarkupElement, boolean>;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -659,6 +660,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     includesOtherTemplates: includesOtherTemplates(document),
     isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
     hiddenLinkAncestors: new WeakMap(),
+    svgLinkScopes: new WeakMap(),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
