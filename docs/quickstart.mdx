@@ -64,8 +64,11 @@ export const Picture = () => <img src="/placeholder.png" />;
 ```sh
 npm install --save-dev --save-exact oxlint@1.95.0
 npx oxlint -A all -D no-debugger -D jsx-a11y/alt-text --jsx-a11y-plugin companion-demo.ts picture.tsx
-npx loadwise check --only perf,a11y
+npx loadwise perf companion-demo.ts
+npx loadwise a11y picture.tsx
 ```
+
+Passing the paths explicitly includes these demo files even when your `tsconfig.json` only includes `src`.
 
 If Oxlint owns alt text in JSX, disable only the duplicate Loadwise rule for JSX and TSX files. The example keeps Loadwise's alt-text reports for standalone HTML. Alternatively, let Loadwise own the rule and turn off Oxlint's `jsx-a11y/alt-text` rule.
 
