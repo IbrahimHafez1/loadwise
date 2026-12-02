@@ -478,7 +478,11 @@ test('interval-not-cleared matches object-method this with the object named rece
     'clearInterval(second.timer);',
   );
   assert.deepEqual(ruleIds(named), []);
-  assert.deepEqual(ruleIds(separate), ['interval-not-cleared']);
+  const separateFindings = scan(separate);
+  assert.equal(separateFindings.length, 1);
+  assert.equal(separateFindings[0]?.ruleId, 'interval-not-cleared');
+  assert.equal(separateFindings[0]?.line, 3);
+  assert.equal(separateFindings[0]?.column, 26);
 });
 
 test('interval-not-cleared stays active for type-only framework imports', () => {
