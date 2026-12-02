@@ -1,31 +1,28 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { applyFixes } from '../../lib/performance/cli/fix-cli.js';
 import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 import type { Finding } from '../../lib/shared/types.js';
+import { registerTestHooks } from '../shared/register-test-hooks.js';
 
 test('a failed builder import warns once and the next load retries', async (context) => {
   const diagnostic = context.mock.method(console, 'error', () => {});
-  const hook = registerHooks({
-    resolve(specifier, details, nextResolve) {
-      if (specifier === './site-fixes/sync-calls.js') throw new Error('test-private-import-detail');
-      return nextResolve(specifier, details);
-    },
-  });
-  try {
-    assert.deepEqual(await Promise.all([loadBuilders(), loadBuilders()]), [undefined, undefined]);
-    const findings = [{ ruleId: 'missing-fix', message: 'Keep this finding' }];
-    attachSiteFixes(findings);
-    assert.deepEqual(findings, [{ ruleId: 'missing-fix', message: 'Keep this finding' }]);
-  } finally {
-    hook.deregister();
-  }
+  await registerTestHooks('./fail-first-builder-loads.js', import.meta.url);
+  assert.deepEqual(await Promise.all([loadBuilders(), loadBuilders()]), [undefined, undefined]);
+  const findings = [{ ruleId: 'missing-fix', message: 'Keep this finding' }];
+  attachSiteFixes(findings);
+  assert.deepEqual(findings, [{ ruleId: 'missing-fix', message: 'Keep this finding' }]);
   assert.equal(diagnostic.mock.callCount(), 1);
   assert.match(String(diagnostic.mock.calls[0].arguments[0]), /automatic fix builders/i);
   assert.doesNotMatch(String(diagnostic.mock.calls[0].arguments[0]), /test-private-import-detail/);
+  const summary = context.mock.method(console, 'log', () => {});
+  assert.equal(await applyFixes(findings, { all: true, project: null }), 2);
+  assert.equal(summary.mock.callCount(), 0);
+  assert.equal(diagnostic.mock.callCount(), 2);
   const recovered = await loadBuilders();
   assert.ok(recovered?.size);
-  assert.equal(diagnostic.mock.callCount(), 1);
+  assert.equal(await applyFixes(findings, { all: true, project: null }), 0);
+  assert.equal(diagnostic.mock.callCount(), 2);
 });
 
 test('throwing builders report the rule once while a declined edit stays quiet', async (context) => {
