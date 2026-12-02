@@ -127,6 +127,11 @@ const browserLeak = [
 
 const reliabilityCases: FixVerificationCase[] = [
   sample('assignment-in-condition', { 'limits.ts': assignmentInCondition }),
+  sample('crlf-unsafe-line-split', {
+    'read.ts':
+      "import { readFileSync } from 'node:fs';\nexport const marker = readFileSync('file.txt', 'utf8').split('\\n').includes('ready');\n",
+    ...anyNodeModules,
+  }),
   sample('nan-comparison', { 'count.js': nanComparison }),
   sample('invalid-typeof-comparison', { 'describe.js': typeofTypo }),
   sample('unreachable-code', { 'status.ts': unreachableCode }),

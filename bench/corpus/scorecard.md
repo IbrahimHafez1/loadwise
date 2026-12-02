@@ -136,7 +136,7 @@ Manifest repositories: 17
 | async-route-unhandled-rejection      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | browser-not-closed                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | check-then-update-race               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| crlf-unsafe-line-split               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| crlf-unsafe-line-split               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | db-pool-client-not-released          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | discarded-error-result               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | drizzle-unfiltered-write             | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |

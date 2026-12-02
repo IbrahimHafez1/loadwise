@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { reliabilityAnalyzers } from '../../lib/performance/projects.js';
+import { buildFix, createFileCache } from '../../lib/performance/site-fix.js';
+import { applyBulkFixes } from '../../lib/shared/fix.js';
+import { checkCrlfLineSplit } from '../../lib/reliability/crlf-line-split.js';
+import { withProgram } from '../performance/helpers.js';
+import { requireOnlyChange, scanWithFixes } from '../performance/site-fix-helpers.js';
+
+const ruleId = 'crlf-unsafe-line-split';
+
+test('the CRLF review preview replaces only the proven literal delimiter', (context) => {
+  const source = [
+    "import { readFileSync } from 'node:fs';",
+    "const separator = '\\n';",
+    "const lines = readFileSync('a.txt', 'utf8').split(/* delimiter */ '\\n', 2);",
+    "export const marker = lines.includes('ready');",
+    "export const unrelated = 'other'.split('\\n');",
+    "export const dynamic = readFileSync('b.txt', 'utf8').split(separator).includes('ready');",
+    '',
+  ].join('\n');
+  const { root, findings } = scanWithFixes(context, { 'read.ts': source }, { analyzers: reliabilityAnalyzers });
+  const splits = findings.filter((finding) => finding.ruleId === ruleId);
+  assert.deepEqual(
+    splits.map(({ line, column }) => [line, column]),
+    [
+      [3, 15],
+      [6, 24],
+    ],
+  );
+  const [literal, dynamic] = splits;
+  assert.equal(literal.fix?.requiresReview, true);
+  assert.equal(dynamic.fix, undefined);
+  assert.match(requireOnlyChange(literal).after, /split\(\/\* delimiter \*\/ \/\\r\?\\n\/, 2\)/);
+  const preview = applyBulkFixes([literal], root, { verifyTypes: false, dryRun: true, includeReview: true });
+  const expected = source.replace("/* delimiter */ '\\n'", '/* delimiter */ /\\r?\\n/');
+  assert.equal(preview.updates[0]?.after, expected);
+  assert.equal(fs.readFileSync(path.join(root, 'read.ts'), 'utf8'), source);
+  const remaining = withProgram(expected, {}, (program, file) =>
+    checkCrlfLineSplit(file, 'read.ts', program.getTypeChecker()),
+  );
+  assert.deepEqual(
+    remaining.map(({ line }) => line),
+    [6],
+  );
+  assert.deepEqual('ready\r\nnext\r\n'.split(/\r?\n/, 2), 'ready\nnext\n'.split('\n', 2));
+});
+
+test('the CRLF review builder declines same-position split calls', (context) => {
+  const { root } = scanWithFixes(context, {
+    'read.ts': "declare const input: { split(value: string): string };\ninput.split('\\n').split('\\n');\n",
+  });
+  assert.equal(
+    buildFix({ file: path.join(root, 'read.ts'), ruleId, line: 2, column: 1, message: 'Fixture' }, createFileCache()),
+    undefined,
+  );
+});
