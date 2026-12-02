@@ -202,6 +202,16 @@ function loadConfig({ directory, explicit }: { directory: string; explicit?: str
   return { filename, directory: path.dirname(filename), config };
 }
 
+// Keeps the spelling the scanner passed (so a pattern naming a symlinked subdirectory matches);
+// only when the file is not under the base as spelled (a symlinked temp root such as macOS /var)
+// does it compare real locations.
+function relativeToBase(base: string, file: string): string {
+  let relativeFile = path.relative(base, file);
+  if (relativeFile.startsWith('..') || path.isAbsolute(relativeFile))
+    relativeFile = path.relative(realDirectory(base), realParent(file));
+  return relativeFile.split(path.sep).join('/');
+}
+
 function levelOf(setting: RuleSetting | undefined): string | undefined {
   return typeof setting === 'object' ? setting.level : setting;
 }
@@ -260,11 +270,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
   function isIgnoredIn(fileBase: string, file: string): boolean {
     // The config directory and the scanned file can reach the same place through different
     // spellings (a symlinked temp root such as macOS /var), so compare their real locations.
-    const relativeFile = path
-      .relative(realDirectory(loaded?.directory ?? fileBase), realParent(path.resolve(fileBase, file)))
-      .split(path.sep)
-      .join('/');
-    return isIgnored(relativeFile);
+    return isIgnored(relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file)));
   }
 
   return {
@@ -281,10 +287,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     apply(findings: Finding[], fileBase: string): Finding[] {
       const base = loaded?.directory ?? fileBase;
       return findings.filter((finding: Finding) => {
-        const relativeFile = path
-          .relative(base, path.resolve(fileBase, finding.file ?? ''))
-          .split(path.sep)
-          .join('/');
+        const relativeFile = relativeToBase(base, path.resolve(fileBase, finding.file ?? ''));
         if (isIgnored(relativeFile)) return false;
         const level = levelFor(finding.ruleId, relativeFile);
         if (level === 'off') return false;
