@@ -2,7 +2,7 @@
 // call hops.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withContext, sinkArgument, stubs } from './helpers.js';
+import { lint, withContext, sinkArgument, stubs } from './helpers.js';
 import { withProgram } from '../performance/helpers.js';
 import { createTaint } from '../../lib/security/taint/index.js';
 import { createResolutionCache } from '../../lib/security/taint/resolution-cache.js';
@@ -141,6 +141,44 @@ test('regex escaping sanitizes only the escaped part and only for regex sinks', 
   assert.equal(traced(mixed, stubs.express, 'regex')?.label, 'req.query.suffix');
   const partial = expressRoute("sink(req.query.term.replace(/[a-z]/g, '\\\\$&'));");
   assert.equal(traced(partial, stubs.express, 'regex')?.label, 'req.query.term');
+});
+
+test('structuredClone preserves whole-object provenance only for the actual global binding', () => {
+  const whole = (body: string) => traced(expressRoute(body), stubs.express, 'mass-assignment')?.whole;
+  assert.equal(whole('sink(structuredClone(req.body));'), true);
+  assert.equal(whole('sink(globalThis.structuredClone(req.body));'), true);
+  assert.equal(whole('sink(structuredClone(req.body.name));'), false);
+  assert.equal(whole('const structuredClone = () => "local"; sink(structuredClone(req.body));'), undefined);
+  assert.equal(
+    whole('const globalThis = {structuredClone: () => "local"}; sink(globalThis.structuredClone(req.body));'),
+    undefined,
+  );
+  assert.equal(traced(expressRoute('sink(globalThis.toString(req.body.name));'), stubs.express), undefined);
+  assert.equal(traced(expressRoute('sink(Object.toString(req.body.name));'), stubs.express), undefined);
+
+  const mongooseFiles = {
+    ...stubs.express,
+    'node_modules/mongoose/index.d.ts': 'export interface Model<T> { create(values: object): Promise<unknown>; }',
+  };
+  const massAssignSource = (body: string) =>
+    [
+      "import express from 'express';",
+      "import type { Model } from 'mongoose';",
+      'declare const User: Model<unknown>;',
+      'const app = express();',
+      `app.post('/users', async (req, res) => { ${body} });`,
+    ].join('\n');
+  const cloneFindings = lint(massAssignSource('await User.create(structuredClone(req.body));'), mongooseFiles).filter(
+    (f) => f.ruleId === 'mass-assignment',
+  );
+  assert.equal(cloneFindings.length, 1);
+  assert.equal(cloneFindings[0].line, 5);
+  assert.equal(
+    lint(massAssignSource('await User.create({ name: structuredClone(req.body.name) });'), mongooseFiles).filter(
+      (f) => f.ruleId === 'mass-assignment',
+    ).length,
+    0,
+  );
 });
 
 test('a spread request body is whole and an unknown sink kind is rejected', () => {
