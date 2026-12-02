@@ -1,4 +1,5 @@
 import type { ParseArgsConfig } from 'node:util';
+import { CliUsageError } from '../../shared/system/sentry.js';
 import { parseMinImpact } from '../../shared/reporting/impact-levels.js';
 import { resolveFormat } from '../../shared/formats/index.js';
 import type { BaselineFlagOptions } from '../../shared/types/baseline.js';
@@ -38,12 +39,12 @@ const sourceCheckOptions = {
 
 function sourceEngine(values: SourceCheckValues, positionals: readonly string[]): string {
   if (values.native && (values.engine ?? 'native') !== 'native')
-    throw new Error('--native is an alias for --engine native.');
+    throw new CliUsageError('--native is an alias for --engine native.');
   const engine = values.native ? 'native' : (values.engine ?? 'auto');
-  if (!['auto', 'native', 'js'].includes(engine)) throw new Error('--engine must be auto, native or js.');
+  if (!['auto', 'native', 'js'].includes(engine)) throw new CliUsageError('--engine must be auto, native or js.');
   if (values.watch && engine === 'native')
-    throw new Error('--native supports one-shot checks. Use --watch with the incremental JS compiler.');
-  if (values.watch && positionals.length) throw new Error('--watch requires a project config.');
+    throw new CliUsageError('--native supports one-shot checks. Use --watch with the incremental JS compiler.');
+  if (values.watch && positionals.length) throw new CliUsageError('--watch requires a project config.');
   return engine;
 }
 
@@ -52,8 +53,8 @@ function selectedFixIds(values: SourceCheckValues, baselineOptions: BaselineSele
     .flatMap((list) => list.split(','))
     .map((id) => id.trim())
     .filter(Boolean);
-  if (values.only.length && !values.fix) throw new Error('--only is only valid with --fix.');
-  if (values.only.length && !onlyIds.length) throw new Error('--only needs at least one finding id.');
+  if (values.only.length && !values.fix) throw new CliUsageError('--only is only valid with --fix.');
+  if (values.only.length && !onlyIds.length) throw new CliUsageError('--only needs at least one finding id.');
   if (values.fix && values.watch) throw new Error('--fix cannot be combined with --watch.');
   if ((baselineOptions.baseline || baselineOptions.writeBaseline) && (values.fix || values.watch)) {
     throw new Error('--baseline and --write-baseline cannot be combined with --fix or --watch.');

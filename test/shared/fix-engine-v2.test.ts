@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { applyChangesToText } from '../../lib/editor/apply-fix.js';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
+import { introducedTypeErrors } from '../../lib/shared/fix/fix-typecheck.js';
 import { coalesceImportChanges } from '../../lib/shared/fix/fix-imports.js';
 import { importTextEdits, type ImportEdit } from '../../lib/shared/fix/import-text-edits.js';
 import { applyEdits } from '../../lib/shared/fix/fix-hunks.js';
@@ -271,6 +272,141 @@ test('fix-imports: preserves shebang and directive prologues and merges single-c
   );
   assert.equal(result.applied.length, 1);
   assert.equal(fs.readFileSync(file, 'utf8'), "import { a, b } from 'node:fs';\nexport const v = a;\n");
+
+  const multiRoot = fixture(context, {
+    'coalesce.ts': "'use strict';\nimport { x } from 'node:path';\nimport { a } from 'node:fs';\nexport const v = a;\n",
+  });
+  const multiFile = path.join(multiRoot, 'coalesce.ts');
+  const coalesced = applyBulkFixes(
+    [
+      {
+        id: 'c1',
+        ruleId: 'r1',
+        checker: 'perf',
+        file: 'coalesce.ts',
+        line: 1,
+        message: 'add b',
+        fix: { changes: [{ file: multiFile, line: 1, before: '', after: "import { b } from 'node:fs';" }] },
+      },
+      {
+        id: 'c2',
+        ruleId: 'r2',
+        checker: 'perf',
+        file: 'coalesce.ts',
+        line: 2,
+        message: 'rename x',
+        fix: {
+          changes: [
+            {
+              file: multiFile,
+              line: 2,
+              before: "import { x } from 'node:path';",
+              after: "import { join } from 'node:path';",
+            },
+          ],
+        },
+      },
+    ],
+    multiRoot,
+    { verifyTypes: false },
+  );
+  assert.equal(coalesced.applied.length, 2);
+  assert.equal(coalesced.refused.length, 0);
+  assert.equal(
+    fs.readFileSync(multiFile, 'utf8'),
+    "'use strict';\nimport { join } from 'node:path';\nimport { a, b } from 'node:fs';\nexport const v = a;\n",
+  );
+
+  // Conflicting same-range edit is refused.
+  assert.throws(
+    () =>
+      applyBulkFixes(
+        [
+          {
+            id: 'cf1',
+            ruleId: 'r1',
+            checker: 'perf',
+            file: 'coalesce.ts',
+            line: 1,
+            message: 'add c',
+            fix: { changes: [{ file: multiFile, line: 1, before: '', after: "import { c } from 'node:fs';" }] },
+          },
+          {
+            id: 'cf2',
+            ruleId: 'r2',
+            checker: 'perf',
+            file: 'coalesce.ts',
+            line: 3,
+            message: 'replace fs',
+            fix: {
+              changes: [
+                {
+                  file: multiFile,
+                  line: 3,
+                  before: "import { a, b } from 'node:fs';",
+                  after: "import { d } from 'node:fs';",
+                },
+              ],
+            },
+          },
+        ],
+        multiRoot,
+        { verifyTypes: false },
+      ),
+    /overlapping changes/,
+  );
+
+  // Appending an import after a directive without a trailing newline or before an edited statement succeeds.
+  const noNewlineRoot = fixture(context, {
+    'no-newline.ts': "'use strict';",
+    'with-stmt.ts': "'use strict';\nconst value = 1;\n",
+  });
+  const noNewlineFile = path.join(noNewlineRoot, 'no-newline.ts');
+  const noNewlineRes = applyBulkFixes(
+    [
+      {
+        id: 'nn1',
+        ruleId: 'r1',
+        checker: 'perf',
+        file: 'no-newline.ts',
+        line: 1,
+        message: 'add a',
+        fix: { changes: [{ file: noNewlineFile, line: 1, before: '', after: "import { a } from 'node:fs';" }] },
+      },
+    ],
+    noNewlineRoot,
+    { verifyTypes: false },
+  );
+  assert.equal(noNewlineRes.applied.length, 1);
+  assert.equal(fs.readFileSync(noNewlineFile, 'utf8'), "'use strict';\nimport { a } from 'node:fs';");
+
+  const stmtFile = path.join(noNewlineRoot, 'with-stmt.ts');
+  const stmtRes = applyBulkFixes(
+    [
+      {
+        id: 'st1',
+        ruleId: 'r1',
+        checker: 'perf',
+        file: 'with-stmt.ts',
+        line: 1,
+        message: 'add a',
+        fix: { changes: [{ file: stmtFile, line: 1, before: '', after: "import { a } from 'node:fs';" }] },
+      },
+      {
+        id: 'st2',
+        ruleId: 'r2',
+        checker: 'perf',
+        file: 'with-stmt.ts',
+        line: 2,
+        message: 'update value',
+        fix: { changes: [{ file: stmtFile, line: 2, before: 'const value = 1;', after: 'const value = 2;' }] },
+      },
+    ],
+    noNewlineRoot,
+    { verifyTypes: false },
+  );
+  assert.equal(stmtRes.applied.length, 2);
+  assert.equal(fs.readFileSync(stmtFile, 'utf8'), "'use strict';\nimport { a } from 'node:fs';\nconst value = 2;\n");
 });
 
 test('fix-typecheck: resolves per-package tsconfig.json in monorepos without a root tsconfig', (context) => {
@@ -303,6 +439,64 @@ test('fix-typecheck: resolves per-package tsconfig.json in monorepos without a r
   assert.equal(result.applied.length, 0);
   assert.equal(result.refused.length, 1);
   assert.match(result.refused[0].reason, /TS2304/);
+});
+
+test('fix-typecheck: stops at nested git repo root and keeps workspace-root tsconfig for member packages', (context) => {
+  const outer = fixture(context, {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true },
+      files: ['outer.d.ts'],
+    }),
+    'outer.d.ts': 'declare const unrelatedOuterOnly: number;\n',
+    'child/package.json': '{}',
+    'child/example.ts': 'export const result: number = 1;\n',
+  });
+  const childDir = path.join(outer, 'child');
+  execFileSync('git', ['init', '-q'], { cwd: childDir });
+  const childFile = path.join(childDir, 'example.ts');
+  const before = 'export const result: number = 1;\n';
+  const afterOuterRef = 'export const result: number = unrelatedOuterOnly;\n';
+  // Configless child repo must not inherit the unrelated parent tsconfig.
+  assert.equal(
+    introducedTypeErrors(childDir, new Map([[childFile, before]]), new Map([[childFile, afterOuterRef]])).size,
+    0,
+  );
+  const afterUndeclared = 'export const result: number = undeclaredInChildOnly;\n';
+  assert.equal(
+    introducedTypeErrors(childDir, new Map([[childFile, before]]), new Map([[childFile, afterUndeclared]])).size,
+    0,
+  );
+  // Scanning from the outer directory must not fall back to the outer tsconfig for a file in a nested repo.
+  assert.equal(
+    introducedTypeErrors(outer, new Map([[childFile, before]]), new Map([[childFile, afterUndeclared]])).size,
+    0,
+  );
+  // Once the child repo has its own tsconfig, referencing the outer ambient fails.
+  fs.writeFileSync(
+    path.join(childDir, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true } }),
+  );
+  const childRefusals = introducedTypeErrors(
+    childDir,
+    new Map([[childFile, before]]),
+    new Map([[childFile, afterOuterRef]]),
+  );
+  assert.match(childRefusals.get(childFile) ?? '', /TS2304/);
+
+  // A member package inside a workspace repo still resolves the shared workspace-root tsconfig.
+  const workspace = fixture(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true } }),
+    'packages/app/package.json': '{}',
+    'packages/app/example.ts': before,
+  });
+  execFileSync('git', ['init', '-q'], { cwd: workspace });
+  const memberFile = path.join(workspace, 'packages/app/example.ts');
+  const memberRefusals = introducedTypeErrors(
+    path.join(workspace, 'packages/app'),
+    new Map([[memberFile, before]]),
+    new Map([[memberFile, afterOuterRef]]),
+  );
+  assert.match(memberRefusals.get(memberFile) ?? '', /TS2304/);
 });
 
 test('combining import edits leaves independently edited intervening imports outside the hunk', () => {

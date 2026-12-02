@@ -9,7 +9,16 @@ import {
   addOptionsArgument,
   addProperty,
 } from './helpers.js';
-import type { CallExpression, ImportSpecifier, Node, SourceFile } from 'typescript';
+import { listenerCapture } from '../frontend/effect-cleanup.js';
+import type {
+  CallExpression,
+  ConstructorDeclaration,
+  Expression,
+  ImportSpecifier,
+  Node,
+  SourceFile,
+  TypeNode,
+} from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const PASSIVE_CAPABLE_EVENTS = new Set(['wheel', 'touchmove', 'touchstart']);
@@ -92,6 +101,34 @@ function angularOnPushFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
+// A return inside a try or catch block still runs the `finally` block, which can start the target.
+function returnEntersFinallyAfter(node: Node, root: Node, targetStart: number): boolean {
+  for (let child = node, parent = node.parent; child !== root && parent; child = parent, parent = parent.parent) {
+    if (
+      ts.isTryStatement(parent) &&
+      child !== parent.finallyBlock &&
+      parent.finallyBlock &&
+      parent.finallyBlock.end >= targetStart
+    )
+      return true;
+  }
+  return false;
+}
+
+function hasEffectExitSince(root: Node, targetStart: number): boolean {
+  let exits = false;
+  function visit(node: Node): void {
+    if (exits || (node !== root && ts.isFunctionLike(node))) return;
+    if (ts.isReturnStatement(node) && (node.end >= targetStart || returnEntersFinallyAfter(node, root, targetStart))) {
+      exits = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(root);
+  return exits;
+}
+
 function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile || text === undefined) return;
   const fetchCall = calleeCall(node);
@@ -106,8 +143,10 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   const callback = effectCall?.arguments[0];
   if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body))
     return;
+  // A fetch inside a nested function may run at any point, so any effect-level return can precede it.
+  const fetchInNestedFunction = ts.findAncestor(fetchCall, ts.isFunctionLike) !== callback;
   if (
-    callback.body.statements.some(ts.isReturnStatement) ||
+    hasEffectExitSince(callback.body, fetchInNestedFunction ? 0 : fetchCall.getStart(sourceFile)) ||
     /\bAbortController\b/.test(callback.body.getText(sourceFile))
   )
     return;
@@ -132,13 +171,29 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   };
 }
 
+function containsReturn(node: Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  return ts.isReturnStatement(node) || (ts.forEachChild(node, (child) => containsReturn(child) || undefined) ?? false);
+}
+
 function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile) return;
   const call = calleeCall(node);
   if (!call || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'addEventListener')
     return;
   const [eventArg, handlerArg] = call.arguments;
-  if (!eventArg || !handlerArg || !ts.isIdentifier(handlerArg)) return;
+  const target = call.expression.expression;
+  if (
+    !eventArg ||
+    !ts.isStringLiteralLike(eventArg) ||
+    !handlerArg ||
+    !ts.isIdentifier(handlerArg) ||
+    !ts.isIdentifier(target) ||
+    !['window', 'document', 'globalThis'].includes(target.text)
+  )
+    return;
+  const capture = listenerCapture(call.arguments[2]);
+  if (capture === undefined) return;
   const effectCall = ts.findAncestor(
     call,
     (candidate): candidate is CallExpression =>
@@ -149,7 +204,12 @@ function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | 
   const callback = effectCall?.arguments[0];
   if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body))
     return;
-  if (callback.body.statements.some(ts.isReturnStatement)) return;
+  if (
+    !ts.isExpressionStatement(call.parent) ||
+    call.parent.parent !== callback.body ||
+    callback.body.statements.some(containsReturn)
+  )
+    return;
   const receiver = call.expression.expression.getText(sourceFile);
   const closeBrace = callback.body.end - 1;
   return {
@@ -157,21 +217,183 @@ function domListenerCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | 
       {
         start: closeBrace,
         end: closeBrace,
-        text: `  return () => ${receiver}.removeEventListener(${eventArg.getText(sourceFile)}, ${handlerArg.text});\n`,
+        text: `  return () => ${receiver}.removeEventListener(${eventArg.getText(sourceFile)}, ${handlerArg.text}${capture ? ', true' : ''});\n`,
       },
     ],
     note: 'Adds a cleanup function that calls `removeEventListener` on unmount.',
   };
 }
 
-function angularSubscribeCleanupFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
-  if (!node || !sourceFile || text === undefined || !/\btakeUntilDestroyed\b/.test(text)) return;
+function takeUntilDestroyedLocalName(sourceFile: SourceFile): string | undefined {
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
+    if (!ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    if (statement.moduleSpecifier.text !== '@angular/core/rxjs-interop') continue;
+    const named = statement.importClause?.namedBindings;
+    if (!named || !ts.isNamedImports(named)) continue;
+    for (const spec of named.elements) {
+      if (spec.isTypeOnly) continue;
+      if ((spec.propertyName ?? spec.name).text === 'takeUntilDestroyed') return spec.name.text;
+    }
+  }
+  return undefined;
+}
+
+function destroyRefLocalName(sourceFile: SourceFile): string | undefined {
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    if (statement.moduleSpecifier.text !== '@angular/core') continue;
+    const named = statement.importClause?.namedBindings;
+    if (!named || !ts.isNamedImports(named)) continue;
+    for (const spec of named.elements) {
+      if ((spec.propertyName ?? spec.name).text === 'DestroyRef') return spec.name.text;
+    }
+  }
+  return undefined;
+}
+
+function isDestroyRefType(typeNode: TypeNode | undefined, destroyRefName: string): boolean {
+  return Boolean(
+    typeNode &&
+    ts.isTypeReferenceNode(typeNode) &&
+    ts.isIdentifier(typeNode.typeName) &&
+    typeNode.typeName.text === destroyRefName,
+  );
+}
+
+function isInjectDestroyRefCall(expr: Expression | undefined, destroyRefName: string): boolean {
+  if (!expr || !ts.isCallExpression(expr)) return false;
+  if (!ts.isIdentifier(expr.expression) || expr.expression.text !== 'inject') return false;
+  return expr.arguments.length === 1 && ts.isIdentifier(expr.arguments[0]) && expr.arguments[0].text === destroyRefName;
+}
+
+function findDestroyRefParameterProperty(
+  constructor: ConstructorDeclaration,
+  destroyRefName: string,
+): string | undefined {
+  for (const param of constructor.parameters) {
+    if (!ts.isParameterPropertyDeclaration(param, constructor)) continue;
+    if (!ts.isIdentifier(param.name) || !isDestroyRefType(param.type, destroyRefName)) continue;
+    return param.name.text;
+  }
+  return undefined;
+}
+
+function findDestroyRefMember(call: Node, destroyRefName: string): string | undefined {
+  const cls = ancestor(call, ts.isClassLike);
+  if (!cls) return undefined;
+  for (const member of cls.members) {
+    if (
+      ts.isPropertyDeclaration(member) &&
+      ts.isIdentifier(member.name) &&
+      !member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) &&
+      (isInjectDestroyRefCall(member.initializer, destroyRefName) ||
+        (isDestroyRefType(member.type, destroyRefName) && !member.questionToken && member.initializer !== undefined))
+    ) {
+      return member.name.text;
+    }
+    if (!ts.isConstructorDeclaration(member)) continue;
+    const parameterName = findDestroyRefParameterProperty(member, destroyRefName);
+    if (parameterName) return parameterName;
+  }
+  return undefined;
+}
+
+function isStaticClassMember(node: Node): boolean {
+  let current: Node | undefined = node.parent;
+  while (current) {
+    if (ts.isPropertyDeclaration(current) || ts.isMethodDeclaration(current) || ts.isAccessor(current)) {
+      return Boolean(current.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword));
+    }
+    if (ts.isClassLike(current)) return false;
+    current = current.parent;
+  }
+  return false;
+}
+
+function hasLexicalClassReceiver(node: Node): boolean {
+  let current: Node | undefined = node.parent;
+  while (current) {
+    if (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current)) return false;
+    if (
+      ts.isMethodDeclaration(current) ||
+      ts.isConstructorDeclaration(current) ||
+      ts.isPropertyDeclaration(current) ||
+      ts.isAccessor(current)
+    ) {
+      return !current.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword);
+    }
+    if (ts.isClassLike(current)) return false;
+    current = current.parent;
+  }
+  return false;
+}
+
+function isInAngularInjectionContext(call: Node): boolean {
+  let current: Node | undefined = call.parent;
+  while (current) {
+    if (ts.isConstructorDeclaration(current)) return true;
+    if (ts.isPropertyDeclaration(current)) {
+      return !current.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword);
+    }
+    if (
+      ts.isMethodDeclaration(current) ||
+      ts.isFunctionDeclaration(current) ||
+      ts.isArrowFunction(current) ||
+      ts.isFunctionExpression(current) ||
+      ts.isGetAccessorDeclaration(current) ||
+      ts.isSetAccessorDeclaration(current)
+    ) {
+      return false;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
+const MAX_TYPED_PIPE_OPERATORS = 9;
+
+function angularSubscribeCleanupFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
+  if (!node || !sourceFile) return;
+  const localTakeUntilDestroyed = takeUntilDestroyedLocalName(sourceFile);
+  if (!localTakeUntilDestroyed) return;
   const call = calleeCall(node);
   if (!call || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'subscribe') return;
+  if (isStaticClassMember(call)) return;
+
+  let destroyRefArg = '';
+  if (!isInAngularInjectionContext(call)) {
+    if (!hasLexicalClassReceiver(call)) return;
+    const destroyRefName = destroyRefLocalName(sourceFile);
+    const memberName = destroyRefName ? findDestroyRefMember(call, destroyRefName) : undefined;
+    if (!memberName) return;
+    destroyRefArg = `this.${memberName}`;
+  }
+  const operatorCall = `${localTakeUntilDestroyed}(${destroyRefArg})`;
   const receiver = call.expression.expression;
+  if (
+    ts.isCallExpression(receiver) &&
+    ts.isPropertyAccessExpression(receiver.expression) &&
+    receiver.expression.name.text === 'pipe'
+  ) {
+    // RxJS types pipe() with 9 operators precisely; a 10th falls back to Observable<unknown>.
+    if (receiver.arguments.length >= MAX_TYPED_PIPE_OPERATORS) {
+      return {
+        edits: [{ start: receiver.end, end: receiver.end, text: `.pipe(${operatorCall})` }],
+        note: `Pipes through \`${operatorCall}\` so the subscription completes when the component is destroyed.`,
+      };
+    }
+    const insertPos =
+      receiver.arguments.length > 0 ? receiver.arguments[receiver.arguments.length - 1].end : receiver.end - 1;
+    const prefix = receiver.arguments.length > 0 ? ', ' : '';
+    return {
+      edits: [{ start: insertPos, end: insertPos, text: `${prefix}${operatorCall}` }],
+      note: `Pipes through \`${operatorCall}\` so the subscription completes when the component is destroyed.`,
+    };
+  }
   return {
-    edits: [replaceNode(receiver, `${receiver.getText(sourceFile)}.pipe(takeUntilDestroyed())`)],
-    note: 'Pipes through `takeUntilDestroyed()` so the subscription completes when the component is destroyed.',
+    edits: [replaceNode(receiver, `${receiver.getText(sourceFile)}.pipe(${operatorCall})`)],
+    note: `Pipes through \`${operatorCall}\` so the subscription completes when the component is destroyed.`,
   };
 }
 
