@@ -11,6 +11,8 @@ type Module = { imports: ProtoImport[]; messages: Message[]; enums: string[]; op
 type Snapshot = { root: Module; messages: Set<string>; enums: Set<string>; unavailable: Set<string> };
 type ReadProto = (side: ContractSide, file: string) => string | null;
 type HasProto = (side: ContractSide, file: string) => boolean;
+type BlockKind = 'file' | 'message' | 'service' | 'unknown';
+type ProtoComparisonOptions = { movedRpcs?: ReadonlySet<string>; exists?: HasProto };
 
 const identifier = /^[a-z_][a-z0-9_]*$/i;
 const rpcType = String.raw`(?:stream )?(?:\. )?[a-zA-Z_]\w*(?: \. [a-zA-Z_]\w*)*`;
@@ -42,6 +44,20 @@ function serviceMember(statement: readonly Token[], prefix: string, operations: 
   operations.push({ name: prefix + '.' + statement[1].value, offset: statement[0].offset });
 }
 
+function messageField(statement: readonly Token[], message: Message): void {
+  const keyword = statement[0]?.value;
+  const options = statement.findIndex(({ value }) => value === '[');
+  const start = keyword === 'optional' || keyword === 'required' ? 1 : 0;
+  const parts = statement.slice(start, options < 0 ? undefined : options);
+  const field = fieldPattern.exec(
+    parts
+      .map(({ value }) => value)
+      .join(' ')
+      .replaceAll(/\s*\.\s*/g, '.'),
+  );
+  if (field) message.fields.set(Number(field[3]), { type: field[1], offset: statement[0].offset });
+}
+
 function protobufModule(text: string): Module {
   const source: Token[] = [...text.matchAll(tokens)]
     .filter(([value]) => !value.startsWith('//') && !value.startsWith('/*'))
@@ -52,7 +68,57 @@ function protobufModule(text: string): Module {
   const operations: Rpc[] = [];
   let packageName = '';
   let cursor = 0;
-  function block(kind: string, prefix: string, message?: Message) {
+  function openDeclaration(kind: BlockKind, prefix: string, statement: readonly Token[], message?: Message) {
+    const [keyword, name] = statement.map(({ value }) => value);
+    if (kind === 'file' && !['message', 'enum', 'service', 'extend', 'option'].includes(keyword))
+      throw new Error('Unknown top-level Protobuf declaration.');
+    const fullName = prefix ? prefix + '.' + name : packageName ? packageName + '.' + name : name;
+    if (name && identifier.test(name) && declaredBlock(kind, keyword, fullName)) return;
+    if (kind === 'service') serviceMember(statement, prefix, operations);
+    block(
+      kind === 'message' && keyword === 'oneof' ? 'message' : 'unknown',
+      prefix,
+      keyword === 'oneof' ? message : undefined,
+    );
+  }
+  function declaredBlock(kind: BlockKind, keyword: string, fullName: string): boolean {
+    if (kind === 'file' && keyword === 'service') {
+      block('service', fullName);
+      return true;
+    }
+    if (kind !== 'file' && kind !== 'message') return false;
+    if (keyword === 'message') {
+      const child = { name: fullName, fields: new Map<number, Field>() };
+      messages.push(child);
+      block('message', fullName, child);
+      return true;
+    }
+    if (keyword === 'enum') {
+      enums.push(fullName);
+      block('unknown', fullName);
+      return true;
+    }
+    return false;
+  }
+  function fileStatement(statement: readonly Token[], keyword?: string, modifier?: string) {
+    if (keyword && !['syntax', 'edition', 'package', 'import', 'option'].includes(keyword))
+      throw new Error('Unknown top-level Protobuf statement.');
+    if (keyword === 'package')
+      packageName = statement
+        .slice(1)
+        .map(({ value }) => value)
+        .join('');
+    if (keyword !== 'import') return;
+    const filename = statement.at(-1)?.value;
+    if (!filename || !/^["'][\w./-]+["']$/.test(filename)) throw new Error('Invalid import in Protobuf source.');
+    imports.push({ filename: filename.slice(1, -1), required: modifier !== 'weak' });
+  }
+  function finishStatement(kind: BlockKind, prefix: string, statement: readonly Token[], message?: Message) {
+    if (kind === 'file') fileStatement(statement, statement[0]?.value, statement[1]?.value);
+    if (kind === 'service') serviceMember(statement, prefix, operations);
+    if (message) messageField(statement, message);
+  }
+  function block(kind: BlockKind, prefix: string, message?: Message) {
     let statement: Token[] = [];
     while (cursor < source.length) {
       const token = source[cursor++];
@@ -61,61 +127,11 @@ function protobufModule(text: string): Module {
         if (kind !== 'unknown' && statement.length) throw new Error('Incomplete statement in Protobuf source.');
         return;
       }
-      if (token.value === '{') {
-        const [keyword, name] = statement.map(({ value }) => value);
-        if (kind === 'file' && !['message', 'enum', 'service', 'extend', 'option'].includes(keyword))
-          throw new Error('Unknown top-level Protobuf declaration.');
-        const fullName = prefix ? prefix + '.' + name : packageName ? packageName + '.' + name : name;
-        if (name && identifier.test(name) && ['file', 'message'].includes(kind) && keyword === 'message') {
-          const child = { name: fullName, fields: new Map<number, Field>() };
-          messages.push(child);
-          block('message', fullName, child);
-        } else if (name && identifier.test(name) && ['file', 'message'].includes(kind) && keyword === 'enum') {
-          enums.push(fullName);
-          block('unknown', fullName);
-        } else if (kind === 'file' && keyword === 'service' && name && identifier.test(name)) {
-          block('service', fullName);
-        } else {
-          if (kind === 'service') serviceMember(statement, prefix, operations);
-          block(
-            kind === 'message' && keyword === 'oneof' ? 'message' : 'unknown',
-            prefix,
-            keyword === 'oneof' ? message : undefined,
-          );
-        }
-        statement = [];
-        continue;
-      }
-      if (token.value !== ';') {
+      if (token.value === '{') openDeclaration(kind, prefix, statement, message);
+      else if (token.value === ';') finishStatement(kind, prefix, statement, message);
+      else {
         statement.push(token);
         continue;
-      }
-      const [keyword, name] = statement.map(({ value }) => value);
-      if (kind === 'file' && keyword && !['syntax', 'edition', 'package', 'import', 'option'].includes(keyword))
-        throw new Error('Unknown top-level Protobuf statement.');
-      if (kind === 'file' && keyword === 'package')
-        packageName = statement
-          .slice(1)
-          .map(({ value }) => value)
-          .join('');
-      if (kind === 'file' && keyword === 'import') {
-        const filename = statement.at(-1)?.value;
-        if (filename && /^["'][\w./-]+["']$/.test(filename))
-          imports.push({ filename: filename.slice(1, -1), required: name !== 'weak' });
-        else throw new Error('Invalid import in Protobuf source.');
-      }
-      if (kind === 'service') serviceMember(statement, prefix, operations);
-      if (message) {
-        const options = statement.findIndex(({ value }) => value === '[');
-        const start = keyword === 'optional' || keyword === 'required' ? 1 : 0;
-        const parts = statement.slice(start, options < 0 ? undefined : options);
-        const field = fieldPattern.exec(
-          parts
-            .map(({ value }) => value)
-            .join(' ')
-            .replaceAll(/\s*\.\s*/g, '.'),
-        );
-        if (field) message.fields.set(Number(field[3]), { type: field[1], offset: statement[0].offset });
       }
       statement = [];
     }
@@ -132,40 +148,39 @@ function snapshot(side: ContractSide, file: string, text: string, read: ReadProt
   const enums = new Set(root.enums);
   const unavailable = new Set<string>();
   const seen = new Set([file]);
+  function visitImported(candidate: string, imported: string | null): void {
+    if (imported === null) {
+      // A failed read of a preferred file must not substitute a differently scoped declaration.
+      unavailable.add(candidate);
+      return;
+    }
+    seen.add(candidate);
+    try {
+      const child = protobufModule(imported);
+      child.messages.forEach(({ name }) => messages.add(name));
+      child.enums.forEach((name) => enums.add(name));
+      visit(candidate, child);
+    } catch {
+      unavailable.add(candidate);
+    }
+  }
+  function resolveImport(from: string, filename: string): boolean {
+    const candidates = [
+      ...new Set([path.posix.normalize(path.posix.join(path.posix.dirname(from), filename)), filename]),
+    ];
+    for (const candidate of candidates) {
+      if (path.posix.isAbsolute(candidate) || candidate === '..' || candidate.startsWith('../')) continue;
+      if (seen.has(candidate)) return true;
+      const imported = read(side, candidate);
+      if (imported === null && !exists?.(side, candidate)) continue;
+      visitImported(candidate, imported);
+      return true;
+    }
+    return false;
+  }
   function visit(from: string, module: Module): void {
     for (const { filename, required } of module.imports) {
-      const candidates = [
-        ...new Set([path.posix.normalize(path.posix.join(path.posix.dirname(from), filename)), filename]),
-      ];
-      let resolved = false;
-      for (const candidate of candidates) {
-        if (path.posix.isAbsolute(candidate) || candidate === '..' || candidate.startsWith('../')) continue;
-        if (seen.has(candidate)) {
-          resolved = true;
-          break;
-        }
-        const imported = read(side, candidate);
-        if (imported === null) {
-          if (!exists?.(side, candidate)) continue;
-          // A failed read of a preferred file must not substitute a differently scoped declaration.
-          unavailable.add(candidate);
-          resolved = true;
-          break;
-        }
-        seen.add(candidate);
-        try {
-          const child = protobufModule(imported);
-          child.messages.forEach(({ name }) => messages.add(name));
-          child.enums.forEach((name) => enums.add(name));
-          visit(candidate, child);
-          resolved = true;
-        } catch {
-          unavailable.add(candidate);
-          resolved = true;
-        }
-        break;
-      }
-      if (!resolved && required) unavailable.add(filename);
+      if (!resolveImport(from, filename) && required) unavailable.add(filename);
     }
   }
   visit(file, root);
@@ -196,8 +211,7 @@ export function compareProtobuf(
   newText: string,
   file: string,
   read: ReadProto,
-  movedRpcs?: ReadonlySet<string>,
-  exists?: HasProto,
+  { movedRpcs, exists }: ProtoComparisonOptions = {},
 ) {
   const before = snapshot('old', file, oldText, read, exists);
   const after = snapshot('new', file, newText, read, exists);

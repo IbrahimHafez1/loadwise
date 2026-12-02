@@ -33,6 +33,29 @@ function collectExports(statement: ts.ExportDeclaration, exported: Scope['export
   return false;
 }
 
+function collectConstants(statement: ts.VariableStatement, values: Scope['values'], exported: Scope['exported']): void {
+  if ((statement.declarationList.flags & ts.NodeFlags.Const) === 0) return;
+  const isExported = statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword);
+  for (const declaration of statement.declarationList.declarations) {
+    if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
+    values.set(declaration.name.text, declaration.initializer);
+    if (isExported) exported.set(declaration.name.text, declaration.name.text);
+  }
+}
+
+function collectNamedImports(statement: ts.ImportDeclaration, imports: Scope['imports']): void {
+  if (!ts.isStringLiteral(statement.moduleSpecifier)) return;
+  const clause = statement.importClause;
+  if (clause?.isTypeOnly || !clause?.namedBindings || !ts.isNamedImports(clause.namedBindings)) return;
+  for (const item of clause.namedBindings.elements) {
+    if (!item.isTypeOnly)
+      imports.set(item.name.text, {
+        module: statement.moduleSpecifier.text,
+        name: (item.propertyName ?? item.name).text,
+      });
+  }
+}
+
 function parseScope(file: string, text: string): Scope {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const values = new Map<string, ts.Expression>();
@@ -40,25 +63,9 @@ function parseScope(file: string, text: string): Scope {
   const imports = new Map<string, Binding>();
   let runtimeWildcard = false;
   for (const statement of source.statements) {
-    if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const) !== 0) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
-        values.set(declaration.name.text, declaration.initializer);
-        if (statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword))
-          exported.set(declaration.name.text, declaration.name.text);
-      }
-    }
+    if (ts.isVariableStatement(statement)) collectConstants(statement, values, exported);
     if (ts.isExportDeclaration(statement) && collectExports(statement, exported)) runtimeWildcard = true;
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    const clause = statement.importClause;
-    if (clause?.isTypeOnly || !clause?.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
-    for (const item of clause.namedBindings.elements) {
-      if (!item.isTypeOnly)
-        imports.set(item.name.text, {
-          module: statement.moduleSpecifier.text,
-          name: (item.propertyName ?? item.name).text,
-        });
-    }
+    if (ts.isImportDeclaration(statement)) collectNamedImports(statement, imports);
   }
   return { source, values, exported, imports, runtimeWildcard };
 }
@@ -196,6 +203,30 @@ function inventory(root: NamedExpression, lookup: Lookup): Inventory | undefined
   const procedures = new Map<string, Procedure>();
   const unknown: string[] = [];
   const active = new Set<ts.Expression>();
+  function walkRouterMembers(resolved: NamedExpression, args: readonly ts.Expression[], prefix: string): void {
+    const members = args[0];
+    if (!members || args.length !== 1 || !ts.isObjectLiteralExpression(members)) {
+      unknown.push(prefix);
+      return;
+    }
+    for (const member of members.properties) {
+      if (
+        !(ts.isPropertyAssignment(member) || ts.isShorthandPropertyAssignment(member)) ||
+        !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
+      ) {
+        unknown.push(prefix);
+        continue;
+      }
+      const name = prefix ? prefix + '.' + member.name.text : member.name.text;
+      const child = ts.isPropertyAssignment(member) ? member.initializer : member.name;
+      if (!walk({ ...resolved, expression: child }, name)) unknown.push(name);
+    }
+  }
+  function walkMergedRouters(resolved: NamedExpression, args: readonly ts.Expression[], prefix: string): void {
+    for (const argument of args) {
+      if (!walk({ ...resolved, expression: argument }, prefix)) unknown.push(prefix);
+    }
+  }
   function walk(value: NamedExpression, prefix: string): boolean {
     const resolved = resolve(value, lookup);
     if (!resolved || active.has(resolved.expression)) return false;
@@ -204,28 +235,8 @@ function inventory(root: NamedExpression, lookup: Lookup): Inventory | undefined
     const maker = call && factory({ ...resolved, expression: call.expression }, lookup);
     if (call && (maker === 'router' || maker === 'mergeRouters')) {
       active.add(expression);
-      if (maker === 'mergeRouters') {
-        for (const argument of call.arguments) {
-          if (!walk({ ...resolved, expression: argument }, prefix)) unknown.push(prefix);
-        }
-      } else {
-        const members = call.arguments[0];
-        if (!members || call.arguments.length !== 1 || !ts.isObjectLiteralExpression(members)) unknown.push(prefix);
-        else {
-          for (const member of members.properties) {
-            if (
-              !(ts.isPropertyAssignment(member) || ts.isShorthandPropertyAssignment(member)) ||
-              !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
-            ) {
-              unknown.push(prefix);
-              continue;
-            }
-            const name = prefix ? prefix + '.' + member.name.text : member.name.text;
-            const child = ts.isPropertyAssignment(member) ? member.initializer : member.name;
-            if (!walk({ ...resolved, expression: child }, name)) unknown.push(name);
-          }
-        }
-      }
+      if (maker === 'mergeRouters') walkMergedRouters(resolved, call.arguments, prefix);
+      else walkRouterMembers(resolved, call.arguments, prefix);
       active.delete(expression);
       return true;
     }
@@ -338,6 +349,152 @@ function renamedRouter(before: Scope, after: Scope): [string, ts.Expression] | u
   if (expression) return [removed[0], expression];
 }
 
+type RouterSide = { scope: Scope; lookup: Lookup };
+
+interface RouterComparison {
+  before: RouterSide;
+  after: RouterSide;
+  unavailable: Set<string>;
+  malformed: Set<string>;
+  rename?: [string, ts.Expression];
+  movedExports?: ReadonlySet<string>;
+}
+
+interface RouterReport {
+  findings: ContractFinding[];
+  unknown: string[];
+  incomplete: Set<string>;
+}
+
+type RouterRoots = { oldRoot: ts.Expression; newRoot?: ts.Expression };
+
+function comparisonLocation(node: ts.Node, scope: Scope, fallback: ts.Expression) {
+  return location(node.getSourceFile() === scope.source ? node : fallback);
+}
+
+function compareProcedures(
+  name: string,
+  inventories: { previous: Inventory; next?: Inventory },
+  roots: RouterRoots,
+  comparison: RouterComparison,
+  report: RouterReport,
+): void {
+  const { previous, next } = inventories;
+  const unknownPaths = [...new Set([...previous.unknown, ...(next?.unknown ?? [])])];
+  for (const route of unknownPaths)
+    report.unknown.push(`${name}${route ? '.' + route : ''} router composition is unknown.`);
+  for (const [route, prior] of previous.procedures) {
+    if (unknownPaths.some((prefix) => !prefix || route === prefix || route.startsWith(prefix + '.'))) continue;
+    const procedureName = name + '.' + route;
+    const replacement = next?.procedures.get(route);
+    if (replacement) {
+      reportProcedureChange(
+        procedureName,
+        prior,
+        replacement,
+        () => comparisonLocation(replacement.node, comparison.after.scope, roots.newRoot ?? roots.oldRoot),
+        report,
+      );
+      continue;
+    }
+    report.findings.push({
+      ...comparisonLocation(prior.node, comparison.before.scope, roots.oldRoot),
+      ruleId: 'api-removed-operation',
+      side: 'old',
+      message: `tRPC procedure ${procedureName} was removed.`,
+    });
+  }
+}
+
+function reportProcedureChange(
+  name: string,
+  previous: Procedure,
+  replacement: Procedure,
+  locate: () => ReturnType<typeof location>,
+  report: RouterReport,
+): void {
+  if (previous.kind !== replacement.kind) {
+    report.findings.push({
+      ...locate(),
+      ruleId: 'api-type-changed',
+      side: 'new',
+      message: `tRPC procedure ${name} changed from ${previous.kind} to ${replacement.kind}.`,
+    });
+  } else if (previous.input === undefined || replacement.input === undefined) {
+    report.unknown.push(`${name} input validator is unknown.`);
+  } else if (replacement.input && (!previous.input || narrows(previous.input, replacement.input))) {
+    report.findings.push({
+      ...locate(),
+      ruleId: previous.input ? 'api-type-changed' : 'api-required-input',
+      side: 'new',
+      message: `tRPC procedure ${name} accepts a narrower input.`,
+    });
+  }
+}
+
+function recordMissingModules(
+  inventories: { previous?: Inventory; next?: Inventory },
+  roots: RouterRoots,
+  comparison: RouterComparison,
+  report: RouterReport,
+): void {
+  const { before, after, unavailable, malformed } = comparison;
+  if (inventories.previous || inventories.next) {
+    unavailable.forEach((reason) => report.incomplete.add(reason));
+  } else if (
+    malformed.size &&
+    (hasLocalRouterCall(before.scope, roots.oldRoot) ||
+      (roots.newRoot && hasLocalRouterCall(after.scope, roots.newRoot)))
+  ) {
+    malformed.forEach((reason) => report.incomplete.add(reason));
+  }
+}
+
+function skipRenamedRouterComparison(
+  name: string,
+  previous: Inventory,
+  expression: ts.Expression,
+  { unavailable, after }: RouterComparison,
+  report: RouterReport,
+): boolean {
+  const previousSignature = routerSignature(previous);
+  unavailable.clear();
+  const replacement = inventory({ scope: after.scope, expression }, after.lookup);
+  unavailable.forEach((reason) => report.incomplete.add(reason));
+  if (!replacement || replacement.unknown.length || unavailable.size) {
+    report.unknown.push(`${name} router composition is unknown after export rename.`);
+    return true;
+  }
+  return previousSignature !== undefined && previousSignature === routerSignature(replacement);
+}
+
+function compareRouterExport(
+  name: string,
+  oldRoot: ts.Expression,
+  comparison: RouterComparison,
+  report: RouterReport,
+): void {
+  const { before, after, unavailable, malformed, rename, movedExports } = comparison;
+  unavailable.clear();
+  malformed.clear();
+  const previous = inventory({ scope: before.scope, expression: oldRoot }, before.lookup);
+  if (!previous && !unavailable.size) return;
+  const newName = after.scope.exported.get(name);
+  const newRoot = newName ? after.scope.values.get(newName) : undefined;
+  const next = newRoot ? inventory({ scope: after.scope, expression: newRoot }, after.lookup) : undefined;
+  recordMissingModules({ previous, next }, { oldRoot, newRoot }, comparison, report);
+  if (!previous) return;
+  if (!next) {
+    if (after.scope.exported.has(name) || after.scope.runtimeWildcard) {
+      report.unknown.push(`${name} router composition is unknown.`);
+      return;
+    }
+    if (movedExports?.has(name)) return;
+    if (rename?.[0] === name && skipRenamedRouterComparison(name, previous, rename[1], comparison, report)) return;
+  }
+  compareProcedures(name, { previous, next }, { oldRoot, newRoot }, comparison, report);
+}
+
 export function compareTrpc(
   oldText: string,
   newText: string,
@@ -347,7 +504,6 @@ export function compareTrpc(
 ) {
   const before = parseScope(file, oldText);
   const after = parseScope(file, newText);
-  const incomplete = new Set<string>();
   const unavailable = new Set<string>();
   const malformed = new Set<string>();
   const oldLookup = sourceModules('old', read, unavailable, malformed);
@@ -356,71 +512,18 @@ export function compareTrpc(
     const isRouter = hasRouterEvidence(before, oldLookup) || hasRouterEvidence(after, newLookup);
     return { findings: [], unknown: [], incomplete: isRouter ? ['tRPC router source has invalid syntax.'] : [] };
   }
-  const findings: ContractFinding[] = [];
-  const unknown: string[] = [];
-  const rename = renamedRouter(before, after);
+  const report: RouterReport = { findings: [], unknown: [], incomplete: new Set() };
+  const comparison: RouterComparison = {
+    before: { scope: before, lookup: oldLookup },
+    after: { scope: after, lookup: newLookup },
+    unavailable,
+    malformed,
+    rename: renamedRouter(before, after),
+    movedExports,
+  };
   for (const [name, oldName] of before.exported) {
     const oldRoot = oldName && before.values.get(oldName);
-    if (!oldRoot) continue;
-    unavailable.clear();
-    malformed.clear();
-    const previous = inventory({ scope: before, expression: oldRoot }, oldLookup);
-    if (!previous && !unavailable.size) continue;
-    const newName = after.exported.get(name);
-    const newRoot = newName && after.values.get(newName);
-    const next = newRoot ? inventory({ scope: after, expression: newRoot }, newLookup) : undefined;
-    if (previous || next) unavailable.forEach((reason) => incomplete.add(reason));
-    else if (malformed.size && (hasLocalRouterCall(before, oldRoot) || (newRoot && hasLocalRouterCall(after, newRoot))))
-      malformed.forEach((reason) => incomplete.add(reason));
-    if (!previous) continue;
-    if (!next && (after.exported.has(name) || after.runtimeWildcard)) {
-      unknown.push(`${name} router composition is unknown.`);
-      continue;
-    }
-    if (!next && movedExports?.has(name)) continue;
-    if (!next && rename?.[0] === name) {
-      const previousSignature = routerSignature(previous);
-      unavailable.clear();
-      const replacement = inventory({ scope: after, expression: rename[1] }, newLookup);
-      unavailable.forEach((reason) => incomplete.add(reason));
-      if (!replacement || replacement.unknown.length || unavailable.size) {
-        unknown.push(`${name} router composition is unknown after export rename.`);
-        continue;
-      }
-      if (previousSignature && previousSignature === routerSignature(replacement)) continue;
-    }
-    const unknownPaths = [...new Set([...previous.unknown, ...(next?.unknown ?? [])])];
-    for (const route of unknownPaths) unknown.push(`${name}${route ? '.' + route : ''} router composition is unknown.`);
-    for (const [route, oldProcedure] of previous.procedures) {
-      if (unknownPaths.some((prefix) => !prefix || route === prefix || route.startsWith(prefix + '.'))) continue;
-      const replacement = next?.procedures.get(route);
-      if (!replacement) {
-        findings.push({
-          ...location(oldProcedure.node.getSourceFile() === before.source ? oldProcedure.node : oldRoot),
-          ruleId: 'api-removed-operation',
-          side: 'old',
-          message: `tRPC procedure ${name}.${route} was removed.`,
-        });
-        continue;
-      }
-      if (oldProcedure.kind !== replacement.kind) {
-        findings.push({
-          ...location(replacement.node.getSourceFile() === after.source ? replacement.node : newRoot || oldRoot),
-          ruleId: 'api-type-changed',
-          side: 'new',
-          message: `tRPC procedure ${name}.${route} changed from ${oldProcedure.kind} to ${replacement.kind}.`,
-        });
-      } else if (oldProcedure.input === undefined || replacement.input === undefined) {
-        unknown.push(`${name}.${route} input validator is unknown.`);
-      } else if (replacement.input && (!oldProcedure.input || narrows(oldProcedure.input, replacement.input))) {
-        findings.push({
-          ...location(replacement.node.getSourceFile() === after.source ? replacement.node : newRoot || oldRoot),
-          ruleId: oldProcedure.input ? 'api-type-changed' : 'api-required-input',
-          side: 'new',
-          message: `tRPC procedure ${name}.${route} accepts a narrower input.`,
-        });
-      }
-    }
+    if (oldRoot) compareRouterExport(name, oldRoot, comparison, report);
   }
-  return { findings, unknown, incomplete: [...incomplete] };
+  return { findings: report.findings, unknown: report.unknown, incomplete: [...report.incomplete] };
 }

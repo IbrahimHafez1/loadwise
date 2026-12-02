@@ -4,13 +4,7 @@ import type { ContractSide, ModuleReader } from '../types/contract-findings.js';
 type ReadSource = (side: ContractSide, file: string) => string | null;
 type RouterExport = { file: string; name: string };
 
-export function movedTrpcExports(
-  deleted: readonly string[],
-  changed: readonly string[],
-  baseline: ReadonlySet<string>,
-  read: ReadSource,
-  readModule: ModuleReader,
-) {
+function removedTrpcExports(deleted: readonly string[], read: ReadSource, readModule: ModuleReader) {
   const removed = new Map<string, RouterExport | null>();
   for (const file of deleted) {
     const text = read('old', file);
@@ -20,6 +14,17 @@ export function movedTrpcExports(
       removed.set(identity, removed.has(identity) ? null : { file, name });
     }
   }
+  return removed;
+}
+
+export function movedTrpcExports(
+  deleted: readonly string[],
+  changed: readonly string[],
+  baseline: ReadonlySet<string>,
+  read: ReadSource,
+  readModule: ModuleReader,
+) {
+  const removed = removedTrpcExports(deleted, read, readModule);
   const moved = new Map<string, Set<string>>();
   if (!removed.size) return moved;
 

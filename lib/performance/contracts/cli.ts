@@ -426,9 +426,11 @@ function protobufFindings(
           affected ||= changedContractFile(context, dependency);
           return read(side, dependency);
         },
-        movedRpcs.get(file),
-        (side, dependency) =>
-          side === 'old' ? baseline.has(dependency) : worktree.has(dependency) && !context.deleted.has(dependency),
+        {
+          movedRpcs: movedRpcs.get(file),
+          exists: (side, dependency) =>
+            side === 'old' ? baseline.has(dependency) : worktree.has(dependency) && !context.deleted.has(dependency),
+        },
       );
       if (!affected) return [];
       scanned.add(file);
@@ -469,8 +471,7 @@ function trpcFindings(
   context: ContractContext,
   files: string[],
   scanned: Set<string>,
-  baseline: ReadonlySet<string>,
-  worktree: ReadonlySet<string>,
+  { baseline, worktree }: { baseline: ReadonlySet<string>; worktree: ReadonlySet<string> },
   read: ReturnType<typeof cacheContractReads>,
 ) {
   const exists = (side: ContractSide, file: string) =>
@@ -561,7 +562,7 @@ function checkContracts({
   const trpcFiles = tsFiles.length && mightUseTrpc(context, readTrpc) ? tsFiles : [];
   const protobufFiles = byFormat('.proto');
   const baseline = trpcFiles.length || protobufFiles.length ? listBaselineFiles(base, cwd) : new Set<string>();
-  const trpc = trpcFindings(context, trpcFiles, comparedFormats, baseline, projectFiles, readTrpc);
+  const trpc = trpcFindings(context, trpcFiles, comparedFormats, { baseline, worktree: projectFiles }, readTrpc);
   const protobuf = protobufFindings(context, protobufFiles, comparedFormats, baseline, projectFiles);
   const findings = [
     ...openApi.findings,
