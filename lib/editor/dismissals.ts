@@ -5,10 +5,11 @@
 // can be shared through version control.
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeFileAtomic } from '../shared/system/atomic-write.js';
-import { errorMessage } from '../shared/system/error-code.js';
+import { unlinkWithRetry, writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
+import { realTarget } from '../shared/system/real-target.js';
+import { errorCode, errorMessage } from '../shared/system/error-code.js';
 import { isRecord } from '../shared/system/is-record.js';
-import { isRealPathInside } from './workspace-paths.js';
+import { isInside } from './workspace-paths.js';
 import type { DismissalEntry, Dismissals } from './types/dismissal.js';
 
 /** The saved dismissals, or why the file cannot be read; such a file is never overwritten. */
@@ -95,17 +96,35 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
     const next = pendingWrite
       .catch(() => {})
       .then(() => {
-        const stored = readEntries(filename, root);
-        if (stored.entries === undefined) {
-          throw new Error(describe(stored.problem) + ' Fix or remove it, then try again; it was left unchanged.');
-        }
-        if (!isRealPathInside(root, filename)) {
+        const target = realTarget(filename);
+        if (!isInside(realTarget(root), target)) {
           throw new Error(describe('resolves outside the workspace folder') + ' Nothing was written.');
         }
-        const entries = transform(stored.entries);
-        fs.mkdirSync(path.dirname(filename), { recursive: true });
-        writeFileAtomic(filename, serialize(root, entries));
-        replace(entries);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const lock = target + '.lock';
+        let descriptor: number;
+        try {
+          descriptor = fs.openSync(lock, 'wx', 0o600);
+        } catch (error) {
+          if (errorCode(error) !== 'EEXIST') throw error;
+          throw new Error(
+            'A dismissal update is already locked. Retry after the other editor finishes. If all editors are closed, remove the stale lock at ' +
+              lock +
+              '.',
+          );
+        }
+        try {
+          const stored = readEntries(target, root);
+          if (stored.entries === undefined) {
+            throw new Error(describe(stored.problem) + ' Fix or remove it, then try again; it was left unchanged.');
+          }
+          const entries = transform(stored.entries);
+          writeResolvedFileAtomic(target, serialize(root, entries));
+          replace(entries);
+        } finally {
+          fs.closeSync(descriptor);
+          unlinkWithRetry(lock);
+        }
       });
     pendingWrite = next;
     return next;

@@ -25,3 +25,15 @@ Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
   "rules": { "deep-control-flow": "off" }
 }
 ```
+
+For JavaScript and TypeScript files, an object with a `level` and `options` sets the rule's threshold. It takes a `maxDepth` option, a positive integer. The rule then reports control flow nested more than `maxDepth` levels deep. Without the option, it reports from four nested levels, the same as `maxDepth: 3`. Other languages keep the built-in threshold.
+
+```json
+{
+  "rules": {
+    "deep-control-flow": { "level": "warn", "options": { "maxDepth": 5 } }
+  }
+}
+```
+
+`level` is required: `"warn"` reports findings without changing the exit code. An `overrides` entry can set different options for the files it matches, and its options win over the top-level ones.

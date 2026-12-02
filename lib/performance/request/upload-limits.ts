@@ -145,12 +145,16 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
   if (node.arguments.slice(0, helper.index + 1).some(ts.isSpreadElement)) return;
   if (limitStatus(node.arguments[helper.index], context.checker) !== 'missing') return;
   const name = ts.isIdentifier(callee) ? callee.text : staticMemberName(callee);
+  const maxBytes = context.ruleOption?.('upload-without-size-limit', 'maxBytes');
   context.report(
     callee,
     'upload-without-size-limit',
     `\`${name}\` has no local \`limits.fileSize\`. Large files can exhaust memory with memory storage. Check the application's effective upload limits, including any global Multer configuration, and choose a byte limit that supports the files this endpoint accepts.`,
     undefined,
-    { uploadOptionsIndex: helper.index },
+    {
+      uploadOptionsIndex: helper.index,
+      ...(typeof maxBytes === 'number' ? { uploadMaxBytes: maxBytes } : {}),
+    },
   );
 }
 

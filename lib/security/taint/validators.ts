@@ -2,6 +2,7 @@
 // ValidationPipe, and zod, joi, yup and valibot schemas. Everything is read from project syntax and
 // import bindings, never from package types, so a project without node_modules gets the same
 // sanitizers.
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { isClosedAnchoredRegex } from '../pg-identifier-guards.js';
@@ -261,6 +262,20 @@ const closedRefinements = new Set([
 ]);
 const patternRefinements = new Set(['regex', 'matches', 'pattern']);
 // Modifiers that keep the schema's output alphabet.
+const numericConstraints = new Set([
+  'positive',
+  'negative',
+  'nonpositive',
+  'nonnegative',
+  'multipleOf',
+  'step',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'finite',
+  'safe',
+]);
 const neutralModifiers = new Set([
   'min',
   'max',
@@ -339,7 +354,7 @@ function chainLibrary(node: Node, checker: CheckerAdapter): string | undefined {
   for (let depth = 0; current && depth < maxSchemaDepth; depth++) {
     if (ts.isIdentifier(current)) return schemaLibrary(current, checker);
     if (ts.isCallExpression(current)) current = ts.skipOuterExpressions(current.expression);
-    else if (ts.isPropertyAccessExpression(current)) current = ts.skipOuterExpressions(current.expression);
+    else if (ts.isPropertyAccessExpression(current)) current = schemaExpression(current.expression, checker);
     else return;
   }
 }
@@ -349,7 +364,17 @@ function literalArguments(call: CallExpression) {
     call.arguments.length === 1 && ts.isArrayLiteralExpression(call.arguments[0])
       ? call.arguments[0].elements
       : call.arguments;
-  return values.length > 0 && values.every((value) => ts.isStringLiteralLike(value) || ts.isNumericLiteral(value));
+  return (
+    values.length > 0 &&
+    values.every(
+      (value) =>
+        ts.isStringLiteralLike(value) ||
+        ts.isNumericLiteral(value) ||
+        value.kind === ts.SyntaxKind.NullKeyword ||
+        value.kind === ts.SyntaxKind.TrueKeyword ||
+        value.kind === ts.SyntaxKind.FalseKeyword,
+    )
+  );
 }
 
 function objectFields(literal: Node | undefined, checker: CheckerAdapter): Map<string, Expression> | undefined {
@@ -360,7 +385,9 @@ function objectFields(literal: Node | undefined, checker: CheckerAdapter): Map<s
   for (const property of value.properties) {
     if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return;
     const node = ts.isPropertyAssignment(property) ? property.initializer : property.name;
-    fields.set(property.name.getText().replaceAll(/^['"]|['"]$/g, ''), node);
+    const name = staticPropertyName(property.name);
+    if (name === undefined) return;
+    fields.set(name, node);
   }
   return fields;
 }
@@ -381,7 +408,7 @@ function baseShape(
   if (closedBases.has(name)) return { kind: 'closed' };
   if (name === 'object' || name === 'strictObject' || name === 'looseObject') {
     const fields = call.arguments.length ? objectFields(call.arguments[0], checker) : new Map<string, Expression>();
-    return fields && { kind: 'object', fields };
+    return fields && { kind: 'object', fields, keepsUnknownFields: name === 'looseObject' };
   }
   if (name === 'array') {
     const element = call.arguments[0] && schemaShape(call.arguments[0], checker, depth + 1);
@@ -410,9 +437,46 @@ function baseShape(
   }
 }
 
-// { kind: 'open' }, { kind: 'closed' }, { kind: 'object', fields }, or undefined when the schema is
-// not understood (which the caller treats as clean, like any unknown call).
+const joiOutputMethods = new Set(['strip', 'raw', 'result']);
+const joiConversionMethods = new Set(['strict', 'prefs', 'preferences', 'options']);
+
+function lastSchemaSetting(node: Node, methods: ReadonlySet<string>, checker: CheckerAdapter) {
+  let current = schemaExpression(node, checker);
+  for (let depth = 0; current && ts.isCallExpression(current) && depth < maxSchemaDepth; depth++) {
+    const callee = ts.skipOuterExpressions(current.expression);
+    if (!ts.isPropertyAccessExpression(callee)) return;
+    const name = callee.name.text;
+    if (methods.has(name))
+      return { name, argument: current.arguments[0] && ts.skipOuterExpressions(current.arguments[0]) };
+    current = schemaExpression(callee.expression, checker);
+  }
+}
+
+// These Joi methods share one output flag. Raw input satisfies a closed scalar constraint only
+// when conversion was disabled; it can otherwise differ from the validated value.
 function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShape | undefined {
+  const shape = schemaValueShape(node, checker, depth);
+  if (chainLibrary(node, checker) !== 'joi') return shape;
+  const setting = lastSchemaSetting(node, joiOutputMethods, checker);
+  if (!setting) return shape;
+  const { name, argument } = setting;
+  if (name === 'result' && argument && ts.isStringLiteralLike(argument) && argument.text === 'strip')
+    return { kind: 'closed' };
+  if (name !== 'result' && argument?.kind === ts.SyntaxKind.FalseKeyword) return shape;
+  if (name === 'strip') return !argument || argument.kind === ts.SyntaxKind.TrueKeyword ? { kind: 'closed' } : shape;
+  const conversion = lastSchemaSetting(node, joiConversionMethods, checker);
+  if (
+    shape?.kind === 'closed' &&
+    conversion?.name === 'strict' &&
+    (!conversion.argument || conversion.argument.kind === ts.SyntaxKind.TrueKeyword)
+  )
+    return shape;
+  return { kind: 'open' };
+}
+
+// { kind: 'open' }, { kind: 'closed' }, { kind: 'object', fields }, or undefined when the schema is
+// not understood. A recognized parser then propagates the input conservatively.
+function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): SchemaShape | undefined {
   if (depth > maxSchemaDepth) return;
   const expression = schemaExpression(node, checker);
   if (!expression || !ts.isCallExpression(expression)) return;
@@ -424,12 +488,29 @@ function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShap
   const root =
     ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'coerce' ? receiver.expression : receiver;
   if (ts.isIdentifier(root) && schemaLibrary(root, checker)) return baseShape(name, expression, checker, depth);
-  const shape = schemaShape(receiver, checker, depth + 1);
-  if (!shape || shape.kind === 'closed') return shape;
+  const shape = schemaValueShape(receiver, checker, depth + 1);
+  if (!shape)
+    return chainLibrary(receiver, checker) && closedRefinement(name, expression, checker)
+      ? { kind: 'closed' }
+      : undefined;
+  // Joi checks allowed references before its ordinary refinements. A sibling value admitted this
+  // way keeps its provenance even when the base and the following numeric rules look closed.
+  if (shape.kind === 'dynamic-allowlist') return shape;
+  if (['raw', 'result', 'strip'].includes(name) && chainLibrary(receiver, checker) === 'joi') return shape;
+  if (name === 'allow' && chainLibrary(receiver, checker) === 'joi' && !literalArguments(expression))
+    return { kind: 'dynamic-allowlist' };
+  if (shape.kind === 'closed' && numericConstraints.has(name)) return shape;
+  if (shape.kind === 'object' && name === 'unknown' && chainLibrary(receiver, checker) === 'joi') {
+    const argument = expression.arguments[0] && ts.skipOuterExpressions(expression.arguments[0]);
+    return { ...shape, keepsUnknownFields: argument?.kind !== ts.SyntaxKind.FalseKeyword };
+  }
+  if (shape.kind === 'object' && name === 'passthrough') return { ...shape, keepsUnknownFields: true };
+  if (shape.kind === 'object' && (name === 'strict' || name === 'strip') && chainLibrary(receiver, checker) === 'zod')
+    return { ...shape, keepsUnknownFields: false };
   if (closedRefinement(name, expression, checker)) return { kind: 'closed' };
   if (shape.kind === 'object' && (name === 'extend' || name === 'keys' || name === 'shape')) {
     const added = objectFields(expression.arguments[0], checker);
-    return added && { kind: 'object', fields: new Map<string, Node>([...(shape.fields ?? []), ...added]) };
+    return added && { ...shape, fields: new Map<string, Node>([...(shape.fields ?? []), ...added]) };
   }
   return neutralModifiers.has(name) || patternRefinements.has(name) ? shape : undefined;
 }

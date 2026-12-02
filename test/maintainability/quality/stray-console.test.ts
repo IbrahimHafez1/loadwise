@@ -338,3 +338,53 @@ test('does not flag a src/cli directory of an express project', (context) => {
   assert.deepEqual(check(root, 'src/cli/x.ts', source), []);
   assert.equal(check(root, 'src/server/x.ts', source).length, 1);
 });
+
+test('skips locally constructed or parameter-bound Console instances while flagging global console', (context) => {
+  const root = project(context, { dependencies: { express: '^4.0.0' } });
+  const source = [
+    "import { Console } from 'node:console';",
+    "import { Writable } from 'node:stream';",
+    'export function writeReceipt(output: Writable, message: string) {',
+    '  const console = new Console(output);',
+    '  console.log(message);',
+    '}',
+    'export function writeParam(console: Console, message: string) {',
+    '  console.log(message);',
+    '}',
+    'export function serveOrder(message: string) {',
+    '  console.log(message);',
+    '}',
+    'export function writeHoisted(output: Writable, message: string) {',
+    '  {',
+    '    var console = new Console(output);',
+    '  }',
+    '  console.log(message);',
+    '}',
+  ].join('\n');
+  const findings = check(root, 'src/server/orders.ts', source);
+  assert.deepEqual(
+    findings.map((finding) => [finding.ruleId, finding.line]),
+    [['stray-console', 11]],
+  );
+});
+
+test('keeps a class static block var console from shadowing global console outside the block', (context) => {
+  const root = project(context, { dependencies: { express: '^4.0.0' } });
+  const source = [
+    "import { Console } from 'node:console';",
+    'class ReceiptCache {',
+    '  static {',
+    '    var console = { log() {} };',
+    '    console.log("local");',
+    '  }',
+    '}',
+    'export function handleRequest(message: string) {',
+    '  console.log(message);',
+    '}',
+  ].join('\n');
+  const findings = check(root, 'src/server/orders.ts', source);
+  assert.deepEqual(
+    findings.map((finding) => [finding.ruleId, finding.line]),
+    [['stray-console', 9]],
+  );
+});
