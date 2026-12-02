@@ -637,6 +637,14 @@ test(
       'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true }, include: ['slow.ts'] }),
       'slow.ts': example,
     });
+    // On macOS the temporary folder is reached through a /var symlink, and file-system events for the
+    // config under that spelling can go unreported for a minute, so the watcher polls the config instead.
+    const previousWatchFile = process.env.TSC_WATCHFILE;
+    process.env.TSC_WATCHFILE = 'PriorityPollingInterval';
+    context.after(() => {
+      if (previousWatchFile === undefined) delete process.env.TSC_WATCHFILE;
+      else process.env.TSC_WATCHFILE = previousWatchFile;
+    });
     const client = await startServer(context, workspace, { initializationOptions: {} });
     const uri = fileUri(workspace, 'slow.ts');
     const found = await until(
