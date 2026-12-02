@@ -20,8 +20,7 @@ const scriptFile = /\.[cm]?[jt]sx?$/i;
 const formatTimeoutMs = 120_000;
 const formatOutputLimit = 1 << 30;
 
-// The worker returns successive range results for Prettier, or one result and per-range row
-// counts for Biome. An unavailable project formatter leaves the fix-only style fallback in place.
+// Start each Biome invocation in this process so the Prettier worker's timeout cannot orphan it.
 function formatRanges(
   entryFile: string,
   root: string,
@@ -29,11 +28,21 @@ function formatRanges(
 ): Map<string, FileFormatResult> | undefined {
   const scripts = files.filter(({ file, ranges }: FormatFile) => scriptFile.test(file) && ranges.length);
   if (!scripts.length) return new Map();
+  const deadline = performance.now() + formatTimeoutMs;
+  const results = new Map<string, FileFormatResult>();
+  const prettierFiles: FormatFile[] = [];
+  for (const input of scripts) {
+    const biome = process.env.LOADWISE_ALLOW_BIOME === '1' && projectBiome(path.dirname(input.file), root);
+    if (biome) results.set(input.file, formatBiome(biome, input, deadline));
+    else prettierFiles.push(input);
+  }
+  const remaining = Math.ceil(deadline - performance.now());
+  if (!prettierFiles.length || remaining <= 0) return results;
   const child = spawnSync(process.execPath, [entryFile], {
-    input: JSON.stringify({ root, files: scripts }),
+    input: JSON.stringify({ root, files: prettierFiles }),
     encoding: 'utf8',
     maxBuffer: formatOutputLimit,
-    timeout: formatTimeoutMs,
+    timeout: remaining,
     windowsHide: true,
   });
   let output: FormatOutput;
@@ -41,13 +50,15 @@ function formatRanges(
     output = JSON.parse(child.stdout);
   } catch {
     console.error('Could not format applied fixes: ' + (child.error?.message ?? child.stderr.trim()));
-    return new Map();
+    return results;
   }
   if (output.missing) {
+    if (results.size) return results;
     console.error(missingPrettierNote);
     return;
   }
-  return new Map((output.results ?? []).map((result) => [result.file, result]));
+  for (const result of output.results ?? []) results.set(result.file, result);
+  return results;
 }
 
 function rangeOffsets(
@@ -185,16 +196,9 @@ async function formatInChild(
     return prettierByFolder.get(folder);
   };
   const results: FileFormatResult[] = [];
-  const allowBiome = process.env.LOADWISE_ALLOW_BIOME === '1';
   let loaded = false;
   for (const input of files) {
     const { file, text, ranges } = input;
-    const biome = allowBiome ? projectBiome(path.dirname(file), root) : undefined;
-    if (biome) {
-      loaded = true;
-      results.push(formatBiome(biome, input));
-      continue;
-    }
     const prettier = loadPrettier(file);
     const steps: string[] = [];
     results.push({ file, steps });

@@ -9,7 +9,7 @@ import ts from 'typescript';
 import { applyChangesToText } from '../../../lib/editor/apply-fix.js';
 import { applyEdits, hunksFor, lineStartsOf, normalize } from '../../../lib/shared/fix/fix-hunks.js';
 import { introducedSyntaxError } from '../../../lib/shared/fix/fix-safety.js';
-import { projectBiome } from '../../../lib/shared/fix/fix-presentation-biome.js';
+import { formatBiome, platformBinary, projectBiome } from '../../../lib/shared/fix/fix-presentation-biome.js';
 import { labelledLines } from '../../../lib/shared/fix/fix-terminal.js';
 import {
   createWriteTracker,
@@ -415,34 +415,96 @@ function setBiomePermission(context: TestContext, enabled: boolean) {
   else delete process.env.LOADWISE_ALLOW_BIOME;
 }
 
-function installBiomeFixture(biomeFolder: string) {
+function installBiomeFixture(biomeFolder: string, context: TestContext) {
   const shim = path.join(biomeFolder, 'node_modules', '@biomejs', 'biome', 'bin');
   fs.mkdirSync(shim, { recursive: true });
+  fs.writeFileSync(path.join(shim, 'biome'), '');
+  const executable = path.join(biomeFolder, 'node_modules', platformBinary());
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  try {
+    fs.linkSync(process.execPath, executable);
+  } catch {
+    fs.copyFileSync(process.execPath, executable);
+  }
+  const fixture = path.join(shim, 'formatter.cjs');
+  const previous = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = [previous, `--require="${fixture.replaceAll('\\', '/')}"`].filter(Boolean).join(' ');
+  context.after(() => {
+    if (previous === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = previous;
+  });
   fs.writeFileSync(path.join(biomeFolder, 'biome.json'), '{"formatter":{"enabled":true}}');
   fs.writeFileSync(
-    path.join(shim, 'biome'),
+    fixture,
     [
+      `if (require("node:path").resolve(process.argv0) !== ${JSON.stringify(executable)}) return;`,
+      'try {',
       'const fs = require("node:fs");',
-      'const args = process.argv.slice(2);',
+      'const args = process.argv.slice(1);',
       'fs.appendFileSync(require("node:path").join(__dirname, "calls.log"), args.includes("--reporter=json") ? "probe\\n" : "format\\n");',
       'if (args.includes("--reporter=json")) {',
+      '  if (args.at(-1) === "slow.ts") {',
+      '    fs.writeFileSync("probe.pid", String(process.pid));',
+      '    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);',
+      '    fs.writeFileSync("probe-finished", "yes");',
+      '  }',
       '  const skipped = args.at(-1).includes("ignored");',
-      '  console.log(JSON.stringify({ command: "format", summary: { changed: Number(!skipped), unchanged: 0, skipped: Number(skipped) }, diagnostics: [] }));',
+      '  fs.writeFileSync(1, JSON.stringify({ command: "format", summary: { changed: Number(!skipped), unchanged: 0, skipped: Number(skipped) }, diagnostics: [] }));',
       '} else {',
       '  const input = fs.readFileSync(0, "utf8");',
-      '  if (args.some(arg => arg.includes("invalid.ts"))) { process.stdout.write("export const changed = ;\\n"); return; }',
-      '  process.stdout.write(input.replace("untouched=1", "untouched = 1").replace("changed=2", "changed = 2").replace("upper=2;", "upper =\\n  2;"));',
+      '  if (args.some(arg => arg.includes("invalid.ts"))) { fs.writeFileSync(1, "export const changed = ;\\n"); return; }',
+      '  fs.writeFileSync(1, input.replace("untouched=1", "untouched = 1").replace("changed=2", "changed = 2").replace("upper=2;", "upper =\\n  2;"));',
       '}',
+      '} finally { process.exit(0); }',
     ].join('\n'),
   );
   return path.join(shim, 'calls.log');
 }
 
+test('a custom Biome executable leaves the fix unchanged without probing the packaged binary', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-biome-override-');
+  const calls = installBiomeFixture(root, context);
+  const file = path.join(root, 'override.ts');
+  const text = 'const answer=42;\n';
+  fs.writeFileSync(file, text);
+  const previous = process.env.BIOME_BINARY;
+  process.env.BIOME_BINARY = process.execPath;
+  try {
+    const input = { file, text, ranges: [{ start: 0, end: 1 }] };
+    const project = projectBiome(root, root);
+    assert.ok(project);
+    assert.deepEqual(formatBiome(project, input, Infinity), { file, steps: [text] });
+    assert.equal(fs.existsSync(calls), false);
+  } finally {
+    if (previous === undefined) delete process.env.BIOME_BINARY;
+    else process.env.BIOME_BINARY = previous;
+  }
+});
+
+test('the Biome deadline skips unstarted work and reaps a running probe before returning', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-biome-deadline-');
+  const calls = installBiomeFixture(root, context);
+  const project = projectBiome(root, root);
+  assert.ok(project);
+  const file = path.join(root, 'slow.ts');
+  const text = 'const answer = 42;\n';
+  fs.writeFileSync(file, text);
+  const input = { file, text, ranges: [{ start: 0, end: 1 }] };
+  const unchanged = { file, steps: [text] };
+  assert.deepEqual(formatBiome(project, input, performance.now()), unchanged);
+  assert.equal(fs.existsSync(calls), false);
+  assert.deepEqual(formatBiome(project, input, performance.now() + 2000), unchanged);
+  const pid = Number(fs.readFileSync(path.join(root, 'probe.pid'), 'utf8'));
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  assert.equal(fs.existsSync(path.join(root, 'probe-finished')), false);
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'probe\n');
+});
+
 test('Biome gets no probe before opt-in and keeps the inherited Prettier default', (context) => {
   setBiomePermission(context, false);
   const root = temporaryDirectory(context, 'loadwise-biome-permission-');
   const app = path.join(root, 'app');
-  const calls = installBiomeFixture(app);
+  const calls = installBiomeFixture(app, context);
   const before = 'const upper = 1;\n';
   const after = 'const upper=2;\n';
   const format = (filename: string) => {
@@ -469,7 +531,7 @@ test('Biome formatting respects package config, ignored files, unrelated rows an
   const root = temporaryDirectory(context, 'loadwise-formatters-');
   const biomeFolder = path.join(root, 'biome package');
   const prettierFolder = path.join(root, 'prettier');
-  installBiomeFixture(biomeFolder);
+  installBiomeFixture(biomeFolder, context);
   fs.mkdirSync(prettierFolder);
   installPrettier(prettierFolder);
   const changed = 'export const changed = 1;\n';
@@ -509,7 +571,7 @@ test('Biome formatting respects package config, ignored files, unrelated rows an
 
 test('--no-format suppresses an explicitly allowed Biome in unified and per-checker fixes', (context) => {
   const root = temporaryDirectory(context, 'loadwise-biome-disabled-');
-  const calls = installBiomeFixture(root);
+  const calls = installBiomeFixture(root, context);
   const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   fs.writeFileSync(path.join(root, 'tsconfig.json'), '{"files":["slow.ts"]}');
@@ -534,7 +596,7 @@ test('--no-format suppresses an explicitly allowed Biome in unified and per-chec
 test('whole-file Biome formatting preserves each fix owner when only the upper change gains a row', (context) => {
   setBiomePermission(context, true);
   const root = temporaryDirectory(context, 'loadwise-biome-owners-');
-  installBiomeFixture(root);
+  installBiomeFixture(root, context);
   const file = path.join(root, 'owners.ts');
   const upper = { file, line: 1, before: 'const upper = 1;', after: 'const upper=2;' };
   const lower = { file, line: 3, before: 'const lower = 1;', after: 'const lower = 2;' };
@@ -560,7 +622,7 @@ test('whole-file Biome formatting preserves each fix owner when only the upper c
 test('Biome keeps fix-only text when a formatter hunk crosses adjacent owners', (context) => {
   setBiomePermission(context, true);
   const root = temporaryDirectory(context, 'loadwise-biome-adjacent-');
-  installBiomeFixture(root);
+  installBiomeFixture(root, context);
   const file = path.join(root, 'adjacent.ts');
   const before = 'const upper = 1;\nconst changed = 1;\n';
   const after = 'const upper=2;\nconst changed=2;\n';

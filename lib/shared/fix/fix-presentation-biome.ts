@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { isRecord } from '../system/is-record.js';
 import { isWithin } from '../workspaces.js';
@@ -62,25 +63,47 @@ function ownedRowDeltas(ranges: FormatFile['ranges'], changes: readonly LineHunk
   return deltas;
 }
 
-function formatBiome({ binary, cwd }: BiomeProject, { file, text, ranges }: FormatFile): FileFormatResult {
+function platformBinary(): string {
+  let suffix = '';
+  if (process.platform === 'linux') {
+    const report = process.report.getReport();
+    if (isRecord(report) && isRecord(report.header) && !report.header.glibcVersionRuntime) suffix = '-musl';
+  }
+  const executable = process.platform === 'win32' ? 'biome.exe' : 'biome';
+  return `@biomejs/cli-${process.platform}-${process.arch}${suffix}/${executable}`;
+}
+
+let platformPackage: string | undefined;
+
+function formatBiome(
+  { binary, cwd }: BiomeProject,
+  { file, text, ranges }: FormatFile,
+  deadline: number,
+): FileFormatResult {
   const unchanged = { file, steps: [text] };
-  if (!existsSync(file)) return unchanged;
+  if (performance.now() >= deadline || process.env.BIOME_BINARY || !existsSync(file)) return unchanged;
   const relative = path.relative(cwd, file);
-  const run = (args: string[], input?: string) =>
-    spawnSync(process.execPath, [binary, 'format', ...args], {
-      cwd,
-      input,
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: fileProbeTimeout,
-      maxBuffer: formatterBuffer,
-    });
   try {
+    // The package's JS launcher spawns the native CLI. Supervise the actual formatter directly.
+    const executable = createRequire(realpathSync(binary)).resolve((platformPackage ??= platformBinary()));
+    const run = (args: string[], input?: string) => {
+      const remaining = Math.ceil(deadline - performance.now());
+      if (remaining <= 0) return;
+      return spawnSync(executable, ['format', ...args], {
+        cwd,
+        input,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: Math.min(fileProbeTimeout, remaining),
+        killSignal: 'SIGKILL',
+        maxBuffer: formatterBuffer,
+      });
+    };
     // Biome ignores files.includes and VCS ignores on stdin. Ask it about the real path first.
     const probe = run(['--reporter=json', '--no-errors-on-unmatched', '--', relative]);
-    if (!acceptsFile(probe.stdout, probe.status)) return unchanged;
+    if (!probe || !acceptsFile(probe.stdout, probe.status)) return unchanged;
     const candidate = run([`--stdin-file-path=${relative}`], text);
-    if (candidate.status !== 0 || !candidate.stdout || candidate.stdout === text) return unchanged;
+    if (!candidate || candidate.status !== 0 || !candidate.stdout || candidate.stdout === text) return unchanged;
     const changes = lineHunks(splitRows(text), splitRows(candidate.stdout));
     const rowDeltas = changes && ownedRowDeltas(ranges, changes);
     if (!rowDeltas || introducedSyntaxError(file, text, candidate.stdout)) return unchanged;
@@ -91,4 +114,4 @@ function formatBiome({ binary, cwd }: BiomeProject, { file, text, ranges }: Form
   }
 }
 
-export { formatBiome, projectBiome };
+export { formatBiome, platformBinary, projectBiome };
