@@ -7,7 +7,11 @@ import { registeredRuleIds } from '../../lib/shared/reporting/pillars.js';
 import { packageManifest } from '../../lib/shared/package-root.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
-const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+const run = (...args: string[]) =>
+  spawnSync(process.execPath, [cli, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, LOADWISE_CRASH_REPORTS: '0', LOADWISE_SENTRY_DSN: '' },
+  });
 
 test('every registered rule has an offline explanation and default impact', () => {
   for (const ruleId of registeredRuleIds()) {
@@ -60,4 +64,13 @@ test('explain lists registered rules by checker and case-insensitive text', () =
   assert.equal(invalid.status, 2);
   assert.match(invalid.stderr, /^Invalid checker/);
   assert.doesNotMatch(invalid.stderr, /Unexpected Loadwise error/);
+});
+
+test('explain treats arguments supplied to boolean flags as ordinary usage errors', () => {
+  for (const flag of ['--list=false', '--help=value']) {
+    const invalid = run('explain', flag);
+    assert.equal(invalid.status, 2, flag);
+    assert.match(invalid.stderr, /Option '(?:-h, )?--(?:list|help)' does not take an argument/, flag);
+    assert.doesNotMatch(invalid.stderr, /Unexpected Loadwise error|crash report/i, flag);
+  }
 });
