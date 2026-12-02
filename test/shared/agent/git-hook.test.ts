@@ -86,13 +86,13 @@ test('.husky takes precedence and core.hooksPath is honoured', (context) => {
   assert.ok(fs.readFileSync(path.join(custom.root, 'custom-hooks', 'pre-commit'), 'utf8').includes(blockMarker));
 });
 
-test('linked checkout explains the shared default hook and accepts an explicitly local path', (context) => {
+test('linked checkout keeps shared hooks untouched while preparing, removing and restoring local hooks', (context) => {
   const { root, hookFile } = repository(context);
   const linked = tempDirectory(context, 'loadwise-linked-hook-');
   git(root, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '--allow-empty', '-qm', 'base');
   git(root, 'worktree', 'add', '--detach', linked);
-  const install = (temporaryHooksPath?: string) =>
-    spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'block'], {
+  const install = (temporaryHooksPath?: string, mode: 'block' | 'off' = 'block') =>
+    spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', mode], {
       cwd: linked,
       encoding: 'utf8',
       env: temporaryHooksPath
@@ -110,6 +110,8 @@ test('linked checkout explains the shared default hook and accepts an explicitly
   assert.match(shared.stderr, /shared.*other worktrees/i);
   assert.match(shared.stderr, /if the shared hooks directory is inside the primary checkout/i);
   assert.match(shared.stderr, /test the replacement hooks before switching/i);
+  assert.match(shared.stderr, /operator-owned, ignored and untracked/);
+  assert.match(shared.stderr, /all worktrees that inherit it/);
   assert.match(shared.stderr, /git config --worktree core\.hooksPath \.loadwise-hooks/);
   assert.equal(fs.existsSync(hookFile), false);
 
@@ -147,6 +149,31 @@ test('linked checkout explains the shared default hook and accepts an explicitly
   git(linked, 'config', '--worktree', 'core.hooksPath', '.loadwise-hooks');
   assert.equal(path.resolve(linked, activeHooks()), localFolder);
   assert.equal(fs.readFileSync(hookFile, 'utf8'), sharedCheck);
+
+  const updatedShared = replacement + 'echo updated-shared-check\n';
+  fs.writeFileSync(hookFile, updatedShared);
+  assert.doesNotMatch(git(linked, 'hook', 'run', 'pre-commit'), /updated-shared-check/);
+
+  git(linked, 'config', '--worktree', '--unset', 'core.hooksPath');
+  assert.equal(path.resolve(linked, activeHooks()), path.dirname(hookFile));
+  assert.match(git(linked, 'hook', 'run', 'pre-commit'), /updated-shared-check/);
+
+  const blockedRemoval = install(undefined, 'off');
+  assert.equal(blockedRemoval.status, 2);
+  assert.match(blockedRemoval.stderr, /remove Loadwise only here/);
+  assert.match(blockedRemoval.stderr, /confirm the Loadwise block is absent/);
+  assert.doesNotMatch(blockedRemoval.stderr, /rerun this command.*primary checkout/i);
+  assert.equal(fs.readFileSync(hookFile, 'utf8'), updatedShared);
+
+  fs.copyFileSync(hookFile, localHook);
+  const removed = install('.loadwise-hooks', 'off');
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.doesNotMatch(fs.readFileSync(localHook, 'utf8'), /loadwise check --staged/);
+  assert.match(
+    git(linked, '-c', 'core.hooksPath=.loadwise-hooks', 'hook', 'run', 'pre-commit'),
+    /updated-shared-check/,
+  );
+  assert.equal(fs.readFileSync(hookFile, 'utf8'), updatedShared);
 });
 
 test('a temporary hooks path leaves Husky and Lefthook routing intact in a linked checkout', (context) => {

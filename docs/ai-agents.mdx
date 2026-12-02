@@ -53,18 +53,24 @@ The hook runs `loadwise check --staged` from the project folder, so every tool t
 
 ### Linked Git worktrees
 
-Git's default hooks directory is shared between linked worktrees. To update the shared hook, run the installer in the corresponding project in the primary checkout if its hooks directory is inside that checkout. A primary checkout created with an external `--separate-git-dir` can also refuse this operation.
+Git's default hooks directory is shared between linked worktrees. To change the hook for every checkout that inherits it, run the installer in the corresponding project in the primary checkout if its hooks directory is inside that checkout. A primary checkout created with an external `--separate-git-dir` can also refuse this operation.
 
 Keep the hook manager's existing routing in managed checkouts. For installation with a detected Lefthook configuration, Loadwise prints the command to add to that configuration. Otherwise, when `.husky/` exists, the installer updates `.husky/pre-commit` even if a command temporarily overrides `core.hooksPath`.
 
-The following checkout-local procedure is for unmanaged Git hooks. Prepare the replacement before changing Git's persistent settings.
+For unmanaged Git hooks, prepare the replacement before changing Git's persistent settings.
 
-1. In the linked checkout, use `git rev-parse --git-path hooks` to identify the active hooks directory. Prepare `.loadwise-hooks` at the checkout root with every active hook and helper it needs. Preserve executable permissions and any hook-manager configuration. Changing `core.hooksPath` redirects every Git hook in that checkout.
+1. In the linked checkout, use `git rev-parse --git-path hooks` to identify the active hooks directory. Prepare an operator-owned `.loadwise-hooks` directory at the checkout root with trusted copies of every active hook and helper. Preserve executable permissions. Add `/.loadwise-hooks/` to your local Git excludes. Before testing or selecting the copy, check that `git ls-files -- .loadwise-hooks` prints no paths and `git check-ignore -- .loadwise-hooks/` shows the directory is ignored. Keep the hooks and their helpers under your control. Changing `core.hooksPath` redirects every Git hook in that checkout.
 2. From the project directory, run the installer with a temporary override. For example, in Git Bash or a POSIX shell with Loadwise installed locally:
 
    ```sh
    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=.loadwise-hooks npx --no loadwise agent init --hook block
    ```
 
-3. Confirm that `.loadwise-hooks/pre-commit` contains the Loadwise block. Test the replacement using `git -c core.hooksPath=.loadwise-hooks hook run pre-commit` and verify the Loadwise check and your existing checks run. Exercise the other active hooks with their normal checks. The previous directory remains active for ordinary Git commands while you prepare and verify the replacement.
-4. After verification, enable worktree-specific configuration following `git help worktree` if needed. Then run `git config --worktree core.hooksPath .loadwise-hooks` in the linked checkout.
+   To remove Loadwise only from this checkout when it inherits a shared hook, use `--hook off` with the same temporary override on the copied hook set. A removal from the shared hook affects every checkout that inherits it.
+
+3. Confirm that the copy contains the Loadwise block after installation or that the block is absent after removal. Run `git -c core.hooksPath=.loadwise-hooks hook run pre-commit` and verify the expected checks. Exercise the other active hooks with their normal checks. Recheck the copied hooks and helpers against the current shared directory before switching, since shared checks may have changed during preparation.
+4. After verification, enable worktree-specific configuration following `git help worktree` if needed. Record any prior worktree setting with `git config --worktree --get core.hooksPath`. Then run `git config --worktree core.hooksPath .loadwise-hooks` in the linked checkout. Confirm the active directory with `git rev-parse --git-path hooks`.
+
+The local copies are a snapshot. You are responsible for bringing over changes to shared checks and their helpers, retaining your intended Loadwise setting, and retesting the hooks. Keep the directory ignored and untracked. Before checking out a different revision, verify that `git ls-tree -r --name-only <revision> -- .loadwise-hooks` prints no paths, or restore inherited routing first.
+
+To return to inherited routing, run `git config --worktree --unset core.hooksPath` in the linked checkout. If you recorded a previous worktree override, restore its value with `git config --worktree core.hooksPath <previous-path>` instead. Verify the resolved directory and rerun its checks before relying on the restored routing.
