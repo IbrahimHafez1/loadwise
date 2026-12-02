@@ -1099,6 +1099,55 @@ test('incomplete standalone polyglot scans retry after TypeScript-only edits', a
   assert.equal(client.diagnostics.get(pythonUri)?.length, 0);
 });
 
+test('a TS-only edit refreshes polyglot findings after an unobserved ignore change', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'polyglot-ignore', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    'jobs/queue.py': 'print("ready")\n',
+    'jobs/.gitignore': 'other.py\n',
+  });
+  const pythonUri = fileUri(workspace, 'jobs/queue.py');
+  const pythonRule = 'python-copy-growing-list';
+  writeReport(workspace, 'perf-polyglot.json', [finding('jobs/queue.py', pythonRule)]);
+  const client = await startServer(context, workspace);
+  const finishes = () =>
+    client.notifications.filter(({ method, params }) => method === '$/progress' && /"end"/.test(JSON.stringify(params)))
+      .length;
+  const polyglotStarts = () => [...runLog(workspace).matchAll(/^(perf|rel|sec) polyglot /gm)].length;
+  await until(() => finishes() > 0 && polyglotStarts() === 3, 'the initial polyglot scan');
+  assert.deepEqual(codes(client.diagnostics.get(pythonUri)), [pythonRule]);
+
+  const beforeEdit = finishes();
+  const ignore = path.join(workspace.root, 'jobs', '.gitignore');
+  const { atime, mtime } = fs.statSync(ignore);
+  fs.writeFileSync(ignore, 'queue.py\n');
+  fs.utimesSync(ignore, atime, mtime);
+  writeReport(workspace, 'perf-polyglot.json', []);
+  fs.appendFileSync(path.join(workspace.root, 'orders.ts'), '\n// TypeScript edit\n');
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, 'orders.ts'), type: 2 }] });
+  await until(() => finishes() > beforeEdit, 'the TS-only rescan');
+  assert.equal(polyglotStarts(), 6);
+  assert.equal(client.diagnostics.get(pythonUri)?.length, 0);
+
+  const beforeWatcher = finishes();
+  writeReport(workspace, 'perf-polyglot.json', [finding('jobs/queue.py', pythonRule)]);
+  fs.writeFileSync(ignore, 'other.py\n');
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(workspace, 'jobs/.gitignore'), type: 2 }],
+  });
+  await until(() => finishes() > beforeWatcher, 'the watched ignore refresh');
+  assert.equal(polyglotStarts(), 9);
+  assert.deepEqual(codes(client.diagnostics.get(pythonUri)), [pythonRule]);
+
+  const beforeRevertedPolicy = finishes();
+  fs.writeFileSync(ignore, 'queue.py\n');
+  writeReport(workspace, 'perf-polyglot.json', []);
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, 'orders.ts'), type: 2 }] });
+  await until(() => finishes() > beforeRevertedPolicy, 'the scan after the ignore configuration reverted');
+  assert.equal(polyglotStarts(), 12);
+  assert.equal(client.diagnostics.get(pythonUri)?.length, 0);
+});
+
 test('with the watcher running, template findings come from an accessibility scan of their own', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',

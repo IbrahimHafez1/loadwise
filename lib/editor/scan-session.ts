@@ -14,6 +14,7 @@ import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
 import { createProjectCheckerReader } from './project-policy.js';
+import { polyglotSelectionStamp } from './polyglot-selection.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -267,6 +268,8 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   const disposed = new AbortController();
   const reports = new Map<string, CheckerReport>();
   const completedPolyglot = new Map<string, string>();
+  // Null is the first scan. Undefined means the latest reports have no comparable selection.
+  let polyglotSelection: string | null | undefined = null;
   let revision = 0;
   let scannedRevision = -1;
   let running: Promise<boolean> | undefined;
@@ -405,6 +408,13 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     if (!watching) stopWatch();
     inputs ??= probeInputs();
     const tasks = scanTasks(target, watching, await inputs, configless);
+    if (tasks.some(({ args }) => args?.[1] === 'polyglot' && (!selected || selected.includes(args[0])))) {
+      const needsSelection = completedPolyglot.size > 0 || polyglotSelection === null;
+      const selection = needsSelection ? await polyglotSelectionStamp(root, scanSignal) : undefined;
+      if (scanSignal.aborted || disposed.signal.aborted) return;
+      if (!selection || selection !== polyglotSelection) completedPolyglot.clear();
+      polyglotSelection = selection;
+    }
     const script = settings.cli || options.defaultCli;
     for (const task of tasks) {
       if (disposed.signal.aborted || version !== revision) return;

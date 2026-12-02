@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { polyglotSelectionStamp } from '../../lib/editor/polyglot-selection.js';
+import { tempProject } from '../shared/temp-project.js';
+
+test('polyglot selection changes when Git excludes or the project policy change', async (context) => {
+  const root = tempProject(context, { 'queue.py': 'print("ready")\n', 'orders.ts': 'export const orders = [];\n' });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, windowsHide: true });
+  git('init', '--quiet');
+  const configured = path.join(root, 'global-ignore');
+  git('config', 'core.excludesFile', configured);
+  const exclude = path.join(root, '.git', 'info', 'exclude');
+  const policy = path.join(root, 'loadwise.config.json');
+  const stamp = () => polyglotSelectionStamp(root, new AbortController().signal);
+  const original = await stamp();
+  assert.ok(original);
+  fs.appendFileSync(path.join(root, 'orders.ts'), '// a TS-only edit\n');
+  assert.equal(await stamp(), original);
+  fs.writeFileSync(exclude, 'queue.py\n');
+  const local = await stamp();
+  assert.ok(local && local !== original);
+  fs.writeFileSync(configured, 'queue.py\n');
+  const user = await stamp();
+  assert.ok(user && user !== local);
+  fs.writeFileSync(policy, '{"ignore":["queue.py"]}');
+  const loadwise = await stamp();
+  assert.ok(loadwise && loadwise !== user);
+});
