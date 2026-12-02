@@ -5,11 +5,12 @@ import { sourceCheckOptions, validateSourceOptions } from '../analysis/source-op
 import { annotateImpact, filterMinImpact } from '../../shared/reporting/impact-levels.js';
 import { loadSettings } from '../../shared/config.js';
 import { baselineForScan } from '../../shared/reporting/baseline.js';
+import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import { resolveFormat } from '../../shared/formats/index.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
-import type { Finding, ScanResult } from '../../shared/types.js';
+import type { Finding } from '../../shared/types.js';
 import type { BaselineFlagOptions } from '../../shared/types/baseline.js';
 import type { SourceAnalyzer } from '../types/source-analyzer.js';
 import type { scanDependencies } from '../../security/deps/scan.js';
@@ -56,8 +57,7 @@ import { errorMessage, parseCommand, showHelp } from './cli-arguments.js';
 import { reliabilityUsage } from '../../reliability/usage.js';
 import { accessibilityUsage } from '../../accessibility/usage.js';
 import { hasFrontendSources, mayHaveVueTemplates } from '../../accessibility/frontend-detect.js';
-import { isMarkupFile, scanMarkupFiles } from '../../accessibility/markup-files.js';
-import { scanVueTracking } from '../frontend/template-tracking.js';
+import { appendMarkupFindings, hasMarkupCoverage, markupScan, partitionMarkupInputs } from './cli-markup.js';
 import {
   assignFindingIds,
   findingRoot,
@@ -139,54 +139,6 @@ function skipsProgram({
   if (!workspace && !inferredFiles && isConfiglessDirectory(values.project)) return true;
   if (workspace) return !workspace.packages.some((workspacePackage) => hasFrontendSources(workspacePackage.directory));
   return !hasFrontendSources(values.projectDirectory);
-}
-
-interface MarkupScanInput {
-  values: ScanValues;
-  workspace: WorkspaceTarget | undefined;
-  scope: ChangedScope | undefined;
-  markupFiles: readonly string[];
-  /** Whether TypeScript files were named on the command line, which limits the scan to them. */
-  hasNamedSources: boolean;
-}
-
-// Markup files sit outside the TypeScript program, so their findings come from reading them after the scan. Markup
-// files named on the command line are the only ones read; otherwise every one under the scanned folders is.
-const isVueFile = (file: string) => path.extname(file).toLowerCase() === '.vue';
-
-function partitionMarkupInputs(namedFiles: readonly string[], commands: readonly SourceCommand[]) {
-  const markupFilter = commands.includes('a11y') ? isMarkupFile : commands.includes('perf') ? isVueFile : undefined;
-  const markupFiles = markupFilter ? namedFiles.filter(markupFilter) : [];
-  return {
-    markupFiles,
-    positionals: namedFiles.filter((file) => !markupFiles.includes(file)),
-    supportsMarkup: markupFilter !== undefined,
-  };
-}
-
-function markupScan(
-  { values, workspace, scope, markupFiles, hasNamedSources }: MarkupScanInput,
-  mode: 'a11y' | 'perf',
-): ScanResult {
-  const explicitFiles = mode === 'perf' ? markupFiles.filter(isVueFile) : markupFiles;
-  if ((hasNamedSources || markupFiles.length) && !explicitFiles.length) return { scannedFiles: 0, findings: [] };
-  const project = path.resolve(values.project ?? '.');
-  const root = fs.statSync(project).isDirectory() ? project : path.dirname(project);
-  const roots =
-    workspace && values.workspace.length ? workspace.packages.map(({ directory }) => path.resolve(directory)) : [root];
-  return scanMarkupFiles({
-    roots: explicitFiles.length ? [] : roots,
-    explicitFiles,
-    isScanned: scanFilter(values.settings, scope),
-    ...(mode === 'perf' && { acceptsFile: isVueFile, analyze: scanVueTracking, checker: 'performance' }),
-  });
-}
-
-function appendMarkupFindings(result: PerformanceScanResult, input: MarkupScanInput, mode: 'a11y' | 'perf'): void {
-  const markup = markupScan(input, mode);
-  result.scannedFiles += markup.scannedFiles;
-  result.findings.push(...markup.findings);
-  if (markup.skippedFiles) result.skippedFiles = [...(result.skippedFiles ?? []), ...markup.skippedFiles];
 }
 
 export function checkCode(args: readonly string[], report: FindingsReporter): Promise<Finding[]>;
@@ -285,6 +237,12 @@ export async function checkCode(
       markupFiles,
     });
   if (values.watch) return watchSource(values, policySource);
+  const editorScan = process.env.LOADWISE_EDITOR_SCAN === '1';
+  const markupInput = { values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 };
+  const markup =
+    pillar.command === 'a11y' || (pillar.command === 'perf' && !editorScan)
+      ? markupScan(markupInput, pillar.command)
+      : undefined;
   const scanned = await scanSource({
     values,
     positionals,
@@ -295,6 +253,7 @@ export async function checkCode(
     engine,
     report,
     analyzers: analyzersByCommand[pillar.command],
+    allowNoSourceFiles: pillar.command === 'perf' && hasMarkupCoverage(markup),
     skipProgram: skipsProgram({
       command: pillar.command,
       values,
@@ -305,10 +264,7 @@ export async function checkCode(
     }),
   });
   const { result } = scanned;
-  const editorScan = process.env.LOADWISE_EDITOR_SCAN === '1';
-  const markupInput = { values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 };
-  if (pillar.command === 'a11y' || (pillar.command === 'perf' && !editorScan))
-    appendMarkupFindings(result, markupInput, pillar.command);
+  if (markup) appendMarkupFindings(result, markup);
   if (workspace && workspace.packages.length > 1) result.packages = workspace.packages;
   noteEmptyIgnoredScan(result, values, scope);
   if (!namedFiles.length && pillar.command !== 'a11y')
@@ -319,7 +275,7 @@ export async function checkCode(
   // The editor's reporter shows every pillar the pass found; the terminal report shows this checker's.
   if (report === printResult) result.findings = takePillar(result.findings, pillar.jsonKey);
   // The editor runs accessibility's markup pass after template changes, separately from the TS watcher.
-  if (pillar.command === 'a11y' && editorScan) appendMarkupFindings(result, markupInput, 'perf');
+  if (pillar.command === 'a11y' && editorScan) appendMarkupFindings(result, markupScan(markupInput, 'perf'));
   const code = await reportSourceResult({
     ...scanned,
     values,
@@ -393,6 +349,7 @@ async function scanSource({
   report,
   analyzers,
   skipProgram,
+  allowNoSourceFiles,
 }: ScanSourceInput): Promise<AnalyzedSource> {
   if (skipProgram) return { result: { scannedFiles: 0, findings: [], engine: 'js' }, usedFallback: false };
   // The editor watcher checks repeatedly in one process, which keeps it on the JS compiler. It
@@ -408,6 +365,7 @@ async function scanSource({
       policy,
       onlyFiles: scanFilter(values.settings, scope),
       analyzers: editor ? await editorAnalyzers() : analyzers,
+      allowNoSourceFiles,
     },
     editor ? 'js' : engine,
   );
@@ -503,13 +461,22 @@ async function checkWithPillars({
   commands,
   markupFiles,
 }: CheckWithPillarsInput): Promise<number> {
-  const markupOnly = commands.includes('perf')
+  const withPerformance = commands.includes('perf');
+  const markupInput = { values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 };
+  const performanceMarkup = withPerformance ? markupScan(markupInput, 'perf') : undefined;
+  const markupOnly = withPerformance
     ? skipsProgram({ command: 'perf', values, workspace, sourceFiles: positionals, markupFiles, inferredFiles })
     : markupFiles.length > 0 && positionals.length === 0;
   const withSecurity = commands.includes('sec');
   // Accessibility's explicit markup input does not narrow a configured Security project's scan.
   const securityProjectScope =
     markupOnly && withSecurity && commands[0] === 'a11y' && !isConfiglessDirectory(values.project);
+  const securityMarkupOnly =
+    markupOnly &&
+    withSecurity &&
+    commands[0] === 'perf' &&
+    markupFiles.length > 0 &&
+    !isConfiglessDirectory(values.project);
   const skipProgram = markupOnly && !securityProjectScope;
   const preRead = skipProgram
     ? undefined
@@ -528,6 +495,7 @@ async function checkWithPillars({
         policy,
         onlyFiles: scanFilter(values.settings, scope),
         analyzers: sharedAnalyzers(commands),
+        allowNoSourceFiles: hasMarkupCoverage(performanceMarkup),
         preRead,
       });
   const namedFiles = [...positionals, ...markupFiles];
@@ -559,12 +527,14 @@ async function checkWithPillars({
     const findings = takePillar(result.findings, jsonKey);
     if (isSecurity) findings.push(...fileFindings, ...(dependencies?.findings ?? []));
     const reportResult: PerformanceScanResult = { ...result, findings };
-    if (command === 'a11y' || command === 'perf')
-      appendMarkupFindings(
-        reportResult,
-        { values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 },
-        command,
-      );
+    if (command === 'perf' && performanceMarkup) appendMarkupFindings(reportResult, performanceMarkup);
+    if (command === 'a11y') appendMarkupFindings(reportResult, markupScan(markupInput, command));
+    if (isSecurity && securityMarkupOnly) {
+      const reason =
+        'Security source and project-file checks were skipped because only explicit markup files were supplied.';
+      const skippedFiles = (reportResult.skippedFiles = [...(reportResult.skippedFiles ?? [])]);
+      recordSkippedFile(skippedFiles, { file: '.', reason }, reason);
+    }
     if (isSecurity && dependencies) {
       reportResult.scannedFiles += dependencies.scannedFiles;
       reportResult.scannedPackages = dependencies.scannedPackages;

@@ -81,7 +81,7 @@ test('explicit markup limits Accessibility without dropping the configured share
   try {
     process.chdir(root);
     assert.equal(await checkCode(['Page.vue', '--with', 'sec', '--json'], undefined, {}, accessibilityCommand), 1);
-    assert.equal(await checkCode(['Page.vue', '--with', 'sec', '--json']), 0);
+    assert.equal(await checkCode(['Page.vue', '--with', 'sec', '--json']), 2);
   } finally {
     process.chdir(cwd);
   }
@@ -97,8 +97,39 @@ test('explicit markup limits Accessibility without dropping the configured share
     ['dockerfile-unpinned-base-image', 'insecure-random-for-secret'],
   );
   const perfReport = JSON.parse(String(print.mock.calls.at(-1)?.arguments[0]));
-  assert.equal(perfReport.security.code, 0);
-  assert.deepEqual(JSON.parse(perfReport.security.stdout).findings, []);
+  assert.equal(perfReport.security.code, 2);
+  const scopedSecurity = JSON.parse(perfReport.security.stdout);
+  assert.deepEqual(scopedSecurity.findings, []);
+  assert.match(scopedSecurity.skippedFiles[0].reason, /only explicit markup files/i);
+});
+
+test('configured Vue-only projects still inspect the markup selected by their scope', async (context) => {
+  const source = '<template><div v-for="row in rows"></div></template>';
+  for (const config of [{ files: [] }, { compilerOptions: { allowJs: true }, include: ['src/**/*'] }]) {
+    const root = tempProject(context, { 'tsconfig.json': JSON.stringify(config), 'Page.vue': source });
+    const print = context.mock.method(console, 'log', () => undefined);
+    assert.equal(await checkCode(['-p', root, '--json']), 1);
+    const report = JSON.parse(String(print.mock.calls.at(-1)?.arguments[0]));
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(
+      report.findings.map(({ ruleId }: { ruleId: string }) => ruleId),
+      ['vue-v-for-missing-key'],
+    );
+    print.mock.restore();
+  }
+
+  const excluded = tempProject(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true }, include: ['src/**/*'] }),
+    'loadwise.config.json': JSON.stringify({ ignore: ['Page.vue'] }),
+    'Page.vue': source,
+  });
+  await assert.rejects(checkCode(['-p', excluded, '--json']), /No inputs were found/);
+
+  const invalid = tempProject(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { strict: 'invalid' }, files: [] }),
+    'Page.vue': source,
+  });
+  await assert.rejects(checkCode(['-p', invalid, '--json']), /strict.*boolean/);
 });
 
 test('Vue fix previews omit a file that has grown past the scan limit', async (context) => {
