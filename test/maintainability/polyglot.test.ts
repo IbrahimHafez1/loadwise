@@ -77,6 +77,30 @@ test('Python debugger calls in the alternatives to a script guard still run on i
   );
 });
 
+test('Python recognizes equivalent string literals in script guards', nativeOnly, async (context) => {
+  const { root, files, write } = fixture(context);
+  for (const [file, literal] of [
+    ['raw.py', 'r"__main__"'],
+    ['triple-single.py', "'''__main__'''"],
+    ['triple-double.py', 'R"""__main__"""'],
+    ['unicode.py', 'U"__main__"'],
+    ['formatted.py', 'rF"__main__"'],
+    ['bytes.py', 'b"__main__"'],
+  ]) {
+    write(file, `if __name__ == ${literal}:\n    breakpoint()\n`);
+  }
+  write('service.py', 'breakpoint()\n');
+  const { findings, unparsable } = await analyzePolyglot({ root, files });
+  assert.deepEqual(unparsable, []);
+  assert.deepEqual(
+    findings
+      .filter(({ ruleId }) => ruleId === 'python-interactive-debugger')
+      .map(({ file, line }) => `${file}:${line}`)
+      .sort(),
+    ['bytes.py:2', 'service.py:1'],
+  );
+});
+
 test(
   'Python distinguishes project-local pdb modules and packages from the standard library',
   nativeOnly,

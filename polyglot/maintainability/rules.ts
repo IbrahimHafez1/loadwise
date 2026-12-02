@@ -25,7 +25,9 @@ interface RulesOptions {
 }
 
 const pythonMainName = String.raw`(?:\(\s*)*__name__(?:\s*\))*`;
-const pythonMainLiteral = String.raw`(?:\(\s*)*(?:'__main__'|"__main__")(?:\s*\))*`;
+const pythonStringPrefix = '(?:[rRuUfF]|[fF][rR]|[rR][fF])?';
+const pythonMainQuotes = `(?:'__main__'|"__main__"|'''__main__'''|"""__main__""")`;
+const pythonMainLiteral = String.raw`(?:\(\s*)*${pythonStringPrefix}${pythonMainQuotes}(?:\s*\))*`;
 const pythonMainGuard = String.raw`^(?:\(\s*)*(?:${pythonMainName}\s*==\s*${pythonMainLiteral}|${pythonMainLiteral}\s*==\s*${pythonMainName})(?:\s*\))*$`;
 
 const pythonDebugEvidence = [
