@@ -1,5 +1,6 @@
 import { ts } from '../performance/engine/compiler.js';
 import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
+import { createVerifiedManifestAccess } from './manifest-boundary.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
@@ -58,16 +59,10 @@ function isKoaContextInput(node: PropertyAccessExpression): boolean {
   );
 }
 
-// A project reading its own manifest controls that file; it is not outside input.
-const ownManifest = /package\.json/;
-
 function isJsonParse(call: CallExpression): boolean {
   const callee = call.expression;
   return (
-    ts.isPropertyAccessExpression(callee) &&
-    identifierNamed(callee.expression, 'JSON') &&
-    callee.name.text === 'parse' &&
-    !ownManifest.test(call.getText())
+    ts.isPropertyAccessExpression(callee) && identifierNamed(callee.expression, 'JSON') && callee.name.text === 'parse'
   );
 }
 
@@ -634,12 +629,15 @@ function reportPosition(access: AccessExpression): number {
 function checkBoundaryAccess(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   if (isIgnoredSource(sourceFile, file) || configFile.test(file)) return [];
   const findings: Finding[] = [];
+  const verifiedManifest = sourceFile.text.includes('package.json')
+    ? createVerifiedManifestAccess(sourceFile, checker)
+    : undefined;
   // One finding per missing value is enough: the same value read again two lines later is the same mistake.
   const reported = new Set<string>();
   walkNodes(sourceFile, (node: Node) => {
     if (!isAccess(node)) return;
     const risky = riskyAccess(node, checker, sourceFile);
-    if (!risky || isGuarded(node, risky.subject, sourceFile, checker)) return;
+    if (!risky || isGuarded(node, risky.subject, sourceFile, checker) || verifiedManifest?.(node)) return;
     const scope = ts.findAncestor(node, ts.isFunctionLike) ?? sourceFile;
     const key = `${scope.pos}:${scope.end}:${normalized(risky.subject.getText(sourceFile))}`;
     if (reported.has(key)) return;

@@ -242,6 +242,7 @@
                   "rules/reliability/interval-not-cleared",
                   "rules/reliability/invalid-typeof-comparison",
                   "rules/reliability/java-resource-without-try",
+                  "rules/reliability/java-shared-date-format",
                   "rules/reliability/json-parse-unguarded",
                   "rules/reliability/loop-index-past-length",
                   "rules/reliability/mongoose-aggregate-uncast-id",
@@ -333,6 +334,7 @@
               "rules/maintainability/large-class",
               "rules/maintainability/large-module",
               "rules/maintainability/long-parameter-list",
+              "rules/maintainability/python-interactive-debugger",
               "rules/maintainability/query-mutates-state",
               "rules/maintainability/stray-console",
               "rules/maintainability/ts-suppression-without-reason",
@@ -431,11 +433,13 @@
               {
                 "group": "Polyglot source checks",
                 "pages": [
+                  "rules/security/csharp-binaryformatter-request-deserialization",
                   "rules/security/csharp-ef-from-sql-raw",
                   "rules/security/csharp-process-start",
                   "rules/security/go-exec-command-shell",
                   "rules/security/go-sql-sprintf-injection",
                   "rules/security/go-tls-insecure-skip-verify",
+                  "rules/security/java-objectinputstream-request-deserialization",
                   "rules/security/java-runtime-exec",
                   "rules/security/java-sql-string-concat",
                   "rules/security/python-insecure-deserialization",
@@ -668,6 +672,10 @@
     {
       "source": "/rules/csharp-async-void",
       "destination": "/rules/reliability/csharp-async-void"
+    },
+    {
+      "source": "/rules/csharp-binaryformatter-request-deserialization",
+      "destination": "/rules/security/csharp-binaryformatter-request-deserialization"
     },
     {
       "source": "/rules/csharp-disposable-without-using",
@@ -1014,12 +1022,20 @@
       "destination": "/rules/performance/java-jdbc-query-in-loop"
     },
     {
+      "source": "/rules/java-objectinputstream-request-deserialization",
+      "destination": "/rules/security/java-objectinputstream-request-deserialization"
+    },
+    {
       "source": "/rules/java-resource-without-try",
       "destination": "/rules/reliability/java-resource-without-try"
     },
     {
       "source": "/rules/java-runtime-exec",
       "destination": "/rules/security/java-runtime-exec"
+    },
+    {
+      "source": "/rules/java-shared-date-format",
+      "destination": "/rules/reliability/java-shared-date-format"
     },
     {
       "source": "/rules/java-sql-string-concat",
@@ -1448,6 +1464,10 @@
     {
       "source": "/rules/python-insecure-deserialization",
       "destination": "/rules/security/python-insecure-deserialization"
+    },
+    {
+      "source": "/rules/python-interactive-debugger",
+      "destination": "/rules/maintainability/python-interactive-debugger"
     },
     {
       "source": "/rules/python-n-plus-one-orm-loop",

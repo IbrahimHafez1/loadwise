@@ -26,3 +26,71 @@ rule:
         - has:
             kind: interpolated_string_expression
             stopBy: end
+---
+id: csharp-binaryformatter-request-deserialization
+language: CSharp
+severity: warning
+message: A legacy BinaryFormatter is invoked on an ASP.NET Core request stream. The in-box implementation throws on .NET 9 and later. Check whether the deployed runtime or a compatibility package supplies a working formatter.
+utils:
+  request-import:
+    kind: using_directive
+    regex: '^(?:global\s+)?using\s+Microsoft\s*\.\s*AspNetCore\s*\.\s*Http\s*;$'
+  formatter-import:
+    kind: using_directive
+    regex: '^(?:global\s+)?using\s+System\s*\.\s*Runtime\s*\.\s*Serialization\s*\.\s*Formatters\s*\.\s*Binary\s*;$'
+  local-type:
+    any:
+      - any:
+          - kind: class_declaration
+          - kind: struct_declaration
+        has: { field: name, regex: '^(BinaryFormatter|HttpRequest)$' }
+      - kind: using_directive
+        regex: '^(?:global\s+)?using\s+(BinaryFormatter|HttpRequest)\s*='
+rule:
+  all:
+    - pattern: $FORMATTER.Deserialize($REQUEST.Body)
+    - inside:
+        any: [{ kind: expression_statement }, { kind: return_statement }]
+        follows:
+          pattern:
+            context: 'class Example { void Read() { var $FORMATTER = new BinaryFormatter(); } }'
+            selector: local_declaration_statement
+    - inside:
+        kind: method_declaration
+        stopBy: end
+        has:
+          kind: parameter_list
+          has:
+            pattern:
+              context: 'class Example { void Read(HttpRequest $REQUEST) {} }'
+              selector: parameter
+    - inside:
+        stopBy: end
+        any:
+          - kind: compilation_unit
+            has: { matches: request-import }
+          - kind: namespace_declaration
+            has:
+              field: body
+              has: { matches: request-import }
+    - inside:
+        stopBy: end
+        any:
+          - kind: compilation_unit
+            has: { matches: formatter-import }
+          - kind: namespace_declaration
+            has:
+              field: body
+              has: { matches: formatter-import }
+    - not:
+        inside:
+          stopBy: end
+          any:
+            - kind: compilation_unit
+              has: { matches: local-type }
+            - any:
+                - kind: namespace_declaration
+                - kind: class_declaration
+              has:
+                field: body
+                has: { matches: local-type }

@@ -14,6 +14,7 @@ export interface AnalysisLimits extends SizeLimits {
   maxDepth?: number;
   maxComplexity?: number;
   maxClassLines?: number;
+  minDuplicateNodes?: number;
 }
 
 /** A placement rule as written in the policy file, before it is validated. */
