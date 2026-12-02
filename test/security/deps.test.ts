@@ -201,6 +201,17 @@ function fakeOsv(vulnerabilitiesByPackage: Record<string, OsvRecord[]>) {
   return { fetchImpl, calls };
 }
 
+function isolateEnvironment(context: TestContext, ...keys: string[]): NodeJS.ProcessEnv {
+  const previous = process.env;
+  const environment = { ...previous };
+  for (const key of keys) delete environment[key];
+  process.env = environment;
+  context.after(() => {
+    process.env = previous;
+  });
+  return environment;
+}
+
 function cacheDirectory(context: TestContext) {
   return tempDirectory(context, 'loadwise-deps-cache-');
 }
@@ -441,10 +452,7 @@ test('Deno lock v5 queries public npm pins and reports skipped identities', asyn
 });
 
 test('Deno skips tarball-less npm pins under a configured registry and retains public tarballs', async (context) => {
-  const environment = { ...process.env };
-  delete environment.NPM_CONFIG_REGISTRY;
-  delete environment.npm_config_registry;
-  context.mock.property(process, 'env', environment);
+  const environment = isolateEnvironment(context, 'NPM_CONFIG_REGISTRY', 'npm_config_registry');
   const lock = JSON.stringify({
     version: '5',
     npm: {
@@ -1238,10 +1246,7 @@ test('an explicitly configured HTTPS OSV mirror has its own cache and does not f
     calls.push(String(input));
     return Response.json({ results: [{}] });
   };
-  const environment = { ...process.env };
-  delete environment.LOADWISE_OSV_URL;
-  delete environment.LOADWISE_OSV_CACHE_TTL_SECONDS;
-  context.mock.property(process, 'env', environment);
+  const environment = isolateEnvironment(context, 'LOADWISE_OSV_URL', 'LOADWISE_OSV_CACHE_TTL_SECONDS');
   await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 10_000 });
   environment.LOADWISE_OSV_URL = 'https://mirror.example.test';
   await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 10_000 });
@@ -1451,10 +1456,7 @@ test('numeric prerelease identifiers use npm SemVer ordering in upgrade suggesti
 });
 
 test('ecosystem-aware advisory cache reuses warm npm entries without treating them as Cargo records', async (context) => {
-  const environment = { ...process.env };
-  delete environment.LOADWISE_OSV_URL;
-  delete environment.LOADWISE_OSV_CACHE_TTL_SECONDS;
-  context.mock.property(process, 'env', environment);
+  const environment = isolateEnvironment(context, 'LOADWISE_OSV_URL', 'LOADWISE_OSV_CACHE_TTL_SECONDS');
   const root = project(context, { 'package-lock.json': npmLock });
   const cache = cacheDirectory(context);
   const now = Date.now();
