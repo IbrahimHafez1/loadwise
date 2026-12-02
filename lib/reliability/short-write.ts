@@ -4,7 +4,15 @@ import { exportOf, maxDepth, outermost } from './parse-failure-paths.js';
 import { findingAt, isAccess, isIgnoredSource } from './source-helpers.js';
 import { walkNodes } from './walk.js';
 import type { CheckerAdapter, Finding, TypeAdapter } from '../shared/types.js';
-import type { Block, Expression, ExpressionStatement, Identifier, SourceFile, VariableDeclaration } from 'typescript';
+import type {
+  Block,
+  CallExpression,
+  Expression,
+  ExpressionStatement,
+  Identifier,
+  SourceFile,
+  VariableDeclaration,
+} from 'typescript';
 
 interface WriteDispatch {
   checker: CheckerAdapter;
@@ -14,16 +22,48 @@ interface WriteDispatch {
   changedOpen(): boolean;
 }
 
-function byteBuffer(type: TypeAdapter, checker: CheckerAdapter, depth = 0): boolean {
-  const symbol = type.getSymbol();
-  if (!symbol?.declarations?.length || depth >= maxDepth) return false;
-  if (
-    symbol.name === 'Uint8Array' &&
-    symbol.declarations.some((node) => isDefaultLibrary(checker, node.getSourceFile()))
-  )
-    return true;
-  if (!symbol.declarations.some((node) => ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node))) return false;
-  return checker.getBaseTypes(type).some((base) => byteBuffer(base, checker, depth + 1));
+const maxBufferBaseEdges = 128;
+const bufferTypes = new WeakMap<CheckerAdapter, WeakMap<TypeAdapter, boolean>>();
+
+function proveByteBuffer(type: TypeAdapter, checker: CheckerAdapter): boolean {
+  const pending = [{ type, depth: 0 }];
+  const visited = new Set([type]);
+  let remainingEdges = maxBufferBaseEdges;
+  // Check shallow bases first and cap the edges examined even when a type has many direct bases.
+  for (const { type: candidate, depth } of pending) {
+    const symbol = candidate.getSymbol();
+    if (!symbol?.declarations?.length) continue;
+    if (
+      symbol.name === 'Uint8Array' &&
+      symbol.declarations.some((node) => isDefaultLibrary(checker, node.getSourceFile()))
+    )
+      return true;
+    if (
+      !remainingEdges ||
+      depth + 1 >= maxDepth ||
+      !symbol.declarations.some((node) => ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node))
+    )
+      continue;
+    const bases = checker.getBaseTypes(candidate);
+    for (let index = 0; index < bases.length && remainingEdges > 0; index++) {
+      remainingEdges--;
+      const base = bases[index];
+      if (visited.has(base)) continue;
+      visited.add(base);
+      pending.push({ type: base, depth: depth + 1 });
+    }
+  }
+  return false;
+}
+
+function byteBuffer(type: TypeAdapter, checker: CheckerAdapter): boolean {
+  let known = bufferTypes.get(checker);
+  if (!known) bufferTypes.set(checker, (known = new WeakMap()));
+  const cached = known.get(type);
+  if (cached !== undefined) return cached;
+  const result = proveByteBuffer(type, checker);
+  known.set(type, result);
+  return result;
 }
 
 function writableNodeFile(
@@ -149,6 +189,27 @@ function hasLocalHandleDispatch(expression: Expression, scan: WriteDispatch): bo
   return !scan.otherHandleUses().has(declaration);
 }
 
+function isNodeWrite(call: CallExpression, awaited: boolean, scan: WriteDispatch): boolean {
+  if (awaited) {
+    const member = unwrapExpression(call.expression);
+    return (
+      call.arguments.length === 1 &&
+      isAccess(member) &&
+      staticMemberName(member) === 'write' &&
+      hasLocalHandleDispatch(member.expression, scan)
+    );
+  }
+  const callee = unwrapExpression(call.expression);
+  const target = exportOf(callee, scan.checker);
+  return (
+    call.arguments.length === 2 &&
+    target?.module === 'fs' &&
+    target.name === 'writeSync' &&
+    writableNodeFile(call.arguments[0], scan, 'descriptor') &&
+    (!isAccess(callee) || !scan.changedWriteSync())
+  );
+}
+
 function discardedChunk(
   statement: ExpressionStatement,
   scan: WriteDispatch,
@@ -164,29 +225,11 @@ function discardedChunk(
   const chunk = unwrapExpression(call.arguments[awaited ? 0 : 1]);
   if (!chunk || !ts.isIdentifier(chunk)) return false;
   const binding = checker.getSymbolAtLocation(item);
-  if (
-    !binding ||
-    checker.getSymbolAtLocation(chunk) !== binding ||
-    !byteBuffer(checker.getTypeAtLocation(chunk), checker)
-  )
-    return false;
-  if (awaited) {
-    const member = unwrapExpression(call.expression);
-    return (
-      call.arguments.length === 1 &&
-      isAccess(member) &&
-      staticMemberName(member) === 'write' &&
-      hasLocalHandleDispatch(member.expression, scan)
-    );
-  }
-  const callee = unwrapExpression(call.expression);
-  const target = exportOf(callee, checker);
   return (
-    call.arguments.length === 2 &&
-    target?.module === 'fs' &&
-    target.name === 'writeSync' &&
-    writableNodeFile(call.arguments[0], scan, 'descriptor') &&
-    (!isAccess(callee) || !scan.changedWriteSync())
+    !!binding &&
+    checker.getSymbolAtLocation(chunk) === binding &&
+    isNodeWrite(call, awaited, scan) &&
+    byteBuffer(checker.getTypeAtLocation(chunk), checker)
   );
 }
 

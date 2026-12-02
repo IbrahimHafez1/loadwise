@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyzeFile } from '../../lib/reliability/analyze.js';
+import { checkDiscardedWriteCounts } from '../../lib/reliability/short-write.js';
 import { withProgram } from '../performance/helpers.js';
 import type { CompilerOptions } from 'typescript';
 
@@ -162,6 +163,58 @@ test('discarded Node low-level byte counts report direct streamed buffer writes'
     findingsFor(source, 'discarded-file-write-count').map(({ line }) => line),
     [8, 9],
   );
+});
+
+test('discarded writes reuse byte types and bound exploration of a wide hierarchy', () => {
+  const baseCount = 256;
+  const loopCount = 24;
+  const bases = Array.from({ length: baseCount }, (_, index) => `Parent${index}`);
+  const declarations = bases.map((name) => `interface ${name} { readonly ${name}: boolean; }`).join('\n');
+  const loops = Array.from(
+    { length: loopCount },
+    () =>
+      'for (const chunk of wide) writeSync(descriptor, chunk);\n' +
+      'for (const chunk of bytes) writeSync(descriptor, chunk);\n' +
+      'for (const chunk of unrelated) record(descriptor, chunk);',
+  ).join('\n');
+  const source = `
+    import { openSync, writeSync } from 'node:fs';
+    ${declarations}
+    interface Wide extends ${bases.join(', ')} {}
+    interface Unrelated extends Wide {}
+    interface DirectBytes extends Uint8Array {}
+    interface Bytes extends DirectBytes {}
+    declare function record(descriptor: number, data: Unrelated): void;
+    export function copy(file: string, wide: Wide[], bytes: Bytes[], unrelated: Unrelated[]) {
+      const descriptor = openSync(file, 'w');
+      ${loops}
+    }
+  `;
+  withProgram(source, {}, (program, sourceFile) => {
+    const checker = program.getTypeChecker();
+    let baseLookups = 0;
+    let baseEntries = 0;
+    const countedChecker = new Proxy(checker, {
+      get(target, key, receiver) {
+        if (key === 'getBaseTypes') {
+          return (type: Parameters<typeof checker.getBaseTypes>[0]) => {
+            baseLookups++;
+            return new Proxy(checker.getBaseTypes(type), {
+              get(bases, entry, receiver) {
+                if (typeof entry === 'string' && /^\d+$/.test(entry)) baseEntries++;
+                return Reflect.get(bases, entry, receiver);
+              },
+            });
+          };
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const findings = checkDiscardedWriteCounts(sourceFile, 'fixture.ts', countedChecker, true);
+    assert.equal(findings.length, loopCount);
+    assert.equal(baseLookups, 3);
+    assert.equal(baseEntries, 130);
+  });
 });
 
 test('discarded Node low-level writes stay quiet when the loop cannot prove advancement', () => {
