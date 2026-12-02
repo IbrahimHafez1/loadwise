@@ -193,7 +193,11 @@ rule:
               any:
                 - kind: var_spec
                   has: { field: name, pattern: $DB }
-                - any: [{ kind: short_var_declaration }, { kind: range_clause }]
+                - kind: type_switch_statement
+                  has:
+                    field: alias
+                    has: { kind: identifier, pattern: $DB }
+                - any: [{ kind: short_var_declaration }, { kind: range_clause }, { kind: receive_statement }]
                   has:
                     field: left
                     has: { kind: identifier, pattern: $DB }
@@ -251,6 +255,13 @@ rule:
                     has:
                       field: right
                       has: { kind: identifier, pattern: $ROWS }
+                  - any: [{ kind: assignment_statement }, { kind: short_var_declaration }, { kind: return_statement }]
+                    has:
+                      stopBy: end
+                      kind: literal_element
+                      has: { kind: identifier, pattern: $ROWS }
+                      not:
+                        inside: { kind: keyed_element, field: key }
     - inside:
         kind: function_declaration
         stopBy: { kind: func_literal }
@@ -269,7 +280,11 @@ rule:
               any:
                 - kind: var_spec
                   has: { field: name, pattern: $DB }
-                - any: [{ kind: short_var_declaration }, { kind: range_clause }]
+                - kind: type_switch_statement
+                  has:
+                    field: alias
+                    has: { kind: identifier, pattern: $DB }
+                - any: [{ kind: short_var_declaration }, { kind: range_clause }, { kind: receive_statement }]
                   has:
                     field: left
                     has: { kind: identifier, pattern: $DB }
