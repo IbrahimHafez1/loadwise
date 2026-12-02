@@ -129,7 +129,7 @@ const selectedCase: ManifestCase = {
   line: 10,
 };
 
-function recallFixture(context: test.TestContext, cases: ManifestCase[]) {
+function recallFixture(context: test.TestContext, cases: ManifestCase[], extraFiles: Record<string, string> = {}) {
   const polyglotFiles = Object.fromEntries(
     cases
       .filter(({ mode }) => mode === 'polyglot')
@@ -143,13 +143,18 @@ function recallFixture(context: test.TestContext, cases: ManifestCase[]) {
   const root = fs.realpathSync(
     tempProject(context, {
       'package.json': JSON.stringify({ type: 'module' }),
-      'bench/recall/manifest.json': JSON.stringify({ cases }),
+      'bench/recall/manifest.json': JSON.stringify({
+        cases,
+        projectSources: { app: ['server.ts', 'server-fixed.ts'] },
+      }),
       'bench/recall/cases/app/package.json': '{}',
+      'bench/recall/cases/app/server.ts': '',
       'bench/recall/cases/app/server-fixed.ts': '',
       'dist/bench/recall/runner.js': fs.readFileSync(runnerPath, 'utf8'),
       'dist/lib/shared/package-root.js': fs.readFileSync(packagePath('dist/lib/shared/package-root.js'), 'utf8'),
       'dist/bin/loadwise.js': '',
       ...polyglotFiles,
+      ...extraFiles,
     }),
   );
 
@@ -195,7 +200,10 @@ test('recall can run a bounded group of selected cases in one gate', (context) =
   const secondCase = { ...selectedCase, id: 'second-case', line: 40 };
   const fixture = recallFixture(context, [selectedCase, secondCase]);
   const finding = { ruleId: selectedCase.ruleId, line: selectedCase.line, file: selectedCase.file, message: '' };
-  fixture.setChecker({ performance: { findings: [finding, { ...finding, line: secondCase.line }] } }, 1);
+  fixture.setChecker(
+    { performance: { scannedFiles: 2, findings: [finding, { ...finding, line: secondCase.line }] } },
+    1,
+  );
   const scored = fixture.run('--case', selectedCase.id, '--case', secondCase.id);
   assert.equal(scored.status, 0, scored.stderr);
   assert.equal(JSON.parse(scored.stdout).hits, 2);
@@ -219,14 +227,14 @@ test('recall refuses partial checker output even when the target finding is pres
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /incomplete scan.*missing checker findings/i);
 
-  fixture.setChecker({ performance: { findings: [finding] } }, 1);
+  fixture.setChecker({ performance: { scannedFiles: 2, findings: [finding] } }, 1);
   const scored = fixture.run('--case', selectedCase.id);
   assert.equal(scored.status, 0, scored.stderr);
   const report = JSON.parse(scored.stdout);
   assert.equal(report.total, 1);
   assert.equal(report.hits, 1);
 
-  fixture.setChecker({ performance: { findings: [] } }, 0);
+  fixture.setChecker({ performance: { scannedFiles: 2, findings: [] } }, 0);
   const miss = fixture.run('--case', selectedCase.id);
   assert.equal(miss.status, 1, miss.stderr);
   assert.equal(JSON.parse(miss.stdout).missed, 1);
@@ -254,13 +262,41 @@ test('polyglot recall requires scan coverage for an explicitly paired clean cont
   assert.equal(report.controlFailures, 0);
 });
 
+test('project recall rejects a missed inventory file or a skipped control despite a positive hit', (context) => {
+  const entry = { ...selectedCase, controlFile: 'server-fixed.ts' };
+  const fixture = recallFixture(context, [entry]);
+  const finding = { ruleId: entry.ruleId, line: entry.line, file: entry.file, message: '' };
+  fixture.setChecker({ performance: { scannedFiles: 1, findings: [finding] } }, 1);
+  const incomplete = fixture.run('--case', entry.id);
+  assert.equal(incomplete.status, 2, incomplete.stderr || incomplete.stdout);
+  assert.match(incomplete.stderr, /incomplete scan.*expected 2 project source files; scanned 1/i);
+
+  fixture.setChecker(
+    { performance: { scannedFiles: 2, skippedFiles: [{ file: entry.controlFile }], findings: [finding] } },
+    1,
+  );
+  const skipped = fixture.run('--case', entry.id);
+  assert.equal(skipped.status, 2, skipped.stderr || skipped.stdout);
+  assert.match(skipped.stderr, /incomplete scan.*skipped project files/i);
+});
+
+test('project recall rejects a fixture with sources outside the declared inventory', (context) => {
+  const entry = { ...selectedCase, controlFile: 'server-fixed.ts' };
+  const fixture = recallFixture(context, [entry], { 'bench/recall/cases/app/extra.ts': '' });
+  const finding = { ruleId: entry.ruleId, line: entry.line, file: entry.file, message: '' };
+  fixture.setChecker({ performance: { scannedFiles: 2, findings: [finding] } }, 1);
+  const result = fixture.run('--case', entry.id);
+  assert.equal(result.status, 2, result.stderr || result.stdout);
+  assert.match(result.stderr, /Unexpected project recall input app\/extra\.ts/);
+});
+
 test('recall fails a corrected control independently of a positive finding', (context) => {
   const controlFile = 'server-fixed.ts';
   const fixture = recallFixture(context, [{ ...selectedCase, controlFile }]);
   const finding = { ruleId: selectedCase.ruleId, line: selectedCase.line, file: selectedCase.file, message: '' };
   const unrelated = { ...finding, ruleId: 'other-rule', file: controlFile };
   const target = { ...finding, file: controlFile, line: 4 };
-  fixture.setChecker({ performance: { findings: [finding, unrelated, target] } }, 1);
+  fixture.setChecker({ performance: { scannedFiles: 2, findings: [finding, unrelated, target] } }, 1);
 
   const regressed = fixture.run('--case', selectedCase.id);
   assert.equal(regressed.status, 1, regressed.stderr);
@@ -272,7 +308,7 @@ test('recall fails a corrected control independently of a positive finding', (co
     { id: selectedCase.id, pillar: selectedCase.pillar, ruleId: selectedCase.ruleId, file: controlFile, lines: [4] },
   ]);
 
-  fixture.setChecker({ performance: { findings: [finding, unrelated] } }, 1);
+  fixture.setChecker({ performance: { scannedFiles: 2, findings: [finding, unrelated] } }, 1);
   const clean = fixture.run('--case', selectedCase.id);
   assert.equal(clean.status, 0, clean.stderr);
   assert.equal(JSON.parse(clean.stdout).controlFailures, 0);

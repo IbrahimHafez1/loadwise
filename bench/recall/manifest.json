@@ -1,5 +1,21 @@
 {
   "description": "Recall benchmark: a deliberately vulnerable Express/Mongoose/pg app plus minimal pre-fix snippets modelled on public advisories (scanned read-only, never executed). \"source\" names the advisory or states that the pattern is generic.",
+  "projectSources": {
+    "accessibility-workshop": ["registration-fixed.html", "registration.html"],
+    "maintainability-registration": ["registration-fixed.ts", "registration.test.ts", "registration.ts"],
+    "source-shapes": [
+      "cycle-a.ts",
+      "cycle-b.ts",
+      "cycle-fixed.ts",
+      "cycle-label.ts",
+      "registration-salt-fixed.ts",
+      "registration-salt.ts",
+      "schedule-fixed.ts",
+      "schedule.ts",
+      "serialize-fixed.ts",
+      "serialize.ts"
+    ]
+  },
   "cases": [
     {
       "id": "dvna-sqli-pg-query",

@@ -26,6 +26,7 @@ interface RecallCase {
 
 interface RecallManifest {
   cases: RecallCase[];
+  projectSources?: Record<string, readonly string[]>;
 }
 
 interface CaseResult extends RecallCase {
@@ -71,7 +72,12 @@ interface CheckerReport {
 
 type CombinedReport = Partial<Record<(typeof PILLAR_KEYS)[Pillar], CheckerReport | null>>;
 
-function scanProject(projectDir: string, pillar: Pillar, polyglotFiles?: readonly string[]): Finding[] {
+function scanProject(
+  projectDir: string,
+  pillar: Pillar,
+  expectedProjectFiles: number | undefined,
+  polyglotFiles?: readonly string[],
+): Finding[] {
   if (polyglotFiles && pillar !== 'perf' && pillar !== 'rel')
     throw new Error(`Unsupported polyglot recall checker: ${pillar}.`);
   const args = polyglotFiles
@@ -92,21 +98,52 @@ function scanProject(projectDir: string, pillar: Pillar, polyglotFiles?: readonl
     throw new Error(`${incomplete}: ${reason}${details ? `\n${details}` : ''}`);
   }
   const parsed: (CheckerReport & CombinedReport) | null = result.stdout.trim() ? JSON.parse(result.stdout) : null;
-  const findings = polyglotFiles ? parsed?.findings : parsed?.[PILLAR_KEYS[pillar]]?.findings;
-  if (!Array.isArray(findings)) throw new Error(`${incomplete}: missing checker findings.`);
-  if (polyglotFiles && parsed?.scannedFiles !== polyglotFiles.length) {
+  const report = polyglotFiles ? parsed : parsed?.[PILLAR_KEYS[pillar]];
+  if (!report || !Array.isArray(report.findings)) throw new Error(`${incomplete}: missing checker findings.`);
+  const expectedFiles = polyglotFiles?.length ?? expectedProjectFiles;
+  const mode = polyglotFiles ? 'polyglot' : 'project';
+  if (expectedFiles !== undefined && report.scannedFiles !== expectedFiles) {
     throw new Error(
-      `${incomplete}: expected ${polyglotFiles.length} polyglot source files; scanned ${parsed?.scannedFiles ?? 'unknown'}.`,
+      `${incomplete}: expected ${expectedFiles} ${mode} source files; scanned ${report.scannedFiles ?? 'unknown'}.`,
     );
   }
-  if (polyglotFiles && parsed?.skippedFiles && parsed.skippedFiles.length) {
-    throw new Error(`${incomplete}: checker reported skipped polyglot files.`);
+  if (expectedFiles !== undefined && report.skippedFiles && report.skippedFiles.length) {
+    throw new Error(`${incomplete}: checker reported skipped ${mode} files.`);
   }
-  return findings;
+  return report.findings;
 }
 
 function caseProjectDir(entry: RecallCase): string {
   return path.join(RECALL_DIR, 'cases', entry.project);
+}
+
+function verifyProjectInventory(projectDir: string, expected: readonly string[]): void {
+  const expectedFiles = new Set(expected);
+  if (expectedFiles.size !== expected.length)
+    throw new Error(`Duplicate project source inventory paths for recall fixture ${path.basename(projectDir)}.`);
+  // A count proves coverage only when the fixture has no other inputs to substitute for an excluded source.
+  for (const file of fs.readdirSync(projectDir, { recursive: true, withFileTypes: true })) {
+    const relative = path.relative(projectDir, path.join(file.parentPath, file.name)).split(path.sep).join('/');
+    if (file.isDirectory() || (relative === 'package.json' && file.isFile())) continue;
+    if (!file.isFile() || !expectedFiles.delete(relative))
+      throw new Error(`Unexpected project recall input ${path.basename(projectDir)}/${relative}.`);
+  }
+  if (expectedFiles.size)
+    throw new Error(`Project source inventory does not match recall fixture ${path.basename(projectDir)}.`);
+}
+
+function projectCoverage(cases: readonly RecallCase[], manifest: RecallManifest): Map<string, number> {
+  const verifiedCounts = new Map<string, number>();
+  for (const entry of cases) {
+    if (entry.mode === 'polyglot' || !entry.controlFile) continue;
+    const sources = manifest.projectSources?.[entry.project];
+    if (!sources?.includes(entry.file) || !sources.includes(entry.controlFile))
+      throw new Error(`Missing project source inventory for positive and control files of ${entry.id}.`);
+    if (verifiedCounts.has(entry.project)) continue;
+    verifyProjectInventory(caseProjectDir(entry), sources);
+    verifiedCounts.set(entry.project, sources.length);
+  }
+  return verifiedCounts;
 }
 
 function polyglotTargets(projectDir: string, entry: RecallCase): string[] | undefined {
@@ -162,6 +199,7 @@ function main(argv: readonly string[]): number {
     ? manifest.cases.filter((entry) => options.caseIds.includes(entry.id))
     : manifest.cases;
   if (!cases.length) throw new Error('No recall cases in the manifest.');
+  const projectFiles = projectCoverage(cases, manifest);
   const findingsCache = new Map<string, Finding[]>();
   const results: CaseResult[] = [];
   const controls: ControlResult[] = [];
@@ -170,7 +208,9 @@ function main(argv: readonly string[]): number {
     const projectDir = caseProjectDir(entry);
     const polyglotFiles = polyglotTargets(projectDir, entry);
     const cacheKey = JSON.stringify([projectDir, entry.pillar, polyglotFiles]);
-    const findings = findingsCache.get(cacheKey) ?? scanProject(projectDir, entry.pillar, polyglotFiles);
+    const findings =
+      findingsCache.get(cacheKey) ??
+      scanProject(projectDir, entry.pillar, projectFiles.get(entry.project), polyglotFiles);
     findingsCache.set(cacheKey, findings);
     results.push(evaluateCase(entry, findings));
     if (entry.controlFile) controls.push(evaluateControl(entry, entry.controlFile, findings));
