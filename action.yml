@@ -91,14 +91,19 @@ runs:
         LOADWISE_INCLUDE_CONTEXTUAL: ${{ inputs.include-contextual }}
         LOADWISE_ONLINE: ${{ inputs.online }}
       run: |
+        setup_started=$SECONDS
         stage_script="$LOADWISE_ACTION_PATH/dist/scripts/stage-action.js"
         if [ ! -f "$stage_script" ]; then stage_script="$LOADWISE_ACTION_PATH/scripts/stage-action.ts"; fi
         runtime=$(node "$stage_script")
+        trap 'node "$stage_script" --cleanup "$runtime" || echo "::warning::Could not clean up the Loadwise runtime."' EXIT
         npm --prefix "$runtime" ci --omit=dev --include=optional --no-audit --no-fund
         if [ ! -f "$runtime/dist/bin/github-action.js" ]; then
           node "$runtime/node_modules/typescript/bin/tsc" -p "$runtime/tsconfig.action.json" --noCheck
         fi
+        echo "Loadwise runtime setup took $((SECONDS - setup_started))s."
+        scan_started=$SECONDS
         node "$runtime/dist/bin/github-action.js"
+        echo "Loadwise scan took $((SECONDS - scan_started))s."
 
     - name: Upload SARIF
       if: ${{ !cancelled() && steps.loadwise.outcome == 'success' && steps.loadwise.outputs.sarif-file != '' }}

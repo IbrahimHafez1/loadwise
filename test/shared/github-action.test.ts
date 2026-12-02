@@ -604,3 +604,27 @@ for (const build of ['prebuilt', 'source']) {
     for (const file of omitted) assert.equal(fs.existsSync(path.join(runtime, file)), false, file);
   });
 }
+
+test('runtime cleanup only removes a staged directory and leaves SARIF available for upload', (context) => {
+  const runnerTemp = tempDirectory(context);
+  const outside = tempDirectory(context);
+  const runtime = fs.mkdtempSync(path.join(runnerTemp, 'loadwise-runtime-'));
+  const outsideRuntime = fs.mkdtempSync(path.join(outside, 'loadwise-runtime-'));
+  const reportDirectory = fs.mkdtempSync(path.join(runnerTemp, 'loadwise-report-'));
+  const report = path.join(reportDirectory, 'loadwise.sarif');
+  fs.writeFileSync(report, '{}');
+  const sourceStage = path.join(repository, 'scripts/stage-action.ts');
+  const env = { ...process.env, RUNNER_TEMP: runnerTemp };
+  for (const target of [outsideRuntime, reportDirectory]) {
+    const refused = spawnSync(process.execPath, [sourceStage, '--cleanup', target], { env, encoding: 'utf8' });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /Expected a staged runtime directory/);
+    assert.ok(fs.existsSync(target));
+  }
+  runNode(sourceStage, ['--cleanup', runtime], { env });
+  assert.ok(!fs.existsSync(runtime));
+  assert.equal(fs.readFileSync(report, 'utf8'), '{}');
+  const metadata = fs.readFileSync(action, 'utf8');
+  assert.match(metadata, /trap '.*--cleanup "\$runtime".*' EXIT/);
+  assert.match(metadata, /Loadwise runtime setup took [^\n]+\n\s*scan_started=\$SECONDS/);
+});
