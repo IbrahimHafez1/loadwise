@@ -34,6 +34,12 @@ function rateLimitGuidance(headers: Headers): string {
     : 'Retry the same setup command after the rate limit resets.';
 }
 
+function isRateLimited({ status, headers }: Response): boolean {
+  return (
+    status === 429 || (status === 403 && (headers.get('x-ratelimit-remaining') === '0' || headers.has('retry-after')))
+  );
+}
+
 export async function downloadVsix(
   destination: string,
   version: string,
@@ -51,11 +57,7 @@ export async function downloadVsix(
     throw new Error(
       `Loadwise release ${tag} is not public (GitHub HTTP 404). It may still be pending. Retry the same setup command after publication. See ${releasePage}.`,
     );
-  if (
-    release.status === 429 ||
-    (release.status === 403 &&
-      (release.headers.get('x-ratelimit-remaining') === '0' || release.headers.has('retry-after')))
-  )
+  if (isRateLimited(release))
     throw new Error(
       `GitHub rate limit for Loadwise release ${tag}. ${rateLimitGuidance(release.headers)} See ${releasePage}.`,
     );
@@ -84,6 +86,10 @@ export async function downloadVsix(
     `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(filename)}`,
     { signal: AbortSignal.timeout(downloadTimeoutMs) },
   );
+  if (isRateLimited(download))
+    throw new Error(
+      `GitHub rate limit downloading ${filename}. ${rateLimitGuidance(download.headers)} See ${releasePage}.`,
+    );
   if (!download.ok || !download.body) throw new Error(`Cannot download ${filename} (GitHub HTTP ${download.status}).`);
   const hash = createHash('sha256');
   const file = await open(destination, 'wx', 0o600);

@@ -209,6 +209,49 @@ test('VSIX metadata failures explain pending releases, missing assets and rate l
   }
 });
 
+test('VSIX asset failures distinguish rate limits from ordinary download errors', async (context) => {
+  const root = tempDirectory(context, 'loadwise-editor-asset-rate-limit-');
+  const destination = path.join(root, 'asset.vsix');
+  const version = '0.7.0';
+  const target = 'linux-arm64';
+  const name = vsixFilename(version, target);
+  const releasePage = /https:\/\/github\.com\/IbrahimHafez1\/loadwise\/releases\/tag\/v0\.7\.0/;
+  const metadata = { tag_name: 'v0.7.0', assets: [{ name, size: 1, digest: 'sha256:' + '0'.repeat(64) }] };
+  const cases = [
+    {
+      response: new Response(null, { status: 429, headers: { 'retry-after': '30' } }),
+      expected: /rate limit.*loadwise-0\.7\.0-linux-arm64\.vsix.*30 seconds/i,
+      rateLimited: true,
+    },
+    {
+      response: new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }),
+      expected: /rate limit.*loadwise-0\.7\.0-linux-arm64\.vsix.*retry/i,
+      rateLimited: true,
+    },
+    {
+      response: new Response(null, { status: 403 }),
+      expected: /Cannot download loadwise-0\.7\.0-linux-arm64\.vsix \(GitHub HTTP 403\)/,
+      rateLimited: false,
+    },
+  ];
+  for (const { response, expected, rateLimited } of cases) {
+    let requests = 0;
+    await assert.rejects(
+      downloadVsix(destination, version, target, async () => {
+        return ++requests === 1 ? Response.json(metadata) : response;
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, expected);
+        assert.equal(releasePage.test(error.message), rateLimited);
+        return true;
+      },
+    );
+    assert.equal(requests, 2);
+    assert.equal(fs.existsSync(destination), false);
+  }
+});
+
 test('automatic setup targets the editor architecture and requires an explicit VSIX when a fork omits it', (context) => {
   const root = tempDirectory(context, 'loadwise-editor-version-');
   const script = path.join(root, 'version.cjs');
