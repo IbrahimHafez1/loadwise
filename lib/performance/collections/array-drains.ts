@@ -1,0 +1,228 @@
+import { constInitializer } from '../../shared/analysis/ast-semantics.js';
+import { ts } from '../engine/compiler.js';
+import { identifiersByName, valueSymbol } from '../request/phase5-ast.js';
+import { arraySizeBound } from './collection-bounds.js';
+import { smallLiteralLimit } from './collection-bindings.js';
+import { findRepeatOwner, isStandardArrayCall, outerExpression } from './repeated.js';
+import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter, TypeAdapter } from '../../shared/types.js';
+import type { MethodCall } from '../types/method-call.js';
+import type { Expression, Identifier, PropertyAccessExpression, Statement, WhileStatement } from 'typescript';
+
+function drainedLength(condition: Expression): Expression | undefined {
+  const test = ts.skipOuterExpressions(condition);
+  if (!ts.isBinaryExpression(test)) return test;
+  const threshold = ts.skipOuterExpressions(test.right);
+  if (!ts.isNumericLiteral(threshold)) return;
+  const operator = test.operatorToken.kind;
+  const minimum = Number(threshold.text);
+  if (
+    (minimum === 0 &&
+      (operator === ts.SyntaxKind.GreaterThanToken || operator === ts.SyntaxKind.ExclamationEqualsEqualsToken)) ||
+    (minimum === 1 && operator === ts.SyntaxKind.GreaterThanEqualsToken)
+  )
+    return ts.skipOuterExpressions(test.left);
+}
+
+function shiftStatement(call: MethodCall): Statement | undefined {
+  const value = outerExpression(call);
+  if (ts.isExpressionStatement(value.parent)) return value.parent;
+  if (ts.isVariableDeclaration(value.parent) && value.parent.initializer === value) {
+    const statement = value.parent.parent.parent;
+    if (ts.isVariableStatement(statement)) return statement;
+  }
+}
+
+function isReadIndex(access: Expression): boolean {
+  const value = outerExpression(access);
+  const { parent } = value;
+  if (ts.isAssignmentTarget(value) || ts.isDeleteExpression(parent)) return false;
+  if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) return parent.expression !== value;
+  return !ts.isTaggedTemplateExpression(parent) || parent.tag !== value;
+}
+
+function keepsArrayBound(reference: Identifier, checker: CheckerAdapter): boolean {
+  const { parent } = reference;
+  if (ts.isVariableDeclaration(parent) && parent.name === reference) return true;
+  const value = outerExpression(reference);
+  const member = value.parent;
+  if (ts.isElementAccessExpression(member) && member.expression === value) return isReadIndex(member);
+  if (!ts.isPropertyAccessExpression(member) || member.expression !== value) return false;
+  if (member.name.text === 'length') return !ts.isAssignmentTarget(outerExpression(member));
+  const call = member.parent;
+  return (
+    member.name.text === 'shift' &&
+    ts.isCallExpression(call) &&
+    call.expression === member &&
+    isStandardArrayCall(call, checker)
+  );
+}
+
+const smallDrainBounds = new WeakMap<CheckerAdapter, WeakMap<SymbolAdapter, boolean>>();
+
+function isSmallLocalDrain(receiver: Identifier, binding: SymbolAdapter, checker: CheckerAdapter): boolean {
+  let bounds = smallDrainBounds.get(checker);
+  if (!bounds) smallDrainBounds.set(checker, (bounds = new WeakMap()));
+  const cached = bounds.get(binding);
+  if (cached !== undefined) return cached;
+  const small = proveSmallLocalDrain(receiver, binding, checker);
+  bounds.set(binding, small);
+  return small;
+}
+
+function proveSmallLocalDrain(receiver: Identifier, binding: SymbolAdapter, checker: CheckerAdapter): boolean {
+  // The general bound analysis rejects mutations, including the shift that only shrinks this array.
+  const initializer = constInitializer(receiver, checker);
+  if (arraySizeBound(initializer, checker) > smallLiteralLimit) return false;
+  const declaration = binding.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration)) return false;
+  const statement = declaration.parent.parent;
+  if (!ts.isVariableStatement(statement)) return false;
+  const scope = statement.parent;
+  if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return false;
+  return (identifiersByName(scope).get(receiver.text) ?? []).every(
+    (reference) => valueSymbol(reference, checker) !== binding || keepsArrayBound(reference, checker),
+  );
+}
+
+function typeMembers(type: TypeAdapter): readonly TypeAdapter[] {
+  return type.isUnion() ? (type.types ?? []) : [type];
+}
+
+function couldBeUnbounded(receiver: Identifier, length: PropertyAccessExpression, checker: CheckerAdapter): boolean {
+  const types = typeMembers(checker.getTypeAtLocation(receiver));
+  if (!types.length || !types.every((type) => checker.isArrayType(type) || checker.isTupleType?.(type))) return false;
+  if (types.some((type) => checker.isArrayType(type))) return true;
+  const lengths = typeMembers(checker.getTypeAtLocation(length));
+  return !lengths.length || lengths.some((type) => !type.isNumberLiteral());
+}
+
+function clearsArray(statement: Statement, binding: SymbolAdapter, checker: CheckerAdapter): boolean {
+  if (!ts.isExpressionStatement(statement)) return false;
+  const assignment = ts.skipOuterExpressions(statement.expression);
+  if (!ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+  const left = ts.skipOuterExpressions(assignment.left);
+  const right = ts.skipOuterExpressions(assignment.right);
+  return (
+    ts.isPropertyAccessExpression(left) &&
+    left.name.text === 'length' &&
+    ts.isNumericLiteral(right) &&
+    Number(right.text) === 0 &&
+    checker.getSymbolAtLocation(ts.skipOuterExpressions(left.expression)) === binding
+  );
+}
+
+function hasTerminalClear(
+  body: readonly Statement[],
+  nextIndex: number,
+  binding: SymbolAdapter,
+  checker: CheckerAdapter,
+): boolean {
+  const last = body.length - 1;
+  if (nextIndex > last || !clearsArray(body[last], binding, checker)) return false;
+  // Straight-line expressions and declarations cannot continue this loop before the final clear.
+  return body.slice(nextIndex, last).every((entry) => ts.isExpressionStatement(entry) || ts.isVariableStatement(entry));
+}
+
+function literalInteger(expression: Expression | undefined): number | undefined {
+  if (!expression) return;
+  const value = ts.skipOuterExpressions(expression);
+  if (!ts.isNumericLiteral(value)) return;
+  const number = Number(value.text);
+  return Number.isSafeInteger(number) ? number : undefined;
+}
+
+function counterStart(operand: Identifier, owner: WhileStatement, checker: CheckerAdapter): number | undefined {
+  const scope = owner.parent;
+  if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return;
+  const previous = scope.statements[scope.statements.indexOf(owner) - 1];
+  if (!previous || !ts.isVariableStatement(previous) || previous.declarationList.declarations.length !== 1) return;
+  const [declaration] = previous.declarationList.declarations;
+  if (!ts.isIdentifier(declaration.name)) return;
+  const binding = checker.getSymbolAtLocation(declaration.name);
+  if (!binding || checker.getSymbolAtLocation(operand) !== binding) return;
+  if (
+    (identifiersByName(scope).get(operand.text) ?? []).some(
+      (reference) =>
+        reference !== declaration.name && reference !== operand && valueSymbol(reference, checker) === binding,
+    )
+  )
+    return;
+  return literalInteger(declaration.initializer);
+}
+
+function breakCondition(statement: Statement): Expression | undefined {
+  if (!ts.isIfStatement(statement) || statement.elseStatement) return;
+  const branch = statement.thenStatement;
+  const body = ts.isBlock(branch) ? branch.statements : [branch];
+  const [exit] = body;
+  if (body.length === 1 && ts.isBreakStatement(exit) && !exit.label)
+    return ts.skipOuterExpressions(statement.expression);
+}
+
+// Limit the proof to an adjacent counter guard whose counter is initialized immediately before this loop.
+function breaksAfterSmallCount(statement: Statement, owner: WhileStatement, checker: CheckerAdapter): boolean {
+  const condition = breakCondition(statement);
+  if (!condition || !ts.isBinaryExpression(condition)) return false;
+  const increment = ts.skipOuterExpressions(condition.left);
+  if (
+    (!ts.isPrefixUnaryExpression(increment) && !ts.isPostfixUnaryExpression(increment)) ||
+    increment.operator !== ts.SyntaxKind.PlusPlusToken ||
+    !ts.isIdentifier(increment.operand)
+  )
+    return false;
+  const threshold = literalInteger(condition.right);
+  const start = counterStart(increment.operand, owner, checker);
+  if (threshold === undefined || start === undefined) return false;
+  const first = start + (ts.isPrefixUnaryExpression(increment) ? 1 : 0);
+  switch (condition.operatorToken.kind) {
+    case ts.SyntaxKind.GreaterThanToken:
+      return Math.max(1, threshold - first + 2) <= smallLiteralLimit;
+    case ts.SyntaxKind.GreaterThanEqualsToken:
+      return Math.max(1, threshold - first + 1) <= smallLiteralLimit;
+    case ts.SyntaxKind.EqualsEqualsEqualsToken:
+      return threshold >= first && threshold - first + 1 <= smallLiteralLimit;
+    default:
+      return false;
+  }
+}
+
+function checkArrayDrain(call: MethodCall, { checker, report }: PerformanceRuleContext): void {
+  if (call.arguments.length || !isStandardArrayCall(call, checker)) return;
+  const owner = findRepeatOwner(call, checker);
+  if (!owner || !ts.isWhileStatement(owner)) return;
+  const statement = shiftStatement(call);
+  const body = ts.isBlock(owner.statement) ? owner.statement.statements : [owner.statement];
+  if (
+    !statement ||
+    !body.includes(statement) ||
+    body.some((entry) => ts.isBreakStatement(entry) || ts.isReturnStatement(entry) || ts.isThrowStatement(entry))
+  )
+    return;
+  const receiver = ts.skipOuterExpressions(call.expression.expression);
+  const length = drainedLength(owner.expression);
+  if (!ts.isIdentifier(receiver) || !length || !ts.isPropertyAccessExpression(length) || length.name.text !== 'length')
+    return;
+  const conditionReceiver = ts.skipOuterExpressions(length.expression);
+  const array = checker.getSymbolAtLocation(receiver);
+  const nextIndex = body.indexOf(statement) + 1;
+  const next = body[nextIndex];
+  if (
+    !ts.isIdentifier(conditionReceiver) ||
+    !array ||
+    array !== checker.getSymbolAtLocation(conditionReceiver) ||
+    !couldBeUnbounded(receiver, length, checker) ||
+    arraySizeBound(receiver, checker, 0, true) <= smallLiteralLimit ||
+    isSmallLocalDrain(receiver, array, checker) ||
+    hasTerminalClear(body, nextIndex, array, checker) ||
+    (next && breaksAfterSmallCount(next, owner, checker))
+  )
+    return;
+  report(
+    call.expression.name,
+    'array-shift-in-fifo-drain',
+    'Removing the first item repeatedly can move the remaining indexed elements on every iteration.',
+    'Measure with realistic queue sizes. An alternate queue or head index changes when items are removed and released.',
+  );
+}
+
+export { checkArrayDrain };

@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { lint } from '../helpers.js';
+
+test('array FIFO drain reports only an unbounded while loop consuming its own queue', () => {
+  const findings = lint(`
+    function drain(items: string[], unrelated: string[], pair: [string, string], custom: { length: number; shift(): void }) {
+      while (items.length > 0) {
+        const first = items.shift();
+        if (first) first.toUpperCase();
+      }
+      items.shift();
+      while (pair.length) pair.shift();
+      while (unrelated.length) items.shift();
+      while (custom.length) custom.shift();
+      while (items.length) { items.shift(); break; }
+      for (let index = 0; index < 1; index++) items.shift();
+      let removed = 0;
+      while (items.length && removed++ < 3) items.shift();
+      const small = ['one', 'two'];
+      while (small.length) small.shift();
+      while (items.length !== 0) items.shift();
+      while (items.length >= 1) items.shift();
+      const growing: string[] = [];
+      growing.push(...unrelated);
+      while (growing.length) growing.shift();
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [
+      [4, 29],
+      [17, 40],
+      [18, 39],
+      [21, 38],
+    ],
+  );
+  assert.ok(findings.every(({ contextualReason, fix }) => contextualReason && !fix));
+});
+
+test('FIFO drains require an array receiver and keep small fixed work quiet', () => {
+  const findings = lint(`
+    class Queue {
+      length = 1;
+      shift: Array<string>['shift'] = () => 'constant time';
+    }
+    function drain(items: string[], queue: Queue, pair: [string, string], index: number) {
+      while (queue.length) queue.shift();
+      while (pair.length) pair.shift();
+      while (items.length) {
+        const item = items.shift();
+        console.log(item);
+        items.length = 0;
+      }
+      let consumed = 0;
+      while (items.length) {
+        items.shift();
+        if (++consumed >= 2) break;
+      }
+      const tiny = items.slice(0, 2);
+      while (tiny.length) {
+        tiny.shift();
+        console.log(tiny[index]);
+      }
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+  assert.deepEqual(findings, []);
+});
+
+test('variadic tuples and arrays exposed to growth remain eligible', () => {
+  const findings = lint(`
+    function drain(items: [string, ...string[]], more: string[]) {
+      while (items.length) items.shift();
+      const tiny = more.slice(0, 2);
+      tiny[100] = 'grows';
+      while (tiny.length) tiny.shift();
+      let visited = 0;
+      while (more.length) {
+        more.shift();
+        if (++visited >= 100) break;
+      }
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [
+      [3, 34],
+      [6, 32],
+      [9, 14],
+    ],
+  );
+});
+
+test('array bounds follow lexical bindings and account for repopulating a cleared array', () => {
+  const findings = lint(`
+    function bounded() {
+      const tiny = ['one', 'two'];
+      while (tiny.length) tiny.shift();
+    }
+    function mayGrow(more: string[]) {
+      const tiny = ['one', 'two'];
+      tiny.push(...more);
+      while (tiny.length) tiny.shift();
+    }
+    function refill(items: string[], more: string[]) {
+      while (items.length) {
+        items.shift();
+        items.length = 0;
+        items.push(...more);
+      }
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [9, 13],
+  );
+});
+
+test('a skipped terminal clear or a computed mutating call leaves the array unbounded', () => {
+  const findings = lint(`
+    function maybeContinue(items: string[]) {
+      while (items.length) {
+        const item = items.shift();
+        if (item) continue;
+        items.length = 0;
+      }
+    }
+    function pushThroughIndex(items: string[], method: 'push') {
+      const tiny = ['one', 'two'];
+      tiny[method](...items);
+      while (tiny.length) tiny.shift();
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [4, 12],
+  );
+});
