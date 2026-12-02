@@ -209,6 +209,7 @@ test('skips Promise.allSettled on safe iterables and native two-arg then with li
     "test('allSettled array', async () => { const child = spawn('node'); const p = ready(); await Promise.allSettled([p]); child.kill(); });",
     "test('allSettled typed array', async () => { const child = spawn('node'); const ps = [ready()]; await Promise.allSettled(ps); child.kill(); });",
     "test('two-arg then literal', async () => { const child = spawn('node'); await Promise.resolve().then(() => 1, () => 0); child.kill(); });",
+    "test('two-arg then identifier params', async () => { const child = spawn('node'); await Promise.resolve(1).then(value => 1, reason => 0); child.kill(); });",
   ];
   for (const source of safe) assert.deepEqual(findings(spawnImport + source), [], source);
 
