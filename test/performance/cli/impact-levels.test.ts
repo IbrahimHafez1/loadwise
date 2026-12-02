@@ -28,6 +28,8 @@ const unignorableRules = [
   'mongo-collection-scan',
   'mongo-disk-sort',
   'mongo-deep-skip',
+  'csharp-ef-count-materialized',
+  'csharp-ef-query-in-loop',
   'csharp-fixed-regex-in-loop',
   'go-fixed-regexp-in-loop',
   'java-fixed-regex-in-loop',

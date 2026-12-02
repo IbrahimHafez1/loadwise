@@ -235,6 +235,38 @@ test('in a git repository only tracked env files are read; the output never hold
   assert.ok(!run.stdout.includes(realPassword) && !run.stderr.includes(realPassword));
 });
 
+test('tracked provider tokens agree with the source scanner and are redacted', (context) => {
+  // Deterministic nonfunctional fixtures, deliberately stored outside any env key.
+  const base57Fixture = 'A2c4D6e8F3g5H7j9K2m4N6p8Q3r5S7t9U2v4W6x8Y3z5B7d9';
+  const posthog = 'phs_' + base57Fixture;
+  const pypi =
+    'pypi-AgEIcHlwaS5vcmc' + Buffer.from('synthetic PyPI signature for scanner tests only!').toString('base64url');
+  const { run, report } = scanProject(context, {
+    files: {
+      'notes.txt': [
+        posthog,
+        pypi,
+        'phc_' + base57Fixture,
+        'phs_' + 'A'.repeat(48),
+        `Update your publishing setup with ${pypi}`,
+        `phc_${base57Fixture} is paired with ${posthog}`,
+        'phx_' + 'changeme'.repeat(6),
+        'phs_' + 'redacted'.repeat(6),
+        'phx_' + 'abcdef'.repeat(8),
+      ].join('\n'),
+    },
+    track: ['notes.txt', 'a.ts', 'tsconfig.json'],
+  });
+  const findings = report.findings.filter(({ ruleId }) => ruleId === 'committed-secret');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [1, 2, 5, 6],
+  );
+  for (const output of [run.stdout, run.stderr]) {
+    assert.ok(!output.includes(posthog) && !output.includes(pypi));
+  }
+});
+
 test('outside git, .env files are skipped entirely but other files still scan', (context) => {
   const { run, report } = scanProject(context, {
     files: { '.env': `JWT_SECRET=${realPassword}\n`, 'notes.txt': `key ${githubToken}\n` },

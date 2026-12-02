@@ -42,3 +42,9 @@ export interface MysqlFullScan {
   table: SizedTable;
   rowsPerScan: number | undefined;
 }
+
+export interface MysqlPlanOperator {
+  kind: 'filesort' | 'temporary table';
+  estimatedRows: number;
+  cost: number | undefined;
+}

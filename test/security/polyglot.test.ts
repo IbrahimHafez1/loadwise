@@ -349,3 +349,54 @@ func run(ctx context.Context, db *sql.DB, user string) {
     );
   },
 );
+
+test(
+  'shell command rules recognize qualified executable paths only in shell command mode',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'shell.go': String.raw`package fixture
+import ("context"; "os/exec")
+func commands(ctx context.Context) {
+  _ = exec.Command(/* shell */ "/bin/sh", /* mode */ "-c", "echo ready")
+  _ = exec.CommandContext(ctx, "/usr/local/bin/bash", "-c", "echo ready")
+  _ = exec.Command("C:\\Windows\\System32\\cmd.exe", "/C", "echo ready")
+  _ = exec.CommandContext(ctx, "C:/Tools/pwsh.exe", "-Command", "Write-Output ready")
+  _ = exec.Command("/bin/ash", "-c", "echo ready")
+  _ = exec.Command("/bin/sh", "--version")
+  _ = exec.Command("C:/Tools/notcmd.exe", "/c", "status")
+  _ = exec.Command("/bin/bash", "status", "-c")
+  _ = exec.Command("C:/Tools/cmd.exe", "-Command", "status")
+  _ = exec . Command("/bin/sh", "-c", "echo ready")
+  _ = exec . CommandContext(ctx, "/bin/bash", "-c", "echo ready")
+}
+`,
+      'shell.rs': String.raw`use std::process::Command;
+fn commands() {
+  let _ = Command::new("/bin/sh").arg("-c").arg("echo ready");
+  let _ = std::process::Command::new("/usr/bin/bash").args(["-c", "echo ready"]);
+  let _ = Command::new("C:\\Windows\\System32\\cmd.exe").args(["/C", "echo ready"]);
+  let _ = Command::new("C:/Tools/pwsh.exe").arg("-Command").arg("Write-Output ready");
+  let _ = Command::new("/bin/not-sh").arg("-c");
+  let _ = Command::new("/bin/sh").arg("--version");
+  let _ = Command::new("C:/Tools/notcmd.exe").arg("/c");
+  let _ = Command::new("C:/Tools/cmd.exe").arg("-Command");
+}
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    const findings = result.findings.map(({ file, line, ruleId }) => `${path.basename(file)}:${line} ${ruleId}`).sort();
+    assert.deepEqual(findings, [
+      'shell.go:13 go-exec-command-shell',
+      'shell.go:14 go-exec-command-shell',
+      'shell.go:4 go-exec-command-shell',
+      'shell.go:5 go-exec-command-shell',
+      'shell.go:6 go-exec-command-shell',
+      'shell.go:7 go-exec-command-shell',
+      'shell.rs:3 rust-command-shell',
+      'shell.rs:4 rust-command-shell',
+      'shell.rs:5 rust-command-shell',
+      'shell.rs:6 rust-command-shell',
+    ]);
+  },
+);

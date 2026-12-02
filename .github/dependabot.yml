@@ -20,6 +20,10 @@ updates:
       # The native engine binaries must match the vendored API in lib/performance/vendor/typescript and each other, so
       # they move together by hand; Dependabot proposed per-platform nightlies.
       - dependency-name: '@typescript/typescript-*'
+  - package-ecosystem: cargo
+    directory: /integrations/zed
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

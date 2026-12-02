@@ -1,4 +1,5 @@
 import * as cors from './cors.js';
+import * as contentDisposition from './content-disposition.js';
 import * as cookies from './cookies.js';
 import * as errorResponses from './error-responses.js';
 import * as graphql from './graphql.js';
@@ -8,6 +9,7 @@ import * as prototypePollution from './prototype-pollution.js';
 import * as reflectedXss from './reflected-xss.js';
 import * as templateAutoescape from './template-autoescape.js';
 import * as validationPipe from './validation-pipe.js';
+import * as webhookVerification from './webhook-verification.js';
 import * as xml from './xml.js';
 import * as passwordResponse from './password-response.js';
 import * as storageAcl from './storage-acl.js';
@@ -30,6 +32,7 @@ export const checks = {
   CallExpression: [
     cookies.checkCall,
     cors.checkCall,
+    contentDisposition.check,
     errorResponses.checkCall,
     logging.check,
     massAssignment.checkCall,
@@ -40,6 +43,7 @@ export const checks = {
     passwordResponse.checkCall,
     graphql.checkCall,
     urlSecrets.checkCall,
+    webhookVerification.check,
     frontend.checkCall,
     backend.checkCall,
   ],

@@ -72,8 +72,18 @@ async function mysqlPlanFindings(
   } catch {
     return [];
   }
-  const { scans, queryCost } = planEstimates.mysqlFullScans(plan, model);
-  return scans.map((scan) => mysqlScanFinding({ subject, location, scan, queryCost }));
+  const { scans, operators, queryCost } = planEstimates.mysqlFullScans(plan, model);
+  return [
+    ...scans.map((scan) => mysqlScanFinding({ subject, location, scan, queryCost })),
+    ...operators.map(({ kind, estimatedRows, cost }) => {
+      const costNote = cost === undefined ? '' : ` (planner sort cost ${checks.formatCount(cost)})`;
+      return {
+        ...(location ?? { target: 'mysql-explain' }),
+        ruleId: 'db-slow-query-plan',
+        message: `${subject} plans a MySQL ${kind} for an input estimated at up to ${checks.formatCount(estimatedRows)} rows${costNote}. Review the filtering and ordering or grouping keys, then compare EXPLAIN plans before changing indexes.`,
+      };
+    }),
+  ];
 }
 
 export async function inspectMysql(

@@ -72,6 +72,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`prisma-raw-unsafe-dynamic`](/rules/security/prisma-raw-unsafe-dynamic) (critical): Dynamic SQL text reaches an unsafe Prisma raw-query method.
 - [`prisma-scope-unverified`](/rules/security/prisma-scope-unverified) (high): A Prisma operation lacks the row scope required by the declared policy.
 - [`prototype-pollution`](/rules/security/prototype-pollution) (high): Request data can supply keys to a write or merge that can modify an object prototype.
+- [`raw-content-disposition-filename`](/rules/security/raw-content-disposition-filename) (medium): Request data is interpolated into a raw Content-Disposition filename parameter.
 - [`react-dangerously-set-inner-html`](/rules/security/react-dangerously-set-inner-html) (high): dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.
 - [`reflected-xss-response`](/rules/security/reflected-xss-response) (low): An HTML response reflects request data without recognized escaping.
 - [`regex-catastrophic-backtracking`](/rules/security/regex-catastrophic-backtracking) (high): A regular expression that can backtrack exponentially or in polynomial time runs on request input.
@@ -93,6 +94,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`vm-sandbox-escape`](/rules/security/vm-sandbox-escape) (critical): Node `vm` or `vm2` executes dynamic code or an untrusted context, risking sandbox escape and host RCE.
 - [`vue-v-html-unsanitized`](/rules/security/vue-v-html-unsanitized) (high): A Vue render function binds unsanitized dynamic HTML to innerHTML.
 - [`weak-password-hash`](/rules/security/weak-password-hash) (high): A password is hashed with an algorithm unsuitable for password storage.
+- [`webhook-body-without-verification`](/rules/security/webhook-body-without-verification) (high): A Stripe webhook writes request-body data before visible signature verification.
 - [`xml-external-entities`](/rules/security/xml-external-entities) (medium): An XML parser allows processing of external entities.
 - [`zip-slip-extraction`](/rules/security/zip-slip-extraction) (high): An archive entry controls an extraction path without a recognized containment check.
 

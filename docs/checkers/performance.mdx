@@ -160,6 +160,8 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 {/* loadwise:rules:start checker=performance group=polyglot-source-checks */}
 
+- [`csharp-ef-count-materialized`](/rules/performance/csharp-ef-count-materialized) (medium): An EF Core DbSet is materialized solely to count its rows.
+- [`csharp-ef-query-in-loop`](/rules/performance/csharp-ef-query-in-loop) (medium): An EF Core DbSet query executes for each loop key.
 - [`csharp-fixed-regex-in-loop`](/rules/performance/csharp-fixed-regex-in-loop) (medium): A C# Regex with a fixed pattern is constructed inside a loop.
 - [`csharp-string-concat-in-loop`](/rules/performance/csharp-string-concat-in-loop) (medium): String concatenation in a C# loop allocates repeatedly; use StringBuilder.
 - [`go-fixed-regexp-in-loop`](/rules/performance/go-fixed-regexp-in-loop) (medium): A Go regexp with a fixed pattern is compiled inside a loop.
@@ -236,7 +238,7 @@ npx loadwise perf --schema snapshot.json
 - [`db-duplicate-index`](/rules/performance/db-duplicate-index) (low): A database index is covered by another index on the same table.
 - [`db-missing-index`](/rules/performance/db-missing-index) (high): A query plan scans a table that a suggested index would let it seek.
 - [`db-seq-scan-heavy-table`](/rules/performance/db-seq-scan-heavy-table) (high): A large table is read by many sequential scans on the live database.
-- [`db-slow-query-plan`](/rules/performance/db-slow-query-plan) (high): One of the slowest statements reads a table with a full table scan.
+- [`db-slow-query-plan`](/rules/performance/db-slow-query-plan) (high): A plan uses full scans or large MySQL filesorts or temporary tables.
 - [`db-unindexed-foreign-key`](/rules/performance/db-unindexed-foreign-key) (high): A foreign key on the live database has no index that leads with its columns.
 - [`db-unused-index`](/rules/performance/db-unused-index) (low): A database index has not been scanned since statistics were last reset.
 - [`mongo-collection-scan-observed`](/rules/performance/mongo-collection-scan-observed) (high): Profiled MongoDB operations scanned a whole collection.

@@ -3,6 +3,7 @@
 // whole configuration by making that one call.
 import fs from 'node:fs';
 import path from 'node:path';
+import { relativeToBase } from './project-root.js';
 import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
 import { createGlobMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
@@ -39,27 +40,35 @@ const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
   'long-parameter-list': { maxParams: { type: 'integer', min: 1 } },
   'large-module': { maxLines: { type: 'integer', min: 1 } },
   'large-class': { maxMethods: { type: 'integer', min: 1 }, maxLines: { type: 'integer', min: 1 } },
-  'bcrypt-low-cost': { minCost: { type: 'integer', min: 1 } },
-  'graphql-query-depth-unbounded': { maxDepth: { type: 'integer', min: 1 } },
-  'graphql-batching-unbounded': { maxBatchSize: { type: 'integer', min: 1 } },
+  'bcrypt-low-cost': { minCost: { type: 'integer', min: 1, max: 31 } },
   'orm-deep-offset': { maxOffset: { type: 'integer', min: 1 } },
   'upload-without-size-limit': { maxBytes: { type: 'integer', min: 1 } },
 };
 
-function readConfigFile(filename: string): unknown {
+function readConfigFile(filename: string): string {
   try {
-    const contents = fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, '');
-    const config: unknown = JSON.parse(contents);
-    // A repeated key silently drops its first value, which would hide a policy scope or a rule
-    // level.
-    rejectDuplicateKeys(contents, 'config key');
-    return config;
+    return fs.readFileSync(filename, 'utf8');
   } catch (error) {
-    if (error instanceof TypeError) throw new Error(`Invalid ${filename}: ${error.message}`);
-    if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
     if (errorCode(error) === 'ENOENT') throw new Error('Cannot find config file ' + filename);
     throw error;
   }
+}
+
+function parseConfigFile(filename: string, source: string): LoadedConfig {
+  const contents = source.replace(/^\uFEFF/, '');
+  let config: unknown;
+  try {
+    config = JSON.parse(contents);
+    // A repeated key silently drops its first value, which would hide a policy scope or a rule
+    // level.
+    rejectDuplicateKeys(contents, 'config key');
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error(`Invalid ${filename}: ${error.message}`);
+    if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
+    throw error;
+  }
+  validateConfig(config, filename);
+  return { filename, directory: path.dirname(filename), config };
 }
 
 function stringList(value: unknown, label: string, problems: string[]): value is string[] {
@@ -197,19 +206,7 @@ function validateConfiguredCheckers(config: Record<string, unknown>, problems: s
 function loadConfig({ directory, explicit }: { directory: string; explicit?: string }): LoadedConfig | undefined {
   const filename = explicit === undefined ? path.join(directory, configFileName) : path.resolve(explicit);
   if (explicit === undefined && !fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) return undefined;
-  const config = readConfigFile(filename);
-  validateConfig(config, filename);
-  return { filename, directory: path.dirname(filename), config };
-}
-
-// Keeps the spelling the scanner passed (so a pattern naming a symlinked subdirectory matches);
-// only when the file is not under the base as spelled (a symlinked temp root such as macOS /var)
-// does it compare real locations.
-function relativeToBase(base: string, file: string): string {
-  let relativeFile = path.relative(base, file);
-  if (relativeFile.startsWith('..') || path.isAbsolute(relativeFile))
-    relativeFile = path.relative(realDirectory(base), realParent(file));
-  return relativeFile.split(path.sep).join('/');
+  return parseConfigFile(filename, readConfigFile(filename));
 }
 
 function levelOf(setting: RuleSetting | undefined): string | undefined {
@@ -218,19 +215,6 @@ function levelOf(setting: RuleSetting | undefined): string | undefined {
 
 function optionsOf(setting: RuleSetting | undefined): RuleOptions | undefined {
   return typeof setting === 'object' ? setting.options : undefined;
-}
-
-function realDirectory(directory: string): string {
-  try {
-    return fs.realpathSync.native(directory);
-  } catch {
-    return directory;
-  }
-}
-
-// Resolves symlinks in the parent only, so a symlinked file keeps its own name.
-function realParent(file: string): string {
-  return path.join(realDirectory(path.dirname(file)), path.basename(file));
 }
 
 // What a checker needs from the config: its policy section, plus the filters that apply to its
@@ -332,3 +316,4 @@ function loadSettings({
 }
 
 export { loadConfig, loadSettings, ruleOptionSchemas };
+export { configFileName, parseConfigFile };

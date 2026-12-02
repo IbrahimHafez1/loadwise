@@ -3,12 +3,15 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { applyBulkFixes } from '../../lib/shared/fix.js';
+import { fileURLToPath } from 'node:url';
+import { applyBulkFixes, runFix } from '../../lib/shared/fix.js';
+import { renderFixPatch } from '../../lib/shared/fix/fix-patch.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FixableFinding } from '../types/findings.js';
 import type { FileMap } from '../types/project-files.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { quoteArgument } from '../../lib/shared/system/shell-argument.js';
 import { tempDirectory } from './temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -38,6 +41,203 @@ function finding(file: string, line: number, before: string, after: string): Fix
     fix: { changes: [{ file, line, before, after }] },
   };
 }
+
+test('patch export requires stdout to be redirected away from a terminal', async (context) => {
+  const stdout = process.stdout;
+  const previous = Object.getOwnPropertyDescriptor(stdout, 'isTTY');
+  Object.defineProperty(stdout, 'isTTY', { configurable: true, value: true });
+  context.after(() => {
+    if (previous) Object.defineProperty(stdout, 'isTTY', previous);
+    else Reflect.deleteProperty(stdout, 'isTTY');
+  });
+  const { directory } = project(context, {});
+  await assert.rejects(runFix(['--patch', path.join(directory, 'missing')]), /redirect stdout to a file or pipe/);
+});
+
+test('patch export is read-only and reproduces scoped fixes byte-for-byte', (context) => {
+  const files = {
+    'page one.html': '<form>\r\n  <button onclick="save()">Save</button>\r\n</form>\r\n',
+    'page two.html': '<form>\n  <button onclick="save()">Save</button>\n</form>',
+  };
+  const preview = project(context, files);
+  const applied = project(context, files);
+  const args = ['fix', '--only', 'a11y', '--rule', 'a11y-button-missing-type', '--all', '--no-comments', '--no-format'];
+  const patch = preview.run(...args, '--patch');
+  assert.equal(patch.status, 0, patch.stderr);
+  assert.match(patch.stdout, /^diff --git /);
+  assert.match(patch.stdout, /page one\.html/);
+  assert.match(patch.stdout, /No newline at end of file/);
+  assert.equal(patch.stdout.includes('\u001b'), false);
+  assert.doesNotMatch(patch.stdout, /Previewing|Review marked/);
+  for (const [file, text] of Object.entries(files)) assert.equal(preview.read(file), text);
+  const manual = preview.run('fix', '--only', 'a11y', '--no-comments', '--patch');
+  assert.equal(manual.status, 0, manual.stderr);
+  assert.equal(manual.stdout, '');
+  const review = preview.run('fix', '--only', 'a11y', '--json');
+  assert.equal(review.status, 0, review.stderr);
+  const [selected] = JSON.parse(review.stdout).pendingReview;
+  const exact = preview.run('fix', '--only', 'a11y', '--id', selected.id, '--patch');
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.equal(Array.from(exact.stdout.matchAll(/^diff --git /gm)).length, 1);
+  const git = (...gitArgs: string[]) =>
+    spawnSync('git', ['-c', 'core.autocrlf=false', 'apply', ...gitArgs], {
+      cwd: preview.directory,
+      input: patch.stdout,
+      encoding: 'utf8',
+    });
+  const checked = git('--check');
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.equal(git().status, 0);
+  assert.equal(applied.run(...args).status, 0);
+  for (const file of Object.keys(files)) assert.equal(preview.read(file), applied.read(file));
+  for (const reason of ['--apply', '--yes', '--json', '--handoff', '--review']) {
+    const refused = preview.run('fix', '--patch', reason);
+    assert.equal(refused.status, 2);
+    assert.equal(refused.stdout, '');
+  }
+});
+
+test('patch export matches a no-format apply when project formatting would change TypeScript bytes', (context) => {
+  const prettier = path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json')));
+  const source = [
+    'export function labels(names: string[]) {',
+    '  return names.reduce<string[]>((labels, name) => [...labels, name], []);',
+    '}',
+    '',
+  ].join('\n');
+  const files = {
+    'tsconfig.json': '{"files":["site.ts"]}',
+    '.prettierrc': '{"semi":false}',
+    'node_modules/prettier/package.json': '{"name":"prettier","main":"index.cjs"}',
+    'node_modules/prettier/index.cjs': `module.exports = require(${JSON.stringify(prettier)});`,
+    'site.ts': source,
+  };
+  const preview = project(context, files);
+  const unformatted = project(context, files);
+  const formatted = project(context, files);
+  const args = ['fix', '--only', 'perf', '--rule', 'reduce-copy-accumulator', '--no-comments'];
+  const patch = preview.run(...args, '--patch');
+  assert.equal(patch.status, 0, patch.stderr);
+  assert.match(patch.stdout, /^diff --git /);
+  assert.equal(preview.read('site.ts'), source);
+  const applied = spawnSync('git', ['-c', 'core.autocrlf=false', 'apply'], {
+    cwd: preview.directory,
+    input: patch.stdout,
+    encoding: 'utf8',
+  });
+  assert.equal(applied.status, 0, applied.stderr);
+  const unformattedFix = unformatted.run(...args, '--apply', '--no-format');
+  assert.equal(unformattedFix.status, 0, unformattedFix.stderr);
+  const formattedFix = formatted.run(...args, '--apply');
+  assert.equal(formattedFix.status, 0, formattedFix.stderr);
+  assert.equal(preview.read('site.ts'), unformatted.read('site.ts'));
+  assert.notEqual(preview.read('site.ts'), formatted.read('site.ts'));
+});
+
+test('a patch can create a nested file with exact line endings and no final newline', (context) => {
+  const directory = tempDirectory(context, 'loadwise-new-patch-');
+  const file = path.join(directory, 'nested folder', 'generated.txt');
+  const after = 'one\r\ntwo';
+  const patch = renderFixPatch([{ file, before: undefined, after }], directory);
+  assert.match(patch.toString('utf8'), /new file mode/);
+  assert.equal(fs.existsSync(file), false);
+  for (const args of [['--check'], []]) {
+    const result = spawnSync('git', ['-c', 'core.autocrlf=false', 'apply', ...args], {
+      cwd: directory,
+      input: patch,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  assert.deepEqual(fs.readFileSync(file), Buffer.from(after));
+});
+
+test('patch context and new-file bytes ignore Git display and global attributes settings', (context) => {
+  const directory = tempDirectory(context, 'loadwise-patch-git-config-');
+  const config = path.join(directory, '.gitconfig');
+  const attributes = path.join(directory, 'attributes');
+  fs.writeFileSync(attributes, '*.txt text eol=lf\n');
+  execFileSync('git', ['config', '--file', config, 'diff.context', '0']);
+  execFileSync('git', ['config', '--file', config, 'core.attributesFile', attributes]);
+  const previousConfig = process.env.GIT_CONFIG_GLOBAL;
+  const previousDiffOpts = process.env.GIT_DIFF_OPTS;
+  context.after(() => {
+    if (previousConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previousConfig;
+    if (previousDiffOpts === undefined) delete process.env.GIT_DIFF_OPTS;
+    else process.env.GIT_DIFF_OPTS = previousDiffOpts;
+  });
+  process.env.GIT_CONFIG_GLOBAL = config;
+  process.env.GIT_DIFF_OPTS = '--unified=0';
+  const existing = path.join(directory, 'existing.txt');
+  const generated = path.join(directory, 'generated.txt');
+  const before = 'first\nsecond\nthird\n';
+  const after = 'first\nchanged\nthird\n';
+  const created = 'one\r\ntwo';
+  fs.writeFileSync(existing, before);
+  const patch = renderFixPatch(
+    [
+      { file: existing, before, after },
+      { file: generated, before: undefined, after: created },
+    ],
+    directory,
+  );
+  for (const args of [['--check'], []]) {
+    const applied = spawnSync('git', ['apply', ...args], { cwd: directory, input: patch, encoding: 'utf8' });
+    assert.equal(applied.status, 0, applied.stderr);
+  }
+  assert.deepEqual(fs.readFileSync(existing), Buffer.from(after));
+  assert.deepEqual(fs.readFileSync(generated), Buffer.from(created));
+});
+
+test('patch export ignores attributes from an inherited Git repository', (context) => {
+  const repository = tempDirectory(context, 'loadwise-patch-inherited-git-');
+  const directory = tempDirectory(context, 'loadwise-patch-selected-project-');
+  const ordinaryEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')),
+  );
+  execFileSync('git', ['init', '--quiet'], { cwd: repository, env: ordinaryEnv });
+  const gitDir = path.join(repository, '.git');
+  fs.mkdirSync(path.join(gitDir, 'info'), { recursive: true });
+  fs.writeFileSync(path.join(gitDir, 'info', 'attributes'), '*.txt text eol=lf\n');
+  const inherited = { GIT_DIR: gitDir, GIT_WORK_TREE: repository, GIT_COMMON_DIR: gitDir };
+  for (const [name, value] of Object.entries(inherited)) {
+    const previous = process.env[name];
+    context.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+    process.env[name] = value;
+  }
+  const generated = path.join(directory, 'generated.txt');
+  const text = 'one\r\ntwo';
+  const patch = renderFixPatch([{ file: generated, before: undefined, after: text }], directory);
+  const applied = spawnSync('git', ['-c', 'core.autocrlf=false', 'apply'], {
+    cwd: directory,
+    env: ordinaryEnv,
+    input: patch,
+    encoding: 'utf8',
+  });
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.deepEqual(fs.readFileSync(generated), Buffer.from(text));
+});
+
+test('a recorded apply prints an undo command for the selected project', (context) => {
+  const nested = 'nested project';
+  const file = nested + '/page.html';
+  const original = '<form><button onclick="save()">Save</button></form>';
+  const { directory, run, read } = project(context, { [nested + '/package.json']: '{}', [file]: original });
+  const result = run('fix', nested, '--all', '--only', 'a11y', '--no-comments', '--no-format', '--record-reversal');
+  assert.equal(result.status, 0, result.stderr);
+  assert.notEqual(read(file), original);
+  const hint = result.stdout.match(/^loadwise fix --reverse ([\da-f-]+) (.+)$/m);
+  assert.ok(hint, result.stdout);
+  const target = path.join(directory, nested);
+  assert.equal(hint[2].trimEnd(), quoteArgument(target));
+  const preview = run('fix', '--reverse', hint[1], target, '--json');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).dryRun, true);
+});
 
 test('bare fix previews automatic edits and --apply writes them while listing individual review sites', (context) => {
   const validation =
