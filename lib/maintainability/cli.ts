@@ -14,6 +14,7 @@ import { loadSettings } from '../shared/config.js';
 import { parseMaintainabilityArguments } from './cli/scan-arguments.js';
 import { resolveFormat, renderReports } from '../shared/formats/index.js';
 import { reportAutomaticFixes } from '../shared/reporting/automatic-fix-signal.js';
+import { reportRulePackFingerprint } from '../shared/reporting/rule-pack-fingerprint.js';
 import { contractRules } from '../shared/formats/contract-rules.js';
 import { quoteArgument } from '../shared/system/shell-argument.js';
 import { exitCodeWithSkips } from '../performance/cli/scan-outcome.js';
@@ -494,6 +495,7 @@ async function main(args: string[]): Promise<number> {
     return exitCodeWithSkips(report, fixCode);
   }
   await printScanReport(report, { root, format, directory, values, baseline, settings, policy, changes });
+  reportRulePackFingerprint(settings.declarativeRules);
   if (report.mode === 'source' && !changes) notifyEditor(root);
   const isContract =
     failOn === 'all' ? undefined : (finding: Finding) => contractRules.maintainability.has(finding.ruleId);

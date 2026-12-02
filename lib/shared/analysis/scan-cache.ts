@@ -12,6 +12,7 @@ import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
 import { loadConfig } from '../config.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
+import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
 
 const formatVersion = 2;
 const maxEntries = 20;
@@ -352,16 +353,20 @@ function namedArgumentEntries(
   return fingerprint === undefined ? undefined : [...entries, fingerprint];
 }
 
-function cacheKey(args: readonly string[], cwd: string): string | undefined {
+function cacheKey(
+  args: readonly string[],
+  cwd: string,
+): { key: string; packFingerprint: string | undefined } | undefined {
   const directory = path.resolve(cwd);
-  let declarativeRules;
+  let packFingerprint: string | undefined;
   if (args[0] === 'maint') {
     try {
       const { values, positionals } = parseMaintainabilityArguments(args.slice(1));
       const configured = values['loadwise-config'];
       const explicit = configured === undefined ? undefined : path.resolve(directory, configured);
       const project = path.resolve(directory, positionals[0] ?? '.');
-      declarativeRules = loadConfig({ directory: project, explicit })?.declarativeRules;
+      const rules = loadConfig({ directory: project, explicit })?.declarativeRules;
+      packFingerprint = rulePackFingerprint(rules);
     } catch {
       // Let the checker report invalid config or missing packs. An old report must not hide them.
       return;
@@ -389,11 +394,11 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
     directory,
     args,
     namedFiles,
-    declarativeRules,
+    packFingerprint,
     environment,
     inputs.fingerprint,
   ];
-  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+  return { key: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex'), packFingerprint };
 }
 
 function cacheDirectory() {
@@ -452,21 +457,34 @@ function prune(directory: string): void {
 
 // Replays a stored { code, stdout, stderr } for identical inputs, otherwise runs and stores reports
 // that completed.
-async function cachedRun(args: readonly string[], cwd: string, run: () => Promise<ChildRun>): Promise<ChildRun> {
-  const key = isCacheable(args) ? cacheKey(args, cwd) : undefined;
-  if (!key) {
+async function cachedRun(
+  args: readonly string[],
+  cwd: string,
+  run: (receiveFingerprint?: (fingerprint: string) => void) => Promise<ChildRun>,
+): Promise<ChildRun> {
+  const cache = isCacheable(args) ? cacheKey(args, cwd) : undefined;
+  if (!cache) {
     stats.bypasses++;
     return run();
   }
-  const filename = path.join(cacheDirectory(), `${key}.json`);
+  const filename = path.join(cacheDirectory(), `${cache.key}.json`);
   const stored = readEntry(filename);
   if (stored) {
     stats.hits++;
     return stored;
   }
   stats.misses++;
-  const result = await run();
-  if (cacheableExitCodes.has(result.code)) writeEntry(filename, result);
+  // The child can load different pack contents after the parent builds the cache key.
+  let usedPackFingerprint: string | undefined;
+  const receiveFingerprint =
+    cache.packFingerprint === undefined
+      ? undefined
+      : (fingerprint: string) => {
+          usedPackFingerprint = fingerprint;
+        };
+  const result = await run(receiveFingerprint);
+  if (cacheableExitCodes.has(result.code) && cache.packFingerprint === usedPackFingerprint)
+    writeEntry(filename, result);
   return result;
 }
 

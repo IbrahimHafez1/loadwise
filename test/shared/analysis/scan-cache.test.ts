@@ -11,6 +11,8 @@ import { runChecker, runPillars, selectPillars } from '../../../lib/shared/repor
 import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
 import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { loadConfig } from '../../../lib/shared/config.js';
+import { rulePackFingerprint } from '../../../lib/shared/reporting/rule-pack-fingerprint.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -72,7 +74,7 @@ test('an identical rerun replays the stored report byte for byte', async (contex
   assert.deepEqual(second, first);
 });
 
-test('changing an ignored rule pack in a maintainability directory after flags invalidates its report', async (context) => {
+test('maintainability caches only reports that used the selected rule pack snapshot', async (context) => {
   isolateCache(context);
   const root = project(context);
   const selected = path.join(root, 'selected');
@@ -91,17 +93,25 @@ test('changing an ignored rule pack in a maintainability directory after flags i
     );
   }
   let calls = 0;
-  const scan = () =>
-    cachedRun(['maint', '--json', '--ignore', 'unreferenced-file', 'selected'], root, async () => ({
-      code: 0,
-      stderr: '',
-      stdout: String(++calls),
-    }));
+  const scan = (transientModule?: string, sendFingerprint = true) =>
+    cachedRun(['maint', '--json', '--ignore', 'unreferenced-file', 'selected'], root, async (recordFingerprint) => {
+      if (transientModule) writePack(transientModule);
+      const rules = loadConfig({ directory: selected })?.declarativeRules;
+      if (sendFingerprint) {
+        recordFingerprint?.(rulePackFingerprint(rules));
+      }
+      if (transientModule) writePack('first');
+      return { code: 0, stderr: '', stdout: String(++calls) };
+    });
   writePack('first');
-  assert.equal((await scan()).stdout, '1');
-  assert.equal((await scan()).stdout, '1');
-  writePack('other');
+  // The child observed a transient pack edit. The old contents are back before the result arrives.
+  assert.equal((await scan('transient')).stdout, '1');
   assert.equal((await scan()).stdout, '2');
+  assert.equal((await scan()).stdout, '2');
+  writePack('other');
+  assert.equal((await scan(undefined, false)).stdout, '3');
+  assert.equal((await scan()).stdout, '4');
+  assert.equal((await scan()).stdout, '4');
 });
 
 test('cached text checker runs retain automatic fix availability outside stdout', async (context) => {
@@ -270,8 +280,15 @@ test('an explicitly selected linked config tracks its target contents and remova
   fs.writeFileSync(config, '{"ignore":["math.ts"]}');
   assert.equal(JSON.parse((await scan()).stdout).findings.length, 0);
   fs.unlinkSync(config);
-  assert.equal((await scan()).code, 2);
-  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
+  const missing = await scan();
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /Cannot find config file .*selected\.json/);
+  assert.deepEqual(await scan(), missing);
+  assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 2 });
+
+  fs.writeFileSync(config, '{}');
+  assert.deepEqual(await scan(), initial);
+  assert.deepEqual(delta(before), { hits: 2, misses: 1, bypasses: 2 });
 });
 
 test('parent invocations refresh a selected subproject when its ignored Loadwise config changes', async (context) => {
