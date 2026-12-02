@@ -6,7 +6,7 @@ import { listFiles } from '../maintainability/cli/inputs.js';
 import { isRecord } from '../shared/system/is-record.js';
 import { discoverWorkspaces, selectWorkspaces } from '../shared/workspaces.js';
 
-const frontendFilePattern = /\.(?:[jt]sx|html?|vue|svelte)$/i;
+const frontendFilePattern = /\.(?:[jt]sx|html?|vue|svelte|astro)$/i;
 const frontendPackages: ReadonlySet<string> = new Set([
   'react',
   'react-dom',

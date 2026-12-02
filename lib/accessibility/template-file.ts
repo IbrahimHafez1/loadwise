@@ -4,6 +4,7 @@ import path from 'node:path';
 import { reviewMarkers } from '../performance/analysis/review-context.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
+import { astroDocument } from './astro-template.js';
 import type { MarkupAttribute, MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
 import {
@@ -199,6 +200,12 @@ function analyzeTemplateFile(file: string, text: string): { findings: Finding[];
     // Checked before the markup filter so an unsupported template is reported even in a file the filter would drop.
     if (path.extname(file).toLowerCase() === '.vue') vueTemplateStart(text);
     if (isSkippedMarkup(file, text)) return { findings: [] };
+    if (path.extname(file).toLowerCase() === '.astro') {
+      const astro = astroDocument(file, text);
+      return astro
+        ? { findings: withReviewedReasons(text, checkMarkup(astro)) }
+        : { findings: [], skipReason: 'Astro compiler could not parse the static template' };
+    }
     const document = markupDocument(file, text);
     return { findings: document ? withReviewedReasons(text, checkMarkup(document)) : [] };
   } catch (error) {
