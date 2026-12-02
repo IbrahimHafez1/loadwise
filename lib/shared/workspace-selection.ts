@@ -27,6 +27,11 @@ function workspaceBoundary(root: string): (filename: string) => boolean {
   };
 }
 
+function isExplicitPath(selector: string): boolean {
+  if (path.isAbsolute(selector) || selector === '.' || selector === '..') return true;
+  return /[\\/]/.test(selector) && !/^@[^\\/]+\/[^\\/]+$/.test(selector);
+}
+
 function scopedWorkspaceDirectories(
   root: string,
   selectors: readonly string[],
@@ -41,13 +46,13 @@ function scopedWorkspaceDirectories(
   for (const selector of selectors) {
     const paths = [...new Set([path.resolve(caller, selector), path.resolve(root, selector)])];
     const localPaths = paths.filter((candidate) => isWithin(root, candidate) || isWithin(canonicalRoot, candidate));
-    if (!localPaths.length || localPaths.some((candidate) => !withinBoundary(candidate))) {
-      throw new Error(workspaceBoundaryError);
-    }
-    const requested = new Set(localPaths.map((candidate) => realTarget(candidate)));
-    const exact = candidates.filter((candidate) => requested.has(realTarget(candidate))).map(readWorkspace);
-    const explicitPath = /^(?:\.{1,2}(?:[\\/]|$))/.test(selector) || path.isAbsolute(selector);
-    if (!exact.length && !explicitPath) {
+    const containedPaths = localPaths.filter(withinBoundary);
+    const leavesProject = !localPaths.length || containedPaths.length !== localPaths.length;
+    const explicitPath = isExplicitPath(selector);
+    if (explicitPath && leavesProject) throw new Error(workspaceBoundaryError);
+    const requested = new Set(containedPaths.map((candidate) => realTarget(candidate)));
+    const matches = candidates.filter((candidate) => requested.has(realTarget(candidate))).map(readWorkspace);
+    if (!explicitPath) {
       names ??= candidates.flatMap((candidate) => {
         try {
           return [readWorkspace(candidate)];
@@ -56,10 +61,13 @@ function scopedWorkspaceDirectories(
           return [];
         }
       });
+      matches.push(...names.filter(({ name }) => name === selector));
     }
-    const workspaces = exact.length || explicitPath ? exact : names?.filter(({ name }) => name === selector);
-    if (!workspaces?.length) throw new Error(`--workspace ${selector} matches no workspace package.`);
-    for (const workspace of workspaces) selected.set(workspace.directory, workspace);
+    if (!matches.length) {
+      if (leavesProject) throw new Error(workspaceBoundaryError);
+      throw new Error(`--workspace ${selector} matches no workspace package.`);
+    }
+    for (const workspace of matches) selected.set(workspace.directory, workspace);
   }
   return candidates.flatMap((candidate) => {
     const workspace = selected.get(candidate);

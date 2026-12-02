@@ -236,7 +236,12 @@ function packageDirectories(
     for (const directory of expandPattern(root, pattern.slice(1), target, allowed)) included.delete(directory);
   }
   included.delete(root);
-  return [...included].sort();
+  return [...included]
+    .filter((directory) => {
+      const manifest = workspaceManifest(directory);
+      return (!allowed || allowed(manifest)) && isFile(manifest);
+    })
+    .sort();
 }
 
 function workspaceManifest(directory: string): string {
@@ -244,15 +249,12 @@ function workspaceManifest(directory: string): string {
 }
 
 function declaredWorkspaceDirectories(root: string, allowed?: (filename: string) => boolean): string[] {
-  return packageDirectories(root, workspacePatterns(root, allowed), undefined, allowed).filter((directory) => {
-    const manifest = workspaceManifest(directory);
-    return (!allowed || allowed(manifest)) && isFile(manifest);
-  });
+  return packageDirectories(root, workspacePatterns(root, allowed), undefined, allowed);
 }
 
 function isWorkspaceMember(root: string, directory: string): boolean {
   return packageDirectories(root, workspacePatterns(root), directory).some(
-    (member) => path.relative(member, directory) === '' && isFile(workspaceManifest(member)),
+    (member) => path.relative(member, directory) === '',
   );
 }
 
@@ -322,10 +324,8 @@ function packagesByName(workspaceRoot: string, patterns: readonly string[]): Map
   const packages = new Map<string, string>();
   const allowed = workspaceBoundary(workspaceRoot);
   for (const directory of packageDirectories(workspaceRoot, patterns, undefined, allowed)) {
-    const manifest = workspaceManifest(directory);
-    if (!allowed(manifest) || !isFile(manifest)) continue;
     try {
-      const name = readJson(manifest)?.name;
+      const name = readJson(workspaceManifest(directory))?.name;
       if (typeof name === 'string') packages.set(name, directory);
     } catch {
       // A sibling with an unreadable manifest cannot resolve an import by package name.
