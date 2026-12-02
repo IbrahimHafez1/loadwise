@@ -36,6 +36,7 @@ test('reports request data interpolated or concatenated into ldapts and ldapjs s
   );
   const findings1 = lint(ldaptsTemplate, ldaptsStub).filter((f) => f.ruleId === ruleId);
   assert.equal(findings1.length, 1);
+  assert.deepEqual([findings1[0].line, findings1[0].column], [5, 92]);
   assert.equal(lintWithoutTypes(ldaptsTemplate).filter((f) => f.ruleId === ruleId).length, 1);
 
   const ldaptsConcat = expressRoute(
@@ -101,4 +102,18 @@ test('treats DN escaping and incomplete regex escaping as unsafe for LDAP filter
     "import { Client } from 'ldapts';\nconst client = new Client({ url: 'ldap://localhost' });",
   );
   assert.equal(lint(missingNul, ldaptsStub).filter((f) => f.ruleId === ruleId).length, 1);
+});
+
+test('uses a later literal spread filter', () => {
+  const preamble = "import { Client } from 'ldapts';\nconst client = new Client({ url: 'ldap://localhost' });";
+  const overridden = expressRoute(
+    'await client.search("dc=example,dc=com", { filter: `(uid=${req.query.user})`, ...{ filter: "(objectClass=*)" } });',
+    preamble,
+  );
+  assert.equal(lint(overridden, ldaptsStub).filter((f) => f.ruleId === ruleId).length, 0);
+  const overriding = expressRoute(
+    'await client.search("dc=example,dc=com", { ...{ filter: "(x)" }, filter: `(uid=${req.query.user})` });',
+    preamble,
+  );
+  assert.equal(lint(overriding, ldaptsStub).filter((f) => f.ruleId === ruleId).length, 1);
 });

@@ -47,9 +47,9 @@ function objectLiteralOf(
   return objectLiteralOf(initializerOf(value, context.checker), context, visited);
 }
 
-function filterExpressionOf(optionsArg: Expression | undefined, context: SecurityRuleContext): Expression | undefined {
-  const options = objectLiteralOf(optionsArg, context);
-  if (!options) return;
+// A later spread whose literal defines `filter` overrides earlier values. A spread that cannot be
+// resolved to an object literal is skipped, so the earlier explicit filter is still reported.
+function filterInLiteral(options: ObjectLiteralExpression, context: SecurityRuleContext): Expression | undefined {
   for (let index = options.properties.length - 1; index >= 0; index -= 1) {
     const property = options.properties[index];
     if (ts.isPropertyAssignment(property)) {
@@ -58,8 +58,17 @@ function filterExpressionOf(optionsArg: Expression | undefined, context: Securit
       if (name === 'filter') return property.initializer;
     } else if (ts.isShorthandPropertyAssignment(property) && property.name.text === 'filter') {
       return property.name;
+    } else if (ts.isSpreadAssignment(property)) {
+      const spread = objectLiteralOf(property.expression, context);
+      const spreadFilter = spread && filterInLiteral(spread, context);
+      if (spreadFilter) return spreadFilter;
     }
   }
+}
+
+function filterExpressionOf(optionsArg: Expression | undefined, context: SecurityRuleContext): Expression | undefined {
+  const options = objectLiteralOf(optionsArg, context);
+  return options && filterInLiteral(options, context);
 }
 
 export function check(call: CallExpression, context: SecurityRuleContext): void {

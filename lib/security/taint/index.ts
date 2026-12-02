@@ -207,7 +207,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       );
     }
     if (ts.isTaggedTemplateExpression(expression)) {
-      if (state.sinkKind === 'ldap' && isLdapFilterTag(expression.tag, checker)) return;
+      if (state.sinkKind !== 'ldap' || isLdapFilterTag(expression.tag, checker)) return;
       return next(expression.template);
     }
     if (ts.isBinaryExpression(expression)) return resolveBinary(expression, next);
