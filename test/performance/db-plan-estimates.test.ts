@@ -165,3 +165,76 @@ test('MySQL full scans of large tables are read from nested FORMAT=JSON plans', 
   );
   assert.deepEqual(mysqlFullScans(plan, tableModel({ rowEstimate: 50 })).scans, []);
 });
+
+test('MySQL plans report expensive nested sort and temporary-table operators with row evidence', () => {
+  const plan: PlanRoot = {
+    query_block: {
+      cost_info: { query_cost: '48022.0' },
+      grouping_operation: {
+        using_temporary_table: true,
+        using_filesort: false,
+        ordering_operation: {
+          using_filesort: true,
+          cost_info: { sort_cost: '37000' },
+          table: { table_name: 'orders', access_type: 'range', rows_produced_per_join: 50_000 },
+        },
+      },
+      nested_loop: [
+        {
+          ordering_operation: {
+            using_filesort: true,
+            table: { table_name: 'orders', access_type: 'ref', rows_produced_per_join: 12 },
+          },
+        },
+        {
+          ordering_operation: {
+            using_filesort: false,
+            table: { table_name: 'orders', access_type: 'index', rows_produced_per_join: 80_000 },
+          },
+        },
+        { grouping_operation: { using_temporary_table: true } },
+      ],
+    },
+  };
+  assert.deepEqual(mysqlFullScans(plan, tableModel()), {
+    scans: [],
+    queryCost: 48022,
+    operators: [
+      { kind: 'temporary table', estimatedRows: 50_000, cost: undefined },
+      { kind: 'filesort', estimatedRows: 50_000, cost: 37_000 },
+    ],
+  });
+});
+
+test('MySQL operator row estimates stay within their query block and use the final join prefix', () => {
+  const plan: PlanRoot = {
+    query_block: {
+      ordering_operation: {
+        using_filesort: true,
+        cost_info: { sort_cost: '50' },
+        nested_loop: [
+          { table: { table_name: 'orders', access_type: 'range', rows_produced_per_join: 45_000 } },
+          {
+            table: {
+              table_name: '<derived2>',
+              access_type: 'ref',
+              rows_produced_per_join: 10,
+              materialized_from_subquery: {
+                query_block: {
+                  ordering_operation: {
+                    using_filesort: true,
+                    cost_info: { sort_cost: '49000' },
+                    table: { table_name: 'items', access_type: 'range', rows_produced_per_join: 50_000 },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(mysqlFullScans(plan, tableModel()).operators, [
+    { kind: 'filesort', estimatedRows: 50_000, cost: 49_000 },
+  ]);
+});
