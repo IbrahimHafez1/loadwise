@@ -82,10 +82,12 @@ function registeredRules(): Record<string, RegisteredPillar> {
 
 async function fixRuleIds(pillar: string): Promise<Set<string>> {
   const ruleIds = new Set<string>();
+  let moduleCount = 0;
   for (const baseDir of PILLAR_LIB_DIRS[pillar] ?? []) {
     const directory = path.join(baseDir, 'site-fixes');
     if (!fs.existsSync(directory)) continue;
     for (const name of fs.readdirSync(directory).filter((file) => file.endsWith('.js'))) {
+      moduleCount += 1;
       const loaded: { default?: Record<string, unknown> } = await import(
         pathToFileURL(path.join(directory, name)).href
       );
@@ -94,6 +96,9 @@ async function fixRuleIds(pillar: string): Promise<Set<string>> {
         if (typeof build === 'function') ruleIds.add(ruleId);
       }
     }
+  }
+  if (moduleCount === 0) {
+    throw new Error(`No compiled site-fixes modules found for ${pillar}; run the build first.`);
   }
   return ruleIds;
 }
