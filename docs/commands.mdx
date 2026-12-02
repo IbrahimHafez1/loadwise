@@ -40,6 +40,22 @@ Run `loadwise check --help` for scan options and `loadwise fix --help` for edit 
 
 **Memory.** On large projects the checkers run with a larger Node memory limit, 60% of the machine's memory, at least 4096 MB and at most 16384 MB (never below Node's own default). A `--max-old-space-size` you set in `NODE_OPTIONS` is never overridden. Direct `loadwise perf`, `loadwise sec` and `loadwise maint` runs re-launch once to apply the limit. If a checker still runs out of memory, `check` names it and the limit it had, tells you to raise it with `NODE_OPTIONS=--max-old-space-size=<megabytes>`, and exits 2. The native engine (`--engine native`) uses much less memory on most projects.
 
+## Shell completion
+
+Generate a script for Bash or PowerShell 7, then load it into the current session. The completions are registered for the `loadwise` command when it is available on your PATH.
+
+```bash
+loadwise completion bash > loadwise-completion.bash
+source ./loadwise-completion.bash
+```
+
+```powershell
+loadwise completion powershell > loadwise-completion.ps1
+. ./loadwise-completion.ps1
+```
+
+Use Tab after a command or option. For example, `loadwise check --cha` suggests `--changed-since` and `loadwise fix --only re` suggests `rel` and `reliability`. File and directory suggestions use the shell's local path completion. Generate the script again after upgrading Loadwise to pick up changes to commands and options.
+
 ## Fixes
 
 ```bash
