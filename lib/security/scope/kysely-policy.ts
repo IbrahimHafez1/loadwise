@@ -35,6 +35,7 @@ function simpleProjection(argument: Expression | undefined): boolean {
 
 function readChain(receiver: Expression, checker: CheckerAdapter) {
   const predicates: CallExpression[] = [];
+  const projections: CallExpression[] = [];
   const sources: (string | undefined)[] = [];
   const visited = new Set<Node>();
   let opaque = false;
@@ -53,12 +54,16 @@ function readChain(receiver: Expression, checker: CheckerAdapter) {
     const access = current.expression;
     if (!declaredInPackage(access, checker, packageNames)) break;
     const name = access.name.text;
-    if (name === 'selectFrom') return { root: current, predicates, sources, opaque };
+    if (name === 'selectFrom') return { root: current, predicates, projections, sources, opaque };
     if (joins.has(name)) sources.push(joinedTableName.exec(stringValue(current.arguments[0]) ?? '')?.[1]);
     if (composedSources.has(name)) sources.push(undefined);
     if (name === 'where') predicates.push(current);
-    else if (name === 'select' && current.arguments.length === 1) opaque ||= !simpleProjection(current.arguments[0]);
-    else if (name !== 'selectAll' || current.arguments.length) opaque = true;
+    else if (name === 'select' && current.arguments.length === 1) {
+      if (!simpleProjection(current.arguments[0])) {
+        projections.push(current);
+        opaque = true;
+      }
+    } else if (name !== 'selectAll' || current.arguments.length) opaque = true;
     current = plain(access.expression);
   }
 }
@@ -73,8 +78,8 @@ function visitReturns(body: Node, visit: (node: Node) => true | undefined): true
   return ts.forEachChild(body, (child) => visitReturns(child, visit));
 }
 
-function possiblePredicateRead(
-  predicate: CallExpression,
+function argumentsMayReadScopedTable(
+  call: CallExpression,
   checker: CheckerAdapter,
   isScopeSource: PossibleScopeSource,
 ): boolean {
@@ -90,7 +95,7 @@ function possiblePredicateRead(
     }
     return ts.forEachChild(node, visit);
   };
-  return predicate.arguments.some((argument) => visit(argument) === true);
+  return call.arguments.some((argument) => visit(argument) === true);
 }
 
 function check(call: CallExpression, context: SecurityRuleContext) {
@@ -115,7 +120,9 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   }
   const isScopeSource: PossibleScopeSource = (source) => source === undefined || Object.hasOwn(scopes, source);
   const nestedRead = () =>
-    chain.predicates.some((predicate) => possiblePredicateRead(predicate, checker, isScopeSource));
+    [...chain.predicates, ...chain.projections].some((call) =>
+      argumentsMayReadScopedTable(call, checker, isScopeSource),
+    );
   if (!Object.hasOwn(scopes, table)) {
     if (chain.sources.some(isScopeSource) || nestedRead())
       context.report(access.name, ruleId, message, complexQueryReason);

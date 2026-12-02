@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { test } from 'node:test';
 import { validateQueryPolicy } from '../../lib/performance/query-loops/query-policy.js';
+import { main as securityMain } from '../../lib/security/cli.js';
+import { tempProject } from '../shared/temp-project.js';
 import { lint } from './helpers.js';
 
 const policyInput = { kyselyScopes: { invoice: { field: 'organizationId', from: '@app/auth', export: 'requireOrg' } } };
@@ -17,7 +20,8 @@ const files = {
     }
     export declare class SelectQueryBuilder {
       selectAll(): this;
-      select(columns: string | string[] | (() => string)): this;
+      select(columns: unknown): this;
+      as(alias: string): { alias: string };
       where(...expression: unknown[]): this;
       innerJoin(...expression: unknown[]): this;
       limit(limit: number): this;
@@ -127,6 +131,33 @@ db.selectFrom('publicData').where((eb: ExpressionBuilder<Tables>) => { const sub
       [20, true],
     ],
   );
+});
+
+test('Kysely reviews projected subqueries on unconfigured roots and keeps them contextual by default', async (context) => {
+  const source = `import { ExpressionBuilder, Kysely } from 'kysely';
+type Tables = { invoice: object; publicData: object; audit: object };
+declare const db: Kysely<Tables>;
+declare const other: { selectFrom(table: string): object };
+db.selectFrom('publicData').select((eb: ExpressionBuilder<Tables>) => [eb.selectFrom('invoice').select('id').as('badge')]).execute();
+db.selectFrom('publicData').select((eb: ExpressionBuilder<Tables>) => [eb.selectFrom('audit').select('id').as('badge')]).execute();
+db.selectFrom('publicData').select(() => [other.selectFrom('invoice')]).execute();
+db.selectFrom('publicData').select(() => { const unused = db.selectFrom('invoice'); return ['id']; }).execute();
+`;
+  const project = tempProject(context, { ...files, 'query.ts': source, 'policy.json': JSON.stringify(policyInput) });
+  const output = context.mock.method(console, 'log', () => {});
+  const scan = (...options: string[]) =>
+    securityMain(['--json', '--policy', path.join(project, 'policy.json'), ...options, path.join(project, 'query.ts')]);
+  const report = () => JSON.parse(String(output.mock.calls.at(-1)?.arguments[0]));
+
+  assert.equal(await scan(), 0);
+  assert.deepEqual(report().findings, []);
+  assert.equal(report().contextualFindingCount, 1);
+  assert.equal(await scan('--include-contextual'), 1);
+  assert.deepEqual(
+    report().findings.map(({ line, ruleId }: { line: number; ruleId: string }) => [line, ruleId]),
+    [[5, 'kysely-scope-unverified']],
+  );
+  assert.match(report().findings[0].contextualReason, /query composition/);
 });
 
 test('Kysely package-owned selects without a visible root are contextual', () => {
