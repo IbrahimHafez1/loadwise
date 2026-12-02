@@ -1,5 +1,6 @@
 // cors-credentials-any-origin: credentials are allowed for every origin.
 import { ts } from '../../performance/engine/compiler.js';
+import { isUnshadowedGlobal, staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
 import {
   unwrap,
@@ -9,7 +10,6 @@ import {
   methodName,
   enclosingBranches,
   precedingExitGuards,
-  underNonProductionGuard,
 } from './literals.js';
 import { checkOriginOption, checkTestCall } from './cors-origin-regex.js';
 import type { CallExpression, Expression, Node, PropertyAssignment } from 'typescript';
@@ -62,6 +62,53 @@ function allowsAnyOrigin(origin: Expression | undefined) {
   return isAlwaysAllowCallback(origin);
 }
 
+function isNodeEnvironment(expression: Expression, context: SecurityRuleContext) {
+  const environment = ts.skipOuterExpressions(expression);
+  if (!ts.isPropertyAccessExpression(environment) && !ts.isElementAccessExpression(environment)) return false;
+  if (staticMemberName(environment) !== 'NODE_ENV') return false;
+  const env = ts.skipOuterExpressions(environment.expression);
+  if (!ts.isPropertyAccessExpression(env) && !ts.isElementAccessExpression(env)) return false;
+  const process = ts.skipOuterExpressions(env.expression);
+  return staticMemberName(env) === 'env' && isUnshadowedGlobal(process, 'process', context.checker);
+}
+
+function isDevelopmentLiteral(expression: Expression) {
+  const value = ts.skipOuterExpressions(expression);
+  return ts.isStringLiteralLike(value) && value.text === 'development';
+}
+
+function impliesDevelopment(expression: Expression, truth: boolean, context: SecurityRuleContext): boolean {
+  const condition = ts.skipOuterExpressions(expression);
+  if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken)
+    return impliesDevelopment(condition.operand, !truth, context);
+  if (!ts.isBinaryExpression(condition)) return false;
+  const operator = condition.operatorToken.kind;
+  const { left, right } = condition;
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
+    const eitherSideProves = (operator === ts.SyntaxKind.AmpersandAmpersandToken) === truth;
+    return eitherSideProves
+      ? impliesDevelopment(left, truth, context) || impliesDevelopment(right, truth, context)
+      : impliesDevelopment(left, truth, context) && impliesDevelopment(right, truth, context);
+  }
+  if (operator !== (truth ? ts.SyntaxKind.EqualsEqualsEqualsToken : ts.SyntaxKind.ExclamationEqualsEqualsToken))
+    return false;
+  return (
+    (isDevelopmentLiteral(right) && isNodeEnvironment(left, context)) ||
+    (isDevelopmentLiteral(left) && isNodeEnvironment(right, context))
+  );
+}
+
+// A missing environment or an unverified mode flag can still reach a deployed route.
+function underDevelopmentGuard(node: Node, context: SecurityRuleContext) {
+  for (const { condition, branch } of enclosingBranches(node)) {
+    if (impliesDevelopment(condition, branch === 'true', context)) return true;
+  }
+  for (const condition of precedingExitGuards(node)) {
+    if (impliesDevelopment(condition, false, context)) return true;
+  }
+  return false;
+}
+
 function checkOptions(optionsExpression: Expression, context: SecurityRuleContext) {
   const options = objectLiteralOf(optionsExpression, context.checker);
   if (!options) return;
@@ -69,8 +116,7 @@ function checkOptions(optionsExpression: Expression, context: SecurityRuleContex
   const origin = findProperty(options, 'origin');
   const credentials = findProperty(options, 'credentials');
   if (!origin || !isTrue(credentials?.value) || !allowsAnyOrigin(origin.value)) return;
-  // Development servers commonly reflect any origin; production takes another branch.
-  if (underNonProductionGuard(origin.property) || underNonProductionGuard(optionsExpression)) return;
+  if (underDevelopmentGuard(optionsExpression, context)) return;
   context.report(origin.property, ruleId, message);
 }
 
@@ -96,7 +142,7 @@ function checkManualHeaders(call: CallExpression, context: SecurityRuleContext) 
   const [name, value] = call.arguments;
   if (!ts.isStringLiteralLike(name) || name.text.toLowerCase() !== 'access-control-allow-origin') return;
   if (!originHeaderPattern.test(valueText(value, context))) return;
-  if (underNonProductionGuard(call) || isAllowlistedOrigin(call, unwrap(value).getText())) return;
+  if (underDevelopmentGuard(call, context) || isAllowlistedOrigin(call, unwrap(value).getText())) return;
   const scope = ts.findAncestor(call, ts.isFunctionLike);
   if (scope && allowsCredentials(scope)) context.report(call, ruleId, message);
 }

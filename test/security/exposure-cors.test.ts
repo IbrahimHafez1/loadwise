@@ -33,6 +33,51 @@ test('the other entry points are reported too', () => {
   for (const source of sources) assert.equal(defaultFindingsOf(ruleId, source).length, 1, source);
 });
 
+test('credentials are quiet only inside a proven development branch', () => {
+  const guarded = [
+    "if (process.env.NODE_ENV === 'development') {",
+    '  app.use(cors({ origin: true, credentials: true }));',
+    '} else {',
+    "  app.use(cors({ origin: 'https://app.example.com', credentials: true }));",
+    '}',
+  ].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, corsImport + guarded).length, 0);
+  const deployed = guarded.replace("'https://app.example.com'", 'true');
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, corsImport + deployed).map(({ line }) => line),
+    [6],
+  );
+  const unknownModes = [
+    "process.env.NODE_ENV !== 'production'",
+    "!process.env.NODE_ENV || process.env.NODE_ENV === 'development'",
+    'isDev',
+  ];
+  for (const condition of unknownModes) {
+    const source = corsImport + guarded.replace("process.env.NODE_ENV === 'development'", condition);
+    assert.deepEqual(
+      defaultFindingsOf(ruleId, source).map(({ line }) => line),
+      [4],
+      condition,
+    );
+  }
+});
+
+test('a manual response policy is quiet only after an explicit development guard', () => {
+  const source = [
+    'export function setup(req: any, res: any) {',
+    "  if (process.env.NODE_ENV !== 'development') return;",
+    "  res.header('Access-Control-Allow-Origin', req.headers.origin);",
+    "  res.header('Access-Control-Allow-Credentials', 'true');",
+    '}',
+  ].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, source).length, 0);
+  const shadowed = source.replace('res: any', 'res: any, process: { env: { NODE_ENV: string } }');
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, shadowed).map(({ line }) => line),
+    [3],
+  );
+});
+
 test('a manual origin echo with credentials in the same function is reported', () => {
   const source = [
     'export function allow(req: any, res: any) {',
