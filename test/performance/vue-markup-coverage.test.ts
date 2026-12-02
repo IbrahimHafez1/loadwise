@@ -5,7 +5,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { scanMarkupFiles } from '../../lib/accessibility/markup-files.js';
 import { checkCode } from '../../lib/performance/cli/cli-scan.js';
-import { accessibilityCommand } from '../../lib/performance/analysis/source-pillars.js';
+import {
+  accessibilityCommand,
+  performanceCommand,
+  reliabilityCommand,
+} from '../../lib/performance/analysis/source-pillars.js';
 import { scanVueTracking } from '../../lib/performance/frontend/template-tracking.js';
 import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 import { tempProject } from '../shared/temp-project.js';
@@ -101,6 +105,67 @@ test('explicit markup limits Accessibility without dropping the configured share
   const scopedSecurity = JSON.parse(perfReport.security.stdout);
   assert.deepEqual(scopedSecurity.findings, []);
   assert.match(scopedSecurity.skippedFiles[0].reason, /only explicit markup files/i);
+});
+
+for (const [primary, withCommands, configured] of [
+  [performanceCommand, 'sec', false],
+  [reliabilityCommand, 'perf,sec', true],
+  [reliabilityCommand, 'a11y,sec', true],
+  [accessibilityCommand, 'sec', false],
+] as const) {
+  test(`markup-only ${primary.command} with ${withCommands} accounts for omitted Security checks (${configured ? 'configured' : 'configless'})`, async (context) => {
+    const root = tempProject(context, {
+      'Page.vue': '<template><p>Hello</p></template>',
+      'index.ts': 'export const version = 1;\n',
+      Dockerfile: 'FROM node:latest\nUSER node\n',
+      ...(configured && {
+        'tsconfig.json': JSON.stringify({ compilerOptions: { types: [] }, files: ['index.ts'] }),
+      }),
+    });
+    const print = context.mock.method(console, 'log', () => undefined);
+    context.mock.method(console, 'error', () => undefined);
+    const cwd = process.cwd();
+    let code: number;
+    try {
+      process.chdir(root);
+      code = await checkCode(['Page.vue', '--with', withCommands, '--json'], undefined, {}, primary);
+    } finally {
+      process.chdir(cwd);
+    }
+    const { security } = JSON.parse(String(print.mock.calls.at(-1)?.arguments[0]));
+    assert.equal(security.code, 2);
+    assert.equal(code, 2);
+    const report = JSON.parse(security.stdout);
+    assert.equal(report.scannedFiles, 0);
+    assert.deepEqual(report.findings, []);
+    assert.equal(report.skippedFiles?.length, 1);
+    assert.match(report.skippedFiles[0].reason, /only explicit markup files/i);
+  });
+}
+
+test('Security reports named source coverage and is omitted when not selected', async (context) => {
+  const root = tempProject(context, {
+    'Page.vue': '<template><p>Hello</p></template>',
+    'index.ts': 'export const version = 1;\n',
+    Dockerfile: 'FROM node:latest\nUSER node\n',
+  });
+  const print = context.mock.method(console, 'log', () => undefined);
+  context.mock.method(console, 'error', () => undefined);
+  const cwd = process.cwd();
+  try {
+    process.chdir(root);
+    assert.equal(await checkCode(['Page.vue', '--with', 'rel', '--json']), 0);
+    assert.equal(await checkCode(['Page.vue', 'index.ts', '--with', 'sec', '--json']), 0);
+  } finally {
+    process.chdir(cwd);
+  }
+  assert.equal(JSON.parse(String(print.mock.calls.at(-2)?.arguments[0])).security, undefined);
+  const { security } = JSON.parse(String(print.mock.calls.at(-1)?.arguments[0]));
+  assert.equal(security.code, 0);
+  const report = JSON.parse(security.stdout);
+  assert.equal(report.scannedFiles, 1);
+  assert.deepEqual(report.findings, []);
+  assert.equal(report.skippedFiles, undefined);
 });
 
 test('configured Vue-only projects still inspect the markup selected by their scope', async (context) => {

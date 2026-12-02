@@ -471,13 +471,8 @@ async function checkWithPillars({
   // Accessibility's explicit markup input does not narrow a configured Security project's scan.
   const securityProjectScope =
     markupOnly && withSecurity && commands[0] === 'a11y' && !isConfiglessDirectory(values.project);
-  const securityMarkupOnly =
-    markupOnly &&
-    withSecurity &&
-    commands[0] === 'perf' &&
-    markupFiles.length > 0 &&
-    !isConfiglessDirectory(values.project);
   const skipProgram = markupOnly && !securityProjectScope;
+  const securityMarkupOnly = withSecurity && skipProgram && markupFiles.length > 0;
   const preRead = skipProgram
     ? undefined
     : await preReadSources({
