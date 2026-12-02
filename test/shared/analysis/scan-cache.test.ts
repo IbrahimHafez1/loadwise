@@ -390,6 +390,21 @@ test('a nested tsconfig base outside Git invalidates a cached accessibility repo
   }
 });
 
+test('workspacePackagesAround discovers sibling packages from a Lerna root without package.json', async (context) => {
+  const { workspacePackagesAround } = await import('../../../lib/shared/workspaces.js');
+  const root = project(context);
+  const monorepo = path.join(root, 'lerna-only');
+  fs.mkdirSync(path.join(monorepo, 'packages', 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(monorepo, 'packages', 'app'), { recursive: true });
+  fs.writeFileSync(path.join(monorepo, 'lerna.json'), JSON.stringify({ packages: ['packages/*'] }));
+  fs.writeFileSync(path.join(monorepo, 'packages', 'lib', 'package.json'), JSON.stringify({ name: '@acme/lib' }));
+  fs.writeFileSync(path.join(monorepo, 'packages', 'app', 'package.json'), JSON.stringify({ name: '@acme/app' }));
+
+  const found = workspacePackagesAround(path.join(monorepo, 'packages', 'app'));
+  assert.equal(found.get('@acme/lib'), path.join(monorepo, 'packages', 'lib'));
+  assert.equal(found.get('@acme/app'), path.join(monorepo, 'packages', 'app'));
+});
+
 test('an empty cache environment variable uses the user cache directory', (context) => {
   const directory = createTempDirectory('loadwise-cache-root-');
   context.after(() => removeTempDirectory(directory));
