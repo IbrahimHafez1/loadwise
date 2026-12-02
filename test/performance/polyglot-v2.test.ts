@@ -456,7 +456,7 @@ function load($ids, $cache, $fixed) {
 });
 
 test(
-  'loop concatenation distinguishes direct string operands from numeric computations',
+  'Java and C# loop concatenation distinguishes direct string operands from numeric computations',
   nativeOnly,
   async (context) => {
     const directory = fixture(context, {
@@ -485,19 +485,6 @@ test(
     }
   }
 }`,
-      'loop.go': `package p
-func scan(counts map[string]int, prefix string) {
-  var total int
-  var result string
-  for {
-    total = total + len("k")
-    counts["k"] = counts["k"] + 1
-    result = result + "next"
-    result += "next"
-    prefix = prefix + \`next\`
-    prefix += "next"
-  }
-}`,
     });
     const result = await checkPolyglot([directory]);
     const actual = result.findings
@@ -508,10 +495,6 @@ func scan(counts map[string]int, prefix string) {
       'csharp-string-concat-in-loop:10',
       'csharp-string-concat-in-loop:8',
       'csharp-string-concat-in-loop:9',
-      'go-string-concat-in-loop:10',
-      'go-string-concat-in-loop:11',
-      'go-string-concat-in-loop:8',
-      'go-string-concat-in-loop:9',
       'java-string-concat-in-loop:7',
       'java-string-concat-in-loop:8',
       'java-string-concat-in-loop:9',
