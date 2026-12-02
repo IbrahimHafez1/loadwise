@@ -403,6 +403,37 @@ test('hover, code actions, fix-all, code lenses and the apply command edit only 
   assert.match(String(record(record(stale).disabled).reason), /changed since the last scan/);
 });
 
+test('hover shows rule explanation and docs link when finding has no fix, suggestion, or example', async (context) => {
+  const goCode =
+    'package main\nfunc join(items []string) string {\n  s := ""\n  for _, x := range items { s += x }\n  return s\n}\n';
+  const workspace = createWorkspace(temporaryBase(), 'goapp', {
+    'tsconfig.json': '{}',
+    'main.go': goCode,
+  });
+  writeReport(workspace, 'watch.json', [
+    {
+      ruleId: 'go-string-concat-in-loop',
+      file: 'main.go',
+      line: 4,
+      column: 29,
+      message: 'Concatenating strings in a loop allocates repeatedly; use strings.Builder.',
+    },
+  ]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'main.go');
+  await until(() => (client.diagnostics.get(uri)?.length ?? 0) === 1, 'go diagnostic');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, languageId: 'go', version: 1, text: goCode },
+  });
+
+  const hover = record(
+    await client.request('textDocument/hover', { textDocument: { uri }, position: { line: 3, character: 28 } }),
+  );
+  const markdown = String(record(hover.contents).value);
+  assert.match(markdown, /Concatenating strings in a loop allocates repeatedly/);
+  assert.match(markdown, /docs\/rules\/performance\/go-string-concat-in-loop\.md/);
+});
+
 test('dismissing persists to .loadwise/dismissed.json, hides the diagnostic, and restoring shows it again', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',
