@@ -61,6 +61,11 @@ const OPERATION_KINDS = new Set<OperationKind>([
 const DYNAMIC_PLACEHOLDER_PREFIX = '__bpc_dynamic_';
 const COMPACT_SQL_LENGTH = 160;
 
+interface Savepoint {
+  name: string | undefined;
+  emptiedTables: ReadonlySet<string | null>;
+}
+
 function createOperation(fields: OperationInit): MigrationOperation {
   if (!OPERATION_KINDS.has(fields.kind)) throw new Error('Unknown migration operation kind: ' + fields.kind);
   return {
@@ -84,9 +89,9 @@ function containsPlaceholder(value: unknown): boolean {
 
 // Postgres folds unquoted names before they reach us, MySQL names are case-insensitive on common
 // setups.
-function tableKey(name: string | null | undefined, dialect: MigrationDialect): string | null {
+function tableKey(name: string | null | undefined, dialect: MigrationDialect, schema?: string): string | null {
   if (!name) return null;
-  return dialect === 'mysql' ? name.toLowerCase() : name;
+  return dialect === 'mysql' ? name.toLowerCase() : JSON.stringify([schema ?? null, name]);
 }
 
 function quoteIdentifier(name: string | null | undefined, dialect: MigrationDialect = 'postgres'): string {
@@ -114,23 +119,34 @@ function annotateUnit(
   const createdTables = new Set<string | null>();
   const emptiedTables = new Set<string | null>();
   const renamedIntoTables = new Set<string | null>();
+  const savepoints: Savepoint[] = [];
   let explicitTransaction = false;
   for (const operation of operations) {
     if (operation.kind === 'transaction-begin') explicitTransaction = true;
-    else if (operation.kind === 'transaction-end') explicitTransaction = false;
-    operation.inTransaction = Boolean(inTransaction || explicitTransaction || operation.explicitTransaction);
-    const key = tableKey(operation.table, dialect);
-    if (operation.kind === 'create-table' && key) createdTables.add(key);
-    if (operation.kind === 'rename-table' && createdTables.has(key) && operation.newName) {
-      createdTables.add(tableKey(operation.newName, dialect));
+    else if (operation.kind === 'transaction-end') {
+      explicitTransaction = Boolean(operation.transactionChain);
+      emptiedTables.clear();
+      savepoints.length = 0;
     }
+    applySavepoint(operation, savepoints, emptiedTables);
+    operation.inTransaction = Boolean(inTransaction || explicitTransaction || operation.explicitTransaction);
+    if (operation.changesSearchPath) forgetUnqualifiedTables(createdTables, emptiedTables, renamedIntoTables);
+    const key = tableKey(operation.table, dialect, operation.tableSchema);
+    const renamedKey =
+      operation.kind === 'rename-table' ? tableKey(operation.newName, dialect, operation.tableSchema) : null;
+    if (operation.kind === 'create-table' && key && !operation.createIfAbsent) createdTables.add(key);
     operation.createdInSameUnit = key !== null && createdTables.has(key);
     operation.emptiedInSameUnit = key !== null && emptiedTables.has(key);
+    if (operation.kind === 'drop-index') operation.emptiedTables = new Set(emptiedTables);
     // A name that only exists because this unit renamed a table into it is unknown to running app
     // versions.
     operation.renamedInSameUnit = key !== null && renamedIntoTables.has(key);
-    if (operation.kind === 'rename-table' && operation.newName)
-      renamedIntoTables.add(tableKey(operation.newName, dialect));
+    if (renamedKey) {
+      if (createdTables.delete(key)) createdTables.add(renamedKey);
+      if (emptiedTables.delete(key)) emptiedTables.add(renamedKey);
+      renamedIntoTables.add(renamedKey);
+      renamedIntoTables.delete(key);
+    }
     // Inside a transaction the TRUNCATE lock is held, so the table stays empty for the rest of the
     // unit.
     if (operation.kind === 'truncate' && key && operation.inTransaction) emptiedTables.add(key);
@@ -143,6 +159,32 @@ function annotateUnit(
   return operations;
 }
 
+// Rolling back to a savepoint brings back the rows of tables emptied after it. An unknown savepoint
+// proves nothing.
+function applySavepoint(
+  { savepointAction, savepointName }: MigrationOperation,
+  savepoints: Savepoint[],
+  emptiedTables: Set<string | null>,
+): void {
+  if (!savepointAction) return;
+  if (savepointAction === 'create') {
+    savepoints.push({ name: savepointName, emptiedTables: new Set(emptiedTables) });
+    return;
+  }
+  const position = savepoints.findLastIndex(({ name }) => name === savepointName);
+  if (savepointAction === 'rollback') {
+    emptiedTables.clear();
+    for (const key of savepoints[position]?.emptiedTables ?? []) emptiedTables.add(key);
+    savepoints.length = position + 1;
+  } else if (position !== -1) savepoints.length = position;
+}
+
+function forgetUnqualifiedTables(...tables: Set<string | null>[]): void {
+  for (const names of tables) {
+    for (const key of names) if (key?.startsWith('[null,')) names.delete(key);
+  }
+}
+
 // Rename-and-recreate in one transaction: readers never see the old name disappear.
 function isRecreatedInSameTransaction(
   operations: MigrationOperation[],
@@ -151,10 +193,16 @@ function isRecreatedInSameTransaction(
 ): boolean {
   const renamed = operations[position];
   if (!renamed.inTransaction) return false;
-  const key = tableKey(renamed.table, dialect);
+  const key = tableKey(renamed.table, dialect, renamed.tableSchema);
   for (const later of operations.slice(position + 1)) {
     if (later.kind === 'transaction-end' || !later.inTransaction) return false;
-    if (later.kind === 'create-table' && tableKey(later.table, dialect) === key) return true;
+    if (later.changesSearchPath && !renamed.tableSchema) return false;
+    if (
+      later.kind === 'create-table' &&
+      !later.createIfAbsent &&
+      tableKey(later.table, dialect, later.tableSchema) === key
+    )
+      return true;
   }
   return false;
 }

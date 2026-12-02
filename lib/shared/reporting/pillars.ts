@@ -449,7 +449,15 @@ async function runSharedSourceCheck(
     envelope = parsed;
   } catch {
     return {
-      reports: Object.fromEntries(keys.map((key, index) => [key, index ? { ...failed, stderr: '' } : failed])),
+      reports: Object.fromEntries(
+        shared.map((pillar, index) => {
+          const base: ChildRun = index ? { ...failed, stderr: '' } : failed;
+          return [
+            pillar.jsonKey,
+            pillar.name === 'rel' ? mergeContractReport(base, contracts, contractOptions?.contractFlags) : base,
+          ];
+        }),
+      ),
     };
   }
   // The child's warnings and combined fix signal belong to the run once.

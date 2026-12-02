@@ -17,7 +17,7 @@ rule:
             - has:
                 kind: parameter
                 nthChild: 2
-                has: { field: type, regex: 'EventArgs$' }
+                has: { field: type, regex: 'EventArgs\??$' }
             - not: { has: { kind: parameter, nthChild: 3 } }
 
 ---
@@ -40,11 +40,17 @@ rule:
           kind: variable_declarator
           all:
             - has: { field: name, pattern: $VAR }
-            - has:
-                kind: object_creation_expression
-                has:
-                  field: type
-                  regex: '^(FileStream|StreamReader|StreamWriter|BinaryReader|BinaryWriter|SqlConnection|NpgsqlConnection|MySqlConnection|SqliteConnection)$'
+            - any:
+                - has:
+                    kind: object_creation_expression
+                    has:
+                      field: type
+                      regex: &disposableType '^(?:(?:global::)?System\.IO\.)?(FileStream|StreamReader|StreamWriter|BinaryReader|BinaryWriter)$|^(?:(?:global::)?(?:System|Microsoft)\.Data\.SqlClient\.)?SqlConnection$|^(?:(?:global::)?Npgsql\.)?NpgsqlConnection$|^(?:(?:global::)?(?:MySqlConnector|MySql\.Data\.MySqlClient)\.)?MySqlConnection$|^(?:(?:global::)?Microsoft\.Data\.Sqlite\.)?SqliteConnection$'
+                - all:
+                    - has: { kind: implicit_object_creation_expression }
+                    - inside:
+                        kind: variable_declaration
+                        has: { field: type, regex: *disposableType }
     - not:
         precedes:
           stopBy: end

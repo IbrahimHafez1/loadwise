@@ -4,7 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
-import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
+import { checkTemplateFile } from './check-template-file.js';
 
 function jsxFindings(jsx: string) {
   const file = 'src/App.tsx';

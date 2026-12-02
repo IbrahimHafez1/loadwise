@@ -39,14 +39,14 @@ function createResolutionCache(evaluate: ResolveExpression): ResolveExpression {
   const traversal = new Map<Expression, Map<string, ResolutionFrame>>();
   let current: ResolutionFrame | undefined;
   let generation = 0;
-  const summaryFnIds = new WeakMap<Node, number>();
-  let nextSummaryFnId = 1;
-  function summaryFnId(fn: Node | undefined): string {
+  const nodeIds = new WeakMap<Node, number>();
+  let nextNodeId = 1;
+  function nodeId(fn: Node | undefined): string {
     if (!fn) return '';
-    let id = summaryFnIds.get(fn);
+    let id = nodeIds.get(fn);
     if (id === undefined) {
-      id = nextSummaryFnId++;
-      summaryFnIds.set(fn, id);
+      id = nextNodeId++;
+      nodeIds.set(fn, id);
     }
     return String(id);
   }
@@ -64,7 +64,13 @@ function createResolutionCache(evaluate: ResolveExpression): ResolveExpression {
   }
 
   return (expression, state) => {
-    const key = `${state.sinkKind}:${state.hops}:${summaryFnId(state.summary?.fn)}:${state.summary?.index ?? ''}`;
+    const key = [
+      state.sinkKind,
+      state.hops,
+      nodeId(state.summary?.fn),
+      state.summary?.index,
+      nodeId(state.defaultCall?.call),
+    ].join(':');
     const result = results.get(expression)?.get(key);
     if (result) return result.value;
     let byKey = traversal.get(expression);

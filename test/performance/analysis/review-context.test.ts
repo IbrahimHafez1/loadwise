@@ -324,3 +324,36 @@ ${exported}`,
       exported,
     );
 });
+
+test('analyzeFile reads compiler options consistently with or without a policy argument', () => {
+  const ts = loadSyntax();
+  const source = [
+    'export function processItems(items: string[], target: string | null) {',
+    '  const out: string[] = [];',
+    '  for (const item of items) {',
+    '    if (target !== null && item === target) out.push(item);',
+    '  }',
+    '  return out;',
+    '}',
+  ].join('\n');
+  for (const options of [
+    { strict: true, verbatimModuleSyntax: true, noEmit: true },
+    { strict: true, strictNullChecks: false, verbatimModuleSyntax: false, noEmit: true },
+  ]) {
+    const host = ts.createCompilerHost(options);
+    const originalGetSourceFile = host.getSourceFile.bind(host);
+    const fileName = path.resolve('virtual-analyze-file-options.ts');
+    host.getSourceFile = (name, languageVersion, ...rest) =>
+      path.resolve(name) === fileName
+        ? ts.createSourceFile(fileName, source, languageVersion, true)
+        : originalGetSourceFile(name, languageVersion, ...rest);
+    const program = ts.createProgram([fileName], options, host);
+    const sf = program.getSourceFile(fileName);
+    assert.ok(sf);
+    const withoutPolicy = performanceAnalyzeModule.analyzeFile(program, sf);
+    const withEmptyPolicy = performanceAnalyzeModule.analyzeFile(program, sf, {
+      fireAndForget: [],
+    });
+    assert.deepEqual(withoutPolicy, withEmptyPolicy);
+  }
+});

@@ -40,6 +40,14 @@ interface ResolvedNode {
   segments: string[];
 }
 
+interface FlattenState {
+  fields?: Map<string, FlatField>;
+  prefix?: string;
+  depth?: number;
+  seen?: Set<OpenApiNode>;
+  parentReadOnly?: boolean;
+}
+
 interface SchemaSource {
   document: OpenApiDocument;
   rawSchema: OpenApiNode | undefined;
@@ -224,11 +232,13 @@ function compositeParts(
 // anyOf are not walked.
 function flattenSchema(
   { document, rawSchema, segments }: SchemaSource,
-  fields = new Map<string, FlatField>(),
-  prefix = '',
-  depth = 0,
-  seen = new Set<OpenApiNode>(),
-  parentReadOnly = false,
+  {
+    fields = new Map<string, FlatField>(),
+    prefix = '',
+    depth = 0,
+    seen = new Set<OpenApiNode>(),
+    parentReadOnly = false,
+  }: FlattenState = {},
 ): Map<string, FlatField> {
   if (depth > maxSchemaDepth) return fields;
   const { schema, segments: schemaSegments } = resolveSchema(document, rawSchema, segments);
@@ -236,11 +246,7 @@ function flattenSchema(
   if (schema?.type === 'array') {
     return flattenSchema(
       { document, rawSchema: schema.items, segments: [...schemaSegments, 'items'] },
-      fields,
-      `${prefix}[]`,
-      depth + 1,
-      seen,
-      currentReadOnly,
+      { fields, prefix: `${prefix}[]`, depth: depth + 1, seen, parentReadOnly: currentReadOnly },
     );
   }
   const visited = new Set(seen);
@@ -272,11 +278,7 @@ function flattenSchema(
       });
       flattenSchema(
         { document, rawSchema: property, segments: propertySegments },
-        fields,
-        fieldPath,
-        depth + 1,
-        visited,
-        readOnly,
+        { fields, prefix: fieldPath, depth: depth + 1, seen: visited, parentReadOnly: readOnly },
       );
     }
   }
