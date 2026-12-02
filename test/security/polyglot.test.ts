@@ -190,6 +190,12 @@ class Process {
   void Check() { Process.Start("report-tool"); }
 }
 `,
+      'GenericCommands.cs': `using System.Diagnostics;
+class Process<T> { }
+class GenericCommands {
+  void Check() { Process.Start("report-tool"); }
+}
+`,
       'ScopedCommands.cs': `namespace Framework {
   using System.Diagnostics;
   class ScopedCommands {
@@ -205,6 +211,16 @@ namespace Local {
   }
 }
 `,
+      'NestedCommands.cs': `namespace Outer {
+  class Process { }
+  namespace Inner {
+    using Process = System.Diagnostics.Process;
+    class Commands {
+      void Check() { Process.Start("report-tool"); }
+    }
+  }
+}
+`,
     });
     const result = await checkSecurityPolyglot([directory]);
     const locations = result.findings
@@ -216,7 +232,9 @@ namespace Local {
       'Commands.cs:8',
       'Commands.cs:9',
       'Commands.cs:10',
+      'GenericCommands.cs:4',
       'GlobalCommands.cs:2',
+      'NestedCommands.cs:6',
       'ScopedCommands.cs:4',
     ]);
   },

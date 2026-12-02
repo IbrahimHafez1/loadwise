@@ -48,6 +48,8 @@ utils:
   local-process:
     kind: class_declaration
     has: { field: name, regex: '^Process$' }
+    not:
+      has: { kind: type_parameter_list }
 rule:
   all:
     - any:
@@ -57,7 +59,9 @@ rule:
             # A project-wide global using can resolve Process from another file.
             - not:
                 inside:
-                  stopBy: end
+                  # A nearer namespace can import a different Process type.
+                  stopBy:
+                    kind: namespace_declaration
                   any:
                     - kind: compilation_unit
                       has: { matches: local-process }
