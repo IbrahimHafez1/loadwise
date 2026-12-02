@@ -17,10 +17,10 @@ import branches from '../site-fixes/branches.js';
 import parameters from '../site-fixes/parameters.js';
 import duplicates from '../site-fixes/duplicates.js';
 import cycles from '../site-fixes/cycles.js';
-import exportsFix from '../site-fixes/exports.js';
 import unusedBindings from '../site-fixes/unused-bindings.js';
 import strayConsole from '../site-fixes/stray-console.js';
 import deprecatedApis from '../site-fixes/deprecated-apis.js';
+import { strictnessPreview } from '../quality/tsconfig-strict.js';
 import type { Finding, FindingFix, FixChange, LoadedFile, SiteFixBuilder } from '../../shared/types.js';
 import type { ModuleCreatingFix } from '../types/created-module.js';
 import type { JumpRemovingEdit } from '../types/site-fix-edits.js';
@@ -45,7 +45,6 @@ const builderRegistries: readonly Record<string, SiteFixBuilder>[] = [
   parameters,
   duplicates,
   cycles,
-  exportsFix,
   unusedBindings,
   strayConsole,
   deprecatedApis,
@@ -207,20 +206,27 @@ function buildFix(
   load: ProjectLoad,
   { comments = true }: SiteFixOptions = {},
 ): FindingFix | undefined {
+  if (typeof finding.file !== 'string') return;
   const build = buildersByRule().get(finding.ruleId);
-  if (!build || typeof finding.file !== 'string') return;
-  const input = builderInputFor(finding, load);
-  if (!input) return;
-  const result: ModuleCreatingFix | undefined = build(input);
-  if (!result) return;
+  const input = build ? builderInputFor(finding, load) : undefined;
+  let entry = input?.entry;
+  let result: ModuleCreatingFix | undefined;
+  if (input && build) {
+    result = build(input);
+  } else if (finding.ruleId === 'tsconfig-strict-disabled' && finding.file === 'tsconfig.json' && load.projectRoot) {
+    if (!fs.lstatSync(path.join(load.projectRoot, finding.file)).isFile()) return;
+    entry = load(finding.file) ?? undefined;
+    if (entry) result = strictnessPreview(finding, load.projectRoot, entry);
+  }
+  if (!entry || !result) return;
   const collected = collectChanges({
     finding,
     file: finding.file,
     load,
     result,
-    comments,
-    entry: input.entry,
-    offset: input.offset,
+    comments: Boolean(input) && comments,
+    entry,
+    offset: input?.offset ?? 0,
   });
   if (!collected) return;
   const { changes, commentRow } = collected;

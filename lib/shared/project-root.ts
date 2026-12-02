@@ -36,4 +36,15 @@ function isTempRoot(directory: string): boolean {
   return realDirectory(directory) === realTemporaryDirectory();
 }
 
-export { isTempRoot, safeExists };
+// Keep a named symlink under the base. Compare real parent directories only when the
+// base and file use different spellings, such as a symlinked macOS temporary root.
+function relativeToBase(base: string, file: string): string {
+  let relativeFile = path.relative(base, file);
+  if (relativeFile.startsWith('..') || path.isAbsolute(relativeFile)) {
+    const realFileParent = realDirectory(path.dirname(file));
+    relativeFile = path.relative(realDirectory(base), path.join(realFileParent, path.basename(file)));
+  }
+  return relativeFile.split(path.sep).join('/');
+}
+
+export { isTempRoot, relativeToBase, safeExists };

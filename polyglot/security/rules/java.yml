@@ -15,3 +15,43 @@ rule:
     - pattern: $STMT.executeQuery($LEFT + $RIGHT)
     - pattern: $STMT.executeUpdate($LEFT + $RIGHT)
     - pattern: $STMT.execute($LEFT + $RIGHT)
+---
+id: java-objectinputstream-request-deserialization
+language: Java
+severity: warning
+message: A Java object stream reads a serialized object directly from a servlet request body. Review the input format and deserialization boundary.
+rule:
+  all:
+    - pattern: $READER.readObject()
+    - inside:
+        any: [{ kind: expression_statement }, { kind: return_statement }]
+        follows:
+          pattern:
+            context: 'class Example { void read() { ObjectInputStream $READER = new ObjectInputStream($REQUEST.getInputStream()); } }'
+            selector: local_variable_declaration
+    - inside:
+        kind: method_declaration
+        stopBy: end
+        has:
+          kind: formal_parameters
+          has:
+            pattern:
+              context: 'class Example { void read(HttpServletRequest $REQUEST) {} }'
+              selector: formal_parameter
+    - inside:
+        kind: program
+        stopBy: end
+        all:
+          - has: { pattern: 'import java.io.ObjectInputStream;', stopBy: end }
+          - has:
+              stopBy: end
+              any:
+                - pattern: 'import jakarta.servlet.http.HttpServletRequest;'
+                - pattern: 'import javax.servlet.http.HttpServletRequest;'
+          - not:
+              has:
+                any:
+                  - kind: class_declaration
+                  - kind: interface_declaration
+                stopBy: end
+                has: { field: name, regex: '^(ObjectInputStream|HttpServletRequest)$' }

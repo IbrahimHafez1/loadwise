@@ -8,7 +8,7 @@ const usage = `Usage:
 
 Specialist commands
   loadwise perf db [options]               Inspect a live database
-  loadwise perf traces <trace.json>        Find repeated queries in an OTLP trace
+  loadwise perf traces <trace.json>        Find repeated queries in a trace export
   loadwise perf plan <explain.json>        Inspect a query plan
   loadwise perf polyglot <paths...>        Check non-JavaScript source files
   loadwise perf agent init [options]       Set up a coding agent
@@ -44,7 +44,7 @@ Source checks use the TypeScript 7 native compiler when it is installed and acce
 --schema reads a snapshot written by db --schema-snapshot; it refines index checks with table sizes and measured round trips.
 Migration and API contract checks moved to loadwise rel migrations and loadwise rel contracts; the perf names still work.
 Only the db command connects to a database. Every other command works from files alone.
-The traces command reads one OTLP/JSON export. Its threshold counts sibling DB spans.
+The traces command reads one OTLP, Jaeger, or Zipkin JSON export. Its threshold counts sibling DB spans.
 Exit codes: 0 passed, 1 findings meeting the exit threshold, 2 invalid input or configuration.`;
 
 export function readJsonFile(filename: string, label: string): unknown {
@@ -76,3 +76,5 @@ export function showHelp(text: string = usage): number {
   console.log(text);
   return 0;
 }
+
+export { usage as performanceUsage };

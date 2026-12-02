@@ -8,8 +8,8 @@ const examples: RuleExamples = {
     'Limit attempts per IP and per account; a gateway or proxy limit also counts.',
   ],
   'bcrypt-low-cost': [
-    'const hash = await bcrypt.hash(password, 12);',
-    'Use a cost of 10 or higher; 12 is a common choice. Measure the hashing time on your hardware and raise the cost while a login stays fast enough.',
+    'const hash = await bcrypt.hash(password, authPolicy.bcryptCost);',
+    'Set authPolicy.bcryptCost to a value that meets your configured minimum (10 by default). Measure hashing time on your hardware before raising the cost.',
   ],
   'hardcoded-secret': [
     "const secret = process.env.JWT_SECRET;\nif (!secret) throw new Error('JWT_SECRET is not set');\nconst token = jwt.sign(payload, secret, { expiresIn: '15m' });",

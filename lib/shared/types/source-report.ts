@@ -2,9 +2,12 @@ import type { ScanResult } from '../types.js';
 import type { BaselineRunOptions } from './baseline.js';
 import type { LoadwiseSettings } from './settings.js';
 import type * as ChangedLinesModule from '../../performance/cli/changed-lines.js';
+import type { DependencyCoverage } from '../../security/types/lockfile.js';
 
 /** A source checker's scan result as the shared report prints it. */
 export interface SourceReportResult extends ScanResult {
+  scannedPackages?: number;
+  dependencyCoverage?: DependencyCoverage;
   contextualFindingCount?: number;
   contractFindingCount?: number;
   baselineHidden?: number;

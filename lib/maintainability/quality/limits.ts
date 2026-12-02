@@ -20,6 +20,7 @@ export function configuredLimits(settings: LoadwiseSettings, root: string, legac
       maxClassLines: option('large-class', 'maxLines'),
       maxDepth: option('deep-control-flow', 'maxDepth'),
       maxComplexity: option('high-branch-complexity', 'maxComplexity'),
+      minDuplicateNodes: option('duplicate-implementation', 'minNodes'),
     };
   };
 }

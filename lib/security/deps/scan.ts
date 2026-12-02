@@ -2,10 +2,10 @@
 // package@version.
 import path from 'node:path';
 import { findLockfile, readLockfilePackages, manifestLocation } from './lockfiles.js';
-import { findVulnerabilities } from './osv.js';
+import { findVulnerabilities, packageKey } from './osv.js';
 import { severityLevel, highestSeverity, fixedVersion, advisoryGroups } from './advisory.js';
 import type { Finding } from '../../shared/types.js';
-import type { Lockfile, LockfilePackage } from '../types/lockfile.js';
+import type { DependencyCoverage, Lockfile, LockfilePackage } from '../types/lockfile.js';
 import type { OsvVulnerability, VulnerabilityLookupOptions } from '../types/osv-vulnerability.js';
 
 const ruleId = 'dependency-known-vulnerability';
@@ -21,11 +21,17 @@ const overrideHints: Record<string, (name: string, fixed: string) => string> = {
 };
 
 function fixAdvice(
-  { name, direct, declarations, patched }: LockfilePackage,
+  { name, direct, declarations, patched, productionReachability }: LockfilePackage,
   aliases: string[],
   fixed: string | undefined,
   { manager, filename }: Lockfile,
 ) {
+  if (productionReachability === 'unknown') {
+    const recommendation = fixed
+      ? `Review whether to update ${name} to the fixed release ${fixed}.`
+      : 'Review the advisory and the lockfile before replacing or removing the package.';
+    return `Production reachability is unknown. ${recommendation}`;
+  }
   if (patched)
     return 'Patched via Yarn patch: protocol; confirm whether the local patch already remediates this advisory before replacing or updating the dependency.';
   if (!fixed)
@@ -68,7 +74,7 @@ function buildFinding(
   }));
   const severity = highestSeverity(advisories.map((advisory) => advisory.severity));
   const impactLevel = highestSeverity(advisories.map((advisory) => advisory.severity ?? 'medium'));
-  const fixed = fixedVersion(vulnerabilities, entry.name, entry.version);
+  const fixed = fixedVersion(vulnerabilities, entry.name, entry.version, entry.ecosystem);
   const aliases = [...new Set(entry.declarations.map(({ name }) => name).filter((name) => name !== entry.name))];
   const location = (entry.direct && manifestLocation(entry.declarations)) || {
     file: lockfile.filename,
@@ -90,6 +96,8 @@ function buildFinding(
       version: entry.version,
       direct: entry.direct,
       dev: entry.dev,
+      ...(entry.ecosystem && { ecosystem: entry.ecosystem }),
+      ...(entry.productionReachability && { productionReachability: entry.productionReachability }),
       ...(entry.patched && { patched: true }),
       ...(aliases.length && { aliases }),
     },
@@ -109,18 +117,40 @@ async function scanDependencies(directory: string, options?: VulnerabilityLookup
   const lockfile = findLockfile(directory);
   if (!lockfile)
     throw new Error(
-      `No package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml or yarn.lock found in ${directory} or above it.`,
+      `No package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock, deno.lock, bun.lock or Cargo.lock found in ${directory} or above it.`,
     );
-  const packages: LockfilePackage[] = readLockfilePackages(lockfile);
+  let skippedIdentities = 0;
+  const packages = readLockfilePackages(lockfile, (count) => (skippedIdentities += count));
   const vulnerable = await findVulnerabilities(packages, options);
   const findings = packages
     .flatMap((entry) => {
-      const vulnerabilities = vulnerable.get(`${entry.name}@${entry.version}`);
+      const vulnerabilities = vulnerable.get(packageKey(entry));
       return vulnerabilities ? [buildFinding(entry, vulnerabilities, lockfile)] : [];
     })
     .sort((left, right) => left.file.localeCompare(right.file) || left.line - right.line);
-  return { scannedFiles: 1, scannedPackages: packages.length, findings };
+  return {
+    scannedFiles: 1,
+    scannedPackages: packages.length,
+    dependencyCoverage: {
+      lockfile: lockfile.filename,
+      manager: lockfile.manager,
+      skippedIdentities,
+    } satisfies DependencyCoverage,
+    findings,
+  };
+}
+
+function incompleteDependencyCoverage(
+  { dependencyCoverage, scannedPackages }: { dependencyCoverage?: DependencyCoverage; scannedPackages?: number },
+  requireEveryIdentity = false,
+): string | undefined {
+  if (!dependencyCoverage) return;
+  const skipped = dependencyCoverage.skippedIdentities;
+  if (skipped === 0) return;
+  if (scannedPackages === 0) return `none of the package identities in ${dependencyCoverage.lockfile} could be checked`;
+  if (requireEveryIdentity)
+    return `the dependency scan skipped ${skipped} ${skipped === 1 ? 'identity' : 'identities'} in ${dependencyCoverage.lockfile}`;
 }
 
 export const hasLockfile = (directory: string) => Boolean(findLockfile(directory));
-export { scanDependencies };
+export { scanDependencies, incompleteDependencyCoverage };

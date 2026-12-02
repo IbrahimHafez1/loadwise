@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`Command::new("sh")` or `Command::new("bash")` spawns a shell. Invoke the executable directly with `.arg()`.
+`Command::new("sh")` or `Command::new("bash")` selects a shell. The rule also recognizes a literal shell path paired with command mode in an immediate `.arg()` or `.args()` call, including Windows Command Prompt and PowerShell. Invoke the target executable directly with `.arg()`.
 
 ## Configuration
 

@@ -47,6 +47,22 @@ Run `loadwise check --help` for scan options and `loadwise fix --help` for edit 
 
 **Memory.** On large projects the checkers run with a larger Node memory limit, 60% of the machine's memory, at least 4096 MB and at most 16384 MB (never below Node's own default). A `--max-old-space-size` you set in `NODE_OPTIONS` is never overridden. Direct `loadwise perf`, `loadwise sec` and `loadwise maint` runs re-launch once to apply the limit. If a checker still runs out of memory, `check` names it and the limit it had, tells you to raise it with `NODE_OPTIONS=--max-old-space-size=<megabytes>`, and exits 2. The native engine (`--engine native`) uses much less memory on most projects.
 
+## Shell completion
+
+Generate a script for Bash or PowerShell 7, then load it into the current session. The completions are registered for the `loadwise` command when it is available on your PATH.
+
+```bash
+loadwise completion bash > loadwise-completion.bash
+source ./loadwise-completion.bash
+```
+
+```powershell
+loadwise completion powershell > loadwise-completion.ps1
+. ./loadwise-completion.ps1
+```
+
+Use Tab after a command or option. For example, `loadwise check --cha` suggests `--changed-since` and `loadwise fix --only re` suggests `rel` and `reliability`. File and directory suggestions use the shell's local path completion. Generate the script again after upgrading Loadwise to pick up changes to commands and options.
+
 ## Fixes
 
 ```bash
@@ -58,6 +74,14 @@ npx loadwise fix --all --dry-run                  # preview even edits marked fo
 ```
 
 A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
+
+Use `loadwise fix --patch > preview.diff` to export the preview as a Git patch. Redirect stdout to a file or pipe when using `--patch`. Select reviewed edits with `--all` or an explicit `--id`. From the checked directory, verify it with `git apply --check preview.diff`. On the same source revision, applying the patch yields the same file bytes as a fix with the same selection and comment options and `--no-format`. For example, compare `loadwise fix --only perf --patch > preview.diff` with `loadwise fix --only perf --apply --no-format`. Patch export skips project formatting, and any diagnostics go to stderr.
+
+Add `--record-reversal` to an applied fix to save the exact evidence needed for reversal. This opt-in records the original text from the first edit through the last edit in each updated file before publishing any edits. The saved text can include unchanged content between edits. The completed fix prints a run ID. Run `loadwise fix --reverse <run-id> [directory]` to preview the inverse and add `--apply` to confirm. Each target must match its recorded postimage. A modified target, missing file, or incomplete receipt blocks the entire operation. Generated files are removed only when their contents still match.
+
+If a recorded apply or reversal is interrupted, run `loadwise agent history` from the project directory to find its run ID and state, then preview the same reversal command. While the receipt state is `applying`, history lists the intended edits under `planned`. Recovery skips files already in their exact original state and refuses files that match neither recorded state. A successful reversal marks the receipt complete.
+
+The Python debugger pilot accepts `loadwise fix --polyglot-preview <sha256> --id <finding-id>`. Save the SHA-256 of the exact UTF-8 file bytes alongside the ID from a maintainability check. The command can preview replacing a lone `breakpoint()` with `pass` in a small module containing just one zero-argument function. It honors workspace and changed-line selections and checks the file and replacement with the same optional ast-grep parser. The pilot only previews the edit. Review whether the debugger or a custom breakpoint hook is intentional before editing.
 
 Use the same directory, project configuration, workspace, and changed-line selection when going from a scan to a fix:
 

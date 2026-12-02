@@ -154,3 +154,144 @@ constraints:
   ERR:
     not:
       regex: '^_$'
+
+---
+id: go-sql-rows-leaked
+language: Go
+severity: warning
+ignores: ['**/*_test.go']
+message: This database/sql Rows iterator returns successfully before exhaustion without closing. Defer Rows.Close after checking the query error.
+rule:
+  all:
+    - pattern: $ROWS, $ERROR := $DB.$QUERY($$$ARGS)
+    - inside:
+        stopBy: end
+        pattern:
+          context: |
+            func check() {
+              $ROWS, $ERROR := $DB.$QUERY($$$ARGS)
+              if $ERROR != nil { return $FAILURE, $ERROR }
+              for $ROWS.Next() { return $SUCCESS, nil }
+              $$$TAIL
+            }
+          selector: block
+    - inside:
+        kind: function_declaration
+        stopBy: { kind: func_literal }
+        has:
+          field: parameters
+          has:
+            kind: parameter_declaration
+            all:
+              - has: { field: name, pattern: $DB }
+              - has: { field: type, regex: '^\*sql\.(DB|Tx|Conn)$' }
+        not:
+          has:
+            field: body
+            has:
+              stopBy: { kind: func_literal }
+              any:
+                - kind: var_spec
+                  has: { field: name, pattern: $DB }
+                - kind: type_switch_statement
+                  has:
+                    field: alias
+                    has: { kind: identifier, pattern: $DB }
+                - any: [{ kind: short_var_declaration }, { kind: range_clause }, { kind: receive_statement }]
+                  has:
+                    field: left
+                    has: { kind: identifier, pattern: $DB }
+    - inside:
+        kind: source_file
+        stopBy: end
+        has: { kind: import_spec, regex: '^"database/sql"$', stopBy: end }
+constraints:
+  QUERY: { regex: '^Query(Context)?$' }
+  SUCCESS: { regex: '^(true|false)$' }
+
+---
+id: go-sql-rows-unchecked-err
+language: Go
+severity: warning
+ignores: ['**/*_test.go']
+message: This database/sql Rows loop returns success without checking Rows.Err. An iteration error can otherwise look like normal exhaustion and return incomplete results.
+rule:
+  all:
+    - pattern: $ROWS, $ERROR := $DB.$QUERY($$$ARGS)
+    - inside:
+        stopBy: end
+        all:
+          - pattern:
+              context: |
+                func check() {
+                  $ROWS, $ERROR := $DB.$QUERY($$$ARGS)
+                  if $ERROR != nil { return $FAILURE, $ERROR }
+                  $$$BEFORE
+                  for $ROWS.Next() { $$$ITERATION }
+                  return $RESULT, nil
+                }
+              selector: block
+          - not:
+              has:
+                stopBy: end
+                any:
+                  - pattern: $ROWS.Err()
+                  - pattern: return $ROWS, nil
+                  - kind: for_statement
+                    has:
+                      field: body
+                      has:
+                        stopBy: end
+                        any: [{ kind: return_statement }, { kind: break_statement }, { kind: goto_statement }]
+                  - kind: call_expression
+                    has:
+                      field: arguments
+                      has: { kind: identifier, pattern: $ROWS }
+                  - kind: assignment_statement
+                    has:
+                      field: left
+                      has: { kind: identifier, pattern: $ROWS }
+                  - any: [{ kind: assignment_statement }, { kind: short_var_declaration }]
+                    has:
+                      field: right
+                      has: { kind: identifier, pattern: $ROWS }
+                  - any: [{ kind: assignment_statement }, { kind: short_var_declaration }, { kind: return_statement }]
+                    has:
+                      stopBy: end
+                      kind: literal_element
+                      has: { kind: identifier, pattern: $ROWS }
+                      not:
+                        inside: { kind: keyed_element, field: key }
+    - inside:
+        kind: function_declaration
+        stopBy: { kind: func_literal }
+        has:
+          field: parameters
+          has:
+            kind: parameter_declaration
+            all:
+              - has: { field: name, pattern: $DB }
+              - has: { field: type, regex: '^\*sql\.(DB|Tx|Conn)$' }
+        not:
+          has:
+            field: body
+            has:
+              stopBy: { kind: func_literal }
+              any:
+                - kind: var_spec
+                  has: { field: name, pattern: $DB }
+                - kind: type_switch_statement
+                  has:
+                    field: alias
+                    has: { kind: identifier, pattern: $DB }
+                - any: [{ kind: short_var_declaration }, { kind: range_clause }, { kind: receive_statement }]
+                  has:
+                    field: left
+                    has: { kind: identifier, pattern: $DB }
+    - inside:
+        kind: source_file
+        stopBy: end
+        has: { kind: import_spec, regex: '^"database/sql"$', stopBy: end }
+constraints:
+  QUERY: { regex: '^Query(Context)?$' }
+  RESULT: { kind: identifier }

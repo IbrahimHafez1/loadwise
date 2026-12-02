@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { currentText } from '../shared/fix/read-fix-text.js';
 import { errorMessage } from '../shared/system/error-code.js';
-import { isChangeApplied, locateChange } from './apply-fix.js';
+import { combineNamedImportAdditions, isChangeApplied, locateChange } from './apply-fix.js';
 import type { CreateFile, Range, TextDocumentEdit, TextEdit, WorkspaceEdit } from 'vscode-languageserver';
 import type { EditorDocument } from './editor-document.js';
 import type { PublishedFinding, WorkspaceFix } from './diagnostics.js';
@@ -38,6 +38,7 @@ interface ReplaceOperation {
   key: string;
   version: number | null;
   text: string;
+  before: string;
   create?: undefined;
   firstRow: number;
   lastRow: number;
@@ -59,7 +60,7 @@ export type FixEditResult = (FixEdit & { error?: undefined }) | { error: string;
 /** The rows a fix already claimed in one file. */
 interface ClaimedFile {
   created: boolean;
-  rows: [number, number][];
+  rows: ReplaceOperation[];
 }
 
 const staleFixMessage = 'The code changed since the last scan. Save the file to rescan, then try again.';
@@ -106,6 +107,7 @@ function planReplace(change: WorkspaceFix['changes'][number], workspace: FixWork
     lastRow,
     range,
     text: change.after.split(/\r?\n/).join(document.eol),
+    before: change.before,
   };
   return { operations: [operation] };
 }
@@ -207,7 +209,9 @@ function overlaps(claimed: ReadonlyMap<string, ClaimedFile>, operation: FixOpera
   const taken = claimed.get(operation.key);
   if (!taken) return false;
   if (operation.create || taken.created) return true;
-  return taken.rows.some(([first, last]) => operation.firstRow <= last && first <= operation.lastRow);
+  return taken.rows.some(
+    (previous) => operation.firstRow <= previous.lastRow && previous.firstRow <= operation.lastRow,
+  );
 }
 
 function claim(claimed: Map<string, ClaimedFile>, operation: FixOperation): void {
@@ -217,7 +221,20 @@ function claim(claimed: Map<string, ClaimedFile>, operation: FixOperation): void
     claimed.set(operation.key, taken);
   }
   if (operation.create) taken.created = true;
-  else taken.rows.push([operation.firstRow, operation.lastRow]);
+  else taken.rows.push(operation);
+}
+
+function sharedImport(claimed: ReadonlyMap<string, ClaimedFile>, operation: FixOperation) {
+  if (operation.create || operation.firstRow !== operation.lastRow) return;
+  const previous = claimed
+    .get(operation.key)
+    ?.rows.find(
+      (row) =>
+        row.firstRow === operation.firstRow && row.lastRow === operation.lastRow && row.before === operation.before,
+    );
+  if (!previous) return;
+  const text = combineNamedImportAdditions(operation.before, previous.text, operation.text);
+  if (text !== undefined) return { previous, text };
 }
 
 // Identical rewrites can come from several findings. Any request for review applies to the shared
@@ -247,9 +264,23 @@ function fixAllEdit(
   let applied = 0;
   for (const fix of fixes) {
     const plan = planFix(fix, workspace);
-    if (plan.operations === undefined || plan.operations.some((operation) => overlaps(claimed, operation))) continue;
-    for (const operation of plan.operations) claim(claimed, operation);
-    operations.push(...plan.operations);
+    if (plan.operations === undefined) continue;
+    const additions: FixOperation[] = [];
+    const merged = new Map<ReplaceOperation, string>();
+    for (const operation of plan.operations) {
+      if (!overlaps(claimed, operation)) {
+        additions.push(operation);
+        continue;
+      }
+      const update = sharedImport(claimed, operation);
+      if (!update) break;
+      merged.set(update.previous, update.text);
+    }
+    // A later statement conflict must also discard the tentative import addition.
+    if (additions.length + merged.size !== plan.operations.length) continue;
+    for (const [previous, text] of merged) previous.text = text;
+    for (const operation of additions) claim(claimed, operation);
+    operations.push(...additions);
     applied++;
   }
   return { ...workspaceEdit(operations, workspace), applied, skipped: fixes.length - applied };
