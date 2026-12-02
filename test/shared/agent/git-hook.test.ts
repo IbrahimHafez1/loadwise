@@ -221,6 +221,46 @@ test('a temporary hooks path leaves Husky and Lefthook routing intact in a linke
   assert.equal(git(linked, 'config', '--get', 'core.hooksPath').trim(), '.husky/_');
 });
 
+test('nested linked Git checks cover root hook paths and distinguish repository config rollback', (context) => {
+  const { root } = repository(context);
+  fs.mkdirSync(path.join(root, 'nested'));
+  fs.writeFileSync(path.join(root, 'nested', 'package.json'), '{}');
+  git(root, 'add', '.');
+  const commit = (message: string) =>
+    git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message);
+  commit('trusted checkout');
+  const trusted = git(root, 'rev-parse', 'HEAD').trim();
+  const linked = tempDirectory(context, 'loadwise-docs-linked-');
+  git(root, 'worktree', 'add', '--detach', linked, trusted);
+  const nested = path.join(linked, 'nested');
+  fs.mkdirSync(path.join(root, '.loadwise-hooks'));
+  fs.writeFileSync(path.join(root, '.loadwise-hooks', 'pre-commit'), '# inert verification fixture\n');
+  git(root, 'add', '-f', '--', '.loadwise-hooks/pre-commit');
+  commit('root hook path in target tree');
+  const target = git(root, 'rev-parse', 'HEAD').trim();
+  assert.equal(git(nested, 'ls-tree', '-r', '--name-only', target, '--', '.loadwise-hooks').trim(), '');
+  const rootHookPaths = (revision: string) =>
+    git(nested, 'ls-tree', '-r', '--name-only', '--full-tree', revision, '--', '.loadwise-hooks').trim();
+  assert.equal(rootHookPaths(target), '.loadwise-hooks/pre-commit');
+  assert.equal(rootHookPaths(trusted), '');
+
+  git(root, 'config', '--local', 'core.hooksPath', '.shared-hooks');
+  assert.equal(git(nested, 'config', '--get', 'core.hooksPath').trim(), '.shared-hooks');
+  git(root, 'config', '--local', 'extensions.worktreeConfig', 'true');
+  git(nested, 'config', '--worktree', 'core.hooksPath', '.loadwise-hooks');
+  assert.equal(git(nested, 'config', '--get', 'core.hooksPath').trim(), '.loadwise-hooks');
+  assert.equal(git(root, 'config', '--get', 'core.hooksPath').trim(), '.shared-hooks');
+  const configScopes = (checkout: string) => git(checkout, 'config', '--show-scope', '--name-only', '--list');
+  assert.match(configScopes(nested), /^worktree\s+core\.hookspath$/m);
+  git(nested, 'config', '--worktree', '--unset', 'core.hooksPath');
+  assert.equal(git(nested, 'config', '--get', 'core.hooksPath').trim(), '.shared-hooks');
+  assert.equal(git(root, 'config', '--local', '--get', 'extensions.worktreeConfig').trim(), 'true');
+  assert.doesNotMatch(configScopes(nested), /^worktree\s+/m);
+  assert.doesNotMatch(configScopes(root), /^worktree\s+/m);
+  git(root, 'config', '--local', '--unset', 'extensions.worktreeConfig');
+  assert.equal(git(nested, 'config', '--get', 'core.hooksPath').trim(), '.shared-hooks');
+});
+
 test('a primary checkout with a separate Git directory keeps the outside-root refusal', (context) => {
   const checkout = tempDirectory(context, 'loadwise-separate-checkout-');
   const gitDir = tempDirectory(context, 'loadwise-separate-gitdir-');
