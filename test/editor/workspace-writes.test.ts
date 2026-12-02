@@ -92,6 +92,52 @@ test('retained diagnostics withhold ambiguous duplicate lines on insertion and d
   }
 });
 
+test('an alternate dependency directory spelling is ignored only on an equivalent filesystem path', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  fs.mkdirSync(path.join(root, 'node_modules'));
+  const alternate = path.join(root, 'NODE_MODULES');
+  const aliases = fs.existsSync(alternate);
+  if (!aliases) fs.mkdirSync(alternate);
+  assert.equal(classifyChange(root, path.join(alternate, 'demo.ts')), aliases ? 'ignored' : 'source');
+  assert.equal(classifyChange(root, path.join(root, 'node_modules', 'demo.ts')), 'ignored');
+  const config = path.join(root, 'tsconfig.json');
+  const upperConfig = path.join(root, 'TSCONFIG.JSON');
+  fs.writeFileSync(config, '{}');
+  if (!aliases) {
+    assert.equal(classifyChange(root, upperConfig, '', true), 'ignored');
+  }
+  fs.unlinkSync(config);
+  assert.equal(classifyChange(root, upperConfig, '', true), aliases ? 'config' : 'ignored');
+});
+
+test('a deleted config spelling is ignored when the directory holds no evidence of case folding', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), '', true), 'ignored');
+});
+
+test('a separately listed alias symlink is not evidence of case folding', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  fs.writeFileSync(path.join(root, 'README'), 'x');
+  try {
+    fs.symlinkSync(path.join(root, 'README'), path.join(root, 'readme'), 'file');
+  } catch {
+    return; // Case-folding filesystem or no symlink rights: the alias cannot exist.
+  }
+  assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), '', true), 'ignored');
+});
+
+test('a separately listed alias symlink is not the configured project file', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const configured = path.join(root, 'tsconfig.json');
+  fs.writeFileSync(configured, '{}');
+  try {
+    fs.symlinkSync(configured, path.join(root, 'TSCONFIG.JSON'), 'file');
+  } catch {
+    return; // Case-folding filesystem or no symlink rights: the alias cannot exist.
+  }
+  assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), 'tsconfig.json'), 'ignored');
+});
+
 test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
   const root = tempDirectory(context, 'loadwise-related-');
   const filename = path.join(root, 'orders.ts');

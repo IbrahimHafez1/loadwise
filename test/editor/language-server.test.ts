@@ -561,6 +561,30 @@ test(
   },
 );
 
+test('alternate configuration casing restarts the watcher on case-insensitive filesystems', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'src/app.ts': 'run();' });
+  const insensitive = fs.existsSync(path.join(workspace.root, 'TSCONFIG.JSON'));
+  if (!insensitive) fs.writeFileSync(path.join(workspace.root, 'TSCONFIG.JSON'), '{}');
+  const client = await startServer(context, workspace);
+  const watcherStarts = () =>
+    runLog(workspace)
+      .split('\n')
+      .filter((line) => line.includes('--watch')).length;
+  await until(() => watcherStarts() === 1, 'initial watcher');
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(workspace, 'TSCONFIG.JSON'), type: 2 }],
+  });
+  if (insensitive) {
+    await until(() => watcherStarts() === 2, 'watcher restarted by the equivalent config spelling');
+  } else {
+    const uri = fileUri(workspace, 'src/app.ts');
+    writeReport(workspace, 'maint.json', [finding('src/app.ts', 'deep-nesting')]);
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
+    await until(() => codes(client.diagnostics.get(uri)).includes('deep-nesting'), 'source rescan completed');
+    assert.equal(watcherStarts(), 1);
+  }
+});
+
 function runLog(workspace: Workspace): string {
   try {
     return fs.readFileSync(path.join(workspace.reports, 'runs.log'), 'utf8');
