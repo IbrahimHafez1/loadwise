@@ -1,6 +1,6 @@
 // Password storage: fast unsalted hashes and bcrypt work factors that are cheap to brute-force.
-import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
+import { relativeToBase } from '../../shared/project-root.js';
 import {
   fileMentions,
   libraryInfo,
@@ -329,8 +329,7 @@ function checkBcryptCost(call: CallExpression, context: SecurityRuleContext) {
   const cost = literalCost(argument, context.checker);
   if (cost === undefined || underTestEnvironmentBranch(call)) return;
   const configDirectory = context.policy?.projectDirectory;
-  const relativeFile =
-    configDirectory && path.relative(configDirectory, context.sourceFile.fileName).split(path.sep).join('/');
+  const relativeFile = configDirectory && relativeToBase(configDirectory, context.sourceFile.fileName);
   const configuredMinimum = context.policy?.ruleOptions?.(bcryptCostRule, relativeFile)?.minCost;
   const minimumBcryptCost = typeof configuredMinimum === 'number' ? configuredMinimum : defaultMinimumBcryptCost;
   if (cost >= minimumBcryptCost) return;

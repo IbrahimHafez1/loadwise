@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -138,6 +139,35 @@ test('bcrypt cost uses the default, global configuration, and file override', (c
     assert.equal(example.code, 'const hash = await bcrypt.hash(password, authPolicy.bcryptCost);');
     assert.match(example.note, /Set authPolicy\.bcryptCost to a value that meets your configured minimum/);
   }
+});
+
+test('bcrypt file overrides match when the config directory and source use different spellings', (context) => {
+  const source = "import { genSalt } from 'bcrypt';\nvoid genSalt(12);";
+  const root = project(context, {
+    'actual/ordinary.ts': source,
+    'actual/strict.ts': source,
+    'actual/checker.json': JSON.stringify({
+      rules: { 'bcrypt-low-cost': { level: 'error', options: { minCost: 11 } } },
+      overrides: [{ files: ['strict.ts'], rules: { 'bcrypt-low-cost': { level: 'error', options: { minCost: 13 } } } }],
+    }),
+  });
+  try {
+    fs.symlinkSync(path.join(root, 'actual'), path.join(root, 'alias'), 'junction');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EPERM')
+      return context.skip('symlink creation is not permitted');
+    throw error;
+  }
+  const run = sec(root, 'actual/ordinary.ts', 'actual/strict.ts', '--loadwise-config', 'alias/checker.json', '--json');
+  assert.equal(run.code, 1, run.stderr || run.stdout);
+  assert.deepEqual(
+    JSON.parse(run.stdout).findings.map(({ file, ruleId, line }: { file: string; ruleId: string; line: number }) => [
+      path.basename(file),
+      ruleId,
+      line,
+    ]),
+    [['strict.ts', 'bcrypt-low-cost', 2]],
+  );
 });
 
 test('configuration rejects impossible bcrypt floors', (context) => {

@@ -3,6 +3,7 @@
 // whole configuration by making that one call.
 import fs from 'node:fs';
 import path from 'node:path';
+import { relativeToBase } from './project-root.js';
 import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
 import { createGlobMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
@@ -200,35 +201,12 @@ function loadConfig({ directory, explicit }: { directory: string; explicit?: str
   return { filename, directory: path.dirname(filename), config };
 }
 
-// Keeps the spelling the scanner passed (so a pattern naming a symlinked subdirectory matches);
-// only when the file is not under the base as spelled (a symlinked temp root such as macOS /var)
-// does it compare real locations.
-function relativeToBase(base: string, file: string): string {
-  let relativeFile = path.relative(base, file);
-  if (relativeFile.startsWith('..') || path.isAbsolute(relativeFile))
-    relativeFile = path.relative(realDirectory(base), realParent(file));
-  return relativeFile.split(path.sep).join('/');
-}
-
 function levelOf(setting: RuleSetting | undefined): string | undefined {
   return typeof setting === 'object' ? setting.level : setting;
 }
 
 function optionsOf(setting: RuleSetting | undefined): RuleOptions | undefined {
   return typeof setting === 'object' ? setting.options : undefined;
-}
-
-function realDirectory(directory: string): string {
-  try {
-    return fs.realpathSync.native(directory);
-  } catch {
-    return directory;
-  }
-}
-
-// Resolves symlinks in the parent only, so a symlinked file keeps its own name.
-function realParent(file: string): string {
-  return path.join(realDirectory(path.dirname(file)), path.basename(file));
 }
 
 // What a checker needs from the config: its policy section, plus the filters that apply to its
