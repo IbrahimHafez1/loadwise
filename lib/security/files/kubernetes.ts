@@ -61,20 +61,7 @@ function checkKubernetes(text: string): { findings: FileFinding[]; skipReason?: 
   const findings: FileFinding[] = [];
   let needsRendering = false;
   let hasInvalidDocument = false;
-  function visit(node: unknown) {
-    const kind = mapValue(node, 'kind');
-    const version = mapValue(node, 'apiVersion');
-    if (isTemplatedValue(kind) || isTemplatedValue(version)) needsRendering = true;
-    if (typeof kind !== 'string' || typeof version !== 'string') return;
-    if (kind === 'List' && version === 'v1') {
-      const items = at(node, ['items']);
-      if (isSeq(items)) for (const item of items.items) visit(item);
-      return;
-    }
-    if (!Object.hasOwn(workloadPath, kind)) return;
-    const definition = workloadPath[kind];
-    if (version !== (definition.group ? definition.group + '/v1' : 'v1')) return;
-    const pod = at(node, definition.path);
+  function inspectPod(pod: unknown, kind: string): void {
     for (const group of containers) {
       const entries = at(pod, [group]);
       if (!isSeq(entries)) continue;
@@ -93,6 +80,21 @@ function checkKubernetes(text: string): { findings: FileFinding[]; skipReason?: 
         });
       }
     }
+  }
+  function visit(node: unknown) {
+    const kind = mapValue(node, 'kind');
+    const version = mapValue(node, 'apiVersion');
+    if (isTemplatedValue(kind) || isTemplatedValue(version)) needsRendering = true;
+    if (typeof kind !== 'string' || typeof version !== 'string') return;
+    if (kind === 'List' && version === 'v1') {
+      const items = at(node, ['items']);
+      if (isSeq(items)) for (const item of items.items) visit(item);
+      return;
+    }
+    if (!Object.hasOwn(workloadPath, kind)) return;
+    const definition = workloadPath[kind];
+    if (version !== (definition.group ? definition.group + '/v1' : 'v1')) return;
+    inspectPod(at(node, definition.path), kind);
   }
   for (const document of documents) {
     const templated = mayContainTemplate && hasUnrenderedHelmMap(document, text);
