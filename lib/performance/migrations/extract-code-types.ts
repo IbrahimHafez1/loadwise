@@ -92,6 +92,7 @@ export interface Scope {
   helpers: UpTarget[];
   transactionScope?: number;
   transactionConnectionScope?: number;
+  transactionAncestorScopes?: readonly number[];
 }
 
 /**

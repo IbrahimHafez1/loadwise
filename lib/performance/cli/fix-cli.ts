@@ -237,7 +237,7 @@ async function applyFixes(
     format,
   }: AllFixOptions = {},
 ): Promise<number> {
-  if (findings.length || withheld.length) await loadBuilders();
+  if ((findings.length || withheld.length) && !(await loadBuilders())) return 2;
   attachSiteFixes(findings);
   withoutComments(findings, comments);
   const tracker = createWriteTracker();

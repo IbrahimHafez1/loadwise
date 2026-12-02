@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { testFiles } from '../../scripts/test-files.js';
 import { createGlobMatcher, globExpression } from '../../lib/shared/system/glob.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
@@ -15,7 +16,12 @@ const notRunByTestScript = new Set([
 ]);
 
 // Folders the tsconfig excludes hold fixture sources, not tests; fixture projects may install node_modules.
-const skippedFolders = new Set(['node_modules', 'test/performance/fixtures', 'test/performance/integration/orms']);
+const skippedFolders = new Set([
+  'node_modules',
+  'bench/recall/cases',
+  'test/performance/fixtures',
+  'test/performance/integration/orms',
+]);
 
 function testSources(folder: string): string[] {
   const sources: string[] = [];
@@ -29,7 +35,7 @@ function testSources(folder: string): string[] {
 }
 
 const runnerGlobs = testFiles.map((glob) => ({ glob, expression: globExpression(glob) }));
-const compiledTests = testSources('test').map((source) => ({
+const compiledTests = ['test', 'bench'].flatMap(testSources).map((source) => ({
   source,
   compiled: `dist/${source.replace(/\.ts$/, '.js')}`,
 }));
@@ -47,6 +53,13 @@ test('every test file is run by a runner glob unless deliberately left out', () 
     [...notRunByTestScript].filter((source) => !unmatched.includes(source)),
     [],
   );
+});
+
+test('a discovered test is assigned to just one runner glob', () => {
+  const duplicate = compiledTests
+    .filter(({ compiled }) => runnerGlobs.filter(({ expression }) => expression.test(compiled)).length > 1)
+    .map(({ source }) => source);
+  assert.deepEqual(duplicate, []);
 });
 
 test('every runner glob matches an existing test file', () => {
@@ -86,11 +99,88 @@ function runnerFixture(context: TestContext) {
 
 test('the runner executes fixtures from every glob when invoked through a directory link', (context) => {
   const { fixtures, runTests } = runnerFixture(context);
-  const run = runTests();
+  const run = runTests('--test-concurrency', '1');
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);
   for (const { glob, name } of fixtures) {
     assert.match(run.stdout, new RegExp(`^ok \\d+ - ${name}$`, 'm'), glob);
+  }
+});
+
+test('explicit files bypass suite discovery and preserve separate Node option values', (context) => {
+  const { directory, fixtures, runTests } = runnerFixture(context);
+  fs.mkdirSync(path.join(directory, 'test', 'shared'), { recursive: true });
+  fs.writeFileSync(path.join(directory, 'test', 'manual-session.ts'), '');
+  fs.writeFileSync(path.join(directory, 'test', 'shared', 'unbuilt.test.ts'), '');
+  const selected = fixtures[0];
+  const run = runTests('--test-name-pattern', selected.name + '$', '--', selected.file);
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, new RegExp(`^ok \\d+ - ${selected.name}$`, 'm'));
+  assert.match(run.stdout, /^# tests 1$/m);
+});
+
+test('Node unhandled-rejection mode accepts separate and inline values before test files', (context) => {
+  const { fixtures, runTests } = runnerFixture(context);
+  const selected = fixtures[0];
+  for (const args of [
+    ['--unhandled-rejections', 'strict'],
+    ['--unhandled-rejections=strict', '--', selected.file],
+  ]) {
+    const run = runTests('--test-concurrency', '1', '--test-name-pattern', selected.name + '$', ...args);
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, new RegExp(`^ok \\d+ - ${selected.name}$`, 'm'));
+  }
+});
+
+test('explicit absolute and relative paths can be combined without the option separator', (context) => {
+  const { directory, fixtures, runTests } = runnerFixture(context);
+  const [absolute, relative] = fixtures;
+  const run = runTests(path.join(directory, absolute.file), relative.file);
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, new RegExp(`^ok \\d+ - ${absolute.name}$`, 'm'));
+  assert.match(run.stdout, new RegExp(`^ok \\d+ - ${relative.name}$`, 'm'));
+  assert.match(run.stdout, /^# tests 2$/m);
+});
+
+test('the runner explains child launch errors and termination signals', (context) => {
+  const { directory, fixtures } = runnerFixture(context);
+  const preload = path.join(directory, 'simulate-child-failure.mjs');
+  // Inject the child result in an isolated runner process so the control also works on Windows.
+  fs.writeFileSync(
+    preload,
+    `import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+childProcess.spawnSync = () => process.env.RUNNER_CHILD_FAILURE === 'signal'
+  ? { status: null, signal: 'SIGTERM' }
+  : { status: null, error: new Error('fixture could not spawn') };
+syncBuiltinESMExports();`,
+  );
+  for (const [failure, diagnostic] of [
+    ['launch', /Could not start the Node test runner: fixture could not spawn/],
+    ['signal', /The Node test runner terminated with signal SIGTERM/],
+  ] as const) {
+    const run = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        pathToFileURL(preload).href,
+        path.join(directory, 'linked-scripts', 'run-tests.js'),
+        fixtures[0].file,
+      ],
+      {
+        cwd: directory,
+        encoding: 'utf8',
+        env: { ...process.env, NODE_TEST_CONTEXT: undefined, RUNNER_CHILD_FAILURE: failure },
+        timeout: 10_000,
+        windowsHide: true,
+      },
+    );
+    assert.ifError(run.error);
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, diagnostic);
   }
 });
 

@@ -8,6 +8,7 @@ import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
 import { createGlobMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
+import { jsoncSyntaxError, maskJsonComments } from './system/jsonc-config.js';
 import type { Finding } from './types.js';
 import type {
   ConfigOverride,
@@ -56,7 +57,9 @@ function readConfigFile(filename: string): string {
 }
 
 function parseConfigFile(filename: string, source: string): LoadedConfig {
-  const contents = source.replace(/^\uFEFF/, '');
+  const text = source.replace(/^\uFEFF/, '');
+  const jsonc = path.extname(filename).toLowerCase() === '.jsonc';
+  const contents = jsonc ? maskJsonComments(filename, text) : text;
   let config: unknown;
   try {
     config = JSON.parse(contents);
@@ -65,7 +68,10 @@ function parseConfigFile(filename: string, source: string): LoadedConfig {
     rejectDuplicateKeys(contents, 'config key');
   } catch (error) {
     if (error instanceof TypeError) throw new Error(`Invalid ${filename}: ${error.message}`);
-    if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
+    if (error instanceof SyntaxError) {
+      if (jsonc) throw jsoncSyntaxError(filename, contents, error);
+      throw new Error('Invalid JSON in ' + filename);
+    }
     throw error;
   }
   validateConfig(config, filename);
