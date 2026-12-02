@@ -187,3 +187,44 @@ test('terminal empty-array replacement and adjacent leading counter guards bound
     [9, 13, 25, 30, 39],
   );
 });
+
+test('whole-array clears suppress only proven inexpensive shifts', () => {
+  const findings = lint(`
+    function drain(items: string[], other: string[], refill: (queue: string[]) => void) {
+      while (items.length) {
+        items.shift();
+        items.splice(0);
+      }
+      while (items.length) {
+        items.shift();
+        items.splice(0, 1);
+      }
+      while (items.length) {
+        items.shift();
+        other.splice(0);
+      }
+      while (items.length) {
+        items.length = 0;
+        items.shift();
+      }
+      while (items.length) {
+        items.length = 0;
+        items.push(...other);
+        items.shift();
+      }
+      while (items.length) {
+        items.length = 0;
+        const ignored = refill(items), item = items.shift();
+      }
+      while (items.length) {
+        items.length = 0;
+        refill(items);
+        items.shift();
+      }
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [8, 12, 22, 26, 31],
+  );
+});

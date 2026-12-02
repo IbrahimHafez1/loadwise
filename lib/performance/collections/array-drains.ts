@@ -6,7 +6,14 @@ import { smallLiteralLimit } from './collection-bindings.js';
 import { findRepeatOwner, isStandardArrayCall, outerExpression } from './repeated.js';
 import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter, TypeAdapter } from '../../shared/types.js';
 import type { MethodCall } from '../types/method-call.js';
-import type { Expression, Identifier, PropertyAccessExpression, Statement, WhileStatement } from 'typescript';
+import type {
+  CallExpression,
+  Expression,
+  Identifier,
+  PropertyAccessExpression,
+  Statement,
+  WhileStatement,
+} from 'typescript';
 
 function drainedLength(condition: Expression): Expression | undefined {
   const test = ts.skipOuterExpressions(condition);
@@ -96,9 +103,23 @@ function couldBeUnbounded(receiver: Identifier, length: PropertyAccessExpression
   return !lengths.length || lengths.some((type) => !type.isNumberLiteral());
 }
 
+function isWholeArraySplice(call: CallExpression, binding: SymbolAdapter, checker: CheckerAdapter): boolean {
+  const method = call.expression;
+  return (
+    !ts.isOptionalChain(call) &&
+    ts.isPropertyAccessExpression(method) &&
+    method.name.text === 'splice' &&
+    call.arguments.length === 1 &&
+    literalInteger(call.arguments[0]) === 0 &&
+    checker.getSymbolAtLocation(ts.skipOuterExpressions(method.expression)) === binding &&
+    isStandardArrayCall(call, checker)
+  );
+}
+
 function clearsArray(statement: Statement, binding: SymbolAdapter, checker: CheckerAdapter): boolean {
   if (!ts.isExpressionStatement(statement)) return false;
   const assignment = ts.skipOuterExpressions(statement.expression);
+  if (ts.isCallExpression(assignment)) return isWholeArraySplice(assignment, binding, checker);
   if (!ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
   const left = ts.skipOuterExpressions(assignment.left);
   const right = ts.skipOuterExpressions(assignment.right);
@@ -116,16 +137,55 @@ function clearsArray(statement: Statement, binding: SymbolAdapter, checker: Chec
   );
 }
 
+interface DrainBody {
+  statements: readonly Statement[];
+  positions: ReadonlyMap<Statement, number>;
+  hasExit: boolean;
+  lastControl: number;
+}
+
+const drainBodies = new WeakMap<WhileStatement, DrainBody>();
+
+function drainBody(owner: WhileStatement): DrainBody {
+  const cached = drainBodies.get(owner);
+  if (cached) return cached;
+  const statements = ts.isBlock(owner.statement) ? owner.statement.statements : [owner.statement];
+  const positions = new Map<Statement, number>();
+  let hasExit = false;
+  let lastControl = -1;
+  for (const [index, statement] of statements.entries()) {
+    positions.set(statement, index);
+    if (ts.isExpressionStatement(statement) || ts.isVariableStatement(statement)) continue;
+    lastControl = index;
+    hasExit ||= ts.isBreakStatement(statement) || ts.isReturnStatement(statement) || ts.isThrowStatement(statement);
+  }
+  const body = { statements, positions, hasExit, lastControl };
+  drainBodies.set(owner, body);
+  return body;
+}
+
 function hasTerminalClear(
-  body: readonly Statement[],
-  nextIndex: number,
+  body: DrainBody,
+  shiftIndex: number,
   binding: SymbolAdapter,
   checker: CheckerAdapter,
 ): boolean {
-  const last = body.length - 1;
-  if (nextIndex > last || !clearsArray(body[last], binding, checker)) return false;
   // Straight-line expressions and declarations cannot continue this loop before the final clear.
-  return body.slice(nextIndex, last).every((entry) => ts.isExpressionStatement(entry) || ts.isVariableStatement(entry));
+  const last = body.statements.length - 1;
+  return shiftIndex < last && body.lastControl <= shiftIndex && clearsArray(body.statements[last], binding, checker);
+}
+
+function hasAdjacentLeadingClear(
+  body: readonly Statement[],
+  shiftIndex: number,
+  binding: SymbolAdapter,
+  checker: CheckerAdapter,
+): boolean {
+  if (shiftIndex === 0) return false;
+  const shift = body[shiftIndex];
+  // An earlier initializer in the same declaration can refill the array before the shift.
+  if (ts.isVariableStatement(shift) && shift.declarationList.declarations.length !== 1) return false;
+  return clearsArray(body[shiftIndex - 1], binding, checker);
 }
 
 function literalInteger(expression: Expression | undefined): number | undefined {
@@ -214,20 +274,16 @@ function checkArrayDrain(call: MethodCall, { checker, report }: PerformanceRuleC
   const owner = findRepeatOwner(call, checker);
   if (!owner || !ts.isWhileStatement(owner)) return;
   const statement = shiftStatement(call);
-  const body = ts.isBlock(owner.statement) ? owner.statement.statements : [owner.statement];
-  if (
-    !statement ||
-    !body.includes(statement) ||
-    body.some((entry) => ts.isBreakStatement(entry) || ts.isReturnStatement(entry) || ts.isThrowStatement(entry))
-  )
-    return;
+  if (!statement) return;
+  const body = drainBody(owner);
+  const shiftIndex = body.positions.get(statement);
+  if (shiftIndex === undefined || body.hasExit) return;
   const receiver = ts.skipOuterExpressions(call.expression.expression);
   const length = drainedLength(owner.expression);
   if (!ts.isIdentifier(receiver) || !length || !ts.isPropertyAccessExpression(length) || length.name.text !== 'length')
     return;
   const conditionReceiver = ts.skipOuterExpressions(length.expression);
   const array = checker.getSymbolAtLocation(receiver);
-  const shiftIndex = body.indexOf(statement);
   if (
     !ts.isIdentifier(conditionReceiver) ||
     !array ||
@@ -235,8 +291,9 @@ function checkArrayDrain(call: MethodCall, { checker, report }: PerformanceRuleC
     !couldBeUnbounded(receiver, length, checker) ||
     arraySizeBound(receiver, checker, 0, true) <= smallLiteralLimit ||
     isSmallLocalDrain(receiver, array, checker) ||
-    hasTerminalClear(body, shiftIndex + 1, array, checker) ||
-    hasSmallCounterGuard(body, shiftIndex, owner, checker)
+    hasTerminalClear(body, shiftIndex, array, checker) ||
+    hasAdjacentLeadingClear(body.statements, shiftIndex, array, checker) ||
+    hasSmallCounterGuard(body.statements, shiftIndex, owner, checker)
   )
     return;
   report(
