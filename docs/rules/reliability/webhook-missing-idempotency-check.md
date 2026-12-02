@@ -1,7 +1,7 @@
 ---
 id: webhook-missing-idempotency-check
 title: webhook-missing-idempotency-check
-description: "A webhook route inserts rows without first checking whether the event was already processed."
+description: "A webhook route inserts rows without visible atomic deduplication by event ID."
 checker: reliability
 group: "Source rules"
 impact: medium
@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A webhook route inserts rows without first checking whether the event was already processed.
+A webhook route inserts rows without visible atomic deduplication by event ID.
 
 ## Configuration
 
