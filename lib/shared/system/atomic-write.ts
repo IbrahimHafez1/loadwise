@@ -59,11 +59,11 @@ function writeFileAtomic(filename: string, text: string, mode?: number) {
 }
 
 // Fix targets have already been resolved and authorized. An in-place write would update each name.
-function writeResolvedFileAtomic(target: string, text: string): void {
+function writeResolvedFileAtomic(target: string, text: string, mode?: number): void {
   const existing = fs.lstatSync(target, { throwIfNoEntry: false });
   if (existing?.isSymbolicLink()) throw new Error('Refusing to replace a symbolic link: ' + target);
   if (existing && existing.nlink > 1) throw new Error('Refusing to write a hard-linked file: ' + target);
-  replaceFileAtomic(target, text, existing?.mode);
+  replaceFileAtomic(target, text, mode ?? existing?.mode);
 }
 
 function replaceFileAtomic(target: string, text: string, mode: number | undefined): void {

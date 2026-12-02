@@ -598,7 +598,7 @@ test('scan cache retention applies least-recent reuse across projects and isolat
   const firstRoot = path.join(isolated, 'first');
   const secondRoot = path.join(isolated, 'second');
   const results = path.join(firstRoot, 'scan-results');
-  fs.mkdirSync(results, { recursive: true });
+  fs.mkdirSync(results, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(firstRoot, 'advisories.json'), 'advisories');
   fs.writeFileSync(path.join(results, 'notes.json'), 'notes');
 
@@ -623,4 +623,78 @@ test('scan cache retention applies least-recent reuse across projects and isolat
   process.env.LOADWISE_SCAN_CACHE_ROOT = secondRoot;
   assert.equal((await scan(projects[0])).stdout, '5');
   assert.equal(fs.readdirSync(path.join(secondRoot, 'scan-results')).length, 1);
+});
+
+test('an unignored cache root inside the project stays warm while ordinary project inputs still invalidate it', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const cacheRoot = path.join(root, 'local-cache');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  assert.equal((await scan()).stdout, '1');
+  fs.appendFileSync(path.join(root, 'math.ts'), '\nexport const updated = 2;\n');
+  assert.equal((await scan()).stdout, '2');
+  fs.writeFileSync(path.join(cacheRoot, 'scan-results', 'note.json'), '{}');
+  assert.equal((await scan()).stdout, '3');
+  assert.equal((await scan()).stdout, '3');
+  const tracked = path.join(cacheRoot, 'scan-results', 'a'.repeat(64) + '.json');
+  fs.writeFileSync(tracked, '{}');
+  const stage = spawnSync('git', ['add', '--', tracked], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(stage.status, 0, stage.stderr);
+  assert.equal((await scan()).stdout, '4');
+});
+
+test('a linked scan-results directory bypasses the cache without writing to its target', async (context) => {
+  const isolated = isolateCache(context);
+  const cacheRoot = path.join(isolated, 'cache');
+  const external = path.join(isolated, 'untouched');
+  fs.mkdirSync(cacheRoot);
+  fs.mkdirSync(external);
+  fs.symlinkSync(external, path.join(cacheRoot, 'scan-results'), 'junction');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  const root = project(context);
+  const before = counts();
+  const result = await cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: 'fresh', stderr: '' }));
+  assert.equal(result.stdout, 'fresh');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
+  assert.deepEqual(fs.readdirSync(external), []);
+});
+
+test('a hard-linked cache entry is neither replayed nor changed', async (context) => {
+  const isolated = isolateCache(context);
+  const cacheRoot = path.join(isolated, 'cache');
+  const results = path.join(cacheRoot, 'scan-results');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  const root = project(context);
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  const entry = path.join(results, fs.readdirSync(results)[0]);
+  const retained = path.join(isolated, 'retained.json');
+  const original = fs.readFileSync(entry, 'utf8');
+  fs.renameSync(entry, retained);
+  fs.linkSync(retained, entry);
+  const old = new Date(0);
+  fs.utimesSync(retained, old, old);
+  assert.equal((await scan()).stdout, '2');
+  assert.equal(fs.readFileSync(retained, 'utf8'), original);
+  assert.equal(fs.statSync(retained).mtimeMs, old.getTime());
+});
+
+test('a writable shared custom root bypasses the cache on ownership-aware platforms', async (context) => {
+  if (!process.getuid) return context.skip('File ACLs are platform-specific.');
+  const isolated = isolateCache(context);
+  const cacheRoot = path.join(isolated, 'shared');
+  fs.mkdirSync(cacheRoot);
+  fs.chmodSync(cacheRoot, 0o777);
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  const root = project(context);
+  const before = counts();
+  await cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: 'fresh', stderr: '' }));
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
+  assert.deepEqual(fs.readdirSync(cacheRoot), []);
 });
