@@ -211,6 +211,34 @@ test('changed-only contract gating reports an incomplete comparison when the bas
   assert.doesNotMatch(sourceOnly.stderr, /cannot compare API contracts/);
 });
 
+test('changed-only keeps unavailable pull request contract comparisons incomplete by default', (context) => {
+  const actionRun = fixture(context);
+  const git = (...args: string[]) => fixtureGit(actionRun.project, ...args);
+  git('init', '-q');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'head');
+  const event = path.join(actionRun.directory, 'pull-request.json');
+  const options = {
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_EVENT_PATH: event,
+    LOADWISE_CHANGED_ONLY: 'true',
+    LOADWISE_CHECKERS: 'rel',
+  };
+  const unavailable = '1'.repeat(40);
+  fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: unavailable } } }));
+  for (const threshold of ['', 'all']) {
+    const result = actionRun.run({ ...options, LOADWISE_FAIL_ON: threshold });
+    assert.deepEqual(result.outputs, { 'exit-code': '2' });
+    assert.match(result.stderr, /no usable base commit; running a full scan/);
+    assert.match(result.stderr, /pull request base commit.*changed-only scan is incomplete/);
+  }
+
+  fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: '0'.repeat(40) } } }));
+  const missing = actionRun.run(options);
+  assert.equal(missing.outputs['exit-code'], '0');
+  assert.ok(missing.outputs['sarif-file']);
+});
+
 test('the action installs locked dependencies for its own source in a fresh runner directory', (context) => {
   const temp = tempDirectory(context);
   const runtime = runNode(stage, [], { env: { ...process.env, RUNNER_TEMP: temp } }).stdout.trim();

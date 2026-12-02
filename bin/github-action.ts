@@ -23,6 +23,7 @@ const {
 } = process.env;
 
 type ReportEntries = readonly ReportEntry[];
+const pullRequestEvent = GITHUB_EVENT_NAME === 'pull_request' || GITHUB_EVENT_NAME === 'pull_request_target';
 
 function requiredEnvironment(value: string | undefined, name: string): string {
   if (!value) throw new TypeError(`${name} is not set`);
@@ -44,11 +45,7 @@ function eventBase(): unknown {
   if (!isRecord(payload)) return;
   if (GITHUB_EVENT_NAME === 'push') return payload.before;
   if (GITHUB_EVENT_NAME === 'merge_group' && isRecord(payload.merge_group)) return payload.merge_group.base_sha;
-  if (
-    (GITHUB_EVENT_NAME === 'pull_request' || GITHUB_EVENT_NAME === 'pull_request_target') &&
-    isRecord(payload.pull_request) &&
-    isRecord(payload.pull_request.base)
-  )
+  if (pullRequestEvent && isRecord(payload.pull_request) && isRecord(payload.pull_request.base))
     return payload.pull_request.base.sha;
 }
 
@@ -56,10 +53,11 @@ const unavailableBaseWarning =
   'Warning: changed-only has no usable base commit; running a full scan. Fetch the base and full history with actions/checkout fetch-depth: 0.';
 const nonFastForwardWarning = "Warning: the push's earlier commit is outside HEAD's history; running a full scan.";
 
-function changedOnlyComparison(directory: string): { base: string } | { warning: string } {
+function changedOnlyComparison(directory: string): { base: string } | { warning: string; pullRequestBase?: boolean } {
   const base = LOADWISE_BASE_SHA || eventBase();
-  if (typeof base !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(base) || /^0+$/.test(base))
-    return { warning: unavailableBaseWarning };
+  if (typeof base !== 'string' || !base || /^0+$/.test(base)) return { warning: unavailableBaseWarning };
+  const unavailable = { warning: unavailableBaseWarning, pullRequestBase: pullRequestEvent && !LOADWISE_BASE_SHA };
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(base)) return unavailable;
   try {
     const commonAncestor = mergeBaseSince(base, directory).base;
     // Changed-since compares against the common ancestor, which can omit reintroduced files on a force push.
@@ -69,11 +67,10 @@ function changedOnlyComparison(directory: string): { base: string } | { warning:
   } catch {
     // Checkouts with incomplete history still run the check in full.
   }
-  return { warning: unavailableBaseWarning };
+  return unavailable;
 }
 
-function requiresContractBase(directory: string): boolean {
-  if (LOADWISE_FAIL_ON !== 'contract') return false;
+function includesReliability(directory: string): boolean {
   const only = LOADWISE_CHECKERS || loadSettings({ directory }).checkers?.join(',');
   return selectPillars({ only }).some(({ name }) => name === 'rel');
 }
@@ -93,11 +90,16 @@ async function run(): Promise<number> {
     if ('base' in comparison) args.push('--changed-since', comparison.base);
     else {
       console.warn(comparison.warning);
-      incompleteContractComparison = requiresContractBase(absoluteDirectory);
-      if (incompleteContractComparison)
+      const contractGate = LOADWISE_FAIL_ON === 'contract';
+      incompleteContractComparison =
+        (contractGate || comparison.pullRequestBase === true) && includesReliability(absoluteDirectory);
+      if (incompleteContractComparison) {
         console.error(
-          'Cannot compare API contracts without a usable base commit. The contract-gated scan is incomplete.',
+          contractGate
+            ? 'Cannot compare API contracts without a usable base commit. The contract-gated scan is incomplete.'
+            : 'Cannot compare API contracts without a usable pull request base commit. The changed-only scan is incomplete.',
         );
+      }
     }
   }
   if (LOADWISE_FAIL_ON) args.push('--fail-on', LOADWISE_FAIL_ON);
