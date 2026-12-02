@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import type { TestContext } from 'node:test';
 import { isRecord } from '../../lib/shared/system/is-record.js';
 import { notifyEditor } from '../../lib/shared/agent/notify-editor.js';
+import { sourceHash } from '../../lib/shared/fix/fix-source-snapshot.js';
 import { startLspClient, until } from './lsp-client.js';
 import type { LspClient } from './lsp-client.js';
 import { packagePath } from '../../lib/shared/package-root.js';
@@ -1818,6 +1819,59 @@ test('editor refreshes keep dirty diagnostics on their shifted lines', async (co
   client.notify('textDocument/didSave', { textDocument: { uri } });
   assert.equal(await hover(2), null, 'a previous dirty range does not describe a different line after a save');
   assert.ok(await hover(3));
+});
+
+test('a reviewed edit rechecks the project sources when its server command runs', async (context) => {
+  const source = "throw 'failure';";
+  const setup = 'export const ready = true;';
+  const workspace = createWorkspace(temporaryBase(), 'source-snapshot', {
+    'tsconfig.json': '{}',
+    'main.ts': source,
+    'setup.ts': setup,
+  });
+  const hash = sourceHash([source, setup]);
+  assert.ok(hash);
+  writeReport(workspace, 'watch.json', [
+    {
+      file: 'main.ts',
+      line: 1,
+      column: 1,
+      ruleId: 'throw-non-error',
+      message: 'Throw an Error.',
+      fix: {
+        changes: [{ file: 'main.ts', line: 1, before: source, after: "throw new Error('failure');" }],
+        requiresReview: true,
+        sourceSnapshot: { files: ['main.ts', 'setup.ts'], hash },
+      },
+    },
+  ]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'main.ts');
+  await until(() => codes(client.diagnostics.get(uri)).includes('throw-non-error'), 'review diagnostic');
+  const action = record(
+    (await codeActions(client, uri, 0)).find((item) => record(item).title === 'Apply fix: throw-non-error'),
+  );
+  assert.equal(action.edit, undefined);
+  const command = { command: 'loadwise.applyFix', arguments: [commandArgument(action)] };
+  const setupUri = fileUri(workspace, 'setup.ts');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri: setupUri, languageId: 'typescript', version: 1, text: setup },
+  });
+  client.notify('textDocument/didChange', {
+    textDocument: { uri: setupUri, version: 2 },
+    contentChanges: [{ text: 'globalThis.Error = TypeError;' }],
+  });
+  await client.request('workspace/executeCommand', command);
+  const warning = client.serverRequests.findLast(({ method }) => method === 'window/showMessageRequest');
+  assert.match(String(record(warning?.params).message), /Project sources changed after the scan/);
+  assert.equal(client.serverRequests.filter(({ method }) => method === 'workspace/applyEdit').length, 0);
+
+  client.notify('textDocument/didChange', {
+    textDocument: { uri: setupUri, version: 3 },
+    contentChanges: [{ text: setup }],
+  });
+  await client.request('workspace/executeCommand', command);
+  assert.equal(client.serverRequests.filter(({ method }) => method === 'workspace/applyEdit').length, 1);
 });
 
 test('a fix creating a file in a missing folder makes the folder, and removes it when the edit is refused', async (context) => {

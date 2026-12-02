@@ -5,6 +5,7 @@ import path from 'node:path';
 import { commands } from './actions.js';
 import { bulkFixesFor, fixAllEdit, fixEdit, missingFolders } from './fix-edits.js';
 import { isRealPathInside } from './workspace-paths.js';
+import { resolveSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
 import { errorCode, errorMessage } from '../shared/system/error-code.js';
 import { isRecord } from '../shared/system/is-record.js';
 import type { WorkspaceEdit } from 'vscode-languageserver';
@@ -40,8 +41,14 @@ function fixArgument(context: ServerContext, value: unknown): WorkspaceFix | und
     if (!change) return;
     changes.push(change);
   }
+  const folder = context.folderFor(changes[0].filename);
+  const sourceSnapshot = resolveSourceSnapshot(value.sourceSnapshot, (file) =>
+    folder && path.isAbsolute(file) && isRealPathInside(folder.root, file) ? file : undefined,
+  );
+  if (value.sourceSnapshot !== undefined && !sourceSnapshot) return;
   return {
     changes,
+    ...(sourceSnapshot && { sourceSnapshot }),
     note: typeof value.note === 'string' ? value.note : undefined,
     requiresReview: value.requiresReview === true,
   };

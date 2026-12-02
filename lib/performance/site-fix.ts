@@ -239,6 +239,7 @@ function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: Fi
     changes,
     ...(result.note && { note: result.note }),
     ...(result.requiresReview && { requiresReview: true }),
+    ...(result.sourceSnapshot && { sourceSnapshot: result.sourceSnapshot }),
     ...(result.comment && { comment: result.comment }),
   };
   for (const { file, row } of commentRows) rememberCommentRow(fix, file, row);

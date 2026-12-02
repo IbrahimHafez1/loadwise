@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { askChoice, labelledLines } from '../../shared/fix/fix-terminal.js';
 import { applyFix } from '../../editor/apply-fix.js';
+import { sourceSnapshotMatches, staleSourceSnapshot } from '../../shared/fix/fix-source-snapshot.js';
 import { diffLines, findingLabel } from './finding-text.js';
 import { applyFixSafely } from '../../shared/fix/fix-safety.js';
 import { projectFileAccess } from '../../shared/fix/project-file-access.js';
@@ -100,6 +101,7 @@ function withoutComments(findings: Finding[], comments = true): void {
 // outside the project, fails this fix only.
 function applyTracked(fix: FindingFix, tracker: WriteTracker, capture: FixCapture, files: FileAccess) {
   try {
+    if (!sourceSnapshotMatches(fix.sourceSnapshot, files.readFile)) return { error: staleSourceSnapshot };
     const changes = fix.changes.map((change) => {
       if (change.create || change.line !== 1 || !change.before.startsWith('\uFEFF')) return change;
       // Site hunks include the file's BOM, which the checker accessor handles separately.

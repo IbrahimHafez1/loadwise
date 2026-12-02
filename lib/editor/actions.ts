@@ -64,7 +64,8 @@ function applyFixAction(entry: PublishedFinding, fix: WorkspaceFix, workspace: F
   const result = fixEdit(fix, workspace);
   if (result.edit === undefined) action.disabled = { reason: result.error };
   // A new file in a missing folder goes through the command, which makes the folder first.
-  else if (missingFolders(result.createdFiles).length) action.command = command(title, commands.applyFix, fix);
+  else if (fix.sourceSnapshot || missingFolders(result.createdFiles).length)
+    action.command = command(title, commands.applyFix, fix);
   else action.edit = result.edit;
   return action;
 }

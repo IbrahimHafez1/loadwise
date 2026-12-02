@@ -15,9 +15,16 @@ export interface FixChange {
   create?: boolean;
 }
 
+/** Compiler source files that must still match before applying a reviewed edit. */
+export interface FixSourceSnapshot {
+  files: readonly string[];
+  hash: string;
+}
+
 /** `finding.fix` in JSON output. */
 export interface FindingFix {
   changes: FixChange[];
+  sourceSnapshot?: FixSourceSnapshot;
   note?: string;
   requiresReview?: boolean;
   comment?: string;
@@ -78,6 +85,7 @@ export interface FileTarget {
  */
 export interface FixResult {
   edits?: TextEdit[];
+  sourceSnapshot?: FixSourceSnapshot;
   targets?: FileTarget[];
   note?: string;
   requiresReview?: boolean;

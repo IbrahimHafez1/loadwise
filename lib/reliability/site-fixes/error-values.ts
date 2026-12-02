@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { errorCausePlan } from '../error-cause-plan.js';
 import type { CauseFinding } from '../error-cause-plan.js';
 import { throwStringPlan } from '../throw-string-plan.js';
@@ -17,9 +18,16 @@ function addCause({ finding, text }: SiteFixInput & { finding: CauseFinding }): 
 
 function wrapThrownString({ finding, text }: SiteFixInput & { finding: ThrowStringFinding }): FixResult | undefined {
   const plan = finding[throwStringPlan];
-  if (!plan || plan.source !== text) return;
+  if (!plan || !finding.file || plan.source.text !== text) return;
+  const { file } = finding;
   return {
     edits: [plan.edit],
+    sourceSnapshot: {
+      hash: plan.snapshot.hash,
+      files: plan.snapshot.files.map((name) =>
+        name === plan.source.fileName ? file : path.relative(process.cwd(), name),
+      ),
+    },
     requiresReview: true,
     note: 'The caught value becomes an Error object. Review callers that compare the thrown value or check its type.',
   };
