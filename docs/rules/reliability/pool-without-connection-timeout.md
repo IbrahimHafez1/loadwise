@@ -16,6 +16,8 @@ A `pg` `Pool` or `Client` is created without `connectionTimeoutMillis`; its defa
 
 Choose a timeout that fits the caller's connection acquisition budget. A configured timeout can add the option to a literal PostgreSQL config or replace a literal zero. Review the callers' timeout and error handling before applying the edit.
 
+The preview requires a constructor declaration that accepts the configured number. Review options checked with `satisfies` manually.
+
 ## Configuration
 
 Set `connectionTimeoutMillis` to your timeout in milliseconds to enable a review-only edit. The accepted range is 1 to 2,147,483,647, and the option has no default.

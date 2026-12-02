@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { lint } from '../helpers.js';
 import path from 'node:path';
-import { attachSiteFixes, loadBuilders } from '../../../lib/performance/site-fix.js';
+import { attachSiteFixes, buildFix, loadBuilders } from '../../../lib/performance/site-fix.js';
 import { loadSettings } from '../../../lib/shared/config.js';
 import { tempProject } from '../../shared/temp-project.js';
 
@@ -41,6 +41,7 @@ test('configured output-cap edits require review and use the installed SDK decla
       "client.responses.create({ ...{ model: 'm' } });",
       "client.responses.create({ model: 'm', max_output_tokens: null });",
       "client.responses.create({ model: 'm' /* keep this with model */ });",
+      "client.responses.create(({ model: 'm' } satisfies { model: string }));",
     ].join('\n');
   const root = tempProject(context, { 'main.ts': source });
   await loadBuilders();
@@ -89,6 +90,28 @@ test('configured output-cap edits require review and use the installed SDK decla
     codeFixes(adapter).map(({ line }) => line),
     [4],
   );
+});
+
+test('resource-budget builders avoid reading preview sources without an eligible budget', async () => {
+  await loadBuilders();
+  for (const ruleId of [rule, 'pool-without-connection-timeout']) {
+    const finding = { ruleId, message: 'Fixture report', file: 'fixture.ts', line: 1, column: 1 };
+    let reads = 0;
+    const load = () => {
+      reads++;
+      return null;
+    };
+    assert.equal(buildFix(finding, load), undefined);
+    assert.equal(reads, 0);
+    assert.equal(
+      buildFix(
+        { ...finding, configuredTimeout: 3200, configuredOutputBudget: 100, outputCapKey: 'max_output_tokens' },
+        load,
+      ),
+      undefined,
+    );
+    assert.equal(reads, 1);
+  }
 });
 
 test('calls with a cap, unknown options or another receiver stay quiet', () => {

@@ -7,7 +7,7 @@ import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import { isEffectivelySet, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
-import type { NewExpression, SourceFile } from 'typescript';
+import type { NewExpression, Node, SourceFile } from 'typescript';
 
 const pgPackage = /[\\/]node_modules[\\/](?:@types[\\/])?pg(?:-pool)?[\\/]/;
 const pgClassNames = new Set(['Pool', 'Client']);
@@ -15,11 +15,28 @@ const timeoutOption = 'connectionTimeoutMillis';
 
 // The constructor is identified by the class it resolves to, so an import alias (`Pool as PgPool`) is still checked
 // and an unrelated local class named `Pool` is not.
-function isPgConstruction(node: NewExpression, checker: CheckerAdapter): boolean {
+function pgConstructor(node: NewExpression, checker: CheckerAdapter): Node | undefined {
   const declaration = checker.getResolvedSignature(node)?.declaration;
-  if (declaration === undefined || !pgPackage.test(declaration.getSourceFile().fileName)) return false;
+  if (!declaration || !pgPackage.test(declaration.getSourceFile().fileName)) return;
   const owner = declaration.parent;
-  return ts.isClassLike(owner) && owner.name !== undefined && pgClassNames.has(owner.name.text);
+  if (ts.isClassLike(owner) && owner.name !== undefined && pgClassNames.has(owner.name.text)) return declaration;
+}
+
+function supportsTimeout(declaration: Node, checker: CheckerAdapter, budget: number): boolean {
+  if (!ts.isConstructorDeclaration(declaration)) return false;
+  const [config] = declaration.parameters;
+  if (!config) return false;
+  const configType = checker.getNonNullableType(checker.getTypeAtLocation(config));
+  const declarations = configType.getProperty(timeoutOption)?.declarations;
+  // Several declarations can describe different budgets in a union or intersection.
+  if (declarations?.length !== 1) return false;
+  const [property] = declarations;
+  if (!ts.isPropertySignature(property) && !ts.isPropertyDeclaration(property)) return false;
+  const type = checker.getTypeAtLocation(property.name);
+  const members = type.isUnion() ? (type.types ?? []) : [type];
+  return members.some(
+    (member) => Boolean(member.flags & ts.TypeFlags.Number) || (member.isNumberLiteral() && member.value === budget),
+  );
 }
 
 // Whether the configuration visibly lacks the option. The last write decides, and a falsy value such as `0` or
@@ -44,7 +61,11 @@ function checkPoolTimeout(
   if (!sourceFile.text.includes('new ') || isIgnoredSource(sourceFile, file)) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
-    if (!ts.isNewExpression(node) || !isPgConstruction(node, checker) || !lacksTimeout(node, checker)) return;
+    if (!ts.isNewExpression(node)) return;
+    const declaration = pgConstructor(node, checker);
+    if (!declaration || !lacksTimeout(node, checker)) return;
+    const canPreview =
+      typeof configuredTimeout === 'number' && supportsTimeout(declaration, checker, configuredTimeout);
     const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
     findings.push({
       file,
@@ -53,7 +74,7 @@ function checkPoolTimeout(
       ruleId: 'pool-without-connection-timeout',
       message:
         'This pg connection is created without connectionTimeoutMillis, whose default of 0 waits forever. Choose a timeout that fits the caller’s connection acquisition budget.',
-      ...(typeof configuredTimeout === 'number' && { configuredTimeout }),
+      ...(canPreview && { configuredTimeout }),
     });
   });
   return findings;

@@ -1,15 +1,20 @@
-import { unwrapExpression, effectiveProperty } from '../../shared/analysis/ast-semantics.js';
-import { addProperty, ancestor, hasCommentBetween, ts } from './helpers.js';
-import type { FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
+import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
+import { addProperty, ancestor, editableOptionsLiteral, hasCommentBetween, ts } from './helpers.js';
+import type { Finding, FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 
-function tokenBudget({ finding, node, text }: SiteFixInput): FixResult | undefined {
+function previewBudget(finding: Finding) {
   const budget = finding.configuredOutputBudget;
   const key = finding.outputCapKey;
   if (typeof budget !== 'number' || !Number.isSafeInteger(budget) || budget < 1) return;
-  if (!node || text === undefined || (key !== 'max_completion_tokens' && key !== 'max_output_tokens')) return;
+  if (key === 'max_completion_tokens' || key === 'max_output_tokens') return { budget, key };
+}
+
+function tokenBudget({ finding, node, text }: SiteFixInput): FixResult | undefined {
+  const preview = previewBudget(finding);
+  if (!preview || !node || text === undefined) return;
   const call = ancestor(node, ts.isCallExpression);
-  const options = unwrapExpression(call?.arguments[0]);
-  if (!options || !ts.isObjectLiteralExpression(options)) return;
+  const options = editableOptionsLiteral(call?.arguments[0]);
+  if (!options) return;
   if (
     options.properties.some((property) => ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name))
   )
@@ -20,12 +25,14 @@ function tokenBudget({ finding, node, text }: SiteFixInput): FixResult | undefin
   const trailingTrivia = options.properties.at(-1)?.end ?? options.getStart();
   if (hasCommentBetween(text, trailingTrivia, options.end)) return;
   return {
-    edits: [addProperty(options, `${key}: ${budget}`, text)],
+    edits: [addProperty(options, `${preview.key}: ${preview.budget}`, text)],
     note: 'Uses the project’s explicit token budget. Review the feature’s truncation behavior before applying it.',
     requiresReview: true,
   };
 }
 
 export default {
-  'llm-call-without-max-tokens': tokenBudget,
+  'llm-call-without-max-tokens': Object.assign(tokenBudget, {
+    canPreview: (finding: Finding) => previewBudget(finding) !== undefined,
+  }),
 } satisfies Record<string, SiteFixBuilder>;

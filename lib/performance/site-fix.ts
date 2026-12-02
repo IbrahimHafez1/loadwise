@@ -215,7 +215,7 @@ function createFileCache(): SiteFixLoader {
 // as `comment`.
 function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: FixOptions = {}): FindingFix | undefined {
   const build = buildersByRule().get(finding.ruleId);
-  if (!build) return;
+  if (!build || build.canPreview?.(finding) === false) return;
   const location = locateFinding(finding, load);
   if (!location) return;
   const { entry, node, findingOffset } = location;

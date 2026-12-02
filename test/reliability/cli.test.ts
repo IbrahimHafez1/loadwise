@@ -56,9 +56,15 @@ test('pg acquisition timeout fixes use an explicit project budget and require re
     'package.json': '{"type":"module"}',
     'tsconfig.json': tsconfig,
     'node_modules/pg/package.json': '{"name":"pg","types":"index.d.ts"}',
-    'node_modules/pg/index.d.ts': 'export declare class Pool { constructor(config: object); }',
+    'node_modules/pg/index.d.ts':
+      'export declare class Pool { constructor(config: { max?: number; connectionTimeoutMillis?: number }); }\n' +
+      'export declare class Client { constructor(config: object); }',
+    'node_modules/pg-pool/package.json': '{"name":"pg-pool","types":"index.d.ts"}',
+    'node_modules/pg-pool/index.d.ts':
+      'export declare class Pool { constructor(config: { kind: "other"; connectionTimeoutMillis?: number } | { kind: "fixed"; connectionTimeoutMillis?: 0 }); }',
     'pool.ts': [
-      "import { Pool as PgPool } from 'pg';",
+      "import { Client, Pool as PgPool } from 'pg';",
+      "import { Pool as FixedBudgetPool } from 'pg-pool';",
       'export const unset = new PgPool({ max: 2 });',
       'export const zero = new PgPool({ connectionTimeoutMillis: 0 /* fixture comment */ });',
       'export const bounded = new PgPool({ connectionTimeoutMillis: 5000 });',
@@ -67,14 +73,31 @@ test('pg acquisition timeout fixes use an explicit project budget and require re
       'export const commented = new PgPool({ max: 2 /* keep this with max */ });',
       'class Pool { constructor(_options: object) {} }',
       'export const unrelated = new Pool({ max: 2 });',
+      'export const restricted = new PgPool(({ max: 2 } satisfies { max: number }));',
+      'export const missingOption = new Client({ max: 2 });',
+      'export const wrongBudget = new FixedBudgetPool({ kind: "fixed" });',
+      'export const cast = new PgPool({ max: 2 } as { max: number });',
     ].join('\n'),
   });
   const engine = process.env.PERF_CHECK_TEST_NATIVE === '1' ? ['--engine', 'native'] : [];
   const unconfigured = loadwise(directory, 'rel', ...engine, '--json');
   const plain: SourceReport = JSON.parse(unconfigured.stdout);
   const rule = 'pool-without-connection-timeout';
-  assert.equal(plain.findings.filter(({ ruleId }) => ruleId === rule).length, 4);
-  assert.ok(!plain.findings.some(({ ruleId, fix }) => ruleId === rule && fix));
+  const warnings = plain.findings.filter(({ ruleId }) => ruleId === rule);
+  assert.deepEqual(
+    warnings.map(({ line, column }) => [line, column]),
+    [
+      [3, 22],
+      [4, 21],
+      [7, 23],
+      [8, 26],
+      [11, 27],
+      [12, 30],
+      [13, 28],
+      [14, 21],
+    ],
+  );
+  assert.ok(warnings.every(({ fix }) => !fix));
 
   fs.writeFileSync(
     path.join(directory, 'loadwise.config.json'),
@@ -88,8 +111,21 @@ test('pg acquisition timeout fixes use an explicit project budget and require re
   const configured = loadwise(directory, 'rel', ...engine, '--json');
   assert.equal(configured.code, 0, configured.stderr);
   const report: SourceReport = JSON.parse(configured.stdout);
-  const fixes = report.findings.flatMap(({ ruleId, fix }) => (ruleId === rule && fix ? [fix] : []));
-  assert.equal(fixes.length, 2);
+  const configuredWarnings = report.findings.filter(({ ruleId }) => ruleId === rule);
+  assert.deepEqual(
+    configuredWarnings.map(({ line, column }) => [line, column]),
+    warnings.map(({ line, column }) => [line, column]),
+  );
+  const previews = configuredWarnings.filter(({ fix }) => fix);
+  assert.deepEqual(
+    previews.map(({ line, column }) => [line, column]),
+    [
+      [3, 22],
+      [4, 21],
+      [14, 21],
+    ],
+  );
+  const fixes = previews.flatMap(({ fix }) => (fix ? [fix] : []));
   for (const fix of fixes) {
     assert.equal(fix.requiresReview, true);
     assert.ok(fix.changes.some(({ after }) => after.includes('connectionTimeoutMillis: 3200')));

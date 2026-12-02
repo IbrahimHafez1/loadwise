@@ -104,7 +104,11 @@ export interface SiteFixInput {
   comments?: boolean;
 }
 
-export type SiteFixBuilder = (input: SiteFixInput) => FixResult | undefined;
+export interface SiteFixBuilder {
+  (input: SiteFixInput): FixResult | undefined;
+  /** Optional metadata-only check before loading or parsing the finding's file. */
+  canPreview?: (finding: Finding) => boolean;
+}
 
 /**
  * The symbol surface rules use; TypeScript 6 symbols and native adapted symbols both provide it.
