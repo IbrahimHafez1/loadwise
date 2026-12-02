@@ -4,7 +4,7 @@ import type { MarkupElement } from './markup.js';
 import { finding, hasAttribute, isPossiblyHidden, isStaticValue } from './rule-utilities.js';
 import type { ElementRule } from './rules.js';
 
-const noOpLinkDestination = /^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i;
+const noOpLinkDestination = /^javascript:\s*(?:void\s*\(\s*0\s*\)\s*)?;?$/i;
 
 function linkDestination(element: MarkupElement, ancestors: readonly MarkupElement[]) {
   const href = attributeNamed(element, 'href');
