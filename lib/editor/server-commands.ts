@@ -173,6 +173,7 @@ async function restore(context: ServerContext, restored: readonly FolderDismissa
   const byFolder = new Map<FolderState, DismissalEntry[]>();
   for (const { folder, entry } of restored) byFolder.set(folder, [...(byFolder.get(folder) ?? []), entry]);
   for (const [folder, entries] of byFolder) {
+    if (!context.hasFolder(folder)) continue;
     if (await saveDismissals(context, () => folder.dismissals.remove(entries))) context.republishAll();
   }
 }
@@ -231,18 +232,11 @@ async function restoreDismissed(context: ServerContext, value: unknown): Promise
   if (target) await restore(context, [target]);
 }
 
-async function scanAll(context: ServerContext): Promise<void> {
-  const folders = [...context.folders()];
-  for (const folder of folders) folder.dismissals.reload();
-  context.republishAll();
-  for (const folder of folders) await folder.session.scanNow();
-}
-
 function runCommand(context: ServerContext, command: string, commandArguments: readonly unknown[]): Promise<void> {
   const [argument] = commandArguments;
   switch (command) {
     case commands.scan:
-      return scanAll(context);
+      return context.scanWorkspace();
     case commands.applyFix:
       return applyFix(context, argument);
     case commands.applyAllFixes:

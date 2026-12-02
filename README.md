@@ -87,6 +87,7 @@ Use Node.js 22.13.0 or later. Install Loadwise in the project with `npm install 
 ```sh
 npx loadwise check                            # scan the project
 npx loadwise explain array-repeated-membership # understand a rule
+npx loadwise explain --list --checker perf    # browse rule IDs
 npx loadwise fix                              # preview automatic edits
 ```
 
@@ -233,6 +234,8 @@ For maintainability, a JS/TS function-level finding (`high-branch-complexity`, `
 
 One optional file, `loadwise.config.json`, sets the defaults for every checker. `loadwise check` looks for it in the checked directory and each checker command (`loadwise perf`, `rel`, `maint`, `sec` or `a11y`) in the project folder; `--config <file>` on `check` (`--loadwise-config <file>` on the checker commands) names another one. Add `$schema` for editor completion and validation.
 
+Select a `.jsonc` file explicitly to use `//` line comments or `/* … */` block comments. Keep the rest of the file in strict JSON syntax. Syntax errors identify the file and include the line and column when available.
+
 ```json
 {
   "$schema": "./node_modules/loadwise/schema/loadwise.config.schema.json",
@@ -345,6 +348,7 @@ npx loadwise agent prompt --pr --checkers perf,rel --report-fp
 For an agent that uses Model Context Protocol (MCP), install Loadwise in the project, run `npx loadwise agent mcp --print-config`, and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
 
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
+Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
 
 ### Claude Code plugin
 
@@ -583,31 +587,33 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 ## Polyglot source checks
 
-`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs` and `.rs` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs the reliability patterns on the same files. Language-specific aliases and wrappers can fall outside a pattern.
+`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs`, `.rs`, `.rb` and `.php` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs its reliability patterns for Python, Go, Java, C# and Rust. Language-specific aliases and wrappers can fall outside a pattern.
 
 <!-- loadwise:rules:start checker=performance group=polyglot-source-checks -->
 
-| Rule                                                                                                                                    | Impact | What it flags                                                                          |
-| --------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------- |
-| <a id="csharp-ef-count-materialized"></a>[`csharp-ef-count-materialized`](docs/rules/performance/csharp-ef-count-materialized.md)       | medium | An EF Core DbSet is materialized solely to count its rows.                             |
-| <a id="csharp-ef-query-in-loop"></a>[`csharp-ef-query-in-loop`](docs/rules/performance/csharp-ef-query-in-loop.md)                      | medium | An EF Core DbSet query executes for each loop key.                                     |
-| <a id="csharp-fixed-regex-in-loop"></a>[`csharp-fixed-regex-in-loop`](docs/rules/performance/csharp-fixed-regex-in-loop.md)             | medium | A C# Regex with a fixed pattern is constructed inside a loop.                          |
-| <a id="csharp-string-concat-in-loop"></a>[`csharp-string-concat-in-loop`](docs/rules/performance/csharp-string-concat-in-loop.md)       | medium | String concatenation in a C# loop allocates repeatedly; use StringBuilder.             |
-| <a id="go-fixed-regexp-in-loop"></a>[`go-fixed-regexp-in-loop`](docs/rules/performance/go-fixed-regexp-in-loop.md)                      | medium | A Go regexp with a fixed pattern is compiled inside a loop.                            |
-| <a id="go-sql-query-in-loop"></a>[`go-sql-query-in-loop`](docs/rules/performance/go-sql-query-in-loop.md)                               | high   | A Go database query executes inside a loop instead of batching.                        |
-| <a id="go-string-concat-in-loop"></a>[`go-string-concat-in-loop`](docs/rules/performance/go-string-concat-in-loop.md)                   | medium | String concatenation in a Go loop allocates repeatedly; use strings.Builder.           |
-| <a id="java-fixed-regex-in-loop"></a>[`java-fixed-regex-in-loop`](docs/rules/performance/java-fixed-regex-in-loop.md)                   | medium | A Java Pattern with a fixed pattern is compiled inside a loop.                         |
-| <a id="java-jdbc-query-in-loop"></a>[`java-jdbc-query-in-loop`](docs/rules/performance/java-jdbc-query-in-loop.md)                      | high   | A JDBC query executes inside a Java loop instead of batching.                          |
-| <a id="java-string-concat-in-loop"></a>[`java-string-concat-in-loop`](docs/rules/performance/java-string-concat-in-loop.md)             | medium | String concatenation in a Java loop allocates repeatedly; use StringBuilder.           |
-| <a id="python-blocking-sleep-in-async"></a>[`python-blocking-sleep-in-async`](docs/rules/performance/python-blocking-sleep-in-async.md) | high   | A blocking time.sleep call runs inside a Python async def function.                    |
-| <a id="python-copy-growing-list"></a>[`python-copy-growing-list`](docs/rules/performance/python-copy-growing-list.md)                   | medium | A Python loop rebuilds a growing list with items = items + [value].                    |
-| <a id="python-fixed-regex-in-loop"></a>[`python-fixed-regex-in-loop`](docs/rules/performance/python-fixed-regex-in-loop.md)             | low    | A Python loop compiles a fixed pattern with re.compile on every iteration.             |
-| <a id="python-n-plus-one-orm-loop"></a>[`python-n-plus-one-orm-loop`](docs/rules/performance/python-n-plus-one-orm-loop.md)             | high   | An ORM query executes inside a Python loop instead of using eager loading or batching. |
-| <a id="python-sync-requests-in-async"></a>[`python-sync-requests-in-async`](docs/rules/performance/python-sync-requests-in-async.md)    | high   | A blocking requests HTTP call runs inside a Python async def function.                 |
-| <a id="python-unbounded-comprehension"></a>[`python-unbounded-comprehension`](docs/rules/performance/python-unbounded-comprehension.md) | medium | A Python list comprehension materializes an unbounded collection in memory.            |
-| <a id="rust-clone-in-loop"></a>[`rust-clone-in-loop`](docs/rules/performance/rust-clone-in-loop.md)                                     | low    | Cloning values inside a Rust loop adds avoidable heap allocations.                     |
-| <a id="rust-fixed-regex-in-loop"></a>[`rust-fixed-regex-in-loop`](docs/rules/performance/rust-fixed-regex-in-loop.md)                   | medium | A Rust Regex with a fixed pattern is compiled inside a loop.                           |
-| <a id="rust-format-in-loop"></a>[`rust-format-in-loop`](docs/rules/performance/rust-format-in-loop.md)                                  | low    | Calling format! inside a Rust loop allocates a new String on every iteration.          |
+| Rule                                                                                                                                          | Impact | What it flags                                                                          |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------- |
+| <a id="csharp-ef-count-materialized"></a>[`csharp-ef-count-materialized`](docs/rules/performance/csharp-ef-count-materialized.md)             | medium | An EF Core DbSet is materialized solely to count its rows.                             |
+| <a id="csharp-ef-query-in-loop"></a>[`csharp-ef-query-in-loop`](docs/rules/performance/csharp-ef-query-in-loop.md)                            | medium | An EF Core DbSet query executes for each loop key.                                     |
+| <a id="csharp-fixed-regex-in-loop"></a>[`csharp-fixed-regex-in-loop`](docs/rules/performance/csharp-fixed-regex-in-loop.md)                   | medium | A C# Regex with a fixed pattern is constructed inside a loop.                          |
+| <a id="csharp-string-concat-in-loop"></a>[`csharp-string-concat-in-loop`](docs/rules/performance/csharp-string-concat-in-loop.md)             | medium | String concatenation in a C# loop allocates repeatedly; use StringBuilder.             |
+| <a id="go-fixed-regexp-in-loop"></a>[`go-fixed-regexp-in-loop`](docs/rules/performance/go-fixed-regexp-in-loop.md)                            | medium | A Go regexp with a fixed pattern is compiled inside a loop.                            |
+| <a id="go-sql-query-in-loop"></a>[`go-sql-query-in-loop`](docs/rules/performance/go-sql-query-in-loop.md)                                     | high   | A Go database query executes inside a loop instead of batching.                        |
+| <a id="go-string-concat-in-loop"></a>[`go-string-concat-in-loop`](docs/rules/performance/go-string-concat-in-loop.md)                         | medium | String concatenation in a Go loop allocates repeatedly; use strings.Builder.           |
+| <a id="java-fixed-regex-in-loop"></a>[`java-fixed-regex-in-loop`](docs/rules/performance/java-fixed-regex-in-loop.md)                         | medium | A Java Pattern with a fixed pattern is compiled inside a loop.                         |
+| <a id="java-jdbc-query-in-loop"></a>[`java-jdbc-query-in-loop`](docs/rules/performance/java-jdbc-query-in-loop.md)                            | high   | A JDBC query executes inside a Java loop instead of batching.                          |
+| <a id="java-string-concat-in-loop"></a>[`java-string-concat-in-loop`](docs/rules/performance/java-string-concat-in-loop.md)                   | medium | String concatenation in a Java loop allocates repeatedly; use StringBuilder.           |
+| <a id="php-eloquent-query-in-loop"></a>[`php-eloquent-query-in-loop`](docs/rules/performance/php-eloquent-query-in-loop.md)                   | medium | An Eloquent key lookup runs for each PHP foreach item.                                 |
+| <a id="python-blocking-sleep-in-async"></a>[`python-blocking-sleep-in-async`](docs/rules/performance/python-blocking-sleep-in-async.md)       | high   | A blocking time.sleep call runs inside a Python async def function.                    |
+| <a id="python-copy-growing-list"></a>[`python-copy-growing-list`](docs/rules/performance/python-copy-growing-list.md)                         | medium | A Python loop rebuilds a growing list with items = items + [value].                    |
+| <a id="python-fixed-regex-in-loop"></a>[`python-fixed-regex-in-loop`](docs/rules/performance/python-fixed-regex-in-loop.md)                   | low    | A Python loop compiles a fixed pattern with re.compile on every iteration.             |
+| <a id="python-n-plus-one-orm-loop"></a>[`python-n-plus-one-orm-loop`](docs/rules/performance/python-n-plus-one-orm-loop.md)                   | high   | An ORM query executes inside a Python loop instead of using eager loading or batching. |
+| <a id="python-sync-requests-in-async"></a>[`python-sync-requests-in-async`](docs/rules/performance/python-sync-requests-in-async.md)          | high   | A blocking requests HTTP call runs inside a Python async def function.                 |
+| <a id="python-unbounded-comprehension"></a>[`python-unbounded-comprehension`](docs/rules/performance/python-unbounded-comprehension.md)       | medium | A Python list comprehension materializes an unbounded collection in memory.            |
+| <a id="ruby-active-record-query-in-loop"></a>[`ruby-active-record-query-in-loop`](docs/rules/performance/ruby-active-record-query-in-loop.md) | medium | A Ruby loop performs one Active Record lookup per item.                                |
+| <a id="rust-clone-in-loop"></a>[`rust-clone-in-loop`](docs/rules/performance/rust-clone-in-loop.md)                                           | low    | Cloning values inside a Rust loop adds avoidable heap allocations.                     |
+| <a id="rust-fixed-regex-in-loop"></a>[`rust-fixed-regex-in-loop`](docs/rules/performance/rust-fixed-regex-in-loop.md)                         | medium | A Rust Regex with a fixed pattern is compiled inside a loop.                           |
+| <a id="rust-format-in-loop"></a>[`rust-format-in-loop`](docs/rules/performance/rust-format-in-loop.md)                                        | low    | Calling format! inside a Rust loop allocates a new String on every iteration.          |
 
 <!-- loadwise:rules:end -->
 
@@ -982,6 +988,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 | <a id="reflected-xss-response"></a>[`reflected-xss-response`](docs/rules/security/reflected-xss-response.md)                                  | low      | An HTML response reflects request data without recognized escaping.                                                                      |
 | <a id="regex-catastrophic-backtracking"></a>[`regex-catastrophic-backtracking`](docs/rules/security/regex-catastrophic-backtracking.md)       | high     | A regular expression that can backtrack exponentially or in polynomial time runs on request input.                                       |
 | <a id="regex-from-input"></a>[`regex-from-input`](docs/rules/security/regex-from-input.md)                                                    | medium   | Request input supplies a regular expression pattern without recognized escaping.                                                         |
+| <a id="request-selected-executable"></a>[`request-selected-executable`](docs/rules/security/request-selected-executable.md)                   | high     | Request input selects the program at a resolved process-launch API.                                                                      |
 | <a id="secret-compared-non-constant-time"></a>[`secret-compared-non-constant-time`](docs/rules/security/secret-compared-non-constant-time.md) | medium   | A secret is compared with an operation that can vary in timing with its contents.                                                        |
 | <a id="secret-in-log"></a>[`secret-in-log`](docs/rules/security/secret-in-log.md)                                                             | high     | A log statement can expose a credential, token, or other secret.                                                                         |
 | <a id="secret-in-url-query"></a>[`secret-in-url-query`](docs/rules/security/secret-in-url-query.md)                                           | medium   | A password, token or API key is passed in a URL query string.                                                                            |
@@ -992,6 +999,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 | <a id="storage-object-public-acl"></a>[`storage-object-public-acl`](docs/rules/security/storage-object-public-acl.md)                         | high     | A storage upload makes the object publicly readable.                                                                                     |
 | <a id="template-autoescape-disabled"></a>[`template-autoescape-disabled`](docs/rules/security/template-autoescape-disabled.md)                | medium   | A template engine is configured to render values without HTML escaping.                                                                  |
 | <a id="template-injection"></a>[`template-injection`](docs/rules/security/template-injection.md)                                              | critical | Request data is interpreted as template source rather than a template value.                                                             |
+| <a id="template-raw-html-binding"></a>[`template-raw-html-binding`](docs/rules/security/template-raw-html-binding.md)                         | medium   | A Vue or Svelte template inserts a dynamic value as raw HTML.                                                                            |
 | <a id="tls-verification-disabled"></a>[`tls-verification-disabled`](docs/rules/security/tls-verification-disabled.md)                         | high     | A TLS client skips certificate or server hostname verification.                                                                          |
 | <a id="typeorm-dynamic-query-text"></a>[`typeorm-dynamic-query-text`](docs/rules/security/typeorm-dynamic-query-text.md)                      | critical | A dynamic SQL fragment reaches TypeORM without parameter binding.                                                                        |
 | <a id="upload-client-filename"></a>[`upload-client-filename`](docs/rules/security/upload-client-filename.md)                                  | medium   | A file upload is stored under the original name supplied by the client.                                                                  |
@@ -1025,6 +1033,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 | <a id="java-sql-string-concat"></a>[`java-sql-string-concat`](docs/rules/security/java-sql-string-concat.md)                                                                         | high   | A SQL query built by string concatenation risks SQL injection.                                       |
 | <a id="python-insecure-deserialization"></a>[`python-insecure-deserialization`](docs/rules/security/python-insecure-deserialization.md)                                              | high   | pickle or marshal deserialization of untrusted data can execute arbitrary code.                      |
 | <a id="python-requests-tls-verify-disabled"></a>[`python-requests-tls-verify-disabled`](docs/rules/security/python-requests-tls-verify-disabled.md)                                  | high   | Calling Python requests with verify=False disables TLS certificate verification.                     |
+| <a id="python-sqlite-unbound-value"></a>[`python-sqlite-unbound-value`](docs/rules/security/python-sqlite-unbound-value.md)                                                          | medium | A Python sqlite3 query inserts a value into SQL text instead of binding it.                          |
 | <a id="python-subprocess-shell-true"></a>[`python-subprocess-shell-true`](docs/rules/security/python-subprocess-shell-true.md)                                                       | high   | subprocess with shell=True or os.system passes input through a shell, risking command injection.     |
 | <a id="python-unsafe-yaml-load"></a>[`python-unsafe-yaml-load`](docs/rules/security/python-unsafe-yaml-load.md)                                                                      | high   | yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.                |
 | <a id="rust-command-shell"></a>[`rust-command-shell`](docs/rules/security/rust-command-shell.md)                                                                                     | high   | Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.               |

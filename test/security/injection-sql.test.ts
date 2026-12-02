@@ -171,6 +171,50 @@ test('knex raw fragments and knex.raw with request text are reported; bindings a
   ]);
 });
 
+test('Knex bindings do not make a separately composed query fragment fixed', () => {
+  const source = [
+    "import type { Knex } from 'knex';",
+    'export class Store {',
+    '  #db: { knex: Knex }; #formatter: any;',
+    '  constructor(db: { knex: Knex }, formatter: any) { this.#db = db; this.#formatter = formatter; }',
+    '  find() { return this.#db.knex("orders").where("open", true).select("id"); }',
+    '  save(rows: { id: string; label: string }[]) {',
+    '    const fragments = rows.map(({ label }) => `WHEN TRUE THEN ${label}`).join(" ");',
+    '    const placeholders = rows.map(() => "?").join(",");',
+    '    const text = `SELECT CASE ${fragments} END WHERE id IN (${placeholders})`;',
+    '    const ids = rows.map(({ id }) => id);',
+    '    this.#db.knex.raw(text, ids);',
+    '    this.#db.knex.raw(`SELECT ? WHERE id IN (${placeholders})`, ["label", ...ids]);',
+    '    this.#formatter.knex.raw(text, ids);',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(sqlFindings(source), [['knex-raw-dynamic-text', 11, 'C']]);
+});
+
+test('a resolved formatter does not become Knex through a same-shaped builder', () => {
+  const source = [
+    'class Labels {',
+    '  #formatter = { knex: Object.assign((_key: string) => ({ select: () => [] }), { raw: (text: string) => text }) };',
+    '  list() { return this.#formatter.knex("labels").select(); }',
+    '  render(label: string) { return this.#formatter.knex.raw(`Label: ${label}`); }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(sqlFindings(source), []);
+});
+
+test('an unresolved formatter does not become Knex through a same-shaped builder', () => {
+  const source = [
+    'class Labels {',
+    '  #formatter: any;',
+    '  constructor(formatter: any) { this.#formatter = formatter; }',
+    '  list() { return this.#formatter.knex("labels").select(); }',
+    '  render(label: string) { return this.#formatter.knex.raw(`Label: ${label}`); }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(sqlFindings(source), []);
+});
+
 test('mysql pool queries with request text are reported; placeholders are not', () => {
   const source = route(
     [

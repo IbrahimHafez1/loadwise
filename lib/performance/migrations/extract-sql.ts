@@ -115,7 +115,7 @@ function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 
   const type = describeType(definition.typeName);
   const inlineConstraints = constraints.flatMap((constraint, index) => {
     const constraintType = constraint.contype && CONSTRAINT_TYPES[constraint.contype];
-    if (constraintType !== 'foreign' && constraintType !== 'check') return [];
+    if (constraintType !== 'foreign' && constraintType !== 'check' && constraintType !== 'unique') return [];
     if (isNotEnforced(constraints, index)) return [];
     return [
       {
@@ -269,6 +269,17 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
     }
     case 'TransactionStmt':
       return [transactionOperation(node.TransactionStmt ?? {}, base)];
+    case 'AlterObjectSchemaStmt': {
+      const move = node.AlterObjectSchemaStmt;
+      return [
+        {
+          ...base,
+          kind: 'other',
+          ...relationFields(move?.relation),
+          postgresNewSchema: move?.objectType === 'OBJECT_TABLE' ? move.newschema : undefined,
+        },
+      ];
+    }
     case 'LockStmt': {
       const lock = node.LockStmt;
       if (lock?.mode !== pgAccessExclusiveLock) return [{ ...base, kind: 'other' }];
@@ -276,6 +287,7 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
         ...base,
         kind: 'lock-table-access-exclusive',
         onlyParent: relation.RangeVar?.inh !== true,
+        postgresLockNowait: lock.nowait,
         ...relationFields(relation.RangeVar),
       }));
     }

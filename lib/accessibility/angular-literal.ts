@@ -16,7 +16,7 @@ function angularLiteralDocument(file: string, sourceFile: SourceFile, literal: S
   const start = literal.getStart(sourceFile) + 1;
   const end = literal.getEnd() - 1;
   const raw = sourceFile.text.slice(start, end);
-  if (raw === literal.text) return templateDocument(file, sourceFile.text, 'angular', start, end);
+  if (raw === literal.text) return templateDocument(file, sourceFile.text, 'angular', { start, end });
 
   const sourceOffsets: number[] = [];
   let rawOffset = 0;
