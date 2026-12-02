@@ -12,6 +12,7 @@ import {
   readPages,
   readRegistry,
   renderReadme,
+  renderRuleExamples,
 } from '../../scripts/rule-docs.js';
 import { repositoryUrl, ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
@@ -185,6 +186,31 @@ test('every rule id has exactly one README anchor', () => {
     ruleIds.filter((ruleId) => anchorCount(ruleId) !== 1),
     [],
   );
+});
+
+test('selected rule examples are current and preserve the editor language and review guidance', async () => {
+  const generated = await renderRuleExamples(root, pages);
+  for (const [file, text] of generated) {
+    assert.equal(fs.readFileSync(path.join(root, file), 'utf8').replaceAll('\r\n', '\n'), text, file);
+  }
+  const markdownFor = (route: string): string => {
+    const rendered = generated.get(`docs/rules/${route}.md`);
+    assert.ok(rendered, route);
+    return rendered.split('## Example from the editor\n')[1].split('## Configuration\n')[0];
+  };
+  const membership = markdownFor('performance/array-repeated-membership');
+  assert.ok(membership.includes('```typescript'));
+  assert.ok(membership.includes('new Set(allowedIds)'));
+  assert.ok(!membership.includes('### Flagged example'));
+  const swallowed = markdownFor('reliability/swallowed-error');
+  assert.ok(swallowed.includes('### Flagged example'));
+  assert.ok(swallowed.includes('### Possible rewrite'));
+  assert.ok(swallowed.includes('throw new OrderNotSavedError'));
+  const image = markdownFor('accessibility/a11y-img-missing-alt');
+  assert.ok(image.includes('```html'));
+  assert.ok(image.includes('alt='));
+  assert.ok(markdownFor('performance/python-copy-growing-list').includes('```python'));
+  assert.ok(markdownFor('performance/typeorm-transaction-in-loop').includes('rollback behavior can be preserved'));
 });
 
 // A later docs site reads these pages as MDX, where a bare < or { starts markup or an expression.
