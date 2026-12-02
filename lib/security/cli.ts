@@ -33,6 +33,7 @@ import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
 import { scanDockerfiles, scanProjectFiles } from './files/index.js';
+import { templateRawHtmlRule } from './files/component-markup.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
 import * as report from '../shared/reporting/source-report.js';
 import { sourceHistoryProject } from '../shared/fix/fix-history.js';
@@ -204,7 +205,7 @@ function parseSecurityArgs(args: readonly string[]): { values: SecurityFlags; po
 // program, so they run for a project (not for explicit source files) and report next to the code
 // findings.
 function scanFiles(
-  values: Pick<SecurityFlags, 'project' | 'workspace' | 'settings' | 'changed-since'>,
+  values: Pick<SecurityFlags, 'project' | 'workspace' | 'settings' | 'ignore' | 'changed-since'>,
   positionals: readonly string[],
   workspace: WorkspaceTarget | undefined,
   isChangedFile?: PathPredicate,
@@ -215,10 +216,14 @@ function scanFiles(
   const roots =
     workspace && values.workspace.length ? workspace.packages.map(({ directory }) => path.resolve(directory)) : [root];
   const isIgnored = values.settings?.isIgnored;
+  const base = process.cwd();
+  const templateIgnored = values.ignore.includes(templateRawHtmlRule);
   return scanProjectFiles(roots, {
     isChangedFile,
-    isIgnored: isIgnored && ((file) => isIgnored(process.cwd(), file)),
+    isIgnored: isIgnored && ((file) => isIgnored(base, file)),
     includeUntracked: values['changed-since'] !== undefined,
+    shouldCheckMarkup: (file) =>
+      !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, base, file) !== false,
   });
 }
 
@@ -432,6 +437,9 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
   const fileReport = scanFiles(values, positionals, workspace, scope?.isChangedFile);
   if (filesOnly) result.scannedFiles += fileReport.scannedFiles;
   result.findings.push(...fileReport.findings);
+  if (fileReport.skippedFiles?.length) {
+    result.skippedFiles = [...(result.skippedFiles ?? []), ...fileReport.skippedFiles];
+  }
   if (values.fix) {
     const incomplete = incompleteDependencyCoverage(result);
     if (incomplete) {

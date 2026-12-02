@@ -40,6 +40,8 @@ If you previously launched Loadwise through Simple LSP Client, remove just the `
 
 Open an included source file with a Loadwise finding and look in **View → Problems** for its rule ID. Hover the diagnostic for details or use **Quick Fix** (Ctrl+. on Windows and Linux) to see available actions. For a known example, use the sample from the [quickstart](/quickstart#try-a-finding-and-a-fix) and look for `array-repeated-membership`. To opt into eligible fixes on explicit saves, add `"editor.codeActionsOnSave": { "source.fixAll.loadwise": "explicit" }` to your editor settings.
 
+Use the command palette's **Loadwise: Rescan Workspace** to scan on demand or **Loadwise: Manage Dismissed Findings** to restore a dismissal.
+
 To use the `checkers` list from each workspace folder's `loadwise.config.json`, enable `loadwise.useProjectCheckers`. The editor reports an error if that policy exceeds 256 KiB. Leave it off to run all applicable editor checks. LSP clients outside the desktop extension can send `{ "loadwise": { "useProjectCheckers": true } }` in their initialization options.
 
 ## Set up a custom stdio LSP client
@@ -62,13 +64,18 @@ Run `npx loadwise check` from a terminal in the project folder. In Visual Studio
 
 ### Neovim
 
-Start Neovim from the project root. For Neovim 0.11+ (`init.lua`), use the built-in client. With an older version, register the same command, filetypes and root markers as a custom nvim-lspconfig server.
+For Neovim 0.11+ (`init.lua`), use the built-in client. It looks for a project marker, including a Ruby `Gemfile`, and falls back to the source file's directory. With an older version, register the same command and filetypes as a custom nvim-lspconfig server.
 
 ```lua
 vim.lsp.config('loadwise', {
   cmd = { 'node', '/absolute/path/to/loadwise.js', 'lsp', '--stdio' },
-  filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'python' },
-  root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
+  filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'python', 'ruby', 'php', 'kotlin', 'c', 'cpp' },
+  root_dir = function(bufnr, on_dir)
+    local file = vim.api.nvim_buf_get_name(bufnr)
+    if file == '' then return end
+    local root = vim.fs.root(bufnr, { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', 'Gemfile', '.git' })
+    on_dir(root or vim.fs.dirname(file))
+  end,
   init_options = { loadwise = { severity = 'default' } },
 })
 vim.lsp.enable('loadwise')

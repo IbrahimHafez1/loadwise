@@ -27,6 +27,7 @@ export type OperationKind =
   | 'set-lock-timeout'
   | 'transaction-begin'
   | 'transaction-end'
+  | 'lock-table-access-exclusive'
   | 'table-rewrite-command'
   | 'unparsed'
   | 'data'
@@ -111,7 +112,12 @@ export interface OperationInit extends OperationPosition {
   transactionScope?: number;
   /** Outermost callback proven to share the connection with this statement. */
   transactionConnectionScope?: number;
+  transactionAncestorScopes?: readonly number[];
   onlyParent?: boolean;
+  postgresInheritanceParent?: Pick<MigrationOperation, 'table' | 'tableSchema'>;
+  postgresPartitionChild?: Pick<MigrationOperation, 'table' | 'tableSchema'>;
+  postgresNewSchema?: string;
+  postgresLockNowait?: boolean;
   command?: string;
   subtype?: string;
   location?: number;
