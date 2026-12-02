@@ -110,7 +110,7 @@ function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 
   const type = describeType(definition.typeName);
   const inlineConstraints = constraints.flatMap((constraint, index) => {
     const constraintType = constraint.contype && CONSTRAINT_TYPES[constraint.contype];
-    if (constraintType !== 'foreign' && constraintType !== 'check') return [];
+    if (constraintType !== 'foreign' && constraintType !== 'check' && constraintType !== 'unique') return [];
     if (isNotEnforced(constraints, index)) return [];
     return [
       {

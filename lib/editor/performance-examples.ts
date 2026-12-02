@@ -187,6 +187,11 @@ const polyglot: Record<string, ExampleEntry> = {
     'Pattern digits = Pattern.compile("^[0-9]+$");\nfor (String value : values) {\n    if (digits.matcher(value).matches()) collect(value);\n}',
     'Reuse the Pattern and create a matcher per input. Preserve the original matching method and flags.',
   ],
+  'php-eloquent-query-in-loop': [
+    'php',
+    '$ordersByKey = Order::query()->whereKey($ids)->get()->keyBy(fn (Order $order) => $order->getKey());',
+    'Retain the query scope. Read results in input order and keep the original missing-record behavior.',
+  ],
   'python-blocking-sleep-in-async': [
     'python',
     'async def wait():\n    await asyncio.sleep(1)',
@@ -206,6 +211,11 @@ const polyglot: Record<string, ExampleEntry> = {
     'python',
     'async def fetch(client, url):\n    return await client.get(url)',
     'For an httpx.AsyncClient or aiohttp session.',
+  ],
+  'ruby-active-record-query-in-loop': [
+    'ruby',
+    'orders_by_id = Order.where(id: ids).index_by(&:id)',
+    'Retain the query scope. Match the original lookup key and preserve ordering and missing-record behavior.',
   ],
   'rust-fixed-regex-in-loop': [
     'rust',
