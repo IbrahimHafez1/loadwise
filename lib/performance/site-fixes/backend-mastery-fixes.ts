@@ -6,10 +6,13 @@ import type {
   CallExpression,
   Expression,
   ForOfStatement,
+  ImportDeclaration,
+  ImportSpecifier,
   Node,
   SourceFile,
   Statement,
   VariableDeclaration,
+  VariableStatement,
 } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -70,6 +73,53 @@ function moduleSpecifier(node: CallExpression): string | undefined {
   return ts.isStringLiteralLike(argument) ? argument.text : undefined;
 }
 
+function isDefaultImport(item: ImportSpecifier): boolean {
+  return item.propertyName?.text === 'default' || (!item.propertyName && item.name.text === 'default');
+}
+
+// Adds the value bindings an import of a compression module creates and returns the callable one, if any.
+function collectImportBindings(statement: ImportDeclaration, bindings: Set<string>): string | undefined {
+  if (!ts.isStringLiteralLike(statement.moduleSpecifier)) return;
+  if (!COMPRESSION_MODULES.has(statement.moduleSpecifier.text)) return;
+  const clause = statement.importClause;
+  if (!clause || clause.isTypeOnly) return;
+  const isCompression = statement.moduleSpecifier.text === 'compression';
+  let callable: string | undefined;
+  if (clause.name) {
+    bindings.add(clause.name.text);
+    if (isCompression) callable = clause.name.text;
+  }
+  if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
+    bindings.add(clause.namedBindings.name.text);
+    return callable;
+  }
+  if (!clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) return callable;
+  for (const item of clause.namedBindings.elements) {
+    if (item.isTypeOnly) continue;
+    bindings.add(item.name.text);
+    if (isCompression && isDefaultImport(item)) callable ??= item.name.text;
+  }
+  return callable;
+}
+
+// Adds the bindings a require of a compression module creates and returns the callable one, if any.
+function collectRequireBindings(
+  statement: VariableStatement,
+  appStart: number,
+  bindings: Set<string>,
+): string | undefined {
+  let callable: string | undefined;
+  for (const declaration of statement.declarationList.declarations) {
+    const init = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
+    const required = init && ts.isCallExpression(init) ? moduleSpecifier(init) : undefined;
+    if (!required || !COMPRESSION_MODULES.has(required) || !ts.isIdentifier(declaration.name)) continue;
+    bindings.add(declaration.name.text);
+    // A const/let require is not hoisted, so it is reusable only when declared before the app is created.
+    if (required === 'compression' && statement.end <= appStart) callable ??= declaration.name.text;
+  }
+  return callable;
+}
+
 function collectCompressionBindings(
   sourceFile: SourceFile,
   appStart: number,
@@ -80,38 +130,9 @@ function collectCompressionBindings(
   const bindings = new Set<string>();
   let callableDefault: string | undefined;
   for (const statement of sourceFile.statements) {
-    if (ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier)) {
-      if (!COMPRESSION_MODULES.has(statement.moduleSpecifier.text)) continue;
-      const clause = statement.importClause;
-      if (!clause || clause.isTypeOnly) continue;
-      if (clause.name) {
-        bindings.add(clause.name.text);
-        if (statement.moduleSpecifier.text === 'compression') callableDefault ??= clause.name.text;
-      }
-      if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
-        bindings.add(clause.namedBindings.name.text);
-      } else if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-        for (const item of clause.namedBindings.elements) {
-          if (item.isTypeOnly) continue;
-          bindings.add(item.name.text);
-          if (
-            statement.moduleSpecifier.text === 'compression' &&
-            (item.propertyName?.text === 'default' || (!item.propertyName && item.name.text === 'default'))
-          )
-            callableDefault ??= item.name.text;
-        }
-      }
-    } else if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        const init = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
-        const required = init && ts.isCallExpression(init) ? moduleSpecifier(init) : undefined;
-        if (required && COMPRESSION_MODULES.has(required) && ts.isIdentifier(declaration.name)) {
-          bindings.add(declaration.name.text);
-          // A const/let require is not hoisted, so it is reusable only when declared before the app is created.
-          if (required === 'compression' && statement.end <= appStart) callableDefault ??= declaration.name.text;
-        }
-      }
-    }
+    if (ts.isImportDeclaration(statement)) callableDefault ??= collectImportBindings(statement, bindings);
+    else if (ts.isVariableStatement(statement))
+      callableDefault ??= collectRequireBindings(statement, appStart, bindings);
   }
   return { bindings, callableDefault };
 }
@@ -148,26 +169,32 @@ function hasConfiguredCompression(sourceFile: SourceFile, bindings: ReadonlySet<
   return found;
 }
 
+function addExpressImportNames(statement: ImportDeclaration, names: Set<string>): void {
+  if (!ts.isStringLiteralLike(statement.moduleSpecifier) || statement.moduleSpecifier.text !== 'express') return;
+  const clause = statement.importClause;
+  if (clause?.name) names.add(clause.name.text);
+  if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) names.add(clause.namedBindings.name.text);
+}
+
+// Adds the names bound to a require of express and reports whether a variable named express is declared.
+function addExpressRequireNames(statement: VariableStatement, names: Set<string>): boolean {
+  let declaredLocally = false;
+  for (const declaration of statement.declarationList.declarations) {
+    if (!ts.isIdentifier(declaration.name)) continue;
+    if (declaration.name.text === 'express') declaredLocally = true;
+    const init = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
+    if (init && ts.isCallExpression(init) && moduleSpecifier(init) === 'express') names.add(declaration.name.text);
+  }
+  return declaredLocally;
+}
+
 function expressFactoryNames(sourceFile: SourceFile): Set<string> {
   const names = new Set<string>();
   let declaredLocally = false;
   for (const statement of sourceFile.statements) {
-    if (ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier)) {
-      if (statement.moduleSpecifier.text !== 'express') continue;
-      const clause = statement.importClause;
-      if (clause?.name) names.add(clause.name.text);
-      if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings))
-        names.add(clause.namedBindings.name.text);
-    } else if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (!ts.isIdentifier(declaration.name)) continue;
-        if (declaration.name.text === 'express') declaredLocally = true;
-        const init = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
-        if (init && ts.isCallExpression(init) && moduleSpecifier(init) === 'express') names.add(declaration.name.text);
-      }
-    } else if (ts.isFunctionDeclaration(statement) && statement.name?.text === 'express') {
-      declaredLocally = true;
-    }
+    if (ts.isImportDeclaration(statement)) addExpressImportNames(statement, names);
+    else if (ts.isVariableStatement(statement)) declaredLocally ||= addExpressRequireNames(statement, names);
+    else if (ts.isFunctionDeclaration(statement) && statement.name?.text === 'express') declaredLocally = true;
   }
   if (!names.size && !declaredLocally) names.add('express');
   return names;

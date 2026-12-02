@@ -106,7 +106,8 @@ function assess(
   const secure = options && findProperty(options, 'secure');
   if (!secure || isFalse(secure.value)) missing.push('secure');
   if (isFalse(secure?.value)) definite = true;
-  if (!options || !findProperty(options, 'sameSite')) missing.push('sameSite');
+  const sameSite = options && findProperty(options, 'sameSite');
+  if (!sameSite || isFalse(sameSite.value)) missing.push('sameSite');
   return { missing, definite };
 }
 
