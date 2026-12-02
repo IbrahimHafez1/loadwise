@@ -219,7 +219,9 @@
                 "group": "Source rules",
                 "pages": [
                   "rules/reliability/assignment-in-condition",
+                  "rules/reliability/async-array-predicate",
                   "rules/reliability/async-callback-unhandled-rejection",
+                  "rules/reliability/async-promise-executor",
                   "rules/reliability/async-route-unhandled-rejection",
                   "rules/reliability/browser-not-closed",
                   "rules/reliability/check-then-update-race",
@@ -227,6 +229,7 @@
                   "rules/reliability/crlf-unsafe-line-split",
                   "rules/reliability/csharp-async-void",
                   "rules/reliability/csharp-disposable-without-using",
+                  "rules/reliability/csharp-sync-task-wait-in-async",
                   "rules/reliability/db-pool-client-not-released",
                   "rules/reliability/discarded-error-result",
                   "rules/reliability/drizzle-unfiltered-write",
@@ -246,6 +249,7 @@
                   "rules/reliability/java-resource-without-try",
                   "rules/reliability/java-shared-date-format",
                   "rules/reliability/json-parse-unguarded",
+                  "rules/reliability/kotlin-run-blocking-in-suspend",
                   "rules/reliability/loop-index-past-length",
                   "rules/reliability/mongoose-aggregate-uncast-id",
                   "rules/reliability/nan-comparison",
@@ -610,8 +614,16 @@
       "destination": "/rules/reliability/assignment-in-condition"
     },
     {
+      "source": "/rules/async-array-predicate",
+      "destination": "/rules/reliability/async-array-predicate"
+    },
+    {
       "source": "/rules/async-callback-unhandled-rejection",
       "destination": "/rules/reliability/async-callback-unhandled-rejection"
+    },
+    {
+      "source": "/rules/async-promise-executor",
+      "destination": "/rules/reliability/async-promise-executor"
     },
     {
       "source": "/rules/async-route-unhandled-rejection",
@@ -716,6 +728,10 @@
     {
       "source": "/rules/csharp-string-concat-in-loop",
       "destination": "/rules/performance/csharp-string-concat-in-loop"
+    },
+    {
+      "source": "/rules/csharp-sync-task-wait-in-async",
+      "destination": "/rules/reliability/csharp-sync-task-wait-in-async"
     },
     {
       "source": "/rules/data-access-boundary",
@@ -1104,6 +1120,10 @@
     {
       "source": "/rules/known-reads-awaited-serially",
       "destination": "/rules/performance/known-reads-awaited-serially"
+    },
+    {
+      "source": "/rules/kotlin-run-blocking-in-suspend",
+      "destination": "/rules/reliability/kotlin-run-blocking-in-suspend"
     },
     {
       "source": "/rules/large-class",

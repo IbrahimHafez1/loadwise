@@ -13,6 +13,7 @@ const sourceSuffixes = new Set(
   'js jsx ts tsx mjs mts cjs cts py go java cs rs rb php kt kts c h cc cpp cxx hpp hh hxx'.split(' '),
 );
 const polyglotSuffixes = new Set(['py', 'go', 'java', 'cs', 'rs']);
+const kotlinSuffixes = new Set(['kt', 'kts']);
 // Templates outside the TypeScript program, which the accessibility checker reads on its own.
 const markupSuffixes = new Set(['html', 'htm', 'vue', 'svelte']);
 const ignoredFolders = new Set(
@@ -119,22 +120,46 @@ function classifyChange(root: string, filename: string, project = '', deleted = 
   return isNamedConfigFile(filename) ? 'source' : 'ignored';
 }
 
-// Breadth first, so a match near the root ends the walk early.
-async function hasFileWithSuffix(root: string, suffixes: ReadonlySet<string>): Promise<boolean> {
+/** Which source groups have inputs under a workspace root. */
+interface FolderInputs {
+  hasSource: boolean;
+  hasPolyglot: boolean;
+  hasReliabilityPolyglot: boolean;
+  hasMarkup: boolean;
+}
+
+// Breadth first, so we can stop when each source group has a match.
+async function probeWorkspaceFiles(root: string, includeKotlin: boolean, signal: AbortSignal): Promise<FolderInputs> {
+  const inputs: FolderInputs = {
+    hasSource: false,
+    hasPolyglot: false,
+    hasReliabilityPolyglot: false,
+    hasMarkup: false,
+  };
   const pending = [root];
   for (let index = 0; index < pending.length; index++) {
+    signal.throwIfAborted();
     let entries;
     try {
       entries = await fs.readdir(pending[index], { withFileTypes: true });
     } catch {
       continue;
     }
+    signal.throwIfAborted();
     for (const entry of entries) {
-      if (entry.isFile() && suffixes.has(suffixOf(entry.name))) return true;
       if (entry.isDirectory() && !ignoredFolders.has(entry.name)) pending.push(path.join(pending[index], entry.name));
+      if (!entry.isFile()) continue;
+      const suffix = suffixOf(entry.name);
+      inputs.hasSource ||= sourceSuffixes.has(suffix);
+      inputs.hasPolyglot ||= polyglotSuffixes.has(suffix);
+      inputs.hasReliabilityPolyglot ||= inputs.hasPolyglot || (includeKotlin && kotlinSuffixes.has(suffix));
+      inputs.hasMarkup ||= markupSuffixes.has(suffix);
+      if (inputs.hasSource && inputs.hasPolyglot && inputs.hasMarkup) return inputs;
     }
   }
-  return false;
+  signal.throwIfAborted();
+  return inputs;
 }
 
-export { classifyChange, hasFileWithSuffix, markupSuffixes, polyglotSuffixes, sourceSuffixes, watchedGlobs };
+export { classifyChange, probeWorkspaceFiles, markupSuffixes, sourceSuffixes, watchedGlobs };
+export type { FolderInputs };

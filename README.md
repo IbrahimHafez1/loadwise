@@ -117,6 +117,8 @@ npx loadwise perf loadwise-demo.ts
 
 Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `loadwise-demo.ts` when finished. In your own application, install dependencies and generate any ORM client (`npx prisma generate`) first, then check stderr coverage notes for any skipped inputs. Start with `--min-impact high` to triage large reports.
 
+The [packaged examples guide](examples/README.md) includes an offline exercise and clean control for each checker, plus a Python scan.
+
 ## Commands
 
 Generate shell completion with `loadwise completion bash` or `loadwise completion powershell`. Save and source the script for the current session to complete commands, options, checker names and project paths. See the [shell completion examples](https://loadwise.mintlify.app/commands#shell-completion).
@@ -303,7 +305,8 @@ jobs:
 | -------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
 | `checkers`     | all             | Passed to `--only`, for example `perf,rel,a11y`.                                                      |
 | `path`         | `.`             | Directory to check.                                                                                   |
-| `changed-only` | `false`         | `true` passes `--changed-since` with the pull request base commit.                                    |
+| `changed-only` | `false`         | Compare changed lines against the event base or `base-sha`.                                           |
+| `base-sha`     | Event base      | Full commit SHA to use for a changed-only run.                                                        |
 | `fail-on`      | checker default | Passed to `--fail-on` (`contract` or `all`).                                                          |
 | `upload-sarif` | `true`          | Uploads the SARIF report with `github/codeql-action/upload-sarif@v4`; needs `security-events: write`. |
 | `annotations`  | `true`          | Prints findings as workflow annotations.                                                              |
@@ -587,7 +590,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 ## Polyglot source checks
 
-`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs`, `.rs`, `.rb` and `.php` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs its reliability patterns for Python, Go, Java, C# and Rust. Language-specific aliases and wrappers can fall outside a pattern.
+`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs`, `.rs`, `.rb` and `.php` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs its reliability patterns for Python, Go, Java, C#, Rust and Kotlin (`.kt` and `.kts`). Language-specific aliases and wrappers can fall outside a pattern.
 
 <!-- loadwise:rules:start checker=performance group=polyglot-source-checks -->
 
@@ -703,7 +706,9 @@ Some rules moved here from the performance and maintainability checkers and kept
 | Rule                                                                                                                                                      | Impact   | What it flags                                                                                                                               |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | <a id="assignment-in-condition"></a>[`assignment-in-condition`](docs/rules/reliability/assignment-in-condition.md)                                        | high     | A condition assigns with = where a comparison was probably meant.                                                                           |
+| <a id="async-array-predicate"></a>[`async-array-predicate`](docs/rules/reliability/async-array-predicate.md)                                              | high     | A native synchronous array predicate definitely returns a promise.                                                                          |
 | <a id="async-callback-unhandled-rejection"></a>[`async-callback-unhandled-rejection`](docs/rules/reliability/async-callback-unhandled-rejection.md)       | high     | An async callback given to an event emitter, timer or scheduler has no error handling, so a rejection is unhandled.                         |
+| <a id="async-promise-executor"></a>[`async-promise-executor`](docs/rules/reliability/async-promise-executor.md)                                           | high     | The built-in Promise constructor is given an async executor.                                                                                |
 | <a id="async-route-unhandled-rejection"></a>[`async-route-unhandled-rejection`](docs/rules/reliability/async-route-unhandled-rejection.md)                | high     | An Express 4 async route handler has no error handling, so a rejection never reaches the error middleware.                                  |
 | <a id="browser-not-closed"></a>[`browser-not-closed`](docs/rules/reliability/browser-not-closed.md)                                                       | high     | A Playwright or Puppeteer browser is not closed in a finally block, so an error leaves the process running.                                 |
 | <a id="check-then-update-race"></a>[`check-then-update-race`](docs/rules/reliability/check-then-update-race.md)                                           | high     | A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates. |
@@ -711,6 +716,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 | <a id="crlf-unsafe-line-split"></a>[`crlf-unsafe-line-split`](docs/rules/reliability/crlf-unsafe-line-split.md)                                           | medium   | Splitting file text on a bare newline leaves carriage returns on CRLF lines and can change exact comparisons.                               |
 | <a id="csharp-async-void"></a>[`csharp-async-void`](docs/rules/reliability/csharp-async-void.md)                                                          | high     | An async void method cannot be awaited and can crash the process on unhandled exceptions.                                                   |
 | <a id="csharp-disposable-without-using"></a>[`csharp-disposable-without-using`](docs/rules/reliability/csharp-disposable-without-using.md)                | medium   | A C# stream, connection or other IDisposable is created without using, so an exception leaks it.                                            |
+| <a id="csharp-sync-task-wait-in-async"></a>[`csharp-sync-task-wait-in-async`](docs/rules/reliability/csharp-sync-task-wait-in-async.md)                   | medium   | A C# async method uses Result or Wait() on a recognized Task parameter.                                                                     |
 | <a id="db-pool-client-not-released"></a>[`db-pool-client-not-released`](docs/rules/reliability/db-pool-client-not-released.md)                            | high     | A locally checked-out database connection can leave its scope without being released.                                                       |
 | <a id="discarded-error-result"></a>[`discarded-error-result`](docs/rules/reliability/discarded-error-result.md)                                           | high     | A call discards a typed Either or Result that can carry a failure as a value.                                                               |
 | <a id="drizzle-unfiltered-write"></a>[`drizzle-unfiltered-write`](docs/rules/reliability/drizzle-unfiltered-write.md)                                     | critical | A Drizzle update or delete executes without an effective where clause.                                                                      |
@@ -730,6 +736,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 | <a id="java-resource-without-try"></a>[`java-resource-without-try`](docs/rules/reliability/java-resource-without-try.md)                                  | high     | A Java stream, reader or connection is opened outside try-with-resources, so an exception leaks it.                                         |
 | <a id="java-shared-date-format"></a>[`java-shared-date-format`](docs/rules/reliability/java-shared-date-format.md)                                        | medium   | A shared Java SimpleDateFormat is used without visible synchronization.                                                                     |
 | <a id="json-parse-unguarded"></a>[`json-parse-unguarded`](docs/rules/reliability/json-parse-unguarded.md)                                                 | medium   | JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.                                      |
+| <a id="kotlin-run-blocking-in-suspend"></a>[`kotlin-run-blocking-in-suspend`](docs/rules/reliability/kotlin-run-blocking-in-suspend.md)                   | low      | A direct coroutine runBlocking call blocks the thread of a suspend function.                                                                |
 | <a id="loop-index-past-length"></a>[`loop-index-past-length`](docs/rules/reliability/loop-index-past-length.md)                                           | high     | A loop runs its index up to and including length, so the last pass reads past the end.                                                      |
 | <a id="mongoose-aggregate-uncast-id"></a>[`mongoose-aggregate-uncast-id`](docs/rules/reliability/mongoose-aggregate-uncast-id.md)                         | high     | A Mongoose aggregate $match compares _id to an uncast string instead of an ObjectId.                                                        |
 | <a id="nan-comparison"></a>[`nan-comparison`](docs/rules/reliability/nan-comparison.md)                                                                   | high     | A value is compared to NaN with an equality operator, which is never true.                                                                  |

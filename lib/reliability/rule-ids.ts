@@ -6,7 +6,9 @@ import type { ImpactLevel } from '../shared/types.js';
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const sourceRules = [
   'assignment-in-condition',
+  'async-array-predicate',
   'async-callback-unhandled-rejection',
+  'async-promise-executor',
   'async-route-unhandled-rejection',
   'browser-not-closed',
   'check-then-update-race',
@@ -98,12 +100,14 @@ const contractRules = [
 const polyglotRules = [
   'csharp-async-void',
   'csharp-disposable-without-using',
+  'csharp-sync-task-wait-in-async',
   'go-defer-before-error-check',
   'go-error-discarded',
   'go-sql-rows-leaked',
   'go-sql-rows-unchecked-err',
   'java-resource-without-try',
   'java-shared-date-format',
+  'kotlin-run-blocking-in-suspend',
   'python-bare-except',
   'python-swallowed-exception',
   'rust-unwrap-in-production',
@@ -123,7 +127,9 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'api-required-input': 'high',
   'api-type-changed': 'high',
   'assignment-in-condition': 'high',
+  'async-array-predicate': 'high',
   'async-callback-unhandled-rejection': 'high',
+  'async-promise-executor': 'high',
   'async-route-unhandled-rejection': 'high',
   'browser-not-closed': 'high',
   'check-then-update-race': 'high',
@@ -131,6 +137,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'crlf-unsafe-line-split': 'medium',
   'csharp-async-void': 'high',
   'csharp-disposable-without-using': 'medium',
+  'csharp-sync-task-wait-in-async': 'medium',
   'db-pool-client-not-released': 'high',
   'discarded-error-result': 'high',
   'drizzle-unfiltered-write': 'critical',
@@ -150,6 +157,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'java-resource-without-try': 'high',
   'java-shared-date-format': 'medium',
   'json-parse-unguarded': 'medium',
+  'kotlin-run-blocking-in-suspend': 'low',
   'loop-index-past-length': 'high',
   'migration-breaking-drop': 'critical',
   'migration-breaking-rename': 'high',
@@ -220,8 +228,10 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'api-type-changed':
     'A field or parameter changed type, or a GraphQL type changed nullability in a breaking direction.',
   'assignment-in-condition': 'A condition assigns with = where a comparison was probably meant.',
+  'async-array-predicate': 'A native synchronous array predicate definitely returns a promise.',
   'async-callback-unhandled-rejection':
     'An async callback given to an event emitter, timer or scheduler has no error handling, so a rejection is unhandled.',
+  'async-promise-executor': 'The built-in Promise constructor is given an async executor.',
   'async-route-unhandled-rejection':
     'An Express 4 async route handler has no error handling, so a rejection never reaches the error middleware.',
   'browser-not-closed':
@@ -235,6 +245,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'csharp-async-void': 'An async void method cannot be awaited and can crash the process on unhandled exceptions.',
   'csharp-disposable-without-using':
     'A C# stream, connection or other IDisposable is created without using, so an exception leaks it.',
+  'csharp-sync-task-wait-in-async': 'A C# async method uses Result or Wait() on a recognized Task parameter.',
   'db-pool-client-not-released':
     'A locally checked-out database connection can leave its scope without being released.',
   'discarded-error-result': 'A call discards a typed Either or Result that can carry a failure as a value.',
@@ -262,6 +273,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'java-shared-date-format': 'A shared Java SimpleDateFormat is used without visible synchronization.',
   'json-parse-unguarded':
     'JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.',
+  'kotlin-run-blocking-in-suspend': 'A direct coroutine runBlocking call blocks the thread of a suspend function.',
   'loop-index-past-length': 'A loop runs its index up to and including length, so the last pass reads past the end.',
   'migration-breaking-drop': 'A migration drops a column or table that running code may still use.',
   'migration-breaking-rename': 'A migration renames a column or table that running code may still use.',

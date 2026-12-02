@@ -101,9 +101,10 @@ rule:
             - pattern: $ACC = $ACC + $LIT
             - has:
                 field: right
+                kind: binary_expression
                 has:
+                  field: right
                   kind: string_literal
-                  stopBy: end
         - inside:
             kind: method_declaration
             stopBy: end
