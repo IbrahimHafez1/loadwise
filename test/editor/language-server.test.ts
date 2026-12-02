@@ -238,6 +238,69 @@ test('a client supplying only rootPath receives diagnostics without workspace ca
   await until(() => client.diagnostics.get(fileUri(workspace, 'orders.ts'))?.length === 4, 'legacy diagnostics');
 });
 
+test('opt-in scan policy uses each editor folder configuration and clears disabled checker diagnostics', async (context) => {
+  const base = temporaryBase();
+  const files = { 'orders.ts': ordersText, 'tsconfig.json': '{}' };
+  const policy = 'loadwise.config.json';
+  const performance = createWorkspace(base, 'performance', { ...files, [policy]: '{"checkers":["perf"]}' });
+  const security = createWorkspace(base, 'security', { ...files, [policy]: '{"checkers":["sec"]}' });
+  for (const folder of [performance, security]) {
+    seedOrders(folder);
+    writeReport(folder, 'perf.json', [fixed(1, 'one();', 'ONE();')]);
+  }
+  const client = await startServer(context, performance, {
+    initializationOptions: { loadwise: { cli: performance.cli, useProjectCheckers: true } },
+  });
+  const diagnostics = (folder: Workspace) => codes(client.diagnostics.get(fileUri(folder, 'orders.ts')));
+  await until(() => diagnostics(performance).length > 0, 'first editor scan');
+  client.notify('workspace/didChangeWorkspaceFolders', {
+    event: { added: [{ uri: security.uri, name: 'security' }], removed: [] },
+  });
+  await until(() => diagnostics(security).includes('pg-dynamic-query-text'), 'second editor scan');
+  assert.deepEqual(diagnostics(performance), ['array-repeated-membership']);
+  assert.deepEqual(diagnostics(security), ['pg-dynamic-query-text']);
+  assert.doesNotMatch(runLog(performance), /(?:--watch|^sec |^rel |^a11y |^maint )/m);
+  assert.doesNotMatch(runLog(security), /^(?:perf|rel|a11y|maint) /m);
+
+  fs.writeFileSync(path.join(performance.root, policy), '{"checkers":["sec"]}');
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(performance, policy), type: 2 }],
+  });
+  await until(() => diagnostics(performance).join() === 'pg-dynamic-query-text', 'updated editor scan');
+  assert.deepEqual(diagnostics(security), ['pg-dynamic-query-text']);
+});
+
+test('an invalid opted-in project policy retires diagnostics and their watcher until the policy recovers', async (context) => {
+  const policy = 'loadwise.config.json';
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    [policy]: '{"checkers":["perf","rel","a11y"]}',
+  });
+  seedOrders(workspace);
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: workspace.cli, useProjectCheckers: true } },
+  });
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 3, 'initial watcher diagnostics');
+  const watcher = Number(fs.readFileSync(path.join(workspace.reports, 'watch.pid'), 'utf8'));
+  assert.ok(isRunning(watcher));
+
+  fs.writeFileSync(path.join(workspace.root, policy), '{');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, languageId: 'typescript', version: 1, text: ordersText },
+  });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  await until(() => !isRunning(watcher), 'the stale watcher to stop');
+  await until(() => client.diagnostics.get(uri)?.length === 0, 'the stale diagnostics to clear');
+  assert.ok(client.logs().some((line) => line.includes(policy)));
+
+  fs.writeFileSync(path.join(workspace.root, policy), '{"checkers":["sec"]}');
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, policy), type: 2 }] });
+  await until(() => codes(client.diagnostics.get(uri)).join() === 'pg-dynamic-query-text', 'the recovered policy');
+  assert.equal(runLog(workspace).match(/--watch/g)?.length, 1);
+});
+
 test('diagnostics carry the checker, rule link, severity and related locations, with progress and logs', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',
@@ -305,6 +368,63 @@ test('diagnostics carry the checker, rule link, severity and related locations, 
   assert.ok(client.logs().some((line) => /loadwise perf — watching tsconfig\.json incrementally/.test(line)));
   assert.ok(client.logs().some((line) => /loadwise sec — 1 finding\(s\)/.test(line)));
 });
+
+for (const relativePatternSupport of [false, true]) {
+  test(`custom project files track setting changes and folder removal (relative patterns: ${relativePatternSupport})`, async (context) => {
+    const workspace = createWorkspace(temporaryBase(), 'shop', {
+      'config/compiler.json': '{}',
+      'config/compiler[2].json': '{}',
+      'orders.ts': ordersText,
+    });
+    const client = await startServer(context, workspace, {
+      initializationOptions: { cli: workspace.cli, project: 'config/compiler.json' },
+      clientCapabilities: {
+        workspace: {
+          ...capabilities.workspace,
+          didChangeWatchedFiles: { dynamicRegistration: true, relativePatternSupport },
+        },
+      },
+    });
+    function subscription(pattern: string) {
+      const globPattern = relativePatternSupport ? { baseUri: workspace.uri, pattern } : '**/' + pattern;
+      return client.serverRequests
+        .filter(({ method }) => method === 'client/registerCapability')
+        .flatMap(({ params }) => list(record(params).registrations).map(record))
+        .findLast(
+          (entry) => JSON.stringify(record(entry.registerOptions).watchers) === JSON.stringify([{ globPattern }]),
+        );
+    }
+    const unregistered = (id: unknown) =>
+      client.serverRequests.some(
+        ({ method, params }) => method === 'client/unregisterCapability' && JSON.stringify(params).includes(String(id)),
+      );
+    const original = await until(() => subscription('config/compiler.json'), 'custom configuration registration');
+    client.notify('workspace/didChangeConfiguration', {
+      settings: { loadwise: { cli: workspace.cli, project: 'config/compiler[2].json' } },
+    });
+    const replacement = await until(() => subscription('config/compiler[[]2[]].json'), 'replacement registration');
+    await until(() => unregistered(original.id), 'old config unregistered');
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [], removed: [{ uri: workspace.uri, name: 'shop' }] },
+    });
+    await until(() => unregistered(replacement.id), 'removed folder unregistered');
+
+    const acknowledgement = Promise.withResolvers<null>();
+    if (relativePatternSupport) client.onRequest('client/registerCapability', () => acknowledgement.promise);
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [{ uri: workspace.uri, name: 'shop' }], removed: [] },
+    });
+    const renewed = await until(() => {
+      const entry = subscription('config/compiler[[]2[]].json');
+      return entry?.id !== replacement.id ? entry : undefined;
+    }, 're-added folder registration');
+    await client.request('shutdown');
+    acknowledgement.resolve(null);
+    await until(() => unregistered(renewed.id), 'shutdown unregistered custom watch');
+    client.notify('exit');
+    await client.exited;
+  });
+}
 
 test('hover, code actions, fix-all, code lenses and the apply command edit only the original lines', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
@@ -781,6 +901,39 @@ test('a terminal scan refresh picks up a template the editor never reported', as
   );
 });
 
+test('saving the first Python file discovers its checker without a filesystem watch event', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'orders.ts': ordersText });
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'deep-nesting')]);
+  const walks = path.join(workspace.reports, 'walks.txt');
+  const probe = path.join(workspace.base, 'log-walks.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+    const fs = require('node:fs');
+    const readdir = fs.promises.readdir;
+    fs.promises.readdir = function(directory, ...args) {
+      if (directory === ${JSON.stringify(workspace.root)}) fs.appendFileSync(${JSON.stringify(walks)}, 'walk\\n');
+      return readdir.call(this, directory, ...args);
+    };`,
+  );
+  const client = await startServer(context, workspace, { clientCapabilities: {}, nodeArgs: ['--require', probe] });
+  await until(() => client.diagnostics.get(fileUri(workspace, 'orders.ts'))?.length === 1, 'cached TypeScript inputs');
+  assert.doesNotMatch(runLog(workspace), /polyglot/);
+  const uri = fileUri(workspace, 'orders.py');
+  const source = 'print(42)\n';
+  fs.writeFileSync(path.join(workspace.root, 'orders.py'), source);
+  writeReport(workspace, 'perf-polyglot.json', [finding('orders.py', 'python-fixed-regex-in-loop')]);
+  client.notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'python', text: source } });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  await until(() => codes(client.diagnostics.get(uri)).includes('python-fixed-regex-in-loop'), 'Python report on save');
+  const walksBefore = fs.readFileSync(walks, 'utf8');
+  assert.ok(walksBefore.length > 0);
+  writeReport(workspace, 'perf-polyglot.json', []);
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  await until(() => client.diagnostics.get(uri)?.length === 0, 'subsequent save');
+  assert.equal(fs.readFileSync(walks, 'utf8'), walksBefore);
+});
+
 test('a folder without a config is scanned the way loadwise check scans it', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'package.json': '{"name":"shop"}',
@@ -980,6 +1133,98 @@ test('a severity change republishes without restarting the watcher; a project ch
     settings: { loadwise: { cli: workspace.cli, severity: 'hint', project: 'tsconfig.json' } },
   });
   await until(() => watchRuns() === 2, 'a new watcher for the new project setting');
+});
+
+test('opening and closing an unrelated tab skips the 100 files with findings', async (context) => {
+  const names = Array.from({ length: 100 }, (_, index) => 'tracked-' + index + '.ts');
+  const files = Object.fromEntries(names.map((name) => [name, ordersText]));
+  const workspace = createWorkspace(temporaryBase(), 'shop', { ...files, 'tsconfig.json': '{}', 'extra.ts': '' });
+  writeReport(
+    workspace,
+    'watch.json',
+    names.map((file) => ({ ...fixed(1, 'one();', 'ONE();'), file })),
+  );
+  const probe = path.join(workspace.base, 'count.cjs');
+  const reads = path.join(workspace.base, 'reads.log');
+  fs.writeFileSync(reads, '');
+  fs.writeFileSync(
+    probe,
+    `const fs = require('node:fs'),path=require('node:path'), read=fs.readFileSync;
+    fs.readFileSync = (name,...rest) => {
+      if (typeof name==='string' && path.basename(name).startsWith('tracked-')) fs.appendFileSync(${JSON.stringify(reads)},path.basename(name)+'\\n');
+      return read(name,...rest);
+    };`,
+  );
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probe] });
+  await until(
+    () =>
+      client.logs().some((line) => line.includes('loadwise sec')) &&
+      names.every((file) => client.diagnostics.get(fileUri(workspace, file))?.length === 1),
+    'initial scans',
+  );
+  fs.writeFileSync(reads, '');
+  const before = client.notifications.length;
+  const uri = fileUri(workspace, 'extra.ts');
+  client.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'typescript', version: 1, text: '' } });
+  client.notify('textDocument/didClose', { textDocument: { uri } });
+  await client.request('textDocument/hover', { textDocument: { uri }, position: { line: 0, character: 0 } });
+  assert.equal(fs.readFileSync(reads, 'utf8'), '');
+  assert.equal(
+    client.notifications.slice(before).filter((item) => item.method === 'textDocument/publishDiagnostics').length,
+    0,
+  );
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(workspace, 'tsconfig.json'), type: 2 }],
+  });
+  await until(
+    () => new Set(fs.readFileSync(reads, 'utf8').trim().split('\n')).size === names.length,
+    'a full folder refresh to read every finding',
+  );
+});
+
+test('an all-folder severity change sends one lens refresh for the final combined view', async (context) => {
+  const base = temporaryBase();
+  const folders = ['first', 'second', 'third'].map((name) =>
+    createWorkspace(base, name, { 'orders.ts': ordersText, 'tsconfig.json': '{}' }),
+  );
+  folders.forEach(seedOrders);
+  const client = await startServer(context, folders[0], {
+    initializationOptions: { cli: folders[0].cli },
+    clientCapabilities: { ...capabilities, workspace: { ...capabilities.workspace, configuration: false } },
+  });
+  await until(() => client.diagnostics.get(fileUri(folders[0], 'orders.ts'))?.length === 4, 'first scan');
+  client.notify('workspace/didChangeWorkspaceFolders', {
+    event: {
+      added: folders.slice(1).map((folder) => ({ uri: folder.uri, name: path.basename(folder.root) })),
+      removed: [],
+    },
+  });
+  await until(
+    () => folders.every((folder) => client.diagnostics.get(fileUri(folder, 'orders.ts'))?.length === 4),
+    'all scans',
+  );
+  const refreshes = () => client.serverRequests.filter((item) => item.method === 'workspace/codeLens/refresh').length;
+  const before = refreshes();
+  client.notify('workspace/didChangeConfiguration', {
+    settings: { loadwise: { cli: folders[0].cli, severity: 'hint' } },
+  });
+  await until(
+    () =>
+      folders.every((folder) =>
+        client.diagnostics.get(fileUri(folder, 'orders.ts'))?.every((item) => record(item).severity === 4),
+      ) && refreshes() > before,
+    'combined hint severities',
+  );
+  assert.equal(refreshes() - before, 1);
+  const beforeRemoval = refreshes();
+  client.notify('workspace/didChangeWorkspaceFolders', {
+    event: { added: [], removed: [{ uri: folders[2].uri, name: 'third' }] },
+  });
+  await until(
+    () => client.diagnostics.get(fileUri(folders[2], 'orders.ts'))?.length === 0 && refreshes() > beforeRemoval,
+    'removed diagnostics cleared',
+  );
+  assert.equal(refreshes() - beforeRemoval, 1);
 });
 
 test('only reads an opened text file from disk once a finding needs it', async (context) => {
