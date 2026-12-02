@@ -1,7 +1,7 @@
 ---
 id: db-slow-query-plan
 title: db-slow-query-plan
-description: "One of the slowest statements reads a table with a full table scan."
+description: "A plan uses full scans or large MySQL filesorts or temporary tables."
 checker: performance
 group: "Database inspection (optional)"
 impact: high
@@ -11,7 +11,9 @@ related: [db-unindexed-foreign-key, db-seq-scan-heavy-table, db-missing-index, m
 
 ## What it flags
 
-One of the slowest statements reads a table with a full table scan.
+The checker reports full table scans on large tables when the plan shows a filter.
+
+For MySQL, it also reports filesort and temporary-table operators with an input estimate of at least 10,000 rows, including plans that use an index to read the table. Operators below that threshold or without a usable input estimate stay quiet.
 
 ## Configuration
 
