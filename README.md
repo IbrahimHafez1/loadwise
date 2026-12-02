@@ -117,6 +117,8 @@ npx loadwise perf loadwise-demo.ts
 
 Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `loadwise-demo.ts` when finished. In your own application, install dependencies and generate any ORM client (`npx prisma generate`) first, then check stderr coverage notes for any skipped inputs. Start with `--min-impact high` to triage large reports.
 
+The [packaged examples guide](examples/README.md) includes an offline exercise and clean control for each checker, plus a Python scan.
+
 ## Commands
 
 Generate shell completion with `loadwise completion bash` or `loadwise completion powershell`. Save and source the script for the current session to complete commands, options, checker names and project paths. See the [shell completion examples](https://loadwise.mintlify.app/commands#shell-completion).
