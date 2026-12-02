@@ -455,11 +455,26 @@ function isSensitiveKey(key: string) {
   return SENSITIVE_KEY_WORDS.test(normalized) && !NON_SECRET_KEY_WORDS.test(normalized);
 }
 
+// Only a `const` keeps its narrowed type across calls, so a mutable read or an awaited value is never trusted.
+function isConstEmptyString(node: Expression, checker: CheckerAdapter) {
+  if (!ts.isIdentifier(node)) return false;
+  const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
+    return false;
+  const type = checker.getTypeAtLocation(node);
+  return Boolean(type.flags & ts.TypeFlags.StringLiteral) && type.value === '';
+}
+
 function checkStorage(call: CallExpression, member: StaticMemberRead, context: SecurityRuleContext) {
   if (!declaredInDomInterface(memberDeclarations(member, context), context, STORAGE_INTERFACES) || !call.arguments[0])
     return;
   const key = literalKeyText(call.arguments[0], context.checker);
   if (!key || !isSensitiveKey(key)) return;
+  const stored = call.arguments[1] && unwrap(call.arguments[1]);
+  if (stored) {
+    if (ts.isStringLiteralLike(stored) && stored.text === '') return;
+    if (isConstEmptyString(stored, context.checker)) return;
+  }
   context.report(
     call,
     'frontend-storage-secret-token',

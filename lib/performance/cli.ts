@@ -79,8 +79,8 @@ async function runPolyglot(
   }
   parseMinImpact(values['min-impact']);
   if (!positionals.length) throw new Error('Pass at least one file or directory to polyglot.');
-  const result = await (await import('./polyglot.js')).checkPolyglot(positionals, pillar);
   const settings = loadSettings({ directory: process.cwd(), explicit: values['loadwise-config'] });
+  const result = await (await import('./polyglot.js')).checkPolyglot(positionals, pillar, settings.isIgnored);
   // The renderer checks skipped-file arrays for exit status. Successful polyglot JSON retains its numeric zero.
   const printable: Omit<PolyglotScan, 'skippedFiles'> = result;
   const code = await printResult(printable, { ...values, ignore: [], settings, sourcePillar: pillar });

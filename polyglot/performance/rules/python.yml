@@ -190,10 +190,12 @@ rule:
 id: python-unbounded-comprehension
 language: Python
 severity: warning
-message: Materializing a list comprehension inside an aggregation allocates the full list in memory. Use a generator expression instead.
+message: Materializing a list comprehension inside an aggregation allocates the full list in memory. Use a generator expression (parenthesized if a second argument such as `start` follows) instead; only do so when evaluating `start` does not affect the iterated data or any other state the comprehension reads (for example `items.pop()`), because the generator defers iteration until after `start` is evaluated.
 rule:
   any:
     - pattern: sum($COMP)
+    - pattern: sum($COMP, $START)
+    - pattern: sum($COMP, start=$START)
     - pattern: any($COMP)
     - pattern: all($COMP)
     - pattern: min($COMP)
