@@ -1,32 +1,42 @@
 // Rule id -> build({ finding, node, sourceFile, text, load }) => { edits, note } | undefined; see
 // lib/performance/site-fix.js.
 import { ts, ancestor, calleeCall, replaceNode, requireReview } from '../../performance/site-fixes/helpers.js';
-import type { SourceFile, Statement } from 'typescript';
+import type { Node, SourceFile, Statement } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
 
-function hasPathBinding(sourceFile: SourceFile): boolean {
-  for (const stmt of sourceFile.statements) {
-    if (ts.isImportDeclaration(stmt) && stmt.importClause) {
-      if (stmt.importClause.name?.text === 'path') return true;
-      const bindings = stmt.importClause.namedBindings;
-      if (bindings && ts.isNamespaceImport(bindings) && bindings.name.text === 'path') return true;
-      if (bindings && ts.isNamedImports(bindings) && bindings.elements.some((el) => el.name.text === 'path')) {
-        return true;
-      }
-    } else if (ts.isVariableStatement(stmt)) {
-      if (stmt.declarationList.declarations.some((decl) => ts.isIdentifier(decl.name) && decl.name.text === 'path')) {
-        return true;
-      }
-    } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name?.text === 'path') {
-      return true;
-    }
-  }
-  return false;
-}
-
-function pathImportEdit(input: SiteFixInput): TextEdit | undefined {
-  const { sourceFile } = input;
-  if (!sourceFile || hasPathBinding(sourceFile)) return;
+function pathImportEdit(sourceFile: SourceFile): TextEdit | false | undefined {
+  let bindingCount = 0;
+  let commonJs = /\.c[tj]s$/i.test(sourceFile.fileName);
+  (function visit(node: Node): void {
+    if (ts.isIdentifier(node) && node.text === 'path' && ts.isDeclarationName(node)) bindingCount++;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require')
+      commonJs = true;
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      (node.expression.text === 'exports' || (node.expression.text === 'module' && node.name.text === 'exports'))
+    )
+      commonJs = true;
+    ts.forEachChild(node, visit);
+  })(sourceFile);
+  if (commonJs) return false;
+  const existing = sourceFile.statements.some((statement) => {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !statement.importClause ||
+      statement.importClause.isTypeOnly ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      !['node:path', 'path'].includes(statement.moduleSpecifier.text)
+    )
+      return false;
+    const clause = statement.importClause;
+    return (
+      clause.name?.text === 'path' ||
+      (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings) && clause.namedBindings.name.text === 'path')
+    );
+  });
+  if (existing) return bindingCount === 1 ? undefined : false;
+  if (bindingCount || (/\.jsx?$/i.test(sourceFile.fileName) && !ts.isExternalModule(sourceFile))) return false;
   const imports = sourceFile.statements.filter(ts.isImportDeclaration);
   if (imports.length) {
     const last = imports[imports.length - 1];
@@ -52,7 +62,8 @@ function uploadClientFilenameFix(input: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile) return;
   const access = ancestor(node, ts.isPropertyAccessExpression);
   if (!access || (access.name.text !== 'originalname' && access.name.text !== 'originalFilename')) return;
-  const importEdit = pathImportEdit(input);
+  const importEdit = pathImportEdit(sourceFile);
+  if (importEdit === false) return;
   const edits: TextEdit[] = [replaceNode(access, `path.basename(${access.getText(sourceFile)})`)];
   if (importEdit) edits.push(importEdit);
   return {
@@ -94,7 +105,8 @@ function pathTraversalFix(input: SiteFixInput): FixResult | undefined {
   if (arg.expression.name.text !== 'join' && arg.expression.name.text !== 'resolve') return;
   const lastArg = arg.arguments.at(-1);
   if (!lastArg || ts.isStringLiteralLike(lastArg)) return;
-  const importEdit = pathImportEdit(input);
+  const importEdit = pathImportEdit(sourceFile);
+  if (importEdit === false) return;
   const edits: TextEdit[] = [replaceNode(lastArg, `path.basename(${lastArg.getText(sourceFile)})`)];
   if (importEdit) edits.push(importEdit);
   return {

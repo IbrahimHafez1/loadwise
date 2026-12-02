@@ -10,7 +10,7 @@ import { scanMarkupFiles } from '../../lib/accessibility/markup-files.js';
 import type { MarkupElement } from '../../lib/accessibility/markup.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import { templateDocument } from '../../lib/accessibility/template-elements.js';
-import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
+import { checkTemplateFile } from './check-template-file.js';
 import { tempDirectory } from '../shared/temp-project.js';
 
 const missingAltRuleId = 'a11y-img-missing-alt';
