@@ -106,15 +106,22 @@ test('response state in sink arguments cannot prove the earlier HTML type or sta
 test('reading the Express status code preserves the earlier response evidence', () => {
   for (const body of [
     "res.type('text/plain').send('<p>' + req.query.name + res.statusCode + '</p>');",
+    "res.type('text/plain').send('<p>' + req.query.name + (res).statusCode + '</p>');",
+    "res.type('text/plain').send('<p>' + req.query.name + ((res))['statusCode'] + '</p>');",
     "const output = res; res.type('text/plain').send('<p>' + req.query.name + output['statusCode'] + '</p>');",
     "res.status(204).type('html').send('<p>' + req.query.name + res.statusCode + '</p>');",
   ])
     assert.deepEqual(findingsOf(xssRule, route(body), stubs.express), [], body);
 
-  const body = "res.status(204).type('html').send('<p>' + req.query.name + ((res.statusCode) = 200) + '</p>');";
-  const [finding] = findingsOf(xssRule, route(body), stubs.express);
-  assert.ok(finding?.contextualReason);
-  assert.deepEqual([finding.line, finding.column], [4, 77]);
+  for (const body of [
+    "res.status(204).type('html').send('<p>' + req.query.name + ((res.statusCode) = 200) + '</p>');",
+    "res.status(204).type('html').send('<p>' + req.query.name + (((res).statusCode) = 200) + '</p>');",
+    "res.status(204).type('html').send('<p>' + req.query.name + (delete (res).statusCode, '') + '</p>');",
+  ]) {
+    const [finding] = findingsOf(xssRule, route(body), stubs.express);
+    assert.ok(finding?.contextualReason, body);
+    assert.deepEqual([finding.line, finding.column], [4, 77]);
+  }
 });
 
 test('directly called local helpers can change their captured response', () => {

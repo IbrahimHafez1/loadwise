@@ -108,19 +108,25 @@ function refersToResponse(identifier: Identifier, response: SymbolAdapter, check
   return false;
 }
 
-function readsStatusCode(identifier: Identifier): boolean {
-  const access = identifier.parent;
-  if (
-    (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) ||
-    access.expression !== identifier ||
-    staticMemberName(access) !== 'statusCode'
-  )
-    return false;
-  let expression: Node = access;
+function outerExpression(node: Node): Node {
+  let expression = node;
   while (ts.isOuterExpression(expression.parent) && expression.parent.expression === expression) {
     expression = expression.parent;
   }
-  return !ts.isAssignmentTarget(expression) && !ts.isDeleteExpression(expression.parent);
+  return expression;
+}
+
+function readsStatusCode(identifier: Identifier): boolean {
+  const receiver = outerExpression(identifier);
+  const access = receiver.parent;
+  if (
+    (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) ||
+    access.expression !== receiver ||
+    staticMemberName(access) !== 'statusCode'
+  )
+    return false;
+  const target = outerExpression(access);
+  return !ts.isAssignmentTarget(target) && !ts.isDeleteExpression(target.parent);
 }
 
 function directHelperBody(call: CallExpression, checker: CheckerAdapter): Node | undefined {
