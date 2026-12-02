@@ -3,10 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { executable } from '../performance/engine/native-runtime.js';
-import { loadSettings } from '../shared/config.js';
+import { configFileName, parseConfigFile } from '../shared/config.js';
 import { packageManifest } from '../shared/package-root.js';
 import { terminalSafe } from '../shared/system/terminal-safe.js';
-import { discoverWorkspaces, projectConfig, selectWorkspaces, type WorkspaceDirectory } from '../shared/workspaces.js';
+import {
+  discoverWorkspaces,
+  projectConfig,
+  projectPathWithin,
+  selectWorkspaces,
+  type WorkspaceDirectory,
+} from '../shared/workspaces.js';
 import { editorEnvironment, editorLauncher, isProduct } from './editor-launcher.js';
 
 const usage = 'Usage: loadwise editor doctor [directory] [--workspace <name|path>] [--editor <name>] [--json]';
@@ -18,21 +24,30 @@ function displayPath(root: string, filename: string | undefined): string | null 
   return path.isAbsolute(relative) || relative === '..' || relative.startsWith('../') ? '(outside project)' : relative;
 }
 
-function configStatus(directory: string) {
+function configStatus(directory: string, resolvePath: ReturnType<typeof projectPathWithin>) {
   try {
-    const settings = loadSettings({ directory });
+    const filename = path.join(directory, configFileName);
+    const resolved = resolvePath(filename);
+    if (resolved === undefined || !fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
+      return { file: null, checkers: null };
+    }
+    const { config } = parseConfigFile(filename, fs.readFileSync(resolved, 'utf8'));
     return {
-      file: displayPath(directory, settings.filename),
-      checkers: settings.checkers ?? null,
+      file: displayPath(directory, filename),
+      checkers: config.checkers ?? null,
     };
   } catch {
     return { file: null, checkers: null, reason: 'Loadwise configuration could not be read. Run check for details.' };
   }
 }
 
-function workspaceStatus(directory: string, selectors: readonly string[]) {
+function workspaceStatus(
+  directory: string,
+  selectors: readonly string[],
+  resolvePath: ReturnType<typeof projectPathWithin>,
+) {
   try {
-    const { packages, withoutConfig } = discoverWorkspaces(directory, { restrictToRoot: true });
+    const { packages, withoutConfig } = discoverWorkspaces(directory, resolvePath);
     const workspaces = selectWorkspaces<WorkspaceDirectory & { config?: string }>(
       [...packages, ...withoutConfig],
       directory,
@@ -132,12 +147,13 @@ export function runDoctor(args: readonly string[]): number {
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error('Expected a project directory.');
   }
+  const resolvePath = projectPathWithin(directory);
   const report = {
     loadwise: packageManifest.version,
     node: process.versions.node,
-    project: displayPath(directory, projectConfig(directory)),
-    config: configStatus(directory),
-    ...workspaceStatus(directory, values.workspace),
+    project: displayPath(directory, projectConfig(directory, resolvePath)),
+    config: configStatus(directory, resolvePath),
+    ...workspaceStatus(directory, values.workspace, resolvePath),
     native: nativeStatus(),
     editor: editorStatus(values.editor),
   };

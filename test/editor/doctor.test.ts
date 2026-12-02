@@ -157,6 +157,47 @@ test('editor doctor reads workspace metadata only from within the selected proje
   }
 });
 
+test('editor doctor reports only root config files that resolve within the selected project', async (context) => {
+  const { runDoctor } = await import('../../lib/editor/doctor.js');
+  const directory = tempDirectory(context, 'loadwise-doctor-root-config-');
+  const loadwiseConfig = path.join(directory, 'loadwise.config.json');
+  const projectSettings = path.join(directory, 'project-settings.json');
+  const tsconfig = path.join(directory, 'tsconfig.json');
+  fs.writeFileSync(loadwiseConfig, '{"checkers":["perf"]}');
+  fs.writeFileSync(projectSettings, '{"checkers":["rel"]}');
+  fs.writeFileSync(tsconfig, '{}');
+  fs.writeFileSync(path.join(directory, 'jsconfig.json'), '{}');
+
+  const unrelatedDirectory = path.join(path.dirname(directory), 'unrelated-project');
+  const resolve = fs.realpathSync.native;
+  const read = context.mock.method(fs, 'readFileSync');
+  const realpath = context.mock.method(fs.realpathSync, 'native', (filename: string) => {
+    if (filename === loadwiseConfig || filename === tsconfig) {
+      return path.join(unrelatedDirectory, path.basename(filename));
+    }
+    return resolve(filename);
+  });
+  const log = context.mock.method(console, 'log', () => {});
+  assert.equal(runDoctor([directory, '--json']), 0);
+  const [output] = log.mock.calls[0].arguments;
+  const report = JSON.parse(output);
+  assert.deepEqual(report.config, { file: null, checkers: null });
+  assert.equal(report.project, 'jsconfig.json');
+  for (const {
+    arguments: [filename],
+  } of read.mock.calls) {
+    assert.notEqual(filename, loadwiseConfig);
+    assert.equal(typeof filename === 'string' && filename.startsWith(unrelatedDirectory), false);
+  }
+
+  realpath.mock.mockImplementation((filename: string) =>
+    resolve(filename === loadwiseConfig ? projectSettings : filename),
+  );
+  assert.equal(runDoctor([directory, '--json']), 0);
+  const [localOutput] = log.mock.calls[1].arguments;
+  assert.deepEqual(JSON.parse(localOutput).config, { file: 'loadwise.config.json', checkers: ['rel'] });
+});
+
 test('editor doctor checks POSIX execute access while preserving Windows behavior', async (context) => {
   const { nativeStatus } = await import('../../lib/editor/doctor.js');
   const resolve = () => process.execPath;

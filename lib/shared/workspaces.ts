@@ -206,9 +206,8 @@ function isWorkspaceMember(root: string, directory: string): boolean {
 // The doctor uses canonical paths for filesystem access and keeps declared paths for selectors and display.
 function discoverWorkspaces(
   root: string,
-  { restrictToRoot = false } = {},
+  resolvePath = declaredPath,
 ): { packages: WorkspacePackage[]; withoutConfig: WorkspaceDirectory[] } {
-  const resolvePath = restrictToRoot ? workspacePathWithin(root) : declaredPath;
   const packages: WorkspacePackage[] = [];
   const withoutConfig: WorkspaceDirectory[] = [];
   for (const directory of declaredWorkspaceDirectories(root, resolvePath)) {
@@ -223,7 +222,7 @@ function discoverWorkspaces(
   return { packages, withoutConfig };
 }
 
-function workspacePathWithin(root: string): WorkspacePath {
+function projectPathWithin(root: string): WorkspacePath {
   const resolvedRoot = fs.realpathSync.native(root);
   return (filename) => {
     try {
@@ -552,6 +551,7 @@ export {
   isWithin,
   missingPackageBase,
   projectConfig,
+  projectPathWithin,
   selectWorkspaces,
   configlessSources,
   configlessCoverage,
