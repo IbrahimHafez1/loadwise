@@ -61,11 +61,27 @@ function parsePrismaSchema(rawContent: string): PrismaSchemaInfo {
   return { nativeDistinct, primaryKeys };
 }
 
+// Commas inside `field(length: 10, sort: Desc)` arguments do not separate fields.
+function splitTopLevel(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < list.length; index++) {
+    if (list[index] === '(') depth++;
+    else if (list[index] === ')') depth--;
+    else if (list[index] === ',' && depth === 0) {
+      parts.push(list.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(list.slice(start));
+  return parts;
+}
+
 function compoundPrimaryKey(modelBody: string): string[] | undefined {
   const compoundMatch = /@@id\(\s*\[([^\]]+)\]/.exec(modelBody);
   if (!compoundMatch) return;
-  const keys = compoundMatch[1]
-    .split(',')
+  const keys = splitTopLevel(compoundMatch[1])
     .map((part) => part.trim().replace(/\(.*/, ''))
     .filter(Boolean);
   return keys.length ? keys : undefined;
@@ -114,10 +130,10 @@ function checkDistinct(
   const distinctProperty = optionProperty(options, 'distinct');
   const fields = distinctProperty && distinctFields(distinctProperty);
   if (!fields) return;
-  const schemaInfo = prismaSchemaInfo(call.getSourceFile());
-  if (schemaInfo.nativeDistinct) return;
   const model = prismaModelName(access.name, context.checker);
   if (!model) return;
+  const schemaInfo = prismaSchemaInfo(call.getSourceFile());
+  if (schemaInfo.nativeDistinct) return;
   const primaryKey = schemaInfo.primaryKeys.get(model);
   // Rows already differ on the resolved primary key (or conventional `id` when schema is absent).
   if (primaryKey?.length ? primaryKey.every((key) => fields.includes(key)) : fields.includes('id')) return;
