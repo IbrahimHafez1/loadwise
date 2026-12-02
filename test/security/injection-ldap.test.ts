@@ -102,6 +102,12 @@ test('treats DN escaping and incomplete regex escaping as unsafe for LDAP filter
     "import { Client } from 'ldapts';\nconst client = new Client({ url: 'ldap://localhost' });",
   );
   assert.equal(lint(missingNul, ldaptsStub).filter((f) => f.ruleId === ruleId).length, 1);
+
+  const negatedClass = expressRoute(
+    'const escaped = String(req.query.user).replace(/[^\\\\*()\\0]/g, ""); await client.search("dc=example,dc=com", { filter: `(uid=${escaped})` });',
+    "import { Client } from 'ldapts';\nconst client = new Client({ url: 'ldap://localhost' });",
+  );
+  assert.equal(lint(negatedClass, ldaptsStub).filter((f) => f.ruleId === ruleId).length, 1);
 });
 
 test('uses a later literal spread filter', () => {

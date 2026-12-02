@@ -129,6 +129,7 @@ function isRfc4515CharClass(patternText: string): boolean {
   const match = patternText.match(/^\/\[(.+)\]\/([a-z]*)$/);
   if (!match || !match[2].includes('g')) return false;
   const body = match[1];
+  if (body.startsWith('^')) return false;
   const hasNul = /\\(?:0|x00|u0000|u\{0+\})/.test(body);
   if (!hasNul) return false;
   const unescaped = body.replaceAll('\\\\', '\u0001');
