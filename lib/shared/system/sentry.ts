@@ -1,6 +1,6 @@
 // Opt-in Sentry crash reporting sends diagnostic metadata about Loadwise itself.
 import crypto from 'node:crypto';
-import { errorMessage } from './error-code.js';
+import { errorCode, errorMessage } from './error-code.js';
 import { terminalSafe } from './terminal-safe.js';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +78,7 @@ class CliUsageError extends Error {
  */
 function isExpectedCliError(error: unknown): boolean {
   if (error instanceof CliUsageError) return true;
+  if (errorCode(error) === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE') return true;
   const message = error instanceof Error ? error.message : String(error);
   return EXPECTED_CLI_ERROR_RE.test(message.trim());
 }

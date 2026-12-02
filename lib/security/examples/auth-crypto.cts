@@ -11,6 +11,10 @@ const examples: RuleExamples = {
     'const hash = await bcrypt.hash(password, authPolicy.bcryptCost);',
     'Set authPolicy.bcryptCost to a value that meets your configured minimum (10 by default). Measure hashing time on your hardware before raising the cost.',
   ],
+  'discarded-signature-verification-result': [
+    "const verified = verify('sha256', body, publicKey, signature);\nif (!verified) throw new Error('Invalid signature');",
+    'Check the returned boolean before accepting signed data. The callback overload supplies the decision to the callback.',
+  ],
   'hardcoded-secret': [
     "const secret = process.env.JWT_SECRET;\nif (!secret) throw new Error('JWT_SECRET is not set');\nconst token = jwt.sign(payload, secret, { expiresIn: '15m' });",
     'Read the credential from the environment or a secret manager, and rotate the value that was committed.',

@@ -231,6 +231,7 @@ export async function checkCode(
     ruleOptions: settings.ruleOptions,
     // Override globs are relative to the config file's folder, which can differ from the scan folder.
     projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
+    security: settings.security,
     performanceRuleEnabled: (ruleId: string, filename: string) =>
       runsPerformance &&
       !values.ignore.includes(ruleId) &&
