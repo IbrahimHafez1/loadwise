@@ -479,6 +479,8 @@ test('Bun skips empty registry entries when the project configures a scoped regi
   const root = project(context, {
     'package-lock.json': npmLock,
     'packages/fixture/bunfig.toml': '[install.scopes]\nexample = "https://registry.example.test/"\n',
+    'packages/fixture/tsconfig.json': JSON.stringify({ compilerOptions: { types: [] }, include: ['*.ts'] }),
+    'packages/fixture/a.ts': 'export const one = 1;\n',
     'packages/fixture/bun.lock': JSON.stringify({
       lockfileVersion: 3,
       packages: {
@@ -489,9 +491,9 @@ test('Bun skips empty registry entries when the project configures a scoped regi
   });
   const directory = path.join(root, 'packages', 'fixture');
   const { fetchImpl, calls } = fakeOsv({});
-  const result = await captured(() =>
-    depsMain(['--online', '--json', directory], { fetchImpl, cacheDirectory: cacheDirectory(context) }),
-  );
+  const options = { fetchImpl, cacheDirectory: cacheDirectory(context) };
+  const result = await captured(() => depsMain(['--online', '--json', directory], options));
+  assert.equal(result.code, 2);
   const report = JSON.parse(result.lines[0]);
   assert.equal(report.scannedPackages, 1);
   assert.deepEqual(report.dependencyCoverage, {
@@ -500,6 +502,9 @@ test('Bun skips empty registry entries when the project configures a scoped regi
     skippedIdentities: 1,
     shadowedLockfile: path.join(root, 'package-lock.json'),
   });
+  const combined = await captured(() => securityMain(['--online', '--json', '-p', directory], options));
+  assert.equal(combined.code, 2);
+  assert.deepEqual(JSON.parse(combined.lines[0]).dependencyCoverage, report.dependencyCoverage);
   assert.deepEqual(calls[0].body?.queries, [{ package: { name: 'is-number', ecosystem: 'npm' }, version: '7.0.0' }]);
 });
 

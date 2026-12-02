@@ -29,7 +29,7 @@ import {
 } from '../shared/workspaces.js';
 import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
-import { scanDependencies } from './deps/scan.js';
+import { scanDependencies, exitCodeWithDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
 import { scanProjectFiles } from './files/index.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
@@ -66,7 +66,7 @@ Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --
 --online also checks the lockfile's packages against the OSV vulnerability database (only names and versions are sent; see loadwise sec deps -h); without it dependency checks are skipped with a note.
 --include-contextual includes contextual findings (test sources, reviewed lines) with their reasons.
 --ignore accepts any loadwise rule id. --fail-on contract exits 1 only for contract rules; no security rule is one yet.
-Exit codes: 0 passed, 1 findings meeting the exit threshold, 2 invalid input or configuration.`;
+Exit codes: 0 passed, 1 findings meeting the exit threshold, 2 invalid input, configuration or incomplete coverage.`;
 
 const options = {
   help: { type: 'boolean', short: 'h' },
@@ -417,15 +417,21 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
   const fileReport = scanFiles(values, positionals, workspace, scope?.isChangedFile);
   if (filesOnly) result.scannedFiles += fileReport.scannedFiles;
   result.findings.push(...fileReport.findings);
-  if (values.fix)
-    return exitCodeWithSkips(result, await runFixMode({ result, project, directory }, values, positionals, format));
-  const fixCommand = report.fixAllCommand('sec', project, positionals, values);
-  const code = await report.printResult(
-    result,
-    { ...values, project, projectDirectory: directory, baselineOptions, fixCommand, changedLines: scope?.changedLines },
-    pillar,
-  );
-  return exitCodeWithSkips(result, code);
+  const code = values.fix
+    ? await runFixMode({ result, project, directory }, values, positionals, format)
+    : await report.printResult(
+        result,
+        {
+          ...values,
+          project,
+          projectDirectory: directory,
+          baselineOptions,
+          fixCommand: report.fixAllCommand('sec', project, positionals, values),
+          changedLines: scope?.changedLines,
+        },
+        pillar,
+      );
+  return exitCodeWithDependencyCoverage(result.dependencyCoverage, exitCodeWithSkips(result, code));
 }
 
 export { main, analyzer, scanFiles, pillar, usage };

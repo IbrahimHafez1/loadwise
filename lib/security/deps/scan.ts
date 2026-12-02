@@ -150,5 +150,12 @@ async function scanDependencies(directory: string, options?: VulnerabilityLookup
   };
 }
 
+function exitCodeWithDependencyCoverage(
+  coverage: Awaited<ReturnType<typeof scanDependencies>>['dependencyCoverage'] | undefined,
+  code: number,
+): number {
+  return coverage?.shadowedLockfile ? 2 : code;
+}
+
 export const hasLockfile = (directory: string) => Boolean(findLockfile(directory));
-export { scanDependencies };
+export { scanDependencies, exitCodeWithDependencyCoverage };
