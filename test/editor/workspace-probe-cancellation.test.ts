@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -15,8 +16,33 @@ for (const invalidated of [false, true]) {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const finished = Promise.withResolvers<void>();
-    const expectedScans = invalidated ? 2 : 3;
+    const expectedScans = invalidated ? 2 : 17;
     context.mock.timers.enable({ apis: ['setTimeout'] });
+    const raceReactions = new WeakMap<Promise<unknown>, number>();
+    let maxReactions = 0;
+    const probeEventTargets = new Set<EventTarget>();
+    if (!invalidated) {
+      const race = Promise.race.bind(Promise);
+      context.mock.method(Promise, 'race', (values: Iterable<unknown>) => {
+        const entries = [...values];
+        for (const value of entries) {
+          if (!(value instanceof Promise)) continue;
+          const reactions = (raceReactions.get(value) ?? 0) + 1;
+          raceReactions.set(value, reactions);
+          maxReactions = Math.max(maxReactions, reactions);
+        }
+        return race(entries);
+      });
+      const addEventListener = EventTarget.prototype.addEventListener;
+      context.mock.method(
+        EventTarget.prototype,
+        'addEventListener',
+        function (this: EventTarget, ...args: Parameters<EventTarget['addEventListener']>) {
+          if (args[0] === 'settled') probeEventTargets.add(this);
+          addEventListener.call(this, ...args);
+        },
+      );
+    }
     context.mock.method(fs, 'access', async () => {
       throw new Error('No project configuration');
     });
@@ -58,8 +84,19 @@ for (const invalidated of [false, true]) {
         assert.equal(reads, invalidated ? 2 : 1);
       }
       if (invalidated) assert.equal(scan.isScanning(), false, 'the replacement probe finished independently');
+      assert.ok(
+        maxReactions <= 1,
+        'canceled saves accumulated ' + maxReactions + ' Promise.race reactions on one unresolved discovery',
+      );
+      const [probeEvents] = probeEventTargets;
+      if (!invalidated) {
+        assert.equal(probeEventTargets.size, 1);
+        assert.ok(probeEvents);
+        assert.equal(getEventListeners(probeEvents, 'settled').length, 1);
+      }
       release.resolve();
       await finished.promise;
+      if (probeEvents) assert.equal(getEventListeners(probeEvents, 'settled').length, 0);
     } finally {
       scan.dispose();
       release.resolve();

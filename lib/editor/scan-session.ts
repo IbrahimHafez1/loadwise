@@ -14,7 +14,7 @@ import { markupSuffixes, probeWorkspaceFiles, sourceSuffixes, type FolderInputs 
 import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
-import { createProjectCheckerReader, whileActive } from './project-policy.js';
+import { createProjectCheckerReader } from './project-policy.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -70,6 +70,14 @@ interface ScanTask {
   watchProject?: string;
   /** Keeps only the findings in markup files, because the watcher shows the rest. */
   markupOnly?: boolean;
+}
+
+type ProbeResult = { files: FolderInputs } | { error: unknown };
+
+interface WorkspaceProbe {
+  includeKotlin: boolean;
+  controller: AbortController;
+  result?: ProbeResult;
 }
 
 /** The `-p` input of the source checkers, and whether the incremental watcher can follow it. */
@@ -271,7 +279,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   let perfWatch: ActivePerfWatch | undefined;
   // Set when the watcher dies; full rescans take over until a config change restarts it.
   let watchUnavailable = false;
-  let inputs: { includeKotlin: boolean; controller: AbortController; files: Promise<FolderInputs> } | undefined;
+  let inputs: WorkspaceProbe | undefined;
   const probeEvents = new EventTarget();
   let outstandingProbes = 0;
   const savedKinds = new Set<string>();
@@ -360,6 +368,35 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     inputs?.controller.abort();
     inputs = undefined;
   }
+
+  async function workspaceInputs(includeKotlin: boolean, scanSignal: AbortSignal): Promise<FolderInputs> {
+    if (!inputs || (includeKotlin && !inputs.includeKotlin)) {
+      invalidateInputs();
+      // A replacement can finish around one stale OS read. Further replacements wait for capacity.
+      while (outstandingProbes >= maxOutstandingWorkspaceProbes) {
+        await once(probeEvents, 'settled', { signal: scanSignal });
+      }
+      scanSignal.throwIfAborted();
+      const probe: WorkspaceProbe = { includeKotlin, controller: new AbortController() };
+      inputs = probe;
+      outstandingProbes++;
+      function settle(result: ProbeResult) {
+        probe.result = result;
+        outstandingProbes--;
+        probeEvents.dispatchEvent(new Event('settled'));
+      }
+      void probeWorkspaceFiles(root, includeKotlin, probe.controller.signal).then(
+        (files) => settle({ files }),
+        (error: unknown) => settle({ error }),
+      );
+    }
+    const probe = inputs;
+    // An aborted scan drops its subscription without adding a reaction to a pending probe.
+    while (!probe.result) await once(probeEvents, 'settled', { signal: scanSignal });
+    if ('error' in probe.result) throw probe.result.error;
+    return probe.result.files;
+  }
+
   async function selectedCheckers(settings: LoadwiseSettings, scanSignal: AbortSignal): Promise<string[] | undefined> {
     if (!settings.useProjectCheckers) return undefined;
     try {
@@ -388,25 +425,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       (!selected || watchCheckers.every((checker) => selected.includes(checker)));
     if (!watching) stopWatch();
     const includeKotlin = !selected || selected.includes('rel');
-    if (!inputs || (includeKotlin && !inputs.includeKotlin)) {
-      invalidateInputs();
-      // A replacement can finish around one stale OS read. Further replacements wait for capacity.
-      while (outstandingProbes >= maxOutstandingWorkspaceProbes) {
-        await once(probeEvents, 'settled', { signal: scanSignal });
-      }
-      scanSignal.throwIfAborted();
-      const controller = new AbortController();
-      const files = probeWorkspaceFiles(root, includeKotlin, controller.signal);
-      inputs = { includeKotlin, controller, files };
-      outstandingProbes++;
-      const settled = () => {
-        outstandingProbes--;
-        probeEvents.dispatchEvent(new Event('settled'));
-      };
-      void files.then(settled, settled);
-    }
-    // A superseding save cancels this wait, while the next scan can reuse the same pending discovery.
-    const files = await whileActive(inputs.files, scanSignal);
+    const files = await workspaceInputs(includeKotlin, scanSignal);
     if (scanSignal.aborted || disposed.signal.aborted) return;
     const tasks = scanTasks(target, watching, files, configless);
     const script = settings.cli || options.defaultCli;
