@@ -340,8 +340,8 @@ function createBoundedCapture(maxBytes: number): BoundedCapture {
       if (truncated) return;
       if (bytes + buffer.length > maxBytes) {
         truncated = true;
-        const prefix = buffer.subarray(0, maxBytes - bytes);
-        chunks.push(prefix.subarray(0, utf8SafeLength(prefix)));
+        // Keep the raw prefix: a character split across chunks is trimmed once in text().
+        chunks.push(buffer.subarray(0, maxBytes - bytes));
         return;
       }
       chunks.push(buffer);

@@ -337,6 +337,12 @@ test('bounded capture enforces UTF-8 byte limits and exposes overflow and stderr
   assert.equal(splitCharacter.truncated, true);
   assert.equal(splitCharacter.text(), '€');
 
+  const splitAcrossPushes = createBoundedCapture(3);
+  splitAcrossPushes.push(Buffer.from([0xe2]));
+  splitAcrossPushes.push(Buffer.from([0x82, 0xac, 0x78]));
+  assert.equal(splitAcrossPushes.truncated, true);
+  assert.equal(splitAcrossPushes.text(), '€');
+
   const valid = await spawnWithBoundedOutput(
     process.execPath,
     ['-e', 'process.stdout.write(JSON.stringify({ ok: true }))'],
