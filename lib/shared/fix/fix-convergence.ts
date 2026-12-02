@@ -7,7 +7,9 @@ import { errorCode, errorMessage } from '../system/error-code.js';
 import { formatUpdates } from './fix-presentation.js';
 import { coalesceImportChanges, isPureImportChange } from './fix-imports.js';
 import { checkStagedTypes } from './fix-typecheck.js';
-import { currentText, writeFixUpdates } from './project-file-access.js';
+import type { StagedHistory } from './fix-typecheck.js';
+import { currentText, projectFileAccess, writeFixUpdates } from './project-file-access.js';
+import { sourceSnapshotMatches, staleSourceSnapshot } from './fix-source-snapshot.js';
 import type { Finding, FixChange } from '../types.js';
 import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js';
 
@@ -507,15 +509,14 @@ function splitEarlierTypeError(
 ): Split {
   const kept: FixableFinding[] = [];
   const refused: RefusedFinding[] = [];
+  const history: StagedHistory = { virtualFiles, watchedFiles, baselinePrograms: new Map() };
   for (const finding of findings) {
     const candidate = [...kept, finding];
     let reason: string | undefined;
     try {
       const staged = stageFixes(candidate, directory, virtualFiles);
       const ownFiles = new Set(finding.fix.changes.map((change) => realTarget(path.resolve(directory, change.file))));
-      reason =
-        checkStagedTypes(directory, staged, { virtualFiles, watchedFiles }, ownFiles) ??
-        staged.refusals.values().next().value;
+      reason = checkStagedTypes(directory, staged, history, ownFiles) ?? staged.refusals.values().next().value;
     } catch (error) {
       if (errorCode(error)) throw error;
       reason = errorMessage(error);
@@ -587,6 +588,23 @@ function runSinglePass(input: SinglePassInput): {
   }
 }
 
+function validateSourceSnapshots(findings: readonly FixableFinding[], directory: string): void {
+  const reviews = findings.filter(({ fix }) => fix.sourceSnapshot !== undefined);
+  if (!reviews.length) return;
+  const { readFile } = projectFileAccess([directory], directory);
+  const checked = new Set<string>();
+  for (const {
+    id,
+    fix: { sourceSnapshot },
+  } of reviews) {
+    const key = JSON.stringify(sourceSnapshot);
+    if (checked.has(key)) continue;
+    if (!sourceSnapshotMatches(sourceSnapshot, readFile))
+      throw new Error(`#${id}: ${staleSourceSnapshot}. No files changed.`);
+    checked.add(key);
+  }
+}
+
 export function writeFixes(
   findings: readonly FixableFinding[],
   directory: string,
@@ -649,6 +667,9 @@ export function writeFixes(
     if (after !== undefined && after !== before) finalUpdates.push({ file, before, after });
   }
   validateUpdates?.(finalUpdates);
-  if (!dryRun && finalUpdates.length) commitUpdates(allApplied, finalUpdates);
+  if (!dryRun && finalUpdates.length) {
+    validateSourceSnapshots(allApplied, directory);
+    commitUpdates(allApplied, finalUpdates);
+  }
   return { applied: allApplied, refused: allRefused, changedFiles: finalUpdates.length, updates: finalUpdates };
 }

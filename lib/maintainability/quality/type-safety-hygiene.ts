@@ -332,10 +332,8 @@ function isVitestTestUnfocused(
   return imported?.moduleName === 'vitest' && (imported.exportName === 'test' || imported.exportName === 'it');
 }
 
-function requiredRunnerModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): string | undefined {
-  if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const))
-    return undefined;
-  const initializer = unwrapTestExpression(declaration.initializer);
+function requiredRunnerModuleCall(node: Node | undefined, checker: ts.TypeChecker): string | undefined {
+  const initializer = unwrapTestExpression(node);
   if (!initializer || !ts.isCallExpression(initializer) || initializer.arguments.length !== 1) return undefined;
   const {
     expression,
@@ -348,6 +346,11 @@ function requiredRunnerModule(declaration: ts.VariableDeclaration, checker: ts.T
     ts.isStringLiteralLike(module)
   )
     return module.text;
+}
+
+function requiredRunnerModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): string | undefined {
+  if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const)) return;
+  return requiredRunnerModuleCall(declaration.initializer, checker);
 }
 
 function writesTestContext(identifier: ts.Identifier): boolean {
@@ -481,19 +484,25 @@ function nodeTestImportIdentity(binding: ts.Symbol, checker: ts.TypeChecker): 'n
   if (kind === 'node-test' || kind === 'node-suite') return kind;
 }
 
+type VitestRunnerIdentity = 'vitest:test' | 'vitest:suite';
+
+function vitestRegistrationIdentity(name: string | undefined): VitestRunnerIdentity | undefined {
+  if (name === 'test' || name === 'it') return 'vitest:test';
+  if (name === 'describe' || name === 'suite') return 'vitest:suite';
+}
+
 function vitestRunnerImportIdentity(
   binding: ts.Symbol,
   member: string | undefined,
   checker: ts.TypeChecker,
-): `vitest:${string}` | 'vitest-module' | undefined {
+): VitestRunnerIdentity | 'vitest-module' | undefined {
   const declaration = binding.declarations?.[0];
   if (!declaration) return;
   const imported = optionRunnerImport(declaration, checker);
-  if (imported?.moduleName === 'vitest' && FOCUSABLE_RUNNERS.has(imported.exportName))
-    return `vitest:${imported.exportName}`;
+  if (imported?.moduleName === 'vitest') return vitestRegistrationIdentity(imported.exportName);
   const name = ts.getNameOfDeclaration(declaration);
   if (name && namespaceRunnerModule(name, checker) === 'vitest')
-    return member && FOCUSABLE_RUNNERS.has(member) ? `vitest:${member}` : 'vitest-module';
+    return vitestRegistrationIdentity(member) ?? 'vitest-module';
 }
 
 function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
@@ -669,4 +678,11 @@ function checkTypeSafetyHygiene(sourceFile: SourceFile, file: string): Finding[]
   ];
 }
 
-export { checkTypeSafetyHygiene, isDirectFocusedTestModifier, nodeTestImportIdentity, vitestRunnerImportIdentity };
+export {
+  checkTypeSafetyHygiene,
+  isDirectFocusedTestModifier,
+  nodeTestImportIdentity,
+  requiredRunnerModuleCall,
+  vitestRunnerImportIdentity,
+};
+export type { VitestRunnerIdentity };

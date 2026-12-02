@@ -241,6 +241,7 @@ function buildFix(
     changes,
     ...(result.note && { note: result.note }),
     ...(result.requiresReview && { requiresReview: true }),
+    ...(result.sourceSnapshot && { sourceSnapshot: result.sourceSnapshot }),
   };
   if (commentRow !== undefined) rememberCommentRow(fix, finding.file, commentRow);
   if (result.createdModule) load.createdModules?.add(result.createdModule.file);

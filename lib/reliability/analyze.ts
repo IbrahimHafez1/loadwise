@@ -61,7 +61,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkTestCleanupAfterAwait(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
-    ...checkErrorValues(sourceFile, file, checker, supportsErrorOptions(program, sourceFile)),
+    ...checkErrorValues(sourceFile, file, checker, supportsErrorOptions(program, sourceFile), program),
     ...checkReactBugs(sourceFile, file, checker, program.getCompilerOptions().jsxImportSource),
     ...checkSwitchExhaustive(sourceFile, file, checker),
     ...checkPoolTimeout(sourceFile, file, checker),

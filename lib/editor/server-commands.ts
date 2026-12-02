@@ -5,6 +5,7 @@ import path from 'node:path';
 import { commands } from './actions.js';
 import { bulkFixesFor, fixAllEdit, fixEdit, missingFolders } from './fix-edits.js';
 import { isRealPathInside } from './workspace-paths.js';
+import { resolveSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
 import { errorCode, errorMessage } from '../shared/system/error-code.js';
 import { isRecord } from '../shared/system/is-record.js';
 import type { WorkspaceEdit } from 'vscode-languageserver';
@@ -40,8 +41,14 @@ function fixArgument(context: ServerContext, value: unknown): WorkspaceFix | und
     if (!change) return;
     changes.push(change);
   }
+  const folder = context.folderFor(changes[0].filename);
+  const sourceSnapshot = resolveSourceSnapshot(value.sourceSnapshot, (file) =>
+    folder && path.isAbsolute(file) && isRealPathInside(folder.root, file) ? file : undefined,
+  );
+  if (value.sourceSnapshot !== undefined && !sourceSnapshot) return;
   return {
     changes,
+    ...(sourceSnapshot && { sourceSnapshot }),
     note: typeof value.note === 'string' ? value.note : undefined,
     requiresReview: value.requiresReview === true,
   };
@@ -173,6 +180,7 @@ async function restore(context: ServerContext, restored: readonly FolderDismissa
   const byFolder = new Map<FolderState, DismissalEntry[]>();
   for (const { folder, entry } of restored) byFolder.set(folder, [...(byFolder.get(folder) ?? []), entry]);
   for (const [folder, entries] of byFolder) {
+    if (!context.hasFolder(folder)) continue;
     if (await saveDismissals(context, () => folder.dismissals.remove(entries))) context.republishAll();
   }
 }
@@ -231,18 +239,11 @@ async function restoreDismissed(context: ServerContext, value: unknown): Promise
   if (target) await restore(context, [target]);
 }
 
-async function scanAll(context: ServerContext): Promise<void> {
-  const folders = [...context.folders()];
-  for (const folder of folders) folder.dismissals.reload();
-  context.republishAll();
-  for (const folder of folders) await folder.session.scanNow();
-}
-
 function runCommand(context: ServerContext, command: string, commandArguments: readonly unknown[]): Promise<void> {
   const [argument] = commandArguments;
   switch (command) {
     case commands.scan:
-      return scanAll(context);
+      return context.scanWorkspace();
     case commands.applyFix:
       return applyFix(context, argument);
     case commands.applyAllFixes:

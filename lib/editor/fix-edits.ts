@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { currentText } from '../shared/fix/read-fix-text.js';
+import { sourceSnapshotMatches, staleSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
 import { errorMessage } from '../shared/system/error-code.js';
 import { combineNamedImportAdditions, isChangeApplied, locateChange } from './apply-fix.js';
 import type { CreateFile, Range, TextDocumentEdit, TextEdit, WorkspaceEdit } from 'vscode-languageserver';
@@ -116,6 +117,8 @@ function planReplace(change: WorkspaceFix['changes'][number], workspace: FixWork
 // create or pair of changes to the same lines rejects the whole fix, so a multi-file fix applies
 // all-or-nothing.
 function planFix(fix: WorkspaceFix, workspace: FixWorkspace): FixPlan {
+  if (!sourceSnapshotMatches(fix.sourceSnapshot, (file) => workspace.documentFor(file)?.getText()))
+    return { error: staleSourceSnapshot };
   const operations: FixOperation[] = [];
   const claimed = new Map<string, ClaimedFile>();
   let alreadyApplied = 0;

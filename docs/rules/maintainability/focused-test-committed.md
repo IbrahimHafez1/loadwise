@@ -16,7 +16,7 @@ The rule also recognizes a focused Vitest `bench.only` in a test or `.bench` fil
 
 ## How to review or fix
 
-Loadwise can remove a direct `.only` modifier from a proven Node or Vitest test or suite registration. Review the call manually when the file mutates the runner, passes it to other code, stores it in a mutable binding or object, or supplies options that could still focus the registration.
+Loadwise can remove a direct `.only` modifier from a Node or Vitest test or suite registration when the runner binding and its uses in the same file support the edit. Review the call manually when the file mutates the runner, passes it to other code, stores it in a mutable binding or object, or supplies options that could still focus the registration. If a setup module or external mock replaces the runner, review the affected registrations manually.
 
 ## Configuration
 

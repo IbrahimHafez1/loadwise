@@ -8,6 +8,7 @@ import { importedFrom } from '../bindings.js';
 import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf } from '../pg-identifier-guards.js';
 import { reportTraced, calledExport, initializerOf, fieldWritesOf, positionalArguments } from './shared.js';
+import { isGuardedOutputToken } from './shell-output-guard.js';
 import type { CallExpression, Expression, Node, ObjectLiteralExpression } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
 
@@ -34,12 +35,9 @@ function childProcessExport(call: CallExpression, context: SecurityRuleContext):
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isIdentifier(callee)) return;
   const initializer = initializerOf(callee, context.checker);
-  if (
-    !initializer ||
-    !ts.isCallExpression(initializer) ||
-    calledExport(context.libraryCall(initializer)) !== 'promisify'
-  )
-    return;
+  if (!initializer || !ts.isCallExpression(initializer)) return;
+  const wrapper = context.libraryCall(initializer);
+  if (wrapper?.module !== 'util' || calledExport(wrapper) !== 'promisify') return;
   const wrapped = initializer.arguments[0] && ts.skipOuterExpressions(initializer.arguments[0]);
   if (!wrapped) return;
   const binding = ts.isIdentifier(wrapped)
@@ -204,6 +202,22 @@ function untracedPart(input: Expression, context: SecurityRuleContext) {
   );
 }
 
+function hasDefaultShellArgument(argument: Expression): boolean {
+  const value = ts.skipOuterExpressions(argument);
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return true;
+  if (ts.isArrayLiteralExpression(value)) return value.elements.length === 0;
+  if (!ts.isObjectLiteralExpression(value)) return false;
+  return value.properties.every((property) => {
+    if (!ts.isPropertyAssignment(property)) return false;
+    const name = staticPropertyName(property.name);
+    const initializer = ts.skipOuterExpressions(property.initializer);
+    return (
+      (name === 'shell' && initializer.kind === ts.SyntaxKind.TrueKeyword) ||
+      (name === 'stdio' && ts.isStringLiteralLike(initializer))
+    );
+  });
+}
+
 function check(call: CallExpression, context: SecurityRuleContext) {
   for (const argument of shellInputs(call, context)) {
     // `exec(...[command])` runs whatever the spread supplies.
@@ -211,6 +225,13 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     if (!input) continue;
     const trace = context.taint.trace(input, 'shell');
     if (trace) {
+      if (
+        call.arguments[0] === input &&
+        isGuardedOutputToken(input, call, context.checker) &&
+        childProcessExport(call, context) &&
+        call.arguments.slice(1).every(hasDefaultShellArgument)
+      )
+        continue;
       reportTraced(context, input, ruleId, message(trace.label), trace);
       continue;
     }
@@ -219,4 +240,36 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   }
 }
 
-export { check };
+function checkExecutable(call: CallExpression, context: SecurityRuleContext) {
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    !spawnCommands.has(callee.name.text) &&
+    !execaSpawns.has(callee.name.text)
+  )
+    return;
+  const exported = childProcessExport(call, context);
+  const binding = exported ? undefined : context.libraryCall(call);
+  const name = exported ?? calledExport(binding);
+  const module = exported ? 'child_process' : binding?.module;
+  const direct =
+    name !== undefined &&
+    ((module === 'child_process' && spawnCommands.has(name)) || (module === 'execa' && execaSpawns.has(name)));
+  if (!direct) return;
+  const args = positionalArguments(call.arguments);
+  const first = args[0];
+  if (!first || ts.isSpreadElement(first) || usesShell(args, context)) return;
+
+  const trace = context.taint.trace(first, 'executable');
+  if (!trace) return;
+  reportTraced(
+    context,
+    first,
+    'request-selected-executable',
+    'Request data selects the executable for a process launch. Resolve external choices to an explicit mapping of approved executables.',
+    trace,
+    'Review the executable selection boundary and any approved mapping not visible at this call.',
+  );
+}
+
+export { check, checkExecutable };

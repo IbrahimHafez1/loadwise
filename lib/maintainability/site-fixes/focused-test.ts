@@ -3,12 +3,15 @@ import { walkNodes } from '../analysis/walk.js';
 import {
   isDirectFocusedTestModifier,
   nodeTestImportIdentity,
+  requiredRunnerModuleCall,
   vitestRunnerImportIdentity,
 } from '../quality/type-safety-hygiene.js';
+import type { VitestRunnerIdentity } from '../quality/type-safety-hygiene.js';
 import { originalProgram } from './isolated-program.js';
+import { sourceHash } from '../../shared/fix/fix-source-snapshot.js';
 import type { SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 
-type RunnerIdentity = ts.Symbol | 'node-test' | 'node-suite' | `vitest:${string}` | 'vitest-module';
+type RunnerIdentity = ts.Symbol | 'node-test' | 'node-suite' | VitestRunnerIdentity | 'vitest-module';
 type NodeSuiteSlot = 'node-test.describe' | 'node-test.suite';
 type RunnerReference = RunnerIdentity | NodeSuiteSlot | 'node-test-object';
 
@@ -18,6 +21,7 @@ interface RunnerEscapes {
 }
 
 const escapedBindings = new WeakMap<ts.SourceFile, RunnerEscapes>();
+const snapshotHashes = new WeakMap<ts.SourceFile, string>();
 const registrationMembers = new Set([
   'test',
   'it',
@@ -95,6 +99,8 @@ function runnerReference(node: ts.Node, checker: ts.TypeChecker): RunnerReferenc
       reference = ts.skipOuterExpressions(reference.expression);
       continue;
     }
+    if (ts.isCallExpression(reference) && requiredRunnerModuleCall(reference, checker) === 'node:test')
+      return suiteSlot ?? (wholeObject ? 'node-test-object' : 'node-test');
     const binding = referenceBinding(reference, checker);
     if (!binding) return;
     const initializer = earlierConstInitializer(binding, checker);
@@ -129,13 +135,33 @@ function registrationReference(node: ts.Node): ts.Node {
   return node;
 }
 
-function isTrackedUse(node: ts.Identifier, use: ts.Node, runner: RunnerReference, checker: ts.TypeChecker): boolean {
-  const declaration = checker.getSymbolAtLocation(node)?.declarations?.find((site) => site === node.parent);
-  if (ts.isExportSpecifier(node.parent)) return false;
-  if (!ts.isShorthandPropertyAssignment(node.parent) && ts.getNameOfDeclaration(declaration) === node)
-    return !isDirectExport(declaration);
+function isLocalRequireBinding(node: ts.Node): boolean {
+  if (!ts.isVariableDeclaration(node) || isDirectExport(node) || !(node.parent.flags & ts.NodeFlags.Const))
+    return false;
+  const { name } = node;
+  return (
+    ts.isIdentifier(name) ||
+    (ts.isObjectBindingPattern(name) &&
+      name.elements.every((element) => ts.isIdentifier(element.name) && !element.dotDotDotToken))
+  );
+}
+
+function isTrackedUse(
+  node: ts.Identifier | ts.CallExpression,
+  use: ts.Node,
+  runner: RunnerReference,
+  checker: ts.TypeChecker,
+): boolean {
+  if (ts.isIdentifier(node)) {
+    const declaration = checker.getSymbolAtLocation(node)?.declarations?.find((site) => site === node.parent);
+    if (ts.isExportSpecifier(node.parent)) return false;
+    if (!ts.isShorthandPropertyAssignment(node.parent) && ts.getNameOfDeclaration(declaration) === node)
+      return !isDirectExport(declaration);
+  }
   const { parent } = use;
   if (ts.isCallExpression(parent) && parent.expression === use) return true;
+  if (ts.isCallExpression(node) && ts.skipOuterExpressions(use) === node)
+    return ts.isExpressionStatement(parent) || isLocalRequireBinding(parent);
   // Follow direct const aliases only, leaving storage and passed values outside the proof.
   return (
     ts.isVariableDeclaration(parent) &&
@@ -172,7 +198,11 @@ function runnerEscapes(receiver: ts.Expression, sourceFile: ts.SourceFile): bool
     const bindings = new Set<RunnerIdentity>();
     const suiteReplacements = new Map<NodeSuiteSlot, number>();
     walkNodes(sourceFile, (node) => {
-      if (!ts.isIdentifier(node)) return;
+      if (
+        !ts.isIdentifier(node) &&
+        !(ts.isCallExpression(node) && requiredRunnerModuleCall(node, checker) === 'node:test')
+      )
+        return;
       const use = registrationReference(node);
       const member = ts.skipOuterExpressions(use);
       const changesMember = ts.isAssignmentTarget(use) || ts.isDeleteExpression(use.parent);
@@ -205,12 +235,12 @@ function runnerEscapes(receiver: ts.Expression, sourceFile: ts.SourceFile): bool
     bindings.has(identity) ||
     ((reference === 'node-test.describe' || reference === 'node-test.suite') && suiteReplacements.has(reference)) ||
     (identity === 'node-suite' && capturedChangedSuite(receiver, checker, suiteReplacements)) ||
-    (typeof identity === 'string' && identity.startsWith('vitest:') && bindings.has('vitest-module'))
+    ((identity === 'vitest:test' || identity === 'vitest:suite') && bindings.has('vitest-module'))
   );
 }
 
-function focusedTestFix({ node, sourceFile }: SiteFixInput) {
-  if (!node || !sourceFile) return;
+function focusedTestFix({ finding, node, sourceFile }: SiteFixInput) {
+  if (typeof finding.file !== 'string' || !node || !sourceFile) return;
   const findingStart = node.getStart(sourceFile);
   const modifier = ts.findAncestor(
     node,
@@ -219,8 +249,15 @@ function focusedTestFix({ node, sourceFile }: SiteFixInput) {
   );
   if (!modifier || sourceFile.text.slice(modifier.expression.end, modifier.end) !== '.only') return;
   if (runnerEscapes(modifier.expression, sourceFile)) return;
+  let hash = snapshotHashes.get(sourceFile);
+  if (!hash) {
+    hash = sourceHash([sourceFile.text]);
+    if (!hash) return;
+    snapshotHashes.set(sourceFile, hash);
+  }
   return {
     edits: [{ start: modifier.expression.end, end: modifier.end, text: '' }],
+    sourceSnapshot: { files: [finding.file], hash },
     note: 'This test or suite will run with the other selected tests.',
   };
 }

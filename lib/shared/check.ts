@@ -389,6 +389,12 @@ async function scanForFixes(
           fix: {
             ...finding.fix,
             changes: finding.fix.changes.map((change) => ({ ...change, file: relativeFile(change.file) })),
+            ...(finding.fix.sourceSnapshot && {
+              sourceSnapshot: {
+                ...finding.fix.sourceSnapshot,
+                files: finding.fix.sourceSnapshot.files.map(relativeFile),
+              },
+            }),
           },
         }),
       };

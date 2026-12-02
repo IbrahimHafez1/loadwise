@@ -6,6 +6,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { checkTypeSafetyHygiene } from '../../../lib/maintainability/quality/type-safety-hygiene.js';
 import { attachSiteFixes } from '../../../lib/maintainability/cli/site-fix.js';
+import { applyFix as applyDirectFix } from '../../../lib/maintainability/cli/apply-fix.js';
 import { applyBulkFixes } from '../../../lib/shared/fix.js';
 import { tempDirectory, tempProject } from '../../shared/temp-project.js';
 
@@ -77,6 +78,49 @@ test('only the direct modifier on a proven Vitest registration receives an edit'
   );
 });
 
+test('direct focused fixes check the full source at approval and share proven same-file writes', (context) => {
+  const name = 'focused-review.test.cjs';
+  const firstRegistration = "test.only('first', () => {});";
+  const secondRegistration = "test.only('second', () => {});";
+  const source = [
+    "const { test } = require('node:test');",
+    firstRegistration,
+    secondRegistration,
+    '// This line is outside both proposed hunks.',
+  ].join('\n');
+  const root = tempProject(context, { [name]: source });
+  const file = path.join(root, name);
+  const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+  attachSiteFixes(findings, root, { comments: false });
+  const [first, second] = findings.map(({ fix }) => fix);
+  assert.ok(first && second);
+  const readFile = () => fs.readFileSync(file, 'utf8');
+  const writeFile = (_filename: string, text: string) => fs.writeFileSync(file, text);
+  const written = new Map();
+  const changeRunner = (text: string) =>
+    text.replace('// This line is outside both proposed hunks.', 'test.only = () => {};');
+
+  const changedAtApproval = changeRunner(source);
+  fs.writeFileSync(file, changedAtApproval);
+  assert.match(applyDirectFix(first, { readFile, writeFile }, undefined, written).error ?? '', /rescan/);
+  assert.throws(() => applyBulkFixes(findings, root, { verifyTypes: false }), /rescan/);
+  assert.equal(readFile(), changedAtApproval);
+
+  fs.writeFileSync(file, source);
+  assert.equal(applyDirectFix(first, { readFile, writeFile }, undefined, written).error, undefined);
+  const afterFirst = source.replace(firstRegistration, firstRegistration.replace('.only', ''));
+  assert.equal(readFile(), afterFirst);
+  const changedAfterFirst = changeRunner(afterFirst);
+  fs.writeFileSync(file, changedAfterFirst);
+  assert.match(applyDirectFix(second, { readFile, writeFile }, undefined, written).error ?? '', /rescan/);
+  assert.equal(readFile(), changedAfterFirst);
+
+  fs.writeFileSync(file, afterFirst);
+  assert.equal(applyDirectFix(second, { readFile, writeFile }, undefined, written).error, undefined);
+  assert.equal(readFile(), afterFirst.replace(secondRegistration, secondRegistration.replace('.only', '')));
+});
+
 test('replacing the Node test.describe slot leaves its focused call manual', (context) => {
   const name = 'replaced-suite.test.cjs';
   const source = [
@@ -121,6 +165,50 @@ test('a later CommonJS suite import can capture a replaced Node registration', (
   );
 });
 
+for (const mutation of [
+  "require('node:test').only = () => {};",
+  "require('node:test')['test'].only = () => {};",
+  "require('node:test').describe = Object.assign(() => {}, { only() {} });",
+]) {
+  test(`a direct Node module load can modify a later runner after ${mutation}`, (context) => {
+    const name = 'commonjs-inline-runner.test.cjs';
+    const source = [
+      mutation,
+      "const { test, describe } = require('node:test');",
+      "test.only('test entry', () => {});",
+      "describe.only('suite entry', () => {});",
+    ].join('\n');
+    const root = tempProject(context, { [name]: source });
+    const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
+    const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+    attachSiteFixes(findings, root, { comments: false });
+    assert.deepEqual(
+      findings.map(({ line, column, fix }) => [line, column, Boolean(fix)]),
+      [
+        [3, 1, false],
+        [4, 1, !mutation.includes('.describe')],
+      ],
+    );
+  });
+}
+
+test('a shadowed require call leaves an unchanged Node runner eligible', (context) => {
+  const name = 'shadowed-require.test.cjs';
+  const source = [
+    "function configure(require) { require('node:test').only = () => {}; }",
+    "const { test } = require('node:test');",
+    "test.only('original runner', () => {});",
+  ].join('\n');
+  const root = tempProject(context, { [name]: source });
+  const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
+  const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+  attachSiteFixes(findings, root, { comments: false });
+  assert.deepEqual(
+    findings.map(({ line, column, fix }) => [line, column, Boolean(fix)]),
+    [[3, 1, true]],
+  );
+});
+
 for (const mutation of ['other.only = () => {};', "vitest['test'].only = () => {};"]) {
   test(`Vitest runner aliases share edits blocked by ${mutation}`, (context) => {
     const name = 'shared-vitest.test.ts';
@@ -145,6 +233,34 @@ for (const mutation of ['other.only = () => {};', "vitest['test'].only = () => {
     );
   });
 }
+
+test('Vitest alternate exports carry test and suite escapes independently', (context) => {
+  const name = 'vitest-equivalent-runners.test.ts';
+  const source = [
+    "import { it, test, describe, suite } from 'vitest';",
+    'function configure(runner) { runner.mergeContext({ only: true }); }',
+    'configure(it);',
+    "test.only('custom context', () => {});",
+    "describe.only('ordinary suite', () => {});",
+  ].join('\n');
+  for (const [runner, expected] of [
+    ['it', [false, true]],
+    ['suite', [true, false]],
+  ] as const) {
+    const input = source.replace('configure(it);', `configure(${runner});`);
+    const root = tempProject(context, { [name]: input });
+    const parsed = ts.createSourceFile(path.join(root, name), input, ts.ScriptTarget.Latest, true);
+    const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+    attachSiteFixes(findings, root, { comments: false });
+    assert.deepEqual(
+      findings.map(({ line, column, fix }) => [line, column, Boolean(fix)]),
+      [
+        [4, 1, expected[0]],
+        [5, 1, expected[1]],
+      ],
+    );
+  }
+});
 
 for (const [mutation, suiteFixable] of [
   ["test.only = () => 'stub';", true],

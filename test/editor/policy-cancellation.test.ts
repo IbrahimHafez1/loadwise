@@ -26,6 +26,11 @@ test('a cancelled policy read does not delay a scan with project checkers disabl
     await release.promise;
     return file;
   });
+  // Model a workspace without source files so the followup has no unrelated asynchronous I/O.
+  context.mock.method(fs, 'access', async () => {
+    throw new Error('No project configuration');
+  });
+  context.mock.method(fs, 'readdir', async () => []);
   let useProjectCheckers = true;
   const scan = createScanSession({
     root,
@@ -43,15 +48,19 @@ test('a cancelled policy read does not delay a scan with project checkers disabl
   await entered.promise;
   useProjectCheckers = false;
   const followup = scan.scanNow();
-  let timer: NodeJS.Timeout | undefined;
+  let followupFinished = false;
+  void followup.then(
+    () => {
+      followupFinished = true;
+    },
+    () => {},
+  );
   try {
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('the new scan waited for obsolete policy I/O')), 1_000);
-    });
-    await Promise.race([followup, deadline]);
+    // Drain the scan's resolved promises while the obsolete file open remains blocked.
+    await setImmediate();
+    assert.ok(followupFinished, 'the new scan waited for obsolete policy I/O');
     assert.equal(opens.mock.calls.filter(({ arguments: [file] }) => file === filename).length, 1);
   } finally {
-    clearTimeout(timer);
     release.resolve();
     await Promise.all([closed.promise, stale, followup]);
     scan.dispose();
@@ -90,4 +99,33 @@ test('a second opted-in scan waits for the cancelled file request and reads fres
   }
   assert.deepEqual(await followup, ['maint']);
   assert.equal(requests, 2);
+});
+
+test('manual scans recheck readiness at the queued start', async (context) => {
+  const root = tempProject(context, {});
+  let reads = 0;
+  let ready = true;
+  const scan = createScanSession({
+    root,
+    name: 'queued settings fixture',
+    defaultCli: '',
+    settings() {
+      reads++;
+      return { enabled: false, project: '', cli: '', severity: 'default', codeLens: true, useProjectCheckers: false };
+    },
+    log() {},
+    logError(message) {
+      assert.fail(message);
+    },
+    onReports() {},
+    onStatus() {},
+  });
+  context.after(() => scan.dispose());
+  const pending = scan.scanNow(() => ready);
+  ready = false;
+  assert.equal(await pending, false);
+  assert.equal(reads, 0);
+  ready = true;
+  assert.equal(await scan.scanNow(() => ready), true);
+  assert.equal(reads, 1);
 });

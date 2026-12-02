@@ -3,8 +3,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
+import { applyChosenFixes } from '../../lib/performance/cli/fix-cli.js';
 import { applyChangesToText } from '../../lib/editor/apply-fix.js';
 import { executable } from '../../lib/performance/engine/native-runtime.js';
+import { writeFixes } from '../../lib/shared/fix/fix-convergence.js';
 import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 import { checkErrorValues } from '../../lib/reliability/error-values.js';
 import { withProgram } from '../performance/helpers.js';
@@ -13,16 +16,132 @@ import type { Finding } from '../../lib/shared/types.js';
 
 const noPackages = {};
 
-function errorRules(source: string, useChecker = true): string[] {
+function errorFindings(source: string, useChecker = true): Finding[] {
   return withProgram(source, noPackages, (program, sourceFile) =>
-    checkErrorValues(sourceFile, 'main.ts', useChecker ? program.getTypeChecker() : undefined).map(
-      ({ ruleId }) => ruleId,
-    ),
+    checkErrorValues(sourceFile, 'main.ts', useChecker ? program.getTypeChecker() : undefined),
   );
+}
+
+function errorRules(source: string, useChecker = true): string[] {
+  return errorFindings(source, useChecker).map(({ ruleId }) => ruleId);
 }
 
 const rethrown = ['error-rethrown-without-cause'];
 const logged = ['error-logged-without-stack'];
+
+test('a local parser fallback consumes a private thrown sentinel', () => {
+  const sentinel = 'function parse() { try { throw undefined; } catch { return { enabled: true }; } }';
+  assert.deepEqual(errorRules(sentinel), []);
+  assert.deepEqual(errorRules(sentinel, false), []);
+  for (const [escaping, column] of [
+    ['function parse() { throw "invalid"; }', 20],
+    ['function parse() { try { throw "invalid"; } catch (reason) { return reason; } }', 26],
+    [
+      'function parse() { try { try { throw "invalid"; } catch (reason) { throw reason; } } catch { return null; } }',
+      32,
+    ],
+    ['function parse() { try { register(() => { throw "later"; }); } catch { return null; } }', 43],
+  ] as const) {
+    const throws = errorFindings(escaping).filter(({ ruleId }) => ruleId === 'throw-non-error');
+    assert.deepEqual(
+      throws.map(({ line, column }) => [line, column]),
+      [[1, column]],
+      escaping,
+    );
+  }
+});
+
+test('a thrown string literal produces an individual review edit only for the built-in Error', async (context) => {
+  const root = tempDirectory(context, 'loadwise-throw-values-');
+  const examples = [
+    { source: "export function fail() { throw /* keep */ 'failure'; }", fix: true },
+    { source: "export function fail(Error: (text: string) => unknown) { throw 'failure'; }" },
+    {
+      source: "import { Error } from './domain.js'; export function fail() { throw 'failure'; }",
+      extras: { 'domain.ts': 'export class Error {}' },
+    },
+    { source: "globalThis.Error = TypeError; export function fail() { throw 'failure'; }" },
+    { source: "Object.defineProperty(globalThis, 'Error', { value: TypeError }); throw 'failure';" },
+    {
+      source: "import './setup.js'; export function fail() { throw 'failure'; }",
+      extras: { 'setup.ts': 'globalThis.Error = TypeError;' },
+    },
+    {
+      source: "import './setup.js'; export function fail() { throw 'failure'; }",
+      extras: { 'setup.ts': 'export const ready = true;' },
+      fix: true,
+    },
+    { source: "export function fail(detail: string) { throw 'failed: ' + detail; }" },
+    { source: "(Error as unknown) = () => null; export function fail() { throw 'failure'; }" },
+    { source: "export function fail() { throw ('failure' as const); }" },
+    { source: "export function fail() { throw <const>'failure'; }" },
+    { source: "export function fail() { throw ('failure' satisfies string); }" },
+    { source: "export function fail() { throw ('failure'); }", fix: true },
+  ];
+  await loadBuilders();
+  for (const [index, { source, extras, fix }] of examples.entries()) {
+    const file = path.join(root, `case-${index}.ts`);
+    fs.writeFileSync(file, source);
+    const findings = withProgram(source, extras ?? noPackages, (program, sourceFile) =>
+      checkErrorValues(sourceFile, file, program.getTypeChecker(), false, program),
+    ).filter(({ ruleId }) => ruleId === 'throw-non-error');
+    assert.equal(findings.length, 1, source);
+    attachSiteFixes(findings, { comments: false });
+    const edit = findings[0].fix;
+    if (fix) {
+      assert.equal(edit?.requiresReview, true, source);
+      assert.match(edit.note ?? '', /caught value/);
+      assert.equal(applyChangesToText(source, edit.changes).text, source.replace("'failure'", "new Error('failure')"));
+      assert.equal(fs.readFileSync(file, 'utf8'), source);
+    } else assert.equal(edit, undefined, source);
+  }
+});
+
+test('direct and unified throw edits refuse changed project source even if the target is unchanged', async (context) => {
+  const root = tempDirectory(context, 'loadwise-throw-project-');
+  const file = path.join(root, 'main.ts');
+  const setup = path.join(root, 'setup.ts');
+  const source = "import './setup.js'; export function fail() { throw 'failure'; }";
+  const safeSetup = 'export const ready = true;';
+  fs.writeFileSync(file, source);
+  fs.writeFileSync(setup, safeSetup);
+  const program = ts.createProgram([file, setup], {
+    module: ts.ModuleKind.NodeNext,
+    types: [],
+  });
+  const parsed = program.getSourceFile(file);
+  assert.ok(parsed);
+  const [finding] = checkErrorValues(parsed, file, program.getTypeChecker(), false, program);
+  assert.equal(finding?.ruleId, 'throw-non-error');
+  finding.id = 'throw-case';
+  const log = context.mock.method(console, 'log', () => {});
+  const options = { json: true, checker: 'rel', project: root, format: false };
+
+  fs.writeFileSync(setup, 'globalThis.Error = TypeError;');
+  assert.equal(await applyChosenFixes([finding], ['throw-case'], options), 2);
+  assert.match(String(log.mock.calls[0]?.arguments[0]), /Project sources changed after the scan/);
+  assert.equal(fs.readFileSync(file, 'utf8'), source);
+
+  const fromReport: Finding = JSON.parse(JSON.stringify(finding));
+  const review = fromReport.fix;
+  assert.ok(review?.sourceSnapshot);
+  assert.equal(review.sourceSnapshot.files.length, 2);
+  fs.writeFileSync(setup, safeSetup);
+  assert.throws(
+    () =>
+      writeFixes([{ ...fromReport, id: 'throw-case', fix: review }], root, {
+        format: false,
+        verifyTypes: false,
+        validateUpdates: () => fs.writeFileSync(setup, 'globalThis.Error = TypeError;'),
+      }),
+    /Project sources changed after the scan.*No files changed/,
+  );
+  assert.equal(fs.readFileSync(file, 'utf8'), source);
+
+  fs.writeFileSync(setup, safeSetup);
+  assert.equal(await applyChosenFixes([finding], ['throw-case'], options), 0);
+  assert.match(fs.readFileSync(file, 'utf8'), /throw new Error/);
+});
 
 test('Error cause previews preserve messages and literal options only on supported targets', (context) => {
   const root = tempDirectory(context, 'loadwise-error-cause-');

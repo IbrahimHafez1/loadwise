@@ -15,9 +15,10 @@ import { exampleFor as accessibilityExample } from './accessibility-examples.js'
 import { getFindingComparison, inlineComparison } from './finding-comparison.js';
 import { rangeContains, samePosition, validateRange, wordRangeAt } from './editor-document.js';
 import { isRealPathInside } from './workspace-paths.js';
+import { resolveSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
 import { ruleDocUrl } from '../shared/reporting/rule-docs.js';
 import type { EditorDocument } from './editor-document.js';
-import type { Finding, FindingFix, FixChange } from '../shared/types.js';
+import type { Finding, FindingFix, FixChange, FixSourceSnapshot } from '../shared/types.js';
 import type { Comparison, CodeComparison } from './types/comparison.js';
 import type { DismissalEntry } from './types/dismissal.js';
 import type { FixExample } from './types/fix-example.js';
@@ -30,6 +31,7 @@ export interface WorkspaceChange extends FixChange {
 /** A site fix whose files are all inside the workspace folder. */
 export interface WorkspaceFix {
   changes: WorkspaceChange[];
+  sourceSnapshot?: FixSourceSnapshot;
   note: string | undefined;
   requiresReview: boolean;
 }
@@ -349,8 +351,14 @@ function workspaceFix(rootPath: string, fix: FindingFix | undefined): WorkspaceF
     if (filename === undefined || !isRealPathInside(rootPath, filename)) return;
     changes.push({ ...change, filename });
   }
+  const sourceSnapshot = resolveSourceSnapshot(fix.sourceSnapshot, (file) => {
+    const filename = insideRoot(rootPath, file);
+    return filename !== undefined && isRealPathInside(rootPath, filename) ? filename : undefined;
+  });
+  if (fix.sourceSnapshot !== undefined && !sourceSnapshot) return;
   return {
     changes,
+    ...(sourceSnapshot && { sourceSnapshot }),
     note: typeof fix.note === 'string' ? fix.note : undefined,
     requiresReview: fix.requiresReview === true,
   };
