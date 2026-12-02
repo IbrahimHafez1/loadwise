@@ -92,8 +92,45 @@ utils:
       has:
         field: body
         has:
-          kind: method_declaration
-          has: { field: name, pattern: $LOOKUP }
+          any:
+            - matches: lookup-method
+            - matches: trait-lookup
+  lookup-method:
+    kind: method_declaration
+    has: { field: name, pattern: $LOOKUP }
+  trait-lookup:
+    kind: use_declaration
+    has:
+      kind: name
+      all:
+        - pattern: $TRAIT
+        - inside:
+            stopBy: { kind: namespace_definition }
+            any:
+              - all:
+                  - any: [{ matches: global-program }, { matches: namespace-body }]
+                  - has: { matches: trait-declares-lookup }
+              - kind: class_declaration
+                all:
+                  - inside: { kind: program }
+                  - follows:
+                      stopBy: { kind: namespace_definition }
+                      kind: namespace_definition
+                      not: { has: { field: body, kind: compound_statement } }
+                  - any:
+                      - follows:
+                          stopBy: { kind: namespace_definition }
+                          matches: trait-declares-lookup
+                      - precedes:
+                          stopBy: { kind: namespace_definition }
+                          matches: trait-declares-lookup
+  trait-declares-lookup:
+    kind: trait_declaration
+    all:
+      - has: { field: name, pattern: $TRAIT }
+      - has:
+          field: body
+          has: { matches: lookup-method }
   eloquent-import:
     kind: namespace_use_declaration
     has:

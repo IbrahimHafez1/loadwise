@@ -14,7 +14,12 @@ rule:
     - inside:
         any: [{ kind: do_block }, { kind: block }]
         stopBy:
-          any: [{ kind: method }, { kind: singleton_method }, { kind: class }, { kind: lambda }]
+          any:
+            - kind: method
+            - kind: singleton_method
+            - kind: class
+            - kind: lambda
+            - matches: deferred-constructor
         inside:
           kind: call
           has: { field: method, regex: '^each$' }
@@ -40,6 +45,18 @@ rule:
               field: body
               has: { matches: active-record-model }
 utils:
+  deferred-constructor:
+    kind: call
+    all:
+      - has: { field: method, regex: '^(lambda|proc)$' }
+      - any:
+          - not: { has: { field: receiver, regex: '.+' } }
+          - has: { field: receiver, kind: constant, regex: '^Kernel$' }
+  matched-class-receiver:
+    any:
+      - kind: self
+      - kind: constant
+        pattern: $MODEL
   active-record-model:
     kind: class
     all:
@@ -52,11 +69,11 @@ utils:
               any:
                 - kind: singleton_method
                   all:
-                    - has: { field: object, kind: self }
+                    - has: { field: object, matches: matched-class-receiver }
                     - has: { field: name, pattern: $LOOKUP }
                 - kind: singleton_class
                   all:
-                    - has: { field: value, kind: self }
+                    - has: { field: value, matches: matched-class-receiver }
                     - has:
                         field: body
                         has:

@@ -340,12 +340,26 @@ use Illuminate\\Database\\Eloquent\\Model as EloquentRecord;
 class LocalOrder extends EloquentRecord {
   public static function find($id) { return null; }
 }
-class Order extends EloquentRecord {}
+trait LocalLookup { public static function find($id) { return null; } }
+trait Label { public static function label() { return 'order'; } }
+class TraitOrder extends EloquentRecord { use Label, LocalLookup; }
+class Order extends EloquentRecord { use Label; }
 foreach ($ids as $id) {
   LocalOrder::find($id);
   LocalOrder::findOrFail($id);
+  TraitOrder::find($id);
+  TraitOrder::findOrFail($id);
   Order::find($id);
 }`,
+    'namespaced-traits.php': `<?php
+namespace Sales;
+trait Lookup { public static function find($id) { return null; } }
+class Order extends \\Illuminate\\Database\\Eloquent\\Model { use Lookup; }
+foreach ($ids as $id) { Order::find($id); }
+namespace Catalog;
+trait Lookup { public static function label() { return 'order'; } }
+class Order extends \\Illuminate\\Database\\Eloquent\\Model { use Lookup; }
+foreach ($ids as $id) { Order::find($id); }`,
     'overrides.rb': `class LocalOrder < ActiveRecord::Base
   def self.find(id); nil; end
   class << self
@@ -355,10 +369,18 @@ end
 class Order < ActiveRecord::Base
   def find(id); nil; end
 end
+class NamedOrder < ActiveRecord::Base
+  def NamedOrder.find(id); nil; end
+end
 ids.each do |id|
   LocalOrder.find(id)
   LocalOrder.find_by(order_id: id)
   -> { Order.find(id) }
+  lambda { Order.find(id) }
+  proc { Order.find(id) }
+  Kernel.proc { Order.find(id) }
+  eager.proc { Order.find(id) }
+  NamedOrder.find(id)
   Order.find(id)
   Order.find_by(order_id: id)
 end`,
@@ -367,10 +389,13 @@ end`,
   assert.deepEqual(
     scan.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
     [
-      ['overrides.php', 9, 'php-eloquent-query-in-loop'],
-      ['overrides.php', 10, 'php-eloquent-query-in-loop'],
-      ['overrides.rb', 14, 'ruby-active-record-query-in-loop'],
-      ['overrides.rb', 15, 'ruby-active-record-query-in-loop'],
+      ['namespaced-traits.php', 9, 'php-eloquent-query-in-loop'],
+      ['overrides.php', 12, 'php-eloquent-query-in-loop'],
+      ['overrides.php', 14, 'php-eloquent-query-in-loop'],
+      ['overrides.php', 15, 'php-eloquent-query-in-loop'],
+      ['overrides.rb', 20, 'ruby-active-record-query-in-loop'],
+      ['overrides.rb', 22, 'ruby-active-record-query-in-loop'],
+      ['overrides.rb', 23, 'ruby-active-record-query-in-loop'],
     ],
   );
 });
