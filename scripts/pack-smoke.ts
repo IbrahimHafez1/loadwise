@@ -114,24 +114,30 @@ function parseJson(text: string, label: string): unknown {
 }
 
 function windowsNpmCli(): string {
-  const currentNpm = process.env.npm_execpath;
-  const directories = [
-    path.dirname(process.execPath),
-    ...(process.env.PATH || '').split(path.delimiter).filter(path.isAbsolute),
-  ];
-  const candidates = directories.map((directory) => path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js'));
-  if (currentNpm && path.isAbsolute(currentNpm) && path.basename(currentNpm) === 'npm-cli.js') {
-    candidates.unshift(currentNpm);
-  }
-  const npmCli = candidates.find((candidate) => {
+  const isFile = (candidate: string): boolean => {
     try {
       return fs.statSync(candidate).isFile();
     } catch {
       return false;
     }
-  });
-  if (!npmCli) throw new Error('Package smoke needs npm. Install npm alongside Node.js and rerun the smoke test.');
-  return npmCli;
+  };
+  // npm scripts carry the CLI path selected by their launcher, including custom shims.
+  const currentNpm = process.env.npm_execpath;
+  if (currentNpm && path.isAbsolute(currentNpm) && path.basename(currentNpm) === 'npm-cli.js' && isFile(currentNpm)) {
+    return currentNpm;
+  }
+  // For direct runs, look beside installed npm.cmd launchers in PATH order before falling back to Node's bundled npm.
+  const pathDirectories = (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .map((directory) => directory.replace(/^"(.*)"$/, '$1'))
+    .filter((directory) => path.isAbsolute(directory) && isFile(path.join(directory, 'npm.cmd')));
+  for (const directory of [...pathDirectories, path.dirname(process.execPath)]) {
+    const npmCli = path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (isFile(npmCli)) return npmCli;
+  }
+  throw new Error(
+    'Package smoke needs npm. Install npm alongside Node.js or run npm run pack:smoke with your npm launcher.',
+  );
 }
 
 export function runNpm(args: readonly string[], cwd: string): SpawnSyncReturns<string> {
