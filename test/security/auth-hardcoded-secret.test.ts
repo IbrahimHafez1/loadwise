@@ -56,7 +56,8 @@ test('PostHog and modern PyPI credential shapes omit placeholders and public ide
   // Deterministic nonfunctional fixture values. Neither came from a provider.
   const base57Fixture = 'A2c4D6e8F3g5H7j9K2m4N6p8Q3r5S7t9U2v4W6x8Y3z5B7d9';
   const posthog = 'phx_' + base57Fixture;
-  const pypi = 'pypi-' + 'AgEIcHlwaS5vcmc' + 'Z2VhOCsx'.repeat(10);
+  const pypi =
+    'pypi-AgEIcHlwaS5vcmc' + Buffer.from('synthetic PyPI signature for scanner tests only!').toString('base64url');
   const findings = secretFindings(
     [
       `export const personal = '${posthog}';`,
@@ -68,6 +69,7 @@ test('PostHog and modern PyPI credential shapes omit placeholders and public ide
       `export const combined = 'phc_${base57Fixture} is paired with ${posthog}';`,
       `export const replacement = 'phx_${'changeme'.repeat(6)}';`,
       `export const masked = 'phs_${'redacted'.repeat(6)}';`,
+      `export const cyclic = 'phx_${'abcdef'.repeat(8)}';`,
     ].join('\n'),
   );
   assert.deepEqual(

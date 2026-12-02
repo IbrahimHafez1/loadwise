@@ -9,12 +9,14 @@ const formats = [
 
 const tokenBoundary = '[A-Za-z0-9_-]';
 const providerCredentialMarker = /ph[xs]_|pypi-AgEIcHlwaS5vcmc/;
+const repeatedProviderBody = /^([A-Za-z0-9_-]{2,16})\1{2,}={0,2}$/;
 const providerCredentialFormats = formats.map(({ label, body }) => ({
   label,
   body,
   pattern: new RegExp(`(?<!${tokenBoundary})${body}(?!${tokenBoundary})`, 'g'),
   isPlaceholder: (match: string) =>
-    /(?:example|sample|dummy|fake|your|changeme|redacted)|([A-Za-z0-9])\1{9}/i.test(match),
+    /(?:example|sample|dummy|fake|your|changeme|redacted)|([A-Za-z0-9])\1{9}/i.test(match) ||
+    repeatedProviderBody.test(match.replace(providerCredentialMarker, '')),
 }));
 
 function hasProviderCredential(text: string): boolean {

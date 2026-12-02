@@ -239,7 +239,8 @@ test('tracked provider tokens agree with the source scanner and are redacted', (
   // Deterministic nonfunctional fixtures, deliberately stored outside any env key.
   const base57Fixture = 'A2c4D6e8F3g5H7j9K2m4N6p8Q3r5S7t9U2v4W6x8Y3z5B7d9';
   const posthog = 'phs_' + base57Fixture;
-  const pypi = 'pypi-' + 'AgEIcHlwaS5vcmc' + 'Z2VhOCsx'.repeat(10);
+  const pypi =
+    'pypi-AgEIcHlwaS5vcmc' + Buffer.from('synthetic PyPI signature for scanner tests only!').toString('base64url');
   const { run, report } = scanProject(context, {
     files: {
       'notes.txt': [
@@ -251,6 +252,7 @@ test('tracked provider tokens agree with the source scanner and are redacted', (
         `phc_${base57Fixture} is paired with ${posthog}`,
         'phx_' + 'changeme'.repeat(6),
         'phs_' + 'redacted'.repeat(6),
+        'phx_' + 'abcdef'.repeat(8),
       ].join('\n'),
     },
     track: ['notes.txt', 'a.ts', 'tsconfig.json'],
