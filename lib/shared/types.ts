@@ -233,6 +233,11 @@ export interface RulePolicy {
   parallelReads?: unknown;
   prismaScopes?: Readonly<Record<string, ScopePolicy>>;
   drizzleScopes?: Readonly<Record<string, ScopePolicy>>;
+  ruleOptions?: (
+    ruleId: string,
+    relativeFile?: string,
+  ) => Readonly<Record<string, number | boolean | string>> | undefined;
+  projectDirectory?: string;
   [setting: string]: unknown;
 }
 
@@ -246,6 +251,7 @@ export interface ScopePolicy {
 export interface PerformanceRuleContext extends RuleContext {
   verbatimModuleSyntax: boolean;
   fireAndForgetNames: ReadonlySet<string>;
+  ruleOptions?(ruleId: string): Readonly<Record<string, number | boolean | string>> | undefined;
   isRepeated(node: ts.Node): boolean;
   ruleOption?: (ruleId: string, option: string) => number | string | boolean | undefined;
 }

@@ -5,7 +5,11 @@ import test from 'node:test';
 import { tempDirectory } from '../../shared/temp-project.js';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { parseChangedRanges, filterToChangedLines } from '../../../lib/maintainability/cli/changed-lines.js';
+import {
+  parseChangedRanges,
+  filterToChangedLines,
+  readChangedRanges,
+} from '../../../lib/maintainability/cli/changed-lines.js';
 import type { TestContext } from 'node:test';
 import type { AstGrepPostinstall } from '../../types/polyglot-report.js';
 import { parseReport } from '../../types/cli-report.js';
@@ -357,6 +361,32 @@ test('100%-similarity renames trigger file-placement checks without reporting un
   const sinceAllowed = run(root, '--changed-since', 'HEAD~1', '--fail-on=all', '--json');
   assert.equal(sinceAllowed.status, 0, sinceAllowed.stderr);
   assert.deepEqual(parseReport(sinceAllowed.stdout).findings, []);
+});
+
+test('scoped changed-line scans include staged tsconfig.json changes', (context) => {
+  const root = tempRepo(context);
+  fs.mkdirSync(path.join(root, 'packages', 'app'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true } }));
+  fs.writeFileSync(
+    path.join(root, 'packages', 'app', 'tsconfig.build.json'),
+    JSON.stringify({ compilerOptions: { strict: true } }),
+  );
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'init');
+
+  fs.writeFileSync(
+    path.join(root, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { strict: true, target: 'ES2022' } }),
+  );
+  fs.writeFileSync(
+    path.join(root, 'packages', 'app', 'tsconfig.build.json'),
+    JSON.stringify({ compilerOptions: { strict: true, target: 'ES2022' } }),
+  );
+  git(root, 'add', 'tsconfig.json', 'packages/app/tsconfig.build.json');
+
+  const ranges = readChangedRanges(root, { staged: true });
+  assert.ok(ranges.has('tsconfig.json'));
+  assert.ok(ranges.has('packages/app/tsconfig.build.json'));
 });
 
 test('scoped changed-line scans work when diff.noprefix or diff.mnemonicPrefix is enabled', (context) => {

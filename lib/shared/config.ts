@@ -254,6 +254,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
 
   return {
     filename: loaded?.filename,
+    directory: loaded?.directory,
     // Lets a checker leave ignored files out of its scan; undefined when the config ignores
     // nothing.
     isIgnored: config.ignore?.length ? isIgnoredIn : undefined,
