@@ -276,6 +276,35 @@ test('bare fix previews automatic edits and --apply writes them while listing in
   assert.deepEqual(report.pendingReview, []);
 });
 
+test('email autocomplete requires an individually selected finding', (context) => {
+  const source = '<form><input type="email" id="email" name="email" aria-label="Email"></form>\n';
+  const { run, read } = project(context, { 'profile.html': source });
+  const rule = 'a11y-input-missing-autocomplete';
+  const options = ['fix', '--only', 'a11y', '--rule', rule, '--no-comments', '--no-format', '--json'];
+  const reportFor = (...args: string[]) => {
+    const result = run(...options, ...args);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return JSON.parse(result.stdout);
+  };
+
+  const bulk = reportFor('--all');
+  assert.deepEqual(bulk.applied, []);
+  assert.equal(read('profile.html'), source);
+  const [pending] = bulk.pendingReview;
+  assert.equal(bulk.pendingReview.length, 1);
+  assert.equal(pending.ruleId, rule);
+  assert.equal(pending.fix.requiresExplicitSelection, true);
+  assert.match(pending.fix.note, /own email address/);
+
+  const preview = reportFor('--dry-run', '--id', pending.id);
+  assert.equal(preview.applied[0].id, pending.id);
+  assert.equal(read('profile.html'), source);
+  const selected = reportFor('--id', pending.id);
+  assert.equal(selected.applied[0].id, pending.id);
+  assert.deepEqual(selected.pendingReview, []);
+  assert.equal(read('profile.html'), source.replace('<input', '<input autocomplete="email"'));
+});
+
 test('numeric sort suggestions require review before the reduction can be selected', (context) => {
   const source = 'export function minimum(scores: number[]) { return [...scores].sort((a, b) => a - b)[0]; }';
   const { run, read } = project(context, {

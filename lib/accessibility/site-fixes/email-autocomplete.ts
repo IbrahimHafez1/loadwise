@@ -104,7 +104,7 @@ const emailAutocomplete: SiteFixBuilder = ({ finding, load }) => {
   return {
     edits: [{ start: at, end: at, text: /\.[jt]sx$/i.test(file) ? ' autoComplete="email"' : ' autocomplete="email"' }],
     note: 'Verify that this field collects the user’s own email address before enabling email autofill.',
-    requiresReview: true,
+    requiresExplicitSelection: true,
   };
 };
 

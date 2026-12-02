@@ -14,7 +14,7 @@ An input for personal data has no autocomplete, so browsers cannot fill it in fo
 
 ## How to review or fix
 
-For a single static HTML or JSX email input whose type, name and explicit label agree, Loadwise can preview an email token. Verify that the field collects the current user's own address before applying the edit. Existing tokens and input values are preserved.
+For a single static HTML or JSX email input whose type, name and explicit label agree, Loadwise can preview an email token. Verify that the field collects the current user's own address, then select the finding by ID or apply the individual editor action. Bulk runs keep this edit pending review. Existing tokens and input values are preserved.
 
 Review what the field collects and add the matching `autocomplete` token, such as `email`, `tel` or `postal-code`.
 

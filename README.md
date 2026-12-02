@@ -161,9 +161,9 @@ Run `loadwise check --help` for scan options and `loadwise fix --help` for edit 
 ```bash
 npx loadwise fix                                  # preview automatic edits
 npx loadwise fix --apply                          # apply automatic edits
-npx loadwise fix --all                            # all generated edits, including review suggestions
+npx loadwise fix --all                            # generated edits eligible for bulk application
 npx loadwise fix --all performance security       # only the named checkers
-npx loadwise fix --all --dry-run                  # preview even edits marked for review
+npx loadwise fix --all --dry-run                  # preview all edits eligible for bulk application
 ```
 
 A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
