@@ -16,6 +16,11 @@ Include a brief description of the issue, steps to reproduce (or a minimal fixtu
 
 ## Scope
 
-Loadwise runs locally on your source files, configs, traces, and query plans by default. You can opt in to sending sanitized reports of unexpected CLI errors to Sentry. See the [README](https://github.com/IbrahimHafez1/loadwise#install--quick-start) for crash-reporting options. Issues that could lead to unintended file writes, command execution via untrusted project inputs, or sandbox/path escapes in `--fix` or MCP tools are in scope.
+Loadwise runs its source, configuration, trace and query-plan checks locally by default. The two opt-in network features are independent.
+
+- Crash reporting sends a sanitized report of unexpected CLI errors to Sentry when you enable `--report-crashes`, set `LOADWISE_CRASH_REPORTS=1`, or configure a valid `LOADWISE_SENTRY_DSN`. A report includes the Loadwise and Node versions, the command and platform, an error category, and eligible Loadwise-relative stack frames. It omits exception messages, source contents and project paths. [Crash-reporting controls](https://github.com/IbrahimHafez1/loadwise#install--quick-start)
+- Dependency advisory checks enabled with `--online` send pinned package names, ecosystems and versions from the supported lockfile to OSV. Advisory IDs may be used for follow-up requests for details. These requests omit source code, project paths and the lockfile itself. With online lookups disabled, the local checks still run and skip the dependency advisory lookup. [Dependency-check controls](https://github.com/IbrahimHafez1/loadwise#dependency-checks)
+
+Issues that could lead to unintended file writes, command execution via untrusted project inputs, or sandbox/path escapes in `--fix` or MCP tools are in scope.
 
 A vulnerable pattern that the security checker misses or reports by mistake is not a vulnerability in Loadwise: report it as a [bug](https://github.com/IbrahimHafez1/loadwise/issues/new?template=bug-report.yml) or a [false positive](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml).

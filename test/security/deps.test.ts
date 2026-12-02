@@ -873,6 +873,72 @@ test('a vulnerable direct dependency is one finding at its package.json line wit
   assert.match(finding.message, /Fix: npm install alpha@1\.0\.5/);
 });
 
+test('npm transitive advisories show the resolved path to every installed occurrence', async (context) => {
+  const lock = JSON.stringify(
+    {
+      lockfileVersion: 3,
+      packages: {
+        '': { dependencies: { alpha: '^1' } },
+        'packages/web': { dependencies: { beta: '^2' } },
+        'node_modules/alpha': { version: '1.0.0', dependencies: { leaf: '^3', 'direct-only': '^1' } },
+        'node_modules/leaf': { version: '3.0.0' },
+        'packages/web/node_modules/beta': { version: '2.0.0', optionalDependencies: { leaf: '^3' } },
+        'packages/web/node_modules/beta/node_modules/leaf': { version: '3.0.0' },
+        'node_modules/orphan': { version: '4.0.0' },
+      },
+    },
+    null,
+    2,
+  );
+  const root = project(context, { 'package-lock.json': lock });
+  const options = scanOptionsFor(context, {
+    'leaf@3.0.0': [vulnerability('LOCAL-LEAF')],
+    'orphan@4.0.0': [vulnerability('LOCAL-ORPHAN')],
+  });
+  const { findings } = await scanDependencies(root, options);
+  assert.equal(findings.length, 2);
+  assert.match(findings[0].message, /alpha@1\.0\.0 → leaf@3\.0\.0/);
+  assert.match(findings[0].message, /packages\/web: beta@2\.0\.0 → leaf@3\.0\.0/);
+  assert.ok(findings[0].package && typeof findings[0].package === 'object');
+  assert.deepEqual(Reflect.get(findings[0].package, 'dependencyPaths'), [
+    { project: '.', location: 'node_modules/leaf', dependencies: ['alpha@1.0.0', 'leaf@3.0.0'] },
+    {
+      project: 'packages/web',
+      location: 'packages/web/node_modules/beta/node_modules/leaf',
+      dependencies: ['beta@2.0.0', 'leaf@3.0.0'],
+    },
+  ]);
+  assert.doesNotMatch(findings[1].message, /Dependency paths/);
+  assert.ok(findings[1].package && typeof findings[1].package === 'object');
+  assert.equal(Reflect.get(findings[1].package, 'dependencyPaths'), undefined);
+});
+
+test('npm advisory paths follow installed peers at or above the declaring package', async (context) => {
+  const lock = JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      '': { dependencies: { container: '^1' } },
+      'node_modules/container': { version: '1.0.0', dependencies: { '@scope/consumer': '^1' } },
+      'node_modules/container/node_modules/@scope/consumer': {
+        version: '1.0.0',
+        peerDependencies: { peer: '^2', 'optional-peer': '^1' },
+        peerDependenciesMeta: { 'optional-peer': { optional: true } },
+      },
+      'node_modules/container/node_modules/peer': { version: '2.0.0', peer: true },
+      'node_modules/unrelated/node_modules/optional-peer': { version: '1.0.0' },
+    },
+  });
+  const root = project(context, { 'package-lock.json': lock });
+  const options = scanOptionsFor(context, {
+    'peer@2.0.0': [vulnerability('LOCAL-PEER')],
+    'optional-peer@1.0.0': [vulnerability('LOCAL-OPTIONAL-PEER')],
+  });
+  const { findings } = await scanDependencies(root, options);
+  const peer = findingOfPackage(findings, 'peer');
+  assert.match(peer.message, /container@1\.0\.0 → @scope\/consumer@1\.0\.0 → peer@2\.0\.0/);
+  assert.doesNotMatch(findingOfPackage(findings, 'optional-peer').message, /Dependency paths/);
+});
+
 test('a transitive dependency gets an overrides hint at its lockfile line and a dev-only one is contextual', async (context) => {
   const root = project(context, { 'package-lock.json': npmLock });
   const options = scanOptionsFor(context, {
@@ -1105,11 +1171,90 @@ test('a network failure rejects with a clear message instead of passing', async 
     scanDependencies(root, { fetchImpl: unreachable, cacheDirectory: cacheDirectory(context) }),
     /Could not reach the OSV vulnerability database \(ENOTFOUND\)/,
   );
-  const unavailable = async () => asResponse({ ok: false, status: 503, json: async () => ({}) });
+  const unavailable = async () => new Response(null, { status: 503, headers: { 'Retry-After': '0' } });
   await assert.rejects(
     scanDependencies(root, { fetchImpl: unavailable, cacheDirectory: cacheDirectory(context) }),
     /HTTP 503/,
   );
+});
+
+test('OSV retries transient batch and detail responses without resetting the request budget', async (context) => {
+  const cacheDirectory = tempDirectory(context);
+  const calls: { url: string; signal?: AbortSignal | null }[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, signal: init?.signal });
+    switch (calls.length) {
+      case 1:
+        return new Response(null, { status: 429, headers: { 'Retry-After': '0' } });
+      case 2:
+        return Response.json({ results: [{ vulns: [{ id: 'LOCAL-TEST-1' }] }] });
+      case 3:
+        return new Response(null, { status: 503, headers: { 'Retry-After': '0' } });
+      default:
+        return Response.json({ id: 'LOCAL-TEST-1' });
+    }
+  };
+  const found = await findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+    cacheDirectory,
+    fetchImpl,
+  });
+  assert.equal(found.get('local-fixture-package@1.0.0')?.[0].id, 'LOCAL-TEST-1');
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].url, calls[1].url);
+  assert.equal(calls[2].url, calls[3].url);
+  assert.ok(calls[0].signal);
+  assert.ok(calls.every(({ signal }) => signal === calls[0].signal));
+});
+
+test('OSV refuses retry delays beyond the remaining budget and caps transient attempts', async (context) => {
+  for (const [status, wait, expectedCalls] of [
+    [503, '60', 1],
+    [503, '0', 3],
+    [403, '0', 1],
+  ] as const) {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls++;
+      return new Response(null, { status, headers: { 'Retry-After': wait } });
+    };
+    await assert.rejects(
+      findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+        cacheDirectory: tempDirectory(context),
+        fetchImpl,
+      }),
+      new RegExp(`HTTP ${status}`),
+    );
+    assert.equal(calls, expectedCalls);
+  }
+});
+
+test('an explicitly configured HTTPS OSV mirror has its own cache and does not follow redirects', async (context) => {
+  const cacheDirectory = tempDirectory(context);
+  const queries = [{ name: 'local-fixture-package', version: '1.0.0' }];
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assert.equal(init?.redirect, 'error');
+    calls.push(String(input));
+    return Response.json({ results: [{}] });
+  };
+  const environment = { ...process.env };
+  delete environment.LOADWISE_OSV_URL;
+  delete environment.LOADWISE_OSV_CACHE_TTL_SECONDS;
+  context.mock.property(process, 'env', environment);
+  await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 10_000 });
+  environment.LOADWISE_OSV_URL = 'https://mirror.example.test';
+  await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 10_000 });
+  await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 10_001 });
+  environment.LOADWISE_OSV_CACHE_TTL_SECONDS = '1';
+  await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 11_000 });
+  assert.deepEqual(calls, [
+    'https://api.osv.dev/v1/querybatch',
+    'https://mirror.example.test/v1/querybatch',
+    'https://mirror.example.test/v1/querybatch',
+  ]);
+  environment.LOADWISE_OSV_URL = 'http://mirror.example.test';
+  await assert.rejects(findVulnerabilities(queries, { cacheDirectory, fetchImpl }), /HTTPS/);
 });
 
 test('sec deps --online prints findings with an exit code of 1, and --format json prints the report', async (context) => {
@@ -1306,6 +1451,10 @@ test('numeric prerelease identifiers use npm SemVer ordering in upgrade suggesti
 });
 
 test('ecosystem-aware advisory cache reuses warm npm entries without treating them as Cargo records', async (context) => {
+  const environment = { ...process.env };
+  delete environment.LOADWISE_OSV_URL;
+  delete environment.LOADWISE_OSV_CACHE_TTL_SECONDS;
+  context.mock.property(process, 'env', environment);
   const root = project(context, { 'package-lock.json': npmLock });
   const cache = cacheDirectory(context);
   const now = Date.now();
@@ -1350,6 +1499,19 @@ test('ecosystem-aware advisory cache reuses warm npm entries without treating th
   assert.ok(osv.calls.some(({ url }) => url.endsWith('/v1/vulns/OLD')));
   assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacy);
   assert.ok(fs.existsSync(path.join(cache, 'osv-ecosystem-v2.json')));
+
+  const control = fakeOsv({});
+  const npmPackage = [{ name: 'alpha', version: '1.0.0' }];
+  const options = { cacheDirectory: cache, now, fetchImpl: control.fetchImpl };
+  environment.LOADWISE_OSV_URL = 'https://mirror.example.test';
+  assert.equal((await findVulnerabilities(npmPackage, options)).size, 0);
+  delete environment.LOADWISE_OSV_URL;
+  environment.LOADWISE_OSV_CACHE_TTL_SECONDS = '0';
+  assert.equal((await findVulnerabilities(npmPackage, options)).size, 0);
+  assert.deepEqual(
+    control.calls.map(({ url }) => url),
+    ['https://mirror.example.test/v1/querybatch', 'https://api.osv.dev/v1/querybatch'],
+  );
 });
 
 test('Yarn Berry patch: protocol retains qualified coverage without replacement commands', async (context) => {

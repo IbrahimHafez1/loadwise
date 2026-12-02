@@ -2,8 +2,10 @@
 // Answers are cached for a day so a repeated run makes no
 // requests.
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { writeFileAtomic } from '../../shared/system/atomic-write.js';
 import { isRecord } from '../../shared/system/is-record.js';
 import type {
@@ -17,24 +19,67 @@ const osvOrigin = 'https://api.osv.dev';
 const maxBatchSize = 1000;
 const detailConcurrency = 8;
 const requestTimeoutMs = 30_000;
-const cacheLifetimeMs = 24 * 60 * 60 * 1000;
+const maxAttempts = 3;
+const retryBackoffMs = 250;
+const millisecondsPerSecond = 1000;
+const maxCacheLifetimeSeconds = 24 * 60 * 60;
+const retryStatuses = new Set([429, 500, 502, 503, 504]);
 const cacheFileName = 'osv-ecosystem-v2.json';
 const legacyCacheFileName = 'osv-npm-v1.json';
+const loopbackHosts = new Set(['127.0.0.1', '[::1]', 'localhost']);
 
-function configuredOrigin() {
+function configuredService() {
   const configured = process.env.LOADWISE_OSV_URL;
-  if (!configured) return osvOrigin;
   let parsed: URL;
+  const invalidOrigin = 'LOADWISE_OSV_URL needs an HTTPS origin or a loopback HTTP origin.';
   try {
-    parsed = new URL(configured);
+    parsed = new URL(configured || osvOrigin);
   } catch {
-    throw new Error('LOADWISE_OSV_URL needs a local HTTP or HTTPS URL.');
+    throw new Error(invalidOrigin);
   }
-  const { protocol, hostname, origin } = parsed;
-  if (!['http:', 'https:'].includes(protocol) || !['127.0.0.1', '[::1]', 'localhost'].includes(hostname)) {
-    throw new Error('LOADWISE_OSV_URL needs a local HTTP or HTTPS URL.');
+  const { protocol, hostname, origin, username, password, pathname, search, hash } = parsed;
+  const loopback = loopbackHosts.has(hostname);
+  if (
+    (protocol !== 'https:' && !(protocol === 'http:' && loopback)) ||
+    username ||
+    password ||
+    pathname !== '/' ||
+    search ||
+    hash
+  ) {
+    throw new Error(invalidOrigin);
   }
-  return origin;
+  return { origin, loopback };
+}
+
+function cacheLifetime(): number {
+  const configured = process.env.LOADWISE_OSV_CACHE_TTL_SECONDS;
+  if (configured === undefined) return maxCacheLifetimeSeconds * millisecondsPerSecond;
+  const seconds = Number(configured);
+  if (!/^\d+$/.test(configured) || seconds > maxCacheLifetimeSeconds) {
+    throw new Error('LOADWISE_OSV_CACHE_TTL_SECONDS needs a whole number from 0 to 86400.');
+  }
+  return seconds * millisecondsPerSecond;
+}
+
+function cacheFilename(origin: string): string {
+  if (origin === osvOrigin) return cacheFileName;
+  const originKey = createHash('sha256').update(origin).digest('hex');
+  return `osv-ecosystem-v2-${originKey}.json`;
+}
+
+function cachePaths(
+  origin: string,
+  loopback: boolean,
+  directory: string | undefined,
+  lifetime: number,
+): { cachePath?: string; legacyPath?: string } {
+  const root = directory ?? (loopback ? undefined : defaultCacheDirectory());
+  if (lifetime === 0 || !root) return {};
+  return {
+    cachePath: path.join(root, cacheFilename(origin)),
+    ...(origin === osvOrigin && { legacyPath: path.join(root, legacyCacheFileName) }),
+  };
 }
 
 function defaultCacheDirectory() {
@@ -77,19 +122,19 @@ interface OsvBatchResult {
   next_page_token?: string;
 }
 
-function readCache(cacheDirectory: string | undefined, now: number, filename = cacheFileName): OsvCache {
+function readCache(cachePath: string | undefined, now: number, lifetime: number): OsvCache {
   const empty: OsvCache = { queries: Object.create(null), vulnerabilities: Object.create(null) };
-  if (!cacheDirectory) return empty;
+  if (!cachePath) return empty;
   let cache: Partial<OsvCache> | null;
   try {
-    cache = JSON.parse(fs.readFileSync(path.join(cacheDirectory, filename), 'utf8'));
+    cache = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
   } catch {
     // A missing, corrupt or unreadable cache only costs speed: every package is looked up again.
     return empty;
   }
   if (!cache || typeof cache !== 'object') return empty;
   const isFresh = (entry: { at: number } | undefined) =>
-    entry && typeof entry.at === 'number' && now - entry.at < cacheLifetimeMs;
+    entry && typeof entry.at === 'number' && entry.at <= now && now - entry.at < lifetime;
   const freshEntries = <Entry extends { at: number }>(
     bucket: Record<string, Entry> | undefined,
     isValid: (entry: Entry) => boolean,
@@ -111,10 +156,10 @@ function readCache(cacheDirectory: string | undefined, now: number, filename = c
 }
 
 // A cache that cannot be written only costs speed, so failures here must not fail the check.
-function writeCache(cacheDirectory: string, cache: OsvCache) {
+function writeCache(cachePath: string, cache: OsvCache) {
   try {
-    fs.mkdirSync(cacheDirectory, { recursive: true, mode: 0o700 });
-    writeFileAtomic(path.join(cacheDirectory, cacheFileName), JSON.stringify(cache), 0o600);
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true, mode: 0o700 });
+    writeFileAtomic(cachePath, JSON.stringify(cache), 0o600);
   } catch {
     // Ignored on purpose; see above.
   }
@@ -140,25 +185,54 @@ function isVulnerabilityRecord(value: unknown): value is OsvRecord {
   return isRecord(value) && typeof value.id === 'string';
 }
 
+interface OsvTransport {
+  origin: string;
+  fetchImpl: typeof fetch;
+  signal: AbortSignal;
+  deadline: number;
+}
+
+function retryDelay(response: Response, attempt: number): number {
+  const header = response.headers.get('Retry-After')?.trim();
+  if (header && /^\d+$/.test(header)) return Number(header) * millisecondsPerSecond;
+  const retryAt = header ? Date.parse(header) : Number.NaN;
+  return Number.isFinite(retryAt) ? Math.max(0, retryAt - Date.now()) : retryBackoffMs * 2 ** attempt;
+}
+
+async function requestResponse(transport: OsvTransport, url: string, init?: RequestInit): Promise<Response> {
+  const { fetchImpl, signal, deadline } = transport;
+  for (let attempt = 0; ; attempt++) {
+    let response: Response;
+    try {
+      signal.throwIfAborted();
+      response = await fetchImpl(url, { ...init, signal, redirect: 'error' });
+    } catch (error) {
+      throw new Error(
+        `Could not reach the OSV vulnerability database (${describeNetworkError(error)}). Check the network connection and retry.`,
+      );
+    }
+    if (response.ok) return response;
+    await response.body?.cancel().catch(() => {});
+    const error = new Error(`The OSV vulnerability database answered HTTP ${response.status} for ${url}.`);
+    if (attempt + 1 >= maxAttempts || !retryStatuses.has(response.status)) throw error;
+    const wait = retryDelay(response, attempt);
+    if (signal.aborted || wait >= deadline - performance.now()) throw error;
+    if (wait > 0)
+      await delay(wait, undefined, { signal }).catch(() => {
+        throw error;
+      });
+  }
+}
+
 // A body is accepted only when the caller's guard confirms the part of its shape the report reads.
 async function requestJson<Body>(
-  fetchImpl: typeof fetch,
-  url: string,
+  transport: OsvTransport,
+  requestPath: string,
   isBody: (value: unknown) => value is Body,
   init?: RequestInit,
 ): Promise<Body> {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(requestTimeoutMs) });
-  } catch (error) {
-    throw new Error(
-      `Could not reach the OSV vulnerability database (${describeNetworkError(error)}). Check the network connection and retry.`,
-    );
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error(`The OSV vulnerability database answered HTTP ${response.status} for ${url}.`);
-  }
+  const url = `${transport.origin}${requestPath}`;
+  const response = await requestResponse(transport, url, init);
   // A proxy or captive portal can answer 200 with HTML or an empty body; that must read as a
   // database problem.
   const body: unknown = await response.json().catch(() => null);
@@ -192,8 +266,8 @@ function summarizeVulnerability(vulnerability: OsvRecord): OsvVulnerability {
   };
 }
 
-async function requestBatch(fetchImpl: typeof fetch, origin: string, queries: OsvQuery[]): Promise<OsvBatchResult[]> {
-  const body = await requestJson(fetchImpl, `${origin}/v1/querybatch`, isBatchBody, {
+async function requestBatch(transport: OsvTransport, queries: OsvQuery[]): Promise<OsvBatchResult[]> {
+  const body = await requestJson(transport, '/v1/querybatch', isBatchBody, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ queries }),
@@ -208,11 +282,7 @@ async function requestBatch(fetchImpl: typeof fetch, origin: string, queries: Os
 // again. The cap stops a server that keeps answering with a token from looping forever.
 const maxBatchPages = 100;
 
-async function queryBatch(
-  fetchImpl: typeof fetch,
-  origin: string,
-  packages: readonly PackageVersion[],
-): Promise<string[][]> {
+async function queryBatch(transport: OsvTransport, packages: readonly PackageVersion[]): Promise<string[][]> {
   const idLists: string[][] = packages.map(() => []);
   let pending: { index: number; query: OsvQuery }[] = packages.map(({ name, version, ecosystem = 'npm' }, index) => ({
     index,
@@ -223,8 +293,7 @@ async function queryBatch(
       throw new Error('The OSV vulnerability database kept paging the batch query. Retry later.');
     }
     const results = await requestBatch(
-      fetchImpl,
-      origin,
+      transport,
       pending.map(({ query }) => query),
     );
     const nextPending: typeof pending = [];
@@ -238,16 +307,12 @@ async function queryBatch(
   return idLists;
 }
 
-async function fetchVulnerabilities(fetchImpl: typeof fetch, origin: string, ids: readonly string[]) {
+async function fetchVulnerabilities(transport: OsvTransport, ids: readonly string[]) {
   const fetched: [string, OsvVulnerability][] = [];
   const pending = [...ids];
   const workers = Array.from({ length: Math.min(detailConcurrency, pending.length) }, async () => {
     for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-      const detail = await requestJson(
-        fetchImpl,
-        `${origin}/v1/vulns/${encodeURIComponent(id)}`,
-        isVulnerabilityRecord,
-      );
+      const detail = await requestJson(transport, `/v1/vulns/${encodeURIComponent(id)}`, isVulnerabilityRecord);
       fetched.push([id, summarizeVulnerability(detail)]);
     }
   });
@@ -283,11 +348,18 @@ async function findVulnerabilities(
   packages: readonly PackageVersion[],
   { fetchImpl = fetch, cacheDirectory, now = Date.now() }: VulnerabilityLookupOptions = {},
 ) {
-  const origin = configuredOrigin();
-  const cachePath = cacheDirectory ?? (origin === osvOrigin ? defaultCacheDirectory() : undefined);
-  const cache = readCache(cachePath, now);
+  const { origin, loopback } = configuredService();
+  const lifetime = cacheLifetime();
+  const { cachePath, legacyPath } = cachePaths(origin, loopback, cacheDirectory, lifetime);
+  const cache = readCache(cachePath, now, lifetime);
   let legacy: OsvCache | undefined;
-  const legacyCache = () => (legacy ??= readCache(cachePath, now, legacyCacheFileName));
+  const legacyCache = () => (legacy ??= readCache(legacyPath, now, lifetime));
+  const transport: OsvTransport = {
+    origin,
+    fetchImpl,
+    deadline: performance.now() + requestTimeoutMs,
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  };
   const uncached: PackageVersion[] = [];
   const seenUncached = new Set<string>();
   for (const entry of packages) {
@@ -303,14 +375,14 @@ async function findVulnerabilities(
   }
   for (let start = 0; start < uncached.length; start += maxBatchSize) {
     const batch = uncached.slice(start, start + maxBatchSize);
-    const idLists = await queryBatch(fetchImpl, origin, batch);
+    const idLists = await queryBatch(transport, batch);
     batch.forEach((entry, index) => {
       cache.queries[packageKey(entry)] = { at: now, ids: idLists[index] };
     });
   }
   // Legacy summaries contain only npm records. Never write them into the ecosystem-aware detail cache.
   const { missingIds, legacyDetails } = findMissingAdvisoryDetails(packages, cache, legacyCache);
-  for (const [requestedId, vulnerability] of await fetchVulnerabilities(fetchImpl, origin, [...missingIds])) {
+  for (const [requestedId, vulnerability] of await fetchVulnerabilities(transport, [...missingIds])) {
     const entry = { at: now, vulnerability };
     cache.vulnerabilities[requestedId] = entry;
     cache.vulnerabilities[vulnerability.id] = entry;

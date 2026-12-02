@@ -61,6 +61,14 @@ interface DependencyFinding extends Finding {
   line: number;
 }
 
+function resolvedDependencyPaths(entry: LockfilePackage) {
+  return (entry.dependencyPathTraces ?? []).map(({ project, location, ...step }) => {
+    const dependencies = [step.identity];
+    for (let previous = step.previous; previous; previous = previous.previous) dependencies.push(previous.identity);
+    return { project, location, dependencies: dependencies.reverse() };
+  });
+}
+
 function buildFinding(
   entry: LockfilePackage,
   vulnerabilities: OsvVulnerability[],
@@ -81,6 +89,9 @@ function buildFinding(
     line: entry.line,
   };
   const ids = advisories.map(({ id }) => id).join(', ');
+  const dependencyPaths = resolvedDependencyPaths(entry);
+  const pathDetails = dependencyPaths.map(({ project, dependencies }) => `${project}: ${dependencies.join(' → ')}`);
+  const pathSummary = pathDetails.length ? ` Dependency paths: ${pathDetails.join('; ')}.` : '';
   const finding: DependencyFinding = {
     file: location.file,
     line: location.line,
@@ -88,7 +99,8 @@ function buildFinding(
     ruleId,
     message:
       `${entry.name}@${entry.version} has ${advisories.length} known ${advisories.length === 1 ? 'vulnerability' : 'vulnerabilities'} ` +
-      `(${ids}), highest known severity ${severity ?? 'unknown'}. ${fixAdvice(entry, aliases, fixed, lockfile)}`,
+      `(${ids}), highest known severity ${severity ?? 'unknown'}. ${fixAdvice(entry, aliases, fixed, lockfile)}` +
+      pathSummary,
     severity: severity ?? 'unknown',
     impactLevel,
     package: {
@@ -100,6 +112,7 @@ function buildFinding(
       ...(entry.productionReachability && { productionReachability: entry.productionReachability }),
       ...(entry.patched && { patched: true }),
       ...(aliases.length && { aliases }),
+      ...(dependencyPaths.length && { dependencyPaths }),
     },
     fixedVersion: fixed,
     advisories: advisories.map((advisory) => ({ ...advisory, severity: advisory.severity ?? 'unknown' })),
