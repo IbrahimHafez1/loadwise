@@ -428,7 +428,7 @@ function oxlintConsoleExceptions(sourceFile: SourceFile): Set<number> {
   const lines = new Set<number>();
   if (!sourceFile.text.includes('oxlint-disable-next-line')) return lines;
   walkNodes(sourceFile, (node) => {
-    if (!ts.isStatement(node) && !ts.isCallExpression(node)) return;
+    if (!ts.isStatement(node) && !ts.isCallExpression(node) && !ts.isMethodDeclaration(node)) return;
     for (const comment of ts.getLeadingCommentRanges(sourceFile.text, node.pos) ?? []) {
       if (comment.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
       const body = sourceFile.text.slice(comment.pos + 2, comment.end).split(/\s+--(?:\s|$)/, 1)[0];

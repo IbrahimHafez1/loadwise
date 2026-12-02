@@ -11,7 +11,10 @@ function reported(context: TestContext, body: string[], scripts: Record<string, 
   const text = ["import http from 'node:http';", ...body].join('\n');
   const root = tempProject(context, { 'package.json': JSON.stringify({ scripts }), [filename]: text });
   const source = ts.createSourceFile(path.join(root, filename), text, ts.ScriptTarget.Latest, true);
-  return checkStrayConsole(source, filename, {}).map((finding) => finding.line);
+  return checkStrayConsole(source, filename, {}).map((finding) => {
+    assert.equal(finding.ruleId, 'stray-console');
+    return finding.line;
+  });
 }
 
 test('operator entries keep production handlers and helper escapes reportable', (context) => {
@@ -51,6 +54,17 @@ test('an explicit Oxlint no-console waiver covers exactly the next physical line
     '}',
   ];
   assert.deepEqual(reported(context, body), [5, 7, 10, 13]);
+});
+
+test('an Oxlint no-console waiver also covers a method declaration on the next line', (context) => {
+  const body = [
+    'export const handler = {',
+    '  // oxlint-disable-next-line no-console',
+    "  handle() { console.log('expected'); },",
+    "  audit() { console.log('report this'); },",
+    '};',
+  ];
+  assert.deepEqual(reported(context, body), [5]);
 });
 
 test('build-only Vite hooks and their private helpers exclude packaging calls only', (context) => {
