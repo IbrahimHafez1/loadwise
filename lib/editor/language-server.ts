@@ -59,7 +59,7 @@ export interface ServerContext {
   folderFor(filename: string): FolderState | undefined;
   entriesFor(uri: string): PublishedFinding[];
   fixWorkspace(): FixWorkspace;
-  republish(folder: FolderState): void;
+  republishAll(): void;
 }
 
 const usage = 'Usage: loadwise lsp [--stdio]';
@@ -426,7 +426,7 @@ function startServer(connection: Connection): void {
     entriesFor,
     fixWorkspace,
     // A dismissal in a nested folder also hides the finding the parent folder reports.
-    republish: republishAll,
+    republishAll,
   };
 
   connection.onInitialize((params: InitializeParams): InitializeResult => {
