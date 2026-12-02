@@ -39,6 +39,33 @@ test('native array predicates report definite asynchronous return types', () => 
   assert.ok(findings.every(({ message, fix }) => /truthy/.test(message) && !fix));
 });
 
+test('native array predicates ignore replaced methods by receiver and member identity', () => {
+  const findings = scan(
+    [
+      'const rows: number[] = [1];',
+      'rows.some = () => false;',
+      'rows.some(async () => true);',
+      'rows.every(async () => true);',
+      'const other: number[] = [2];',
+      'const alias = other;',
+      'alias["some"] = () => false;',
+      'other.some(async () => true);',
+      'const untouched: number[] = [3];',
+      'untouched.some(async () => true);',
+      'function unrelated(rows: number[]) { rows.every = () => false; }',
+      'const holder = { rows: [4], other: [5] };',
+      'const nested = holder.rows;',
+      'nested.some = () => false;',
+      'holder["rows"].some(async () => true);',
+      'holder.other.some(async () => true);',
+    ].join('\n'),
+  ).filter(({ ruleId }) => ruleId === 'async-array-predicate');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [4, 10, 16],
+  );
+});
+
 test('built-in Promise constructors report inline and resolved async executors', () => {
   const findings = scan(`
     const lookup = () => Promise.reject(new Error('lookup failed'));
@@ -116,6 +143,27 @@ test('replacing the global Promise does not prove built-in executor semantics', 
     }
     new Promise(async () => {});
   `).filter(({ ruleId }) => ruleId === 'async-promise-executor');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5],
+  );
+});
+
+test('const aliases prove a global Promise write without confusing unrelated objects', () => {
+  const lines = [
+    'declare const replacement: PromiseConstructor;',
+    'const host = globalThis;',
+    'const alias = host;',
+    'alias["Promise"] = replacement;',
+    'new Promise(async () => {});',
+  ];
+  assert.deepEqual(
+    scan(lines.join('\n')).filter(({ ruleId }) => ruleId === 'async-promise-executor'),
+    [],
+  );
+
+  lines[1] = 'const host = { Promise };';
+  const findings = scan(lines.join('\n')).filter(({ ruleId }) => ruleId === 'async-promise-executor');
   assert.deepEqual(
     findings.map(({ line }) => line),
     [5],

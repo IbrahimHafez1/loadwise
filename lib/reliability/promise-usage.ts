@@ -8,7 +8,7 @@ import {
 } from '../shared/analysis/ast-semantics.js';
 import { findingAt } from './source-helpers.js';
 import { walkNodes } from './walk.js';
-import type { CallExpression, Expression, FunctionDeclaration, NewExpression, Node, SourceFile } from 'typescript';
+import type { CallExpression, Expression, FunctionDeclaration, NewExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter, Finding, SymbolAdapter, TypeAdapter } from '../shared/types.js';
 
 const predicates = new Set(['every', 'filter', 'find', 'findIndex', 'some']);
@@ -25,25 +25,36 @@ function definitelyThenable(type: TypeAdapter, checker: CheckerAdapter): boolean
   );
 }
 
-function callsNativeArrayPredicate(call: CallExpression, checker: CheckerAdapter): boolean {
+function nativeArrayPredicateMember(call: CallExpression, checker: CheckerAdapter) {
   const member = call.expression;
-  if (!ts.isPropertyAccessExpression(member) && !ts.isElementAccessExpression(member)) return false;
-  if (!predicates.has(staticMemberName(member) ?? '') || !isStandardArrayCall(call, checker)) return false;
+  if (!ts.isPropertyAccessExpression(member) && !ts.isElementAccessExpression(member)) return;
+  const name = staticMemberName(member);
+  if (!name || !predicates.has(name) || !isStandardArrayCall(call, checker)) return;
   // A custom type can borrow a library call signature through an indexed access type.
   const receiver = checker.getTypeAtLocation(member.expression);
   const types = receiver.isUnion() ? (receiver.types ?? []) : [receiver];
-  return types.length > 0 && types.every((type) => checker.isArrayType(type) || checker.isTupleType?.(type));
+  if (types.length > 0 && types.every((type) => checker.isArrayType(type) || checker.isTupleType?.(type)))
+    return { receiver: member.expression, name };
 }
 
-function asyncArrayPredicate(call: CallExpression, checker: CheckerAdapter): Expression | undefined {
+function asyncArrayPredicate(
+  call: CallExpression,
+  checker: CheckerAdapter,
+  getSourceWrites: GetSourceWrites,
+): Expression | undefined {
   const predicate = unwrapExpression(call.arguments[0]);
-  if (!predicate || ts.isSpreadElement(predicate) || !callsNativeArrayPredicate(call, checker)) return;
+  if (!predicate || ts.isSpreadElement(predicate)) return;
+  const member = nativeArrayPredicateMember(call, checker);
+  if (!member) return;
   const signatures = checker.getTypeAtLocation(predicate).getCallSignatures();
   if (
     signatures.length &&
     signatures.every((signature) => definitelyThenable(checker.getReturnTypeOfSignature(signature), checker))
-  )
-    return predicate;
+  ) {
+    const writes = getSourceWrites(call.getSourceFile()).arrayMembers;
+    const key = writes.size ? arrayMemberIdentity(member.receiver, member.name, checker) : undefined;
+    if (!key || !writes.get(key.receiver)?.has(key.path)) return predicate;
+  }
 }
 
 function isAsyncFunction(node: Expression | FunctionDeclaration): boolean {
@@ -57,18 +68,39 @@ function isAsyncFunction(node: Expression | FunctionDeclaration): boolean {
 
 interface SourceWrites {
   bindings: Set<SymbolAdapter>;
+  arrayMembers: Map<Expression | SymbolAdapter, Set<string>>;
   globalPromiseProperty: boolean;
 }
 
 type GetSourceWrites = (sourceFile: SourceFile) => SourceWrites;
 
-function writesGlobalPromiseProperty(node: Node, checker: CheckerAdapter): boolean {
-  return (
-    (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-    staticMemberName(node) === 'Promise' &&
-    ts.isAssignmentTarget(node) &&
-    isUnshadowedGlobal(unwrapExpression(node.expression), 'globalThis', checker)
-  );
+function constAliasTarget(expression: Expression, checker: CheckerAdapter): Expression {
+  let target = unwrapExpression(expression);
+  if (!ts.isIdentifier(target)) return target;
+  const visited = new Set<Expression>();
+  while (ts.isIdentifier(target) && !visited.has(target)) {
+    visited.add(target);
+    const initializer = constInitializer(target, checker);
+    if (!initializer) break;
+    target = initializer;
+  }
+  return target;
+}
+
+function arrayMemberIdentity(expression: Expression, name: string, checker: CheckerAdapter) {
+  let target = constAliasTarget(expression, checker);
+  // Static paths distinguish unrelated members on the same object and normalize dot and bracket access.
+  const visited = new Set<Expression>();
+  const path = [name];
+  while (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
+    const member = staticMemberName(target);
+    if (!member || visited.has(target)) return;
+    visited.add(target);
+    path.push(member);
+    target = constAliasTarget(target.expression, checker);
+  }
+  const receiver = ts.isIdentifier(target) ? (checker.getSymbolAtLocation(target) ?? target) : target;
+  return { receiver, path: JSON.stringify(path) };
 }
 
 function sourceWriteLookup(checker: CheckerAdapter): GetSourceWrites {
@@ -76,17 +108,33 @@ function sourceWriteLookup(checker: CheckerAdapter): GetSourceWrites {
   return (sourceFile) => {
     const cached = writtenByFile.get(sourceFile);
     if (cached) return cached;
-    const writes: SourceWrites = { bindings: new Set(), globalPromiseProperty: false };
+    // Textual order cannot establish runtime order across callbacks; any matching write makes the built-in uncertain.
+    const writes: SourceWrites = { bindings: new Set(), arrayMembers: new Map(), globalPromiseProperty: false };
     walkNodes(sourceFile, (node) => {
-      if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
+      if (ts.isIdentifier(node)) {
+        if (!ts.isAssignmentTarget(node)) return;
         const parent = node.parent;
         const symbol =
           ts.isShorthandPropertyAssignment(parent) && parent.name === node
             ? checker.getShorthandAssignmentValueSymbol(parent)
             : checker.getSymbolAtLocation(node);
         if (symbol) writes.bindings.add(symbol);
-      } else {
-        writes.globalPromiseProperty ||= writesGlobalPromiseProperty(node, checker);
+      } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const name = staticMemberName(node);
+        if (!name || (name !== 'Promise' && !predicates.has(name)) || !ts.isAssignmentTarget(node)) return;
+        if (name === 'Promise') {
+          writes.globalPromiseProperty ||= isUnshadowedGlobal(
+            constAliasTarget(node.expression, checker),
+            'globalThis',
+            checker,
+          );
+          return;
+        }
+        const key = arrayMemberIdentity(node.expression, name, checker);
+        if (!key) return;
+        const members = writes.arrayMembers.get(key.receiver) ?? new Set<string>();
+        members.add(key.path);
+        writes.arrayMembers.set(key.receiver, members);
       }
     });
     writtenByFile.set(sourceFile, writes);
@@ -143,7 +191,7 @@ function checkPromiseUsage(sourceFile: SourceFile, file: string, checker: Checke
   const getSourceWrites = sourceWriteLookup(checker);
   walkNodes(sourceFile, (node) => {
     if (ts.isCallExpression(node)) {
-      const predicate = asyncArrayPredicate(node, checker);
+      const predicate = asyncArrayPredicate(node, checker, getSourceWrites);
       if (predicate)
         findings.push(
           findingAt(
