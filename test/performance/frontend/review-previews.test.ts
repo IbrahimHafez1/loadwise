@@ -284,6 +284,9 @@ test('list tracking previews use explicit item IDs and preserve existing directi
   previewAndApply(root, [angular, vue[0]]);
   assert.deepEqual(fs.readFileSync(externalFile), sharedTemplate);
   assert.doesNotMatch(fs.readFileSync(path.join(root, 'View.vue'), 'utf8'), /:key="row.uid \+ row.kind"/);
+  const remainingVue = performanceFindings(root).filter(({ ruleId }) => ruleId === 'vue-v-for-missing-key');
+  assert.equal(remainingVue.length, 1, 'the applied template edit removes only the verified Vue finding');
+  assert.equal(remainingVue[0].fix, undefined);
 });
 
 test('Vue-only projects report previews through standalone and combined scans', (context) => {

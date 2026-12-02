@@ -92,6 +92,7 @@ interface OpenElement {
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
   isConditional: boolean;
+  vuePre?: boolean;
   staticText?: string;
   children: MarkupElement[];
   line: number;
@@ -113,6 +114,7 @@ interface ParsedAttributes {
   hasSpreadAttributes: boolean;
   isConditional: boolean;
   isSelfClosing: boolean;
+  vuePre?: boolean;
   next: number;
 }
 
@@ -156,7 +158,7 @@ class TemplateParser {
 
   parse(singleRoot = false): MarkupElement[] {
     while (this.position < this.end) {
-      const next = this.readConstruct(this.position);
+      const next = this.readConstruct(this.position, singleRoot && this.stack.length === 1);
       this.position = next === -1 ? this.position + 1 : next;
       if (singleRoot && this.stack.length === 1) break;
     }
@@ -198,9 +200,9 @@ class TemplateParser {
   }
 
   /** The end of the construct starting at `at`, or -1 when `at` is plain text. */
-  private readConstruct(at: number): number {
+  private readConstruct(at: number, sfcWrapper: boolean): number {
     const character = this.text[at];
-    if (character === '<') return this.readMarkup(at);
+    if (character === '<') return this.readMarkup(at, sfcWrapper);
     if (character === '{') return this.readBrace(at);
     return -1;
   }
@@ -223,7 +225,7 @@ class TemplateParser {
     return close === -1 ? this.end : close + closer.length;
   }
 
-  private readMarkup(at: number): number {
+  private readMarkup(at: number, sfcWrapper: boolean): number {
     const following = this.text[at + 1];
     const isServerHtml = this.dialect === 'html';
     if (isServerHtml && following === '%' && this.indexWithin('%>', at + 2) !== -1) return this.skipUntil('%>', at + 2);
@@ -232,7 +234,7 @@ class TemplateParser {
     if (this.text.startsWith('<![CDATA[', at)) return this.skipUntil(']]>', at + 9);
     if (following === '!') return this.skipUntil('>', at + 2);
     if (following === '/' && /[A-Za-z]/.test(this.text[at + 2] ?? '')) return this.readEndTag(at);
-    if (/[A-Za-z]/.test(following ?? '')) return this.readStartTag(at);
+    if (/[A-Za-z]/.test(following ?? '')) return this.readStartTag(at, sfcWrapper);
     return -1;
   }
 
@@ -291,6 +293,7 @@ class TemplateParser {
       hasSpreadAttributes: frame.hasSpreadAttributes,
       ...(frame.staticText === undefined ? {} : { staticText: frame.staticText }),
       ...(frame.isConditional ? { isConditional: true } : {}),
+      ...(frame.vuePre ? { vuePre: true } : {}),
       children: frame.children,
       line: frame.line,
       column: frame.column,
@@ -302,7 +305,7 @@ class TemplateParser {
     return tagName === 'ng-template' || tagName === 'ng-container' || tagName === 'svelte:fragment';
   }
 
-  private readStartTag(at: number): number {
+  private readStartTag(at: number, sfcWrapper: boolean): number {
     let nameEnd = at + 1;
     while (nameEnd < this.end && !isWhitespace(this.text[nameEnd]) && !'/>'.includes(this.text[nameEnd])) nameEnd++;
     const rawName = this.text.slice(at + 1, nameEnd);
@@ -318,6 +321,9 @@ class TemplateParser {
       isConditional: parsed.isConditional,
       isTransparent: this.isTransparentTag(tagName),
     });
+    // Rendered template wrappers disappear from the output, so carry v-pre into their children.
+    // The SFC block itself is outside the compiled content.
+    if (this.top().vuePre || (!sfcWrapper && parsed.vuePre)) frame.vuePre = true;
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
     if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
     const isTooDeep = this.stack.length > maxOpenElements;
@@ -391,6 +397,7 @@ class TemplateParser {
     while (nameEnd < this.end && !this.endsAttributeName(nameEnd)) nameEnd++;
     if (nameEnd === index) return index + 1;
     const rawName = this.text.slice(index, nameEnd);
+    if (this.dialect === 'vue' && rawName === 'v-pre') parsed.vuePre = true;
     const { value, isBraced, next } = this.readAttributeValue(nameEnd);
     this.record(parsed, index, normalizeAttribute(this.dialect, rawName, value, isBraced));
     return next;
