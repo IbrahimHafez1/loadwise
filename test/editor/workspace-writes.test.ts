@@ -227,7 +227,7 @@ test('independent dismissal writers preserve unrelated entries when add and remo
   await store.add(entry('original'));
   // The store reads the resolved path; on macOS the temp directory is a symlink (/var -> /private/var).
   const filename = fs.realpathSync(path.join(root, dismissalsPath));
-  const read = fs.readFileSync;
+  const open = fs.openSync;
   let competitor: 'add' | 'remove' | undefined;
   const concurrent = (operation: string) =>
     spawnSync(
@@ -248,15 +248,14 @@ test('independent dismissal writers preserve unrelated entries when add and remo
       ],
       { encoding: 'utf8', windowsHide: true },
     );
-  context.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
-    const content = read(...args);
+  context.mock.method(fs, 'openSync', (...args: Parameters<typeof open>) => {
     if (args[0] === filename && competitor) {
       const second = concurrent(competitor);
       competitor = undefined;
       assert.equal(second.status, 1, second.stderr);
       assert.match(second.stderr, /Retry after the other editor finishes/);
     }
-    return content;
+    return open(...args);
   });
   for (const operation of ['add', 'remove'] as const) {
     competitor = operation;
@@ -296,6 +295,23 @@ test('a reload of a broken dismissal file keeps the dismissals already shown', a
   fs.writeFileSync(path.join(root, dismissalsPath), '{');
   dismissals.reload();
   assert.equal(dismissals.has(entry), true);
+});
+
+test('a directory at the dismissal path is reported and leaves the shown dismissals unchanged', async (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const stored = path.join(root, dismissalsPath);
+  const messages: string[] = [];
+  const dismissals = createDismissals(root, { onProblem: (message) => messages.push(message) });
+  const entry = { file: path.join(root, 'a.ts'), ruleId: 'x' };
+  await dismissals.add(entry);
+  fs.unlinkSync(stored);
+  fs.mkdirSync(stored);
+
+  dismissals.reload();
+  assert.match(messages.join(), /dismissed\.json .* must be a regular file/);
+  assert.equal(dismissals.has(entry), true);
+  await assert.rejects(dismissals.remove([entry]), /must be a regular file.*left unchanged/);
+  assert.equal(fs.statSync(stored).isDirectory(), true);
 });
 
 test('a failed dismissal write leaves the shown dismissals unchanged', async (context) => {

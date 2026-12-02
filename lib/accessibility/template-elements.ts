@@ -4,6 +4,7 @@ import { intrinsicTagPattern } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 import { normalizeAttribute } from './template-attributes.js';
 import type { TemplateDialect } from './template-attributes.js';
+import { bindingNames, decodeVueExpression, svelteScopeNames, vueScopeNames } from './template-binding-scope.js';
 
 export type { TemplateDialect };
 
@@ -27,6 +28,19 @@ const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textar
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
 // recursion stays shallow.
 const maxOpenElements = 500;
+const maxBracePasses = 4;
+
+class TemplateBraceBudgetError extends Error {
+  constructor() {
+    super('Svelte template analysis exceeded its processing budget.');
+  }
+}
+
+class TemplateNestingLimitError extends Error {
+  constructor() {
+    super('Raw HTML template analysis exceeded its element nesting limit.');
+  }
+}
 
 const paragraphClosers = [
   'address',
@@ -93,6 +107,8 @@ interface OpenElement {
   hasSpreadAttributes: boolean;
   isConditional: boolean;
   vuePre?: boolean;
+  vueLiteral: boolean;
+  scopedNames: Set<string>;
   staticText?: string;
   children: MarkupElement[];
   line: number;
@@ -107,6 +123,8 @@ interface OpenElementInit {
   hasSpreadAttributes: boolean;
   isConditional: boolean;
   isTransparent: boolean;
+  vueLiteral?: boolean;
+  scopedNames?: string[];
 }
 
 interface ParsedAttributes {
@@ -116,6 +134,20 @@ interface ParsedAttributes {
   isSelfClosing: boolean;
   vuePre?: boolean;
   next: number;
+  scopedNames?: string[];
+  rawHtml?: { expression: string | undefined; offset: number }[];
+}
+
+export interface RawHtmlBinding {
+  expression: string | undefined;
+  line: number;
+  column: number;
+  scopes: readonly ReadonlySet<string>[];
+}
+
+interface TemplateObservers {
+  rawHtml?: (binding: RawHtmlBinding) => void;
+  script?: (source: string, attributes: readonly MarkupAttribute[]) => void;
 }
 
 function lineStartOffsets(text: string): number[] {
@@ -133,6 +165,9 @@ class TemplateParser {
   private readonly lineStarts: number[];
   private readonly stack: OpenElement[];
   private readonly lastIndexByNeedle = new Map<string, number>();
+  private readonly svelteScopes: { block: string; names: Set<string>; elementDepth: number }[] = [];
+  private readonly svelteRootNames = new Set<string>();
+  private braceWorkLeft: number;
 
   constructor(
     private readonly text: string,
@@ -140,8 +175,10 @@ class TemplateParser {
     start: number,
     private readonly end: number,
     private readonly sourcePosition?: PositionAt,
+    private readonly observers?: TemplateObservers,
   ) {
     this.position = start;
+    this.braceWorkLeft = (end - start) * maxBracePasses;
     this.lineStarts = sourcePosition ? [] : lineStartOffsets(text);
     this.stack = [
       this.openElement({
@@ -193,6 +230,8 @@ class TemplateParser {
       attributes,
       hasSpreadAttributes,
       isConditional,
+      vueLiteral: init.vueLiteral ?? false,
+      scopedNames: new Set(init.scopedNames),
       children: [],
       line,
       column,
@@ -239,7 +278,11 @@ class TemplateParser {
   }
 
   private readBrace(at: number): number {
-    if (this.dialect === 'svelte') return this.closingBrace(at);
+    if (this.dialect === 'svelte') {
+      const end = this.closingBrace(at);
+      if (end !== -1 && this.observers?.rawHtml) this.observeSvelteBrace(at, this.text.slice(at + 1, end - 1));
+      return end;
+    }
     if (this.text[at + 1] === '#' && this.dialect === 'html') return this.skipUntil('#}', at + 2);
     if (this.text[at + 1] === '%' && this.dialect === 'html') {
       return this.indexWithin('%}', at + 2) === -1 ? -1 : this.skipUntil('%}', at + 2);
@@ -248,12 +291,44 @@ class TemplateParser {
     return this.skipUntil('}}', at + 2);
   }
 
+  private observeSvelteBrace(at: number, content: string): void {
+    const marker = /^([#:/@])(\w+)\s*([\s\S]*)$/.exec(content);
+    if (!marker) return;
+    const [, prefix, block, expression] = marker;
+    if (prefix === '#') {
+      if (this.svelteScopes.length >= maxOpenElements) throw new TemplateBraceBudgetError();
+      const names = new Set(svelteScopeNames(block, expression));
+      this.svelteScopes.push({ block, names, elementDepth: this.stack.length });
+    } else if (prefix === '/') {
+      if (this.svelteScopes.at(-1)?.block === block) this.svelteScopes.pop();
+    } else if (prefix === ':') {
+      const scope = this.svelteScopes.at(-1);
+      if (scope) scope.names = new Set(svelteScopeNames(block, expression));
+    } else if (block === 'const') {
+      const blockScope = this.svelteScopes.at(-1);
+      const localScope = this.stack.length > 1 ? this.top().scopedNames : this.svelteRootNames;
+      const names = blockScope?.elementDepth === this.stack.length ? blockScope.names : localScope;
+      for (const name of bindingNames(expression)) names.add(name);
+    } else if (block === 'html' && expression) {
+      this.observers?.rawHtml?.({
+        expression,
+        ...this.lineAndColumn(at),
+        scopes: [
+          this.svelteRootNames,
+          ...this.stack.map((frame) => frame.scopedNames),
+          ...this.svelteScopes.map((scope) => scope.names),
+        ],
+      });
+    }
+  }
+
   /** The offset just after the `}` closing the `{` at `open`, skipping nested braces and string literals; -1 if none. */
   private closingBrace(open: number): number {
     if (this.indexWithin('}', open) === -1) return -1;
     let depth = 0;
     let quote = '';
     for (let index = open; index < this.end; index++) {
+      if (this.observers?.rawHtml && --this.braceWorkLeft < 0) throw new TemplateBraceBudgetError();
       const character = this.text[index];
       if (quote) {
         if (character === '\\') index++;
@@ -320,14 +395,27 @@ class TemplateParser {
       hasSpreadAttributes: parsed.hasSpreadAttributes,
       isConditional: parsed.isConditional,
       isTransparent: this.isTransparentTag(tagName),
+      vueLiteral: this.top().vueLiteral || parsed.vuePre,
+      scopedNames: parsed.scopedNames,
     });
     // Rendered template wrappers disappear from the output, so carry v-pre into their children.
     // The SFC block itself is outside the compiled content.
     if (this.top().vuePre || (!sfcWrapper && parsed.vuePre)) frame.vuePre = true;
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
-    if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
+    const hasNoChildren = parsed.isSelfClosing || (isIntrinsicLower && voidElements.has(tagName));
     const isTooDeep = this.stack.length > maxOpenElements;
-    if (parsed.isSelfClosing || isTooDeep || (isIntrinsicLower && voidElements.has(tagName))) {
+    if (isTooDeep && !hasNoChildren && this.observers?.rawHtml) throw new TemplateNestingLimitError();
+    if (!frame.vueLiteral && this.observers?.rawHtml) {
+      for (const binding of parsed.rawHtml ?? []) {
+        this.observers.rawHtml({
+          expression: binding.expression,
+          ...this.lineAndColumn(binding.offset),
+          scopes: [...this.stack.map((ancestor) => ancestor.scopedNames), frame.scopedNames],
+        });
+      }
+    }
+    if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
+    if (hasNoChildren || isTooDeep) {
       this.stack.push(frame);
       this.closeTop();
       return parsed.next;
@@ -358,6 +446,8 @@ class TemplateParser {
     endTag.lastIndex = bodyStart;
     const match = endTag.exec(this.text);
     const bodyEnd = match && match.index < this.end ? match.index : this.end;
+    if (frame.tagName === 'script' && this.stack.length === 1 && match)
+      this.observers?.script?.(this.text.slice(bodyStart, bodyEnd), frame.attributes);
     this.stack.push(frame);
     this.closeTop();
     const close = this.indexWithin('>', bodyEnd);
@@ -399,6 +489,16 @@ class TemplateParser {
     const rawName = this.text.slice(index, nameEnd);
     if (this.dialect === 'vue' && rawName === 'v-pre') parsed.vuePre = true;
     const { value, isBraced, next } = this.readAttributeValue(nameEnd);
+    if (this.dialect === 'vue' && this.observers?.rawHtml) {
+      if (rawName === 'v-html' && value) {
+        (parsed.rawHtml ??= []).push({ expression: decodeVueExpression(value), offset: index });
+      } else {
+        const names = vueScopeNames(rawName, value);
+        if (names.length) (parsed.scopedNames ??= []).push(...names);
+      }
+    } else if (this.dialect === 'svelte' && this.observers?.rawHtml && rawName.startsWith('let:')) {
+      (parsed.scopedNames ??= []).push(...bindingNames(value ?? rawName.slice(4)));
+    }
     this.record(parsed, index, normalizeAttribute(this.dialect, rawName, value, isBraced));
     return next;
   }
@@ -485,16 +585,15 @@ function templateDocument(
   file: string,
   text: string,
   dialect: TemplateDialect,
-  start = 0,
-  end = text.length,
+  { start = 0, end = text.length, observers }: { start?: number; end?: number; observers?: TemplateObservers } = {},
 ): MarkupDocument {
-  const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length)).parse();
+  const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length), undefined, observers).parse();
   return { file, roots, text };
 }
 
 /** Parse the selected SFC block until its matching end tag, using the markup parser's normal token boundaries. */
-function vueBlockDocument(file: string, text: string, start: number): MarkupDocument {
-  return { file, text, roots: new TemplateParser(text, 'vue', start, text.length).parse(true) };
+function vueBlockDocument(file: string, text: string, start: number, observers?: TemplateObservers): MarkupDocument {
+  return { file, text, roots: new TemplateParser(text, 'vue', start, text.length, undefined, observers).parse(true) };
 }
 
 function mappedAngularDocument(file: string, text: string, sourcePosition: PositionAt): MarkupDocument {
@@ -502,4 +601,10 @@ function mappedAngularDocument(file: string, text: string, sourcePosition: Posit
   return { file, text, roots };
 }
 
-export { templateDocument, mappedAngularDocument, vueBlockDocument };
+export {
+  TemplateBraceBudgetError,
+  TemplateNestingLimitError,
+  templateDocument,
+  mappedAngularDocument,
+  vueBlockDocument,
+};

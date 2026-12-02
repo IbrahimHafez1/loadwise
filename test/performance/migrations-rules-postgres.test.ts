@@ -700,6 +700,31 @@ describe('Postgres constraint rules', () => {
     assert.match(findings[1].message, /primary key also needs NOT NULL columns/);
   });
 
+  test('an inline UNIQUE on an added column builds a blocking index on an existing table', () => {
+    const existing = only(
+      checkSql(
+        withLockTimeout(
+          'ALTER TABLE orders ADD COLUMN reference text CONSTRAINT orders_reference_key UNIQUE;\n' +
+            'ALTER TABLE orders ADD COLUMN note text;',
+        ),
+      ),
+      'migration-constraint-without-index',
+    );
+    assert.deepEqual(
+      existing.map(({ line }) => line),
+      [2],
+    );
+    assert.match(existing[0].message, /ADD COLUMN.+UNIQUE.+blocks reads and writes/);
+    assert.match(existing[0].suggestion, /Add the column without.*CREATE UNIQUE INDEX CONCURRENTLY.*USING INDEX/);
+    assert.deepEqual(
+      only(
+        checkSql('CREATE TABLE fresh (id integer);\nALTER TABLE fresh ADD COLUMN reference text UNIQUE;'),
+        'migration-constraint-without-index',
+      ),
+      [],
+    );
+  });
+
   test('Knex unique() and TypeORM createForeignKey are builder constraints', () => {
     const knex = checkCode(
       "exports.up = async (knex) => { await knex.raw(\"SET lock_timeout = '5s'\"); await knex.schema.alterTable('orders', (t) => { t.unique(['code']); }); };",

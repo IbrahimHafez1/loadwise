@@ -497,10 +497,9 @@ async function checkWithPillars({
   if (!namedFiles.length && commands.some((command) => command !== 'a11y'))
     appendPrismaSchemaFindings(result, workspace?.configs ?? [project ?? '.'], scope);
   if (workspace) result.packages = workspace.packages;
-  const fileFindings = withSecurity
+  const securityFiles = withSecurity
     ? security.scanFiles(values, securityProjectScope ? positionals : namedFiles, workspace, scope?.isChangedFile)
-        .findings
-    : [];
+    : undefined;
   let dependencies: Awaited<ReturnType<typeof scanDependencies>> | undefined;
   let dependencyError: unknown;
   if (withSecurity && values.online) {
@@ -520,10 +519,13 @@ async function checkWithPillars({
       return { code: 2, stdout: '' };
     }
     const findings = takePillar(result.findings, jsonKey);
-    if (isSecurity) findings.push(...fileFindings, ...(dependencies?.findings ?? []));
+    if (isSecurity) findings.push(...(securityFiles?.findings ?? []), ...(dependencies?.findings ?? []));
     const reportResult: PerformanceScanResult = { ...result, findings };
     if (command === 'perf' && performanceMarkup) appendMarkupFindings(reportResult, performanceMarkup);
     if (command === 'a11y') appendMarkupFindings(reportResult, markupScan(markupInput, command));
+    if (isSecurity && securityFiles?.skippedFiles?.length) {
+      reportResult.skippedFiles = [...(reportResult.skippedFiles ?? []), ...securityFiles.skippedFiles];
+    }
     if (isSecurity && securityMarkupOnly) {
       const reason =
         'Security source and project-file checks were skipped because only explicit markup files were supplied.';

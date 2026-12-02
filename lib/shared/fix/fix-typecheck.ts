@@ -52,6 +52,12 @@ interface CachedProjectConfig {
   ) => ts.SourceFile | undefined;
 }
 
+interface TrialBaseline {
+  originals: ReadonlyMap<string, string | undefined>;
+  project: CachedProjectConfig;
+  program: ts.Program;
+}
+
 function loadProjectConfig(tsconfigPath: string): CachedProjectConfig | undefined {
   const readFile = (filePath: string): string | undefined => ts.sys.readFile(filePath);
   const configFile = ts.readConfigFile(tsconfigPath, readFile);
@@ -173,6 +179,26 @@ function firstNewError(beforeProgram: ts.Program, afterProgram: ts.Program, file
   return undefined;
 }
 
+function trialBaseline(
+  config: string,
+  originals: ReadonlyMap<string, string | undefined>,
+  cache?: Map<string, TrialBaseline>,
+): TrialBaseline | undefined {
+  const previous = cache?.get(config);
+  if (
+    previous?.originals.size === originals.size &&
+    [...originals].every(([file, text]) => previous.originals.has(file) && previous.originals.get(file) === text)
+  )
+    return previous;
+  const project = loadProjectConfig(config);
+  if (!project) return;
+  const program = createVirtualProgram(project, originals);
+  if (!program) return;
+  const baseline = { originals, project, program };
+  cache?.set(config, baseline);
+  return baseline;
+}
+
 /**
  * Layer-2 semantic type-check gate for TypeScript projects. Compares gated semantic diagnostics
  * (`TS2304`, `TS2322`, `TS2339`, `TS2345`, `TS2554`, `TS1308`) on modified files before vs. after
@@ -183,6 +209,7 @@ export function introducedTypeErrors(
   originals: ReadonlyMap<string, string | undefined>,
   updates: ReadonlyMap<string, string>,
   describeRefusal?: (file: string, diagnostic: string) => string | undefined,
+  baselinePrograms?: Map<string, TrialBaseline>,
 ): Map<string, string> {
   const refusals = new Map<string, string>();
   const tsFiles = [...updates.keys()].filter((file) => TS_FILE_PATTERN.test(file));
@@ -199,10 +226,9 @@ export function introducedTypeErrors(
   }
 
   for (const [tsconfigPath, groupFiles] of byTsConfig) {
-    const project = loadProjectConfig(tsconfigPath);
-    if (!project) continue;
-    const beforeProgram = createVirtualProgram(project, originals);
-    if (!beforeProgram) continue;
+    const baseline = trialBaseline(tsconfigPath, originals, baselinePrograms);
+    if (!baseline) continue;
+    const { project, program: beforeProgram } = baseline;
     const afterProgram = createVirtualProgram(project, updates, beforeProgram);
     if (!afterProgram) continue;
     for (const file of groupFiles) {
@@ -224,12 +250,14 @@ export interface StagedHistory {
   virtualFiles: ReadonlyMap<string, string>;
   // Unchanged files to check even when nothing in the batch edits them.
   watchedFiles: ReadonlyMap<string, string>;
+  // Scoped to a sequence of trials over the same preimages.
+  baselinePrograms?: Map<string, TrialBaseline>;
 }
 
 export function checkStagedTypes(
   directory: string,
   { updates, refusals }: { updates: readonly FileUpdate[]; refusals: Map<string, string> },
-  { virtualFiles, watchedFiles }: StagedHistory,
+  { virtualFiles, watchedFiles, baselinePrograms }: StagedHistory,
   ownFiles?: ReadonlySet<string>,
 ): string | undefined {
   // Compare with what earlier passes accepted, so an error they removed cannot return unnoticed.
@@ -245,10 +273,15 @@ export function checkStagedTypes(
     candidates.set(file, after);
     currentFiles.add(file);
   }
-  const errors = introducedTypeErrors(directory, originals, candidates, (file, diagnostic) =>
-    (ownFiles ?? currentFiles).has(file) || watchedFiles.has(file)
-      ? undefined
-      : `${file}: these fixes would introduce a type error in an earlier staged edit (${diagnostic})`,
+  const errors = introducedTypeErrors(
+    directory,
+    originals,
+    candidates,
+    (file, diagnostic) =>
+      (ownFiles ?? currentFiles).has(file) || watchedFiles.has(file)
+        ? undefined
+        : `${file}: these fixes would introduce a type error in an earlier staged edit (${diagnostic})`,
+    baselinePrograms,
   );
   let earlierError: string | undefined;
   let sharedError: string | undefined;

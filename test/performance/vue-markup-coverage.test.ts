@@ -37,10 +37,11 @@ test('Vue inventory failure keeps the shared security report available', async (
   const performanceReport = JSON.parse(performance.stdout);
   assert.equal(performanceReport.scannedFiles, 1);
   assert.match(performanceReport.skippedFiles[0].reason, /fixture cannot inspect Vue file/);
-  assert.equal(security.code, 0);
+  assert.equal(security.code, 2);
   const securityReport = JSON.parse(security.stdout);
   assert.equal(securityReport.scannedFiles, 1);
-  assert.equal(securityReport.skippedFiles, undefined);
+  assert.equal(path.basename(securityReport.skippedFiles[0].file), 'Component.vue');
+  assert.match(securityReport.skippedFiles[0].reason, /could not be read during raw HTML template analysis/);
 });
 
 test('Vue reads both ordinary files and files at the size limit, and skips larger files', (context) => {
