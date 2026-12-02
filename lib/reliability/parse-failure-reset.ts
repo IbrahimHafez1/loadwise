@@ -510,8 +510,9 @@ function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: C
       if (matchingKeys.length === 0) return false;
       if (directoryChanges.length === 0 || matchingKeys.some(absolutePathKey))
         return followsFailure(site, candidate, scan);
-      const stableTo = (call: CallExpression) => stableDirectoryBetween(site.path, call, directoryChanges);
-      return stableTo(candidate.call) && followsFailure(site, candidate, scan, stableTo);
+      const stableTo = (call: CallExpression, readCall?: CallExpression) =>
+        stableDirectoryBetween(site.path, call, directoryChanges, readCall);
+      return followsFailure(site, candidate, scan, stableTo);
     });
     if (!write) continue;
     const position = sourceFile.getLineAndCharacterOfPosition(site.report.getStart(sourceFile));

@@ -1,7 +1,9 @@
 import { ts } from '../performance/engine/compiler.js';
-import { callSites, changesWorkingDirectory, executedOwner } from './parse-failure-paths.js';
+import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { changesWorkingDirectory, executedOwner, memberOf, namedFunction } from './parse-failure-paths.js';
+import { isAccess } from './source-helpers.js';
 import { walkNodes } from './walk.js';
-import type { FunctionLikeDeclaration, Node } from 'typescript';
+import type { CallExpression, FunctionLikeDeclaration, Node } from 'typescript';
 import type { Scan } from './types/parse-failure.js';
 
 export function directoryChangeSites(scan: Scan): Node[] {
@@ -10,13 +12,33 @@ export function directoryChangeSites(scan: Scan): Node[] {
   walkNodes(scan.sourceFile, (node) => {
     if (changesWorkingDirectory(node, scan.checker) && !completedModuleSetup(node)) changes.add(node);
   });
+  if (![...changes].some((site) => executedOwner(site))) return [...changes];
+  const callers = new Map<Node, CallExpression[]>();
+  walkNodes(scan.sourceFile, (node) => {
+    if (!ts.isCallExpression(node)) return;
+    const callee = unwrapExpression(node.expression);
+    const symbolNode = ts.isIdentifier(callee)
+      ? callee
+      : isAccess(callee) && unwrapExpression(callee.expression).kind === ts.SyntaxKind.ThisKeyword
+        ? ts.isPropertyAccessExpression(callee)
+          ? callee.name
+          : callee
+        : undefined;
+    if (!symbolNode) return;
+    for (const declaration of scan.checker.getSymbolAtLocation(symbolNode)?.declarations ?? []) {
+      if (declaration.getSourceFile() !== scan.sourceFile) continue;
+      const existing = callers.get(declaration);
+      if (existing) existing.push(node);
+      else callers.set(declaration, [node]);
+    }
+  });
   const visited = new Set<FunctionLikeDeclaration>();
-  // Set iteration also visits newly added call sites. Each owner is expanded once, including in recursive call graphs.
   for (const site of changes) {
     const owner = executedOwner(site);
     if (!owner || visited.has(owner)) continue;
     visited.add(owner);
-    for (const call of callSites(owner, scan)) changes.add(call);
+    const declaration = namedFunction(owner)?.declaration ?? memberOf(owner)?.member;
+    if (declaration) for (const call of callers.get(declaration) ?? []) changes.add(call);
   }
   return [...changes];
 }
@@ -44,28 +66,29 @@ function completedModuleSetup(change: Node): boolean {
   return false;
 }
 
-export function stableDirectoryBetween(read: Node, write: Node, changes: readonly Node[]): boolean {
+// Prove that an operation has finished in an earlier sibling statement of this execution scope.
+function precedes(first: Node, second: Node): boolean {
+  const block = ts.findAncestor(
+    first,
+    (node) => (ts.isBlock(node) || ts.isSourceFile(node)) && node.pos <= second.pos && node.end >= second.end,
+  );
+  if (!block) return false;
+  const firstStep = statementIn(block, first);
+  const secondStep = statementIn(block, second);
+  return !!firstStep && !!secondStep && firstStep.end <= secondStep.pos;
+}
+
+export function stableDirectoryBetween(read: Node, write: Node, changes: readonly Node[], readCall?: Node): boolean {
   if (!changes.length) return true;
   const readOwner = executedOwner(read);
   const writeOwner = executedOwner(write);
   return !changes.some((change) => {
     const owner = executedOwner(change);
-    if (change.end > read.end && change.end < write.end) return true;
-    if (owner !== readOwner && owner !== writeOwner && owner !== undefined) return false;
-    if (owner !== readOwner || owner !== writeOwner) return true;
-    const block = ts.findAncestor(
-      change,
-      (candidate) =>
-        (ts.isBlock(candidate) || ts.isSourceFile(candidate)) &&
-        candidate.pos <= Math.min(read.pos, write.pos) &&
-        candidate.end >= Math.max(read.end, write.end),
-    );
-    if (!block) return true;
-    const statement = statementIn(block, change);
-    const readStep = statementIn(block, read);
-    const writeStep = statementIn(block, write);
-    // A change outside the sibling statements that perform both operations cannot intervene between them.
-    if (!statement || !readStep || !writeStep || readStep.pos > writeStep.pos) return true;
-    return !(statement.end <= readStep.pos || statement.pos >= writeStep.end);
+    // The reader's body is checked at the read itself. Its projected call can include work done before that read.
+    if (change === readCall) return false;
+    if (owner === readOwner && precedes(change, read)) return false;
+    if (owner === writeOwner && precedes(write, change)) return false;
+    if (readCall && owner === writeOwner && precedes(change, readCall)) return false;
+    return owner === readOwner || owner === writeOwner || owner === undefined;
   });
 }

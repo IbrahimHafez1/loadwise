@@ -581,6 +581,39 @@ export function updateInventory() {
   assertQuiet([fixture('', '', move, '')]);
 });
 
+test('relative recovery compares executed changes in the reader, writer and their caller', () => {
+  const move = "move('/export');";
+  const fixture = (before: string, between: string, writer = '') =>
+    `${fsImport}
+import { chdir as move } from 'node:process';
+const file = 'inventory.json';
+export function updateInventory() {
+  function save(entries: unknown) { ${writer} fs.writeFileSync(file, JSON.stringify(entries)); }
+  ${before}
+  let entries: unknown = [];
+  try { entries = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  ${between}
+  save(entries);
+}`;
+  const unused = `function changeLater() { ${move} }`;
+  assertReported([fixture(move, ''), fixture('', unused)], { line: 9, column: 19 });
+  assertQuiet([fixture('', move), fixture('', unused + ' changeLater();'), fixture('', '', move)]);
+  const returned = (beforeRead: string, afterRead: string, caller: string) =>
+    `${fsImport}
+import { chdir as move } from 'node:process';
+function load() {
+  ${beforeRead}
+  try { return JSON.parse(fs.readFileSync('inventory.json', 'utf8')); } catch { ${afterRead} return []; }
+}
+export function updateInventory() {
+  const entries = load();
+  ${caller}
+  fs.writeFileSync('inventory.json', JSON.stringify(entries));
+}`;
+  assertReported([returned(move, '', ''), returned('', '', unused)], { line: 6, column: 16 });
+  assertQuiet([returned('', move, ''), returned('', '', move)]);
+});
+
 test('parse-failure-resets-file resolves this calls to their own reader method', () => {
   const inventory = (body: string) => `${fsImport}
 export class Inventory {

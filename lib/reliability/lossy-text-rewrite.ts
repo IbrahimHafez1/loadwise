@@ -43,7 +43,11 @@ function readUtf8(expression: Expression | undefined, checker: CheckerAdapter) {
   return read?.arguments.length === 1 ? read : undefined;
 }
 
-function overwritesEditedText(call: CallExpression, scan: Scan, changeSites: readonly Node[]): boolean {
+function overwritesEditedText(
+  call: CallExpression,
+  scan: Scan,
+  stableDirectory: (read: Node, write: Node) => boolean,
+): boolean {
   const { checker } = scan;
   if (
     !fsCall(call, 'writeFileSync', checker) ||
@@ -58,7 +62,7 @@ function overwritesEditedText(call: CallExpression, scan: Scan, changeSites: rea
   const method = unwrapExpression(edit.expression);
   if (!isAccess(method) || !['replace', 'replaceAll'].includes(staticMemberName(method) ?? '')) return false;
   const read = readUtf8(method.expression, checker);
-  if (!read || !stableDirectoryBetween(read, call, changeSites)) return false;
+  if (!read) return false;
   const source = origin(read.arguments[0], checker);
   const destination = origin(call.arguments[0], checker);
   if (!source || !destination || !ts.isIdentifier(source) || !ts.isIdentifier(destination)) return false;
@@ -70,7 +74,8 @@ function overwritesEditedText(call: CallExpression, scan: Scan, changeSites: rea
     !!(checker.getTypeAtLocation(source).flags & ts.TypeFlags.String) &&
     isFunctionNode(parameter.parent) &&
     isPublic(parameter.parent, scan) &&
-    stableParameter(parameter, scan)
+    stableParameter(parameter, scan) &&
+    stableDirectory(read, call)
   );
 }
 
@@ -89,10 +94,12 @@ export function checkLossyTextRewrite(sourceFile: SourceFile, file: string, chec
     callSites: new Map(),
     wrappers: new Map(),
   };
-  const directoryChanges = directoryChangeSites(scan);
+  let directoryChanges: readonly Node[] | undefined;
+  const stableDirectory = (read: Node, write: Node) =>
+    stableDirectoryBetween(read, write, (directoryChanges ??= directoryChangeSites(scan)));
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
-    if (!ts.isCallExpression(node) || !overwritesEditedText(node, scan, directoryChanges)) return;
+    if (!ts.isCallExpression(node) || !overwritesEditedText(node, scan, stableDirectory)) return;
     const finding = findingAt(
       sourceFile,
       file,
