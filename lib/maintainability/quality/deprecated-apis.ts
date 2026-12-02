@@ -19,7 +19,7 @@ interface DeprecatedMember {
 // Where one module is bound in a file: names for the whole module, and names for the member itself.
 interface ModuleBindings {
   namespaces: Map<string, string>;
-  members: Set<string>;
+  members: Map<string, string>;
 }
 
 const bufferName = 'Buffer';
@@ -135,7 +135,7 @@ function addMemberBinding(
   deprecated: DeprecatedMember,
   bindings: ModuleBindings,
 ): void {
-  if (original === deprecated.member) bindings.members.add(local);
+  if (original === deprecated.member) bindings.members.set(local, module);
   if (deprecated.onFsPromises && original === 'promises' && fsModules.includes(module))
     bindings.namespaces.set(local, importedFsPromises);
 }
@@ -206,7 +206,7 @@ function usesNodeRequire({ declarationCounts, writtenNames }: FileBindings): boo
 function collectFileBindings(sourceFile: SourceFile): FileBindings {
   const memberBindings = deprecatedMembers.map((deprecated) => ({
     deprecated,
-    bindings: { namespaces: new Map<string, string>(), members: new Set<string>() },
+    bindings: { namespaces: new Map<string, string>(), members: new Map<string, string>() },
   }));
   const declarationCounts = new Map<string, number>();
   const writtenNames = new Set<string>();
@@ -246,7 +246,7 @@ function withoutUnprovenBindings({ memberBindings, declarationCounts, writtenNam
       deprecated,
       bindings: {
         namespaces: new Map([...bindings.namespaces].filter(([name]) => trusted(name))),
-        members: new Set([...bindings.members].filter(trusted)),
+        members: new Map([...bindings.members].filter(([name]) => trusted(name))),
       },
     };
   });
@@ -302,7 +302,7 @@ function callsMember(
   const provenModule = (module: string | undefined): module is string =>
     module !== undefined && (!deprecated.requiresStableBinding || !changedModules.has(canonicalModule(module)));
   const callee = call.expression;
-  if (ts.isIdentifier(callee)) return bindings.members.has(callee.text);
+  if (ts.isIdentifier(callee)) return provenModule(bindings.members.get(callee.text));
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== deprecated.member) return false;
   const receiver = callee.expression;
   if (ts.isIdentifier(receiver)) return provenModule(bindings.namespaces.get(receiver.text));
@@ -330,7 +330,8 @@ function declaredIdentifier(node: Node): ts.Identifier | undefined {
     ts.isBindingElement(node) ||
     ts.isFunctionDeclaration(node) ||
     ts.isFunctionExpression(node) ||
-    ts.isClassDeclaration(node);
+    ts.isClassDeclaration(node) ||
+    ts.isClassExpression(node);
   return named && node.name && ts.isIdentifier(node.name) ? node.name : undefined;
 }
 

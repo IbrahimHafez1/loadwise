@@ -315,3 +315,25 @@ test('shared builtin export writes also invalidate direct require calls', () => 
     [3, 4],
   );
 });
+
+test('captured removed functions retain their built-in module provenance', () => {
+  const capture = "const { rmdir } = require('node:fs'); rmdir(name, { recursive: true }, callback);";
+  assertDeprecationLines(scan(capture).findings, [1]);
+  assert.deepEqual(scan("require('fs').rmdir = localRmdir;\n" + capture).findings, []);
+  assertDeprecationLines(scan("require('node:crypto').createCipher = localCipher;\n" + capture).findings, [2]);
+});
+
+test('a named class expression can shadow a built-in module import', () => {
+  const source = [
+    "import fs from 'node:fs';",
+    'const Local = class fs {',
+    '  static rmdir(path, options, callback) { callback(); }',
+    '  static run() { fs.rmdir(name, { recursive: true }, callback); }',
+    '};',
+  ].join('\n');
+  assert.deepEqual(scan(source).findings, []);
+  assertDeprecationLines(
+    scan("import fs from 'node:fs'; fs.rmdir(name, { recursive: true }, callback);").findings,
+    [1],
+  );
+});
