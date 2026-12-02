@@ -138,8 +138,75 @@ test('setup downloads exactly the matching official asset and verifies its relea
   assert.equal(requests.length, before + 1);
   await assert.rejects(
     downloadVsix(output, version, target, async () => new Response(null, { status: 404 })),
-    /HTTP 404.*--vsix/,
+    new RegExp('HTTP 404.*publication.*releases/tag/' + tag.replaceAll('.', '\\.')),
   );
+  assert.deepEqual(fs.readFileSync(output), bytes);
+});
+
+test('VSIX metadata failures explain pending releases, missing assets and rate limits without writing files', async (context) => {
+  const root = tempDirectory(context, 'loadwise-editor-metadata-');
+  const destination = path.join(root, 'pending.vsix');
+  const version = '0.7.0';
+  const target = 'linux-arm64';
+  const reloadPage = /https:\/\/github\.com\/IbrahimHafez1\/loadwise\/releases\/tag\/v0\.7\.0/;
+  const cases: { response: Response; expected: RegExp; releasePage: boolean }[] = [
+    { response: new Response(null, { status: 404 }), expected: /v0\.7\.0.*after publication/, releasePage: true },
+    {
+      response: Response.json({ tag_name: 'v0.7.0', assets: [] }),
+      expected: /v0\.7\.0.*loadwise-0\.7\.0-linux-arm64\.vsix.*report/,
+      releasePage: true,
+    },
+    {
+      response: new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }),
+      expected: /rate limit.*retry/i,
+      releasePage: true,
+    },
+    {
+      response: new Response(null, { status: 429, headers: { 'retry-after': '120' } }),
+      expected: /rate limit.*120 seconds/i,
+      releasePage: true,
+    },
+    {
+      response: new Response(null, { status: 429, headers: { 'retry-after': 'Wed, 02 Dec 2026 16:00:00 GMT' } }),
+      expected: /rate limit.*after Wed, 02 Dec 2026 16:00:00 GMT/i,
+      releasePage: true,
+    },
+    {
+      response: new Response(null, {
+        status: 403,
+        headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1796227200' },
+      }),
+      expected: /rate limit.*after Wed, 02 Dec 2026 16:00:00 GMT/i,
+      releasePage: true,
+    },
+    {
+      response: new Response(null, { status: 403 }),
+      expected: /HTTP 403.*--vsix/,
+      releasePage: false,
+    },
+    {
+      response: Response.json({ tag_name: 'v0.6.0', assets: [{ name: vsixFilename(version, target) }] }),
+      expected: /v0\.7\.0.*loadwise-0\.7\.0-linux-arm64\.vsix/,
+      releasePage: true,
+    },
+  ];
+  for (const { response, expected, releasePage } of cases) {
+    let requests = 0;
+    await assert.rejects(
+      downloadVsix(destination, version, target, async () => {
+        requests++;
+        return response;
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, expected);
+        assert.equal(reloadPage.test(error.message), releasePage);
+        return true;
+      },
+    );
+    assert.equal(requests, 1);
+    assert.equal(fs.existsSync(destination), false);
+  }
 });
 
 test('automatic setup targets the editor architecture and requires an explicit VSIX when a fork omits it', (context) => {

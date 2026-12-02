@@ -21,6 +21,19 @@ export function vsixFilename(version: string, target = currentTarget()): string 
   return `loadwise-${version}-${target}.vsix`;
 }
 
+function rateLimitGuidance(headers: Headers): string {
+  const retryAfter = headers.get('retry-after') ?? '';
+  if (/^\d+$/.test(retryAfter) && Number.isSafeInteger(Number(retryAfter)))
+    return `Retry the same setup command in ${Number(retryAfter)} seconds.`;
+  const reset = headers.get('x-ratelimit-reset') ?? '';
+  const retryTime = Date.parse(retryAfter);
+  const resetTime = /^\d+$/.test(reset) ? Number(reset) * 1000 : NaN;
+  const retryDate = new Date(Number.isFinite(retryTime) ? retryTime : resetTime);
+  return Number.isFinite(retryDate.getTime())
+    ? `Retry the same setup command after ${retryDate.toUTCString()}.`
+    : 'Retry the same setup command after the rate limit resets.';
+}
+
 export async function downloadVsix(
   destination: string,
   version: string,
@@ -29,10 +42,23 @@ export async function downloadVsix(
 ): Promise<void> {
   const tag = 'v' + version;
   const filename = vsixFilename(version, target);
+  const releasePage = `https://github.com/${repository}/releases/tag/${encodeURIComponent(tag)}`;
   const release = await request(`https://api.github.com/repos/${repository}/releases/tags/${encodeURIComponent(tag)}`, {
     headers: { Accept: 'application/vnd.github+json' },
     signal: AbortSignal.timeout(metadataTimeoutMs),
   });
+  if (release.status === 404)
+    throw new Error(
+      `Loadwise release ${tag} is not public (GitHub HTTP 404). It may still be pending. Retry the same setup command after publication. See ${releasePage}.`,
+    );
+  if (
+    release.status === 429 ||
+    (release.status === 403 &&
+      (release.headers.get('x-ratelimit-remaining') === '0' || release.headers.has('retry-after')))
+  )
+    throw new Error(
+      `GitHub rate limit for Loadwise release ${tag}. ${rateLimitGuidance(release.headers)} See ${releasePage}.`,
+    );
   if (!release.ok)
     throw new Error(
       `Cannot read Loadwise release ${tag} (GitHub HTTP ${release.status}). Use --vsix <file> with a local build or release asset.`,
@@ -43,7 +69,9 @@ export async function downloadVsix(
       ? metadata.assets.find((item: unknown) => isRecord(item) && item.name === filename)
       : undefined;
   if (!isRecord(asset))
-    throw new Error(`Release ${tag} has no ${filename}. Use --vsix <file> with a matching local build.`);
+    throw new Error(
+      `Release ${tag} has no ${filename}. Check ${releasePage} and report the missing asset if it is absent.`,
+    );
   if (
     typeof asset.digest !== 'string' ||
     !/^sha256:[a-f0-9]{64}$/i.test(asset.digest) ||

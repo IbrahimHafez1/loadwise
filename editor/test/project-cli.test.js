@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { projectCli } from '../project-cli.js';
+
+const { version: releaseVersion } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
 
 async function installFixture(root, overrides = {}) {
   const directory = path.join(root, 'node_modules', 'loadwise');
@@ -31,8 +33,12 @@ test('selects the nearest compatible project installation, including hoisted dep
   assert.equal(await projectCli(nested), undefined);
   const hoisted = await installFixture(root);
   assert.equal(await projectCli(nested), hoisted);
-  const local = await installFixture(nested, { version: '0.8.0' });
-  assert.equal(await projectCli(nested), local);
+  const local = await installFixture(nested, { version: releaseVersion });
+  assert.equal(
+    await projectCli(nested),
+    local,
+    `Release ${releaseVersion} was rejected as a project CLI. Verify its report compatibility before adjusting the supported range.`,
+  );
 
   for (const overrides of [
     { version: '0.5.1' },
