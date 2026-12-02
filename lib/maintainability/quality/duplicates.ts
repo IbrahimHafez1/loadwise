@@ -16,7 +16,7 @@ interface VisitFrame {
 }
 
 const minimumStatements = 3;
-const minimumBodyNodes = 30;
+const defaultMinimumBodyNodes = 30;
 const maximumBodyNodes = 8192;
 // Outside the range of any syntax kind character, so it cannot read as a node kind.
 const optionalLinkMarker = String.fromCharCode(0xffff);
@@ -103,7 +103,7 @@ function isBlockBodiedFunction(node: Node): node is BlockBodiedFunction {
   return ts.isFunctionLike(node) && 'body' in node && node.body !== undefined && ts.isBlock(node.body);
 }
 
-function qualifies(body: Block): boolean {
+function qualifies(body: Block, minimumBodyNodes: number): boolean {
   if (
     body.statements.length === 0 ||
     (body.statements.length < minimumStatements &&
@@ -286,6 +286,7 @@ function extractImplementations(
   file: SourceFile,
   relativePath: string,
   isGenerated?: boolean,
+  minimumBodyNodes = defaultMinimumBodyNodes,
 ): ExtractedImplementations | undefined {
   if (standaloneCopyDirectory.test(relativePath) || (isGenerated ?? generatedSource(file, relativePath))) return;
   const implementations: ExtractedImplementations['implementations'] = [];
@@ -295,7 +296,7 @@ function extractImplementations(
     // logic.
     if (isBlockBodiedFunction(node) && !(testSource && insideFunction)) {
       const name = functionName(node, parent);
-      if (name && qualifies(node.body)) {
+      if (name && qualifies(node.body, minimumBodyNodes)) {
         const key = canonicalKey(node, file);
         if (key) {
           const position = file.getLineAndCharacterOfPosition(name.getStart(file));

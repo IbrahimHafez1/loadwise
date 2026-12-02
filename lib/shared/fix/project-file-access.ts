@@ -8,7 +8,7 @@ import { renameWithRetry, unlinkWithRetry, writeResolvedFileAtomic } from '../sy
 import { errorCode, errorMessage } from '../system/error-code.js';
 import { currentText, readFixText } from './read-fix-text.js';
 import { realTarget } from '../system/real-target.js';
-import type { FileUpdate } from '../types/fix-run.js';
+import type { ProjectEdit } from '../types/fix-run.js';
 
 const byteOrderMark = '\uFEFF';
 // What `link` reports when a filesystem or a system policy does not allow hard links. Windows reports a volume
@@ -70,9 +70,7 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
   };
 }
 
-interface StagedUpdate extends FileUpdate {
-  temporary: string;
-}
+type StagedUpdate = ProjectEdit & { temporary: string };
 
 // A hard link makes the complete staged file appear at once and never replaces an existing one. The exclusive copy
 // used where links are unavailable does not replace one either. Returns whether the file was linked.
@@ -92,13 +90,21 @@ function assertCurrentTarget(file: string, expected: string | undefined): void {
     throw new Error('File changed while applying fixes: ' + file);
 }
 
+function assertRemovalTarget(file: string, expected: string): void {
+  assertCurrentTarget(file, expected);
+  if (fs.lstatSync(file).nlink !== 1) throw new Error('Refusing to remove a hard-linked file: ' + file);
+}
+
 function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpdate[]): void {
   for (const update of staged) {
-    const { file, before, temporary } = update;
+    const { file, before, after, temporary } = update;
     let linked = false;
     if (before === undefined) {
       assertCurrentTarget(file, before);
       linked = publishNewFile(temporary, file);
+    } else if (after === undefined) {
+      assertRemovalTarget(file, before);
+      unlinkWithRetry(file, () => assertRemovalTarget(file, before));
     } else renameWithRetry(temporary, file, () => assertCurrentTarget(file, before));
     written.push(update);
     // Drop the staged name at once: later fixes refuse a file with two names. A failure here rolls the run back.
@@ -107,7 +113,7 @@ function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpd
 }
 
 // Stage the unified run's writes before replacing any file so a later failure can roll back earlier replacements.
-function writeFixUpdates(updates: readonly FileUpdate[]): void {
+function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void): void {
   const staged: StagedUpdate[] = [];
   const written: StagedUpdate[] = [];
   try {
@@ -117,16 +123,17 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
       if (before === undefined) fs.mkdirSync(path.dirname(file), { recursive: true });
       else fs.accessSync(file, fs.constants.W_OK);
       const temporary = path.join(path.dirname(file), '.loadwise-' + randomUUID() + '.tmp');
-      const descriptor = fs.openSync(temporary, 'wx');
+      const descriptor = fs.openSync(temporary, 'wx', before === undefined ? 0o666 : 0o600);
       staged.push({ ...update, temporary });
       try {
-        fs.writeFileSync(descriptor, update.after);
+        fs.writeFileSync(descriptor, update.after ?? update.before);
         if (before !== undefined) fs.fchmodSync(descriptor, fs.statSync(file).mode);
       } finally {
         fs.closeSync(descriptor);
       }
     }
     commitStagedUpdates(staged, written);
+    onCommit?.();
   } catch (error) {
     const unrestored: string[] = [];
     for (const { file, before, after, temporary } of written.reverse()) {
@@ -134,7 +141,9 @@ function writeFixUpdates(updates: readonly FileUpdate[]): void {
       try {
         assertStillApplied();
         if (before === undefined) unlinkWithRetry(file, assertStillApplied);
-        else {
+        else if (after === undefined) {
+          publishNewFile(temporary, file);
+        } else {
           const mode = fs.statSync(file).mode;
           const descriptor = fs.openSync(temporary, 'wx', mode);
           try {

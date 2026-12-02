@@ -304,6 +304,7 @@ export type SinkKind =
   | 'nosql'
   | 'ldap'
   | 'shell'
+  | 'executable'
   | 'code'
   | 'regex'
   | 'regex-subject'
@@ -312,6 +313,7 @@ export type SinkKind =
   | 'path'
   | 'archive-path'
   | 'html'
+  | 'header'
   | 'proto-key'
   | 'mass-assignment'
   | 'template';

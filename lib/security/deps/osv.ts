@@ -1,5 +1,5 @@
-// Looks up npm package versions in the GitHub Advisory Database through the OSV API. Only package
-// names and versions leave the machine. Answers are cached for a day so a repeated run makes no
+// Looks up pinned versions through the OSV API. Only package identities and versions leave the machine.
+// Answers are cached for a day so a repeated run makes no
 // requests.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,7 +18,8 @@ const maxBatchSize = 1000;
 const detailConcurrency = 8;
 const requestTimeoutMs = 30_000;
 const cacheLifetimeMs = 24 * 60 * 60 * 1000;
-const cacheFileName = 'osv-npm-v1.json';
+const cacheFileName = 'osv-ecosystem-v2.json';
+const legacyCacheFileName = 'osv-npm-v1.json';
 
 function configuredOrigin() {
   const configured = process.env.LOADWISE_OSV_URL;
@@ -76,12 +77,12 @@ interface OsvBatchResult {
   next_page_token?: string;
 }
 
-function readCache(cacheDirectory: string | undefined, now: number): OsvCache {
+function readCache(cacheDirectory: string | undefined, now: number, filename = cacheFileName): OsvCache {
   const empty: OsvCache = { queries: Object.create(null), vulnerabilities: Object.create(null) };
   if (!cacheDirectory) return empty;
   let cache: Partial<OsvCache> | null;
   try {
-    cache = JSON.parse(fs.readFileSync(path.join(cacheDirectory, cacheFileName), 'utf8'));
+    cache = JSON.parse(fs.readFileSync(path.join(cacheDirectory, filename), 'utf8'));
   } catch {
     // A missing, corrupt or unreadable cache only costs speed: every package is looked up again.
     return empty;
@@ -177,10 +178,11 @@ function summarizeVulnerability(vulnerability: OsvRecord): OsvVulnerability {
     severity: vulnerability.severity ?? [],
     databaseSeverity: vulnerability.database_specific?.severity,
     affected: (vulnerability.affected ?? []).flatMap(({ package: affectedPackage, ranges, versions }) =>
-      affectedPackage?.ecosystem === 'npm'
+      affectedPackage?.ecosystem === 'npm' || affectedPackage?.ecosystem === 'crates.io'
         ? [
             {
               name: affectedPackage.name,
+              ...(affectedPackage.ecosystem === 'crates.io' && { ecosystem: 'crates.io' as const }),
               ranges: ranges === undefined ? [] : ranges,
               versions: versions === undefined ? [] : versions,
             },
@@ -212,9 +214,9 @@ async function queryBatch(
   packages: readonly PackageVersion[],
 ): Promise<string[][]> {
   const idLists: string[][] = packages.map(() => []);
-  let pending: { index: number; query: OsvQuery }[] = packages.map(({ name, version }, index) => ({
+  let pending: { index: number; query: OsvQuery }[] = packages.map(({ name, version, ecosystem = 'npm' }, index) => ({
     index,
-    query: { package: { name, ecosystem: 'npm' }, version },
+    query: { package: { name, ecosystem }, version },
   }));
   for (let page = 0; pending.length; page++) {
     if (page === maxBatchPages) {
@@ -253,7 +255,30 @@ async function fetchVulnerabilities(fetchImpl: typeof fetch, origin: string, ids
   return fetched;
 }
 
-// Resolves to Map<"name@version", vulnerability[]> for the packages that have advisories.
+function packageKey({ name, version, ecosystem = 'npm' }: PackageVersion): string {
+  // Preserve the npm cache format for existing users.
+  return ecosystem === 'npm' ? `${name}@${version}` : `${ecosystem}:${name}@${version}`;
+}
+
+function isNpmPackage({ ecosystem = 'npm' }: PackageVersion): boolean {
+  return ecosystem === 'npm';
+}
+
+function findMissingAdvisoryDetails(packages: readonly PackageVersion[], cache: OsvCache, legacyCache: () => OsvCache) {
+  const missingIds = new Set<string>();
+  const legacyDetails = new Map<string, VulnerabilityEntry>();
+  for (const entry of packages) {
+    for (const id of cache.queries[packageKey(entry)].ids) {
+      if (cache.vulnerabilities[id]) continue;
+      const legacy = isNpmPackage(entry) && legacyCache().vulnerabilities[id];
+      if (legacy) legacyDetails.set(id, legacy);
+      else missingIds.add(id);
+    }
+  }
+  return { missingIds, legacyDetails };
+}
+
+// Resolves to a map of package identities to their advisories.
 async function findVulnerabilities(
   packages: readonly PackageVersion[],
   { fetchImpl = fetch, cacheDirectory, now = Date.now() }: VulnerabilityLookupOptions = {},
@@ -261,12 +286,18 @@ async function findVulnerabilities(
   const origin = configuredOrigin();
   const cachePath = cacheDirectory ?? (origin === osvOrigin ? defaultCacheDirectory() : undefined);
   const cache = readCache(cachePath, now);
-  const keyOf = ({ name, version }: PackageVersion) => `${name}@${version}`;
+  let legacy: OsvCache | undefined;
+  const legacyCache = () => (legacy ??= readCache(cachePath, now, legacyCacheFileName));
   const uncached: PackageVersion[] = [];
   const seenUncached = new Set<string>();
   for (const entry of packages) {
-    const key = keyOf(entry);
+    const key = packageKey(entry);
     if (cache.queries[key] || seenUncached.has(key)) continue;
+    const reused = isNpmPackage(entry) && legacyCache().queries[key];
+    if (reused) {
+      cache.queries[key] = reused;
+      continue;
+    }
     seenUncached.add(key);
     uncached.push(entry);
   }
@@ -274,25 +305,26 @@ async function findVulnerabilities(
     const batch = uncached.slice(start, start + maxBatchSize);
     const idLists = await queryBatch(fetchImpl, origin, batch);
     batch.forEach((entry, index) => {
-      cache.queries[keyOf(entry)] = { at: now, ids: idLists[index] };
+      cache.queries[packageKey(entry)] = { at: now, ids: idLists[index] };
     });
   }
-  const wantedIds = new Set(packages.flatMap((entry) => cache.queries[keyOf(entry)].ids));
-  const missingIds = [...wantedIds].filter((id) => !cache.vulnerabilities[id]);
-  for (const [requestedId, vulnerability] of await fetchVulnerabilities(fetchImpl, origin, missingIds)) {
+  // Legacy summaries contain only npm records. Never write them into the ecosystem-aware detail cache.
+  const { missingIds, legacyDetails } = findMissingAdvisoryDetails(packages, cache, legacyCache);
+  for (const [requestedId, vulnerability] of await fetchVulnerabilities(fetchImpl, origin, [...missingIds])) {
     const entry = { at: now, vulnerability };
     cache.vulnerabilities[requestedId] = entry;
     cache.vulnerabilities[vulnerability.id] = entry;
   }
-  if (cachePath && (uncached.length || missingIds.length)) writeCache(cachePath, cache);
+  if (cachePath && (uncached.length || missingIds.size)) writeCache(cachePath, cache);
   const found = new Map<string, OsvVulnerability[]>();
   for (const entry of packages) {
-    const vulnerabilities = cache.queries[keyOf(entry)].ids
-      .map((id) => cache.vulnerabilities[id]?.vulnerability)
+    const key = packageKey(entry);
+    const vulnerabilities = cache.queries[key].ids
+      .map((id) => (cache.vulnerabilities[id] ?? legacyDetails.get(id))?.vulnerability)
       .filter((vulnerability): vulnerability is OsvVulnerability => Boolean(vulnerability && !vulnerability.withdrawn));
-    if (vulnerabilities.length) found.set(keyOf(entry), vulnerabilities);
+    if (vulnerabilities.length) found.set(key, vulnerabilities);
   }
   return found;
 }
 
-export { findVulnerabilities, defaultCacheDirectory };
+export { findVulnerabilities, defaultCacheDirectory, packageKey };

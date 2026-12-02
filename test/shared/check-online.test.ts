@@ -119,6 +119,26 @@ test('check --online applies security rule settings and the impact threshold to 
   }
 });
 
+test('check --online keeps ancestor npm advisories when a nested Deno lockfile exists', async (context) => {
+  const { root, check } = await project(context);
+  const child = path.join(root, 'packages', 'child');
+  fs.mkdirSync(child, { recursive: true });
+  fs.writeFileSync(path.join(child, 'tsconfig.json'), JSON.stringify({ include: ['*.ts'] }));
+  fs.writeFileSync(path.join(child, 'index.ts'), 'export const value = 1;\n');
+  fs.writeFileSync(
+    path.join(child, 'deno.lock'),
+    JSON.stringify({ version: '5', npm: { [`${packageName}@2.0.0`]: { integrity: 'example' } } }),
+  );
+  const result = await check(child, '--only', 'perf,sec', '--json');
+  assert.equal(result.code, 1, result.stderr);
+  const { performance, security, _coverage } = JSON.parse(result.stdout);
+  assert.equal(performance.scannedFiles, 1);
+  assert.equal(security.findings[0].ruleId, ruleId);
+  assert.equal(security.findings[0].package.version, '1.0.0');
+  assert.equal(path.basename(security.dependencyCoverage.lockfile), 'package-lock.json');
+  assert.equal(_coverage?.security, undefined);
+});
+
 test('check --online can report lockfile findings without a TypeScript configuration', async (context) => {
   const { check } = await project(context, { typed: false });
   const result = await check('--only', 'perf,sec', '--json');
@@ -148,6 +168,20 @@ test('check --online writes and applies a baseline covering dependency findings'
   const { security } = JSON.parse(filtered.stdout);
   assert.equal(security.baselineHidden, 1);
   assert.deepEqual(security.findings, []);
+});
+
+test('an incomplete advisory refresh preserves the populated security baseline section', async (context) => {
+  const { root, check } = await project(context);
+  const baseline = path.join(root, 'loadwise-baseline.json');
+  assert.equal((await check('--only', 'perf,sec', '--write-baseline')).code, 0);
+  const original = JSON.parse(fs.readFileSync(baseline, 'utf8')).pillars.security;
+  assert.equal(original.findings.length, 1);
+  fs.renameSync(path.join(root, 'package-lock.json'), path.join(root, 'prior-lock.json'));
+  fs.writeFileSync(path.join(root, 'deno.lock'), '{"version":"5","jsr":{"@example/local@1.0.0":{}}}');
+  const refresh = await check('--only', 'perf,sec', '--write-baseline');
+  assert.equal(refresh.code, 2, refresh.stderr);
+  assert.match(refresh.stderr, /Cannot write the security baseline/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(baseline, 'utf8')).pillars.security, original);
 });
 
 test('check --online keeps the performance result when OSV fails', async (context) => {

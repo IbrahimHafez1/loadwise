@@ -39,7 +39,11 @@ const rulesByPillar: Readonly<Record<PillarName, PillarRules>> = {
     contractRules: new Set(['file-placement', 'folder-boundary', 'data-access-boundary', 'query-mutates-state']),
   },
   security: {
-    knownRules: new Set(security.securityRules),
+    knownRules: new Set([
+      ...security.securityRules,
+      'csharp-binaryformatter-request-deserialization',
+      'java-objectinputstream-request-deserialization',
+    ]),
     impactByRule: security.impactByRule,
     descriptionByRule: securityDescriptions,
     contractRules: security.contractRules,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -201,3 +202,255 @@ class Counts {
     );
   },
 );
+
+test(
+  'EF Core terminal queries using foreach keys are reported separately from query construction',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Store.cs': `using Microsoft.EntityFrameworkCore;
+class Store : DbContext {
+  public DbSet<Order> Orders { get; set; }
+  public async Task Load(int[] ids, List<Order> cache) {
+    foreach (var id in ids) {
+      var row = await Orders.FirstOrDefaultAsync(order => order.Id == id);
+      var pending = Orders.Where(order => order.Id == id);
+      var unrelated = cache.FirstOrDefault(order => order.Id == id);
+      var constant = await Orders.FirstOrDefaultAsync(order => order.id == 1);
+      var filtered = await Orders.Where(order => order.Id == id).ToListAsync();
+      var label = await Orders.FirstOrDefaultAsync(order => nameof(id) == order.Name);
+    }
+    var batch = await Orders.Where(order => ids.Contains(order.Id)).ToListAsync();
+  }
+  public void Shadowed(int[] ids, List<List<Order>> batches) {
+    foreach (var Orders in batches) {
+      foreach (var id in ids) {
+        _ = Orders.FirstOrDefault(order => order.Id == id);
+      }
+    }
+  }
+}
+class Order { public int Id; public int id; public string Name = ""; }`,
+    });
+    const found = (await checkPolyglot([directory])).findings.filter(
+      ({ ruleId }) => ruleId === 'csharp-ef-query-in-loop',
+    );
+    assert.deepEqual(
+      found.map(({ line }) => line),
+      [6, 10],
+    );
+  },
+);
+
+test(
+  'EF Core DbSet counts after materialization are distinguished from in-memory counts',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Store.cs': `using System.Collections.Generic;
+using Microsoft.EntityFrameworkCore;
+class Store : DbContext {
+  public DbSet<Order> Orders { get; set; }
+  private DbSet<Order> records;
+  int Slow() => Orders.ToList().Count;
+  int SlowField() => records.ToArray().Length;
+  int Fast() => Orders.Count();
+  int Local(List<Order> rows) => rows.ToList().Count;
+  int Shadowed(List<Order> Orders) => Orders.ToList().Count;
+  int SlowCall() => Orders.ToList().Count();
+  async Task<int> SlowAsync() => (await Orders.ToListAsync()).Count();
+  int LocalPredicate() => Orders.ToList().Count(order => ClientOnlyCheck(order));
+  async Task<int> LocalPredicateAsync() => (await Orders.ToListAsync()).Count(order => ClientOnlyCheck(order));
+  void LoopShadowed(List<List<Order>> batches) {
+    foreach (var Orders in batches) {
+      _ = Orders.ToList().Count;
+    }
+  }
+  bool ClientOnlyCheck(Order order) => true;
+}
+class Order {}`,
+    });
+    const result = await checkPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.filter(({ ruleId }) => ruleId === 'csharp-ef-count-materialized').map(({ line }) => line),
+      [6, 7, 11, 12],
+    );
+  },
+);
+
+test('Ruby and PHP ORM lookups require proof in their own namespace', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'namespaces.rb': `module Sales
+  class Order < ActiveRecord::Base; end
+  def load(ids)
+    ids.each { |id| Order.find(id) }
+  end
+end
+module Cache
+  class Order; end
+  def load(ids)
+    ids.each { |id| Order.find(id) }
+  end
+end`,
+    'bracketed.php': `<?php
+namespace Sales {
+  use Illuminate\\Database\\Eloquent\\Model as Record;
+  class Order extends Record {}
+  function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+}
+namespace Cache {
+  class Record {}
+  class Order extends Record {}
+  function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+}
+namespace Regional {
+  class Order extends \\Illuminate\\Database\\Eloquent\\Model {}
+  function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+}
+namespace Other {
+  class Order extends Illuminate\\Database\\Eloquent\\Model {}
+  function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+}`,
+    'semicolon.php': `<?php
+namespace Sales;
+use Illuminate\\Database\\Eloquent\\Model as Record;
+class Order extends Record {}
+function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+namespace Cache;
+class Record {}
+class Order extends Record {}
+function load($ids) { foreach ($ids as $id) { Order::find($id); } }`,
+  });
+  const scan = await checkPolyglot([directory]);
+  assert.deepEqual(
+    scan.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['bracketed.php', 5, 'php-eloquent-query-in-loop'],
+      ['bracketed.php', 14, 'php-eloquent-query-in-loop'],
+      ['namespaces.rb', 4, 'ruby-active-record-query-in-loop'],
+      ['semicolon.php', 5, 'php-eloquent-query-in-loop'],
+    ],
+  );
+});
+
+test('Ruby and PHP ORM lookups skip local class methods and deferred Ruby lambdas', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'overrides.php': `<?php
+use Illuminate\\Database\\Eloquent\\Model as EloquentRecord;
+class LocalOrder extends EloquentRecord {
+  public static function find($id) { return null; }
+}
+trait LocalLookup { public static function find($id) { return null; } }
+trait Label { public static function label() { return 'order'; } }
+class TraitOrder extends EloquentRecord { use Label, LocalLookup; }
+class Order extends EloquentRecord { use Label; }
+foreach ($ids as $id) {
+  LocalOrder::find($id);
+  LocalOrder::findOrFail($id);
+  TraitOrder::find($id);
+  TraitOrder::findOrFail($id);
+  Order::find($id);
+}`,
+    'namespaced-traits.php': `<?php
+namespace Sales;
+trait Lookup { public static function find($id) { return null; } }
+class Order extends \\Illuminate\\Database\\Eloquent\\Model { use Lookup; }
+foreach ($ids as $id) { Order::find($id); }
+namespace Catalog;
+trait Lookup { public static function label() { return 'order'; } }
+class Order extends \\Illuminate\\Database\\Eloquent\\Model { use Lookup; }
+foreach ($ids as $id) { Order::find($id); }`,
+    'overrides.rb': `class LocalOrder < ActiveRecord::Base
+  def self.find(id); nil; end
+  class << self
+    def find_by(id); nil; end
+  end
+end
+class Order < ActiveRecord::Base
+  def find(id); nil; end
+end
+class NamedOrder < ActiveRecord::Base
+  def NamedOrder.find(id); nil; end
+end
+ids.each do |id|
+  LocalOrder.find(id)
+  LocalOrder.find_by(order_id: id)
+  -> { Order.find(id) }
+  lambda { Order.find(id) }
+  proc { Order.find(id) }
+  Kernel.proc { Order.find(id) }
+  eager.proc { Order.find(id) }
+  NamedOrder.find(id)
+  Order.find(id)
+  Order.find_by(order_id: id)
+end`,
+  });
+  const scan = await checkPolyglot([directory]);
+  assert.deepEqual(
+    scan.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['namespaced-traits.php', 9, 'php-eloquent-query-in-loop'],
+      ['overrides.php', 12, 'php-eloquent-query-in-loop'],
+      ['overrides.php', 14, 'php-eloquent-query-in-loop'],
+      ['overrides.php', 15, 'php-eloquent-query-in-loop'],
+      ['overrides.rb', 20, 'ruby-active-record-query-in-loop'],
+      ['overrides.rb', 22, 'ruby-active-record-query-in-loop'],
+      ['overrides.rb', 23, 'ruby-active-record-query-in-loop'],
+    ],
+  );
+});
+
+test('standalone Ruby and PHP packs require a visible ORM model and a loop key', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'orders.rb': `class Order < ActiveRecord::Base
+end
+def load(ids, memory, fixed)
+  ids.each do |id|
+    Order.find(id)
+    Order.find_by(order_id: id)
+    Order.find(fixed)
+    memory.find { |row| row.id == id }
+  end
+  Order.find(ids.first)
+end`,
+    'orders.php': `<?php
+use Illuminate\\Database\\Eloquent\\Model as EloquentRecord;
+class Order extends EloquentRecord {}
+class Memory { public static function find($id) {} }
+function load($ids, $cache, $fixed) {
+  foreach ($ids as $id) {
+    Order::find($id);
+    Order::find($fixed);
+    Memory::find($id);
+    $cache->find($id);
+  }
+  Order::find($ids[0]);
+}`,
+  });
+  const scan = await checkPolyglot([directory]);
+  assert.equal(scan.scannedFiles, 2);
+  assert.deepEqual(
+    scan.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['orders.php', 7, 'php-eloquent-query-in-loop'],
+      ['orders.rb', 5, 'ruby-active-record-query-in-loop'],
+      ['orders.rb', 6, 'ruby-active-record-query-in-loop'],
+    ],
+  );
+  const cli = spawnSync(
+    process.execPath,
+    [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', 'orders.php', 'orders.rb', '--json'],
+    {
+      cwd: directory,
+      encoding: 'utf8',
+      env: { ...process.env, LOADWISE_AGENT: '0' },
+    },
+  );
+  assert.equal(cli.status, 1, cli.stderr);
+  const report: { scannedFiles: number; findings: { ruleId: string }[] } = JSON.parse(cli.stdout);
+  assert.equal(report.scannedFiles, 2);
+  assert.deepEqual(
+    report.findings.map(({ ruleId }) => ruleId),
+    scan.findings.map(({ ruleId }) => ruleId),
+  );
+});

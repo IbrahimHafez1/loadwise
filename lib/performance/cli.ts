@@ -35,9 +35,9 @@ async function checkTraces(args: readonly string[]): Promise<number> {
   if (values.help)
     return showHelp(
       'Usage: loadwise perf traces <trace.json> [--threshold <count>] [--json]\n' +
-        'Find repeated sibling database calls in an OTLP JSON trace. The default threshold is 5.',
+        'Find repeated sibling database calls in an OTLP, Jaeger, or Zipkin JSON trace. The default threshold is 5.',
     );
-  if (positionals.length !== 1) throw new Error('Pass exactly one OTLP JSON file to traces.');
+  if (positionals.length !== 1) throw new Error('Pass exactly one JSON trace export to traces.');
   const threshold = Number(values.threshold);
   if (!/^\d+$/.test(values.threshold) || !Number.isSafeInteger(threshold) || threshold < 2) {
     throw new Error('--threshold must be an integer of at least 2.');
