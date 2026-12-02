@@ -191,6 +191,17 @@ test('Knex bindings do not make a separately composed query fragment fixed', () 
   assert.deepEqual(sqlFindings(source), [['knex-raw-dynamic-text', 10, 'C']]);
 });
 
+test('a resolved formatter does not become Knex through a same-shaped builder', () => {
+  const source = [
+    'class Labels {',
+    '  #formatter = { knex: Object.assign((_key: string) => ({ select: () => [] }), { raw: (text: string) => text }) };',
+    '  list() { return this.#formatter.knex("labels").select(); }',
+    '  render(label: string) { return this.#formatter.knex.raw(`Label: ${label}`); }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(sqlFindings(source), []);
+});
+
 test('mysql pool queries with request text are reported; placeholders are not', () => {
   const source = route(
     [

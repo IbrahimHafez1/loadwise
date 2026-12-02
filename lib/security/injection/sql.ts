@@ -523,8 +523,9 @@ function isKnexFactory(created: CallExpression | NewExpression, context: Securit
 
 // Dependency-injected JavaScript can lack an import or receiver type. The same private
 // member must also be called as a table factory and immediately used as a query builder.
-function isKnexClassMember(receiver: Expression | undefined): boolean {
+function isKnexClassMember(receiver: Expression | undefined, checker: CheckerAdapter): boolean {
   if (!receiver || !ts.isPropertyAccessExpression(receiver) || receiver.name.text !== 'knex') return false;
+  if (!(checker.getTypeAtLocation(receiver).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) return false;
   const owner = receiver.expression;
   if (
     !ts.isPropertyAccessExpression(owner) ||
@@ -574,7 +575,7 @@ function knexText(
   if (
     library?.module === 'knex' ||
     createdBy(receiver, (created) => isKnexFactory(created, context), context.checker) ||
-    isKnexClassMember(receiver)
+    (!library && isKnexClassMember(receiver, context.checker))
   )
     return call.arguments[0];
 }

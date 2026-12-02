@@ -129,6 +129,15 @@ rule:
         kind: module
         stopBy: end
         has: { pattern: import sqlite3 }
+        not:
+          has:
+            stopBy: { matches: sqlite-binding-scope }
+            matches: binds-sqlite-module
+    - not:
+        inside:
+          kind: function_definition
+          stopBy: end
+          matches: shadows-sqlite-import
     - inside:
         stopBy: { matches: sqlite-binding-scope }
         all:
@@ -166,24 +175,64 @@ rule:
                               - matches: writes-sqlite-receiver
                               - not: { has: { pattern: $DB = $CONNECTION.cursor() } }
                           - all:
-                              - has:
-                                  stopBy: { matches: sqlite-binding-scope }
-                                  kind: assignment
-                                  has: { field: left, pattern: $CONNECTION }
+                              - matches: writes-sqlite-connection
                               - not: { has: { pattern: $CONNECTION = sqlite3.connect($$$ARGS) } }
 utils:
   sqlite-binding-scope:
     any: [{ kind: function_definition }, { kind: class_definition }, { kind: lambda }]
+  sqlite-write:
+    any: [{ kind: assignment }, { kind: for_statement }]
+  binds-sqlite-module:
+    all:
+      - matches: sqlite-write
+      - has: { field: left, pattern: sqlite3 }
+  shadows-sqlite-import:
+    any:
+      - has:
+          field: parameters
+          has:
+            any:
+              - all: [{ kind: identifier }, { pattern: sqlite3 }]
+              - all:
+                  - any: [{ kind: typed_default_parameter }, { kind: default_parameter }]
+                  - has: { field: name, pattern: sqlite3 }
+              - all:
+                  - any: [{ kind: typed_parameter }, { kind: list_splat_pattern }, { kind: dictionary_splat_pattern }]
+                  - regex: '^\**sqlite3(?:\s*:|\s*$)'
+      - has:
+          field: body
+          has:
+            stopBy: { matches: sqlite-binding-scope }
+            matches: binds-sqlite-module
+  binds-sqlite-receiver:
+    all:
+      - matches: sqlite-write
+      - has: { field: left, pattern: $DB }
   writes-sqlite-receiver:
-    has:
-      stopBy: { matches: sqlite-binding-scope }
-      kind: assignment
-      has: { field: left, pattern: $DB }
+    any:
+      - matches: binds-sqlite-receiver
+      - has:
+          stopBy: { matches: sqlite-binding-scope }
+          matches: binds-sqlite-receiver
+  binds-sqlite-connection:
+    all:
+      - matches: sqlite-write
+      - has: { field: left, pattern: $CONNECTION }
+  writes-sqlite-connection:
+    any:
+      - matches: binds-sqlite-connection
+      - has:
+          stopBy: { matches: sqlite-binding-scope }
+          matches: binds-sqlite-connection
 constraints:
   DB: { kind: identifier }
   QUERY:
     kind: string
-    regex: '(?is)^[fr]*f[fr]*["\x27]+\s*select\b[^{};]*\bwhere\b[^{};]*=\s*["\x27]?\s*\{'
+    regex: '(?i)^[fr]*f[fr]*["\x27]+'
     has:
       kind: interpolation
       has: { field: expression, kind: identifier }
+      follows:
+        stopBy: neighbor
+        kind: string_content
+        regex: '(?is)^\s*select\b[^{};]*\bwhere\b[^{};]*=\s*["\x27]?\s*$'

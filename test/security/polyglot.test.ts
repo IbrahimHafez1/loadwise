@@ -363,6 +363,48 @@ def replaced_cursor(preview_client):
 );
 
 test(
+  'Python SQLite review requires the imported binding, a stable receiver, and value interpolation',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'labels.py': `import sqlite3
+def label_lookup(schema: sqlite3.Connection, label, field):
+    connection = sqlite3.connect(":memory:")
+    label_column = {"title": "title", "short": "short_title"}[field]
+    connection.execute(f"SELECT id FROM labels WHERE payload = '{{}}' ORDER BY {label_column}")
+    connection.execute(f"SELECT id FROM labels WHERE payload = {label}")
+    connection.execute(f"UPDATE labels SET active = 1 WHERE id = {label}")
+def preview_with_parameter(sqlite3: object, label):
+    connection = sqlite3.connect()
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_with_local(preview, label):
+    sqlite3 = preview
+    connection = sqlite3.connect()
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_loop(preview, label):
+    connection = sqlite3.connect(":memory:")
+    for connection in [preview]:
+        pass
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_cursor(preview, label):
+    connection = sqlite3.connect(":memory:")
+    for connection in [preview]:
+        pass
+    cursor = connection.cursor()
+    cursor.execute(f"SELECT id FROM labels WHERE id = {label}")
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings
+        .filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value')
+        .map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+      [['labels.py', 6, 'python-sqlite-unbound-value']],
+    );
+  },
+);
+
+test(
   'regression: go-sql-sprintf-injection inspects only the SQL text argument across standard and context methods',
   nativeOnly,
   async (context) => {
