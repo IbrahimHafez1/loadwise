@@ -153,6 +153,12 @@ function list(value: unknown): unknown[] {
   return value;
 }
 
+// Tolerates diagnostics that have not been published yet, so it is safe inside polling predicates.
+function firstSeverity(diagnostics: readonly unknown[] | undefined): unknown {
+  const [first] = diagnostics ?? [];
+  return first === undefined ? undefined : record(first).severity;
+}
+
 function codes(diagnostics: readonly unknown[] | undefined): unknown[] {
   return (diagnostics ?? []).map((diagnostic) => record(diagnostic).code);
 }
@@ -815,6 +821,30 @@ test('adding or removing a nested folder applies or drops its dismissals on the 
   await until(() => client.diagnostics.get(uri)?.length === 0, 'the nested dismissal to hide the parent finding');
   client.notify('workspace/didChangeWorkspaceFolders', { event: { added: [], removed: [nested] } });
   await until(() => client.diagnostics.get(uri)?.length === 1, 'the parent finding to return');
+});
+
+test('nested folder severity overrides parent-reported findings for its files and reverts on removal', async (context) => {
+  const { client, nested, uri, otherUri } = await startNestedFolders(context);
+  await until(() => firstSeverity(client.diagnostics.get(uri)) === 2, 'initial parent warning on nested file');
+  assert.equal(firstSeverity(client.diagnostics.get(otherUri)), 2);
+  let childSeverity = 'hint';
+  client.onRequest('workspace/configuration', (params) => {
+    const [item] = list(record(params).items).map(record);
+    return [item.scopeUri === nested.uri ? { severity: childSeverity } : null];
+  });
+  client.notify('workspace/didChangeWorkspaceFolders', { event: { added: [nested], removed: [] } });
+  await until(() => firstSeverity(client.diagnostics.get(uri)) === 4, 'nested hint severity on child file');
+  assert.equal(firstSeverity(client.diagnostics.get(otherUri)), 2);
+  childSeverity = 'error';
+  client.notify('workspace/didChangeConfiguration', { settings: null });
+  await until(() => firstSeverity(client.diagnostics.get(uri)) === 1, 'live child severity change to error');
+  assert.equal(client.diagnostics.get(uri)?.length, 1);
+  assert.equal(firstSeverity(client.diagnostics.get(otherUri)), 2);
+  client.notify('workspace/didChangeWorkspaceFolders', { event: { added: [], removed: [nested] } });
+  await until(
+    () => client.diagnostics.get(uri)?.length === 1 && firstSeverity(client.diagnostics.get(uri)) === 2,
+    'parent warning severity restored without duplicate diagnostics',
+  );
 });
 
 test('a refused multi-file edit without a failure index warns that earlier changes may remain', async (context) => {

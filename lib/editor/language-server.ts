@@ -265,6 +265,7 @@ function startServer(connection: Connection): void {
         // A nested folder's own dismissal file decides for its files.
         isDismissed: (entry) => (folderFor(entry.file) ?? folder).dismissals.has(entry),
         severity: settings.severity,
+        severityFor: (filename) => settingsFor(folderFor(filename) ?? folder).severity,
         documentFor: cachedDocumentFor,
         savedDocumentFor,
         uriFor,
