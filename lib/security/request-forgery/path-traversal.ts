@@ -7,9 +7,10 @@ import {
   staticNullish,
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
+import { isReassigned } from '../taint/guards.js';
 import { strip, isResponseReceiver, hopReason, isContainedPath, isProjectValidated } from './shared.js';
 import type { CallExpression, Expression, ObjectLiteralExpression } from 'typescript';
-import type { SecurityRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
 
 const ruleId = 'path-traversal';
 const message = (label: string) =>
@@ -168,11 +169,48 @@ function pathArguments(call: CallExpression, context: SecurityRuleContext): read
   return [];
 }
 
+// A local const copy holds the same path string as its source. The containment matcher still
+// proves that the source came from resolve/join and that its directory guard dominates the sink.
+function localPathCopySource(argument: Expression, sink: CallExpression, checker: CheckerAdapter): Expression {
+  const target = strip(argument);
+  if (!ts.isIdentifier(target)) return argument;
+  const binding = checker.getSymbolAtLocation(target);
+  const declaration = binding?.valueDeclaration;
+  if (
+    !binding ||
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const) ||
+    declaration.end > target.pos
+  )
+    return argument;
+  const source = strip(declaration.initializer);
+  if (!source || !ts.isIdentifier(source)) return argument;
+  const sourceDeclaration = checker.getSymbolAtLocation(source)?.valueDeclaration;
+  const owner = ts.findAncestor(sink, ts.isFunctionLike);
+  if (
+    !sourceDeclaration ||
+    sourceDeclaration.end > source.pos ||
+    !owner ||
+    !('body' in owner) ||
+    !owner.body ||
+    ts.findAncestor(declaration, ts.isFunctionLike) !== owner ||
+    ts.findAncestor(sourceDeclaration, ts.isFunctionLike) !== owner ||
+    isReassigned(owner.body, binding, checker)
+  )
+    return argument;
+  return source;
+}
+
 function checkFilePath(call: CallExpression, context: SecurityRuleContext) {
   for (const argument of pathArguments(call, context)) {
     const trace = context.taint.trace(argument, 'path');
     if (!trace) continue;
-    if (isContainedPath(call, argument, context) || isProjectValidated(call, argument, validatedKinds, context))
+    const containmentTarget = localPathCopySource(argument, call, context.checker);
+    if (
+      isContainedPath(call, containmentTarget, context) ||
+      isProjectValidated(call, argument, validatedKinds, context)
+    )
       continue;
     const runtime = classifyExecutionContext(context.sourceFile).runtime;
     const reason =

@@ -1,4 +1,5 @@
-import { pillarOfRule, rulesByPillar } from './rule-registry.js';
+import { parseArgs } from 'node:util';
+import { pillarOfRule, pillarOrder, rulesByPillar } from './rule-registry.js';
 import type { FixExample } from '../editor/types/fix-example.js';
 import type { PillarName } from './types/pillar-name.js';
 import { exampleFor } from '../editor/performance-examples.js';
@@ -9,15 +10,16 @@ import { exampleFor as exampleForAccessibilityExamples } from '../editor/accessi
 
 interface ExplainedPillar {
   name: string;
+  checker: string;
   exampleFor(ruleId: string, language: string, message: string): FixExample | undefined;
 }
 
 const explainedPillars: Record<PillarName, ExplainedPillar> = {
-  performance: { name: 'Performance', exampleFor },
-  reliability: { name: 'Reliability', exampleFor: exampleForReliabilityExamples },
-  maintainability: { name: 'Maintainability', exampleFor: exampleForMaintainabilityExamples },
-  security: { name: 'Security', exampleFor: exampleForSecurityExamples },
-  accessibility: { name: 'Accessibility', exampleFor: exampleForAccessibilityExamples },
+  performance: { name: 'Performance', checker: 'perf', exampleFor },
+  reliability: { name: 'Reliability', checker: 'rel', exampleFor: exampleForReliabilityExamples },
+  maintainability: { name: 'Maintainability', checker: 'maint', exampleFor: exampleForMaintainabilityExamples },
+  security: { name: 'Security', checker: 'sec', exampleFor: exampleForSecurityExamples },
+  accessibility: { name: 'Accessibility', checker: 'a11y', exampleFor: exampleForAccessibilityExamples },
 };
 
 function explainRule(ruleId: string): string {
@@ -33,10 +35,47 @@ function explainRule(ruleId: string): string {
   return lines.join('\n');
 }
 
+const usage = `Usage: loadwise explain <rule-id>
+       loadwise explain --list [--checker <checker>] [--search <text>]`;
+
+function listRules(checker?: string, search?: string): string {
+  const selected =
+    checker !== undefined
+      ? pillarOrder.filter((pillar) => pillar === checker || explainedPillars[pillar].checker === checker)
+      : pillarOrder;
+  if (!selected.length) throw new Error(`Invalid checker "${checker}". Use perf, rel, maint, sec, or a11y.`);
+  const query = search?.trim().toLowerCase() ?? '';
+  const matches = selected.flatMap((pillar) => {
+    const { name } = explainedPillars[pillar];
+    const { impactByRule, descriptionByRule } = rulesByPillar[pillar];
+    return Object.keys(impactByRule)
+      .sort()
+      .filter((rule) => `${rule} ${descriptionByRule[rule] ?? ''}`.toLowerCase().includes(query))
+      .map((rule) => `${rule} (${name}, default impact ${impactByRule[rule]})`);
+  });
+  return matches.length ? matches.join('\n') : 'No matching rules.';
+}
+
 function runExplain(args: readonly string[]) {
-  const usage = 'Usage: loadwise explain <rule-id>';
-  if (args.length !== 1) throw new Error(usage);
-  console.log(['--help', '-h'].includes(args[0]) ? usage : explainRule(args[0]));
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: {
+      help: { type: 'boolean', short: 'h' },
+      list: { type: 'boolean' },
+      checker: { type: 'string' },
+      search: { type: 'string' },
+    },
+  });
+  if (values.help) {
+    console.log(usage);
+  } else if (values.list && !positionals.length) {
+    console.log(listRules(values.checker, values.search));
+  } else if (!values.list && values.checker === undefined && values.search === undefined && positionals.length === 1) {
+    console.log(explainRule(positionals[0]));
+  } else {
+    throw new Error(usage);
+  }
   return 0;
 }
 

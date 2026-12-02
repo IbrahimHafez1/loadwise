@@ -36,15 +36,24 @@ describe('migration discovery', () => {
     ]);
   });
 
-  test('Prisma schema location from package.json and unsupported providers are reported', (context) => {
+  test('discovers SQLite migrations at the Prisma schema location from package.json', (context) => {
     const root = project(context, {
       'package.json': '{"prisma":{"schema":"db/schema.prisma"}}',
       'db/migrations/migration_lock.toml': 'provider = "sqlite"\n',
       'db/migrations/1_a/migration.sql': 'SELECT 1;',
     });
     const result = discoverMigrations(root);
-    assert.deepEqual(result.files, []);
-    assert.deepEqual(result.skipped, ['prisma sqlite']);
+    assert.deepEqual(relative(root, result.files), [['db/migrations/1_a/migration.sql', 'prisma', 'sqlite']]);
+    assert.deepEqual(result.skipped, []);
+  });
+
+  test('does not infer SQLite migration behavior from a hosted Turso dialect', (context) => {
+    const root = project(context, {
+      'drizzle.config.ts': "export default defineConfig({ dialect: 'turso', out: './migrations' });",
+      'migrations/0000_init.sql': 'CREATE TABLE data (id INTEGER);',
+    });
+    assert.deepEqual(discoverMigrations(root).files, []);
+    assert.deepEqual(discoverMigrations(root).skipped, ['drizzle turso']);
   });
 
   test('Drizzle out folder and dialect come from the config, read without executing it', (context) => {
@@ -100,8 +109,24 @@ describe('migration discovery', () => {
       'package.json': '{"dependencies":{"pg":"8","mysql2":"3"}}',
       'migrations/1.sql': 'SELECT 1;',
     });
-    assert.throws(() => discoverMigrations(both), /--dialect postgres or --dialect mysql/);
+    assert.throws(() => discoverMigrations(both), /--dialect postgres, mysql, or sqlite/);
     assert.equal(discoverMigrations(both, { dialect: 'mysql' }).files[0].dialect, 'mysql');
+  });
+
+  test('a development-only SQLite driver does not mask a production migration dialect', (context) => {
+    for (const [driver, dialect] of [
+      ['pg', 'postgres'],
+      ['mysql2', 'mysql'],
+    ]) {
+      const root = project(context, {
+        'package.json': JSON.stringify({
+          dependencies: { [driver]: '1' },
+          devDependencies: { 'better-sqlite3': '12' },
+        }),
+        'migrations/1.sql': 'SELECT 1;',
+      });
+      assert.deepEqual(relative(root, discoverMigrations(root).files), [['migrations/1.sql', 'sql', dialect]]);
+    }
   });
 
   test('explicit files and folders keep their framework', (context) => {

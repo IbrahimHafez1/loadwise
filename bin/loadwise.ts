@@ -14,6 +14,7 @@ Start here
   loadwise fix                      Preview automatic fixes
   loadwise fix --apply              Apply automatic fixes
   loadwise explain <rule-id>        Read about a finding's rule
+  loadwise explain --list          Discover rules by checker or keyword
 
 Command help
   loadwise check --help             Scan scope, filters, and output
