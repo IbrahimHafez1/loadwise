@@ -202,6 +202,40 @@ test('only directory checks that govern the same resolved path quiet a finding',
   );
 });
 
+test('an immutable local copy keeps a proven containment check', () => {
+  const resolve = "const full = path.resolve('/srv/files', req.params.name);";
+  const copy = 'const filename = full;';
+  const read = 'await readFile(filename);';
+  const prefix = "if (!full.startsWith('/srv/files' + path.sep)) return;";
+  const relative = [
+    "const relativePath = path.relative('/srv/files', full);",
+    "if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) return;",
+  ].join(' ');
+  assert.deepEqual(findings(expressRoute([resolve, prefix, copy, read].join(' '))), []);
+  assert.deepEqual(findings(expressRoute([resolve, copy, relative, read].join(' '))), []);
+});
+
+test('unproven copies and guards stay reportable', () => {
+  const resolve = "const full = path.resolve('/srv/files', req.params.name);";
+  const prefix = "if (!full.startsWith('/srv/files' + path.sep)) return;";
+  const read = 'await readFile(filename);';
+  for (const body of [
+    [resolve, prefix, 'let filename = full;', read],
+    [resolve, prefix, 'const filename = full;', 'filename = req.params.name;', read],
+    [resolve, "if (!full.startsWith('/srv/other' + path.sep)) return;", 'const filename = full;', read],
+    [resolve, prefix, 'const filename = full + req.params.name;', read],
+    [resolve, 'async function open() {', prefix, 'const filename = full;', read, '} await open();'],
+  ]) {
+    const source = body.join(' ');
+    const result = findings(expressRoute(source));
+    assert.deepEqual(
+      result.map(({ ruleId, line }) => ({ ruleId, line })),
+      [{ ruleId, line: 7 }],
+      source,
+    );
+  }
+});
+
 test('an uploaded file name is contextual and the multer path is clean', () => {
   const source = [
     "import { Controller, Post, UploadedFile } from '@nestjs/common';",
