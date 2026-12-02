@@ -87,6 +87,7 @@ Use Node.js 22.13.0 or later. Install Loadwise in the project with `npm install 
 ```sh
 npx loadwise check                            # scan the project
 npx loadwise explain array-repeated-membership # understand a rule
+npx loadwise explain --list --checker perf    # browse rule IDs
 npx loadwise fix                              # preview automatic edits
 ```
 
@@ -233,6 +234,8 @@ For maintainability, a JS/TS function-level finding (`high-branch-complexity`, `
 
 One optional file, `loadwise.config.json`, sets the defaults for every checker. `loadwise check` looks for it in the checked directory and each checker command (`loadwise perf`, `rel`, `maint`, `sec` or `a11y`) in the project folder; `--config <file>` on `check` (`--loadwise-config <file>` on the checker commands) names another one. Add `$schema` for editor completion and validation.
 
+Select a `.jsonc` file explicitly to use `//` line comments or `/* … */` block comments. Keep the rest of the file in strict JSON syntax. Syntax errors identify the file and include the line and column when available.
+
 ```json
 {
   "$schema": "./node_modules/loadwise/schema/loadwise.config.schema.json",
@@ -345,6 +348,7 @@ npx loadwise agent prompt --pr --checkers perf,rel --report-fp
 For an agent that uses Model Context Protocol (MCP), install Loadwise in the project, run `npx loadwise agent mcp --print-config`, and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
 
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
+Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
 
 ### Claude Code plugin
 
@@ -771,27 +775,34 @@ Some rules moved here from the performance and maintainability checkers and kept
 
 ## Migration safety
 
-`npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags statements that lock or rewrite a table. It reads files only. `--dialect postgres|mysql` selects the rule set, `--json` for structured output and `--ignore RULE` to skip a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
+`npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags potentially unsafe schema changes. It reads files only. `--dialect postgres|mysql|sqlite` selects the rule set, `--json` gives structured output, and `--ignore RULE` skips a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
+
+SQLite checks detect drops and renames on existing tables. A rebuild avoids the drop finding when it disables foreign keys before an explicit transaction, uses an unfiltered `INSERT … SELECT *` with an implicit destination column order, swaps the replacement into place, and runs a schema-wide `foreign_key_check` immediately before committing and re-enabling enforcement. Confirm the check results, column mapping, constraints and indexes separately. SQLite-specific syntax outside the supported subset is identified as `migration-unparsed`. Hosted Turso and libSQL are not inferred as SQLite.
+
+SQLite migration contents must resolve inside the project root by default. Pass an external file or directory explicitly to check it. Dialect discovery can still inspect configured directories and provider metadata before applying this content boundary.
+
+Prisma and Drizzle migrations with a known provider use their own dialect. For generic migrations in a project with multiple plausible dialects, pass `--dialect` explicitly.
 
 <!-- loadwise:rules:start checker=reliability group=migration-safety -->
 
-| Rule                                                                                                                                                   | Impact   | What it flags                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | -------------------------------------------------------------------------------------- |
-| <a id="migration-breaking-drop"></a>[`migration-breaking-drop`](docs/rules/reliability/migration-breaking-drop.md)                                     | critical | A migration drops a column or table that running code may still use.                   |
-| <a id="migration-breaking-rename"></a>[`migration-breaking-rename`](docs/rules/reliability/migration-breaking-rename.md)                               | high     | A migration renames a column or table that running code may still use.                 |
-| <a id="migration-column-type-rewrite"></a>[`migration-column-type-rewrite`](docs/rules/reliability/migration-column-type-rewrite.md)                   | critical | A migration changes a column type in a way that rewrites the table.                    |
-| <a id="migration-concurrent-in-transaction"></a>[`migration-concurrent-in-transaction`](docs/rules/reliability/migration-concurrent-in-transaction.md) | high     | A CONCURRENTLY index statement runs inside a transaction, where PostgreSQL rejects it. |
-| <a id="migration-constraint-not-valid"></a>[`migration-constraint-not-valid`](docs/rules/reliability/migration-constraint-not-valid.md)                | high     | A constraint is added and validated in one step instead of NOT VALID first.            |
-| <a id="migration-constraint-without-index"></a>[`migration-constraint-without-index`](docs/rules/reliability/migration-constraint-without-index.md)    | high     | A unique or primary key constraint builds its index while blocking writes.             |
-| <a id="migration-index-not-concurrent"></a>[`migration-index-not-concurrent`](docs/rules/reliability/migration-index-not-concurrent.md)                | critical | A PostgreSQL index is built without CONCURRENTLY, blocking writes to the table.        |
-| <a id="migration-missing-lock-timeout"></a>[`migration-missing-lock-timeout`](docs/rules/reliability/migration-missing-lock-timeout.md)                | high     | A migration statement takes a lock with no lock_timeout set.                           |
-| <a id="migration-mysql-lock-unspecified"></a>[`migration-mysql-lock-unspecified`](docs/rules/reliability/migration-mysql-lock-unspecified.md)          | high     | A MySQL ALTER does not state its LOCK level.                                           |
-| <a id="migration-mysql-table-copy"></a>[`migration-mysql-table-copy`](docs/rules/reliability/migration-mysql-table-copy.md)                            | critical | A MySQL ALTER copies the whole table.                                                  |
-| <a id="migration-not-null-without-default"></a>[`migration-not-null-without-default`](docs/rules/reliability/migration-not-null-without-default.md)    | high     | A NOT NULL column is added without a default, which fails once rows exist.             |
-| <a id="migration-set-not-null-scan"></a>[`migration-set-not-null-scan`](docs/rules/reliability/migration-set-not-null-scan.md)                         | high     | SET NOT NULL scans the whole table while holding a lock.                               |
-| <a id="migration-table-rewrite-command"></a>[`migration-table-rewrite-command`](docs/rules/reliability/migration-table-rewrite-command.md)             | critical | A migration runs VACUUM FULL, CLUSTER or REINDEX, which rewrites or locks the table.   |
-| <a id="migration-unparsed"></a>[`migration-unparsed`](docs/rules/reliability/migration-unparsed.md)                                                    | low      | A migration statement could not be parsed and needs a manual review.                   |
-| <a id="migration-volatile-default"></a>[`migration-volatile-default`](docs/rules/reliability/migration-volatile-default.md)                            | high     | A column is added with a volatile default, which rewrites the table.                   |
+| Rule                                                                                                                                                         | Impact   | What it flags                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | -------------------------------------------------------------------------------------- |
+| <a id="migration-breaking-drop"></a>[`migration-breaking-drop`](docs/rules/reliability/migration-breaking-drop.md)                                           | critical | A migration drops a column or table that running code may still use.                   |
+| <a id="migration-breaking-rename"></a>[`migration-breaking-rename`](docs/rules/reliability/migration-breaking-rename.md)                                     | high     | A migration renames a column or table that running code may still use.                 |
+| <a id="migration-column-type-rewrite"></a>[`migration-column-type-rewrite`](docs/rules/reliability/migration-column-type-rewrite.md)                         | critical | A migration changes a column type in a way that rewrites the table.                    |
+| <a id="migration-concurrent-in-transaction"></a>[`migration-concurrent-in-transaction`](docs/rules/reliability/migration-concurrent-in-transaction.md)       | high     | A CONCURRENTLY index statement runs inside a transaction, where PostgreSQL rejects it. |
+| <a id="migration-constraint-not-valid"></a>[`migration-constraint-not-valid`](docs/rules/reliability/migration-constraint-not-valid.md)                      | high     | A constraint is added and validated in one step instead of NOT VALID first.            |
+| <a id="migration-constraint-without-index"></a>[`migration-constraint-without-index`](docs/rules/reliability/migration-constraint-without-index.md)          | high     | A unique or primary key constraint builds its index while blocking writes.             |
+| <a id="migration-index-not-concurrent"></a>[`migration-index-not-concurrent`](docs/rules/reliability/migration-index-not-concurrent.md)                      | critical | A PostgreSQL index is built without CONCURRENTLY, blocking writes to the table.        |
+| <a id="migration-missing-lock-timeout"></a>[`migration-missing-lock-timeout`](docs/rules/reliability/migration-missing-lock-timeout.md)                      | high     | A migration statement takes a lock with no lock_timeout set.                           |
+| <a id="migration-mysql-lock-unspecified"></a>[`migration-mysql-lock-unspecified`](docs/rules/reliability/migration-mysql-lock-unspecified.md)                | high     | A MySQL ALTER does not state its LOCK level.                                           |
+| <a id="migration-mysql-table-copy"></a>[`migration-mysql-table-copy`](docs/rules/reliability/migration-mysql-table-copy.md)                                  | critical | A MySQL ALTER copies the whole table.                                                  |
+| <a id="migration-not-null-without-default"></a>[`migration-not-null-without-default`](docs/rules/reliability/migration-not-null-without-default.md)          | high     | A NOT NULL column is added without a default, which fails once rows exist.             |
+| <a id="migration-set-not-null-scan"></a>[`migration-set-not-null-scan`](docs/rules/reliability/migration-set-not-null-scan.md)                               | high     | SET NOT NULL scans the whole table while holding a lock.                               |
+| <a id="migration-table-access-exclusive-lock"></a>[`migration-table-access-exclusive-lock`](docs/rules/reliability/migration-table-access-exclusive-lock.md) | high     | LOCK TABLE takes an ACCESS EXCLUSIVE lock on an existing PostgreSQL table.             |
+| <a id="migration-table-rewrite-command"></a>[`migration-table-rewrite-command`](docs/rules/reliability/migration-table-rewrite-command.md)                   | critical | A migration runs VACUUM FULL, CLUSTER or REINDEX, which rewrites or locks the table.   |
+| <a id="migration-unparsed"></a>[`migration-unparsed`](docs/rules/reliability/migration-unparsed.md)                                                          | low      | A migration statement could not be parsed and needs a manual review.                   |
+| <a id="migration-volatile-default"></a>[`migration-volatile-default`](docs/rules/reliability/migration-volatile-default.md)                                  | high     | A column is added with a volatile default, which rewrites the table.                   |
 
 <!-- loadwise:rules:end -->
 
@@ -1016,6 +1027,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 | <a id="java-sql-string-concat"></a>[`java-sql-string-concat`](docs/rules/security/java-sql-string-concat.md)                                                                         | high   | A SQL query built by string concatenation risks SQL injection.                                       |
 | <a id="python-insecure-deserialization"></a>[`python-insecure-deserialization`](docs/rules/security/python-insecure-deserialization.md)                                              | high   | pickle or marshal deserialization of untrusted data can execute arbitrary code.                      |
 | <a id="python-requests-tls-verify-disabled"></a>[`python-requests-tls-verify-disabled`](docs/rules/security/python-requests-tls-verify-disabled.md)                                  | high   | Calling Python requests with verify=False disables TLS certificate verification.                     |
+| <a id="python-sqlite-unbound-value"></a>[`python-sqlite-unbound-value`](docs/rules/security/python-sqlite-unbound-value.md)                                                          | medium | A Python sqlite3 query inserts a value into SQL text instead of binding it.                          |
 | <a id="python-subprocess-shell-true"></a>[`python-subprocess-shell-true`](docs/rules/security/python-subprocess-shell-true.md)                                                       | high   | subprocess with shell=True or os.system passes input through a shell, risking command injection.     |
 | <a id="python-unsafe-yaml-load"></a>[`python-unsafe-yaml-load`](docs/rules/security/python-unsafe-yaml-load.md)                                                                      | high   | yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.                |
 | <a id="rust-command-shell"></a>[`rust-command-shell`](docs/rules/security/rust-command-shell.md)                                                                                     | high   | Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.               |
