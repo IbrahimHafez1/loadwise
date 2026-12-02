@@ -108,6 +108,17 @@ function legacyStatus(attributes: readonly Tag[], failed: boolean): { code: numb
   return failed || statusCode === 'ERROR' ? { code: 2 } : statusCode === 'OK' ? { code: 1 } : undefined;
 }
 
+function jaegerResourceTags(processes: unknown, processId: unknown): Tag[] {
+  const process =
+    isRecord(processes) && typeof processId === 'string' && Object.hasOwn(processes, processId)
+      ? processes[processId]
+      : undefined;
+  if (process !== undefined && !isRecord(process)) throw new TypeError('Invalid Jaeger process.');
+  const tags = service(process?.serviceName, 'Jaeger');
+  tags.push(...jaegerTags(process?.tags).filter(({ key }) => key !== 'service.name'));
+  return tags;
+}
+
 function* jaegerBatches(traces: OtlpRecord[]): Generator<LegacyBatch> {
   for (const trace of traces) {
     const normalizedTraceId = traceId(trace.traceID, 'Jaeger');
@@ -124,16 +135,10 @@ function* jaegerBatches(traces: OtlpRecord[]): Generator<LegacyBatch> {
       const attributes = jaegerTags(span.tags);
       let group = groups.get(span.processID);
       if (!group) {
-        const process =
-          isRecord(trace.processes) &&
-          typeof span.processID === 'string' &&
-          Object.hasOwn(trace.processes, span.processID)
-            ? trace.processes[span.processID]
-            : undefined;
-        if (process !== undefined && !isRecord(process)) throw new TypeError('Invalid Jaeger process.');
-        const resourceTags = service(process?.serviceName, 'Jaeger');
-        resourceTags.push(...jaegerTags(process?.tags).filter(({ key }) => key !== 'service.name'));
-        group = { resource: { attributes: resourceTags }, scopeSpans: [{ spans: [] }] };
+        group = {
+          resource: { attributes: jaegerResourceTags(trace.processes, span.processID) },
+          scopeSpans: [{ spans: [] }],
+        };
         groups.set(span.processID, group);
       }
       group.scopeSpans[0].spans.push({
