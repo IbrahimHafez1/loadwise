@@ -31,6 +31,8 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`floating-promise`](/rules/reliability/floating-promise) (high): A promise-returning call is neither awaited, returned nor handled, so its failure goes unseen.
 - [`go-defer-before-error-check`](/rules/reliability/go-defer-before-error-check) (high): A Go defer closes a resource before its error is checked, so a failed open dereferences nil.
 - [`go-error-discarded`](/rules/reliability/go-error-discarded) (high): A Go error result is assigned to the blank identifier and never checked.
+- [`go-sql-rows-leaked`](/rules/reliability/go-sql-rows-leaked) (high): A Go database/sql Rows iterator exits successfully before exhaustion without closing.
+- [`go-sql-rows-unchecked-err`](/rules/reliability/go-sql-rows-unchecked-err) (high): A Go database/sql Rows loop returns success without checking an iteration error.
 - [`http-call-without-timeout`](/rules/reliability/http-call-without-timeout) (high): A fetch or axios call has no timeout or abort signal.
 - [`interval-not-cleared`](/rules/reliability/interval-not-cleared) (medium): A setInterval handle is discarded or never cleared, so the timer outlives its owner.
 - [`invalid-typeof-comparison`](/rules/reliability/invalid-typeof-comparison) (high): A typeof result is compared to a string typeof never returns, so the check never matches.
