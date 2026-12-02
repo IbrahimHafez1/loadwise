@@ -338,17 +338,19 @@ describe('loadwise rel contracts: OpenAPI', () => {
   test('locates removed OpenAPI webhooks in referenced Path Items', () => {
     const before = openApi({ openapi: '3.1.0', webhooks: { userCreated: { $ref: './hooks.json#/userCreated' } } });
     const after = openApi({ openapi: '3.1.0', webhooks: {} });
+    const unresolved: string[] = [];
     const options = {
       entryFile: 'api/openapi.json',
-      readDocument: (side: 'old' | 'new', file: string) =>
-        side === 'old' && file === 'api/hooks.json' ? JSON.stringify({ userCreated: { post: {} } }) : null,
-      onUnresolved: () => {},
+      readDocument: (_side: 'old' | 'new', file: string) =>
+        file === 'api/hooks.json' ? JSON.stringify({ userCreated: { post: {} } }) : null,
+      onUnresolved: (_side: 'old' | 'new', _file: string, reference: string) => unresolved.push(reference),
     };
     const findings = compareOpenApi(before, after, options);
     assert.equal(findings.length, 1);
     assert.equal(findings[0].file, 'api/hooks.json');
     assert.match(findings[0].message, /Webhook POST userCreated was removed/);
     assert.deepEqual(compareOpenApi(before, before, options), []);
+    assert.deepEqual(unresolved, []);
   });
 
   test('compares both branches of an OpenAPI 3.1 array and object type set', () => {

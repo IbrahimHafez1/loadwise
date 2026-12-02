@@ -2,6 +2,12 @@
 // network.
 import { git, mergeBaseSince } from '../migrations/enforce.js';
 
+class OpenApiSymlinkError extends Error {
+  constructor(file: string) {
+    super(`symbolic links are unsupported: ${file}`);
+  }
+}
+
 function splitNul(output: string) {
   return output.split('\0').filter(Boolean);
 }
@@ -18,7 +24,10 @@ function changedSince(ref: string, cwd: string) {
   for (let index = 0; index + 1 < entries.length; index += 2) {
     (entries[index] === 'D' ? deleted : changed).add(entries[index + 1]);
   }
-  for (const file of splitNul(git(['ls-files', '--others', '--exclude-standard', '-z'], cwd))) changed.add(file);
+  for (const file of splitNul(git(['ls-files', '--others', '--exclude-standard', '-z'], cwd))) {
+    changed.add(file);
+    deleted.delete(file);
+  }
   return { base, changed, deleted };
 }
 
@@ -36,8 +45,14 @@ function readAtBase(base: string, file: string, cwd: string) {
   }
 }
 
+function readOpenApiAtBase(base: string, file: string, cwd: string) {
+  const treeEntry = git(['--literal-pathspecs', 'ls-tree', '-z', base, '--', file], cwd);
+  if (treeEntry.startsWith('120000 ')) throw new OpenApiSymlinkError(file);
+  return readAtBase(base, file, cwd);
+}
+
 function insideNodeModules(file: string) {
   return file.split('/').includes('node_modules');
 }
 
-export { changedSince, insideNodeModules, listProjectFiles, readAtBase };
+export { OpenApiSymlinkError, changedSince, insideNodeModules, listProjectFiles, readAtBase, readOpenApiAtBase };

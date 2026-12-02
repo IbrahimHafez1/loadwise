@@ -6,7 +6,14 @@ import { parseArgs } from 'node:util';
 
 import { compareDto, controllerTypeUsages } from './dto.js';
 import { OperationDocumentError, compareGraphql } from './graphql.js';
-import { changedSince, insideNodeModules, listProjectFiles, readAtBase } from './git-files.js';
+import {
+  OpenApiSymlinkError,
+  changedSince,
+  insideNodeModules,
+  listProjectFiles,
+  readAtBase,
+  readOpenApiAtBase,
+} from './git-files.js';
 import { compareOpenApi } from './openapi.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
@@ -123,7 +130,10 @@ function documentFindings(context: ContractContext, file: string) {
 }
 
 function readProjectDocument(root: string, file: string) {
-  const actual = fs.realpathSync.native(path.join(root, file));
+  const requested = path.join(root, file);
+  if (fs.lstatSync(requested).isSymbolicLink()) throw new OpenApiSymlinkError(file);
+  const actual = fs.realpathSync.native(requested);
+  if (path.relative(requested, actual)) throw new OpenApiSymlinkError(file);
   if (!isWithin(root, actual) || !fs.statSync(actual).isFile()) return null;
   return fs.readFileSync(actual, 'utf8');
 }
@@ -135,11 +145,11 @@ function openApiFindings(context: ContractContext, projectFiles: Set<string>, in
   let incomplete = false;
   for (const file of projectFiles) {
     if (!openApiNames.has(path.posix.basename(file)) || !inScope(file) || context.deleted.has(file)) continue;
-    const oldText = readAtBase(context.base, file, context.cwd);
-    if (oldText === null) continue;
     let affected = context.changed.has(file);
     const unresolved = new Set<string>();
     try {
+      const oldText = readOpenApiAtBase(context.base, file, context.cwd);
+      if (oldText === null) continue;
       const newText = readProjectDocument(root, file);
       if (newText === null) throw new Error('document is outside the project or is not a regular file');
       const comparedFindings = compareOpenApi(oldText, newText, {
@@ -147,8 +157,13 @@ function openApiFindings(context: ContractContext, projectFiles: Set<string>, in
         readDocument(side, dependency) {
           affected ||= context.changed.has(dependency) || context.deleted.has(dependency);
           if (insideNodeModules(dependency) || dependency.split('/').includes('.git')) return null;
-          if (side === 'old') return readAtBase(context.base, dependency, context.cwd);
-          return projectFiles.has(dependency) ? readProjectDocument(root, dependency) : null;
+          try {
+            if (side === 'old') return readOpenApiAtBase(context.base, dependency, context.cwd);
+            return projectFiles.has(dependency) ? readProjectDocument(root, dependency) : null;
+          } catch (error) {
+            if (error instanceof OpenApiSymlinkError) unresolved.add(error.message);
+            throw error;
+          }
         },
         onUnresolved(side, fromFile, reference) {
           const version = side === 'old' ? 'comparison base' : 'working tree';
