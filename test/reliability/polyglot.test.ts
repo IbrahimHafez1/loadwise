@@ -177,6 +177,44 @@ test(
   },
 );
 
+test('Python annotations and unpacking target order distinguish actual default writes', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'annotation.py': `def annotate(mapping={}):
+    mapping['key']: int
+    mapping['key']: int = 1
+
+def annotate_parameter(items=[0]):
+    items: list[int]
+    items[0] = 1
+
+def rebind_before_subscript(items=[0]):
+    items = [0]
+    items[0] = 1
+`,
+    'unpack-order.py': `def new_list_first(items=[0]):
+    items, items[0] = [0], 1
+
+def write_first(items=[0]):
+    items[0], items = 1, [0]
+
+def nested_write_to_new_list(items=[0]):
+    items, [count, items[0]] = [0], [0, 1]
+
+def nested_new_list_before_write(items=[0]):
+    [items, count], items[0] = [[0], 0], 1
+
+def nested_write_before_new_list(items=[0]):
+    [items[0], count], items = [1, 0], [0]
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'annotation.py:3:python-mutated-mutable-default',
+    'annotation.py:7:python-mutated-mutable-default',
+    'unpack-order.py:5:python-mutated-mutable-default',
+    'unpack-order.py:14:python-mutated-mutable-default',
+  ]);
+});
+
 test('Go rules flag discarded errors and early defers, not tests or defers', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'main.go': `package demo
