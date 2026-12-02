@@ -40,7 +40,12 @@ const cacheableExitCodes = new Set([0, 1]);
 
 const stats = { hits: 0, misses: 0, bypasses: 0 };
 let toolFingerprint: string | undefined;
-type InputSnapshot = { fingerprint: string; coversWorkspaces(directory: string): boolean };
+type ProjectConfigReader = (filename: string) => string | undefined;
+type InputSnapshot = {
+  fingerprint: string;
+  coversWorkspaces(directory: string): boolean;
+  readProjectConfig: ProjectConfigReader;
+};
 let launchFingerprints: Map<string, InputSnapshot | undefined> | undefined;
 
 export function withSharedInputFingerprint<Result>(launch: () => Result): Result {
@@ -127,10 +132,10 @@ function addConfigDirectories(directories: Set<string>, directory: string): void
   }
 }
 
-function projectConfigHash(absolute: string): string | undefined {
+function projectConfigHash(absolute: string, readProjectConfig: ProjectConfigReader): string | undefined {
   try {
     const stat = fs.statSync(absolute, { throwIfNoEntry: false });
-    if (stat?.isFile()) return fileHash(absolute, stat);
+    if (stat?.isFile()) return fileHash(absolute, stat, false, readProjectConfig);
   } catch {
     // An indexed path can have a missing or replaced parent in the working tree.
   }
@@ -142,6 +147,7 @@ function hashIgnoredProjectConfigs(
   topLevel: string,
   relativeCwd: string,
   names: ReadonlySet<string>,
+  readProjectConfig: ProjectConfigReader,
 ): void {
   const directories = new Set(['.']);
   addConfigDirectories(directories, relativeCwd || '.');
@@ -152,7 +158,7 @@ function hashIgnoredProjectConfigs(
     for (const configName of projectConfigNames) {
       const name = path.posix.join(directory, configName);
       if (names.has(name)) continue;
-      const configHash = projectConfigHash(path.join(topLevel, name));
+      const configHash = projectConfigHash(path.join(topLevel, name), readProjectConfig);
       if (configHash !== undefined) hash.update(`\0project-config\0${name}\0${configHash}`);
     }
   }
@@ -201,9 +207,19 @@ function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputS
 function inputFingerprint(cwd: string): InputSnapshot | undefined {
   const topLevel = git(cwd, ['rev-parse', '--show-toplevel'])?.trim();
   if (!topLevel) return undefined;
-  const listing = git(topLevel, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  const listing = git(topLevel, ['ls-files', '-t', '-z', '--cached', '--others', '--exclude-standard']);
   if (listing === undefined) return undefined;
-  const names = new Set(listing.split('\0').filter(Boolean).sort());
+  // Security uses tracked files even when identical working-tree bytes also exist untracked.
+  const tracked = new Set<string>();
+  const paths: string[] = [];
+  for (const entry of listing.split('\0')) {
+    if (!entry) continue;
+    if (entry[1] !== ' ') return undefined;
+    const name = entry.slice(2);
+    paths.push(name);
+    if (entry[0] !== '?') tracked.add(name);
+  }
+  const names = new Set(paths.sort());
   const hash = crypto.createHash('sha256').update(topLevel);
   // Match Git's canonical paths when cwd is a symlink or uses a Windows short name.
   let relativeCwd: string;
@@ -212,13 +228,14 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
   } catch {
     return undefined;
   }
+  const readProjectConfig = projectConfigReader();
   for (const name of names) {
-    const digest = fileHash(path.join(topLevel, name));
+    const digest = fileHash(path.join(topLevel, name), undefined, false, readProjectConfig);
     // Git lists embedded repositories as a single path, while checkers can read files inside them.
     if (digest === undefined) return undefined;
-    hash.update(`\0${name}\0${digest}`);
+    hash.update(`\0${name}\0${tracked.has(name) ? 'tracked' : 'untracked'}\0${digest}`);
   }
-  hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names);
+  hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names, readProjectConfig);
   const unindexedConfigs = new Set<string>();
   for (const directory of new Set([topLevel, path.resolve(cwd)])) {
     for (const configName of loadwiseConfigNames) {
@@ -233,17 +250,40 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
   for (const filename of [...unindexedConfigs].sort()) {
     hash.update(`\0config\0${filename}\0${fileHash(filename)}`);
   }
-  return { fingerprint: hash.digest('hex'), coversWorkspaces: workspaceCoverage(topLevel, names) };
+  return { fingerprint: hash.digest('hex'), coversWorkspaces: workspaceCoverage(topLevel, names), readProjectConfig };
 }
 
 const maxHashedFileBytes = 16 * 1024 * 1024;
+const maxRememberedProjectConfigs = 128;
+const maxRememberedConfigBytes = 1024 * 1024;
+
+function projectConfigReader(): ProjectConfigReader {
+  const contents = new Map<string, string>();
+  let remaining = maxRememberedConfigBytes;
+  return (filename) => {
+    // TypeScript uses slash-separated drive paths even when Git and Node used backslashes.
+    const key =
+      process.platform === 'win32' && /^[a-z]:[\\/]/i.test(filename) ? filename.replaceAll('\\', '/') : filename;
+    const cached = contents.get(key);
+    if (cached !== undefined) return cached;
+    const text = ts.sys.readFile(filename);
+    if (text !== undefined && contents.size < maxRememberedProjectConfigs) {
+      const bytes = Buffer.byteLength(text);
+      if (bytes <= remaining) {
+        contents.set(key, text);
+        remaining -= bytes;
+      }
+    }
+    return text;
+  };
+}
 
 // Use TypeScript's resolver for JSONC, arrays of bases and package-based inheritance. The
 // repository snapshot covers source files already, so resolving configs must not glob the project.
-function projectFingerprint(absolute: string): string {
+function projectFingerprint(absolute: string, readProjectConfig: ProjectConfigReader): string {
   const hash = crypto.createHash('sha256');
   const readFile = (filename: string): string | undefined => {
-    const text = ts.sys.readFile(filename);
+    const text = readProjectConfig(filename);
     hash.update(JSON.stringify([filename, text ?? null]));
     return text;
   };
@@ -258,14 +298,19 @@ function projectFingerprint(absolute: string): string {
   return hash.digest('hex');
 }
 
-function fileHash(absolute: string, existingStat?: fs.Stats, namedConfig = false): string | undefined {
+function fileHash(
+  absolute: string,
+  existingStat?: fs.Stats,
+  namedConfig = false,
+  readProjectConfig = ts.sys.readFile,
+): string | undefined {
   try {
     const stat = existingStat ?? fs.lstatSync(absolute);
     if (
       (namedConfig || /^[jt]sconfig(?:\..+)?\.json$/i.test(path.basename(absolute))) &&
       (stat.isFile() || stat.isSymbolicLink())
     ) {
-      return projectFingerprint(absolute);
+      return projectFingerprint(absolute, readProjectConfig);
     }
     if (stat.isSymbolicLink()) return `symlink:${sha1(fs.readlinkSync(absolute))}`;
     if (stat.isDirectory()) return undefined;
@@ -342,7 +387,7 @@ function namedArgumentEntries(
   const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
   const namedProject = flag === '-p' || flag === '--project';
   if (!stat?.isFile() && !(namedProject && stat?.isSymbolicLink())) return [''];
-  const entries = [fileHash(absolute, stat, namedProject) ?? ''];
+  const entries = [fileHash(absolute, stat, namedProject, inputs.readProjectConfig) ?? ''];
   // A selected subproject may read an ignored config or baseline beside its tsconfig.
   const projectDirectory = path.dirname(absolute);
   if (!stat?.isFile() || projectDirectory === directory) return entries;
