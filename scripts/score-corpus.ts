@@ -272,12 +272,33 @@ function readLabels(repoNames: readonly string[]): Record<string, Label[]> {
   return labelsByRepo;
 }
 
-function parseScan(text: string, pillar: string): ScoredFinding[] | null {
-  const scan: Record<string, { findings?: ScoredFinding[] } | undefined> | null = text.trim() ? JSON.parse(text) : null;
-  return scan?.[PILLARS[pillar]]?.findings ?? null;
+interface ParsedScan {
+  findings: ScoredFinding[];
+  skippedFiles: number;
+  incompleteReason?: string;
 }
 
-function readFromDirectory(directory: string, repo: string, pillar: string): ScoredFinding[] | null {
+function parseScan(text: string, pillar: string, status: number | null = 0): ParsedScan | null {
+  const scan: Record<string, { findings?: ScoredFinding[]; skippedFiles?: unknown } | undefined> | null = text.trim()
+    ? JSON.parse(text)
+    : null;
+  const coverage: { _coverage?: Record<string, { status?: unknown } | undefined> } | null = scan;
+  const section = scan?.[PILLARS[pillar]];
+  if (!section?.findings) return null;
+  const skipped = section.skippedFiles;
+  const skippedFiles = Array.isArray(skipped) ? skipped.length : typeof skipped === 'number' ? skipped : 0;
+  const incompleteReason =
+    skippedFiles > 0
+      ? `incomplete scan (${skippedFiles} skipped file${skippedFiles === 1 ? '' : 's'})`
+      : status !== 0 && status !== 1
+        ? `incomplete scan (exit status ${status ?? 'signal'})`
+        : coverage?._coverage?.[PILLARS[pillar]]?.status === 'incomplete'
+          ? 'incomplete scan (coverage marked incomplete)'
+          : undefined;
+  return { findings: section.findings, skippedFiles, incompleteReason };
+}
+
+function readFromDirectory(directory: string, repo: string, pillar: string): ParsedScan | null {
   const file = path.join(directory, `${repo}.${pillar}.json`);
   return fs.existsSync(file) ? parseScan(fs.readFileSync(file, 'utf8'), pillar) : null;
 }
@@ -339,13 +360,18 @@ function createBoundedCapture(maxBytes: number): BoundedCapture {
   };
 }
 
-function spawnWithBoundedOutput(
+interface CapturedRun {
+  stdout: string;
+  status: number | null;
+}
+
+function spawnCaptured(
   command: string,
   args: readonly string[],
   cwd: string,
   label: string,
   maxOutputBytes = MAX_OUTPUT_BYTES,
-): Promise<string> {
+): Promise<CapturedRun> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const stdout = createBoundedCapture(maxOutputBytes);
@@ -375,9 +401,19 @@ function spawnWithBoundedOutput(
           return;
         }
       }
-      resolve(stdout.text());
+      resolve({ stdout: stdout.text(), status: code });
     });
   });
+}
+
+async function spawnWithBoundedOutput(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  label: string,
+  maxOutputBytes = MAX_OUTPUT_BYTES,
+): Promise<string> {
+  return (await spawnCaptured(command, args, cwd, label, maxOutputBytes)).stdout;
 }
 
 async function runLoadwiseAsync(
@@ -385,17 +421,17 @@ async function runLoadwiseAsync(
   repoDir: string,
   pillar: string,
   maxOutputBytes = MAX_OUTPUT_BYTES,
-): Promise<ScoredFinding[] | null> {
+): Promise<ParsedScan | null> {
   const cliPath = path.join(loadwiseDir, 'dist', 'bin', 'loadwise.js');
   const label = `loadwise ${pillar} on ${repoDir}`;
-  const stdout = await spawnWithBoundedOutput(
+  const { stdout, status } = await spawnCaptured(
     process.execPath,
     [cliPath, 'check', repoDir, '--only', pillar, '--json', '--include-contextual'],
     loadwiseDir,
     label,
     maxOutputBytes,
   );
-  return parseScan(stdout, pillar);
+  return parseScan(stdout, pillar, status);
 }
 
 async function runPool<Result>(tasks: readonly (() => Promise<Result>)[], concurrency: number): Promise<Result[]> {
@@ -435,16 +471,17 @@ async function collectUnits(
   }
   const outputs = await runPool(
     jobs.map(({ name, repoDir, pillar }) => async () => {
-      const findings = options.from
+      const scan = options.from
         ? readFromDirectory(path.resolve(options.from), name, pillar)
         : await runLoadwiseAsync(loadwiseDir, repoDir, pillar);
-      return { name, pillar, findings };
+      return { name, pillar, scan };
     }),
     options.from ? 1 : concurrency,
   );
-  for (const { name, pillar, findings } of outputs) {
-    if (findings) units.push({ repo: name, pillar, findings });
-    else skipped.push(`${name}.${pillar}: no scan output`);
+  for (const { name, pillar, scan } of outputs) {
+    if (!scan) skipped.push(`${name}.${pillar}: no scan output`);
+    else if (scan.incompleteReason) skipped.push(`${name}.${pillar}: ${scan.incompleteReason}`);
+    else units.push({ repo: name, pillar, findings: scan.findings });
   }
   return { units, skipped };
 }
@@ -654,6 +691,7 @@ export {
   createBoundedCapture,
   spawnWithBoundedOutput,
   parseMinPrecision,
+  parseScan,
   overallPrecision,
   findBelowMinPrecision,
   main,

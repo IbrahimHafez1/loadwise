@@ -215,6 +215,7 @@ function resultDrivesLoop(call: Node, owner: IterationStatement): boolean {
     if (
       ts.isForOfStatement(node) &&
       ts.isVariableDeclarationList(node.initializer) &&
+      node.initializer.declarations.length > 0 &&
       mentions(node.expression, tainted)
     ) {
       bindingNames(node.initializer.declarations[0].name, tainted);

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
-import { findingLevel, repositoryPathFor } from './finding-location.js';
+import { findingLevel, positivePosition, repositoryPathFor } from './finding-location.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
 import { rulesByPillar } from '../rule-registry.js';
@@ -47,7 +47,7 @@ function resultFor(pillar: FormatPillar, repositoryPath: RepositoryPath, finding
       {
         physicalLocation: {
           artifactLocation: { uri, uriBaseId: sourceRootId },
-          region: { startLine: finding.line ?? 1, startColumn: finding.column ?? 1 },
+          region: { startLine: positivePosition(finding.line), startColumn: positivePosition(finding.column) },
         },
       },
     ],

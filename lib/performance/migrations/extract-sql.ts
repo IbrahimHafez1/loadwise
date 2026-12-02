@@ -2,11 +2,13 @@ import { createPositionIndex } from '../sql/locations.js';
 import * as pgParser from '../sql/pg-parser.js';
 import { parseMysqlStatements } from '../sql/mysql-tokens.js';
 import { createOperation, containsPlaceholder } from './operations.js';
+import { selectedSettings, variableSettings } from './postgres-settings.js';
 import type {
   AlterTableCmd,
   ColumnDef,
   Constraint,
   DropStmt,
+  RangeVar,
   RenameStmt,
   TransactionStmt,
   TypeName,
@@ -52,7 +54,6 @@ const CONSTRAINT_TYPES: Partial<Record<string, ConstraintType>> = {
   CONSTR_PRIMARY: 'primary',
   CONSTR_EXCLUSION: 'exclusion',
 };
-const SET_CONFIG_LOCK_TIMEOUT = /set_config\s*\(\s*'lock_timeout'/i;
 const MYSQL_CREATE_TABLE =
   /^\s*CREATE\s+(?:TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[`"]?[\w$]+[`"]?\.)?[`"]?([\w$]+)[`"]?/i;
 const MYSQL_TRANSACTION_START = /^\s*(?:START\s+TRANSACTION|BEGIN)\b/i;
@@ -67,24 +68,21 @@ function lastName(items: PgStatementNode[] | undefined) {
   return stringValue((items ?? []).at(-1));
 }
 
+function relationFields(relation: RangeVar | undefined) {
+  return { table: relation?.relname ?? null, tableSchema: relation?.schemaname };
+}
+
+function objectNames(object: PgStatementNode) {
+  const items: PgStatementNode[] = object.List?.items ?? [];
+  const name = lastName(items);
+  return name ? [{ name, schema: stringValue(items.at(-2)) ?? undefined }] : [];
+}
+
 function describeType(typeName: TypeName | undefined): ColumnType | null {
   if (!typeName) return null;
   const name = lastName(typeName.names);
   const modifiers = (typeName.typmods ?? []).map((modifier: PgStatementNode) => modifier.A_Const?.ival?.ival ?? null);
   return { name, modifiers, array: (typeName.arrayBounds ?? []).length > 0 };
-}
-
-function constantValue(node: PgStatementNode | undefined) {
-  const constant = node?.A_Const;
-  if (!constant) return null;
-  if (constant.ival) return String(constant.ival.ival ?? 0);
-  if (constant.sval) return constant.sval.sval;
-  return null;
-}
-
-function isLockTimeoutDisabled(args: PgStatementNode[] | undefined) {
-  const value = constantValue((args ?? [])[0]);
-  return value === '0' || value === '0s' || value === '0ms';
 }
 
 function notNullColumnOfCheck(expression: PgStatementNode | undefined) {
@@ -95,12 +93,33 @@ function notNullColumnOfCheck(expression: PgStatementNode | undefined) {
   return fields.length === 1 ? stringValue(fields[0]) : null;
 }
 
+// Attribute nodes such as NOT ENFORCED trail the constraint they modify, up to the next real constraint.
+function isNotEnforced(constraints: Constraint[], constraintIndex: number): boolean {
+  for (const attribute of constraints.slice(constraintIndex + 1)) {
+    if (attribute.contype === 'CONSTR_ATTR_NOT_ENFORCED') return true;
+    if (!attribute.contype?.startsWith('CONSTR_ATTR_')) return false;
+  }
+  return false;
+}
+
 function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 'kind'> {
   const constraints = (definition.constraints ?? []).flatMap((constraint: PgStatementNode) =>
     constraint.Constraint ? [constraint.Constraint] : [],
   );
   const defaultConstraint = constraints.find((constraint) => constraint.contype === 'CONSTR_DEFAULT');
   const type = describeType(definition.typeName);
+  const inlineConstraints = constraints.flatMap((constraint, index) => {
+    const constraintType = constraint.contype && CONSTRAINT_TYPES[constraint.contype];
+    if (constraintType !== 'foreign' && constraintType !== 'check') return [];
+    if (isNotEnforced(constraints, index)) return [];
+    return [
+      {
+        constraintType,
+        constraintName: constraint.conname ?? null,
+        notValid: Boolean(constraint.skip_validation),
+      },
+    ];
+  });
   return {
     columnName: definition.colname,
     type,
@@ -112,6 +131,7 @@ function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 
     identity: constraints.some((constraint) => constraint.contype === 'CONSTR_IDENTITY'),
     generatedStored: constraints.some((constraint) => constraint.contype === 'CONSTR_GENERATED'),
     serial: /^(?:small|big)?serial[248]?$/.test(type?.name ?? ''),
+    ...(inlineConstraints.length > 0 ? { inlineConstraints } : {}),
   };
 }
 
@@ -167,7 +187,8 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
         {
           ...base,
           kind: 'create-table',
-          table: body.relation?.relname,
+          ...relationFields(body.relation),
+          createIfAbsent: body.if_not_exists,
           columns: (body.tableElts ?? []).flatMap((element: PgStatementNode) =>
             element.ColumnDef
               ? [{ name: element.ColumnDef.colname ?? null, type: describeType(element.ColumnDef.typeName) }]
@@ -177,15 +198,23 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
       ];
     }
     case 'CreateTableAsStmt':
-      return [{ ...base, kind: 'create-table', table: node.CreateTableAsStmt?.into?.rel?.relname ?? null }];
+      return [
+        {
+          ...base,
+          kind: 'create-table',
+          ...relationFields(node.CreateTableAsStmt?.into?.rel),
+          createIfAbsent: node.CreateTableAsStmt?.if_not_exists,
+        },
+      ];
     case 'IndexStmt': {
       const body = node.IndexStmt ?? {};
       return [
         {
           ...base,
           kind: 'create-index',
-          table: body.relation?.relname,
+          ...relationFields(body.relation),
           index: body.idxname ?? null,
+          indexSchema: body.relation?.schemaname,
           concurrent: Boolean(body.concurrent),
           unique: Boolean(body.unique),
           // `CREATE INDEX ... ON ONLY parent` cannot be concurrent; it is the documented
@@ -201,7 +230,7 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
       if (body.objtype !== 'OBJECT_TABLE') return [{ ...base, kind: 'other' }];
       return (body.cmds ?? []).map((entry: PgStatementNode) => ({
         ...base,
-        table: body.relation?.relname,
+        ...relationFields(body.relation),
         ...alterCommandFields(entry.AlterTableCmd ?? {}),
       }));
     }
@@ -211,21 +240,22 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
       return (node.TruncateStmt?.relations ?? []).map((relation: PgStatementNode) => ({
         ...base,
         kind: 'truncate',
-        table: relation.RangeVar?.relname,
+        ...relationFields(relation.RangeVar),
       }));
     case 'VariableSetStmt': {
-      const body = node.VariableSetStmt ?? {};
-      // RESET and SET ... TO DEFAULT restore the server default, which is no timeout.
-      if (body.name === 'lock_timeout' && body.kind === 'VAR_SET_VALUE' && !isLockTimeoutDisabled(body.args))
-        return [{ ...base, kind: 'set-lock-timeout' }];
-      return [{ ...base, kind: 'other' }];
+      const settings = variableSettings(node.VariableSetStmt ?? {});
+      return [{ ...base, kind: settings.lockTimeout?.value === 'enabled' ? 'set-lock-timeout' : 'other', ...settings }];
+    }
+    case 'SelectStmt': {
+      const settings = selectedSettings(node.SelectStmt ?? {});
+      return [{ ...base, kind: settings.lockTimeout?.value === 'enabled' ? 'set-lock-timeout' : 'data', ...settings }];
     }
     case 'TransactionStmt':
       return [transactionOperation(node.TransactionStmt ?? {}, base)];
     case 'VacuumStmt': {
       const body = node.VacuumStmt ?? {};
       return (body.options ?? []).some((option: PgStatementNode) => option.DefElem?.defname === 'full')
-        ? [{ ...base, kind: 'table-rewrite-command', command: 'VACUUM FULL', table: vacuumTable(body) }]
+        ? [{ ...base, kind: 'table-rewrite-command', command: 'VACUUM FULL', ...relationFields(vacuumTable(body)) }]
         : [{ ...base, kind: 'other' }];
     }
     case 'ClusterStmt':
@@ -234,7 +264,7 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
           ...base,
           kind: 'table-rewrite-command',
           command: 'CLUSTER',
-          table: node.ClusterStmt?.relation?.relname ?? null,
+          ...relationFields(node.ClusterStmt?.relation),
         },
       ];
     case 'ReindexStmt': {
@@ -244,7 +274,7 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
           ...base,
           kind: 'table-rewrite-command',
           command: 'REINDEX',
-          table: body.relation?.relname ?? null,
+          ...relationFields(body.relation),
           concurrent: (body.params ?? []).some(
             (parameter: PgStatementNode) => parameter.DefElem?.defname === 'concurrently',
           ),
@@ -256,26 +286,25 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
         {
           ...base,
           kind: 'alter-table-other',
-          table: node.CreateTrigStmt?.relation?.relname ?? null,
+          ...relationFields(node.CreateTrigStmt?.relation),
           subtype: 'trigger',
         },
       ];
     default:
-      if (kind === 'SelectStmt' && SET_CONFIG_LOCK_TIMEOUT.test(statement.text))
-        return [{ ...base, kind: 'set-lock-timeout' }];
       return [{ ...base, kind: DATA_STATEMENTS.has(kind) ? 'data' : 'other' }];
   }
 }
 
 function vacuumTable(body: VacuumStmt) {
   const [first]: PgStatementNode[] = body.rels ?? [];
-  return first?.VacuumRelation?.relation?.relname ?? null;
+  return first?.VacuumRelation?.relation;
 }
 
 function dropOperations(body: DropStmt, base: OperationBase): UnplacedOperation[] {
   const objects: PgStatementNode[] = body.objects ?? [];
+  const names = objects.flatMap(objectNames);
   if (body.removeType === 'OBJECT_TABLE') {
-    return objects.map((object) => ({ ...base, kind: 'drop-table', table: lastName(object.List?.items) }));
+    return names.map(({ name, schema }) => ({ ...base, kind: 'drop-table', table: name, tableSchema: schema }));
   }
   if (body.removeType === 'OBJECT_INDEX') {
     return [
@@ -283,7 +312,10 @@ function dropOperations(body: DropStmt, base: OperationBase): UnplacedOperation[
         ...base,
         kind: 'drop-index',
         concurrent: Boolean(body.concurrent),
-        index: lastName(objects[0]?.List?.items),
+        index: names[0]?.name ?? null,
+        indexSchema: names[0]?.schema,
+        dropIndexes: names,
+        dropCascade: body.behavior === 'DROP_CASCADE',
       },
     ];
   }
@@ -295,7 +327,7 @@ function renameOperation(body: RenameStmt, base: OperationBase): UnplacedOperati
     return {
       ...base,
       kind: 'rename-constraint',
-      table: body.relation?.relname,
+      ...relationFields(body.relation),
       constraintName: body.subname,
       newName: body.newname,
     };
@@ -304,13 +336,13 @@ function renameOperation(body: RenameStmt, base: OperationBase): UnplacedOperati
     return {
       ...base,
       kind: 'rename-column',
-      table: body.relation?.relname,
+      ...relationFields(body.relation),
       columnName: body.subname,
       newName: body.newname,
     };
   }
   if (body.renameType === 'OBJECT_TABLE') {
-    return { ...base, kind: 'rename-table', table: body.relation?.relname, newName: body.newname };
+    return { ...base, kind: 'rename-table', ...relationFields(body.relation), newName: body.newname };
   }
   return { ...base, kind: 'other' };
 }
@@ -319,9 +351,23 @@ function transactionOperation(body: TransactionStmt, base: OperationBase): Unpla
   if (body.kind === 'TRANS_STMT_BEGIN' || body.kind === 'TRANS_STMT_START')
     return { ...base, kind: 'transaction-begin' };
   if (body.kind === 'TRANS_STMT_COMMIT' || body.kind === 'TRANS_STMT_ROLLBACK')
-    return { ...base, kind: 'transaction-end' };
+    return {
+      ...base,
+      kind: 'transaction-end',
+      transactionRollback: body.kind === 'TRANS_STMT_ROLLBACK',
+      transactionChain: body.chain,
+    };
+  const savepointAction = SAVEPOINT_ACTIONS[body.kind ?? ''];
+  if (savepointAction && body.savepoint_name)
+    return { ...base, kind: 'other', savepointAction, savepointName: body.savepoint_name };
   return { ...base, kind: 'other' };
 }
+
+const SAVEPOINT_ACTIONS: Record<string, OperationInit['savepointAction']> = {
+  TRANS_STMT_SAVEPOINT: 'create',
+  TRANS_STMT_ROLLBACK_TO: 'rollback',
+  TRANS_STMT_RELEASE: 'release',
+};
 
 function lineStartsOf(text: string) {
   const starts = [0];
