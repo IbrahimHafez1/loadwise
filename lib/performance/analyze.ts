@@ -247,10 +247,22 @@ function scanFile(
   }
   const runFullFileRules = !isTestSource(sourceFile.fileName);
   if (forEachSourceCandidate && !checkParallelReads) {
-    forEachSourceCandidate(sourceFile, checkNode);
+    // The JS watcher supplies its own cached visitor limited to core candidates.
+    const useNativeFullFileCandidates = runFullFileRules && forEachSourceCandidate === program.forEachSourceCandidate;
+    const cliReason = useNativeFullFileCandidates ? phase5CliReason(sourceFile, context) : undefined;
+    forEachSourceCandidate(
+      sourceFile,
+      checkNode,
+      useNativeFullFileCandidates
+        ? (node) => {
+            checkFrontendNode(node, context);
+            checkPhase5PerfNode(node, sourceFile, context, cliReason);
+          }
+        : undefined,
+    );
     if (pendingBlockingCalls?.length) flushBlockingCalls(pendingBlockingCalls, context);
     checkWorkbookDecodes(sourceFile, context);
-    if (runFullFileRules) {
+    if (runFullFileRules && !useNativeFullFileCandidates) {
       checkFrontendFile(sourceFile, context);
       collectPhase5PerfFindings(sourceFile, context);
     }
