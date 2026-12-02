@@ -66,6 +66,8 @@ test('PostHog and modern PyPI credential shapes omit placeholders and public ide
       "export const instruction = 'Paste the pypi- prefix here';",
       `export const diagnostic = 'Update your publishing setup with ${pypi}';`,
       `export const combined = 'phc_${base57Fixture} is paired with ${posthog}';`,
+      `export const replacement = 'phx_${'changeme'.repeat(6)}';`,
+      `export const masked = 'phs_${'redacted'.repeat(6)}';`,
     ].join('\n'),
   );
   assert.deepEqual(

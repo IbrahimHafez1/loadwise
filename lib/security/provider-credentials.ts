@@ -13,7 +13,8 @@ const providerCredentialFormats = formats.map(({ label, body }) => ({
   label,
   body,
   pattern: new RegExp(`(?<!${tokenBoundary})${body}(?!${tokenBoundary})`, 'g'),
-  isPlaceholder: (match: string) => /(?:example|sample|dummy|fake|your)|([A-Za-z0-9])\1{9}/i.test(match),
+  isPlaceholder: (match: string) =>
+    /(?:example|sample|dummy|fake|your|changeme|redacted)|([A-Za-z0-9])\1{9}/i.test(match),
 }));
 
 function hasProviderCredential(text: string): boolean {

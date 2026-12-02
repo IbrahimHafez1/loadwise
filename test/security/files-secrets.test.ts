@@ -249,6 +249,8 @@ test('tracked provider tokens agree with the source scanner and are redacted', (
         'phs_' + 'A'.repeat(48),
         `Update your publishing setup with ${pypi}`,
         `phc_${base57Fixture} is paired with ${posthog}`,
+        'phx_' + 'changeme'.repeat(6),
+        'phs_' + 'redacted'.repeat(6),
       ].join('\n'),
     },
     track: ['notes.txt', 'a.ts', 'tsconfig.json'],
