@@ -114,6 +114,38 @@ test('resource-budget builders avoid reading preview sources without an eligible
   }
 });
 
+test('the output-cap preview targets the OpenAI call through a receiver factory', async (context) => {
+  const source =
+    header +
+    [
+      'declare function makeClient(options: { name: string }): OpenAI;',
+      "makeClient({ name: 'test' }).responses.create({ model: 'm' });",
+      'declare const wrapper: { responses: { create(options: { name: string }): OpenAI } };',
+      "wrapper.responses.create({ name: 'test' }).responses.create({ model: 'm' });",
+    ].join('\n');
+  const root = tempProject(context, { 'main.ts': source });
+  await loadBuilders();
+  const findings = lint(source, files, { ruleOptions: () => ({ maxOutputTokens: 123 }) }).map((finding) => ({
+    ...finding,
+    file: path.join(root, 'main.ts'),
+  }));
+  attachSiteFixes(findings, { comments: false });
+
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [
+      [4, 1],
+      [6, 1],
+    ],
+  );
+  assert.equal(findings[0].fix?.requiresReview, true);
+  assert.match(
+    findings[0].fix?.changes[0]?.after ?? '',
+    /makeClient\(\{ name: 'test' \}\)\.responses\.create\(\{ model: 'm', max_output_tokens: 123 \}\)/,
+  );
+  assert.equal(findings[1].fix, undefined);
+});
+
 test('calls with a cap, unknown options or another receiver stay quiet', () => {
   assert.deepEqual(
     lint(

@@ -77,6 +77,7 @@ test('pg acquisition timeout fixes use an explicit project budget and require re
       'export const missingOption = new Client({ max: 2 });',
       'export const wrongBudget = new FixedBudgetPool({ kind: "fixed" });',
       'export const cast = new PgPool({ max: 2 } as { max: number });',
+      'export const wrappedZero = new PgPool({ connectionTimeoutMillis: 0 satisfies 0 });',
     ].join('\n'),
   });
   const engine = process.env.PERF_CHECK_TEST_NATIVE === '1' ? ['--engine', 'native'] : [];
@@ -95,6 +96,7 @@ test('pg acquisition timeout fixes use an explicit project budget and require re
       [12, 30],
       [13, 28],
       [14, 21],
+      [15, 28],
     ],
   );
   assert.ok(warnings.every(({ fix }) => !fix));

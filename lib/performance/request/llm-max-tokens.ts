@@ -33,15 +33,14 @@ function memberAccess(
   return name !== undefined && names.includes(name) ? access : undefined;
 }
 
-function openAiCapKey(call: CallExpression, context: PerformanceRuleContext): string | undefined {
+function outputCapTarget(call: CallExpression) {
   const callee = memberAccess(call.expression, ['create']);
   const resource = callee && memberAccess(callee.expression, ['completions', 'responses']);
   if (!resource) return;
   // The legacy `client.completions` resource takes only `max_tokens`, so the chat remedy would not apply.
   const chat = staticMemberName(resource) === 'completions';
   if (chat && !memberAccess(resource.expression, ['chat'])) return;
-  if (!context.isPackageType(resource, ['openai'], RESOURCE_TYPES)) return;
-  return chat ? 'max_completion_tokens' : 'max_output_tokens';
+  return { resource, key: chat ? 'max_completion_tokens' : 'max_output_tokens' };
 }
 
 // `undefined` and `void 0` are dropped on serialization and `null` is the API's "no limit", so none
@@ -78,8 +77,9 @@ function check(call: CallExpression, context: PerformanceRuleContext): void {
   const [firstArgument] = call.arguments;
   const options = unwrapExpression(firstArgument);
   if (!options || !ts.isObjectLiteralExpression(options) || !lacksOutputCap(options, context.checker)) return;
-  const outputCapKey = openAiCapKey(call, context);
-  if (!outputCapKey) return;
+  const target = outputCapTarget(call);
+  if (!target || !context.isPackageType(target.resource, ['openai'], RESOURCE_TYPES)) return;
+  const { key: outputCapKey } = target;
   const budget = context.ruleOption?.(RULE_ID, 'maxOutputTokens');
   const canReview =
     typeof budget === 'number' &&
@@ -95,4 +95,4 @@ function check(call: CallExpression, context: PerformanceRuleContext): void {
   );
 }
 
-export { check };
+export { check, outputCapTarget };

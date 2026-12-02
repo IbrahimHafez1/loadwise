@@ -6,7 +6,6 @@ import {
   replaceNode,
   ts,
 } from '../../performance/site-fixes/helpers.js';
-import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type { Finding, FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 
 const timeoutOption = 'connectionTimeoutMillis';
@@ -37,7 +36,7 @@ function poolTimeoutFix({ finding, node, text }: SiteFixInput): FixResult | unde
   let edit;
   if (existing) {
     if (matching.length !== 1 || !ts.isPropertyAssignment(existing)) return;
-    const value = unwrapExpression(existing.initializer);
+    const value = existing.initializer;
     if (!ts.isNumericLiteral(value) || Number(value.text) !== 0) return;
     edit = replaceNode(value, String(timeout));
   } else {

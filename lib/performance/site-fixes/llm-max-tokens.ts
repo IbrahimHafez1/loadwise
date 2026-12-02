@@ -1,5 +1,7 @@
 import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
+import { outputCapTarget } from '../request/llm-max-tokens.js';
 import { addProperty, ancestor, editableOptionsLiteral, hasCommentBetween, ts } from './helpers.js';
+import type { CallExpression, Node } from 'typescript';
 import type { Finding, FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 
 function previewBudget(finding: Finding) {
@@ -9,10 +11,25 @@ function previewBudget(finding: Finding) {
   if (key === 'max_completion_tokens' || key === 'max_output_tokens') return { budget, key };
 }
 
-function tokenBudget({ finding, node, text }: SiteFixInput): FixResult | undefined {
+function findOutputCapCall(node: Node, offset: number, key: string): CallExpression | undefined {
+  let match: CallExpression | undefined;
+  for (let call = ancestor(node, ts.isCallExpression); call; call = ancestor(call.parent, ts.isCallExpression)) {
+    const start = call.getStart();
+    if (start < offset) break;
+    if (start !== offset || outputCapTarget(call)?.key !== key) continue;
+    // Fluent chains can make two calls with the same shape share the report position.
+    if (match) return;
+    match = call;
+  }
+  return match;
+}
+
+function tokenBudget({ finding, node, sourceFile, text }: SiteFixInput): FixResult | undefined {
   const preview = previewBudget(finding);
-  if (!preview || !node || text === undefined) return;
-  const call = ancestor(node, ts.isCallExpression);
+  const { line, column } = finding;
+  if (!preview || !node || !sourceFile || text === undefined || line === undefined || column === undefined) return;
+  const offset = sourceFile.getPositionOfLineAndCharacter(line - 1, column - 1);
+  const call = findOutputCapCall(node, offset, preview.key);
   const options = editableOptionsLiteral(call?.arguments[0]);
   if (!options) return;
   if (
