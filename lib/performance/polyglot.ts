@@ -19,6 +19,7 @@ interface PolyglotScan {
   scannedFiles: number;
   skippedFiles: 0 | SkippedFile[];
   findings: PolyglotFinding[];
+  contextualFindingCount?: number;
 }
 
 // fs.promises.realpath is the JS implementation; only the native one keeps Windows casing.
@@ -278,6 +279,7 @@ async function scanPolyglot(
   paths: readonly string[],
   isIgnored?: IgnoreCheck,
   sourceExtensions: ReadonlySet<string> = extensions,
+  summarizeAdvisories = false,
 ): Promise<PolyglotScan> {
   if (!paths.length) throw new Error('Pass at least one source file or directory to polyglot.');
   const resolved = await resolveInputs(paths, sourceExtensions);
@@ -314,6 +316,7 @@ async function scanPolyglot(
     { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );
   const findings: PolyglotFinding[] = [];
+  const advisoryLocations = new Set<string>();
   const evidence = new Map<string, AstGrepMatch[]>();
   const scanned = new Set<string>();
   const skippedFiles: SkippedFile[] = [];
@@ -324,7 +327,11 @@ async function scanPolyglot(
     for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
       const match: AstGrepMatch = JSON.parse(line);
       const file = relativeToCwd(match.file);
-      if (!compatibilityMatch(match)) findings.push(finding(file, match));
+      if (summarizeAdvisories && requestBudgetReviewReasons.has(match.ruleId)) {
+        const { line: row, column } = match.range.start;
+        // Show each occurrence once when an explicit file is also inside a scanned directory.
+        advisoryLocations.add(`${file}\0${match.ruleId}\0${row}:${column}`);
+      } else if (!compatibilityMatch(match)) findings.push(finding(file, match));
       else {
         if (!evidence.has(file)) evidence.set(file, []);
         evidence.get(file)?.push(match);
@@ -366,7 +373,12 @@ async function scanPolyglot(
     throw error;
   }
   const unique = await finalizePolyglotFindings(binary, configPath, findings, evidence);
-  return { scannedFiles: scanned.size, skippedFiles: skippedFiles.length ? skippedFiles : 0, findings: unique };
+  return {
+    scannedFiles: scanned.size,
+    skippedFiles: skippedFiles.length ? skippedFiles : 0,
+    findings: unique,
+    ...(advisoryLocations.size && { contextualFindingCount: advisoryLocations.size }),
+  };
 }
 
 /** Run the ast-grep polyglot performance or reliability checks on the given files or directories. */
@@ -374,12 +386,14 @@ async function checkPolyglot(
   paths: readonly string[],
   pillar: keyof typeof configByPillar = 'performance',
   isIgnored?: IgnoreCheck,
+  summarizeAdvisories = false,
 ): Promise<PolyglotScan> {
   return scanPolyglot(
     configByPillar[pillar],
     paths,
     isIgnored,
     pillar === 'performance' ? performanceExtensions : extensions,
+    summarizeAdvisories,
   );
 }
 

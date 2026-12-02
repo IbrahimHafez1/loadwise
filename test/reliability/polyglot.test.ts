@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { checkPolyglot } from '../../lib/performance/polyglot.js';
+import { runPolyglot } from '../../lib/performance/cli.js';
 import { polyglotRules } from '../../lib/reliability/rule-ids.js';
 import type { FileMap } from '../types/project-files.js';
 import { tempProject } from '../shared/temp-project.js';
@@ -318,6 +319,13 @@ func unrelated(url string) {
 
 test('request timeout advisories ignore locally shadowed import bindings', nativeOnly, async (context) => {
   const directory = fixture(context, {
+    'module-shadowed.py': `import requests
+requests = {"cached": "value"}
+requests.get("cached")
+`,
+    'module-import.py': `import requests
+requests.get("https://example.test/")
+`,
     'shadowed.py': `import requests as req
 
 def annotated(req: object, url: str):
@@ -340,9 +348,40 @@ func rangeHandler(r *outbound.Request, clients []interface { Get(string) }) {
         outbound.Get("https://example.test/")
     }
 }
+func ifHandler(r *outbound.Request, client interface { Get(string) }) {
+    if outbound := client; outbound != nil {
+        outbound.Get("cached")
+    }
+}
 `,
   });
-  assert.deepEqual(await reliabilityIds(directory), []);
+  assert.deepEqual(await reliabilityIds(directory), ['module-import.py:2:python-requests-without-timeout']);
+});
+
+test('hidden request advisories count once without reopening the source for IDs', nativeOnly, async (context) => {
+  const requestsPerLine = 24;
+  const directory = fixture(context, {
+    'outbound.py': `import requests\n${'requests.get(url); '.repeat(requestsPerLine)}\n`,
+    'suppressed.py': 'import requests\nrequests.get(url)\n',
+    'policy.json': JSON.stringify({ ignore: ['suppressed.py'] }),
+  });
+  const file = path.join(directory, 'outbound.py');
+  const policy = path.join(directory, 'policy.json');
+  const output = context.mock.method(console, 'log', () => {});
+  const reads = context.mock.method(fs, 'readFileSync');
+  const args = [directory, file, '--json', '--loadwise-config', policy];
+
+  assert.equal(await runPolyglot(args, 'reliability'), 0);
+  const summary = JSON.parse(String(output.mock.calls[0]?.arguments[0]));
+  assert.deepEqual(summary.findings, []);
+  assert.equal(summary.contextualFindingCount, requestsPerLine);
+  assert.ok(!reads.mock.calls.some(({ arguments: [filename] }) => filename === file));
+
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 1);
+  const report = JSON.parse(String(output.mock.calls[1]?.arguments[0]));
+  assert.equal(report.contextualFindingCount, requestsPerLine);
+  assert.equal(report.findings.length, requestsPerLine);
+  assert.equal(new Set(report.findings.map(({ id }: { id: string }) => id)).size, requestsPerLine);
 });
 
 test('Java rule flags resources outside try-with-resources only', nativeOnly, async (context) => {

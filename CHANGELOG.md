@@ -6,10 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added
-
-- Opt in to advisory Python requests timeout and Go HTTP handler deadline findings with `loadwise rel polyglot --include-contextual`.
-
 ## [0.8.0] - 2026-12-02
 
 ### Added

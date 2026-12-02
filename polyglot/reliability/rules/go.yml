@@ -366,6 +366,14 @@ rule:
           has:
             kind: range_clause
             has: { field: left, has: { kind: identifier, pattern: $PKG } }
+    - not:
+        inside:
+          kind: if_statement
+          stopBy: { kind: function_declaration }
+          has:
+            field: initializer
+            kind: short_var_declaration
+            has: { field: left, has: { kind: identifier, pattern: $PKG } }
 constraints:
   PKG: { any: [{ kind: identifier }, { kind: package_identifier }] }
   METHOD: { regex: '^(Get|Post|PostForm)$' }
