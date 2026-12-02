@@ -1,4 +1,4 @@
-import { ts } from '../../performance/engine/compiler.js';
+import { isDefaultLibrary, ts } from '../../performance/engine/compiler.js';
 import type { Expression, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { SubjectTest } from '../types/condition-guards.js';
@@ -56,12 +56,88 @@ function onlyRegexCalls(declaration: VariableDeclaration) {
   return !escapes(declaration.getSourceFile());
 }
 
+const readOnlyMaps = new WeakMap<CheckerAdapter, WeakMap<VariableDeclaration, boolean>>();
+const portableFilenameKey = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
+const reservedWindowsName = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$)/i;
+
+function onlyMapReads(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
+  const statement = declaration.parent.parent;
+  if (!ts.isVariableStatement(statement) || !ts.isIdentifier(declaration.name)) return false;
+  if (statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) return false;
+  const scope = statement.parent;
+  if (!ts.isBlock(scope) && !(ts.isSourceFile(scope) && ts.isExternalModule(scope))) return false;
+  const { name } = declaration;
+  const binding = checker.getSymbolAtLocation(name);
+  if (!binding) return false;
+  let cache = readOnlyMaps.get(checker);
+  if (!cache) readOnlyMaps.set(checker, (cache = new WeakMap()));
+  const known = cache.get(declaration);
+  if (known !== undefined) return known;
+
+  function escapes(node: Node): boolean | undefined {
+    if (node !== name && ts.isIdentifier(node) && node.text === name.text) {
+      const parent = node.parent;
+      if (ts.isExportSpecifier(parent)) return true;
+      const symbol = ts.isShorthandPropertyAssignment(parent)
+        ? checker.getShorthandAssignmentValueSymbol(parent)
+        : checker.getSymbolAtLocation(node);
+      if (symbol === binding) {
+        return !(
+          ts.isPropertyAccessExpression(parent) &&
+          parent.expression === node &&
+          (parent.name.text === 'has' || parent.name.text === 'get') &&
+          ts.isCallExpression(parent.parent) &&
+          parent.parent.expression === parent
+        );
+      }
+    }
+    return ts.forEachChild(node, escapes);
+  }
+
+  const readOnly = !escapes(scope);
+  cache.set(declaration, readOnly);
+  return readOnly;
+}
+
+function finiteFilenameMap(receiver: Expression, checker: CheckerAdapter): boolean {
+  const declaration = ts.isIdentifier(receiver) ? constantOf(receiver, checker) : undefined;
+  const map = ts.skipOuterExpressions(declaration?.initializer ?? receiver);
+  if (!ts.isNewExpression(map) || map.arguments?.length !== 1) return false;
+  const constructor = ts.skipOuterExpressions(map.expression);
+  if (!ts.isIdentifier(constructor) || constructor.text !== 'Map') return false;
+  const declarations = checker.getSymbolAtLocation(constructor)?.declarations;
+  if (!declarations?.some((candidate) => isDefaultLibrary(checker, candidate.getSourceFile()))) return false;
+  const entries = ts.skipOuterExpressions(map.arguments[0]);
+  if (!ts.isArrayLiteralExpression(entries) || entries.elements.length === 0) return false;
+  return (
+    entries.elements.every((entry) => {
+      if (!ts.isArrayLiteralExpression(entry) || entry.elements.length !== 2) return false;
+      const [key, value] = entry.elements;
+      return (
+        ts.isStringLiteralLike(key) &&
+        portableFilenameKey.test(key.text) &&
+        !reservedWindowsName.test(key.text) &&
+        !ts.isSpreadElement(value) &&
+        !ts.isOmittedExpression(value)
+      );
+    }) &&
+    (!declaration || onlyMapReads(declaration, checker))
+  );
+}
+
 // Return undefined when a condition belongs to another guard family, such as an array allowlist.
 function filenameValidation(condition: Expression, isSubject: SubjectTest, checker: CheckerAdapter) {
   const match = ts.isIdentifier(condition) ? constantOf(condition, checker) : undefined;
   const call = match?.initializer ? ts.skipOuterExpressions(match.initializer) : condition;
   if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return;
   const { expression, name } = call.expression;
+  if (
+    name.text === 'has' &&
+    call.arguments.length === 1 &&
+    isSubject(call.arguments[0]) &&
+    finiteFilenameMap(ts.skipOuterExpressions(expression), checker)
+  )
+    return true;
   if (name.text !== 'test' && name.text !== 'exec') return;
   if (call.arguments.length !== 1 || !isSubject(call.arguments[0])) return false;
   const receiver = ts.skipOuterExpressions(expression);
