@@ -1,6 +1,6 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { walkNodes } from '../../reliability/walk.js';
-import { constInitializer, staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import { constInitializer, outermostExpression, staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { declaredTypeImport } from '../bindings.js';
 import { isExpressRegistration } from '../express-registration.js';
 import { isReassigned } from '../taint/guards.js';
@@ -108,16 +108,8 @@ function refersToResponse(identifier: Identifier, response: SymbolAdapter, check
   return false;
 }
 
-function outerExpression(node: Node): Node {
-  let expression = node;
-  while (ts.isOuterExpression(expression.parent) && expression.parent.expression === expression) {
-    expression = expression.parent;
-  }
-  return expression;
-}
-
 function readsStatusCode(identifier: Identifier): boolean {
-  const receiver = outerExpression(identifier);
+  const receiver = outermostExpression(identifier);
   const access = receiver.parent;
   if (
     (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) ||
@@ -125,7 +117,7 @@ function readsStatusCode(identifier: Identifier): boolean {
     staticMemberName(access) !== 'statusCode'
   )
     return false;
-  const target = outerExpression(access);
+  const target = outermostExpression(access);
   return !ts.isAssignmentTarget(target) && !ts.isDeleteExpression(target.parent);
 }
 
