@@ -51,7 +51,7 @@ const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --handoff] [di
   --handoff  Print a read-only Markdown brief for manual findings.
   --review   Save an applied fix report for a coding agent.
   --json   Print the preview or applied fix report as JSON.
-  --patch  Write a read-only Git patch. Compare to an apply with the same options and --no-format.
+  --patch  Write a read-only Git patch to redirected stdout. Compare to an apply with the same options and --no-format.
   --record-reversal  Save original text spanning the first and last edits for reversal.
   --reverse <run-id>  Preview undoing an opted-in run. Add --apply to confirm.
   --recipe <name|file.cjs>  With --all, use verified-private-types or a trusted local fix recipe.
@@ -155,6 +155,7 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
     throw new Error(
       '--patch is read-only and prints only a Git patch. Use it without --apply, --yes, --json, --handoff, or --review.',
     );
+  if (values.patch && process.stdout.isTTY) throw new Error('For --patch, redirect stdout to a file or pipe.');
   if (values.handoff && (applyAutomatic || values.all || values.recipe !== undefined))
     throw new Error('--handoff is read-only. Use it separately from --apply, --yes, --all and --recipe.');
   if (values.handoff && values.json)

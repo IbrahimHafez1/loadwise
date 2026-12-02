@@ -139,6 +139,7 @@ test('a recorded apply has private recovery evidence before the first project fi
   const directory = enableHistory(root);
   const finding: FixableFinding = {
     id: 'test',
+    checker: 'perf',
     ruleId: 'test-rule',
     message: 'Update the file',
     fix: { changes: [{ file: 'existing.txt', line: 1, before: 'original', after: 'updated' }] },
@@ -149,6 +150,17 @@ test('a recorded apply has private recovery evidence before the first project fi
       const [receipt] = fs.readdirSync(directory).filter((name) => name.endsWith('.json'));
       assert.ok(receipt, 'The recovery receipt must already be published');
       assert.equal(JSON.parse(fs.readFileSync(path.join(directory, receipt), 'utf8')).reversalState, 'applying');
+      for (const selection of [[], ['perf']]) {
+        const [run] = historyReport(root, selection).runs;
+        assert.equal(run.reversalState, 'applying');
+        assert.deepEqual(run.applied, []);
+        assert.deepEqual(
+          run.planned?.map(({ id }) => id),
+          [finding.id],
+        );
+        assert.equal(run.reversal, undefined);
+      }
+      assert.deepEqual(historyReport(root, ['maint']).runs, []);
       if (fs.readFileSync(existing, 'utf8') === 'original\n') {
         const runId = receipt.slice(0, -'.json'.length);
         assert.throws(() => runReverse({ directory: root, runId, apply: true, json: true }), /already in progress/);
@@ -159,6 +171,13 @@ test('a recorded apply has private recovery evidence before the first project fi
   const result = applyBulkFixes([finding], root, { recordReversal: true, verifyTypes: false });
   assert.equal(fs.readFileSync(existing, 'utf8'), 'updated\n');
   assert.ok(result.reversalId);
+  const [run] = historyReport(root, ['perf']).runs;
+  assert.equal(run.reversalState, 'applied');
+  assert.deepEqual(
+    run.applied?.map(({ id }) => id),
+    [finding.id],
+  );
+  assert.equal(run.planned, undefined);
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(directory, result.reversalId + '.json'), 'utf8')).reversalState,
     'applied',

@@ -15,7 +15,7 @@ import { withReversalLock } from './reversal-lock.js';
 import type { ReversalProof } from './fix-reversal-proof.js';
 import type { FileUpdate } from '../types/fix-run.js';
 
-type OutcomeGroup = 'applied' | 'manual' | 'pendingReview' | 'alreadyApplied' | 'failed';
+type OutcomeGroup = 'applied' | 'planned' | 'manual' | 'pendingReview' | 'alreadyApplied' | 'failed';
 type ReversalState = 'applying' | 'applied' | 'reversing' | 'reversed';
 
 /** A finding as a history receipt records it, with the checker that reported it. */
@@ -55,7 +55,7 @@ interface StoredEntry {
   [detail: string]: unknown;
 }
 
-/** A history record as stored on disk. */
+/** A history receipt and its public projection. */
 interface HistoryRecord {
   at?: string;
   directory?: string;
@@ -63,6 +63,7 @@ interface HistoryRecord {
   reversalId?: string;
   reversalState?: ReversalState;
   applied?: StoredEntry[];
+  planned?: StoredEntry[];
   manual?: StoredEntry[];
   pendingReview?: StoredEntry[];
   alreadyApplied?: StoredEntry[];
@@ -90,7 +91,7 @@ interface HistoryReport {
 
 const runFile = /^\d{13}-\d{20}-[0-9a-f-]{36}\.json$/;
 const reviewFile = /^\d{13}-\d{20}-[0-9a-f-]{36}\.review\.json$/;
-const outcomes: readonly OutcomeGroup[] = ['applied', 'manual', 'pendingReview', 'alreadyApplied', 'failed'];
+const outcomes: readonly OutcomeGroup[] = ['applied', 'planned', 'manual', 'pendingReview', 'alreadyApplied', 'failed'];
 
 function stateHome(): string {
   const home = os.homedir();
@@ -400,6 +401,7 @@ function readReversalReceipt(directory: string, runId: string) {
 function selectOutcomes(run: HistoryRecord, selected: ReadonlySet<string>): HistoryRecord | undefined {
   if (!selected.size) return run;
   for (const key of outcomes) {
+    if (key === 'planned' && !run.planned) continue;
     run[key] = (run[key] ?? []).filter(
       (finding: StoredEntry) => finding.checker !== undefined && selected.has(finding.checker),
     );
@@ -423,6 +425,10 @@ function* records(histories: readonly HistoryStorage[], pattern: RegExp): Genera
     if (runFile.test(name) && receipt.reversal) {
       delete receipt.reversal;
       receipt.reversalId = name.slice(0, -'.json'.length);
+      if (receipt.reversalState === 'applying' && receipt.applied) {
+        receipt.planned = receipt.applied;
+        receipt.applied = [];
+      }
     }
     yield receipt;
   }

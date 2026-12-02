@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { applyBulkFixes } from '../../lib/shared/fix.js';
+import { applyBulkFixes, runFix } from '../../lib/shared/fix.js';
 import { renderFixPatch } from '../../lib/shared/fix/fix-patch.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
@@ -41,6 +41,18 @@ function finding(file: string, line: number, before: string, after: string): Fix
     fix: { changes: [{ file, line, before, after }] },
   };
 }
+
+test('patch export requires stdout to be redirected away from a terminal', async (context) => {
+  const stdout = process.stdout;
+  const previous = Object.getOwnPropertyDescriptor(stdout, 'isTTY');
+  Object.defineProperty(stdout, 'isTTY', { configurable: true, value: true });
+  context.after(() => {
+    if (previous) Object.defineProperty(stdout, 'isTTY', previous);
+    else Reflect.deleteProperty(stdout, 'isTTY');
+  });
+  const { directory } = project(context, {});
+  await assert.rejects(runFix(['--patch', path.join(directory, 'missing')]), /redirect stdout to a file or pipe/);
+});
 
 test('patch export is read-only and reproduces scoped fixes byte-for-byte', (context) => {
   const files = {
