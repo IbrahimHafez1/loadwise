@@ -71,7 +71,7 @@ test('the staged Action can run prepare from both unbuilt and prebuilt checkouts
       fs.mkdirSync(bin, { recursive: true });
       fs.writeFileSync(path.join(bin, 'github-action.js'), '');
     }
-    const stage = spawnSync(process.execPath, [path.join(source, stageScript)], {
+    const stage = spawnSync(process.execPath, ['--experimental-strip-types', path.join(source, stageScript)], {
       env: { ...process.env, RUNNER_TEMP: temporary },
       encoding: 'utf8',
     });
