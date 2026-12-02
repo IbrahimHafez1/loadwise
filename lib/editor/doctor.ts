@@ -31,26 +31,35 @@ function configStatus(directory: string) {
 }
 
 function workspaceStatus(directory: string, selectors: readonly string[]) {
-  const { packages, withoutConfig } = discoverWorkspaces(directory);
   try {
-    return selectWorkspaces([...packages, ...withoutConfig], directory, selectors).map(
+    const { packages, withoutConfig } = discoverWorkspaces(directory);
+    const workspaces = selectWorkspaces([...packages, ...withoutConfig], directory, selectors).map(
       ({ name, directory: workspace }) => ({
         name,
         location: displayPath(directory, workspace),
         project: displayPath(directory, projectConfig(workspace)),
       }),
     );
+    return { workspaces };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('--workspace ')) {
       throw new Error('Invalid --workspace selector. Use a workspace package name or path within the project.');
     }
-    throw error;
+    return {
+      workspaces: [],
+      workspaceReason: 'Workspace configuration could not be read. Check the workspace manifests for errors.',
+    };
   }
 }
 
-export function nativeStatus(resolveExecutable: () => string = executable) {
+export function nativeStatus(
+  resolveExecutable: () => string = executable,
+  platform: NodeJS.Platform = process.platform,
+) {
   try {
-    if (fs.statSync(resolveExecutable(), { throwIfNoEntry: false })?.isFile()) {
+    const filename = resolveExecutable();
+    if (fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) {
+      if (platform !== 'win32') fs.accessSync(filename, fs.constants.X_OK);
       return { status: 'available' };
     }
   } catch {
@@ -58,7 +67,8 @@ export function nativeStatus(resolveExecutable: () => string = executable) {
   }
   return {
     status: 'unavailable',
-    reason: 'The optional native TypeScript binary is missing or incompatible. Run npm install --include=optional.',
+    reason:
+      'The optional native TypeScript binary is missing, incompatible, or cannot be executed. Run npm install --include=optional.',
   };
 }
 
@@ -112,13 +122,12 @@ export function runDoctor(args: readonly string[]): number {
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error('Expected a project directory.');
   }
-  const workspaces = workspaceStatus(directory, values.workspace);
   const report = {
     loadwise: packageManifest.version,
     node: process.versions.node,
     project: displayPath(directory, projectConfig(directory)),
     config: configStatus(directory),
-    workspaces,
+    ...workspaceStatus(directory, values.workspace),
     native: nativeStatus(),
     editor: editorStatus(values.editor),
   };
@@ -132,7 +141,8 @@ export function runDoctor(args: readonly string[]): number {
           `Project config  ${report.project ?? 'none at the project root'}`,
           `Loadwise config  ${report.config.file ?? report.config.reason ?? 'defaults'}`,
           `Checkers  ${report.config.checkers?.join(', ') ?? 'defaults'}`,
-          ...workspaces.map(
+          ...(report.workspaceReason ? [`Workspaces  ${report.workspaceReason}`] : []),
+          ...report.workspaces.map(
             ({ name, location, project }) => `Workspace  ${name} (${location})  ${project ?? 'no config'}`,
           ),
           `Native TypeScript  ${report.native.status}  ${report.native.reason ?? ''}`.trimEnd(),

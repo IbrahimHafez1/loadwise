@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { tempDirectory } from '../shared/temp-project.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 
@@ -69,4 +70,48 @@ test('editor doctor reports missing native binaries and stale extension versions
   assert.equal(extensionStatus('other.editor@1.2.3\r\nIbrahimHafez1.loadwise@0.6.2', '0.7.0').status, 'mismatch');
   assert.equal(extensionStatus('IbrahimHafez1.loadwise@0.7.0', '0.7.0').status, 'matching');
   assert.equal(extensionStatus('other.editor@1.2.3', '0.7.0').status, 'missing');
+});
+
+test('editor doctor reports malformed workspace manifests in path-free JSON and text', (context) => {
+  const directory = tempDirectory(context, 'loadwise-doctor-invalid-workspace-');
+  const workspace = path.join(directory, 'packages', 'application');
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.writeFileSync(path.join(directory, 'package.json'), '{"workspaces":["packages/*"]}');
+  fs.writeFileSync(path.join(workspace, 'package.json'), '{');
+
+  for (const format of [[], ['--json']]) {
+    const result = spawnSync(process.execPath, [cli, 'editor', 'doctor', directory, ...format], {
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    assert.doesNotMatch(result.stdout, /loadwise-doctor-invalid-workspace-/);
+    if (format.length) {
+      const report = JSON.parse(result.stdout);
+      assert.deepEqual(report.workspaces, []);
+      assert.match(report.workspaceReason, /workspace manifests/i);
+      assert.match(report.native.status, /^(available|unavailable)$/);
+    } else {
+      assert.match(result.stdout, /workspace manifests/i);
+    }
+  }
+});
+
+test('editor doctor checks POSIX execute access while preserving Windows behavior', async (context) => {
+  const { nativeStatus } = await import('../../lib/editor/doctor.js');
+  const resolve = () => process.execPath;
+  const access = context.mock.method(fs, 'accessSync', () => {
+    throw new Error('private/path/to/native/binary');
+  });
+
+  const denied = nativeStatus(resolve, 'linux');
+  assert.equal(denied.status, 'unavailable');
+  assert.doesNotMatch(JSON.stringify(denied), /private\/path/);
+  assert.deepEqual(access.mock.calls[0].arguments, [process.execPath, fs.constants.X_OK]);
+
+  assert.equal(nativeStatus(resolve, 'win32').status, 'available');
+  assert.equal(access.mock.callCount(), 1);
+  access.mock.mockImplementation(() => {});
+  assert.equal(nativeStatus(resolve, 'linux').status, 'available');
+  assert.equal(access.mock.callCount(), 2);
 });
