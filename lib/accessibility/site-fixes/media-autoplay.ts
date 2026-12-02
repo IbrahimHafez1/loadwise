@@ -5,8 +5,10 @@ import { checkMarkup, controlledAutoplayReview } from '../rules.js';
 import { markupDocument } from '../template-file.js';
 
 const htmlFile = /\.html?$/i;
-const autoplayAttribute = /autoplay(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?(?=[\s/>])/iy;
-const initializer = /\s*=/y;
+const autoplayAttribute =
+  /autoplay(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>`]+))?(?=[\t\n\f\r />])/iy;
+const initializer = /[\t\n\f\r ]*=/y;
+const maxPreviewCharacters = 4096;
 
 interface AutoplayOffset {
   lineStart: number;
@@ -68,10 +70,15 @@ function autoplayFix({ finding, text, load }: SiteFixInput): FixResult | undefin
   const target = autoplayOffsets(file, source, load).get(`${line}:${column}`);
   if (!target) return;
   const { lineStart, offset } = target;
+  // The shared preview renders complete touched lines. Bound their size before it materializes the hunk.
+  const limit = lineStart + maxPreviewCharacters;
+  const previewEnd = source.length <= limit ? source.length : source.lastIndexOf('\n', limit);
+  if (previewEnd <= offset) return;
   autoplayAttribute.lastIndex = offset;
   const token = autoplayAttribute.exec(source)?.[0];
   if (!token) return;
   const end = offset + token.length;
+  if (end > previewEnd) return;
   initializer.lastIndex = end;
   if (!token.includes('=') && initializer.test(source)) return;
   let start = offset;

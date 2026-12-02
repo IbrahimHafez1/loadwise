@@ -3,11 +3,19 @@ import type { MarkupDocument, MarkupElement } from './markup.js';
 import { finding, hasAttribute, isCertainlyHidden, isPossiblyHidden, mayPreventTabFocus } from './rule-utilities.js';
 import type { ElementRule, RuleContext } from './rules.js';
 
-function hasPageScripting(document: MarkupDocument): boolean {
-  if (!/<script(?=[\s/>])|\bon[a-z][\w-]*\s*=/i.test(document.text)) return false;
+const stylesheetToken = /(?:^|[\t\n\f\r ])stylesheet(?=$|[\t\n\f\r ])/i;
+
+function hasPageScriptingOrStyles(document: MarkupDocument): boolean {
+  if (!/<(?:script|style|link)(?=[\s/>])|\bon[a-z][\w-]*\s*=/i.test(document.text)) return false;
   for (const element of walkElements(document.roots)) {
+    if (element.tagName === 'link') {
+      const relation = staticAttributeText(element, 'rel');
+      // Attribute values retain character references, which could encode the stylesheet token.
+      if (relation && (relation.includes('&') || stylesheetToken.test(relation))) return true;
+    }
     if (
       element.tagName === 'script' ||
+      element.tagName === 'style' ||
       element.attributes.some(
         ({ name, value }) => name.startsWith('on') && (value.kind === 'dynamic' || value.text.trim()),
       )
@@ -100,4 +108,4 @@ const videoCaptionsReview: ElementRule = (element, context) => {
   ];
 };
 
-export { controlledAutoplayReview, hasPageScripting, mediaAutoplay, videoCaptionsReview };
+export { controlledAutoplayReview, hasPageScriptingOrStyles, mediaAutoplay, videoCaptionsReview };

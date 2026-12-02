@@ -91,3 +91,54 @@ test('autoplay previews preserve the unquoted source separator and recheck chang
   const changed = source + '<button onclick="updateClip()">Update</button>';
   assert.equal(autoplayBuilders[autoplay]({ finding: findings[0], text: changed, load }), undefined);
 });
+
+test('stylesheets defer contextual media findings and invalidate autoplay previews', () => {
+  const video = '<video controls autoplay src="talk.mp4"></video>';
+  const [finding] = checkTemplateFile('page.html', video);
+  const load = () => null;
+  assert.ok(autoplayBuilders[autoplay]({ finding, text: video, load }));
+  for (const stylesheet of [
+    '<style>video{display:none}</style>',
+    '<link href="player.css" rel="alternate STYLESHEET">',
+    '<link href="player.css" rel="style&#115;heet">',
+  ]) {
+    const source = video + stylesheet;
+    assert.deepEqual(checkTemplateFile('page.html', source), []);
+    assert.equal(autoplayBuilders[autoplay]({ finding, text: source, load }), undefined);
+  }
+  const ordinary = video + '<link rel="preload" href="talk.mp4"><!-- <style>video{display:none}</style> -->';
+  assert.deepEqual(
+    checkTemplateFile('page.html', ordinary).map(({ ruleId }) => ruleId),
+    [autoplay, captions],
+  );
+});
+
+test('autoplay preview removes the complete unquoted value containing NBSP', () => {
+  const source = '<audio controls src=sound.ogg autoplay=autoplay\u00a0extra></audio>';
+  const [finding] = checkTemplateFile('page.html', source);
+  const result = autoplayBuilders[autoplay]({ finding, text: source, load: () => null });
+  assert.ok(result?.edits);
+  const [edit] = result.edits;
+  assert.equal(
+    source.slice(0, edit.start) + edit.text + source.slice(edit.end),
+    '<audio controls src=sound.ogg></audio>',
+  );
+});
+
+test('long lines keep contextual findings without materializing oversized autoplay previews', () => {
+  const audio = '<audio controls src=sound.ogg autoplay></audio>';
+  const source = audio.repeat(100) + '\n' + audio;
+  const findings = checkTemplateFile('page.html', source);
+  const load = () => null;
+  assert.equal(findings.length, 101);
+  for (const finding of findings.slice(0, -1)) {
+    assert.ok(finding.contextualReason);
+    assert.equal(autoplayBuilders[autoplay]({ finding, text: source, load }), undefined);
+  }
+  assert.ok(autoplayBuilders[autoplay]({ finding: findings[100], text: source, load })?.edits);
+  const multiline = '<audio controls src=sound.ogg autoplay="\nenabled"></audio>';
+  const [multilineFinding] = checkTemplateFile('page.html', multiline);
+  assert.ok(autoplayBuilders[autoplay]({ finding: multilineFinding, text: multiline, load })?.edits);
+  const multilineLong = multiline + audio.repeat(100);
+  assert.equal(autoplayBuilders[autoplay]({ finding: multilineFinding, text: multilineLong, load }), undefined);
+});

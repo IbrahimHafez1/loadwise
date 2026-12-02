@@ -9,7 +9,7 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
-import { hasPageScripting, mediaAutoplay, videoCaptionsReview } from './media-rules.js';
+import { hasPageScriptingOrStyles, mediaAutoplay, videoCaptionsReview } from './media-rules.js';
 import {
   finding,
   hasAttribute,
@@ -612,7 +612,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
       document.standaloneHtml === true &&
       plainHtmlFile.test(document.file) &&
       !otherTemplates &&
-      !hasPageScripting(document),
+      !hasPageScriptingOrStyles(document),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
