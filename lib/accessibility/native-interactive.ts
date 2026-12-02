@@ -22,7 +22,11 @@ function isUncertainInteractiveMarkup(element: MarkupElement): boolean {
 }
 
 function isOutsideButtonNamingTree(element: MarkupElement): boolean {
-  return isPossiblyHidden(element) || staticAttributeText(element, 'inert') !== undefined;
+  return (
+    isPossiblyHidden(element) ||
+    staticAttributeText(element, 'inert') !== undefined ||
+    (element.tagName === 'dialog' && !hasAttribute(element, 'open'))
+  );
 }
 
 const buttonMissingName: ElementRule = (element, context) => {

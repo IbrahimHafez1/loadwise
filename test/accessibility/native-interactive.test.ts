@@ -89,6 +89,21 @@ test('Astro leaves button-name conclusions open without direct text evidence', (
   assert.equal(templateFindings('page.html', '<button></button>', missingName).length, 1);
 });
 
+test('button names are checked inside open dialogs while statically closed dialogs are skipped', () => {
+  assert.deepEqual(templateFindings('page.html', '<dialog><button></button></dialog>', missingName), []);
+  assert.equal(templateFindings('page.html', '<dialog open><button></button></dialog>', missingName).length, 1);
+  const jsx = `const view = <main>
+    <dialog><button /></dialog>
+    <dialog open={false}><button /></dialog>
+    <dialog open><button /></dialog>
+    <dialog open={dialogIsOpen}><button /></dialog>
+  </main>;`;
+  assert.deepEqual(
+    jsxFindings(jsx, missingName).map(({ line }) => line),
+    [4, 5],
+  );
+});
+
 test('native anchor and button nesting reports the inner tag and relates the outer tag', () => {
   for (const [source, column] of [
     ['<a href="/details"><button>Buy</button></a>', 20],
