@@ -102,6 +102,11 @@ function clearsArray(statement: Statement, binding: SymbolAdapter, checker: Chec
   if (!ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
   const left = ts.skipOuterExpressions(assignment.left);
   const right = ts.skipOuterExpressions(assignment.right);
+  if (ts.isIdentifier(left)) {
+    return (
+      checker.getSymbolAtLocation(left) === binding && ts.isArrayLiteralExpression(right) && !right.elements.length
+    );
+  }
   return (
     ts.isPropertyAccessExpression(left) &&
     left.name.text === 'length' &&
@@ -160,7 +165,12 @@ function breakCondition(statement: Statement): Expression | undefined {
 }
 
 // Limit the proof to an adjacent counter guard whose counter is initialized immediately before this loop.
-function breaksAfterSmallCount(statement: Statement, owner: WhileStatement, checker: CheckerAdapter): boolean {
+function breaksWithinCount(
+  statement: Statement,
+  owner: WhileStatement,
+  checker: CheckerAdapter,
+  iterationLimit: number,
+): boolean {
   const condition = breakCondition(statement);
   if (!condition || !ts.isBinaryExpression(condition)) return false;
   const increment = ts.skipOuterExpressions(condition.left);
@@ -176,14 +186,27 @@ function breaksAfterSmallCount(statement: Statement, owner: WhileStatement, chec
   const first = start + (ts.isPrefixUnaryExpression(increment) ? 1 : 0);
   switch (condition.operatorToken.kind) {
     case ts.SyntaxKind.GreaterThanToken:
-      return Math.max(1, threshold - first + 2) <= smallLiteralLimit;
+      return Math.max(1, threshold - first + 2) <= iterationLimit;
     case ts.SyntaxKind.GreaterThanEqualsToken:
-      return Math.max(1, threshold - first + 1) <= smallLiteralLimit;
+      return Math.max(1, threshold - first + 1) <= iterationLimit;
     case ts.SyntaxKind.EqualsEqualsEqualsToken:
-      return threshold >= first && threshold - first + 1 <= smallLiteralLimit;
+      return threshold >= first && threshold - first + 1 <= iterationLimit;
     default:
       return false;
   }
+}
+
+function hasSmallCounterGuard(
+  body: readonly Statement[],
+  shiftIndex: number,
+  owner: WhileStatement,
+  checker: CheckerAdapter,
+): boolean {
+  const before = body[shiftIndex - 1];
+  const after = body[shiftIndex + 1];
+  // A leading guard exits before the shift on its final iteration.
+  if (before && breaksWithinCount(before, owner, checker, smallLiteralLimit + 1)) return true;
+  return !!after && breaksWithinCount(after, owner, checker, smallLiteralLimit);
 }
 
 function checkArrayDrain(call: MethodCall, { checker, report }: PerformanceRuleContext): void {
@@ -204,8 +227,7 @@ function checkArrayDrain(call: MethodCall, { checker, report }: PerformanceRuleC
     return;
   const conditionReceiver = ts.skipOuterExpressions(length.expression);
   const array = checker.getSymbolAtLocation(receiver);
-  const nextIndex = body.indexOf(statement) + 1;
-  const next = body[nextIndex];
+  const shiftIndex = body.indexOf(statement);
   if (
     !ts.isIdentifier(conditionReceiver) ||
     !array ||
@@ -213,8 +235,8 @@ function checkArrayDrain(call: MethodCall, { checker, report }: PerformanceRuleC
     !couldBeUnbounded(receiver, length, checker) ||
     arraySizeBound(receiver, checker, 0, true) <= smallLiteralLimit ||
     isSmallLocalDrain(receiver, array, checker) ||
-    hasTerminalClear(body, nextIndex, array, checker) ||
-    (next && breaksAfterSmallCount(next, owner, checker))
+    hasTerminalClear(body, shiftIndex + 1, array, checker) ||
+    hasSmallCounterGuard(body, shiftIndex, owner, checker)
   )
     return;
   report(

@@ -137,3 +137,53 @@ test('a skipped terminal clear or a computed mutating call leaves the array unbo
     [4, 12],
   );
 });
+
+test('terminal empty-array replacement and adjacent leading counter guards bound FIFO shifts', () => {
+  const findings = lint(`
+    function replace(items: string[], other: string[], condition: boolean) {
+      while (items.length) {
+        const item = items.shift();
+        console.log(item);
+        items = [];
+      }
+      while (items.length) {
+        items.shift();
+        other = [];
+      }
+      while (items.length) {
+        const item = items.shift();
+        if (item) continue;
+        items = [];
+      }
+      let checked = 0;
+      while (items.length) {
+        if (++checked >= 2) break;
+        items.shift();
+      }
+      let visited = 0;
+      while (items.length) {
+        if (++visited >= 100) break;
+        items.shift();
+      }
+      let maybeVisited = 0;
+      while (items.length) {
+        if (condition) { if (++maybeVisited >= 2) break; }
+        items.shift();
+      }
+      let before = 0;
+      while (items.length) {
+        if (++before >= 9) break;
+        items.shift();
+      }
+      let after = 0;
+      while (items.length) {
+        items.shift();
+        if (++after >= 9) break;
+      }
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [9, 13, 25, 30, 39],
+  );
+});
