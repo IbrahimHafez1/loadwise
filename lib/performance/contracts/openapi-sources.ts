@@ -281,7 +281,10 @@ function resolveDocumentNode(
       document.unresolved(segments[0], reference);
       return { schema: undefined, segments };
     }
-    if (allowBoolean && Object.keys(siblingSchema).some((key) => !referenceMetadata.has(key))) {
+    if (
+      allowBoolean &&
+      Object.keys(siblingSchema).some((key) => !key.startsWith('x-') && !referenceMetadata.has(key))
+    ) {
       siblings.push({ schema: siblingSchema, segments, reference });
     }
     visit?.(schema, segments);

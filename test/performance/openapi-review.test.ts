@@ -80,7 +80,7 @@ test('schema bases from $id never fall back to the physical document location', 
 
 test('reference siblings constrain true schemas and withhold unmodelled intersections', () => {
   const next = contract({ type: 'string' }, {});
-  const previous = contract({ $ref: './base.json', type: 'string' }, {});
+  const previous = contract({ $ref: './base.json', type: 'string', 'x-internal': true }, {});
   const unresolved = new Set<string>();
   const options = {
     entryFile: 'openapi.json',
@@ -97,6 +97,19 @@ test('reference siblings constrain true schemas and withhold unmodelled intersec
     [],
   );
   assert.deepEqual([...unresolved], ['schema reference sibling constraints are unsupported']);
+});
+
+test('specification extensions leave referenced schema type comparisons intact', () => {
+  const document = contract({ $ref: './base.json', 'x-internal': true }, {});
+  const findings = compareOpenApi(document, document, {
+    entryFile: 'openapi.json',
+    readDocument: (side) => (side === 'old' ? '{"type":"number"}' : '{"type":"integer"}'),
+    onUnresolved: () => assert.fail('Expected the schema reference to resolve'),
+  });
+  assert.deepEqual(
+    findings.map(({ ruleId, file }) => [ruleId, file]),
+    [['api-type-changed', 'base.json']],
+  );
 });
 
 test('nullable OpenAPI 3.0 responses compare with their OpenAPI 3.1 equivalent', () => {
