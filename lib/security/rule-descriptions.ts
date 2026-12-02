@@ -78,7 +78,7 @@ const descriptionByRule = {
   'python-insecure-deserialization': 'pickle or marshal deserialization of untrusted data can execute arbitrary code.',
   'python-subprocess-shell-true':
     'subprocess with shell=True or os.system passes input through a shell, risking command injection.',
-  'python-unsafe-yaml-load': 'yaml.load without SafeLoader can construct arbitrary Python objects.',
+  'python-unsafe-yaml-load': 'yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.',
   'react-dangerously-set-inner-html': 'dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.',
   'reflected-xss-response': 'An HTML response reflects request data without recognized escaping.',
   'regex-catastrophic-backtracking':
