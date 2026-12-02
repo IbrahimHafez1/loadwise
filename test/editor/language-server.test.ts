@@ -959,6 +959,40 @@ test('manual scans wait for initial folder settings', async (context) => {
   }
 });
 
+for (const obsoleteWhen of ['superseded', 'removed'] as const) {
+  test(`manual scans stop waiting when pending folder settings are ${obsoleteWhen}`, async (context) => {
+    const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+    const initialSettings = Promise.withResolvers<unknown>();
+    const latestSettings = [{ enabled: false }];
+    let settingsRequests = 0;
+    const client = await startServer(context, workspace, {
+      configuration: () => (++settingsRequests === 1 ? initialSettings.promise : latestSettings),
+    });
+    await until(() => settingsRequests === 1, 'initial folder settings');
+    const scan = client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    try {
+      await client.request('textDocument/codeLens', { textDocument: { uri: fileUri(workspace, 'orders.ts') } });
+      if (obsoleteWhen === 'superseded') {
+        client.notify('workspace/didChangeConfiguration', { settings: null });
+        await until(() => settingsRequests === 2, 'replacement folder settings');
+      } else {
+        client.notify('workspace/didChangeWorkspaceFolders', {
+          event: { added: [], removed: [{ uri: workspace.uri, name: 'shop' }] },
+        });
+      }
+      const finished = await within(
+        scan.then(() => true),
+        2_000,
+      );
+      assert.equal(finished, true, 'the scan finished while the obsolete settings response was still pending');
+      assert.equal(runLog(workspace), '');
+    } finally {
+      initialSettings.resolve(latestSettings);
+      await scan.catch(() => {});
+    }
+  });
+}
+
 test('a dismissal menu cannot restore entries in a removed folder', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   seedOrders(workspace);
