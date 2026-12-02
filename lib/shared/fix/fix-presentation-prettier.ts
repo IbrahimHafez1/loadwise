@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { Node, SourceFile } from 'typescript';
 import { lineHunks, splitRows } from './fix-presentation-rows.js';
+import { formatBiome, projectBiome } from './fix-presentation-biome.js';
 import type {
   FormatFile,
   FormatOutput,
@@ -11,7 +12,7 @@ import type {
   TypeScript,
 } from '../types/fix-presentation.js';
 
-const missingPrettierNote = 'Install prettier in the project to format applied fixes.';
+const missingPrettierNote = 'Install prettier or configure and install Biome in the project to format applied fixes.';
 const scriptFile = /\.[cm]?[jt]sx?$/i;
 // Generous: a run formats every changed range of every touched file in one process.
 const formatTimeoutMs = 120_000;
@@ -184,7 +185,14 @@ async function formatInChild(
   };
   const results: { file: string; steps: string[] }[] = [];
   let loaded = false;
-  for (const { file, text, ranges } of files) {
+  for (const input of files) {
+    const { file, text, ranges } = input;
+    const biome = projectBiome(path.dirname(file));
+    if (biome) {
+      loaded = true;
+      results.push({ file, steps: [formatBiome(biome, input)] });
+      continue;
+    }
     const prettier = loadPrettier(file);
     const steps: string[] = [];
     results.push({ file, steps });

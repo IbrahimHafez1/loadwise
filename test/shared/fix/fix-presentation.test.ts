@@ -378,6 +378,56 @@ test('without Prettier in the project the applied text stays as written, with on
   assert.deepEqual(errors, [missingPrettierNote]);
 });
 
+test('Biome formatting respects package config, ignored files and unrelated rows', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-formatters-');
+  const biomeFolder = path.join(root, 'biome package');
+  const prettierFolder = path.join(root, 'prettier');
+  const shim = path.join(biomeFolder, 'node_modules', '@biomejs', 'biome', 'bin');
+  fs.mkdirSync(shim, { recursive: true });
+  fs.mkdirSync(prettierFolder);
+  installPrettier(prettierFolder);
+  fs.writeFileSync(path.join(biomeFolder, 'biome.json'), '{"formatter":{"enabled":true}}');
+  fs.writeFileSync(
+    path.join(shim, 'biome'),
+    [
+      'const fs = require("node:fs");',
+      'const args = process.argv.slice(2);',
+      'if (args.includes("--reporter=json")) {',
+      '  const skipped = args.at(-1).includes("ignored");',
+      '  console.log(JSON.stringify({ command: "format", summary: { changed: Number(!skipped), unchanged: 0, skipped: Number(skipped) }, diagnostics: [] }));',
+      '} else {',
+      '  const input = fs.readFileSync(0, "utf8");',
+      '  process.stdout.write(input.replace("untouched=1", "untouched = 1").replace("changed=2", "changed = 2"));',
+      '}',
+    ].join('\n'),
+  );
+  const changed = 'export const changed = 1;\n';
+  const updates = ['eligible.ts', 'ignored.ts', 'unsafe.ts'].map((name) => {
+    const file = path.join(biomeFolder, name);
+    const prefix = name === 'unsafe.ts' ? 'const untouched=1;\n' : '';
+    const before = prefix + changed;
+    const after = prefix + 'export const changed=2;\n';
+    fs.writeFileSync(file, before);
+    return { file, before, after, hunks: [{ key: name, row: Number(Boolean(prefix)), removed: 1, added: 1 }] };
+  });
+  const prettierFile = path.join(prettierFolder, 'with-prettier.ts');
+  const result = formatUpdates(root, [
+    ...updates,
+    {
+      file: prettierFile,
+      before: changed,
+      after: 'export const changed=2;\n',
+      hunks: [{ key: 'prettier', row: 0, removed: 1, added: 1 }],
+    },
+  ]);
+  assert.equal(result.texts.get(updates[0].file), 'export const changed = 2;\n');
+  assert.equal(result.texts.has(updates[1].file), false);
+  assert.equal(result.texts.has(updates[2].file), false);
+  assert.equal(result.texts.get(prettierFile), 'export const changed = 2;\n');
+  assert.equal(result.hunks.get('eligible.ts')?.after, 'export const changed = 2;');
+  assert.equal(fs.readFileSync(updates[0].file, 'utf8'), changed);
+});
+
 test('a later fix from the same scan moves past the rows an earlier write added', () => {
   const tracker = createWriteTracker();
   const file = path.resolve('tracked.ts');
