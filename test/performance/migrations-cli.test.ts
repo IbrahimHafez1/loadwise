@@ -55,11 +55,12 @@ describe('loadwise rel migrations', () => {
         'PRAGMA foreign_keys = OFF;',
         'BEGIN IMMEDIATE;',
         'CREATE TABLE [new items] (id INTEGER PRIMARY KEY, value TEXT);',
-        'INSERT INTO [new items] (id, value) SELECT id, value FROM "items";',
+        'INSERT INTO [new items] (id, value) SELECT * FROM "items";',
         'DROP TABLE "items";',
         'ALTER TABLE [new items] RENAME TO "items";',
         'PRAGMA foreign_key_check;',
         'COMMIT;',
+        'PRAGMA foreign_keys = ON;',
       ].join('\n'),
     );
     write(
@@ -95,24 +96,35 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite rebuilds need foreign keys disabled before the transaction and a direct column copy', (context) => {
+  test('SQLite rebuilds need a full copy and a complete foreign-key check sequence', (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-rebuild-');
     const cases = [
-      { name: 'enabled', before: ['PRAGMA foreign_keys = ON;'], inside: [], projection: 'value' },
-      { name: 'unknown', before: [], inside: [], projection: 'value' },
-      { name: 'inside', before: [], inside: ['PRAGMA foreign_keys = OFF;'], projection: 'value' },
+      { name: 'enabled', before: ["PRAGMA foreign_keys = 'ON';"] },
+      { name: 'unknown', before: [] },
+      { name: 'inside', before: [], inside: ['PRAGMA foreign_keys = OFF;'] },
       {
         name: 're-enabled',
         before: ['PRAGMA foreign_keys = OFF;', 'PRAGMA foreign_keys = ON;'],
-        inside: [],
-        projection: 'value',
       },
-      { name: 'literal', before: ['PRAGMA foreign_keys = OFF;'], inside: [], projection: 'NULL' },
-      { name: 'current-time', before: ['PRAGMA foreign_keys = OFF;'], inside: [], projection: 'CURRENT_TIMESTAMP' },
-      { name: 'disabled', before: ['PRAGMA foreign_keys = OFF;'], inside: [], projection: 'value' },
-      { name: 'quoted', before: ['PRAGMA foreign_keys(0);'], inside: [], projection: '"null"' },
+      { name: 'literal', projection: 'NULL' },
+      { name: 'current-time', projection: 'CURRENT_TIMESTAMP' },
+      { name: 'partial', projection: '"null"' },
+      { name: 'no-check', check: [] },
+      { name: 'scoped-check', check: ['PRAGMA foreign_key_check(original);'] },
+      { name: 'no-restoration', after: [] },
+      { name: 'restoration-inside', check: ['PRAGMA foreign_key_check;', 'PRAGMA foreign_keys = ON;'], after: [] },
+      { name: 'disabled' },
+      { name: 'quoted', before: ["PRAGMA foreign_keys('oFf');"], after: ["PRAGMA foreign_keys = 'ON';"] },
+      { name: 'numeric', before: ['PRAGMA foreign_keys(0);'] },
     ];
-    for (const { name, before, inside, projection } of cases) {
+    for (const {
+      name,
+      before = ['PRAGMA foreign_keys = OFF;'],
+      inside = [],
+      projection = '*',
+      check = ['PRAGMA foreign_key_check;'],
+      after = ['PRAGMA foreign_keys = ON;'],
+    } of cases) {
       write(
         root,
         `${name}.sql`,
@@ -124,7 +136,9 @@ describe('loadwise rel migrations', () => {
           `INSERT INTO replacement SELECT ${projection} FROM original;`,
           'DROP TABLE original;',
           'ALTER TABLE replacement RENAME TO original;',
+          ...check,
           'COMMIT;',
+          ...after,
         ].join('\n'),
       );
     }
@@ -133,10 +147,43 @@ describe('loadwise rel migrations', () => {
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
       findings.map(({ file, ruleId }) => [file, ruleId]).sort(),
-      ['current-time', 'enabled', 'inside', 'literal', 're-enabled', 'unknown'].map((name) => [
-        `${name}.sql`,
-        'migration-breaking-drop',
-      ]),
+      [
+        'current-time',
+        'enabled',
+        'inside',
+        'literal',
+        'no-check',
+        'no-restoration',
+        'partial',
+        're-enabled',
+        'restoration-inside',
+        'scoped-check',
+        'unknown',
+      ].map((name) => [`${name}.sql`, 'migration-breaking-drop']),
+    );
+  });
+
+  test('SQLite matches implicit creates to main-qualified drops and keeps other schemas separate', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-create-schema-');
+    write(
+      root,
+      'schemas.sql',
+      [
+        'CREATE TABLE scratch (id INTEGER);',
+        'DROP TABLE MAIN.scratch;',
+        'DROP TABLE scratch;',
+        'CREATE TABLE scoped (id INTEGER);',
+        'DROP TABLE temp.scoped;',
+        'DROP TABLE attached.scoped;',
+        'DROP TABLE main.scoped;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'schemas.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, ruleId }) => [line, ruleId]),
+      [3, 5, 6].map((line) => [line, 'migration-breaking-drop']),
     );
   });
 
@@ -200,10 +247,12 @@ describe('loadwise rel migrations', () => {
         'PRAGMA foreign_keys = OFF;',
         'BEGIN;',
         'CREATE TABLE backup (value TEXT UNIQUE ON /* keep migration readable */ CONFLICT IGNORE);',
-        'INSERT INTO backup SELECT value FROM original;',
+        'INSERT INTO backup SELECT * FROM original;',
         'DROP TABLE original;',
         'ALTER TABLE backup RENAME TO original;',
+        'PRAGMA foreign_key_check;',
         'COMMIT;',
+        'PRAGMA foreign_keys = ON;',
       ].join('\n'),
     );
     const result = migrations(root, '--dialect', 'sqlite', '--json', file);

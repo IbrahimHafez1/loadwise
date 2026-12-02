@@ -113,6 +113,22 @@ describe('migration discovery', () => {
     assert.equal(discoverMigrations(both, { dialect: 'mysql' }).files[0].dialect, 'mysql');
   });
 
+  test('a development-only SQLite driver does not mask a production migration dialect', (context) => {
+    for (const [driver, dialect] of [
+      ['pg', 'postgres'],
+      ['mysql2', 'mysql'],
+    ]) {
+      const root = project(context, {
+        'package.json': JSON.stringify({
+          dependencies: { [driver]: '1' },
+          devDependencies: { 'better-sqlite3': '12' },
+        }),
+        'migrations/1.sql': 'SELECT 1;',
+      });
+      assert.deepEqual(relative(root, discoverMigrations(root).files), [['migrations/1.sql', 'sql', dialect]]);
+    }
+  });
+
   test('explicit files and folders keep their framework', (context) => {
     const root = project(context, {
       'package.json': '{"dependencies":{"pg":"8"}}',

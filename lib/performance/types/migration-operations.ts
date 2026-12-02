@@ -118,10 +118,12 @@ export interface OperationInit extends OperationPosition {
   /** Offset of the statement in its raw query string; MySQL statements only. */
   statementStart?: number;
   statementKind?: string;
-  /** Source table of a SQLite INSERT SELECT that copies direct columns from every row. */
+  /** Source table of a SQLite INSERT SELECT that projects every source column and row. */
   sqliteCopyFrom?: { table: string; tableSchema?: string };
   /** Requested SQLite foreign-key enforcement outside a transaction. */
   sqliteForeignKeys?: 'enabled' | 'disabled' | 'unknown';
+  /** Schema targeted by an unscoped SQLite foreign_key_check pragma. */
+  sqliteForeignKeyCheck?: string;
   /** SQLite replacement table with a conflict algorithm that can skip or discard rows. */
   sqliteMayDiscardRows?: boolean;
   algorithm?: string | null;

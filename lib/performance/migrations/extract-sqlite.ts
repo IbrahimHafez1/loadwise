@@ -7,6 +7,7 @@ interface Token {
   offset: number;
   name?: string;
   word?: string;
+  literal?: string;
 }
 
 type StatementFields = Omit<OperationInit, 'file' | 'line' | 'column'>;
@@ -15,12 +16,15 @@ const identifierWord = /^[\p{L}_][\p{L}\p{N}_$]*$/u;
 const sqlTokens =
   /(--[^\r\n]*|\/\*[\s\S]*?\*\/|\s+)|("(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\])|('(?:[^']|'')*')|([\p{L}\p{N}_$]+)|([\s\S])/gu;
 const recognizedPragmas = new Set(['FOREIGN_KEYS', 'DEFER_FOREIGN_KEYS', 'FOREIGN_KEY_CHECK']);
-const projectionConstants = new Set(['NULL', 'TRUE', 'FALSE', 'CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_TIMESTAMP']);
 
 function sqlitePragma(tokens: Token[]): StatementFields | undefined {
   const nameIndex = tokens[2]?.text === '.' && tokens[1]?.name ? 3 : 1;
   const name = tokens[nameIndex]?.name?.toUpperCase();
   if (!name || !recognizedPragmas.has(name)) return;
+  if (name === 'FOREIGN_KEY_CHECK') {
+    const database = nameIndex === 1 ? 'main' : tokens[1].name;
+    return tokens.length === nameIndex + 1 ? { kind: 'other', sqliteForeignKeyCheck: database } : { kind: 'other' };
+  }
   if (name !== 'FOREIGN_KEYS' || tokens.length === nameIndex + 1) return { kind: 'other' };
 
   const operator = tokens[nameIndex + 1]?.text;
@@ -28,7 +32,7 @@ function sqlitePragma(tokens: Token[]): StatementFields | undefined {
   const value =
     (operator === '=' && tokens.length === nameIndex + 3) ||
     (operator === '(' && tokens[nameIndex + 3]?.text === ')' && tokens.length === nameIndex + 4)
-      ? (valueToken?.word ?? valueToken?.name?.toUpperCase())
+      ? (valueToken?.word ?? (valueToken?.name ?? valueToken?.literal)?.toUpperCase())
       : undefined;
   if (value && ['0', 'OFF', 'FALSE', 'NO'].includes(value)) return { kind: 'other', sqliteForeignKeys: 'disabled' };
   if (value && ['1', 'ON', 'TRUE', 'YES'].includes(value)) return { kind: 'other', sqliteForeignKeys: 'enabled' };
@@ -123,22 +127,9 @@ function sqliteCopy(tokens: Token[]): StatementFields {
   if (!target) return { kind: 'data' };
   const select = tokens[target.next]?.text === '(' ? afterColumns(tokens, target.next) : target.next;
   if (select === undefined || !keyword(tokens, select, 'SELECT')) return { kind: 'data' };
-  const from = tokens.findIndex((token, index) => index > select && token.word === 'FROM');
-  const projection = tokens.slice(select + 1, from);
-  // Direct columns or * only. Expressions, row filters, joins and other forms do not prove a complete row copy.
-  if (
-    from === -1 ||
-    !projection.length ||
-    projection.length % 2 !== 1 ||
-    !projection.every((token, index) =>
-      index % 2
-        ? token.text === ','
-        : token.text === '*' || (Boolean(token.name) && !projectionConstants.has(token.word ?? '')),
-    )
-  ) {
-    return { kind: 'data' };
-  }
-  const source = relation(tokens, from + 1);
+  // A named projection cannot establish that every source column survives the rebuild.
+  if (tokens[select + 1]?.text !== '*' || !keyword(tokens, select + 2, 'FROM')) return { kind: 'data' };
+  const source = relation(tokens, select + 3);
   if (!source || source.next !== tokens.length) return { kind: 'data' };
   return {
     kind: 'data',
@@ -215,7 +206,13 @@ function extractSqlite(sql: string, file: string, mapOffset: OffsetMapper): SqlE
       : rawWord && identifierWord.test(rawWord)
         ? rawWord
         : undefined;
-    tokens.push({ text, offset, name: literal ? undefined : name, word: rawWord?.toUpperCase() });
+    tokens.push({
+      text,
+      offset,
+      name,
+      word: rawWord?.toUpperCase(),
+      literal: literal?.slice(1, -1).replaceAll("''", "'"),
+    });
   }
   flush(sql.length);
   return { operations, statementCount: operations.length };

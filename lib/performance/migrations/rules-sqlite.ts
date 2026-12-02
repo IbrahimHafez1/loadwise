@@ -7,7 +7,7 @@ function objectKey({ table, tableSchema }: { table: string | null; tableSchema?:
 
 interface TransactionOutcome {
   rolledBack: boolean;
-  foreignKeysDisabled: boolean;
+  foreignKeyCheck?: { index: number; schema: string };
 }
 
 function transactionOutcomes(operations: MigrationOperation[]): Map<number, TransactionOutcome> {
@@ -25,7 +25,12 @@ function transactionOutcomes(operations: MigrationOperation[]): Map<number, Tran
     }
     if (operation.kind === 'transaction-begin') start = start === undefined ? index : undefined;
     if (operation.kind !== 'transaction-end' || start === undefined) return;
-    const outcome = { rolledBack: Boolean(operation.transactionRollback), foreignKeysDisabled };
+    const outcome: TransactionOutcome = { rolledBack: Boolean(operation.transactionRollback) };
+    const check = operations[index - 1].sqliteForeignKeyCheck;
+    const restoration = operations[index + 1];
+    if (foreignKeysDisabled && check && restoration?.sqliteForeignKeys === 'enabled' && !restoration.inTransaction) {
+      outcome.foreignKeyCheck = { index: index - 1, schema: check };
+    }
     for (let current = start + 1; current < index; current++) outcomes.set(current, outcome);
     start = undefined;
   });
@@ -79,7 +84,16 @@ function checkSqliteUnit({ operations }: MigrationUnit): MigrationFinding[] {
       .filter((name) => name !== undefined)
       .map((name) => quoteIdentifier(name, 'sqlite'))
       .join('.');
-    if (kind === 'drop-table' && outcome?.foreignKeysDisabled && copiesRowsBeforeSwap(operations, index)) return;
+    const check = outcome?.foreignKeyCheck;
+    if (
+      kind === 'drop-table' &&
+      check &&
+      check.index > index + 1 &&
+      tableKey(table, 'sqlite', check.schema) === tableKey(table, 'sqlite', tableSchema ?? 'main') &&
+      copiesRowsBeforeSwap(operations, index)
+    ) {
+      return;
+    }
     if (kind === 'drop-table' || kind === 'drop-column') {
       const target =
         kind === 'drop-table'
