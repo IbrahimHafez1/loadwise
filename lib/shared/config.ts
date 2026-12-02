@@ -268,6 +268,10 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     maintainability: config.maintainability,
     checkers: config.checkers,
     ruleOptions,
+    isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean {
+      const relativeFile = relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file));
+      return levelFor(ruleId, relativeFile) !== 'off';
+    },
     isRuleOffEverywhere(ruleId: string): boolean {
       return (
         cliOff.has(ruleId) ||

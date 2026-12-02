@@ -30,6 +30,7 @@ jobs:
       full-matrix: ${{ steps.scope.outputs.full-matrix }}
       macos: ${{ steps.scope.outputs.macos }}
       docs-only: ${{ steps.scope.outputs.docs-only }}
+      package-smoke: ${{ steps.scope.outputs.package-smoke }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +49,7 @@ jobs:
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
             echo "macos=true" >> "$GITHUB_OUTPUT"
             echo "serial=false" >> "$GITHUB_OUTPUT"
+            echo "package-smoke=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -80,6 +82,18 @@ jobs:
             echo "::notice::Documentation-only changes. Skipping native-engine checks."
           else
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # The npm package ships compiled runtime code as well as source assets.
+          if git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json npm-shrinkwrap.json .npmrc \
+            ':(top,glob)tsconfig*.json' scripts/pack-smoke.ts .github/workflows/check.yml \
+            bin/ lib/ plugin/ polyglot/ integrations/sublime/ integrations/zed/ schema/ examples/ \
+            docs/assets/cli-workflow.gif README.md LICENSE PERFORMANCE.md \
+            ':(glob)**/.npmignore' ':(glob)**/.gitignore'; then
+            echo "package-smoke=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No packaging inputs changed; skipping the package smoke test."
+          else
+            echo "package-smoke=true" >> "$GITHUB_OUTPUT"
           fi
 
           # Skip VSIX only for known non-package files. README.md is part of the npm inventory copied into the VSIX.
@@ -133,16 +147,8 @@ jobs:
       - id: build
         run: npm run build
       - name: Smoke-test the installed tarball
-        if: matrix.shard == 1
-        shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
-            git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json ':(top,glob)tsconfig*.json' \
-              scripts/pack-smoke.ts .github/workflows/check.yml bin/ lib/performance/vendor/ plugin/ polyglot/; then
-            echo "::notice::No packaging inputs changed; skipping the package smoke test."
-          else
-            node dist/scripts/pack-smoke.js
-          fi
+        if: matrix.shard == 1 && needs.lint.outputs.package-smoke == 'true'
+        run: node dist/scripts/pack-smoke.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
 
@@ -175,16 +181,8 @@ jobs:
       - id: build
         run: npm run build
       - name: Smoke-test the installed tarball
-        if: matrix.os == 'windows-latest' && matrix.shard == 1
-        shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
-            git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json ':(top,glob)tsconfig*.json' \
-              scripts/pack-smoke.ts .github/workflows/check.yml bin/ lib/performance/vendor/ plugin/ polyglot/; then
-            echo "::notice::No packaging inputs changed; skipping the package smoke test."
-          else
-            node dist/scripts/pack-smoke.js
-          fi
+        if: matrix.os == 'windows-latest' && matrix.shard == 1 && needs.lint.outputs.package-smoke == 'true'
+        run: node dist/scripts/pack-smoke.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
 
@@ -296,13 +294,8 @@ jobs:
         if: needs.lint.outputs.serial == 'true'
         run: npm run build
       - name: Smoke-test the installed tarball
-        if: needs.lint.outputs.serial == 'true'
-        run: |
-          if git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json ':(top,glob)tsconfig*.json'             scripts/pack-smoke.ts .github/workflows/check.yml bin/ lib/performance/vendor/ plugin/ polyglot/; then
-            echo "::notice::No packaging inputs changed; skipping the package smoke test."
-          else
-            node dist/scripts/pack-smoke.js
-          fi
+        if: needs.lint.outputs.serial == 'true' && needs.lint.outputs.package-smoke == 'true'
+        run: node dist/scripts/pack-smoke.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.lint.outputs.docs-only != 'true' }}
