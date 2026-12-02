@@ -123,7 +123,7 @@ Manifest repositories: 17
 
 ## rel
 
-78 rules: 14 measured, 3 thin, 61 unmeasured
+80 rules: 14 measured, 3 thin, 63 unmeasured
 
 | Rule                                  | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -133,6 +133,8 @@ Manifest repositories: 17
 | api-required-input                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | api-type-changed                      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | assignment-in-condition               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| async-array-predicate                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| async-promise-executor                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | async-route-unhandled-rejection       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | browser-not-closed                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | check-then-update-race                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
