@@ -145,14 +145,20 @@ function annotateUnit(
     applySavepoint(operation, savepoints, emptiedTables);
     operation.inTransaction = Boolean(inTransaction || explicitTransaction || operation.explicitTransaction);
     if (operation.changesSearchPath) forgetUnqualifiedTables(createdTables, emptiedTables, renamedIntoTables);
-    const key = tableKey(operation.table, dialect, operation.tableSchema);
-    // An unqualified CREATE TABLE targets main, while other unqualified references can resolve to temp.
+    // SQLite looks in temp first for unqualified references. An unqualified CREATE targets main.
+    const schema =
+      dialect === 'sqlite' &&
+      operation.tableSchema === undefined &&
+      operation.kind !== 'create-table' &&
+      createdTables.has(tableKey(operation.table, dialect, 'temp'))
+        ? 'temp'
+        : operation.tableSchema;
+    const key = tableKey(operation.table, dialect, schema);
     const implicitMainKey =
-      dialect === 'sqlite' && operation.tableSchema && key === tableKey(operation.table, dialect, 'main')
+      dialect === 'sqlite' && schema && key === tableKey(operation.table, dialect, 'main')
         ? tableKey(operation.table, dialect)
         : null;
-    const renamedKey =
-      operation.kind === 'rename-table' ? tableKey(operation.newName, dialect, operation.tableSchema) : null;
+    const renamedKey = operation.kind === 'rename-table' ? tableKey(operation.newName, dialect, schema) : null;
     if (operation.kind === 'create-table' && key && !operation.createIfAbsent) createdTables.add(key);
     operation.createdInSameUnit =
       key !== null && (createdTables.has(key) || (implicitMainKey !== null && createdTables.has(implicitMainKey)));
@@ -171,7 +177,7 @@ function annotateUnit(
     if (dialect === 'sqlite' && (operation.kind === 'drop-table' || operation.kind === 'rename-table')) {
       if (operation.kind === 'drop-table') createdTables.delete(key);
       if (implicitMainKey !== null) createdTables.delete(implicitMainKey);
-      if (operation.tableSchema === undefined) createdTables.delete(tableKey(operation.table, dialect, 'main'));
+      if (schema === undefined) createdTables.delete(tableKey(operation.table, dialect, 'main'));
     }
     // Inside a transaction the TRUNCATE lock is held, so the table stays empty for the rest of the
     // unit.

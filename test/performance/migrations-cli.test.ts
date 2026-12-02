@@ -187,6 +187,28 @@ describe('loadwise rel migrations', () => {
     );
   });
 
+  test('SQLite resolves unqualified changes to a tracked temp table before main', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-temp-shadow-');
+    write(
+      root,
+      'shadow.sql',
+      [
+        'CREATE TABLE temp.scratch (id INTEGER);',
+        'CREATE TABLE scratch (id INTEGER);',
+        'DROP TABLE scratch;',
+        'DROP TABLE main.scratch;',
+        'CREATE TABLE temp.entries (id INTEGER);',
+        'CREATE TABLE entries (id INTEGER);',
+        'ALTER TABLE entries RENAME TO moved_entries;',
+        'DROP TABLE main.entries;',
+        'DROP TABLE temp.moved_entries;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'shadow.sql');
+    assert.equal(result.code, 0, result.stdout || result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).findings, []);
+  });
+
   test('SQLite restores table identities on rollback and keeps changes after commit', (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-rollback-');
     const statements = [
