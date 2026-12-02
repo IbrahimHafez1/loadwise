@@ -202,15 +202,19 @@ test('SARIF attaches external CWE tags to mapped security rule descriptors only'
     'command-injection': '078',
     'dom-xss-sink': '079',
     'drizzle-sql-raw-dynamic': '089',
+    'knex-raw-dynamic-text': '089',
+    'ldap-filter-injection': '090',
     'mysql-dynamic-query-text': '089',
+    'open-redirect': '601',
     'path-traversal': '022',
     'pg-dynamic-query-text': '089',
     'reflected-xss-response': '079',
     'sequelize-dynamic-query-text': '089',
     'ssrf-request-url': '918',
     'typeorm-dynamic-query-text': '089',
+    'xml-external-entities': '611',
   };
-  const findings = [...Object.keys(expected), 'bcrypt-low-cost'].map((ruleId) => ({
+  const findings = [...Object.keys(expected), 'bcrypt-low-cost', 'ssrf-redirect-bypass'].map((ruleId) => ({
     file: 'app.ts',
     ruleId,
     message: 'Finding.',

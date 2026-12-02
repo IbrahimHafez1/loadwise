@@ -15,18 +15,22 @@ const sarifSchema = 'https://json.schemastore.org/sarif-2.1.0.json';
 const fingerprintKey = 'loadwise/findingId/v1';
 const sourceRootId = '%SRCROOT%';
 
-// MITRE CWE definitions: https://cwe.mitre.org/data/definitions/{22,78,79,89,918}.html
+// MITRE CWE definitions: https://cwe.mitre.org/data/definitions/{22,78,79,89,90,601,611,918}.html
 const securityCwe: ReadonlyMap<string, string> = new Map([
   ['command-injection', '078'],
   ['dom-xss-sink', '079'],
   ['drizzle-sql-raw-dynamic', '089'],
+  ['knex-raw-dynamic-text', '089'],
+  ['ldap-filter-injection', '090'],
   ['mysql-dynamic-query-text', '089'],
+  ['open-redirect', '601'],
   ['path-traversal', '022'],
   ['pg-dynamic-query-text', '089'],
   ['reflected-xss-response', '079'],
   ['sequelize-dynamic-query-text', '089'],
   ['ssrf-request-url', '918'],
   ['typeorm-dynamic-query-text', '089'],
+  ['xml-external-entities', '611'],
 ]);
 
 // Messages carry per-site detail, so a rule without a registered description is summarized by its
