@@ -21,6 +21,7 @@ export default {
   'password-hash-in-response': { needs: 'types' },
   'postmessage-missing-origin-check': { needs: 'syntax' },
   'prototype-pollution': { needs: 'import' },
+  'raw-content-disposition-filename': { needs: 'import' },
   'react-dangerously-set-inner-html': { needs: 'syntax' },
   'reflected-xss-response': { needs: 'syntax' },
   'secret-in-log': { needs: 'syntax' },
@@ -28,5 +29,6 @@ export default {
   'storage-object-public-acl': { needs: 'syntax' },
   'template-autoescape-disabled': { needs: 'import' },
   'vue-v-html-unsanitized': { needs: 'syntax' },
+  'webhook-body-without-verification': { needs: 'import' },
   'xml-external-entities': { needs: 'import' },
 };
