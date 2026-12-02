@@ -583,7 +583,7 @@ function templateDocument(
   { start = 0, end = text.length, observers }: { start?: number; end?: number; observers?: TemplateObservers } = {},
 ): MarkupDocument {
   const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length), undefined, observers).parse();
-  return { file, roots, text };
+  return { file, roots, text, standaloneHtml: dialect === 'html' };
 }
 
 /** Parse the selected SFC block until its matching end tag, using the markup parser's normal token boundaries. */

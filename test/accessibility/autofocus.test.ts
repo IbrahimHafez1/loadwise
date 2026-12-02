@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { checkTemplateFile } from './check-template-file.js';
+
+const ruleId = 'a11y-competing-autofocus';
+const search = '<input autofocus aria-label="Search">';
+const launch = '<button autofocus="false">Open</button>';
+
+function page(body: string, head = ''): string {
+  return `<!doctype html>\n<html lang="en"><head>${head}</head>\n<body>\n${body}\n</body></html>`;
+}
+
+function autofocusFindings(source: string, file = 'page.html') {
+  return checkTemplateFile(file, source).filter((finding) => finding.ruleId === ruleId);
+}
+
+test('competing static autofocus targets identify one pair per scope for review', () => {
+  const source = page(
+    [
+      search,
+      launch,
+      '<select autofocus aria-label="Category"></select>',
+      '<dialog open>',
+      search,
+      launch,
+      '</dialog>',
+    ].join('\n'),
+  );
+  const findings = autofocusFindings(source);
+  assert.deepEqual(
+    findings.map(({ ruleId, line, column, related }) => [ruleId, line, column, related]),
+    [
+      [ruleId, 5, 1, [{ file: 'page.html', line: 4, column: 1 }]],
+      [ruleId, 9, 1, [{ file: 'page.html', line: 8, column: 1 }]],
+    ],
+  );
+  assert.ok(findings.every(({ contextualReason, fix }) => contextualReason?.includes('initial focus') && !fix));
+});
+
+test('autofocus review defers fragments, managed focus, separate scopes and uncertain visibility', () => {
+  const controls = search + launch;
+  for (const source of [
+    controls,
+    page(search),
+    page(search + '<dialog open>' + launch + '</dialog>'),
+    page(search + '<dialog>' + controls + '</dialog>'),
+    page(search + '<div popover>' + controls + '</div>'),
+    page(search + '<div inert>' + launch + '</div>'),
+    page(search + '<div style="visibility:hidden">' + launch + '</div>'),
+    page(search + '<fieldset disabled>' + launch + '</fieldset>'),
+    page(search + '<input autofocus type="hidden">'),
+    page(search + '<noscript>' + launch + '</noscript>'),
+    page(search + '<input autofocus disabled aria-label="Blocked">'),
+    page(search + '<custom-wrapper>' + launch + '</custom-wrapper>'),
+    page(controls, '<script src="focus.js"></script>'),
+    page(controls + '<div onload="manageFocus()"></div>'),
+    page(controls, '<style>button{visibility:hidden}</style>'),
+    page(controls, '<link rel="STYLESHEET" href="focus.css">'),
+    page(controls + '{% include "layout.html" %}'),
+  ])
+    assert.deepEqual(autofocusFindings(source), [], source);
+  assert.deepEqual(autofocusFindings(page(controls), 'view.component.html'), []);
+  assert.deepEqual(autofocusFindings(`<template>${controls}</template>`, 'Page.vue'), []);
+});

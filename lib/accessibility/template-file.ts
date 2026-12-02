@@ -5,6 +5,7 @@ import { reviewMarkers } from '../performance/analysis/review-context.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { astroDocument } from './astro-template.js';
+import { competingAutofocusFindings } from './autofocus.js';
 import type { MarkupAttribute, MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
 import {
@@ -207,7 +208,10 @@ function analyzeTemplateFile(file: string, text: string): { findings: Finding[];
         : { findings: [], skipReason: 'Astro compiler could not parse the static template' };
     }
     const document = markupDocument(file, text);
-    return { findings: document ? withReviewedReasons(text, checkMarkup(document)) : [] };
+    if (!document) return { findings: [] };
+    const findings = checkMarkup(document);
+    for (const finding of competingAutofocusFindings(document)) findings.push(finding);
+    return { findings: withReviewedReasons(text, findings) };
   } catch (error) {
     if (error instanceof UnsupportedVuePreprocessorError) {
       return { findings: [], skipReason: error.message };
