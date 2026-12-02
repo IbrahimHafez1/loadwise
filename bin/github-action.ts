@@ -56,15 +56,16 @@ const nonFastForwardWarning = "Warning: the push's earlier commit is outside HEA
 type RequiredBase = 'base-sha override' | 'pull request base commit';
 
 function changedOnlyComparison(directory: string): { base: string } | { warning: string; requiredBase?: RequiredBase } {
-  const base = LOADWISE_BASE_SHA || eventBase();
-  if (typeof base !== 'string' || !base || /^0+$/.test(base)) return { warning: unavailableBaseWarning };
+  // The comparison is required by the selected event or input even if its commit cannot be read.
   const requiredBase: RequiredBase | undefined = LOADWISE_BASE_SHA
     ? 'base-sha override'
     : pullRequestEvent
       ? 'pull request base commit'
       : undefined;
   const unavailable = { warning: unavailableBaseWarning, requiredBase };
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(base)) return unavailable;
+  const base = LOADWISE_BASE_SHA || eventBase();
+  if (typeof base !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(base) || /^0+$/.test(base))
+    return unavailable;
   try {
     const commonAncestor = mergeBaseSince(base, directory).base;
     // Changed-since compares against the common ancestor, which can omit reintroduced files on a force push.

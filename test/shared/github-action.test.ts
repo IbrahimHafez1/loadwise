@@ -249,10 +249,37 @@ test('changed-only keeps unavailable pull request and explicit base contract com
     assert.match(result.stderr, /base-sha override.*changed-only scan is incomplete/);
   }
 
-  fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: '0'.repeat(40) } } }));
-  const missing = actionRun.run(options);
-  assert.equal(missing.outputs['exit-code'], '0');
-  assert.ok(missing.outputs['sarif-file']);
+  const zeroSha = '0'.repeat(40);
+  fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: zeroSha } } }));
+  const zeroBase = actionRun.run(options);
+  assert.deepEqual(zeroBase.outputs, { 'exit-code': '2' });
+  assert.match(zeroBase.stderr, /pull request base commit.*changed-only scan is incomplete/);
+
+  fs.writeFileSync(event, '{');
+  const badPayload = actionRun.run({ ...options, LOADWISE_FAIL_ON: 'all' });
+  assert.deepEqual(badPayload.outputs, { 'exit-code': '2' });
+  assert.match(badPayload.stderr, /pull request base commit.*changed-only scan is incomplete/);
+
+  const noPayload = actionRun.run({
+    ...options,
+    GITHUB_EVENT_NAME: 'pull_request_target',
+    GITHUB_EVENT_PATH: path.join(actionRun.directory, 'missing-event.json'),
+  });
+  assert.deepEqual(noPayload.outputs, { 'exit-code': '2' });
+  assert.match(noPayload.stderr, /pull request base commit.*changed-only scan is incomplete/);
+
+  const zeroOverride = actionRun.run({
+    ...options,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    LOADWISE_BASE_SHA: zeroSha,
+  });
+  assert.deepEqual(zeroOverride.outputs, { 'exit-code': '2' });
+  assert.match(zeroOverride.stderr, /base-sha override.*changed-only scan is incomplete/);
+
+  fs.writeFileSync(event, JSON.stringify({ before: zeroSha }));
+  const newBranch = actionRun.run({ ...options, GITHUB_EVENT_NAME: 'push' });
+  assert.equal(newBranch.outputs['exit-code'], '0');
+  assert.ok(newBranch.outputs['sarif-file']);
 });
 
 test('the action installs locked dependencies for its own source in a fresh runner directory', (context) => {

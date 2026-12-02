@@ -38,6 +38,6 @@ For `changed-only`, a pull request uses its base SHA, a push uses its `before` S
 
 An event-derived push base must be an ancestor of `HEAD`. Rollbacks and divergent force pushes fall back to a full source scan since a common ancestor can omit files reintroduced by the push. If you pass the previous tip as `base-sha` for such a push, the comparison starts at its common ancestor with `HEAD`.
 
-When Reliability is selected, an unusable base leaves the API contract comparison incomplete if `fail-on: contract` is set, a nonzero `base-sha` override was supplied, or a nonzero pull request base was supplied by the event and used. The action runs the full source scan and reports exit code 2 without uploading the incomplete SARIF report.
+When Reliability is selected, changed-only runs require a usable API comparison base for pull requests, explicit `base-sha` overrides, and any trigger using `fail-on: contract`. If the comparison is unavailable, the action runs the full source scan and reports exit code 2 without uploading incomplete SARIF. A new-branch push with an all-zero event base still uses the source-only fallback under the default or `all` threshold.
 
 The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.
