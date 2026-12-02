@@ -430,6 +430,75 @@ test('graphql-n-plus-one-resolver ignores delegated lookups without a parent-dep
   assert.equal(findingsFor(resolver, 'graphql-n-plus-one-resolver').length, 0);
 });
 
+test('graphql-n-plus-one-resolver follows a list parent key through short service hops', () => {
+  const resolver = `
+    import type { PrismaClient } from '@prisma/client';
+    declare function Resolver(type: () => unknown): ClassDecorator;
+    declare function Query(type: () => unknown): MethodDecorator;
+    declare function ResolveField(): MethodDecorator;
+    declare function Parent(): ParameterDecorator;
+    class Team { id!: string; }
+    class SingleTeam { id!: string; }
+    class Repository {
+      constructor(private readonly prisma: PrismaClient, private readonly cache: { findUnique(key: string): unknown }) {}
+      async read(key: string) {
+        return this.prisma.member.findUnique({ where: { teamId: key } });
+      }
+      readCached(key: string) { return this.cache.findUnique(key); }
+      unexecuted(key: string) { this.prisma.member.findUnique({ where: { teamId: key } }); }
+    }
+    class MemberService {
+      constructor(private readonly repository: Repository, private readonly loader: {load(key: string): Promise<unknown>}) {}
+      async findTeamRole(id: string) {
+        const key = id;
+        return this.repository.read(key);
+      }
+      async ignoredKey(id: string) {
+        return this.repository.read('global');
+      }
+      async cached(id: string) { return this.repository.readCached(id); }
+      async unexecuted(id: string) { this.repository.unexecuted(id); }
+      async name(id: string) { return id.toUpperCase(); }
+      async loaded(id: string) { return this.loader.load(id); }
+    }
+    @Resolver(() => Team)
+    class TeamsResolver {
+      constructor(private readonly service: MemberService) {}
+      @Query(() => [Team])
+      teams(): Team[] { return []; }
+      @ResolveField()
+      async role(@Parent() team: Team) {
+        return this.service.findTeamRole(team.id); // report
+      }
+      @ResolveField()
+      async globalRole(@Parent() team: Team) { return this.service.ignoredKey(team.id); }
+      @ResolveField()
+      async cached(@Parent() team: Team) { return this.service.cached(team.id); }
+      @ResolveField()
+      async unexecuted(@Parent() team: Team) { return this.service.unexecuted(team.id); }
+      @ResolveField()
+      async name(@Parent() team: Team) { return this.service.name(team.id); }
+      @ResolveField()
+      async loaded(@Parent() team: Team) { return this.service.loaded(team.id); }
+    }
+    @Resolver(() => SingleTeam)
+    class SingleTeamResolver {
+      constructor(private readonly service: MemberService) {}
+      @Query(() => SingleTeam)
+      team(): SingleTeam { return new SingleTeam(); }
+      @ResolveField()
+      async role(@Parent() team: SingleTeam) { return this.service.findTeamRole(team.id); }
+    }`;
+  const expected = resolver.split('\n').findIndex((line) => line.includes('// report')) + 1;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver', {
+      'node_modules/@prisma/client/index.d.ts':
+        'export interface MemberDelegate { findUnique(query: unknown): Promise<unknown> } export class PrismaClient { member: MemberDelegate }',
+    }).map(({ line }) => line),
+    [expected],
+  );
+});
+
 test('graphql-n-plus-one-resolver distinguishes collection deletes from delegated I/O', () => {
   const resolver = `const entries = new Map<string, string>();
 const seen = new Set<string>();
