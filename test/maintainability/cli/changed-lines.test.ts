@@ -352,6 +352,11 @@ test('100%-similarity renames trigger file-placement checks without reporting un
   const allowed = run(root, '--staged', '--fail-on=all', '--json');
   assert.equal(allowed.status, 0, allowed.stderr);
   assert.deepEqual(parseReport(allowed.stdout).findings, []);
+
+  git(root, 'commit', '-q', '-m', 'move to allowed');
+  const sinceAllowed = run(root, '--changed-since', 'HEAD~1', '--fail-on=all', '--json');
+  assert.equal(sinceAllowed.status, 0, sinceAllowed.stderr);
+  assert.deepEqual(parseReport(sinceAllowed.stdout).findings, []);
 });
 
 test('scoped changed-line scans work when diff.noprefix or diff.mnemonicPrefix is enabled', (context) => {
