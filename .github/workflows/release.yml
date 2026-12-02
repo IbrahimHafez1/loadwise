@@ -124,6 +124,39 @@ jobs:
           fi
           echo "Approve loadwise@${GITHUB_REF_NAME#v} at https://www.npmjs.com/package/loadwise to make it live." >> "$GITHUB_STEP_SUMMARY"
 
+  push-verification:
+    name: verify approved npm package from this run
+    needs: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Wait for the npm approval
+        run: |
+          until npm view "loadwise@${RELEASE_TAG#v}" version > /dev/null 2>&1; do
+            sleep 30
+          done
+      - name: Download the verified npm package from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-npm-package
+          path: ${{ runner.temp }}/release-package
+      - name: Verify the approved push package before finalizing
+        run: |
+          version="${RELEASE_TAG#v}"
+          npm view "loadwise@$version" --json > "$RUNNER_TEMP/npm-release.json"
+          node .github/scripts/verify-npm-release.mjs "$version" "$(git rev-parse HEAD)" \
+            "$RUNNER_TEMP/npm-release.json" "$RUNNER_TEMP/release-package/loadwise-$version.tgz"
+
   resume-verification:
     name: verify approved npm release
     if: github.event_name == 'workflow_dispatch'
@@ -183,9 +216,9 @@ jobs:
   # is approved: a rejected or unapproved stage never reaches either.
   github-release:
     name: GitHub release
-    needs: [release, resume-verification]
+    needs: [push-verification, resume-verification]
     if: >-
-      !cancelled() && (needs.release.result == 'success' || needs.resume-verification.result == 'success')
+      !cancelled() && (needs.push-verification.result == 'success' || needs.resume-verification.result == 'success')
     runs-on: ubuntu-latest
     concurrency:
       group: release-finalize-${{ inputs.release-tag || github.ref_name }}
@@ -193,17 +226,12 @@ jobs:
     permissions:
       actions: read
       contents: write
-    timeout-minutes: 120
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
-      - name: Wait for the npm approval
-        if: github.event_name == 'push'
-        run: |
-          until npm view "loadwise@${RELEASE_TAG#v}" version > /dev/null 2>&1; do
-            sleep 30
-          done
+          persist-credentials: false
       - name: Recheck the verified commit before finalizing
         env:
           VERIFIED_REF: ${{ github.event_name == 'push' && github.sha || needs.resume-verification.outputs.commit }}
@@ -212,19 +240,6 @@ jobs:
           expected=$(git rev-parse --verify --quiet --end-of-options "$VERIFIED_REF^{commit}")
           test "$(git rev-parse FETCH_HEAD^{commit})" = "$expected"
           test "$(git rev-parse HEAD)" = "$expected"
-      - name: Download the verified npm package from this run
-        if: github.event_name == 'push'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: verified-npm-package
-          path: ${{ runner.temp }}/release-package
-      - name: Verify the approved push package before finalizing
-        if: github.event_name == 'push'
-        run: |
-          version="${RELEASE_TAG#v}"
-          npm view "loadwise@$version" --json > "$RUNNER_TEMP/npm-release.json"
-          node .github/scripts/verify-npm-release.mjs "$version" "$(git rev-parse HEAD)" \
-            "$RUNNER_TEMP/npm-release.json" "$RUNNER_TEMP/release-package/loadwise-$version.tgz"
       - name: Download the verified editor packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -288,6 +303,8 @@ jobs:
       # Workflows pin the Action as `uses: IbrahimHafez1/loadwise@v0`, so a stable 0.x release moves that tag.
       - name: Move the v0 Action tag
         if: startsWith(env.RELEASE_TAG, 'v0.') && !contains(env.RELEASE_TAG, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --quiet --force --tags origin
           current=$(git rev-parse --quiet --verify refs/tags/v0 || true)
@@ -300,6 +317,7 @@ jobs:
           fi
           git tag -f v0
           # The lease fails the push if another job moved v0 after the fetch above.
+          gh auth setup-git
           git push --force-with-lease="refs/tags/v0:$current" origin refs/tags/v0
 
   sentry-release:
@@ -307,5 +325,6 @@ jobs:
     uses: ./.github/workflows/sentry-release.yml
     with:
       tag: ${{ inputs.release-tag || github.ref_name }}
+      upload-sourcemaps: true
     secrets:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}

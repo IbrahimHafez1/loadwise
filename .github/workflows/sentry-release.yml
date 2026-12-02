@@ -6,6 +6,9 @@ on:
       tag:
         type: string
         required: true
+      upload-sourcemaps:
+        type: boolean
+        default: false
     secrets:
       SENTRY_AUTH_TOKEN:
         required: true
@@ -60,7 +63,7 @@ jobs:
         run: node ../automation/.github/scripts/sentry-release.mjs
   build:
     needs: verify
-    if: github.event_name == 'push' && needs.verify.outputs.maps == 'true'
+    if: inputs.upload-sourcemaps && needs.verify.outputs.maps == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -68,8 +71,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
-      - name: Match this tag push to the verified npm commit
+      - name: Match the source tree to the verified npm commit
         env:
           PUBLISHED_COMMIT: ${{ needs.verify.outputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$PUBLISHED_COMMIT"

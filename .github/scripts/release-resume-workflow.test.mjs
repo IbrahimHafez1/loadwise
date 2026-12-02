@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const repository = fileURLToPath(new URL('../..', import.meta.url));
 const workflow = fs.readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8');
+const sentryWorkflow = fs.readFileSync(new URL('../workflows/sentry-release.yml', import.meta.url), 'utf8');
 const version = '0.7.0';
 const commit = 'a'.repeat(40);
 
@@ -40,6 +41,14 @@ function withFixture(context) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-release-resume-'));
   context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   return directory;
+}
+
+function workflowJob(source, name) {
+  const lines = source.split(/\r?\n/);
+  const start = lines.indexOf(`  ${name}:`);
+  assert.ok(start >= 0, `Missing workflow job: ${name}`);
+  const end = lines.findIndex((line, index) => index > start && /^ {2}\S.*:$/.test(line));
+  return lines.slice(start, end < 0 ? undefined : end).join('\n');
 }
 
 test('release resumption passes the original run query and filters as separate arguments', (context) => {
@@ -89,12 +98,12 @@ test('release resumption passes registry metadata and verified bytes to the real
 });
 
 test('tag checkout is verified after approval against either the push ref or the source run', () => {
-  const wait = workflow.indexOf('- name: Wait for the npm approval');
-  const guard = workflow.indexOf('- name: Recheck the verified commit before finalizing');
-  const download = workflow.indexOf('- name: Download the verified editor packages');
-  assert.ok(wait >= 0 && wait < guard && guard < download);
+  const finalizer = workflowJob(workflow, 'github-release');
+  const guard = finalizer.indexOf('- name: Recheck the verified commit before finalizing');
+  const download = finalizer.indexOf('- name: Download the verified editor packages');
+  assert.ok(guard >= 0 && guard < download);
   assert.match(
-    workflow.slice(guard, download),
+    finalizer.slice(guard, download),
     /VERIFIED_REF: \$\{\{ github\.event_name == 'push' && github\.sha \|\| needs\.resume-verification\.outputs\.commit \}\}/,
   );
   const pushedTagObject = 'b'.repeat(40);
@@ -135,10 +144,29 @@ test('tag pushes require exact registry bytes before GitHub release finalization
   const stubs = `npm() { echo '${metadata}'; }
     git() { if [[ $# == 2 && $1 == rev-parse && $2 == HEAD ]]; then echo '${commit}'; else return 1; fi; }`;
   const step = 'Verify the approved push package before finalizing';
-  const op = workflow.indexOf(`- name: ${step}`);
-  assert.ok(op > workflow.indexOf('- name: Recheck the verified commit before finalizing'));
-  assert.ok(op < workflow.indexOf('- name: Create GitHub Release'));
+  const verifier = workflowJob(workflow, 'push-verification');
+  const finalizer = workflowJob(workflow, 'github-release');
+  assert.match(verifier, /needs: release\n/);
+  assert.match(verifier, /permissions:\n      contents: read\n/);
+  assert.match(verifier, /persist-credentials: false/);
+  assert.ok(verifier.indexOf(`- name: ${step}`) > verifier.indexOf('- name: Wait for the npm approval'));
+  assert.match(finalizer, /needs: \[push-verification, resume-verification\]/);
+  assert.match(finalizer, /needs\.push-verification\.result == 'success'/);
+  assert.match(finalizer, /needs\.resume-verification\.result == 'success'/);
+  assert.doesNotMatch(finalizer, /npm view|verify-npm-release\.mjs/);
   runStep(step, stubs, { RUNNER_TEMP: runner });
   fs.writeFileSync(tarball, 'different published bytes');
   runStep(step, stubs, { RUNNER_TEMP: runner }, 1);
+});
+
+test('verified releases request Sentry source maps and standalone metadata backfills do not', () => {
+  const sentryRelease = workflowJob(workflow, 'sentry-release');
+  assert.match(sentryRelease, /needs: github-release/);
+  assert.match(sentryRelease, /upload-sourcemaps: true/);
+  assert.match(sentryWorkflow, /upload-sourcemaps:\n        type: boolean\n        default: false/);
+  assert.doesNotMatch(sentryWorkflow.split('  workflow_dispatch:')[1].split('permissions:')[0], /upload-sourcemaps/);
+  const build = workflowJob(sentryWorkflow, 'build');
+  assert.match(build, /if: inputs\.upload-sourcemaps && needs\.verify\.outputs\.maps == 'true'/);
+  assert.match(build, /ref: \$\{\{ needs\.verify\.outputs\.commit \}\}/);
+  assert.match(build, /persist-credentials: false/);
 });
