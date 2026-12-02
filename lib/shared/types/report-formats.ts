@@ -23,6 +23,7 @@ export interface ReportEntry {
   root: string;
   repositoryDirectory?: string;
   report: FormatReport | null | undefined;
+  coverage?: 'not-applicable' | 'incomplete';
 }
 
 /** A report entry whose checker ran. */

@@ -28,6 +28,38 @@ inputs:
   annotations:
     description: Set to true to print findings as workflow annotations on the pull request.
     default: 'true'
+  config:
+    description: Loadwise config file relative to the scan directory.
+    default: ''
+  baseline:
+    description: Existing baseline file relative to the scan directory.
+    default: ''
+  workspaces:
+    description: Workspace names or paths, one per line.
+    default: ''
+  skip:
+    description: Comma-separated checkers to skip.
+    default: ''
+  min-impact:
+    description: Minimum impact passed to --min-impact.
+    default: ''
+  ignore:
+    description: Loadwise rule IDs to ignore, one per line.
+    default: ''
+  include-contextual:
+    description: Set to true to include contextual findings.
+    default: 'false'
+  online:
+    description: Set to true to opt in to online dependency checks.
+    default: 'false'
+
+outputs:
+  exit-code:
+    description: Loadwise check exit code, when the scan produces one.
+    value: ${{ steps.loadwise.outputs.exit-code }}
+  sarif-file:
+    description: Local SARIF path when upload is enabled and the scan produces a usable report.
+    value: ${{ steps.loadwise.outputs.sarif-file }}
 
 runs:
   using: composite
@@ -50,25 +82,33 @@ runs:
         LOADWISE_FAIL_ON: ${{ inputs.fail-on }}
         LOADWISE_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
         LOADWISE_ANNOTATIONS: ${{ inputs.annotations }}
+        LOADWISE_CONFIG: ${{ inputs.config }}
+        LOADWISE_BASELINE: ${{ inputs.baseline }}
+        LOADWISE_WORKSPACES: ${{ inputs.workspaces }}
+        LOADWISE_SKIP: ${{ inputs.skip }}
+        LOADWISE_MIN_IMPACT: ${{ inputs.min-impact }}
+        LOADWISE_IGNORE: ${{ inputs.ignore }}
+        LOADWISE_INCLUDE_CONTEXTUAL: ${{ inputs.include-contextual }}
+        LOADWISE_ONLINE: ${{ inputs.online }}
       run: |
         stage_script="$LOADWISE_ACTION_PATH/dist/scripts/stage-action.js"
         if [ ! -f "$stage_script" ]; then stage_script="$LOADWISE_ACTION_PATH/scripts/stage-action.ts"; fi
         runtime=$(node "$stage_script")
         npm --prefix "$runtime" ci --omit=dev --include=optional --no-audit --no-fund
         if [ ! -f "$runtime/dist/bin/github-action.js" ]; then
-          node "$runtime/node_modules/typescript/bin/tsc" -p "$runtime/tsconfig.json" --noCheck
+          node "$runtime/node_modules/typescript/bin/tsc" -p "$runtime/tsconfig.action.json" --noCheck
         fi
         node "$runtime/dist/bin/github-action.js"
 
     - name: Upload SARIF
-      if: ${{ always() && steps.loadwise.outputs.sarif-file != '' }}
+      if: ${{ !cancelled() && steps.loadwise.outcome == 'success' && steps.loadwise.outputs.sarif-file != '' }}
       uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: ${{ steps.loadwise.outputs.sarif-file }}
 
     - name: Apply loadwise exit code
-      if: ${{ always() && steps.loadwise.outputs.exit-code != '0' }}
+      if: ${{ !cancelled() && steps.loadwise.outcome == 'success' && steps.loadwise.outputs.exit-code != '' && steps.loadwise.outputs.exit-code != '0' }}
       shell: bash
       env:
         LOADWISE_EXIT_CODE: ${{ steps.loadwise.outputs.exit-code }}
-      run: exit "${LOADWISE_EXIT_CODE:-1}"
+      run: exit "$LOADWISE_EXIT_CODE"

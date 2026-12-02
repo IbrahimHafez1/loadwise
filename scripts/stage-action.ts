@@ -2,33 +2,29 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-interface PackageManifest {
-  files: string[];
-}
-
 // Node runs this file as .ts straight from an unbuilt Action checkout, where no compiled module
 // exists to import, so it finds the package root itself: above scripts/ as .ts, above
 // dist/scripts/ once compiled.
 const source = path.resolve(import.meta.dirname, import.meta.filename.endsWith('.ts') ? '..' : '../..');
-const { files }: PackageManifest = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
 const runtime = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'loadwise-runtime-'));
 const prebuilt = fs.existsSync(path.join(source, 'dist/bin/github-action.js'));
-const compiledPrefix = 'dist/';
-
-// A prebuilt checkout ships its `files` as they are. An unbuilt one copies the sources each dist/
-// entry compiles from, plus tsconfig.json, so the Action can compile them into the runtime's dist/.
-const runtimeEntries = new Set([
+// Keep the Action's runtime independent of npm's publish inventory. The prebuilt CLI still uses
+// the root-level vendor compiler and YAML/schema assets.
+const runtimeEntries = [
   'package.json',
   'package-lock.json',
-  ...(prebuilt ? [] : ['tsconfig.json']),
-  ...files.map((entry) => (prebuilt || !entry.startsWith(compiledPrefix) ? entry : entry.slice(compiledPrefix.length))),
-]);
+  'polyglot',
+  'schema',
+  ...(prebuilt
+    ? ['dist/bin', 'dist/lib', 'dist/polyglot', 'lib/performance/vendor']
+    : ['bin', 'lib', 'tsconfig.json', 'tsconfig.action.json']),
+];
 for (const entry of runtimeEntries) {
   const origin = path.join(source, entry);
   if (!fs.existsSync(origin)) continue;
   const destination = path.join(runtime, entry);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.cpSync(origin, destination, { recursive: true });
+  fs.cpSync(origin, destination, { recursive: true, filter: (entry) => !entry.endsWith('.map') });
 }
 
 console.log(runtime);

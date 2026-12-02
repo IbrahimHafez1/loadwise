@@ -473,6 +473,7 @@ async function runCheck(
         root: pillar.findingRoot(directory),
         repositoryDirectory: directory,
         report: parsedReports[index],
+        coverage: coverage[pillar.jsonKey]?.status,
       }));
       const output = formatReports(format, entries);
       if (output) console.log(output);
