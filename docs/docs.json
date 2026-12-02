@@ -223,6 +223,7 @@
                   "rules/reliability/crlf-unsafe-line-split",
                   "rules/reliability/csharp-async-void",
                   "rules/reliability/csharp-disposable-without-using",
+                  "rules/reliability/db-pool-client-not-released",
                   "rules/reliability/discarded-error-result",
                   "rules/reliability/drizzle-unfiltered-write",
                   "rules/reliability/drizzle-write-preflight",
@@ -244,6 +245,8 @@
                   "rules/reliability/next-server-env-in-client",
                   "rules/reliability/parse-failure-resets-file",
                   "rules/reliability/payment-missing-idempotency-key",
+                  "rules/reliability/pg-advisory-lock-session",
+                  "rules/reliability/pg-listen-session",
                   "rules/reliability/pg-transaction-on-pool",
                   "rules/reliability/pool-without-connection-timeout",
                   "rules/reliability/prisma-dependent-writes",
@@ -380,6 +383,7 @@
                   "rules/security/jwt-verify-without-algorithms",
                   "rules/security/jwt-weak-secret-literal",
                   "rules/security/knex-raw-dynamic-text",
+                  "rules/security/ldap-filter-injection",
                   "rules/security/mass-assignment",
                   "rules/security/mysql-dynamic-query-text",
                   "rules/security/nest-validation-without-whitelist",
@@ -691,6 +695,10 @@
     {
       "source": "/rules/db-missing-index",
       "destination": "/rules/performance/db-missing-index"
+    },
+    {
+      "source": "/rules/db-pool-client-not-released",
+      "destination": "/rules/reliability/db-pool-client-not-released"
     },
     {
       "source": "/rules/db-seq-scan-heavy-table",
@@ -1045,6 +1053,10 @@
       "destination": "/rules/maintainability/large-module"
     },
     {
+      "source": "/rules/ldap-filter-injection",
+      "destination": "/rules/security/ldap-filter-injection"
+    },
+    {
       "source": "/rules/list-count-per-request",
       "destination": "/rules/performance/list-count-per-request"
     },
@@ -1257,6 +1269,10 @@
       "destination": "/rules/reliability/payment-missing-idempotency-key"
     },
     {
+      "source": "/rules/pg-advisory-lock-session",
+      "destination": "/rules/reliability/pg-advisory-lock-session"
+    },
+    {
       "source": "/rules/pg-count-materialization",
       "destination": "/rules/performance/pg-count-materialization"
     },
@@ -1279,6 +1295,10 @@
     {
       "source": "/rules/pg-first-materialization",
       "destination": "/rules/performance/pg-first-materialization"
+    },
+    {
+      "source": "/rules/pg-listen-session",
+      "destination": "/rules/reliability/pg-listen-session"
     },
     {
       "source": "/rules/pg-query-in-loop",

@@ -251,3 +251,104 @@ test('a page bound from a batch transaction gets its counts merged right after t
   );
   assert.ok(secondElement.fix, 'a named binding at the matching position is enough');
 });
+
+test('prisma-distinct-in-memory checks the resolved Prisma schema primary key', (context) => {
+  const customPkSchema = `model User {
+  accountKey String @id
+  id         Int
+  team       String
+}
+model Membership {
+  orgId  String
+  userId String
+  role   String
+  @@id([orgId, userId])
+}
+`;
+  const { findings } = scanWithFixes(context, {
+    ...files,
+    'package.json': '{}',
+    'prisma/schema.prisma': customPkSchema,
+    'node_modules/.prisma/client/index.d.ts': `export interface UserDelegate {
+      findMany(args?: { distinct?: string | string[] }): Promise<unknown[]>;
+      groupBy(args: unknown): Promise<unknown[]>;
+    }
+    export interface MembershipDelegate {
+      findMany(args?: { distinct?: string | string[] }): Promise<unknown[]>;
+      groupBy(args: unknown): Promise<unknown[]>;
+    }
+    export declare class PrismaClient {
+      user: UserDelegate;
+      membership: MembershipDelegate;
+    }`,
+    'main.ts': `${header}async function read(db: PrismaClient) {
+      await db.user.findMany({ distinct: ['accountKey'] });
+      await db.user.findMany({ distinct: ['id'] });
+      await db.user.findMany({ distinct: ['team'] });
+      await db.membership.findMany({ distinct: ['orgId'] });
+      await db.membership.findMany({ distinct: ['orgId', 'userId'] });
+    }`,
+  });
+  const distinct = findings.filter((item) => item.ruleId === 'prisma-distinct-in-memory');
+  assert.deepEqual(
+    distinct.map((item) => item.line),
+    [4, 5, 6],
+  );
+});
+
+test('prisma-distinct-in-memory ignores key attributes inside schema comments', (context) => {
+  const { findings } = scanWithFixes(context, {
+    ...files,
+    'package.json': '{}',
+    'prisma/schema.prisma': `model User {
+  label String // @id identifies the next field
+  id    Int @id
+}
+`,
+    'node_modules/.prisma/client/index.d.ts': `export interface UserDelegate {
+      findMany(args?: { distinct?: string | string[] }): Promise<unknown[]>;
+      groupBy(args: unknown): Promise<unknown[]>;
+    }
+    export declare class PrismaClient {
+      user: UserDelegate;
+    }`,
+    'main.ts': `${header}async function read(db: PrismaClient) {
+      await db.user.findMany({ distinct: ['id'] });
+      await db.user.findMany({ distinct: ['label'] });
+    }`,
+  });
+  const distinct = findings.filter((item) => item.ruleId === 'prisma-distinct-in-memory');
+  assert.deepEqual(
+    distinct.map((item) => item.line),
+    [4],
+  );
+});
+
+test('prisma-distinct-in-memory splits compound keys only at top-level commas', (context) => {
+  const { findings } = scanWithFixes(context, {
+    ...files,
+    'package.json': '{}',
+    'prisma/schema.prisma': `model User {
+  id   Int
+  team String
+  @@id([id(length: 100, sort: Desc), team(length: 10)])
+}
+`,
+    'node_modules/.prisma/client/index.d.ts': `export interface UserDelegate {
+      findMany(args?: { distinct?: string | string[] }): Promise<unknown[]>;
+      groupBy(args: unknown): Promise<unknown[]>;
+    }
+    export declare class PrismaClient {
+      user: UserDelegate;
+    }`,
+    'main.ts': `${header}async function read(db: PrismaClient) {
+      await db.user.findMany({ distinct: ['id', 'team'] });
+      await db.user.findMany({ distinct: ['id'] });
+    }`,
+  });
+  const distinct = findings.filter((item) => item.ruleId === 'prisma-distinct-in-memory');
+  assert.deepEqual(
+    distinct.map((item) => item.line),
+    [4],
+  );
+});

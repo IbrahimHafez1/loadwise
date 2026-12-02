@@ -2,7 +2,6 @@
 // values.
 import { ts } from '../../performance/engine/compiler.js';
 import { fieldWritesTo } from '../taint/guards.js';
-import type { FieldWrite } from '../taint/guards.js';
 import type {
   CallExpression,
   Expression,
@@ -99,11 +98,15 @@ function initializerOf(identifier: MemberName, checker: CheckerAdapter): Express
 
 // The field writes (`options.shell = true`) to the local object `identifier` names, which change
 // what its literal initializer says.
-function fieldWritesOf(identifier: Identifier, checker: CheckerAdapter): FieldWrite[] {
+function fieldWritesOf(identifier: Identifier, checker: CheckerAdapter) {
   const declaration = valueDeclaration(identifier, checker);
   if (!declaration || !ts.isVariableDeclaration(declaration)) return [];
   const scope = ts.findAncestor(declaration, (node: Node) => ts.isFunctionLike(node) || ts.isSourceFile(node));
-  return scope ? fieldWritesTo(declaration, scope, checker) : [];
+  return scope
+    ? fieldWritesTo(declaration, scope, checker)
+        .filter(({ path }) => path.length === 1)
+        .map(({ path, assignment }) => ({ name: path[0], assignment }))
+    : [];
 }
 
 // The arguments in the positions the callee receives them: `f(...['a', b])` passes `'a'`, then `b`.

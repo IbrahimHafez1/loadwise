@@ -54,6 +54,9 @@ test('skips a configured store, including a conditional one', () => {
       'declare const sharedStore: object;',
       'declare const isProd: boolean;',
       'export const first = session({ secret: "s", store: sharedStore });',
+      'export const quoted = session({ secret: "s", \'store\': sharedStore });',
+      'export const computed = session({ secret: "s", ["store"]: sharedStore });',
+      'export const duplicate = session({ secret: "s", store: undefined, \'store\': sharedStore });',
       'export const second = session({ secret: "s", store: isProd ? sharedStore : undefined });',
     ].join('\n'),
   );

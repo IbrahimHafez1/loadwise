@@ -253,3 +253,104 @@ test('module cache evidence follows the binding across same-named properties and
   assert.deepEqual(cacheFindings(source + 'export { userCache as sharedCache };'), []);
   assert.equal(cacheFindings(source + 'export const exposed = { userCache };').length, 0);
 });
+
+test('telemetry size reads and seeded maps do not mask unbounded growth, while constant tables stay quiet', () => {
+  const telemetry = `const userCache = new Map<string, string>();
+declare const gauge: { set(n: number): void };
+export function load(userId: string) {
+  const hit = userCache.get(userId);
+  if (hit) return hit;
+  userCache.set(userId, userId);
+  gauge.set(userCache.size);
+  return userId;
+}`;
+  assert.deepEqual(
+    cacheFindings(telemetry).map((finding) => finding.line),
+    [6],
+  );
+
+  const seeded = `const tenantCache = new Map<string, number>([['default', 1]]);
+export function load(tenantId: string) {
+  const hit = tenantCache.get(tenantId);
+  if (hit !== undefined) return hit;
+  tenantCache.set(tenantId, 1);
+  return 1;
+}`;
+  assert.deepEqual(
+    cacheFindings(seeded).map((finding) => finding.line),
+    [5],
+  );
+
+  const truncated = `const historyCache: string[] = [];
+export function record(userId: string) {
+  historyCache.push(userId);
+  historyCache.length = 0;
+}`;
+  assert.deepEqual(cacheFindings(truncated), []);
+
+  const constantTable = `const lookup = new Map<string, number>([['a', 1], ['b', 2]]);
+export function read(id: string) { return lookup.get(id) ?? 0; }`;
+  assert.deepEqual(cacheFindings(constantTable), []);
+});
+
+test('unbounded locale key is firm on server even when resource lookup is normalized', () => {
+  const unbounded = cacheFindings(`type SupportedLocale = 'en' | 'fr';
+declare function normalizeLocale(input: string): SupportedLocale;
+declare function loadBundle(locale: SupportedLocale, ns: string): object;
+const i18nCache = new Map<string, object>();
+export function getTranslator(locale: string, ns: string) {
+  const key = \`\${locale}:\${ns}\`;
+  const hit = i18nCache.get(key);
+  if (hit) return hit;
+  const bundle = loadBundle(normalizeLocale(locale), ns);
+  i18nCache.set(key, bundle);
+  return bundle;
+}`);
+  assert.equal(unbounded.length, 1);
+  assert.equal(unbounded[0].contextualReason, undefined);
+  assert.equal(unbounded[0].line, 10);
+  assert.equal(unbounded[0].column, 13);
+
+  const normalizedKey = cacheFindings(`declare function normalizeLocale(input: string): string;
+const i18nCache = new Map<string, object>();
+export function getTranslator(locale: string) {
+  const normalized = normalizeLocale(locale);
+  const hit = i18nCache.get(normalized);
+  if (hit) return hit;
+  const bundle = {};
+  i18nCache.set(normalized, bundle);
+  return bundle;
+}`);
+  assert.equal(normalizedKey.length, 1);
+  assert.equal(normalizedKey[0].line, 8);
+  assert.equal(normalizedKey[0].column, 13);
+  assert.match(reasonOf(normalizedKey[0]), /configuration or code/);
+
+  const callKey = cacheFindings(`declare function normalizeLocale(input: string): string;
+const i18nCache = new Map<string, object>();
+export function getTranslator(locale: string) {
+  const hit = i18nCache.get(normalizeLocale(locale));
+  if (hit) return hit;
+  const bundle = {};
+  i18nCache.set(normalizeLocale(locale), bundle);
+  return bundle;
+}`);
+  assert.equal(callKey.length, 1);
+  assert.equal(callKey[0].line, 7);
+  assert.equal(callKey[0].column, 13);
+  assert.match(reasonOf(callKey[0]), /configuration or code/);
+
+  const bounded = cacheFindings(`type SupportedLocale = 'en' | 'fr';
+declare function normalizeLocale(input: string): SupportedLocale;
+declare function loadBundle(locale: SupportedLocale): object;
+const i18nCache = new Map<SupportedLocale, object>();
+export function getTranslator(locale: string) {
+  const normalized = normalizeLocale(locale);
+  const hit = i18nCache.get(normalized);
+  if (hit) return hit;
+  const bundle = loadBundle(normalized);
+  i18nCache.set(normalized, bundle);
+  return bundle;
+}`);
+  assert.deepEqual(bounded, []);
+});

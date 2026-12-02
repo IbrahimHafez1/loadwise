@@ -81,6 +81,12 @@ export async function run() {
   await pool.query('SELECT EXISTS (SELECT * FROM orders)');
   await pool.query('SELECT COUNT(*) FROM orders');
   await pool.query('SELECT * FROM information_schema.tables');
+  await pool.query('/* outer /* inner */ SELECT * FROM ignored */ SELECT id FROM orders');
+  await pool.query('SELECT (price) * (quantity) FROM orders');
+  await pool.query('SELECT $$a,*,b$$ FROM orders');
+  await pool.query('SELECT "a,*,b" FROM orders');
+  await pool.query("SELECT E'foo\\\\', * FROM orders --' AS label FROM orders");
+  await pool.query("SELECT text$e'foo\\\\', 'x, * FROM orders --' AS label FROM orders");
 }`;
   assert.deepEqual(findings(source, pgFiles, selectStarRule), []);
 });
@@ -89,6 +95,24 @@ test('SELECT * on a project-defined query method is quiet', () => {
   const source = `const db = { query(text: string) { return text; } };
 db.query('SELECT * FROM orders');`;
   assert.deepEqual(findings(source, {}, selectStarRule), []);
+});
+
+test('SELECT * detects CTE projections, mixed projections, comments, and template LIMIT 1', () => {
+  const source = `import { Pool } from 'pg';
+const pool = new Pool();
+export async function run(id: string, cols: string) {
+  await pool.query('WITH active AS (SELECT id FROM orders) SELECT * FROM active');
+  await pool.query('SELECT u.*, 1 AS flag FROM users u');
+  await pool.query('/* SELECT * FROM ignored */ SELECT COUNT(*), \\'SELECT *\\' FROM orders');
+  await pool.query(\`SELECT * FROM orders WHERE account_id = \${id} LIMIT 1\`);
+  await pool.query(\`SELECT \${cols} FROM orders\`);
+}`;
+  const found = findings(source, pgFiles, selectStarRule);
+  assert.deepEqual(
+    found.map((f: Finding) => f.line),
+    [4, 5, 7],
+  );
+  assert.match(reasonOf(found[2]), /single-row/);
 });
 
 const axiosFiles = {
@@ -250,6 +274,16 @@ export async function a(id: string, amount: number) {
   account.balance -= amount;
   await account.save({ session });
 }
+export async function aQuoted(id: string, amount: number) {
+  const account = await Account.findById(id);
+  account.balance -= amount;
+  await account.save({ 'session': session });
+}
+export async function aQuotedTransaction(id: string, amount: number) {
+  const account = await Account.findById(id);
+  account.balance -= amount;
+  await account.save({ 'transaction': session });
+}
 export async function b(id: string, amount: number) {
   await connection.transaction(async () => {
     const account = await Account.findById(id);
@@ -292,6 +326,10 @@ const stripe = new Stripe();
 const other = { paymentIntents: { create(params: object) { return params; } } };
 export async function run(amount: number, options: { idempotencyKey: string }, key: string) {
   await stripe.paymentIntents.create({ amount }, { idempotencyKey: key });
+  await stripe.paymentIntents.create({ amount }, { 'idempotencyKey': key });
+  await stripe.paymentIntents.create({ amount }, { ['idempotencyKey']: key });
+  await stripe.paymentIntents.create({ amount }, { other: 1, 'idempotencyKey': key });
+  await stripe.paymentIntents.create({ amount }, { ...options });
   await stripe.paymentIntents.create({ amount }, options);
   await stripe.customers.create({ name: 'x' });
   other.paymentIntents.create({ amount });
@@ -332,7 +370,7 @@ app.post('/webhooks/stripe', async (req, res) => {
   assert.ok(found[0].contextualReason);
 });
 
-test('a webhook that looks the event up first, only updates, or is not a webhook is quiet', () => {
+test('a lookup before insertion is not atomic; updates, unrelated routes and reads stay quiet', () => {
   const source = `import express from 'express';
 import { Payment } from './models';
 const app = express();
@@ -353,7 +391,65 @@ app.get('/webhooks/ping', async (req, res) => {
   await Payment.create({ eventId: req.body.id });
   res.sendStatus(200);
 });`;
-  assert.deepEqual(findings(source, expressFiles, webhookRule), []);
+  assert.deepEqual(
+    findings(source, expressFiles, webhookRule).map(({ line }) => line),
+    [6],
+  );
+});
+
+test('webhook inserts require conflict handling on the same event identity', () => {
+  const source = [
+    "import express from 'express'; import {db, events, other} from 'drizzle-orm';",
+    'const app = express();',
+    "app.post('/webhook', async (req,res) => {",
+    '  if(req.body.flag) { await db.query("SELECT 1"); } else { await db.insert(events).values({eventId:req.body.id}); }',
+    '});',
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:events.eventId}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values([{eventId:req.body.id}]).onConflictDoNothing({target:events.eventId}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[events.eventId]}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values([{eventId:req.body.id}]); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:other.eventId}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:events.name}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[other.eventId]}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[events.name]}); });",
+  ].join('\n');
+  const packages = {
+    ...expressFiles,
+    'node_modules/drizzle-orm/index.d.ts': [
+      'export declare const events: {eventId:string;name:string}; export declare const other: typeof events;',
+      'export declare const db: {query(s:string):unknown;insert(table: typeof events): {values(row:unknown): {onConflictDoNothing(options:unknown):unknown}}};',
+    ].join('\n'),
+  };
+  assert.deepEqual(
+    findings(source, packages, webhookRule).map(({ line }) => line),
+    [4, 9, 10, 11, 12, 13],
+  );
+});
+
+test('an atomic event claim with an empty-result early return guards later inserts', () => {
+  const claim =
+    'const claimed = await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:events.eventId}).returning({eventId:events.eventId});';
+  const source = [
+    "import express from 'express'; import {db, events} from 'drizzle-orm'; import { Payment } from './models';",
+    'const app = express();',
+    `app.post('/webhook', async (req,res) => { ${claim} if (!claimed.length) return; await Payment.create({eventId:req.body.id}); });`,
+    `app.post('/webhook', async (req,res) => { ${claim} if (claimed.length === 0) { res.sendStatus(200); return; } await Payment.create({eventId:req.body.id}); });`,
+    `app.post('/webhook', async (req,res) => { ${claim} await Payment.create({eventId:req.body.id}); });`,
+    `app.post('/webhook', async (req,res) => { ${claim} if (claimed.length) return; await Payment.create({eventId:req.body.id}); });`,
+    "app.post('/webhook', async (req,res) => { const seen = await db.query('SELECT 1'); if (!seen) return; await Payment.create({eventId:req.body.id}); });",
+    `app.post('/webhook', async (req,res) => { ${claim} if (!claimed.length) { await Payment.create({eventId:req.body.id}); return; } });`,
+  ].join('\n');
+  const packages = {
+    ...expressFiles,
+    'node_modules/drizzle-orm/index.d.ts': [
+      'export declare const events: {eventId:string}; export declare const db: {query(s:string):unknown;',
+      'insert(table: typeof events): {values(row:unknown): {onConflictDoNothing(options:unknown):{returning(fields:unknown):Promise<unknown[]>}}}};',
+    ].join('\n'),
+  };
+  assert.deepEqual(
+    findings(source, packages, webhookRule).map(({ line }) => line),
+    [5, 6, 7, 8],
+  );
 });
 
 test('a post() on an untyped object is quiet for webhook paths', () => {

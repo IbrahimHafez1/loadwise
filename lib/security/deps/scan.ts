@@ -21,11 +21,13 @@ const overrideHints: Record<string, (name: string, fixed: string) => string> = {
 };
 
 function fixAdvice(
-  { name, direct, declarations }: LockfilePackage,
+  { name, direct, declarations, patched }: LockfilePackage,
   aliases: string[],
   fixed: string | undefined,
   { manager, filename }: Lockfile,
 ) {
+  if (patched)
+    return 'Patched via Yarn patch: protocol; confirm whether the local patch already remediates this advisory before replacing or updating the dependency.';
   if (!fixed)
     return 'The advisory records do not establish a fixed version; review the advisories, or replace or remove the package.';
   const owner = (directory: string) =>
@@ -88,12 +90,17 @@ function buildFinding(
       version: entry.version,
       direct: entry.direct,
       dev: entry.dev,
+      ...(entry.patched && { patched: true }),
       ...(aliases.length && { aliases }),
     },
     fixedVersion: fixed,
     advisories: advisories.map((advisory) => ({ ...advisory, severity: advisory.severity ?? 'unknown' })),
   };
-  if (entry.dev) finding.contextualReason = devOnlyReason;
+  const reasons = [
+    entry.dev ? devOnlyReason : undefined,
+    entry.patched ? 'patched via Yarn patch: protocol' : undefined,
+  ].filter(Boolean);
+  if (reasons.length) finding.contextualReason = reasons.join('; ');
   return finding;
 }
 

@@ -2,6 +2,7 @@
 // context.report.
 import * as sql from './sql.js';
 import * as nosql from './nosql.js';
+import * as ldap from './ldap.js';
 import * as command from './command.js';
 import { checkCode, checkTemplate } from './code.js';
 import { checkCall as checkRegex, checkRegexOperator } from './regex.js';
@@ -13,6 +14,7 @@ export const checks: SecurityCheckModule['checks'] = {
   CallExpression: [
     sql.check,
     nosql.check,
+    ldap.check,
     command.check,
     checkCode,
     checkTemplate,

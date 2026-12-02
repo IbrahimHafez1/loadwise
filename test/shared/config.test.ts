@@ -293,6 +293,26 @@ test('the shipped schema lists exactly the registered rule ids and config keys',
   ]);
 });
 
+test('the config schema enforces per-rule option keys matching ruleOptionSchemas', async () => {
+  const { ruleOptionSchemas } = await import('../../lib/shared/config.js');
+  const schemaFile = packagePath('schema/loadwise.config.schema.json');
+  const schema = JSON.parse(fs.readFileSync(schemaFile, 'utf8'));
+
+  for (const target of [schema.properties.rules, schema.properties.overrides.items.properties.rules]) {
+    for (const [ruleId, spec] of Object.entries(ruleOptionSchemas)) {
+      const ruleSchema = target.properties?.[ruleId];
+      assert.ok(ruleSchema, `missing schema for ${ruleId}`);
+      const objBranch = ruleSchema.oneOf[1];
+      assert.deepEqual(Object.keys(objBranch.properties.options.properties).sort(), Object.keys(spec).sort());
+      assert.equal(objBranch.properties.options.additionalProperties, false);
+    }
+    // Optionless rules use additionalProperties, which must reject `options`.
+    const optionlessObj = target.additionalProperties.oneOf[1];
+    assert.equal('options' in optionlessObj.properties, false);
+    assert.equal(optionlessObj.additionalProperties, false);
+  }
+});
+
 const duplicatedBody = `{
   const cleaned = input.trim();
   if (!cleaned || cleaned.length > 20) return fallback;
@@ -348,4 +368,20 @@ test('a repeated key in the config exits 2, including inside the performance sec
   const run = loadwise(project(context, { 'loadwise.config.json': text }), 'check');
   assert.equal(run.code, 2);
   assert.match(run.stderr, /Duplicate config key/);
+});
+
+test('ignore globs match a file scanned through a symlinked subdirectory by the name it was given', (context) => {
+  const root = project(context, { 'loadwise.config.json': { ignore: ['alias/**'] }, 'actual/file.ts': '' });
+  try {
+    fs.symlinkSync(path.join(root, 'actual'), path.join(root, 'alias'), 'junction');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EPERM')
+      return context.skip('symlink creation is not permitted');
+    throw error;
+  }
+  const settings = loadSettings({ directory: root });
+  assert.equal(settings.isIgnored?.(root, 'alias/file.ts'), true);
+  assert.equal(settings.isIgnored?.(root, 'actual/file.ts'), false);
+  const findings: Finding[] = [{ ruleId: 'x', message: 'm', file: 'alias/file.ts' }];
+  assert.deepEqual(settings.apply(findings, root), []);
 });
