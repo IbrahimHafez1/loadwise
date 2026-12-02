@@ -141,6 +141,10 @@ function skipsProgram({
   return !hasFrontendSources(values.projectDirectory);
 }
 
+function markupForSourceScan(input: Parameters<typeof markupScan>[0], command: SourceCommand, editorScan: boolean) {
+  if (command === 'a11y' || (command === 'perf' && !editorScan)) return markupScan(input, command);
+}
+
 export function checkCode(args: readonly string[], report: FindingsReporter): Promise<Finding[]>;
 
 export function checkCode(
@@ -239,10 +243,7 @@ export async function checkCode(
   if (values.watch) return watchSource(values, policySource);
   const editorScan = process.env.LOADWISE_EDITOR_SCAN === '1';
   const markupInput = { values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 };
-  const markup =
-    pillar.command === 'a11y' || (pillar.command === 'perf' && !editorScan)
-      ? markupScan(markupInput, pillar.command)
-      : undefined;
+  const markup = markupForSourceScan(markupInput, pillar.command, editorScan);
   const scanned = await scanSource({
     values,
     positionals,
