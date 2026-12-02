@@ -91,6 +91,10 @@ function readChangedRanges(root: string, { staged, since }: ChangeSelection): Ch
   const diffText = runGit(root, [
     '-c',
     'core.quotepath=false',
+    '-c',
+    'diff.noprefix=false',
+    '-c',
+    'diff.mnemonicPrefix=false',
     'diff',
     '-U0',
     '--no-color',

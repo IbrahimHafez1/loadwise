@@ -250,6 +250,16 @@ export async function a(id: string, amount: number) {
   account.balance -= amount;
   await account.save({ session });
 }
+export async function aQuoted(id: string, amount: number) {
+  const account = await Account.findById(id);
+  account.balance -= amount;
+  await account.save({ 'session': session });
+}
+export async function aQuotedTransaction(id: string, amount: number) {
+  const account = await Account.findById(id);
+  account.balance -= amount;
+  await account.save({ 'transaction': session });
+}
 export async function b(id: string, amount: number) {
   await connection.transaction(async () => {
     const account = await Account.findById(id);
@@ -292,6 +302,10 @@ const stripe = new Stripe();
 const other = { paymentIntents: { create(params: object) { return params; } } };
 export async function run(amount: number, options: { idempotencyKey: string }, key: string) {
   await stripe.paymentIntents.create({ amount }, { idempotencyKey: key });
+  await stripe.paymentIntents.create({ amount }, { 'idempotencyKey': key });
+  await stripe.paymentIntents.create({ amount }, { ['idempotencyKey']: key });
+  await stripe.paymentIntents.create({ amount }, { other: 1, 'idempotencyKey': key });
+  await stripe.paymentIntents.create({ amount }, { ...options });
   await stripe.paymentIntents.create({ amount }, options);
   await stripe.customers.create({ name: 'x' });
   other.paymentIntents.create({ amount });
