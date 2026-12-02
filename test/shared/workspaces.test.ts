@@ -414,14 +414,33 @@ test('invalid workspace manifests explain why discovery could not run', (context
   assert.match(invalidPattern.stderr, /workspaces.*package\.json.*non-empty strings/);
 });
 
-test('unsupported inline pnpm globs exit 2 and explain the supported layout', (context) => {
+test('inline pnpm workspace globs match block lists with exclusions and spaces', (context) => {
   const root = monorepo(context, {
-    'pnpm-workspace.yaml': "packages: ['packages/*']\n",
-    ...packageFiles('packages/api', 'api', slowSource),
+    'pnpm-workspace.yaml':
+      'packages: ["packages/*", \'!packages/skip\', "special folders/*", "comma,group/*"] # comment\n',
+    ...packageFiles('packages/keep', 'keep'),
+    ...packageFiles('packages/skip', 'skip'),
+    ...packageFiles('special folders/one', 'one'),
+    ...packageFiles('comma,group/two', 'two'),
+    ...packageFiles('ignored/three', 'three'),
   });
-  const run = loadwise(root, 'check', '--only', 'perf,sec');
-  assert.equal(run.code, 2, run.stderr);
-  assert.match(run.stderr, /pnpm-workspace\.yaml.*own "- pattern" line/);
+  const flow = names(root).sort();
+  const scan = loadwise(root, 'check', '--only', 'maint', '--workspace', './packages/keep', '--json');
+  assert.equal(scan.code, 0, scan.stderr || scan.stdout);
+  fs.writeFileSync(
+    path.join(root, 'pnpm-workspace.yaml'),
+    "packages:\n  - 'packages/*'\n  - '!packages/skip'\n  - 'special folders/*'\n  - 'comma,group/*'\n",
+  );
+  assert.deepEqual(flow, names(root).sort());
+  assert.deepEqual(flow, ['keep', 'one', 'two']);
+});
+
+test('malformed and non-list pnpm workspace declarations retain diagnostics', (context) => {
+  const root = monorepo(context, { ...packageFiles('packages/api', 'api') });
+  for (const manifest of ['packages: package', 'packages: ["packages/*"', 'packages: [42]', 'packages: [""]']) {
+    fs.writeFileSync(path.join(root, 'pnpm-workspace.yaml'), manifest);
+    assert.throws(() => names(root), /packages.*pnpm-workspace\.yaml/);
+  }
 });
 
 test('explicit workspace selectors report an error when no typed workspace can run', (context) => {
