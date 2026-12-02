@@ -47,8 +47,15 @@ function readAtBase(base: string, file: string, cwd: string) {
 
 function readOpenApiAtBase(base: string, file: string, cwd: string) {
   const treeEntry = git(['--literal-pathspecs', 'ls-tree', '-z', base, '--', file], cwd);
+  if (!treeEntry) return null;
   if (treeEntry.startsWith('120000 ')) throw new OpenApiSymlinkError(file);
-  return readAtBase(base, file, cwd);
+  if (!/^100(?:644|755) blob /.test(treeEntry))
+    throw new Error(`OpenAPI document is not a regular file at the base: ${file}`);
+  try {
+    return git(['show', `${base}:./${file}`], cwd);
+  } catch (cause) {
+    throw new Error(`could not read OpenAPI document at the base: ${file}`, { cause });
+  }
 }
 
 function insideNodeModules(file: string) {

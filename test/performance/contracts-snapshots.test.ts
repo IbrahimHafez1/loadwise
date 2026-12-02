@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { checkContracts } from '../../lib/performance/contracts/cli.js';
 import { tempDirectory } from '../shared/temp-project.js';
 
 const cli = path.join(import.meta.dirname, '../../bin/loadwise.js');
@@ -20,7 +21,11 @@ function git(cwd: string, ...args: string[]) {
 function repository(context: TestContext, files: Record<string, string>) {
   const root = tempDirectory(context, 'loadwise-contract-snapshots-');
   git(root, 'init', '-q');
-  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(root, file), text);
+  for (const [file, text] of Object.entries(files)) {
+    const filename = path.join(root, file);
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+    fs.writeFileSync(filename, text);
+  }
   git(root, 'add', '.');
   return root;
 }
@@ -33,6 +38,74 @@ function compare(root: string) {
   assert.ok(run.stdout, run.stderr);
   return { code: run.status, stderr: run.stderr, report: JSON.parse(run.stdout) };
 }
+
+test('a malformed existing entry leaves dependency-only coverage incomplete', (context) => {
+  const root = repository(context, { 'openapi.json': '{', 'shared.json': '{"type":"number"}' });
+  git(root, 'commit', '-qm', 'base');
+  fs.writeFileSync(path.join(root, 'shared.json'), '{"type":"integer"}');
+
+  const report = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(report.incomplete, true);
+  assert.deepEqual(report.findings, []);
+});
+
+test('a base entry with an unavailable blob leaves coverage incomplete', (context) => {
+  const root = repository(context, { 'openapi.json': JSON.stringify(document), 'shared.json': '{}' });
+  git(root, '-c', 'gc.auto=0', 'commit', '-qm', 'base');
+  fs.writeFileSync(path.join(root, 'shared.json'), '{ "type": "integer" }');
+  const object = git(root, 'rev-parse', 'HEAD:openapi.json');
+  const blob = path.join(root, '.git', 'objects', object.slice(0, 2), object.slice(2));
+  const heldBlob = blob + '.fixture';
+  fs.renameSync(blob, heldBlob);
+  try {
+    const report = checkContracts({ cwd: root, ref: 'HEAD' });
+    assert.equal(report.incomplete, true);
+    assert.deepEqual(report.findings, []);
+  } finally {
+    fs.renameSync(heldBlob, blob);
+  }
+});
+
+test('a newly added OpenAPI entry has no base contract to compare', (context) => {
+  const root = repository(context, { 'shared.json': '{"type":"number"}' });
+  git(root, 'commit', '-qm', 'base');
+  fs.writeFileSync(path.join(root, 'openapi.json'), JSON.stringify(document));
+
+  const report = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(report.incomplete, undefined);
+  assert.deepEqual(report.findings, []);
+});
+
+test('OpenAPI entries share referenced working-tree reads during one check', (context) => {
+  const contract = JSON.stringify({
+    ...document,
+    paths: {
+      '/orders': {
+        get: { responses: { 200: { content: { 'application/json': { schema: { $ref: '../shared.json' } } } } } },
+      },
+    },
+  });
+  const root = repository(context, {
+    'first/openapi.json': contract,
+    'second/openapi.json': contract,
+    'shared.json': '{"type":"integer"}',
+  });
+  git(root, 'commit', '-qm', 'base');
+  fs.writeFileSync(path.join(root, 'shared.json'), '{ "type": "integer" }');
+
+  const filename = path.join(fs.realpathSync.native(root), 'shared.json');
+  const originalRead = fs.readFileSync;
+  let reads = 0;
+  context.mock.method(fs, 'readFileSync', (...args: Parameters<typeof originalRead>) => {
+    if (args[0] === filename) reads++;
+    return originalRead(...args);
+  });
+  const report = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(report.incomplete, undefined);
+  assert.deepEqual(report.findings, []);
+  assert.equal(report.scannedFiles, 3);
+  assert.equal(reads, 1);
+});
 
 test('compares a contract left on disk after its index entry is removed', (context) => {
   const root = repository(context, { 'openapi.json': JSON.stringify(document) });

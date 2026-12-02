@@ -138,8 +138,35 @@ function readProjectDocument(root: string, file: string) {
   return fs.readFileSync(actual, 'utf8');
 }
 
+// Cache small dependency snapshots across entry comparisons without retaining the entire project.
+function cacheOpenApiReads(read: (side: ContractSide, file: string) => string | null) {
+  const documents = { old: new Map<string, string | null>(), new: new Map<string, string | null>() };
+  const maxCachedCharacters = 4 * 1024 * 1024;
+  const maxFilesPerSide = 256;
+  let cachedCharacters = 0;
+  return (side: ContractSide, file: string) => {
+    const snapshot = documents[side];
+    const saved = snapshot.get(file);
+    if (saved !== undefined) return saved;
+    const text = read(side, file);
+    const characters = text?.length ?? 0;
+    if (snapshot.size < maxFilesPerSide && cachedCharacters + characters <= maxCachedCharacters) {
+      snapshot.set(file, text);
+      cachedCharacters += characters;
+    }
+    return text;
+  };
+}
+
 function openApiFindings(context: ContractContext, projectFiles: Set<string>, inScope: (file: string) => boolean) {
   const root = fs.realpathSync.native(context.cwd);
+  const readDependency = cacheOpenApiReads((side, file) =>
+    side === 'old'
+      ? readOpenApiAtBase(context.base, file, context.cwd)
+      : projectFiles.has(file)
+        ? readProjectDocument(root, file)
+        : null,
+  );
   const findings: (ContractFinding & { file: string })[] = [];
   let compared = 0;
   let incomplete = false;
@@ -158,8 +185,7 @@ function openApiFindings(context: ContractContext, projectFiles: Set<string>, in
           affected ||= context.changed.has(dependency) || context.deleted.has(dependency);
           if (insideNodeModules(dependency) || dependency.split('/').includes('.git')) return null;
           try {
-            if (side === 'old') return readOpenApiAtBase(context.base, dependency, context.cwd);
-            return projectFiles.has(dependency) ? readProjectDocument(root, dependency) : null;
+            return readDependency(side, dependency);
           } catch (error) {
             if (error instanceof OpenApiSymlinkError) unresolved.add(error.message);
             throw error;
@@ -170,6 +196,7 @@ function openApiFindings(context: ContractContext, projectFiles: Set<string>, in
           const referenceLocation = `${fromFile} refers to ${JSON.stringify(reference)} in the ${version}`;
           unresolved.add(reason ? `${referenceLocation} (${reason})` : referenceLocation);
         },
+        reportFindings: () => affected && !unresolved.size,
       });
       if (!affected) continue;
       compared++;
@@ -182,14 +209,13 @@ function openApiFindings(context: ContractContext, projectFiles: Set<string>, in
       }
       findings.push(...comparedFindings.map((finding) => ({ ...finding, file: finding.file ?? file })));
     } catch (error) {
-      if (affected) {
-        incomplete = true;
-        console.error(
-          terminalSafe(
-            `Skipped ${file}: incomplete OpenAPI comparison: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        );
-      }
+      // A broken entry could reference a changed file. Without a readable entry that cannot be ruled out.
+      incomplete = true;
+      console.error(
+        terminalSafe(
+          `Skipped ${file}: incomplete OpenAPI comparison: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
     }
   }
   return { findings, compared, incomplete };

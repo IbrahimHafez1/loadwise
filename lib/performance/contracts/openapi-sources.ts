@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
 import type { Node } from 'typescript';
-import type { ContractSide } from '../types/contract-findings.js';
+import type { ContractFinding, ContractSide } from '../types/contract-findings.js';
 import type { SourcePosition } from '../types/source-position.js';
 
 type HttpMethod = 'get' | 'put' | 'post' | 'delete' | 'options' | 'head' | 'patch';
@@ -45,11 +45,14 @@ interface ResolvedNode {
 }
 
 type Locator = (segments: readonly string[]) => SourcePosition;
+type OpenApiReport = (ruleId: string, side: ContractSide, segments: readonly string[], message: string) => void;
 
 interface OpenApiReferenceOptions {
   entryFile: string;
   readDocument: (side: ContractSide, file: string) => string | null;
   onUnresolved: (side: ContractSide, fromFile: string, reference: string, reason?: string) => void;
+  /** Invoked after traversing both documents, before locating the findings. */
+  reportFindings?: () => boolean;
 }
 
 interface OpenApiSource {
@@ -170,6 +173,26 @@ function createSources(text: string, side: ContractSide, options: OpenApiReferen
     },
     unresolved: (fromFile, reference, reason) => options?.onUnresolved(side, fromFile, reference, reason),
   };
+}
+
+function createOpenApiReporter(
+  sources: Record<ContractSide, OpenApiSources>,
+  options: OpenApiReferenceOptions | undefined,
+) {
+  const candidates: Parameters<OpenApiReport>[] = [];
+  const report: OpenApiReport = (...finding) => {
+    candidates.push(finding);
+  };
+  function locateFindings(): ContractFinding[] {
+    if (options?.reportFindings?.() === false) return [];
+    const findings: ContractFinding[] = [];
+    for (const [ruleId, side, [file, ...segments], message] of candidates) {
+      const position = sources[side].read(file)?.locate(segments);
+      if (position) findings.push({ ruleId, side, ...position, message, ...(options ? { file } : {}) });
+    }
+    return findings;
+  }
+  return { report, locateFindings };
 }
 
 function localReferencePath(fromFile: string, resource: string): string | undefined {
@@ -331,6 +354,7 @@ function resolvePathItem(document: OpenApiSources, pathItem: PathItem | undefine
 }
 
 export {
+  createOpenApiReporter,
   createSources,
   forbiddenSchema,
   httpMethods,
@@ -340,4 +364,4 @@ export {
   unknownSchema,
   unrestrictedSchema,
 };
-export type { OpenApiNode, OpenApiReferenceOptions, OpenApiSchema, OpenApiSources, PathItem };
+export type { OpenApiNode, OpenApiReferenceOptions, OpenApiReport, OpenApiSchema, OpenApiSources, PathItem };

@@ -145,6 +145,59 @@ test('only shared array and object branches compare their fields', () => {
   assert.match(compareOpenApi(contract(union, union), contract(union, missing))[0].message, /\[\]\.id.*removed/);
 });
 
+test('literal dotted and bracketed keys do not collide with nested fields or array items', () => {
+  const string = { type: 'string' };
+  const integer = { type: 'integer' };
+  const object = (properties: Record<string, unknown>) => ({ type: 'object', properties });
+  const entries = Object.entries({
+    'profile.name': string,
+    profile: object({ name: integer }),
+    'items[]': object({ id: string }),
+    items: { type: 'array', items: object({ id: integer }) },
+  });
+  const previous = object(Object.fromEntries(entries));
+  const reordered = object(Object.fromEntries([...entries].reverse()));
+  assert.deepEqual(compareOpenApi(contract(previous, previous), contract(reordered, reordered)), []);
+
+  const changed = object({ ...reordered.properties, 'profile.name': integer });
+  const next = contract(reordered, changed);
+  const findings = compareOpenApi(contract(previous, previous), next);
+  assert.deepEqual(
+    findings.map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [['api-type-changed', 1, next.lastIndexOf('"profile.name":{') + '"profile.name":'.length + 1]],
+  );
+});
+
+test('a newly required dotted key at the request root is compared as one property', () => {
+  const previous = { type: 'object' };
+  const next = { type: 'object', required: ['new.setting'], properties: { 'new.setting': { type: 'string' } } };
+  const document = contract(next, {});
+  assert.deepEqual(
+    compareOpenApi(contract(previous, {}), document).map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [['api-required-input', 1, document.lastIndexOf('"new.setting":{') + '"new.setting":'.length + 1]],
+  );
+});
+
+test('discovery can withhold finding locations after reading both snapshots', () => {
+  const entry = contract({ $ref: './shared.json' }, {});
+  const seen: string[] = [];
+  assert.deepEqual(
+    compareOpenApi(entry, entry, {
+      entryFile: 'openapi.json',
+      readDocument(side, file) {
+        seen.push(`${side}:${file}`);
+        return side === 'old' ? '{"type":"number"}' : '{"type":"integer"}';
+      },
+      onUnresolved: () => assert.fail('Expected the schema reference to resolve'),
+      reportFindings() {
+        assert.deepEqual(seen, ['old:shared.json', 'new:shared.json']);
+        return false;
+      },
+    }),
+    [],
+  );
+});
+
 test('unrestricted items and implicit root constraints keep compatible schemas quiet', () => {
   const unrestricted = { type: 'array' };
   const strings = { type: 'array', items: { type: 'string' } };

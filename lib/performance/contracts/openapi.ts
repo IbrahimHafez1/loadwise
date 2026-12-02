@@ -1,5 +1,6 @@
 // Breaking changes between two versions of an OpenAPI 3 or Swagger 2 JSON document.
 import {
+  createOpenApiReporter,
   createSources,
   forbiddenSchema,
   httpMethods,
@@ -12,15 +13,19 @@ import {
 import type {
   OpenApiNode,
   OpenApiReferenceOptions,
+  OpenApiReport,
   OpenApiSchema,
   OpenApiSources,
   PathItem,
 } from './openapi-sources.js';
-import type { ContractFinding, ContractSide } from '../types/contract-findings.js';
+import type { ContractFinding } from '../types/contract-findings.js';
+
+// A null segment is traversal into array items. Strings always denote literal property names.
+type FieldPath = readonly (string | null)[];
 
 interface FlattenState {
   flattened?: FlattenedFields;
-  prefix?: string;
+  prefix?: FieldPath;
   depth?: number;
   seen?: Set<OpenApiNode>;
   parentReadOnly?: boolean;
@@ -38,8 +43,10 @@ interface SchemaSource {
   segments: string[];
 }
 
-/** One field of a flattened object schema, keyed by its dotted path. */
+/** One field of a flattened object schema, keyed by its structured path. */
 interface FlatField {
+  label: string;
+  parentKey?: string;
   type: SchemaType;
   required: boolean;
   readOnly: boolean;
@@ -79,8 +86,6 @@ interface OperationPart {
   body: BodyPart | undefined;
   parameters: Map<string, ParameterPart>;
 }
-
-type OpenApiReport = (ruleId: string, side: ContractSide, segments: readonly string[], message: string) => void;
 
 interface ComparisonContext {
   report: OpenApiReport;
@@ -173,13 +178,23 @@ function compositeParts(
   return parts;
 }
 
-// Flattens an object schema to `field.path` -> { type, required, enumValues, segments }. oneOf and
-// anyOf are not walked.
+function displayFieldPath(path: FieldPath): string {
+  let label = '';
+  for (const segment of path) {
+    if (segment === null) label += '[]';
+    else if (!segment || /[.[\]]/.test(segment)) label += `[${JSON.stringify(segment)}]`;
+    else label += label ? `.${segment}` : segment;
+  }
+  return label;
+}
+
+// Flattens object and array fields without conflating an item's path with a literal property name.
+// oneOf and anyOf are not walked.
 function flattenSchema(
   { document, rawSchema, segments }: SchemaSource,
   {
     flattened = { fields: new Map<string, FlatField>(), excludedBranches: new Set<string>() },
-    prefix = '',
+    prefix = [],
     depth = 0,
     seen = new Set<OpenApiNode>(),
     parentReadOnly = false,
@@ -195,8 +210,9 @@ function flattenSchema(
       : typeof schema.type === 'string'
         ? [schema.type]
         : schema.type;
-  const arrayBranch = `array:${prefix}`;
-  const objectBranch = `object:${prefix}`;
+  const prefixKey = JSON.stringify(prefix);
+  const arrayBranch = `array:${prefixKey}`;
+  const objectBranch = `object:${prefixKey}`;
   if (typeSet && !typeSet.includes('array')) flattened.excludedBranches.add(arrayBranch);
   if (typeSet && !typeSet.includes('object')) flattened.excludedBranches.add(objectBranch);
   if (typeSet?.includes('array')) {
@@ -206,7 +222,7 @@ function flattenSchema(
       { document, rawSchema: schema.items, segments: [...schemaSegments, 'items'] },
       {
         flattened,
-        prefix: `${prefix}[]`,
+        prefix: [...prefix, null],
         depth: depth + 1,
         seen: arrayAncestors,
         parentReadOnly,
@@ -234,9 +250,11 @@ function flattenSchema(
     for (const [name, property] of Object.entries(part.schema.properties ?? {})) {
       const propertySegments = [...part.segments, 'properties', name];
       const resolved = resolveSchema(document, property, propertySegments);
-      const fieldPath = prefix ? `${prefix}.${name}` : name;
+      const fieldPath = [...prefix, name];
       const readOnly = parentReadOnly || readOnlyNames.has(name);
-      flattened.fields.set(fieldPath, {
+      flattened.fields.set(JSON.stringify(fieldPath), {
+        label: displayFieldPath(fieldPath),
+        parentKey: prefix.length ? prefixKey : undefined,
         type: schemaType(document, resolved.schema, resolved.segments),
         required: required.has(name),
         readOnly,
@@ -425,22 +443,22 @@ function compareResponses(context: ComparisonContext, oldPart: OperationPart, ne
     compareBodyType(context, `Response body (${oldResponse.status})`, responseTypeBreaks, oldBody, newBody);
     const { fields: oldFields } = flattenSchema(oldBody);
     const { fields: newFields, excludedBranches } = flattenSchema(newBody);
-    for (const [fieldPath, oldField] of oldFields) {
+    for (const [fieldKey, oldField] of oldFields) {
       if (oldField.branches.some((branch) => excludedBranches.has(branch))) continue;
-      const newField = newFields.get(fieldPath);
+      const newField = newFields.get(fieldKey);
       if (!newField) {
         report(
           'api-removed-field',
           'old',
           oldField.segments,
-          `Response field "${fieldPath}" of ${label} (${oldResponse.status}) was removed. Clients that read it get undefined or fail to parse the response.`,
+          `Response field "${oldField.label}" of ${label} (${oldResponse.status}) was removed. Clients that read it get undefined or fail to parse the response.`,
         );
       } else if (responseTypeBreaks(oldField.type, newField.type)) {
         report(
           'api-type-changed',
           'new',
           newField.segments,
-          `Response field "${fieldPath}" of ${label} changed type from ${displayType(oldField.type)} to ${displayType(newField.type)}. Clients that parse it as ${displayType(oldField.type)} break.`,
+          `Response field "${newField.label}" of ${label} changed type from ${displayType(oldField.type)} to ${displayType(newField.type)}. Clients that parse it as ${displayType(oldField.type)} break.`,
         );
       }
     }
@@ -471,26 +489,26 @@ function compareRequestBody(context: ComparisonContext, oldPart: OperationPart, 
   compareBodyType(context, 'Request body', requestTypeBreaks, oldBody, newBody);
   const { fields: oldFields, excludedBranches } = flattenSchema(oldBody);
   const { fields: newFields } = flattenSchema(newBody);
-  for (const [fieldPath, newField] of newFields) {
+  for (const [fieldKey, newField] of newFields) {
     if (newField.branches.some((branch) => excludedBranches.has(branch))) continue;
-    const oldField = oldFields.get(fieldPath);
-    const parentPath = fieldPath.replace(/\.?[^.]+$/, '');
-    if (!oldField && parentPath && !oldFields.has(parentPath)) continue;
+    const oldField = oldFields.get(fieldKey);
+    const oldParent = newField.parentKey === undefined ? undefined : oldFields.get(newField.parentKey);
+    if (!oldField && newField.parentKey !== undefined && !oldParent) continue;
     // A descendant of an optional read-only object only inherits writability; the object itself decides whether it is sent.
-    if (oldField?.readOnly && oldFields.get(parentPath)?.readOnly) continue;
+    if (oldField?.readOnly && oldParent?.readOnly) continue;
     if (newField.required && !newField.readOnly && !(oldField?.required && !oldField.readOnly)) {
       report(
         'api-required-input',
         'new',
         newField.segments,
-        `Request field "${fieldPath}" of ${label} is now required. Clients that do not send it get a 400 response.`,
+        `Request field "${newField.label}" of ${label} is now required. Clients that do not send it get a 400 response.`,
       );
     } else if (oldField && requestTypeBreaks(oldField.type, newField.type)) {
       report(
         'api-type-changed',
         'new',
         newField.segments,
-        `Request field "${fieldPath}" of ${label} changed type from ${displayType(oldField.type)} to ${displayType(newField.type)}. Clients that send ${displayType(oldField.type)} are rejected.`,
+        `Request field "${newField.label}" of ${label} changed type from ${displayType(oldField.type)} to ${displayType(newField.type)}. Clients that send ${displayType(oldField.type)} are rejected.`,
       );
     }
     const removed = removedValues(oldField?.enumValues, newField.enumValues);
@@ -499,7 +517,7 @@ function compareRequestBody(context: ComparisonContext, oldPart: OperationPart, 
         'api-enum-value-removed',
         'new',
         newField.segments,
-        `Request field "${fieldPath}" of ${label} no longer accepts ${removed.map((value) => JSON.stringify(value)).join(', ')}. Clients that send it are rejected.`,
+        `Request field "${newField.label}" of ${label} no longer accepts ${removed.map((value) => JSON.stringify(value)).join(', ')}. Clients that send it are rejected.`,
       );
     }
   }
@@ -615,15 +633,10 @@ function compareWebhooks(oldDocument: OpenApiSources, newDocument: OpenApiSource
 function compareOpenApi(oldText: string, newText: string, options?: OpenApiReferenceOptions): ContractFinding[] {
   const oldDocument = createSources(oldText, 'old', options);
   const newDocument = createSources(newText, 'new', options);
-  const sources = { old: oldDocument, new: newDocument };
-  const findings: ContractFinding[] = [];
-  const report: OpenApiReport = (ruleId, side, [file, ...segments], message) => {
-    const position = sources[side].read(file)?.locate(segments);
-    if (position) findings.push({ ruleId, side, ...position, message, ...(options ? { file } : {}) });
-  };
+  const { report, locateFindings } = createOpenApiReporter({ old: oldDocument, new: newDocument }, options);
   comparePaths(oldDocument, newDocument, report);
   compareWebhooks(oldDocument, newDocument, report);
-  return findings;
+  return locateFindings();
 }
 
 export { compareOpenApi };
