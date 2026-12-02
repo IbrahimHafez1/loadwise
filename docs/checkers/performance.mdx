@@ -160,6 +160,8 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 {/* loadwise:rules:start checker=performance group=polyglot-source-checks */}
 
+- [`csharp-ef-count-materialized`](/rules/performance/csharp-ef-count-materialized) (medium): An EF Core DbSet is materialized solely to count its rows.
+- [`csharp-ef-query-in-loop`](/rules/performance/csharp-ef-query-in-loop) (medium): An EF Core DbSet query executes for each loop key.
 - [`csharp-fixed-regex-in-loop`](/rules/performance/csharp-fixed-regex-in-loop) (medium): A C# Regex with a fixed pattern is constructed inside a loop.
 - [`csharp-string-concat-in-loop`](/rules/performance/csharp-string-concat-in-loop) (medium): String concatenation in a C# loop allocates repeatedly; use StringBuilder.
 - [`go-fixed-regexp-in-loop`](/rules/performance/go-fixed-regexp-in-loop) (medium): A Go regexp with a fixed pattern is compiled inside a loop.
