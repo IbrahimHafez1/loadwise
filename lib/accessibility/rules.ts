@@ -10,6 +10,7 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
 import { hasPageScriptingOrStyles, mediaAutoplay, videoCaptionsReview } from './media-rules.js';
+import { dataTableMissingHeaders } from './table-headers.js';
 import {
   finding,
   hasAttribute,
@@ -26,6 +27,7 @@ interface RuleContext extends FormContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
   staticMediaDocument: boolean;
+  isStaticHtml: boolean;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -100,6 +102,7 @@ const headingAriaLevel = /^[1-6]$/;
 const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'];
 // Text after the last word that does not change what the link says: "Read more?" and "click here!" are generic too.
 const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
+const htmlScript = /<script(?=[\s/>])/i;
 // A branch of a Svelte `{#if}` / `{#await}` or an Angular `@if` renders instead of its sibling branch, which the element
 // model does not show, so headings in such a file are not compared.
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
@@ -500,6 +503,7 @@ const inputMissingAutocomplete: ElementRule = (element, context) => {
 };
 
 const elementRules: readonly ElementRule[] = [
+  dataTableMissingHeaders,
   imgMissingAlt,
   buttonMissingType,
   clickableNonInteractive,
@@ -608,6 +612,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     ancestors: stack,
     ...formAndLabelTargets(document),
     includesOtherTemplates: otherTemplates,
+    isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
     staticMediaDocument:
       document.standaloneHtml === true &&
       plainHtmlFile.test(document.file) &&

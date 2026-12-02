@@ -48,6 +48,57 @@ test('performance polyglot rule YAML files contain all Phase 5 rule IDs', () => 
   }
 });
 
+test('Java JDBC loop findings require a JDBC receiver', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Queries.java': `import java.sql.Statement;
+class Queries {
+    void run(Statement statement, java.sql.PreparedStatement prepared, java.util.concurrent.Executor executor,
+        VendorClient client, Runnable task, String[] items) throws Exception {
+        for (String item : items) {
+            statement.executeUpdate(item);
+            prepared.execute();
+            executor.execute(task);
+            client.executeQuery(item);
+        }
+    }
+}
+`,
+    'Other.java': `class Other {
+    interface Statement { void execute(String text); }
+    void run(Statement custom, String[] items) {
+        for (String item : items) custom.execute(item);
+    }
+}
+`,
+    'EnumShadow.java': `import java.sql.Statement;
+class EnumShadow {
+    enum Statement { INSTANCE; void execute(String text) {} }
+    void run(Statement statement, String[] items) {
+        for (String item : items) statement.execute(item);
+    }
+}
+`,
+    'GenericShadow.java': `import java.sql.Statement;
+class GenericShadow {
+    interface Client { void execute(String text); }
+    <Statement extends Client> void run(Statement statement, String[] items) {
+        for (String item : items) statement.execute(item);
+    }
+}
+`,
+  });
+  const { findings } = await checkPolyglot([directory]);
+  assert.deepEqual(
+    findings
+      .filter(({ ruleId }) => ruleId === 'java-jdbc-query-in-loop')
+      .map(({ file, line }) => [path.basename(file), line]),
+    [
+      ['Queries.java', 6],
+      ['Queries.java', 7],
+    ],
+  );
+});
+
 test(
   'Phase 5 Python, Go, Java, C# and Rust performance rules detect anti-patterns and ignore safe code',
   nativeOnly,
