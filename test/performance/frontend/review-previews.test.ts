@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { Finding } from '../../../lib/shared/types.js';
+import { tempProject } from '../../shared/temp-project.js';
+
+const cli = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
+const tsconfig = JSON.stringify({
+  compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, experimentalDecorators: true },
+  include: ['*.ts', '*.tsx'],
+});
+const packageJson = '{"type":"module"}';
+
+function run(root: string, args: readonly string[], env: NodeJS.ProcessEnv = {}) {
+  return spawnSync(process.execPath, [cli, ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1', ...env },
+  });
+}
+
+function performanceFindings(root: string): Finding[] {
+  const result = run(root, ['perf', '-p', 'tsconfig.json', '--json', '--include-contextual']);
+  assert.equal(result.status, 1, result.stderr);
+  const report: { findings: Finding[] } = JSON.parse(result.stdout);
+  return report.findings;
+}
+
+function previewAndApply(root: string, findings: readonly Finding[], contextual = false) {
+  const ids = findings
+    .map((finding) => {
+      assert.ok(finding.id);
+      return finding.id;
+    })
+    .join(',');
+  const originals = new Map(
+    findings
+      .flatMap(({ fix }) => fix?.changes ?? [])
+      .map(({ file }) => [file, fs.readFileSync(path.resolve(root, file), 'utf8')]),
+  );
+  if (!contextual) {
+    const preview = run(root, ['fix', '--dry-run', '--id', ids, '--only', 'perf', '--json']);
+    assert.equal(preview.status, 0, preview.stderr || preview.stdout);
+    assert.ok(preview.stdout.includes(ids.split(',')[0]));
+    const bulk = run(root, ['fix', '--apply', '--only', 'perf', '--json']);
+    assert.equal(bulk.status, 0, bulk.stderr || bulk.stdout);
+  }
+  for (const [file, before] of originals) assert.equal(fs.readFileSync(path.resolve(root, file), 'utf8'), before);
+  const result = run(root, [
+    'perf',
+    '-p',
+    'tsconfig.json',
+    '--fix',
+    '--only',
+    ids,
+    '--json',
+    '--include-contextual',
+    '--no-format',
+  ]);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  for (const [file, before] of originals) assert.notEqual(fs.readFileSync(path.resolve(root, file), 'utf8'), before);
+}
+
+const barrel = 'frontend-barrel-heavy-import';
+
+function barrelProject(
+  context: TestContext,
+  { sideEffects = false, initialization = false, exportThrottle = true, differentBarrelType = false } = {},
+) {
+  const source =
+    'import { debounce as delay, /* keep this note */ throttle as limit, type Timing as Options, type "Other-Timing" as OtherOptions } from "lodash";\nexport { delay, limit };\nexport type { Options, OtherOptions };\n';
+  const root = tempProject(context, {
+    'package.json': packageJson,
+    'tsconfig.json': tsconfig,
+    'widget.tsx': source,
+    'node_modules/lodash/package.json': JSON.stringify({
+      name: 'lodash',
+      version: '1.0.0',
+      type: 'module',
+      sideEffects,
+      exports: {
+        '.': './index.js',
+        './debounce': './debounce.js',
+        ...(exportThrottle && { './throttle': './throttle.js' }),
+      },
+    }),
+    'node_modules/lodash/index.js':
+      (initialization ? 'console.log("observable");\n' : '') +
+      'export { default as debounce } from "./debounce.js";\nexport { default as throttle } from "./throttle.js";\n',
+    'node_modules/lodash/index.d.ts':
+      (differentBarrelType
+        ? 'export declare function debounce(): 1;\n'
+        : 'export { default as debounce } from "./debounce.js";\n') +
+      'export { default as throttle } from "./throttle.js";\nexport interface Timing { target: number }\nexport { type Timing as "Other-Timing" };',
+    'node_modules/lodash/debounce.js': 'export default function debounce() { return 1; }',
+    'node_modules/lodash/debounce.d.ts': 'export default function debounce(): number;',
+    'node_modules/lodash/throttle.js': 'export default function throttle() { return 2; }',
+    'node_modules/lodash/throttle.d.ts': 'export default function throttle(): number;',
+  });
+  return { root, file: path.join(root, 'widget.tsx'), source };
+}
+
+test('barrel previews preserve aliases, type-only specifiers and comments on verified paths', (context) => {
+  const { root, file, source } = barrelProject(context);
+  const finding = performanceFindings(root).find(({ ruleId }) => ruleId === barrel);
+  assert.ok(finding?.fix?.requiresReview);
+  const after = finding.fix.changes.map((change) => change.after).join('\n');
+  assert.match(after, /import delay from "lodash\/debounce";/);
+  assert.match(after, /import limit from "lodash\/throttle";/);
+  assert.match(after, /import type \{ Timing as Options \} from "lodash";/);
+  assert.match(after, /import type \{ "Other-Timing" as OtherOptions \} from "lodash";/);
+  assert.match(after, /\/\* keep this note \*\//);
+  assert.equal(fs.readFileSync(file, 'utf8'), source);
+  previewAndApply(root, [finding], true);
+});
+
+test('barrel previews defer if either subpath fails resolution or the barrel initializes state', (context) => {
+  for (const options of [{ exportThrottle: false }, { sideEffects: true }, { initialization: true }]) {
+    const { root } = barrelProject(context, options);
+    const finding = performanceFindings(root).find(({ ruleId }) => ruleId === barrel);
+    assert.ok(finding);
+    assert.equal(finding.fix, undefined);
+  }
+});
+
+test('barrel previews defer when identical runtime exports expose different declarations', (context) => {
+  const { root } = barrelProject(context, { differentBarrelType: true });
+  const finding = performanceFindings(root).find(({ ruleId }) => ruleId === barrel);
+  assert.ok(finding);
+  assert.equal(finding.fix, undefined);
+});

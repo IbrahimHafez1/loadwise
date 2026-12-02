@@ -105,6 +105,28 @@ function parseNamedImport(line: string): NamedImport | undefined {
   return { head: match[1], namesText: match[2], tail: match[3], module: match[5], names };
 }
 
+/** Combine independently planned additions to the same unchanged, single-line named import. */
+export function combineNamedImportAdditions(before: string, first: string, second: string): string | undefined {
+  const original = parseNamedImport(before);
+  const current = parseNamedImport(first);
+  const next = parseNamedImport(second);
+  if (!original || !current || !next || /[\r\n]/.test(before + first + second)) return;
+  for (const proposed of [current, next]) {
+    if (original.head !== proposed.head || original.tail !== proposed.tail) return;
+    if (proposed.names.length <= original.names.length) return;
+    if (!original.names.every((name, index) => proposed.names[index] === name)) return;
+    // Aliases, modifiers and comments need a full binding analysis before combining two proposals.
+    if (!proposed.names.every((name) => /^[a-zA-Z_$][\w$]*$/.test(name))) return;
+    if (new Set(proposed.names).size !== proposed.names.length) return;
+  }
+  const added = next.names.filter((name) => !current.names.includes(name));
+  if (!added.length) return first;
+  const trailing = /\s*$/.exec(current.namesText)?.[0] ?? '';
+  return (
+    current.head + current.namesText.trimEnd().replace(/,$/, '') + ', ' + added.join(', ') + trailing + current.tail
+  );
+}
+
 // Several fixes in one file often add names to the same import line. Once one has, the line no
 // longer matches the others' original text, so a one-line named-import change is merged into that
 // module's current import instead. Returns the row and merged line, { applied: true } when every
