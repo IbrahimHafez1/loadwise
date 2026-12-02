@@ -10,7 +10,15 @@ import {
   addProperty,
 } from './helpers.js';
 import { listenerCapture } from '../frontend/effect-cleanup.js';
-import type { CallExpression, Expression, ImportSpecifier, Node, SourceFile, TypeNode } from 'typescript';
+import type {
+  CallExpression,
+  ConstructorDeclaration,
+  Expression,
+  ImportSpecifier,
+  Node,
+  SourceFile,
+  TypeNode,
+} from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const PASSIVE_CAPABLE_EVENTS = new Set(['wheel', 'touchmove', 'touchstart']);
@@ -229,6 +237,18 @@ function isInjectDestroyRefCall(expr: Expression | undefined, destroyRefName: st
   return expr.arguments.length === 1 && ts.isIdentifier(expr.arguments[0]) && expr.arguments[0].text === destroyRefName;
 }
 
+function findDestroyRefParameterProperty(
+  constructor: ConstructorDeclaration,
+  destroyRefName: string,
+): string | undefined {
+  for (const param of constructor.parameters) {
+    if (!ts.isParameterPropertyDeclaration(param, constructor)) continue;
+    if (!ts.isIdentifier(param.name) || !isDestroyRefType(param.type, destroyRefName)) continue;
+    return param.name.text;
+  }
+  return undefined;
+}
+
 function findDestroyRefMember(call: Node, destroyRefName: string): string | undefined {
   const cls = ancestor(call, ts.isClassLike);
   if (!cls) return undefined;
@@ -242,17 +262,9 @@ function findDestroyRefMember(call: Node, destroyRefName: string): string | unde
     ) {
       return member.name.text;
     }
-    if (ts.isConstructorDeclaration(member)) {
-      for (const param of member.parameters) {
-        if (
-          ts.isParameterPropertyDeclaration(param, member) &&
-          ts.isIdentifier(param.name) &&
-          isDestroyRefType(param.type, destroyRefName)
-        ) {
-          return param.name.text;
-        }
-      }
-    }
+    if (!ts.isConstructorDeclaration(member)) continue;
+    const parameterName = findDestroyRefParameterProperty(member, destroyRefName);
+    if (parameterName) return parameterName;
   }
   return undefined;
 }
