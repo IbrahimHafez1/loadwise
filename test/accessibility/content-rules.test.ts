@@ -4,9 +4,9 @@ import test from 'node:test';
 import ts from 'typescript';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
-import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
+import { checkTemplateFile } from './check-template-file.js';
 
-function jsxRuleIds(jsx: string): string[] {
+function jsxFindings(jsx: string) {
   const file = 'src/App.tsx';
   const sourceFile = ts.createSourceFile(
     file,
@@ -15,7 +15,11 @@ function jsxRuleIds(jsx: string): string[] {
     true,
     ts.ScriptKind.TSX,
   );
-  return checkMarkup(jsxDocument(sourceFile, file)).map(({ ruleId }) => ruleId);
+  return checkMarkup(jsxDocument(sourceFile, file));
+}
+
+function jsxRuleIds(jsx: string): string[] {
+  return jsxFindings(jsx).map(({ ruleId }) => ruleId);
 }
 
 function templateRuleIds(file: string, text: string): string[] {
@@ -105,19 +109,21 @@ test('media-autoplay flags autoplay without muted', () => {
     'a11y-media-autoplay',
     [
       '<video autoPlay src="a.mp4" />',
+      '<video autoPlay muted={false} />',
+      '<video autoPlay controls={false} />',
       '<audio autoPlay />',
       '<video autoPlay={true} />',
       '<video autoPlay controls hidden />',
     ],
     [
       '<video autoPlay muted />',
+      '<video autoPlay controls hidden={false} />',
+      '<video autoPlay controls aria-hidden={false} />',
       '<video autoPlay controls />',
       '<video autoPlay muted={isMuted} />',
       '<video src="a.mp4" controls />',
       '<video autoPlay={false} />',
       '<video autoPlay={shouldPlay} />',
-      '<video autoPlay muted={false} />',
-      '<video autoPlay controls={false} />',
       '<Video autoPlay />',
       '<video autoPlay {...props} />',
     ],
@@ -191,11 +197,19 @@ test('input-missing-autocomplete flags personal-data inputs without autocomplete
 });
 
 test('media-autoplay uses React truthiness for literal autoplay props', () => {
-  assertJsx(
-    'a11y-media-autoplay',
-    ['<video autoPlay="false" />', '<video autoPlay={"0"} />', '<video autoPlay={1} />'],
-    ['<video autoPlay="" />', '<video autoPlay={""} />', '<video autoPlay={0} />', '<video autoPlay={-0} />'],
-  );
+  for (const sample of ['<video autoPlay="false" />', '<video autoPlay={"0"} />', '<video autoPlay={1} />']) {
+    assert.deepEqual(
+      jsxFindings(sample).map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [['a11y-media-autoplay', 1, 15]],
+    );
+  }
+  for (const sample of [
+    '<video autoPlay="" />',
+    '<video autoPlay={""} />',
+    '<video autoPlay={0} />',
+    '<video autoPlay={-0} />',
+  ])
+    assert.deepEqual(jsxFindings(sample), []);
 });
 
 test('heading-level-skipped does not compare headings rendered by a callback with outside headings', () => {
@@ -273,4 +287,46 @@ test('heading-level-skipped flags a jump of more than one level within one root'
   assert.deepEqual(templateRuleIds('Page.vue', '<template><div><h2>A</h2><h5>B</h5></div></template>'), [
     'a11y-heading-level-skipped',
   ]);
+});
+
+test('document markup distinguishes blank autocomplete and zoom restrictions from explicit policies', () => {
+  const input = '<input name="email" type="email" aria-label="Your email"';
+  for (const [value, expected] of [
+    ['""', true],
+    ['"  "', true],
+    ['"email"', false],
+    ['"off"', false],
+  ] as const) {
+    const found = checkTemplateFile('form.html', input + ' autocomplete=' + value + '>');
+    assert.deepEqual(
+      found.map(({ ruleId, line, column }) => [ruleId, line, column]),
+      expected ? [['a11y-input-missing-autocomplete', 1, 1]] : [],
+    );
+  }
+  for (const [policy, expected] of [
+    ['off', false],
+    ['on', true],
+  ] as const) {
+    for (const source of [
+      `<form autocomplete="${policy}">\n  ${input} autocomplete=""></form>`,
+      `<form id="prefs" autocomplete="${policy}"></form>\n  ${input} form="prefs" autocomplete="">`,
+    ]) {
+      assert.deepEqual(
+        checkTemplateFile('form.html', source).map(({ ruleId, line, column }) => [ruleId, line, column]),
+        expected ? [['a11y-input-missing-autocomplete', 2, 3]] : [],
+      );
+    }
+  }
+  const conditional =
+    'condition ? <form id="prefs" autoComplete="on" /> : <form id="prefs" autoComplete="off"><input form="prefs" type="email" aria-label="Email" autoComplete="" /></form>';
+  assert.deepEqual(jsxRuleIds(conditional), []);
+  assert.ok(!jsxRuleIds(input + ' autoComplete={token} />').includes('a11y-input-missing-autocomplete'));
+  assert.deepEqual(
+    checkTemplateFile('page.html', '<meta name="viewport" content="user-scalable = FALSE">').map(
+      ({ ruleId, line, column }) => [ruleId, line, column],
+    ),
+    [['a11y-viewport-zoom-disabled', 1, 1]],
+  );
+  assert.deepEqual(templateRuleIds('page.html', '<meta name="viewport" content="user-scalable=yes">'), []);
+  assert.deepEqual(templateRuleIds('page.html', '<video autoplay muted="false"></video>'), []);
 });

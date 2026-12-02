@@ -28,7 +28,28 @@ rule:
           stopBy: end
           any:
             - kind: try_statement
-              has: { kind: finally_clause, has: { stopBy: end, pattern: $VAR } }
+              has:
+                kind: finally_clause
+                has:
+                  stopBy: end
+                  any:
+                    - pattern: $VAR.close()
+                    - kind: method_invocation
+                      all:
+                        - has: { field: name, regex: '(?i)^close' }
+                        - has:
+                            field: arguments
+                            has: { pattern: $VAR }
+                    - kind: try_with_resources_statement
+                      has:
+                        kind: resource_specification
+                        has: { stopBy: end, pattern: $VAR }
+                    - kind: return_statement
+                      has: { stopBy: end, pattern: $VAR }
+                    - has:
+                        stopBy: end
+                        kind: assignment_expression
+                        has: { field: right, pattern: $VAR }
             - kind: try_with_resources_statement
               has:
                 kind: resource_specification

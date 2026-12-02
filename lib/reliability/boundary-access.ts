@@ -1,8 +1,10 @@
 import { ts } from '../performance/engine/compiler.js';
+import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isIgnoredSource, withoutParentheses } from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
 import type {
+  BinaryExpression,
   CallExpression,
   Expression,
   IfStatement,
@@ -251,6 +253,7 @@ function normalized(text: string): string {
 // What a guard has to look at: the subject's own text, and for a lookup call such as `map.get(key)` also the
 // receiver and keys, because `map.has(key)` or `list.some(...)` guards it without ever repeating the call.
 interface GuardSubject {
+  checker: CheckerAdapter;
   text: string;
   lookup?: { receiver: string; keys: string };
   // For `req.body.user`: `'user' in req.body` guards it without ever repeating the read.
@@ -264,7 +267,7 @@ function memberOf(access: AccessExpression, sourceFile: SourceFile): GuardSubjec
   return ts.isStringLiteralLike(key) ? { receiver, name: key.text } : undefined;
 }
 
-function guardSubjectOf(subject: Expression, sourceFile: SourceFile): GuardSubject {
+function guardSubjectOf(subject: Expression, sourceFile: SourceFile): Omit<GuardSubject, 'checker'> {
   const text = normalized(subject.getText(sourceFile));
   const call = withoutParentheses(subject);
   if (isAccess(call)) return { text, member: memberOf(call, sourceFile) };
@@ -313,26 +316,78 @@ function matchesSubject(node: Node, subject: GuardSubject, sourceFile: SourceFil
   );
 }
 
-function mentions(root: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
-  let found = false;
-  walkNodes(root, (node: Node) => {
-    if (!found) found = matchesSubject(node, subject, sourceFile);
-  });
-  return found;
+const nullish = ts.TypeFlags.Null | ts.TypeFlags.Undefined;
+
+function excludedNullish(
+  expression: Expression,
+  truthy: boolean,
+  subject: GuardSubject,
+  sourceFile: SourceFile,
+): number {
+  const value = withoutParentheses(expression);
+  if (matchesSubject(value, subject, sourceFile)) return truthy ? nullish : 0;
+  if (truthy && isAccess(value) && value.questionDotToken)
+    return excludedNullish(value.expression, true, subject, sourceFile);
+  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken)
+    return excludedNullish(value.operand, !truthy, subject, sourceFile);
+  if (!ts.isBinaryExpression(value)) return 0;
+  const kind = value.operatorToken.kind;
+  if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken) {
+    const left = excludedNullish(value.left, truthy, subject, sourceFile);
+    const right = excludedNullish(value.right, truthy, subject, sourceFile);
+    // With a truthy AND or a falsy OR, both tests hold. Otherwise only exclusions shared by both paths hold.
+    return truthy === (kind === ts.SyntaxKind.AmpersandAmpersandToken) ? left | right : left & right;
+  }
+  return comparisonExclusions(value, truthy, subject, sourceFile);
+}
+
+function comparisonExclusions(
+  value: BinaryExpression,
+  truthy: boolean,
+  subject: GuardSubject,
+  sourceFile: SourceFile,
+): number {
+  const kind = value.operatorToken.kind;
+  const loose = kind === (truthy ? ts.SyntaxKind.ExclamationEqualsToken : ts.SyntaxKind.EqualsEqualsToken);
+  if (!loose && kind !== (truthy ? ts.SyntaxKind.ExclamationEqualsEqualsToken : ts.SyntaxKind.EqualsEqualsEqualsToken))
+    return 0;
+  const left = withoutParentheses(value.left);
+  const right = withoutParentheses(value.right);
+  const compared = matchesSubject(left, subject, sourceFile)
+    ? right
+    : matchesSubject(right, subject, sourceFile)
+      ? left
+      : undefined;
+  if (!compared) return 0;
+  if (compared.kind === ts.SyntaxKind.NullKeyword) return loose ? nullish : ts.TypeFlags.Null;
+  if (isUnshadowedGlobal(compared, 'undefined', subject.checker)) return loose ? nullish : ts.TypeFlags.Undefined;
+  return 0;
+}
+
+function provesPresence(
+  expression: Expression,
+  truthy: boolean,
+  subject: GuardSubject,
+  sourceFile: SourceFile,
+): boolean {
+  return excludedNullish(expression, truthy, subject, sourceFile) === nullish;
 }
 
 function exitsEarly(statement: Statement): boolean {
-  let found = false;
-  walkNodes(statement, (node: Node) => {
-    if (
-      ts.isReturnStatement(node) ||
-      ts.isThrowStatement(node) ||
-      ts.isContinueStatement(node) ||
-      ts.isBreakStatement(node)
-    )
-      found = true;
-  });
-  return found;
+  if (ts.isBlock(statement)) return statement.statements.some(exitsEarly);
+  if (ts.isTryStatement(statement))
+    return (
+      (!!statement.finallyBlock && exitsEarly(statement.finallyBlock)) ||
+      (exitsEarly(statement.tryBlock) && (!statement.catchClause || exitsEarly(statement.catchClause.block)))
+    );
+  if (ts.isIfStatement(statement))
+    return !!statement.elseStatement && exitsEarly(statement.thenStatement) && exitsEarly(statement.elseStatement);
+  return (
+    ts.isReturnStatement(statement) ||
+    ts.isThrowStatement(statement) ||
+    ts.isBreakStatement(statement) ||
+    ts.isContinueStatement(statement)
+  );
 }
 
 // `assert(x)`, `invariant(x)` and `assert.ok(x)` throw when the check fails.
@@ -361,24 +416,26 @@ function setsSubject(node: Node, subject: GuardSubject, sourceFile: SourceFile):
 }
 
 function establishes(root: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
-  let found = false;
-  walkNodes(root, (node: Node) => {
-    if (!found) found = setsSubject(node, subject, sourceFile);
-  });
-  return found;
-}
-
-function isNegation(expression: Expression): boolean {
-  const value = withoutParentheses(expression);
-  return ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isParenthesizedExpression(root)) return establishes(root.expression, subject, sourceFile);
+  if (ts.isBlock(root)) return root.statements.some((statement) => establishes(statement, subject, sourceFile));
+  if (ts.isIfStatement(root))
+    return (
+      !!root.elseStatement &&
+      (exitsEarly(root.thenStatement) || establishes(root.thenStatement, subject, sourceFile)) &&
+      (exitsEarly(root.elseStatement) || establishes(root.elseStatement, subject, sourceFile))
+    );
+  if (ts.isExpressionStatement(root)) return setsSubject(root.expression, subject, sourceFile);
+  return setsSubject(root, subject, sourceFile);
 }
 
 // An early exit, or the get-or-create idiom `if (!map.has(key)) map.set(key, value)`.
 function ifGuards(statement: IfStatement, subject: GuardSubject, sourceFile: SourceFile): boolean {
-  if (!mentions(statement.expression, subject, sourceFile)) return false;
   return (
-    exitsEarly(statement.thenStatement) ||
-    (isNegation(statement.expression) && establishes(statement.thenStatement, subject, sourceFile))
+    (provesPresence(statement.expression, false, subject, sourceFile) &&
+      (exitsEarly(statement.thenStatement) || establishes(statement.thenStatement, subject, sourceFile))) ||
+    (!!statement.elseStatement &&
+      provesPresence(statement.expression, true, subject, sourceFile) &&
+      (exitsEarly(statement.elseStatement) || establishes(statement.elseStatement, subject, sourceFile)))
   );
 }
 
@@ -390,7 +447,11 @@ function fallbackEstablishes(expression: Expression, subject: GuardSubject, sour
   if (kind === ts.SyntaxKind.QuestionQuestionEqualsToken || kind === ts.SyntaxKind.BarBarEqualsToken)
     return matchesSubject(withoutParentheses(value.left), subject, sourceFile);
   const isFallback = kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.QuestionQuestionToken;
-  return isFallback && mentions(value.left, subject, sourceFile) && establishes(value.right, subject, sourceFile);
+  return (
+    isFallback &&
+    matchesSubject(withoutParentheses(value.left), subject, sourceFile) &&
+    establishes(value.right, subject, sourceFile)
+  );
 }
 
 function guardsLater(statement: Statement, subject: GuardSubject, sourceFile: SourceFile): boolean {
@@ -398,7 +459,7 @@ function guardsLater(statement: Statement, subject: GuardSubject, sourceFile: So
   if (ts.isExpressionStatement(statement) && fallbackEstablishes(statement.expression, subject, sourceFile))
     return true;
   const assertion = assertionCall(statement);
-  return assertion !== undefined && mentions(assertion, subject, sourceFile);
+  return assertion?.arguments[0] !== undefined && provesPresence(assertion.arguments[0], true, subject, sourceFile);
 }
 
 function precedingStatementGuards(parent: Node, child: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
@@ -413,18 +474,17 @@ function precedingStatementGuards(parent: Node, child: Node, subject: GuardSubje
 // Whether `child`, one step below `parent`, only runs when the surrounding condition has looked at
 // the subject.
 function conditionGuards(parent: Node, child: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
-  if (ts.isIfStatement(parent) && child !== parent.expression) return mentions(parent.expression, subject, sourceFile);
+  if (ts.isIfStatement(parent) && child !== parent.expression)
+    return provesPresence(parent.expression, child === parent.thenStatement, subject, sourceFile);
   if (ts.isConditionalExpression(parent) && child !== parent.condition)
-    return mentions(parent.condition, subject, sourceFile);
+    return provesPresence(parent.condition, child === parent.whenTrue, subject, sourceFile);
   if (ts.isWhileStatement(parent) && child === parent.statement)
-    return mentions(parent.expression, subject, sourceFile);
+    return provesPresence(parent.expression, true, subject, sourceFile);
   if (!ts.isBinaryExpression(parent) || child !== parent.right) return false;
   const kind = parent.operatorToken.kind;
-  const isShortCircuit =
-    kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-    kind === ts.SyntaxKind.BarBarToken ||
-    kind === ts.SyntaxKind.QuestionQuestionToken;
-  return isShortCircuit && mentions(parent.left, subject, sourceFile);
+  if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken)
+    return provesPresence(parent.left, kind === ts.SyntaxKind.AmpersandAmpersandToken, subject, sourceFile);
+  return false;
 }
 
 function isCaughtBy(parent: Node, child: Node): boolean {
@@ -433,8 +493,13 @@ function isCaughtBy(parent: Node, child: Node): boolean {
 
 // An enclosing try/catch (inside the same function), an enclosing condition that checks the subject, or an
 // earlier `if (!subject) return` keeps absent data from reaching the read.
-function isGuarded(access: AccessExpression, subject: Expression, sourceFile: SourceFile): boolean {
-  const guardSubject = guardSubjectOf(subject, sourceFile);
+function isGuarded(
+  access: AccessExpression,
+  subject: Expression,
+  sourceFile: SourceFile,
+  checker: CheckerAdapter,
+): boolean {
+  const guardSubject = { ...guardSubjectOf(subject, sourceFile), checker };
   let insideSameFunction = true;
   for (let child: Node = access, parent = access.parent; parent; child = parent, parent = parent.parent) {
     if (insideSameFunction && isCaughtBy(parent, child)) return true;
@@ -494,22 +559,35 @@ function aliasCandidateNames(sourceFile: SourceFile): ReadonlySet<string> {
   const cached = aliasNamesByFile.get(sourceFile);
   if (cached) return cached;
   const names = new Set<string>();
-  const constants: { name: string; initializer: Expression }[] = [];
+  const queue: string[] = [];
+  const dependents = new Map<string, string[]>();
+  const seed = (name: string) => {
+    if (names.has(name)) return;
+    names.add(name);
+    queue.push(name);
+  };
   walkNodes(sourceFile, (node: Node) => {
-    if (ts.isParameter(node) && ts.isIdentifier(node.name) && hasRequestDecorator(node)) names.add(node.name.text);
+    if (ts.isParameter(node) && ts.isIdentifier(node.name) && hasRequestDecorator(node)) seed(node.name.text);
     const initializer = constInitializerOf(node);
-    if (initializer && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name))
-      constants.push({ name: node.name.text, initializer });
-  });
-  const isAliasName = (name: string) => names.has(name);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const { name, initializer } of constants) {
-      if (names.has(name)) continue;
-      if (!isLookupCallSyntax(initializer) && !mayReadUntypedInput(initializer, Infinity, isAliasName)) continue;
-      names.add(name);
-      grew = true;
+    if (!initializer || !ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name)) return;
+    const name = node.name.text;
+    let rootIdentifier: string | undefined;
+    const capturesRoot = mayReadUntypedInput(initializer, Infinity, (root) => {
+      rootIdentifier = root;
+      return false;
+    });
+    if (isLookupCallSyntax(initializer) || capturesRoot) {
+      seed(name);
+      return;
     }
+    if (rootIdentifier !== undefined) {
+      const list = dependents.get(rootIdentifier);
+      if (list) list.push(name);
+      else dependents.set(rootIdentifier, [name]);
+    }
+  });
+  for (let index = 0; index < queue.length; index++) {
+    for (const dependent of dependents.get(queue[index]) ?? []) seed(dependent);
   }
   aliasNamesByFile.set(sourceFile, names);
   return names;
@@ -561,7 +639,7 @@ function checkBoundaryAccess(sourceFile: SourceFile, file: string, checker: Chec
   walkNodes(sourceFile, (node: Node) => {
     if (!isAccess(node)) return;
     const risky = riskyAccess(node, checker, sourceFile);
-    if (!risky || isGuarded(node, risky.subject, sourceFile)) return;
+    if (!risky || isGuarded(node, risky.subject, sourceFile, checker)) return;
     const scope = ts.findAncestor(node, ts.isFunctionLike) ?? sourceFile;
     const key = `${scope.pos}:${scope.end}:${normalized(risky.subject.getText(sourceFile))}`;
     if (reported.has(key)) return;

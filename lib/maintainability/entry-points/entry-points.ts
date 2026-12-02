@@ -197,7 +197,19 @@ function globPattern(rawGlob: string): RegExp {
       insideBraces = false;
       pattern += ')';
     } else if (character === ',' && insideBraces) pattern += '|';
-    else pattern += character.replaceAll(/[.+^$()|[\]\\]/g, '\\$&');
+    else if (character === '[') {
+      const close = glob.indexOf(']', index + 1);
+      // `[!]` has no members, so minimatch treats it as literal text rather than a negated class.
+      if (close > index + 1 && glob.slice(index + 1, close) !== '!') {
+        const body = glob.slice(index + 1, close);
+        // Escape a leading hyphen after the added `/` so it stays a literal, not a range from `/`.
+        const negatedBody = body.slice(1).replace(/^-/, String.raw`\-`);
+        pattern += `[${body.startsWith('!') ? '^/' + negatedBody : body}]`;
+        index = close;
+      } else {
+        pattern += '\\[';
+      }
+    } else pattern += character.replaceAll(/[.+^$()|[\]\\]/g, '\\$&');
   }
   try {
     return new RegExp('^' + pattern + '$');
@@ -417,11 +429,13 @@ function createEntryPoints(
     addDockerScriptEntries(directory, Object.values(manifest.scripts ?? {}));
     // Mocha and Jest also read their options from package.json instead of a config file.
     for (const script of Object.values(manifest.scripts ?? {}))
-      if (typeof script === 'string')
-        for (const entry of mochaScriptPaths(script)) addConfigPath(directory, entry, true);
+      if (typeof script === 'string') addConfigPaths(directory, mochaScriptPaths(script), true);
     for (const toolKey of ['mocha', 'jest'])
-      for (const entry of jsonConfigFilePaths(isRecord(manifest[toolKey]) ? manifest[toolKey] : {}))
-        addConfigPath(directory, entry, toolKey === 'mocha');
+      addConfigPaths(
+        directory,
+        jsonConfigFilePaths(isRecord(manifest[toolKey]) ? manifest[toolKey] : {}),
+        toolKey === 'mocha',
+      );
     for (const entry of stringValues(manifest.exports))
       if (entry.includes('*')) addWildcardEntry(directory, entry, known, explicit);
   }
@@ -441,27 +455,49 @@ function createEntryPoints(
 
   // Mocha loads every file in a folder named as a spec; other tools resolve a folder to its index,
   // so only mocha paths expand.
-  function addFolderFiles(directory: string, entry: string): void {
+  function addFolderFiles(directory: string, entry: string, excluded: readonly RegExp[] = []): void {
     const folder = path.posix.normalize(path.posix.join(directory, entry.replaceAll('\\', '/'))).replace(/\/$/, '');
     if (folder === '.' || folder.startsWith('..')) return;
-    for (const file of known) if (file.startsWith(folder + '/')) explicit.add(file);
+    for (const file of known)
+      if (file.startsWith(folder + '/') && !excluded.some((pattern) => pattern.test(file))) explicit.add(file);
   }
 
-  function addConfigPath(directory: string, entry: string, loadsFolder = false): void {
-    if (!/[*?{]/.test(entry)) {
-      addEntry(directory, entry);
-      if (loadsFolder && !sourceExtensions.includes(path.posix.extname(entry))) addFolderFiles(directory, entry);
-      return;
+  function addConfigPath(
+    directory: string,
+    entry: string,
+    loadsFolder = false,
+    excluded: readonly RegExp[] = [],
+  ): void {
+    const normalized = entry.replaceAll('\\', '/');
+    if (normalized.startsWith('!')) return;
+    // A bracketed name may be a literal file or a glob class, so it gets both.
+    const literalFiles = entryFiles(directory, normalized);
+    const bracketed = normalized.includes('[');
+    if (!/[*?{]/.test(normalized)) {
+      for (const file of literalFiles) if (!excluded.some((pattern) => pattern.test(file))) explicit.add(file);
+      if (loadsFolder && !sourceExtensions.includes(path.posix.extname(normalized)))
+        addFolderFiles(directory, normalized, excluded);
+      // Mocha also expands the brackets as a glob, so a bracketed name keeps its glob matches too.
+      if (!bracketed) return;
     }
-    const pattern = globPattern(path.posix.normalize(path.posix.join(directory, entry)));
-    for (const file of known) if (pattern.test(file)) explicit.add(file);
+    const pattern = globPattern(path.posix.normalize(path.posix.join(directory, normalized)));
+    for (const file of known)
+      if (pattern.test(file) && !excluded.some((excludedPattern) => excludedPattern.test(file))) explicit.add(file);
+  }
+
+  function addConfigPaths(directory: string, entries: readonly string[], loadsFolder = false): void {
+    const excluded = entries
+      .map((entry) => entry.replaceAll('\\', '/'))
+      .filter((entry) => entry.startsWith('!') && entry.length > 1)
+      .map((entry) => globPattern(path.posix.normalize(path.posix.join(directory, entry.slice(1)))));
+    for (const entry of entries) addConfigPath(directory, entry, loadsFolder, excluded);
   }
 
   function addConfigFiles(file: string, directory: string): void {
     const paths = jsonConfigFile.test(file)
       ? jsonConfigFilePaths(readConfig<Record<string, unknown>>(root, file))
       : configFilePaths(parseScript(path.join(root, file)) ?? ts.createSourceFile(file, '', ts.ScriptTarget.Latest));
-    for (const entry of paths) addConfigPath(directory, entry, /\.mocharc\./.test(file));
+    addConfigPaths(directory, paths, /\.mocharc\./.test(file));
   }
 
   function addEntries(directory: string, entries: readonly string[]): void {

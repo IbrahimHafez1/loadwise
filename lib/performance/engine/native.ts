@@ -4,6 +4,7 @@ import {
   compareFindings,
   isInScope,
   isSourceInput,
+  scopedProjectRoots,
   mergeFinding,
   scanEntries,
   relativeToWorkingDirectory,
@@ -157,7 +158,7 @@ function withoutRemovedOptions(
 
 // With fallback, an unavailable compiler or a rejected config returns { fallback: true, reason }
 // before the native syntax is selected, so the caller can run the JS engine in this process.
-// `project` is one config or an array of them. `onlyFiles` limits the roots of each config to the changed files;
+// `project` is one config or an array of them. `onlyFiles` limits reportable roots while retaining configured declarations;
 // imports still resolve through the config. `analyzers` defaults to the performance rules; each
 // one's
 // `analyzeFile` must load its rules lazily, after the native syntax is selected.
@@ -189,6 +190,8 @@ function scanNative({
   // Chosen once the native syntax is selected, because the default analyzer loads its rules lazily.
   let selectedAnalyzers: SourceAnalyzer[] = [];
   const visitedConfigs = new Set<string>();
+  let usesReferences = false;
+  const multipleProjects = [project].flat().length > 1;
   const notedRootFiles = new Set<string>();
   // Folders scanned with a config that leaves JavaScript out.
   const scopesWithoutJs = new Map<string, LeftOutScope>();
@@ -264,7 +267,8 @@ function scanNative({
         canonical(diagnostic.fileName),
       );
       const adapter = adaptProgram(program, options);
-      if (!files.length && !onlyFiles && visitedConfigs.size === 1) enableSchemaTooling(adapter);
+      if (!files.length && !onlyFiles && visitedConfigs.size > 0 && !usesReferences && !multipleProjects)
+        enableSchemaTooling(adapter);
       const localFiles = new Set<SourceFile>();
       for (const filename of inputs) {
         const source = program.getSourceFile(filename);
@@ -350,6 +354,7 @@ function scanNative({
       ),
     );
     const options = withWorkspaceSources(withoutBaseUrl(withoutEmitOptions(parsed.options)), path.dirname(filename));
+    if (parsed.projectReferences?.length) usesReferences = true;
     for (const reference of parsed.projectReferences ?? []) {
       visitConfig(resolveConfig(reference.path), projects, scope, false, explicit);
     }
@@ -367,7 +372,7 @@ function scanNative({
         standaloneRoots.add(folder);
       }
     }
-    const rootFiles = onlyFiles ? existing.filter(onlyFiles) : existing;
+    const rootFiles = scopedProjectRoots(existing, onlyFiles);
     if (!rootFiles.some((filename: string) => isSourceInput(filename) && isInScope(scope, filename))) return;
     // Option diagnostics do not depend on root files, so an empty program reports them cheaply.
     const optionsProgram = api.createProgram([], { ...withoutRemovedOptions(options, binding), noEmit: true });

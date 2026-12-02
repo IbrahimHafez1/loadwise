@@ -10,7 +10,7 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from '../../lib/a
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import { templateDocument } from '../../lib/accessibility/template-elements.js';
 import type { TemplateDialect } from '../../lib/accessibility/template-elements.js';
-import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
+import { checkTemplateFile } from './check-template-file.js';
 import { withProgram } from '../performance/helpers.js';
 import { analyzeFile } from '../../lib/accessibility/analyze.js';
 
@@ -277,6 +277,10 @@ test('vue template region handles nesting, other blocks and pug', () => {
     [2],
   );
   assert.deepEqual(missingAltFindings('Pug.vue', '<template lang="pug">\nimg(src="a")\n</template>'), []);
+  const dataLang = '<template data-lang="pug" lang="html"><img src="a"></template>';
+  assert.equal(missingAltFindings('DataLang.vue', dataLang).length, 1);
+  const quotedLang = '<template title=\'lang="pug"\'><img src="a"></template>';
+  assert.equal(missingAltFindings('QuotedLang.vue', quotedLang).length, 1);
   const withI18n = '<i18n>{"a": "<template>"}</i18n>\n<template><img src="a"></template>';
   assert.equal(missingAltFindings('Blocks.vue', withI18n).length, 1);
   assert.deepEqual(missingAltFindings('NoTemplate.vue', '<script><img src="a"></script>'), []);
@@ -327,6 +331,44 @@ test('checkTemplateFile reads markup files and skips others', () => {
   assert.deepEqual(checkTemplateFile('Page.vue', '<template lang="pug">\nimg(src="a")\n</template>'), []);
 });
 
+test('scanMarkupFiles reports unsupported Vue template preprocessors as skipped coverage while keeping script-only SFCs', async (context) => {
+  const { scanMarkupFiles } = await import('../../lib/accessibility/markup-files.js');
+  const os = await import('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-vue-pug-'));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pugVue = path.join(root, 'PugCard.vue');
+  const scriptOnlyVue = path.join(root, 'ScriptOnly.vue');
+  const htmlVue = path.join(root, 'HtmlCard.vue');
+  fs.writeFileSync(pugVue, '<template lang="pug">\nimg(src="a")\n</template>\n');
+  fs.writeFileSync(scriptOnlyVue, '<script setup lang="ts">\nexport const x = 1;\n</script>\n');
+  fs.writeFileSync(htmlVue, '<template>\n  <img src="a.png">\n</template>\n');
+
+  const pugScan = scanMarkupFiles({ roots: [], explicitFiles: [pugVue] });
+  assert.equal(pugScan.scannedFiles, 0);
+  assert.equal(pugScan.skippedFiles?.length, 1);
+  assert.match(pugScan.skippedFiles?.[0].reason ?? '', /lang="pug"/);
+
+  const longLineVue = path.join(root, 'LongPug.vue');
+  fs.writeFileSync(
+    longLineVue,
+    `<template lang="pug">
+${'p '.repeat(3000)}
+</template>
+`,
+  );
+  const longLineScan = scanMarkupFiles({ roots: [], explicitFiles: [longLineVue] });
+  assert.match(longLineScan.skippedFiles?.[0].reason ?? '', /lang="pug"/);
+
+  const scriptScan = scanMarkupFiles({ roots: [], explicitFiles: [scriptOnlyVue] });
+  assert.equal(scriptScan.scannedFiles, 1);
+  assert.equal(scriptScan.skippedFiles, undefined);
+
+  const htmlScan = scanMarkupFiles({ roots: [], explicitFiles: [htmlVue] });
+  assert.equal(htmlScan.scannedFiles, 1);
+  assert.equal(htmlScan.skippedFiles, undefined);
+  assert.ok(htmlScan.findings.some((f) => f.ruleId === 'a11y-img-missing-alt'));
+});
+
 test('an html file named by a sibling templateUrl is read as Angular', (context) => {
   const directory = tempDirectory(context, 'loadwise-a11y-');
   fs.writeFileSync(path.join(directory, 'card.ts'), "@Component({ templateUrl: './card.html' }) class Card {}");
@@ -344,16 +386,23 @@ test('click bindings that only stop propagation are not activation handlers', ()
     ['vue', '<div @click="$event.stopPropagation()">x</div>'],
     ['angular', '<div (click)="$event.stopPropagation()">x</div>'],
     ['svelte', '<div on:click={(event) => event.stopPropagation()}>x</div>'],
+    ['svelte', '<div on:click={(event) => { event.stopPropagation(); }}>x</div>'],
   ];
   for (const [dialect, markup] of silent) assert.deepEqual(clickableRuleIds(dialect, markup), [], markup);
   const flagged: [TemplateDialect, string][] = [
     ['vue', '<div @click="open">x</div>'],
     ['angular', '<div (click)="open()">x</div>'],
     ['svelte', '<div on:click={open}>x</div>'],
+    ['svelte', '<div on:click={(event) => { event.stopPropagation(); update(); }}>x</div>'],
     ['svelte', '<div on:click>x</div>'],
   ];
   for (const [dialect, markup] of flagged) {
-    assert.deepEqual(clickableRuleIds(dialect, markup), ['a11y-clickable-non-interactive'], markup);
+    const findings = checkMarkup(templateDocument(`panel.${dialect}`, '\n  ' + markup, dialect));
+    assert.deepEqual(
+      findings.map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [['a11y-clickable-non-interactive', 2, 3]],
+      markup,
+    );
   }
 });
 

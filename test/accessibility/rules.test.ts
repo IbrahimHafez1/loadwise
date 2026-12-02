@@ -8,6 +8,7 @@ import { withProgram } from '../performance/helpers.js';
 import { analyzeFile } from '../../lib/accessibility/analyze.js';
 import { tempDirectory } from '../shared/temp-project.js';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
+import { checkTemplateFile } from './check-template-file.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import buttonFixes from '../../lib/accessibility/site-fixes/buttons.js';
 import { createFileCache } from '../../lib/performance/site-fix.js';
@@ -298,6 +299,27 @@ test('button type fix works on html text and rejects a position that is not a bu
   assert.equal(result?.edits?.[0].text, ' type="button"');
   assert.equal(fixFixture(context, '<form>\n  <buttonish>Go</buttonish>\n</form>\n', 'page.html'), undefined);
   assert.equal(fixFixture(context, '<form>\n  <a>Go</a>\n</form>\n', 'page.html'), undefined);
+});
+
+test('missing button type preserves case for HTML while respecting JSX component names', (context) => {
+  const source = '<form>\n  <BuTtOn onclick="save()">Save</BuTtOn>\n</form>';
+  const original = checkTemplateFile('form.html', source);
+  assert.deepEqual(
+    original.map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [['a11y-button-missing-type', 2, 3]],
+  );
+  const fix = fixFixture(context, source, 'form.html');
+  assert.equal(fix?.requiresReview, true);
+  const edit = fix?.edits?.[0];
+  assert.ok(edit);
+  const changed = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
+  assert.match(changed, /<BuTtOn type="button"/);
+  assert.deepEqual(
+    checkTemplateFile('form.html', changed).filter(({ ruleId }) => ruleId === 'a11y-button-missing-type'),
+    [],
+  );
+  assert.equal(fixFixture(context, source, 'form.tsx'), undefined);
+  assert.equal(fixFixture(context, source.replaceAll('BuTtOn', 'BUTTONISH'), 'form.html'), undefined);
 });
 
 test('aria-hidden-focus locates exposed native keyboard stops inside hidden subtrees', () => {

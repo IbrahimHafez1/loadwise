@@ -5,6 +5,7 @@ import { typeFromPackage } from '../performance/analysis/package-types.js';
 import { reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import { libraryCall } from './bindings.js';
 import { checkExpressCookieAuthCsrf } from './cookie-csrf.js';
+import { checkSsrfRedirectCall } from './redirect-settings.js';
 import { createFileContext } from './file-context.js';
 import { createTaint } from './taint/index.js';
 import { hotPathOf } from '../shared/analysis/hot-path-graph.js';
@@ -24,6 +25,7 @@ import type {
   FunctionExpression,
   NewExpression,
   Node,
+  ObjectLiteralElementLike,
   ObjectLiteralExpression,
   SourceFile,
   Statement,
@@ -50,9 +52,6 @@ interface LocatedFinding extends Finding {
 const AUTH_CALL_PATTERN =
   /^(?:getSession|getServerSession|auth|currentUser|requireAuth|verifySession|getAuth|requireSession|requireUser|authenticate|authorize|validateSession|verifyAuth|ensureAuth|checkAuth|withAuth)$/i;
 const AUTH_HOC_PATTERN = /^(?:withAuth|authAction|authenticatedAction|protectedAction)$/i;
-const SSRF_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'request']);
-const URL_GUARD_PATTERN =
-  /(?:allow|whitelist|validateUrl|isAllowed|isValidUrl|isSafeUrl|assertSafe|checkUrl|allowedHost|ALLOWED_HOST)/i;
 const VM_UNSAFE_METHODS = new Set(['runInNewContext', 'runInThisContext', 'runInContext']);
 const VM2_CLASSES = new Set(['NodeVM', 'VM']);
 const JWT_WEAK_TOKENS = ['secret', 'password', 'changeme', '123456', 'default', 'testkey', 'qwerty'];
@@ -219,69 +218,6 @@ function checkServerActions(sourceFile: SourceFile, context: SecurityRuleContext
   })(sourceFile);
 }
 
-function hasUrlValidationInScope(node: Node): boolean {
-  let current: Node | undefined = node.parent;
-  while (current && !ts.isSourceFile(current)) {
-    if (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current) || ts.isArrowFunction(current)) {
-      break;
-    }
-    current = current.parent;
-  }
-  const scope = current ?? node.getSourceFile();
-  return URL_GUARD_PATTERN.test(scope.getText());
-}
-
-function hasRedirectGuard(optionsExpr: Expression | undefined): boolean {
-  const unwrapped = unwrapExpr(optionsExpr);
-  if (!unwrapped || !ts.isObjectLiteralExpression(unwrapped)) return false;
-  const redirectVal = getStringLiteral(getProperty(unwrapped, 'redirect'));
-  if (redirectVal === 'manual' || redirectVal === 'error') return true;
-  const maxRedirects = unwrapExpr(getProperty(unwrapped, 'maxRedirects'));
-  if (maxRedirects && ts.isNumericLiteral(maxRedirects) && Number(maxRedirects.text) === 0) return true;
-  const followRedirect = getProperty(unwrapped, 'followRedirect');
-  if (isBooleanLiteral(followRedirect, false)) return true;
-  return false;
-}
-
-function checkSsrfRedirectCall(call: CallExpression, context: SecurityRuleContext): void {
-  const calleeName = getCalleeName(call);
-  const objName = getCalleeObjectName(call);
-  if (!calleeName) return;
-  let urlArg: Expression | undefined;
-  let optionsArg: Expression | undefined;
-
-  if (calleeName === 'fetch' && !objName) {
-    urlArg = call.arguments[0];
-    optionsArg = call.arguments[1];
-  } else if (
-    (calleeName === 'axios' && !objName) ||
-    (objName === 'axios' && SSRF_METHODS.has(calleeName)) ||
-    (calleeName === 'got' && !objName) ||
-    (objName === 'got' && SSRF_METHODS.has(calleeName)) ||
-    ((objName === 'http' || objName === 'https') && (calleeName === 'request' || calleeName === 'get'))
-  ) {
-    const first = unwrapExpr(call.arguments[0]);
-    if (first && ts.isObjectLiteralExpression(first)) {
-      urlArg = getProperty(first, 'url') ?? getProperty(first, 'href');
-      optionsArg = first;
-    } else {
-      urlArg = call.arguments[0];
-      optionsArg = call.arguments[1];
-    }
-  } else {
-    return;
-  }
-
-  if (!urlArg || isStaticStringLike(urlArg)) return;
-  if (hasRedirectGuard(optionsArg) || hasUrlValidationInScope(call)) return;
-  if (!context.taint.trace(urlArg, 'url')) return;
-  context.report(
-    call,
-    'ssrf-redirect-bypass',
-    'HTTP request with a dynamic URL does not disable HTTP redirects (`redirect: "manual"` / `"error"` or `maxRedirects: 0`), allowing SSRF allowlist bypasses via 3xx redirects.',
-  );
-}
-
 function resolveVmBinding(node: CallExpression | NewExpression, context: SecurityRuleContext) {
   const callee = unwrapExpression(node.expression);
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) {
@@ -361,13 +297,29 @@ function extractEncodedSecret(expr: Expression | undefined, sourceFile: SourceFi
   return resolveConstString(unwrapped, sourceFile);
 }
 
+const JWT_MODULES = new Set(['jsonwebtoken', 'jose', '@nestjs/jwt', 'hono/jwt']);
+const JWT_CALLEE_NAMES = new Set(['jwtVerify', 'sign', 'signAsync', 'verify', 'verifyAsync', 'register', 'forRoot']);
+
+function canOverrideSecret(prop: ObjectLiteralElementLike): boolean {
+  return ts.isSpreadAssignment(prop) || (prop.name !== undefined && ts.isComputedPropertyName(prop.name));
+}
+
 function checkJwtWeakSecret(call: CallExpression, context: SecurityRuleContext): void {
   const calleeName = getCalleeName(call);
+  if (!calleeName || !JWT_CALLEE_NAMES.has(calleeName)) return;
+  const lib = context.libraryCall(call);
+  if (!lib?.module || !JWT_MODULES.has(lib.module)) return;
   const objName = getCalleeObjectName(call);
-  if (!calleeName) return;
 
   let secretExpr: Expression | undefined;
-  if (calleeName === 'jwtVerify' || (calleeName === 'sign' && call.arguments.length === 1)) {
+  if (lib.module === '@nestjs/jwt' && objName !== 'JwtModule') {
+    // JwtService takes the payload/token first and the key only via options.secret.
+    const options = unwrapExpr(call.arguments[1]);
+    // A spread or computed key can overwrite `secret`, so the literal is not the effective key.
+    if (options && ts.isObjectLiteralExpression(options) && !options.properties.some(canOverrideSecret)) {
+      secretExpr = getProperty(options, 'secret');
+    }
+  } else if (calleeName === 'jwtVerify' || (calleeName === 'sign' && call.arguments.length === 1)) {
     secretExpr = call.arguments[1] ?? call.arguments[0];
   } else if ((calleeName === 'sign' || calleeName === 'verify') && (objName === 'jwt' || !objName)) {
     const second = unwrapExpr(call.arguments[1]);
