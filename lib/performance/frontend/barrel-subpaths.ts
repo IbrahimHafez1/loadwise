@@ -66,13 +66,61 @@ interface BarrelSubpathContext {
   resolve: (specifier: string, containing: string, runtime: boolean) => string | undefined;
 }
 
+function explicitlyExportsName(entry: ExportDeclaration, name: string): boolean {
+  const clause = entry.exportClause;
+  if (!clause || entry.isTypeOnly) return false;
+  if (bundled.isNamespaceExport(clause)) return clause.name.text === name;
+  return clause.elements.some((element) => !element.isTypeOnly && element.name.text === name);
+}
+
+function effectiveRuntimeExport(
+  reexports: readonly ExportDeclaration[],
+  imported: string,
+  expectedExport: string,
+): ExportDeclaration | undefined {
+  const explicit = reexports.filter((entry) => explicitlyExportsName(entry, imported));
+  if (explicit.length) {
+    const [entry] = explicit;
+    const clause = entry.exportClause;
+    if (explicit.length !== 1 || !clause || !bundled.isNamedExports(clause)) return;
+    if (
+      clause.elements.some(
+        (element) =>
+          !element.isTypeOnly &&
+          element.name.text === imported &&
+          (element.propertyName ?? element.name).text === expectedExport,
+      )
+    )
+      return entry;
+    return;
+  }
+  if (expectedExport !== imported) return;
+  // More than one star can supply an ambiguous binding. Direct named exports take precedence over all stars.
+  const stars = reexports.filter((entry) => !entry.isTypeOnly && !entry.exportClause);
+  if (stars.length === 1) return stars[0];
+}
+
+function runtimeTargetForExport(
+  { barrel, reexports, resolve }: BarrelSubpathContext,
+  imported: string,
+  expectedExport: string,
+): string | undefined {
+  const entry = effectiveRuntimeExport(reexports, imported, expectedExport);
+  if (!entry?.moduleSpecifier || entry.attributes || !bundled.isStringLiteral(entry.moduleSpecifier)) return;
+  const target = resolve(entry.moduleSpecifier.text, barrel.fileName, true);
+  if (target) return realTarget(target);
+}
+
 function verifiedSubpath(context: BarrelSubpathContext, imported: string): string | undefined {
-  const { root, name, file, barrel, typeBarrel, reexports, resolve } = context;
+  const { root, name, file, typeBarrel, resolve } = context;
   const expectedExport = defaultSubpathPackages.has(name) ? 'default' : imported;
+  const runtimeTarget = runtimeTargetForExport(context, imported, expectedExport);
+  if (!runtimeTarget) return;
   for (const candidate of [`${name}/${imported}`, `${name}/${imported}.js`]) {
     const typePath = resolve(candidate, file, false);
     const runtimePath = resolve(candidate, file, true);
     if (!typePath || !runtimePath || !inPackage(root, typePath) || !inPackage(root, runtimePath)) continue;
+    if (realTarget(runtimePath) !== runtimeTarget) continue;
     const runtimeSource = readSource(runtimePath);
     const typeSource = typePath === runtimePath ? runtimeSource : readSource(typePath);
     if (
@@ -82,42 +130,26 @@ function verifiedSubpath(context: BarrelSubpathContext, imported: string): strin
       !hasExport(typeSource, expectedExport)
     )
       continue;
-    const equivalent = reexports.some((entry) => {
-      if (!entry.moduleSpecifier || !bundled.isStringLiteral(entry.moduleSpecifier)) return false;
-      const exportClause = entry.exportClause;
-      const matchesExport = exportClause
-        ? bundled.isNamedExports(exportClause) &&
-          exportClause.elements.some(
-            (element) =>
-              element.name.text === imported && (element.propertyName ?? element.name).text === expectedExport,
-          )
-        : expectedExport === imported;
-      if (!matchesExport) return false;
-      const target = resolve(entry.moduleSpecifier.text, barrel.fileName, true);
-      return target !== undefined && realTarget(target) === realTarget(runtimePath);
-    });
     // Only a direct named re-export proves that the public declarations share a binding.
-    const sameDeclaration =
-      equivalent &&
-      typeBarrel.statements.some((entry) => {
-        if (
-          !bundled.isExportDeclaration(entry) ||
-          entry.isTypeOnly ||
-          entry.attributes ||
-          !entry.moduleSpecifier ||
-          !bundled.isStringLiteral(entry.moduleSpecifier) ||
-          !entry.exportClause ||
-          !bundled.isNamedExports(entry.exportClause)
-        )
-          return false;
-        const exportsBinding = entry.exportClause.elements.some(
-          (element) =>
-            !element.isTypeOnly &&
-            element.name.text === imported &&
-            (element.propertyName ?? element.name).text === expectedExport,
-        );
-        return exportsBinding && resolve(entry.moduleSpecifier.text, typeBarrel.fileName, false) === typePath;
-      });
+    const sameDeclaration = typeBarrel.statements.some((entry) => {
+      if (
+        !bundled.isExportDeclaration(entry) ||
+        entry.isTypeOnly ||
+        entry.attributes ||
+        !entry.moduleSpecifier ||
+        !bundled.isStringLiteral(entry.moduleSpecifier) ||
+        !entry.exportClause ||
+        !bundled.isNamedExports(entry.exportClause)
+      )
+        return false;
+      const exportsBinding = entry.exportClause.elements.some(
+        (element) =>
+          !element.isTypeOnly &&
+          element.name.text === imported &&
+          (element.propertyName ?? element.name).text === expectedExport,
+      );
+      return exportsBinding && resolve(entry.moduleSpecifier.text, typeBarrel.fileName, false) === typePath;
+    });
     if (sameDeclaration) return candidate;
   }
 }
@@ -134,10 +166,22 @@ function proveBarrelSubpaths(
   if (!bindings || !ts.isNamedImports(bindings) || clause.name || clause.isTypeOnly) return;
   const file = declaration.getSourceFile().fileName;
   const runtimeOptions = { ...options, allowJs: true, noDtsResolution: true };
+  const canonicalName = (filename: string) =>
+    bundled.sys.useCaseSensitiveFileNames ? filename : filename.toLowerCase();
+  const directory = path.dirname(file);
+  // A new proof reads the current package inventory, even when the editor reuses its program.
+  const runtimeCache = bundled.createModuleResolutionCache(directory, canonicalName, runtimeOptions);
+  const typeCache = bundled.createModuleResolutionCache(directory, canonicalName, options);
   function resolve(specifier: string, containing: string, runtime: boolean) {
     const settings = runtime ? runtimeOptions : options;
-    const mode = bundled.getImpliedNodeFormatForFile(containing, undefined, bundled.sys, settings);
-    return bundled.resolveModuleName(specifier, containing, settings, bundled.sys, undefined, undefined, mode)
+    const cache = runtime ? runtimeCache : typeCache;
+    const mode = bundled.getImpliedNodeFormatForFile(
+      containing,
+      cache.getPackageJsonInfoCache(),
+      bundled.sys,
+      settings,
+    );
+    return bundled.resolveModuleName(specifier, containing, settings, bundled.sys, cache, undefined, mode)
       .resolvedModule?.resolvedFileName;
   }
   try {

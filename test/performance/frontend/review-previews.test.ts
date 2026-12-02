@@ -155,3 +155,43 @@ test('barrel preview skips resolution for runtime re-exports of unrelated names'
     false,
   );
 });
+
+test('barrel preview respects explicit runtime exports and defers ambiguous stars', (context) => {
+  const source = 'import { format as formatDate, parse as parseDate } from "date-fns";\n';
+  const root = tempProject(context, {
+    'package.json': packageJson,
+    'widget.tsx': source,
+    'node_modules/date-fns/package.json': JSON.stringify({
+      name: 'date-fns',
+      version: '1.0.0',
+      type: 'module',
+      sideEffects: false,
+      exports: { '.': './index.js', './format': './format.js', './parse': './parse.js' },
+    }),
+    'node_modules/date-fns/index.d.ts': 'export { format } from "./format.js";\nexport { parse } from "./parse.js";\n',
+    'node_modules/date-fns/format.d.ts': 'export declare function format(): number;\n',
+    'node_modules/date-fns/format.js': 'export function format() { return 1; }\n',
+    'node_modules/date-fns/alternate.js': 'export function format() { return 2; }\n',
+    'node_modules/date-fns/parse.d.ts': 'export declare function parse(): number;\n',
+    'node_modules/date-fns/parse.js': 'export function parse() { return 3; }\n',
+  });
+  const [declaration] = ts.createSourceFile(
+    path.join(root, 'widget.tsx'),
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+  ).statements;
+  assert.ok(ts.isImportDeclaration(declaration));
+  const options = { module: ts.ModuleKind.NodeNext };
+  const barrelFile = path.join(root, 'node_modules', 'date-fns', 'index.js');
+  const expected = { format: 'date-fns/format', parse: 'date-fns/parse' };
+  for (const [exports, destinations] of [
+    ['export * from "./format.js";', expected],
+    ['export * from "./alternate.js"; export { format } from "./format.js";', expected],
+    ['export * from "./format.js"; export { format } from "./alternate.js";', undefined],
+    ['export * from "./format.js"; export * from "./alternate.js";', undefined],
+  ] as const) {
+    fs.writeFileSync(barrelFile, exports + '\nexport { parse } from "./parse.js";\n');
+    assert.deepEqual(proveBarrelSubpaths(declaration, options), destinations, exports);
+  }
+});
