@@ -20,6 +20,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`crlf-unsafe-line-split`](/rules/reliability/crlf-unsafe-line-split) (medium): Splitting file text on a bare newline leaves carriage returns on CRLF lines and can change exact comparisons.
 - [`csharp-async-void`](/rules/reliability/csharp-async-void) (high): An async void method cannot be awaited and can crash the process on unhandled exceptions.
 - [`csharp-disposable-without-using`](/rules/reliability/csharp-disposable-without-using) (medium): A C# stream, connection or other IDisposable is created without using, so an exception leaks it.
+- [`db-pool-client-not-released`](/rules/reliability/db-pool-client-not-released) (high): A locally checked-out database connection can leave its scope without being released.
 - [`discarded-error-result`](/rules/reliability/discarded-error-result) (high): A call discards a typed Either or Result that can carry a failure as a value.
 - [`drizzle-unfiltered-write`](/rules/reliability/drizzle-unfiltered-write) (critical): A Drizzle update or delete executes without an effective where clause.
 - [`drizzle-write-preflight`](/rules/reliability/drizzle-write-preflight) (medium): A separate existence check before a Drizzle write can race with another request.
@@ -74,7 +75,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`unguarded-boundary-access`](/rules/reliability/unguarded-boundary-access) (medium): A nested property is read from outside input or a lookup that can be missing, so absent data throws a TypeError.
 - [`unreachable-code`](/rules/reliability/unreachable-code) (medium): Statements follow a return, throw, break or continue in the same block and never run.
 - [`upload-without-size-limit`](/rules/reliability/upload-without-size-limit) (high): A multer or Nest upload interceptor has no file size limit.
-- [`webhook-missing-idempotency-check`](/rules/reliability/webhook-missing-idempotency-check) (medium): A webhook route inserts rows without first checking whether the event was already processed.
+- [`webhook-missing-idempotency-check`](/rules/reliability/webhook-missing-idempotency-check) (medium): A webhook route inserts rows without visible atomic deduplication by event ID.
 
 {/* loadwise:rules:end */}
 

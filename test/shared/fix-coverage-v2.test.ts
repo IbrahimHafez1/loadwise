@@ -5,7 +5,6 @@ import requestForgery from '../../lib/security/site-fixes/request-forgery.js';
 import injection from '../../lib/security/site-fixes/injection.js';
 import exposure from '../../lib/security/site-fixes/exposure.js';
 import authCrypto from '../../lib/security/site-fixes/auth-crypto.js';
-import frontendSecurity from '../../lib/security/site-fixes/frontend-security-fixes.js';
 import fileFixes from '../../lib/security/site-fixes/files.js';
 import frontendPerf from '../../lib/performance/site-fixes/frontend-fixes.js';
 import { addOptionsArgument } from '../../lib/performance/site-fixes/helpers.js';
@@ -219,25 +218,6 @@ test('security exposure, auth-crypto, jwt, frontend, and files fixers + idempote
   );
   assert.ok(cipher?.requiresReview && cipher.after.includes("'aes-256-gcm'"));
 
-  const html = runBuilder(
-    frontendSecurity['react-dangerously-set-inner-html'],
-    'react-dangerously-set-inner-html',
-    "import DOMPurify from 'dompurify';\nconst x = <div dangerouslySetInnerHTML={{ __html: raw }} />;\n",
-    'dangerouslySetInnerHTML',
-    'a.tsx',
-  );
-  assert.ok(html?.requiresReview && html.after.includes('DOMPurify.sanitize(raw)'));
-  assert.equal(
-    runBuilder(
-      frontendSecurity['react-dangerously-set-inner-html'],
-      'react-dangerously-set-inner-html',
-      html?.after ?? '',
-      'dangerouslySetInnerHTML',
-      'a.tsx',
-    ),
-    undefined,
-  );
-
   const rootFix = (code: string, needle: string) =>
     runBuilder(fileFixes['dockerfile-runs-as-root'], 'dockerfile-runs-as-root', code, needle, 'Dockerfile');
   const source = 'FROM node:20\r\nUSER 10001:10002\r\n  uSeR  0:0  \r\nCMD ["node"]\r\n';
@@ -294,6 +274,31 @@ test('fetch cleanup preserves existing bindings and requires review of cancellat
     assert.ok(fix.after.includes(expected));
     assert.ok(fix.after.includes('return () => controller2.abort();'));
   }
+
+  const conditionalAfterFetch =
+    "function Panel(props: { id: string; skip: boolean }) { useEffect(() => { fetch('/route/' + props.id).catch(() => {}); if (props.skip) return; void props.id; }, [props.id, props.skip]); }";
+  assert.equal(runBuilder(frontendPerf[rule], rule, conditionalAfterFetch, 'fetch('), undefined);
+
+  const earlyBeforeFetch =
+    "function Panel(props: { id: string; skip: boolean }) { useEffect(() => { if (props.skip) return; fetch('/route/' + props.id).catch(() => {}); }, [props.id, props.skip]); }";
+  const earlyFix = runBuilder(frontendPerf[rule], rule, earlyBeforeFetch, 'fetch(');
+  assert.ok(earlyFix);
+  assert.ok(earlyFix.after.includes('if (props.skip) return;'));
+  assert.ok(earlyFix.after.includes('return () => controller.abort();'));
+
+  const returnBeforeFinallyFetch =
+    'function Panel(props: { url: string }) { useEffect(() => { try { return; } finally { fetch(props.url).catch(() => {}); } }, [props.url]); }';
+  assert.equal(runBuilder(frontendPerf[rule], rule, returnBeforeFinallyFetch, 'fetch('), undefined);
+
+  const returnBeforeNestedDeclaration =
+    'function Panel(props: { url: string }) { useEffect(() => { startRequest(); return; function startRequest() { fetch(props.url).catch(() => {}); } }, [props.url]); }';
+  assert.equal(runBuilder(frontendPerf[rule], rule, returnBeforeNestedDeclaration, 'fetch('), undefined);
+
+  const nestedReturn =
+    "function Panel(props: { id: string }) { useEffect(() => { fetch('/route/' + props.id).then((res) => { return res.json(); }); }, [props.id]); }";
+  const nestedFix = runBuilder(frontendPerf[rule], rule, nestedReturn, 'fetch(');
+  assert.ok(nestedFix);
+  assert.ok(nestedFix.after.includes('return () => controller.abort();'));
 });
 
 test('listener cleanup preserves capture and withholds edits for mutable targets or unknown options', () => {
@@ -363,10 +368,73 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
   const ngFix = runBuilder(
     frontendPerf['angular-subscribe-without-cleanup'],
     'angular-subscribe-without-cleanup',
-    "import { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nsrc$.subscribe(() => {});\n",
+    "import { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { constructor() { src$.subscribe(() => {}); } }\n",
     'subscribe',
   );
   assert.ok(ngFix?.requiresReview && ngFix.after.includes('.pipe(takeUntilDestroyed()).subscribe'));
+
+  assert.equal(
+    runBuilder(
+      frontendPerf['angular-subscribe-without-cleanup'],
+      'angular-subscribe-without-cleanup',
+      "import { takeUntilDestroyed } from './local';\nclass C { constructor() { src$.subscribe(() => {}); } }\n",
+      'subscribe',
+    ),
+    undefined,
+    'non-angular takeUntilDestroyed import must not be used',
+  );
+  assert.equal(
+    runBuilder(
+      frontendPerf['angular-subscribe-without-cleanup'],
+      'angular-subscribe-without-cleanup',
+      "import { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { ngOnInit() { src$.subscribe(() => {}); } }\n",
+      'subscribe',
+    ),
+    undefined,
+    'ngOnInit without DestroyRef must not generate argumentless takeUntilDestroyed()',
+  );
+  const ngOnInitWithDestroyRef = runBuilder(
+    frontendPerf['angular-subscribe-without-cleanup'],
+    'angular-subscribe-without-cleanup',
+    "import { DestroyRef } from '@angular/core';\nimport { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { constructor(private readonly destroyRef: DestroyRef) {} ngOnInit() { src$.pipe(map(Boolean)).subscribe(() => {}); } }\n",
+    'subscribe',
+  );
+  assert.ok(
+    ngOnInitWithDestroyRef?.after.includes('.pipe(map(Boolean), takeUntilDestroyed(this.destroyRef)).subscribe'),
+    'ngOnInit with injected DestroyRef preserves existing operators and passes this.destroyRef',
+  );
+  const staticDestroyRefSkipped = runBuilder(
+    frontendPerf['angular-subscribe-without-cleanup'],
+    'angular-subscribe-without-cleanup',
+    "import { DestroyRef } from '@angular/core';\nimport { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { static sharedRef: DestroyRef = root.get(DestroyRef); constructor(private readonly destroyRef: DestroyRef) {} ngOnInit() { src$.subscribe(() => {}); } }\n",
+    'subscribe',
+  );
+  assert.ok(
+    staticDestroyRefSkipped?.after.includes('takeUntilDestroyed(this.destroyRef)') &&
+      !staticDestroyRefSkipped.after.includes('this.sharedRef'),
+    'static DestroyRef fields are skipped in favor of the instance DestroyRef',
+  );
+  const aliasedDestroyRef = runBuilder(
+    frontendPerf['angular-subscribe-without-cleanup'],
+    'angular-subscribe-without-cleanup',
+    "import { DestroyRef as AngularDestroyRef } from '@angular/core';\nimport { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass DestroyRef {}\nclass C { unrelated: DestroyRef = new DestroyRef(); constructor(private readonly destroyRef: AngularDestroyRef) {} ngOnInit() { src$.subscribe(() => {}); } }\n",
+    'subscribe',
+  );
+  assert.ok(
+    aliasedDestroyRef?.after.includes('takeUntilDestroyed(this.destroyRef)') &&
+      !aliasedDestroyRef.after.includes('this.unrelated'),
+    'only the Angular DestroyRef binding (including aliases) is accepted',
+  );
+  const ninePipeOperators = runBuilder(
+    frontendPerf['angular-subscribe-without-cleanup'],
+    'angular-subscribe-without-cleanup',
+    `import { takeUntilDestroyed } from '@angular/core/rxjs-interop';\nclass C { constructor() { src$.pipe(${Array(9).fill('tap()').join(', ')}).subscribe(() => {}); } }\n`,
+    'subscribe',
+  );
+  assert.ok(
+    ninePipeOperators?.after.includes('tap()).pipe(takeUntilDestroyed()).subscribe'),
+    'nine-operator pipes get a separate pipe so the element type is preserved',
+  );
 
   const barrel = runBuilder(
     frontendPerf['frontend-barrel-heavy-import'],

@@ -96,3 +96,34 @@ test('the skipped-element case on the TypeScript 7 engine', { skip: onNativeEngi
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /# pass [1-9]d*/);
 });
+
+function loopBody(forOfLine: string) {
+  return `export async function run() {
+  while (true) {
+    const rows = await repo.findOneBy({ id: 1 });
+${forOfLine}
+      console.log(rows);
+    }
+    if (!rows) break;
+  }
+}`;
+}
+
+function reportedFindings(body: string) {
+  return lint(header + body, files).filter((finding: Finding) => finding.ruleId === 'orm-query-in-loop');
+}
+
+test('an empty for-of declaration list in a result-dependent loop is analysed as result-driven without throwing', () => {
+  const findings = reportedFindings(loopBody('    for (const of rows) {'));
+  assert.deepEqual(findings, []);
+});
+
+test('a for-of single binding over the result is treated as result-driven', () => {
+  const findings = reportedFindings(loopBody('    for (const row of rows) {'));
+  assert.deepEqual(findings, []);
+});
+
+test('a for-of destructured binding over the result is treated as result-driven', () => {
+  const findings = reportedFindings(loopBody('    for (const { id } of rows) {'));
+  assert.deepEqual(findings, []);
+});

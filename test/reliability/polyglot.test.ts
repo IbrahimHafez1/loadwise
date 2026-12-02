@@ -129,6 +129,21 @@ func fetch(u string, db *sql.DB) error {
 	}
 	rows, err := db.Query("x")
 	defer rows.Close()
+	reqResp, reqErr := http.Get(u)
+	defer reqResp.Body.Close()
+	if reqErr != nil {
+		return reqErr
+	}
+	ignoredResp, _ := http.Get(u)
+	defer ignoredResp.Body.Close()
+	checkedResp, checkedErr := http.Get(u)
+	if checkedErr != nil {
+		return checkedErr
+	}
+	defer checkedResp.Body.Close()
+	cachedResp, found := cache[u]
+	defer cachedResp.Body.Close()
+	_ = found
 	return err
 }
 `,
@@ -149,6 +164,8 @@ func helper(file *os.File) {
     'main.go:11:go-error-discarded',
     'main.go:35:go-defer-before-error-check',
     'main.go:40:go-defer-before-error-check',
+    'main.go:42:go-defer-before-error-check',
+    'main.go:46:go-error-discarded',
   ]);
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
 });
@@ -395,6 +412,49 @@ class Owned {
   });
   assert.deepEqual(await reliabilityIds(directory), ['Owned.java:19:java-resource-without-try']);
 });
+
+test(
+  'regression: Java finally block requires disposal or ownership transfer rather than any mention',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'FinallyEvidence.java': `import java.sql.*;
+
+class FinallyEvidence {
+  void printOnly(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      System.out.println(conn);
+    }
+  }
+  void closeOther(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    Connection other = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      other.close();
+    }
+  }
+  void closeSelf(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      conn.close();
+    }
+  }
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'FinallyEvidence.java:5:java-resource-without-try',
+      'FinallyEvidence.java:13:java-resource-without-try',
+    ]);
+  },
+);
 
 test('regression: Python re-raising bare except and only broad swallowed catches', nativeOnly, async (context) => {
   const directory = fixture(context, {

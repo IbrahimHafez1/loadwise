@@ -17,7 +17,7 @@ const cookieSample = "declare const res: any;\nres.cookie('session', 'x', { secu
 const corsSample = [
   "import cors from 'cors';",
   'declare const app: any;',
-  String.raw`app.use(cors({ origin: /example\.com$/, credentials: true }));`,
+  String.raw`app.use(cors({ origin: /^https:\/\/example.com/, credentials: true }));`,
   '',
 ].join('\n');
 
