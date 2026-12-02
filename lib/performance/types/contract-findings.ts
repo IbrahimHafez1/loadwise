@@ -11,6 +11,7 @@ export type ContractRole = 'input' | 'output';
 export interface ContractFinding {
   ruleId: string;
   side: ContractSide;
+  file?: string;
   line: number;
   column: number;
   message: string;

@@ -10,11 +10,11 @@ fixable: inline
 
 ## What it flags
 
-A value is deep-copied with `JSON.parse(JSON.stringify(...))` in a request handler or loop.
+A value is deep-copied with `JSON.parse(JSON.stringify(...))` in a request handler or repeated work. One-off data migrations and module initialization are outside the hot path. Known custom `toJSON` methods and BSON wire conversions preserve their serialization behavior.
 
 ## How to review or fix
 
-Use `structuredClone`, or copy only the fields you change.
+The review edit substitutes `structuredClone` for a literal plain JSON value. Review other reported cases by copying only the fields you change or confirming the original serialization behavior is unnecessary.
 
 ## Configuration
 

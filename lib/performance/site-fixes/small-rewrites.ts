@@ -153,7 +153,7 @@ function twoStepStringify(
   const stringify = ts.skipOuterExpressions(declaration.initializer);
   if (!isJsonCall(stringify, 'stringify') || stringify.arguments.length !== 1) return;
   const [value] = stringify.arguments;
-  if (ts.isSpreadElement(value)) return;
+  if (!isPlainJsonLiteral(value)) return;
   if (countIdentifierUses(parseStatement.parent, arg.text) !== 2) return;
   if (hasSideEffectBefore(parseStatement, parse)) return;
   // A loop header re-evaluates the parse, and with it the moved stringify argument, on every iteration. A for-in/of header
@@ -170,6 +170,41 @@ function twoStepStringify(
   return { statement: previous, value };
 }
 
+function isPlainJsonLiteral(expression: Expression): boolean {
+  const value = ts.skipOuterExpressions(expression);
+  if (
+    ts.isStringLiteralLike(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  )
+    return true;
+  if (ts.isNumericLiteral(value)) return Number.isFinite(Number(value.text));
+  if (
+    ts.isPrefixUnaryExpression(value) &&
+    value.operator === ts.SyntaxKind.MinusToken &&
+    ts.isNumericLiteral(value.operand)
+  )
+    return Number.isFinite(Number(value.operand.text)) && Number(value.operand.text) !== 0;
+  if (ts.isArrayLiteralExpression(value)) return value.elements.every(isPlainJsonLiteral);
+  return (
+    ts.isObjectLiteralExpression(value) &&
+    value.properties.every((property) => {
+      if (
+        !ts.isPropertyAssignment(property) ||
+        ts.isComputedPropertyName(property.name) ||
+        ts.isPrivateIdentifier(property.name)
+      )
+        return false;
+      return (
+        property.name.text !== '__proto__' &&
+        property.name.text !== 'toJSON' &&
+        isPlainJsonLiteral(property.initializer)
+      );
+    })
+  );
+}
+
 function jsonCloneFix({ node }: SiteFixInput): FixResult | undefined {
   if (!node) return;
   const parse = ts.findAncestor(node, (current): current is CallExpression => isJsonCall(current, 'parse'));
@@ -180,7 +215,7 @@ function jsonCloneFix({ node }: SiteFixInput): FixResult | undefined {
     'structuredClone keeps Dates, Maps, Sets and undefined values where the JSON round trip turned Dates into strings and dropped undefined; class instances lose their prototype in both. It throws on functions and symbols, which the round trip silently dropped.';
   if (isJsonCall(arg, 'stringify') && arg.arguments.length === 1) {
     const [value] = arg.arguments;
-    if (ts.isSpreadElement(value)) return;
+    if (!isPlainJsonLiteral(value)) return;
     return { edits: [replaceNode(parse, `structuredClone(${textOf(value)})`)], note, requiresReview: true };
   }
   const twoStep = twoStepStringify(parse, arg);

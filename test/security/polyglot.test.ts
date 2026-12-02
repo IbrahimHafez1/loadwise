@@ -161,6 +161,85 @@ test(
   },
 );
 
+test(
+  'CSharp Process.Start rule distinguishes literal direct argv from shell or unknown execution',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Commands.cs': `using System.Diagnostics;
+class Commands {
+  void Check(string input) {
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { "status" } });
+    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("report-tool") { ArgumentList = { "status", "summary" }, UseShellExecute = false });
+    Process.Start(new ProcessStartInfo("cmd.exe") { UseShellExecute = false, ArgumentList = { "/c", "status" } });
+    Process.Start(new ProcessStartInfo(input) { UseShellExecute = false, ArgumentList = { "status" } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { input } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = true, ArgumentList = { "status" } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { "status" }, FileName = input });
+  }
+}
+`,
+      'Local.cs': `using System.Diagnostics;
+class Process {
+  public static void Start(string message) { }
+  void Print() { Process.Start("status"); }
+}
+`,
+      'GlobalUsings.cs': 'global using System.Diagnostics;',
+      'GlobalCommands.cs': `class GlobalCommands {
+  void Check() { Process.Start("report-tool"); }
+}
+`,
+      'GenericCommands.cs': `using System.Diagnostics;
+class Process<T> { }
+class GenericCommands {
+  void Check() { Process.Start("report-tool"); }
+}
+`,
+      'ScopedCommands.cs': `namespace Framework {
+  using System.Diagnostics;
+  class ScopedCommands {
+    void Check() { Process.Start("report-tool"); }
+  }
+}
+namespace Local {
+  class Process {
+    public static void Start(string message) { }
+  }
+  class LocalCommands {
+    void Print() { Process.Start("status"); }
+  }
+}
+`,
+      'NestedCommands.cs': `namespace Outer {
+  class Process { }
+  namespace Inner {
+    using Process = System.Diagnostics.Process;
+    class Commands {
+      void Check() { Process.Start("report-tool"); }
+    }
+  }
+}
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    const locations = result.findings
+      .filter(({ ruleId }) => ruleId === 'csharp-process-start')
+      .map(({ file, line }) => `${path.basename(file)}:${line}`);
+    assert.deepEqual(locations, [
+      'Commands.cs:6',
+      'Commands.cs:7',
+      'Commands.cs:8',
+      'Commands.cs:9',
+      'Commands.cs:10',
+      'GenericCommands.cs:4',
+      'GlobalCommands.cs:2',
+      'NestedCommands.cs:6',
+      'ScopedCommands.cs:4',
+    ]);
+  },
+);
+
 test('loadwise sec polyglot CLI dispatches and outputs JSON findings', nativeOnly, (context) => {
   const directory = fixture(context, {
     'vuln.py': `import pickle
@@ -346,6 +425,98 @@ func run(ctx context.Context, db *sql.DB, user string) {
         { ruleId: 'go-sql-sprintf-injection', line: 10 },
         { ruleId: 'go-sql-sprintf-injection', line: 11 },
       ],
+    );
+  },
+);
+
+test(
+  'shell command rules recognize qualified executable paths only in shell command mode',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'shell.go': String.raw`package fixture
+import ("context"; "os/exec")
+func commands(ctx context.Context) {
+  _ = exec.Command(/* shell */ "/bin/sh", /* mode */ "-c", "echo ready")
+  _ = exec.CommandContext(ctx, "/usr/local/bin/bash", "-c", "echo ready")
+  _ = exec.Command("C:\\Windows\\System32\\cmd.exe", "/C", "echo ready")
+  _ = exec.CommandContext(ctx, "C:/Tools/pwsh.exe", "-Command", "Write-Output ready")
+  _ = exec.Command("/bin/ash", "-c", "echo ready")
+  _ = exec.Command("/bin/sh", "--version")
+  _ = exec.Command("C:/Tools/notcmd.exe", "/c", "status")
+  _ = exec.Command("/bin/bash", "status", "-c")
+  _ = exec.Command("C:/Tools/cmd.exe", "-Command", "status")
+  _ = exec . Command("/bin/sh", "-c", "echo ready")
+  _ = exec . CommandContext(ctx, "/bin/bash", "-c", "echo ready")
+}
+`,
+      'shell.rs': String.raw`use std::process::Command;
+fn commands() {
+  let _ = Command::new("/bin/sh").arg("-c").arg("echo ready");
+  let _ = std::process::Command::new("/usr/bin/bash").args(["-c", "echo ready"]);
+  let _ = Command::new("C:\\Windows\\System32\\cmd.exe").args(["/C", "echo ready"]);
+  let _ = Command::new("C:/Tools/pwsh.exe").arg("-Command").arg("Write-Output ready");
+  let _ = Command::new("/bin/not-sh").arg("-c");
+  let _ = Command::new("/bin/sh").arg("--version");
+  let _ = Command::new("C:/Tools/notcmd.exe").arg("/c");
+  let _ = Command::new("C:/Tools/cmd.exe").arg("-Command");
+}
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    const findings = result.findings.map(({ file, line, ruleId }) => `${path.basename(file)}:${line} ${ruleId}`).sort();
+    assert.deepEqual(findings, [
+      'shell.go:13 go-exec-command-shell',
+      'shell.go:14 go-exec-command-shell',
+      'shell.go:4 go-exec-command-shell',
+      'shell.go:5 go-exec-command-shell',
+      'shell.go:6 go-exec-command-shell',
+      'shell.go:7 go-exec-command-shell',
+      'shell.rs:3 rust-command-shell',
+      'shell.rs:4 rust-command-shell',
+      'shell.rs:5 rust-command-shell',
+      'shell.rs:6 rust-command-shell',
+    ]);
+  },
+);
+
+test(
+  'Rust raw pointer rule follows local and parameter binding types across shadowing',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'dereferences.rs': [
+        'fn shared(value: &i32) -> i32 { unsafe { *value } }',
+        'fn raw(value: *const i32) -> i32 { unsafe { *value } }',
+        'fn local_reference() -> i32 { let value: &i32 = &0; unsafe { *value } }',
+        'fn local_pointer(raw: *const i32) -> i32 { let value: *const i32 = raw; unsafe { *value } }',
+        'fn shadowed_parameter(value: *const i32) -> i32 { let value = &0; unsafe { *value } }',
+        'fn pointer_shadow(value: &i32) -> i32 { let value = value as *const i32; unsafe { *value } }',
+        'fn shadowed_pointer(raw: *const i32) -> i32 { let item: *const i32 = raw; { let item = &0; unsafe { *item } } }',
+        'fn unresolved() -> i32 { let value = caller_supplied(); unsafe { *value } }',
+        'fn shadowed_condition(value: *const i32) -> i32 { if let Some(value) = Some(&0) { unsafe { *value } } else { 0 } }',
+        'fn loop_capture(value: *const i32) { for index in 0..1 { let _ = (index, unsafe { *value }); } }',
+        'fn loop_shadow(value: *const i32) { for value in [&0] { let _ = unsafe { *value }; } }',
+        'fn closure_capture(value: *const i32) { let _ = |index: i32| (index, unsafe { *value }); }',
+        'fn closure_shadow(value: *const i32) { let _ = |value: &i32| unsafe { *value }; }',
+        'fn condition_capture(value: *const i32) { if let Some(index) = Some(0) { let _ = (index, unsafe { *value }); } }',
+        'fn struct_shadow(value: *const i32, wrapper: Wrapper) { let Wrapper { value } = wrapper; let _ = unsafe { *value }; }',
+        'fn chain_shadow(value: *const i32) { if let Some(value) = Some(&0) && *value == 0 { let _ = unsafe { *value }; } }',
+        'fn chain_capture(value: *const i32) { while let Some(index) = Some(0) && index == 0 { let _ = unsafe { *value }; break; } }',
+        'fn chain_else(value: *const i32) { if let Some(value) = Some(&0) && *value == 0 {} else { let _ = unsafe { *value }; } }',
+        'fn chain_local_capture(raw: *const i32) { let value: *const i32 = raw; if let Some(index) = Some(0) && index == 0 { let _ = unsafe { *value }; } }',
+        'fn chain_local_shadow(raw: *const i32) { let value: *const i32 = raw; while let Some(value) = Some(&0) && *value == 0 { let _ = unsafe { *value }; break; } }',
+        'fn chain_rebind(raw: *const i32) { if let Some(value) = Some(&0) && *value == 0 { let value: *const i32 = raw; let _ = unsafe { *value }; } }',
+        'fn operand_shadow(value: *const i32) { if let Some(value) = Some(&0) && true && unsafe { *value } == 0 {} }',
+        'fn operand_capture(value: *const i32) { if let Some(index) = Some(0) && unsafe { *value } == index {} }',
+        'fn operand_before_binding(value: *const i32) { if unsafe { *value } == 0 && let Some(value) = Some(&0) && *value == 0 {} }',
+        'fn operand_local_shadow(raw: *const i32) { let value: *const i32 = raw; while let Some(value) = Some(&0) && unsafe { *value } == 0 { break; } }',
+      ].join('\n'),
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.filter(({ ruleId }) => ruleId === 'rust-unsafe-raw-pointer-deref').map(({ line }) => line),
+      [2, 4, 6, 10, 12, 14, 17, 18, 19, 21, 23, 24],
     );
   },
 );

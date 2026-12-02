@@ -1,26 +1,199 @@
 id: rust-command-shell
 language: Rust
 severity: warning
-message: Spawning a shell with Command::new("sh") or Command::new("bash") risks command injection. Invoke the target executable directly with .arg().
+message: Invoking a shell through Command can expose command text to shell interpretation. Invoke the target executable directly with .arg().
 rule:
   any:
     - pattern: Command::new("sh")
     - pattern: Command::new("bash")
     - pattern: std::process::Command::new("sh")
     - pattern: std::process::Command::new("bash")
-
+    - all:
+        - any:
+            - pattern: $SHELL.arg($MODE)
+            - pattern: $SHELL.args([$MODE, $$$ARGS])
+        - any:
+            - all:
+                - has:
+                    field: function
+                    has:
+                      field: value
+                      regex: '^(?:std::process::)?Command::new\s*\(\s*"(?:/[^"/]+)*/(?:sh|bash)"\s*\)$'
+                - has:
+                    field: arguments
+                    regex: '^\(\s*(?:\[\s*)?"-c"'
+            - all:
+                - has:
+                    field: function
+                    has:
+                      field: value
+                      regex: '^(?:std::process::)?Command::new\s*\(\s*"(?i:(?:[a-z]:[\\/]+(?:[^"\\/]+[\\/]+)*)?cmd(?:\.exe)?)"\s*\)$'
+                - has:
+                    field: arguments
+                    regex: '(?i)^\(\s*(?:\[\s*)?"/[ck]"'
+            - all:
+                - has:
+                    field: function
+                    has:
+                      field: value
+                      regex: '^(?:std::process::)?Command::new\s*\(\s*"(?i:(?:[a-z]:[\\/]+(?:[^"\\/]+[\\/]+)*)?(?:powershell|pwsh)(?:\.exe)?)"\s*\)$'
+                - has:
+                    field: arguments
+                    regex: '(?i)^\(\s*(?:\[\s*)?"-(?:c|command)"'
 ---
 id: rust-unsafe-raw-pointer-deref
 language: Rust
 severity: warning
 message: Dereferencing a raw pointer inside an unsafe block bypasses Rust memory safety guarantees. Verify pointer validity and alignment or use safe abstractions.
+utils:
+  binding-pattern:
+    any:
+      - pattern: $POINTER
+      - has:
+          any:
+            - kind: identifier
+            - kind: shorthand_field_identifier
+          pattern: $POINTER
+          stopBy: end
+  let-condition-binding:
+    kind: let_condition
+    has: { field: pattern, matches: binding-pattern }
+  let-chain-binding:
+    kind: let_chain
+    has: { matches: let-condition-binding }
+  # A chain binding scopes over later operands and the guarded body.
+  shadowing-chain-scope:
+    any:
+      - all:
+          - inside: { kind: let_chain }
+          - follows: { matches: let-condition-binding, stopBy: end }
+      - inside:
+          kind: if_expression
+          field: consequence
+          has: { field: condition, matches: let-chain-binding }
+      - inside:
+          kind: while_expression
+          field: body
+          has: { field: condition, matches: let-chain-binding }
+  local-binding:
+    kind: let_declaration
+    has:
+      field: pattern
+      matches: binding-pattern
+  follows-local-binding:
+    follows:
+      matches: local-binding
+      stopBy: end
+  scope-boundary:
+    any:
+      - kind: function_item
+      - kind: closure_expression
+      - kind: match_arm
+      - kind: for_expression
+      - any:
+          - kind: if_expression
+          - kind: while_expression
+        has:
+          field: condition
+          kind: let_condition
+  shadowing-binding:
+    any:
+      - kind: closure_expression
+        has:
+          field: parameters
+          has:
+            any:
+              - kind: parameter
+                has: { field: pattern, matches: binding-pattern }
+              - matches: binding-pattern
+      - kind: match_arm
+        has: { field: pattern, matches: binding-pattern }
+      - kind: for_expression
+        has: { field: pattern, matches: binding-pattern }
+      - any:
+          - kind: if_expression
+          - kind: while_expression
+        has:
+          field: condition
+          matches: let-condition-binding
+      - matches: shadowing-chain-scope
+  raw-pointer-cast:
+    kind: type_cast_expression
+    has:
+      field: type
+      kind: pointer_type
+  raw-pointer-local:
+    all:
+      - matches: local-binding
+      - has:
+          field: pattern
+          kind: identifier
+      - any:
+          - has:
+              field: type
+              kind: pointer_type
+          - has:
+              field: value
+              matches: raw-pointer-cast
+  local-pointer-reference:
+    all:
+      - not:
+          inside:
+            matches: shadowing-chain-scope
+            stopBy:
+              matches: follows-local-binding
+      - inside:
+          follows:
+            matches: raw-pointer-local
+            stopBy:
+              matches: local-binding
+          stopBy:
+            any:
+              - matches: follows-local-binding
+              - matches: scope-boundary
+  pointer-parameter-reference:
+    all:
+      # Resolve the shadow against the captured reference name, separately from the traversal stop.
+      - not:
+          inside:
+            any:
+              - matches: follows-local-binding
+              - matches: shadowing-binding
+            stopBy:
+              kind: function_item
+      - inside:
+          kind: function_item
+          has:
+            field: parameters
+            has:
+              kind: parameter
+              all:
+                - has:
+                    field: pattern
+                    pattern: $POINTER
+                - has:
+                    field: type
+                    kind: pointer_type
+          stopBy:
+            kind: function_item
 rule:
   all:
-    - pattern: '*$PTR'
+    - pattern: '*$OPERAND'
     - kind: unary_expression
     - inside:
         kind: unsafe_block
         stopBy: end
+    - has:
+        any:
+          - kind: parenthesized_expression
+            has:
+              matches: raw-pointer-cast
+          - kind: identifier
+            all:
+              - pattern: $POINTER
+              - any:
+                  - matches: local-pointer-reference
+                  - matches: pointer-parameter-reference
 
 ---
 id: rust-reqwest-danger-accept-invalid-certs

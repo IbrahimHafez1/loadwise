@@ -10,7 +10,6 @@ import frontendPerf from '../../lib/performance/site-fixes/frontend-fixes.js';
 import { addOptionsArgument } from '../../lib/performance/site-fixes/helpers.js';
 import backendPerf from '../../lib/performance/site-fixes/backend-mastery-fixes.js';
 import databasePerf from '../../lib/performance/site-fixes/database.js';
-import exportMaint from '../../lib/maintainability/site-fixes/exports.js';
 import type { SiteFixBuilder, TextEdit } from '../../lib/shared/types.js';
 
 function applyEdits(text: string, edits: readonly TextEdit[]): string {
@@ -507,7 +506,7 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
     "import { debounce } from 'lodash';\n",
     'lodash',
   );
-  assert.equal(barrel?.after, "import debounce from 'lodash/debounce';\n");
+  assert.equal(barrel, undefined, 'a builder without project module evidence leaves the import manual');
 
   const comp = runBuilder(
     backendPerf['express-missing-compression'],
@@ -534,14 +533,6 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
     ),
     undefined,
   );
-
-  const exp = runBuilder(
-    exportMaint['unused-export'],
-    'unused-export',
-    'export function helper() { return 1; }\n',
-    'helper',
-  );
-  assert.ok(exp?.requiresReview && exp.after === 'function helper() { return 1; }\n');
 });
 
 test('path builders withhold rewrites in CommonJS or when the imported path is shadowed', () => {

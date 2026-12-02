@@ -17,6 +17,7 @@ import {
   workerBindingScopes,
 } from './module-usage-dynamic.js';
 import type { UrlModule } from './module-usage-dynamic.js';
+import { recordLocalNamedExportFixes, recordLocalNamedExports } from './module-usage-named-exports.js';
 import type {
   BindingName,
   CallExpression,
@@ -520,6 +521,7 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
     for (const { name, node } of declaredExports(statement))
       if (ts.isIdentifier(node)) declarationByLocal.set(node.text, { name, statement });
   }
+  const namedExports = recordLocalNamedExports(sourceFile.statements, declarationByLocal);
   const usedInModule = new Set<string>();
   // A reference outside the exporting statement, other than a property name, means the module
   // itself needs the binding.
@@ -591,7 +593,7 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
   // Dynamic loads, workers, and import types can sit anywhere below the top level.
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isIdentifier(node) && declarationByLocal.size) recordModuleUse(node);
-    if (candidates.size) trackPrivateExportUse(node);
+    if (candidates.size || namedExports.lists.length) trackPrivateExportUse(node);
     if (!sourceFile.isDeclarationFile && ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name))
       addImport(node.name, 'all', true);
     if (sourceFile.isDeclarationFile) recordDeclarationReferences(node);
@@ -606,7 +608,9 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
       addImport(node.argument.literal, qualifier, true);
     }
   });
-  for (const exported of usage.exports) if (usedInModule.has(exported.name)) exported.usedInModule = true;
+  for (const exported of usage.exports) {
+    if (usedInModule.has(exported.name) && !namedExports.names.has(exported.name)) exported.usedInModule = true;
+  }
   function recordPrivateExport(
     name: string,
     { statement, locallyUsed, kind, needsCompiler }: PrivateExportCandidate,
@@ -645,6 +649,8 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
     }
   }
   recordForwardedTypeReexports();
+  if (!sourceFile.isDeclarationFile && !reflectsModule)
+    recordLocalNamedExportFixes(sourceFile, file, namedExports, usedInModule, usage.exports);
   if (urls.length) recordWorkerUrlImports();
   return usage;
 }

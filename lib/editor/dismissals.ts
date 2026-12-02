@@ -68,11 +68,19 @@ function storedEntry(root: string, stored: unknown): DismissalEntry | undefined 
 function readEntries(filename: string, root: string): StoredDismissals {
   let stored: unknown;
   try {
-    const size = fs.statSync(filename, { throwIfNoEntry: false })?.size;
-    if (size === undefined) return { entries: [] };
-    if (size > maxDismissalBytes) return { problem: 'is larger than ' + maxDismissalBytes / 1024 / 1024 + ' MB' };
-    stored = JSON.parse(fs.readFileSync(filename, 'utf8'));
+    const descriptor = fs.openSync(filename, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+    try {
+      const stat = fs.fstatSync(descriptor);
+      if (!stat.isFile()) return { problem: 'must be a regular file' };
+      if (stat.size > maxDismissalBytes) {
+        return { problem: 'is larger than ' + maxDismissalBytes / 1024 / 1024 + ' MB' };
+      }
+      stored = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+    } finally {
+      fs.closeSync(descriptor);
+    }
   } catch (error) {
+    if (errorCode(error) === 'ENOENT') return { entries: [] };
     return { problem: 'cannot be read: ' + errorMessage(error) };
   }
   if (!Array.isArray(stored)) return { problem: 'does not hold a list of dismissals' };

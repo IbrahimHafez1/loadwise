@@ -12,6 +12,8 @@ fixable: manual
 
 `.only` on `describe`, `it`, `test` or `suite` (including chained and computed forms), an effective `only: true` in the options of a runner imported or required from `node:test` or imported from Vitest, and Jasmine `fit` and `fdescribe`, in a test file. These forms can make CI pass without running the whole suite. Fixtures, docs, examples and vendored code are skipped.
 
+The rule also recognizes a focused Vitest `bench.only` in a test or `.bench` file and Mocha `context.only` in tests, including aliases whose bindings come from the corresponding runner package.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:

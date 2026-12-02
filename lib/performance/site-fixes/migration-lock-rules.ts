@@ -22,6 +22,12 @@ import type { BlockBodyFunction, MigrationContext } from '../types/migrations.js
 const LOCK_TIMEOUT_SQL = "SET lock_timeout = '5s'";
 const INVALID_INDEX_NOTE =
   'If a concurrent build fails it leaves an INVALID index behind: drop it with `DROP INDEX CONCURRENTLY` and rerun.';
+const ADD_CONSTRAINT_NAME = new RegExp(String.raw`^ADD\s+CONSTRAINT\s+(${IDENT})`, 'id');
+const ADD_UNIQUE_CONSTRAINT = new RegExp(
+  String.raw`^ADD\s+(?:CONSTRAINT\s+(${IDENT})\s+)?(UNIQUE|PRIMARY\s+KEY)\s*\(([^()]*)\)\s*$`,
+  'id',
+);
+const COLUMN_IDENTIFIER = new RegExp(`^${IDENT}$`);
 
 const LOCK_TIMEOUT_RECEIVERS: Record<string, string> = {
   typeorm: '.query',
@@ -92,7 +98,7 @@ export function constraintNotValid(context: MigrationContext): FixResult | undef
   const part = subcommandAt(parts, context.relativeOffset);
   const command = sliceOf(statement, part);
   if (!/^ADD\b/i.test(command.masked) || /\bNOT\s+VALID\b/i.test(command.masked)) return;
-  const named = new RegExp(String.raw`^ADD\s+CONSTRAINT\s+(${IDENT})`, 'id').exec(command.masked);
+  const named = ADD_CONSTRAINT_NAME.exec(command.masked);
   const name = hasIndices(named) ? groupText(command.sql, named, 1) : '<constraint name>';
   return place(context, {
     sqls: [splice(statement.sql, part.end, part.end, ' NOT VALID')],
@@ -106,15 +112,12 @@ export function constraintWithoutIndex(context: MigrationContext): FixResult | u
   const parts = alterParts(statement);
   if (!parts || parts.subcommands.length !== 1) return;
   const command = sliceOf(statement, parts.subcommands[0]);
-  const match = new RegExp(
-    String.raw`^ADD\s+(?:CONSTRAINT\s+(${IDENT})\s+)?(UNIQUE|PRIMARY\s+KEY)\s*\(([^()]*)\)\s*$`,
-    'id',
-  ).exec(command.masked);
+  const match = ADD_UNIQUE_CONSTRAINT.exec(command.masked);
   if (!hasIndices(match)) return;
   const columnList = groupText(command.sql, match, 3);
   const list = `(${columnList})`;
   const columns = columnList.split(',').map((column) => column.trim());
-  if (!columns.every((column) => new RegExp(`^${IDENT}$`).test(column))) return;
+  if (!columns.every((column) => COLUMN_IDENTIFIER.test(column))) return;
   const primary = /^PRIMARY/i.test(match[2]);
   const table = lastNamePart(parts.table);
   const name = match[1]

@@ -1,3 +1,221 @@
+id: java-shared-date-format
+language: Java
+severity: warning
+ignores: ['**/src/test/**', '**/*Test.java', '**/*Tests.java', '**/*IT.java']
+message: This static SimpleDateFormat instance is mutable. If this method can run concurrently, synchronize every use or use a separate formatter per thread.
+utils:
+  synchronous-scope-boundary:
+    any:
+      - kind: class_body
+      - kind: lambda_expression
+  static-field:
+    kind: field_declaration
+    has:
+      kind: modifiers
+      # The modifier token is a direct child, while annotation arguments are nested.
+      has: { regex: '^static$' }
+  during-static-initialization:
+    inside:
+      stopBy: { matches: synchronous-scope-boundary }
+      any:
+        - kind: static_initializer
+        - matches: static-field
+  private-static-final-field:
+    all:
+      - matches: static-field
+      - has:
+          kind: modifiers
+          all:
+            - has: { regex: '^private$' }
+            - has: { regex: '^final$' }
+  local-formatter-declaration:
+    kind: local_variable_declaration
+    has:
+      kind: variable_declarator
+      has: { field: name, pattern: $FORMAT }
+  under-dedicated-monitor:
+    inside:
+      kind: synchronized_statement
+      stopBy: { matches: synchronous-scope-boundary }
+      has:
+        kind: parenthesized_expression
+        has: { kind: identifier, pattern: $LOCK }
+  formatter-receiver:
+    inside:
+      kind: method_invocation
+      field: object
+      has: { field: name, regex: '^(format|parse)$' }
+  dedicated-field-name:
+    inside:
+      kind: variable_declarator
+      field: name
+      inside:
+        kind: field_declaration
+        inside:
+          kind: class_body
+          inside:
+            kind: class_declaration
+            has: { field: name, pattern: $OWNER }
+  dedicated-lock-reference:
+    # The only other bare appearances may be the monitor expressions. A shadowing
+    # binding or a qualified spelling leaves the lock unproven.
+    any:
+      - matches: dedicated-field-name
+      - inside:
+          kind: parenthesized_expression
+          inside: { kind: synchronized_statement }
+  exclusively-guarded:
+    all:
+      - matches: under-dedicated-monitor
+      - inside:
+          kind: class_declaration
+          stopBy: { kind: class_declaration }
+          all:
+            # The surrounding nest can access a nested class's private fields.
+            - inside: { kind: program }
+            - has:
+                kind: class_body
+                has:
+                  all:
+                    - matches: private-static-final-field
+                    - has: { field: type, regex: '^SimpleDateFormat$' }
+                    - has:
+                        kind: variable_declarator
+                        all:
+                          - has: { field: name, pattern: $FORMAT }
+                          - has:
+                              field: value
+                              kind: object_creation_expression
+                              has: { field: type, regex: '^SimpleDateFormat$' }
+                              not:
+                                has: { kind: class_body }
+            - has:
+                kind: class_body
+                has:
+                  all:
+                    - matches: private-static-final-field
+                    - has: { field: type, regex: '^Object$' }
+                    - has:
+                        kind: variable_declarator
+                        all:
+                          - has: { field: name, pattern: $LOCK }
+                          - has: { field: value, pattern: new Object() }
+            - not:
+                has:
+                  stopBy: end
+                  kind: identifier
+                  all:
+                    - pattern: $LOCK
+                    - not: { matches: dedicated-lock-reference }
+            - not:
+                has:
+                  stopBy: end
+                  kind: identifier
+                  all:
+                    - pattern: $FORMAT
+                    - not:
+                        any:
+                          - matches: dedicated-field-name
+                          - all:
+                              - matches: formatter-receiver
+                              - any:
+                                  - matches: under-dedicated-monitor
+                                  - matches: during-static-initialization
+rule:
+  all:
+    - any:
+        - pattern: $FORMAT.format($$$ARGS)
+        - pattern: $FORMAT.parse($$$ARGS)
+    - inside:
+        kind: class_declaration
+        stopBy: { kind: class_declaration }
+        all:
+          - has: { field: name, pattern: $OWNER }
+          - has:
+              kind: class_body
+              has:
+                all:
+                  - matches: static-field
+                  - has: { field: type, regex: '^SimpleDateFormat$' }
+                  - has:
+                      kind: variable_declarator
+                      has: { field: name, pattern: $FORMAT }
+    - inside:
+        kind: program
+        stopBy: end
+        has: { pattern: import java.text.SimpleDateFormat; }
+        not:
+          has:
+            stopBy: end
+            any: [{ kind: class_declaration }, { kind: interface_declaration }, { kind: enum_declaration }]
+            has: { field: name, regex: '^SimpleDateFormat$' }
+    - not:
+        inside:
+          kind: synchronized_statement
+          stopBy: { kind: class_declaration }
+          has:
+            kind: parenthesized_expression
+            has:
+              any:
+                - pattern: $FORMAT
+                - kind: class_literal
+                  has: { kind: type_identifier, pattern: $OWNER }
+    - not: { matches: exclusively-guarded }
+    - not: { matches: during-static-initialization }
+    - not:
+        inside:
+          kind: enhanced_for_statement
+          field: body
+          stopBy: { kind: class_declaration }
+          has: { field: name, pattern: $FORMAT }
+    - not:
+        inside:
+          stopBy: { kind: class_body }
+          all:
+            - inside:
+                any: [{ kind: block }, { kind: constructor_body }]
+            - follows:
+                matches: local-formatter-declaration
+                stopBy: end
+    - not:
+        inside:
+          any: [{ kind: method_declaration }, { kind: constructor_declaration }]
+          stopBy: { kind: class_body }
+          has:
+            field: parameters
+            has:
+              kind: formal_parameter
+              has: { field: name, pattern: $FORMAT }
+    - not:
+        inside:
+          kind: lambda_expression
+          field: body
+          stopBy: { kind: class_declaration }
+          has:
+            field: parameters
+            any:
+              - { kind: identifier, pattern: $FORMAT }
+              - kind: inferred_parameters
+                has: { kind: identifier, pattern: $FORMAT }
+              - kind: formal_parameters
+                has:
+                  kind: formal_parameter
+                  has: { field: name, pattern: $FORMAT }
+    - not:
+        inside:
+          kind: method_declaration
+          stopBy: { kind: class_declaration }
+          any:
+            - has:
+                kind: modifiers
+                all: [{ regex: '\bstatic\b' }, { regex: '\bsynchronized\b' }]
+            - has:
+                stopBy: end
+                matches: local-formatter-declaration
+constraints:
+  FORMAT: { kind: identifier }
+
+---
 # Test sources are ignored. try-with-resources declarations are not local_variable_declaration nodes, so they never match.
 # A declaration is skipped when a later statement in the same block is a try with a finally block, returns the variable, or
 # assigns it to a field or another variable (ownership leaves the method).

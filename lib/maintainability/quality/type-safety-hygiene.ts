@@ -15,6 +15,7 @@ import type { Finding } from '../../shared/types.js';
 const GENERATED_PATH = /(?:^|\/)(?:__generated__|generated[\w-]*|gen)\/|\.(?:generated|gen)\.[cm]?[jt]sx?$/i;
 const TYPESCRIPT_FILE = /\.[cm]?tsx?$/i;
 const FOCUSABLE_RUNNERS = new Set(['describe', 'it', 'test', 'suite']);
+const BENCHMARK_FILE = /\.bench\.[cm]?[jt]sx?$/i;
 // Jasmine's focused forms, which are plain functions rather than `.only` members.
 const JASMINE_FOCUSED = new Set(['fit', 'fdescribe']);
 // The compiler reads a directive from the last line of a comment, where a block comment's `*` gutter may precede it.
@@ -94,7 +95,10 @@ function isFocusableRunner(expression: Node, runnerNames: ReadonlySet<string>): 
   const node = unwrapTestExpression(expression);
   if (ts.isIdentifier(node)) {
     // An imported alias is an ordinary name wherever a parameter or local shadows the import.
-    return runnerNames.has(node.text) && (FOCUSABLE_RUNNERS.has(node.text) || refersToImport(node));
+    return (
+      (runnerNames.has(node.text) && (FOCUSABLE_RUNNERS.has(node.text) || refersToImport(node))) ||
+      isExplicitFocusRunner(node)
+    );
   }
   if (ts.isCallExpression(node)) {
     // `it.each(cases).only(...)`
@@ -107,9 +111,26 @@ function isFocusableRunner(expression: Node, runnerNames: ReadonlySet<string>): 
   }
   return (
     isMemberAccess(node) &&
-    RUNNER_MODIFIERS.has(focusedMemberName(node) ?? '') &&
-    isFocusableRunner(node.expression, runnerNames)
+    (isExplicitFocusRunner(node) ||
+      (RUNNER_MODIFIERS.has(focusedMemberName(node) ?? '') && isFocusableRunner(node.expression, runnerNames)))
   );
+}
+
+function isExplicitFocusRunner(
+  node: ts.Identifier | ts.PropertyAccessExpression | ts.ElementAccessExpression,
+): boolean {
+  const checker = originalProgram(node.getSourceFile()).getTypeChecker();
+  if (ts.isIdentifier(node)) {
+    const declaration = checker.getSymbolAtLocation(node)?.declarations?.[0];
+    const imported = declaration && optionRunnerImport(declaration, checker);
+    return (
+      (imported?.moduleName === 'vitest' && imported.exportName === 'bench') ||
+      (imported?.moduleName === 'mocha' && imported.exportName === 'context')
+    );
+  }
+  const member = focusedMemberName(node);
+  if (member === 'bench') return namespaceRunnerModule(node.expression, checker) === 'vitest';
+  return member === 'context' && namespaceRunnerModule(node.expression, checker) === 'mocha';
 }
 
 function focusedMemberName(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
@@ -311,22 +332,22 @@ function isVitestTestUnfocused(
   return imported?.moduleName === 'vitest' && (imported.exportName === 'test' || imported.exportName === 'it');
 }
 
-function requiresNodeTest(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
+function requiredRunnerModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): string | undefined {
   if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const))
-    return false;
+    return undefined;
   const initializer = unwrapTestExpression(declaration.initializer);
-  if (!initializer || !ts.isCallExpression(initializer) || initializer.arguments.length !== 1) return false;
+  if (!initializer || !ts.isCallExpression(initializer) || initializer.arguments.length !== 1) return undefined;
   const {
     expression,
     arguments: [module],
   } = initializer;
-  return (
+  if (
     ts.isIdentifier(expression) &&
     expression.text === 'require' &&
     !checker.getSymbolAtLocation(expression)?.declarations?.length &&
-    ts.isStringLiteralLike(module) &&
-    module.text === 'node:test'
-  );
+    ts.isStringLiteralLike(module)
+  )
+    return module.text;
 }
 
 function writesTestContext(identifier: ts.Identifier): boolean {
@@ -389,17 +410,15 @@ function optionRunnerExport(moduleName: string, exportName: string): OptionRunne
   if (moduleName === 'vitest' && FOCUSABLE_RUNNERS.has(exportName)) return 'vitest';
 }
 
-function namespaceOptionRunner(
-  receiver: Node,
-  exportName: string,
-  checker: ts.TypeChecker,
-): OptionRunnerKind | undefined {
+function namespaceRunnerModule(receiver: Node, checker: ts.TypeChecker): string | undefined {
   const identifier = unwrapTestExpression(receiver);
   if (!ts.isIdentifier(identifier)) return;
   const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
-  if (!declaration || !ts.isNamespaceImport(declaration) || declaration.parent.isTypeOnly) return;
+  if (!declaration) return;
+  if (ts.isVariableDeclaration(declaration)) return requiredRunnerModule(declaration, checker);
+  if (!ts.isNamespaceImport(declaration) || declaration.parent.isTypeOnly) return;
   const module = declaration.parent.parent.moduleSpecifier;
-  if (ts.isStringLiteral(module)) return optionRunnerExport(module.text, exportName);
+  if (ts.isStringLiteral(module)) return module.text;
 }
 
 function optionRunnerKind(expression: Node, checker: ts.TypeChecker): OptionRunnerKind | undefined {
@@ -411,7 +430,8 @@ function optionRunnerKind(expression: Node, checker: ts.TypeChecker): OptionRunn
       if (optionRunnerKind(callee.expression, checker) === 'vitest') return 'vitest';
       return;
     }
-    const namespaceRunner = namespaceOptionRunner(callee.expression, member, checker);
+    const module = namespaceRunnerModule(callee.expression, checker);
+    const namespaceRunner = module && optionRunnerExport(module, member);
     if (namespaceRunner) return namespaceRunner;
     if (member !== 'test') return;
     const runner = nodeContextRegistration(callee.expression, checker);
@@ -421,7 +441,8 @@ function optionRunnerKind(expression: Node, checker: ts.TypeChecker): OptionRunn
   if (!ts.isIdentifier(callee)) return;
   const declaration = checker.getSymbolAtLocation(callee)?.declarations?.[0];
   if (!declaration) return;
-  if (ts.isVariableDeclaration(declaration) && requiresNodeTest(declaration, checker)) return 'node-test';
+  if (ts.isVariableDeclaration(declaration) && requiredRunnerModule(declaration, checker) === 'node:test')
+    return 'node-test';
   const imported = optionRunnerImport(declaration, checker);
   if (imported) return optionRunnerExport(imported.moduleName, imported.exportName);
 }
@@ -431,13 +452,10 @@ function optionRunnerImport(
   checker: ts.TypeChecker,
 ): { moduleName: string; exportName: string } | undefined {
   if (ts.isBindingElement(declaration) && ts.isVariableDeclaration(declaration.parent.parent)) {
-    if (
-      !declaration.initializer &&
-      !declaration.dotDotDotToken &&
-      requiresNodeTest(declaration.parent.parent, checker)
-    ) {
+    const moduleName = requiredRunnerModule(declaration.parent.parent, checker);
+    if (!declaration.initializer && !declaration.dotDotDotToken && moduleName) {
       const name = declaration.propertyName ?? declaration.name;
-      if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return { moduleName: 'node:test', exportName: name.text };
+      if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return { moduleName, exportName: name.text };
     }
   } else if (ts.isImportSpecifier(declaration) || ts.isImportClause(declaration)) {
     const importClause = ts.isImportClause(declaration) ? declaration : declaration.parent.parent;
@@ -489,14 +507,14 @@ function isTestFile(sourceFile: SourceFile, file: string): boolean {
 function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {
   if (!/\bonly\b|\bf(?:it|describe)\b/.test(sourceFile.text)) return [];
   const kind = testPathKindInProject(sourceFile.fileName, () => file);
-  if (kind !== 'test-file' && kind !== 'test-directory' && kind !== 'e2e' && !hasTestCaseFileName(file)) return [];
+  const isTest = kind === 'test-file' || kind === 'test-directory' || kind === 'e2e' || hasTestCaseFileName(file);
+  if (!isTest && (kind || !BENCHMARK_FILE.test(file))) return [];
   const findings: Finding[] = [];
-  const runnerNames = runnerNamesOf(sourceFile);
+  const runnerNames = isTest ? runnerNamesOf(sourceFile) : new Set<string>();
   walkNodes(sourceFile, (node) => {
     if (
       !isFocusedMember(node, runnerNames) &&
-      !isJasmineFocusedCall(node) &&
-      !hasFocusedTestOptions(node, sourceFile)
+      !(isTest && (isJasmineFocusedCall(node) || hasFocusedTestOptions(node, sourceFile)))
     ) {
       return;
     }

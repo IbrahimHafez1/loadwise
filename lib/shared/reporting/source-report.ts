@@ -12,13 +12,14 @@ import type { BaselineFiltered } from '../types/baseline.js';
 import type { OutputFormat } from '../types/report-formats.js';
 import type { SourceReportPillar, SourceReportResult, SourceReportValues } from '../types/source-report.js';
 import { findProjectRoot } from '../../performance/schema/context.js';
-import { terminalPrinter } from '../system/terminal-safe.js';
+import { terminalPrinter, terminalSafe } from '../system/terminal-safe.js';
 import { reportAutomaticFixes } from './automatic-fix-signal.js';
 import { assignFindingIds as assignFindingIdsFindingIds } from '../../performance/cli/finding-ids.js';
 import { keepChangedFindings } from '../../performance/cli/changed-lines.js';
 import { attachExample, printFindings, findingLabel } from '../../performance/cli/finding-text.js';
 import { createTestWriteClassifier } from '../../performance/analysis/review-context.js';
 import { attachSiteFixes, loadBuilders } from '../../performance/site-fix.js';
+import { incompleteDependencyCoverage } from '../../security/deps/scan.js';
 
 type LinePrinter = (line: string) => void;
 
@@ -69,8 +70,17 @@ async function printResult(
     result.findings = [...keepChangedFindings(sourceFindings, values.changedLines), ...dependencies];
   }
   const format = resolveFormat(values);
+  const incomplete = incompleteDependencyCoverage(result);
+  const baselineGap = incomplete ?? incompleteDependencyCoverage(result, true);
+  const baselineOptions = values.baselineOptions ?? {};
+  const blockBaselineWrite = baselineGap && baselineOptions.writeBaseline && !baselineOptions.baseline;
+  if (blockBaselineWrite) console.error(terminalSafe(`Cannot write the security baseline because ${baselineGap}.`));
   const baseline = applyBaselineOptions({
-    options: values.baselineOptions ?? {},
+    options: {
+      ...baselineOptions,
+      ...(blockBaselineWrite && { writeBaseline: undefined }),
+      ...(baselineGap && { partialScan: true }),
+    },
     pillar: 'security',
     findings: result.findings,
     skippedFiles: result.skippedFiles,
@@ -105,6 +115,7 @@ async function printResult(
   const exitCount =
     values.settings?.exitCount(result.findings, contractOnly ? isContract : undefined) ??
     (contractOnly ? result.contractFindingCount : result.findings.length);
+  if (incomplete || blockBaselineWrite) return 2;
   return exitCount ? 1 : 0;
 }
 

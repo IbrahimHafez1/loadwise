@@ -15,6 +15,11 @@ npm ci --include=optional
 
 ## Development Loop
 
+When updating the native TypeScript compiler, pin all `@typescript/typescript-*` optional dependencies
+in `package.json` to the same published version and refresh the lockfile. After building, run
+`node dist/scripts/vendor-native.js <path-to-typescript-package>` with the matching upstream
+`typescript` package to regenerate the bindings. Update the pins, lockfile, and vendored bindings together.
+
 Build the TypeScript sources (`npm run build` emits `.js` / `.cjs` files into `dist/`, mirroring the source folders) and run targeted tests while iterating:
 
 ```sh

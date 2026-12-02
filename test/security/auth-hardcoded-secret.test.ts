@@ -52,6 +52,34 @@ test('known credential shapes are not reported for placeholders, short values an
   assert.deepEqual(findings, []);
 });
 
+test('PostHog and modern PyPI credential shapes omit placeholders and public identifiers', () => {
+  // Deterministic nonfunctional fixture values. Neither came from a provider.
+  const base57Fixture = 'A2c4D6e8F3g5H7j9K2m4N6p8Q3r5S7t9U2v4W6x8Y3z5B7d9';
+  const posthog = 'phx_' + base57Fixture;
+  const pypi =
+    'pypi-AgEIcHlwaS5vcmc' + Buffer.from('synthetic PyPI signature for scanner tests only!').toString('base64url');
+  const findings = secretFindings(
+    [
+      `export const personal = '${posthog}';`,
+      `export const publish = '${pypi}';`,
+      `export const publicId = 'phc_${base57Fixture}';`,
+      `export const placeholder = 'phx_${'A'.repeat(48)}';`,
+      "export const instruction = 'Paste the pypi- prefix here';",
+      `export const diagnostic = 'Update your publishing setup with ${pypi}';`,
+      `export const combined = 'phc_${base57Fixture} is paired with ${posthog}';`,
+      `export const replacement = 'phx_${'changeme'.repeat(6)}';`,
+      `export const masked = 'phs_${'redacted'.repeat(6)}';`,
+      `export const cyclic = 'phx_${'abcdef'.repeat(8)}';`,
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [1, 2, 6, 7],
+  );
+  const report = JSON.stringify(findings);
+  assert.ok(!report.includes(posthog) && !report.includes(pypi));
+});
+
 test('signing keys written as string literals are reported', () => {
   const source = [
     "import jwt from 'jsonwebtoken';",
