@@ -163,6 +163,7 @@ test('duplicate minimum syntax nodes preserves defaults and respects per-file ov
   );
   assert.equal(findings.length, 1);
   assert.equal(findings[0].file, 'loose-a.js');
+  assert.deepEqual([findings[0].line, findings[0].column], [1, 17]);
   const { related } = findings[0];
   assert.ok(Array.isArray(related));
   assert.deepEqual(
