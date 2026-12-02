@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { packageRoot } from '../lib/shared/package-root.js';
 import { writeFileAtomic } from '../lib/shared/system/atomic-write.js';
 
@@ -13,6 +14,11 @@ type Section = (typeof SECTIONS)[number];
 const UNRELEASED_HEADING = '## [Unreleased]';
 const FRAGMENT_README = 'README.md';
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/;
+const RELEASE_LINKS_START = '<!-- loadwise:release-links:start -->';
+const RELEASE_LINKS_END = '<!-- loadwise:release-links:end -->';
+const RELEASE_HEADING = /^## \[([0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?)\]/gm;
+const RELEASE_REFERENCE = /^\[([0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?)\]: /gm;
+const RELEASE_REPOSITORY = 'https://github.com/IbrahimHafez1/loadwise';
 
 interface Fragment {
   section: Section;
@@ -84,13 +90,50 @@ function foldFragments(rootDir: string): string[] {
   const changelogPath = path.join(rootDir, 'CHANGELOG.md');
   const changesDir = path.join(rootDir, 'changes');
   const fragments = readFragments(changesDir);
-  if (fragments.length === 0) return [];
+  if (fragments.length === 0 && !fs.existsSync(changelogPath)) return [];
 
-  const lines = fs.readFileSync(changelogPath, 'utf8').split(/\r?\n/);
+  const original = fs.readFileSync(changelogPath, 'utf8');
+  const lines = original.split(/\r?\n/);
   for (const { fragment } of fragments) addToUnreleased(lines, fragment);
-  writeFileAtomic(changelogPath, lines.join('\n'));
+  const tags = spawnSync('git', ['tag', '--list', 'v*'], { cwd: rootDir, encoding: 'utf8', windowsHide: true });
+  const text = lines.join('\n');
+  const updated = tags.status === 0 ? releaseLinks(text, new Set(tags.stdout.trim().split(/\r?\n/))) : text;
+  if (updated !== original) writeFileAtomic(changelogPath, updated);
   for (const { name } of fragments) fs.rmSync(path.join(changesDir, name));
   return fragments.map(({ name }) => name);
+}
+
+function releaseLinks(text: string, tags: ReadonlySet<string>): string {
+  const versions = [...text.matchAll(RELEASE_HEADING)]
+    .map((match) => match[1])
+    .filter((version) => tags.has(`v${version}`));
+  if (!versions.length) return text;
+  const latest = versions[0];
+  const previousBlock = text.indexOf(RELEASE_LINKS_START);
+  const previousEnd = text.indexOf(RELEASE_LINKS_END, previousBlock + RELEASE_LINKS_START.length);
+  if (previousBlock >= 0 && previousEnd >= 0) {
+    const previousLinks = text.slice(previousBlock, previousEnd);
+    // A shallow checkout can lack tags that the existing block already verified.
+    for (const [, version] of previousLinks.matchAll(RELEASE_REFERENCE)) {
+      if (!tags.has(`v${version}`)) return text;
+    }
+  }
+  const links = versions.map((version, index) => {
+    const older = versions[index + 1];
+    return `[${version}]: ${RELEASE_REPOSITORY}/${older ? `compare/v${older}...v${version}` : `releases/tag/v${version}`}`;
+  });
+  const block = [
+    RELEASE_LINKS_START,
+    '',
+    `[Unreleased]: ${RELEASE_REPOSITORY}/compare/v${latest}...main`,
+    ...links,
+    '',
+    RELEASE_LINKS_END,
+  ].join('\n');
+  if (previousBlock >= 0 && previousEnd >= 0) {
+    return text.slice(0, previousBlock) + block + text.slice(previousEnd + RELEASE_LINKS_END.length);
+  }
+  return text.trimEnd() + '\n\n' + block + '\n';
 }
 
 function main(): number {
@@ -110,4 +153,4 @@ function main(): number {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) process.exitCode = main();
 
-export { SECTIONS, parseFragment, readFragments, foldFragments };
+export { SECTIONS, parseFragment, readFragments, foldFragments, releaseLinks };

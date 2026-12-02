@@ -33,6 +33,7 @@ import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
 import { scanProjectFiles } from './files/index.js';
+import { templateRawHtmlRule } from './files/component-markup.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
 import * as report from '../shared/reporting/source-report.js';
 import { sourceHistoryProject } from '../shared/fix/fix-history.js';
@@ -59,6 +60,7 @@ Source scan options
 
 With no arguments, check tsconfig.json or jsconfig.json in the current directory. File checks can run without either.
 Security checks read prismaScopes and drizzleScopes from the "performance" section of loadwise.config.json, or from the file named by --policy.
+The "security.trustedBindings" config adds review guidance for matched imports on supported findings.
 Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --native) uses the TypeScript 7 native compiler, which is faster but finds less: cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed; rules that recognise libraries by their imports work without node_modules.
 --fix shows each available code fix and asks before applying it; --fix --yes skips the ValidationPipe whitelist change.
 --fix --only id1,id2 applies exactly those findings' fixes without asking; with --json it prints { applied, alreadyApplied, failed }.
@@ -141,7 +143,7 @@ interface SourceScan {
   project: string | undefined;
   directory: string;
   filesOnly: boolean;
-  result: SourceReportResult;
+  result: SourceReportResult & { sourceScannedFiles?: number };
 }
 
 const pillar: SourceReportPillar = { command: 'sec', contractRules };
@@ -203,7 +205,7 @@ function parseSecurityArgs(args: readonly string[]): { values: SecurityFlags; po
 // program, so they run for a project (not for explicit source files) and report next to the code
 // findings.
 function scanFiles(
-  values: Pick<SecurityFlags, 'project' | 'workspace' | 'settings'>,
+  values: Pick<SecurityFlags, 'project' | 'workspace' | 'settings' | 'ignore'>,
   positionals: readonly string[],
   workspace: WorkspaceTarget | undefined,
   isChangedFile?: PathPredicate,
@@ -214,7 +216,14 @@ function scanFiles(
   const roots =
     workspace && values.workspace.length ? workspace.packages.map(({ directory }) => path.resolve(directory)) : [root];
   const isIgnored = values.settings?.isIgnored;
-  return scanProjectFiles(roots, isChangedFile, isIgnored && ((file) => isIgnored(process.cwd(), file)));
+  const base = process.cwd();
+  const templateIgnored = values.ignore.includes(templateRawHtmlRule);
+  return scanProjectFiles(
+    roots,
+    isChangedFile,
+    isIgnored && ((file) => isIgnored(base, file)),
+    (file) => !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, base, file) !== false,
+  );
 }
 
 function changedScope(values: SecurityFlags): ChangedScope | undefined {
@@ -261,6 +270,7 @@ async function scanProjectSources(
               ...sourcePolicy(values.policy, values.settings).read(),
               ruleOptions: values.settings.ruleOptions,
               projectDirectory: values.settings.directory ?? directory,
+              security: values.settings.security,
             },
             onlyFiles: scanFilter(values.settings, scope),
             analyzers: [analyzer],
@@ -416,10 +426,16 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
   const format = resolveFormat(values);
   if (printEmptyChangedScope(values, scope, format)) return 0;
   const { workspace, project, directory, filesOnly, result } = await scanProjectSources(values, positionals, scope);
+  const sourceScannedFiles = result.scannedFiles;
   await addDependencyFindings(result, values, scope, directory, dependencyScanOptions);
   const fileReport = scanFiles(values, positionals, workspace, scope?.isChangedFile);
   if (filesOnly) result.scannedFiles += fileReport.scannedFiles;
+  // Keep the aggregate count compatible while exposing the source count when auxiliary scans contribute.
+  if (result.scannedFiles !== sourceScannedFiles) result.sourceScannedFiles = sourceScannedFiles;
   result.findings.push(...fileReport.findings);
+  if (fileReport.skippedFiles?.length) {
+    result.skippedFiles = [...(result.skippedFiles ?? []), ...fileReport.skippedFiles];
+  }
   if (values.fix) {
     const incomplete = incompleteDependencyCoverage(result);
     if (incomplete) {
