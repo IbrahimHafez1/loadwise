@@ -405,6 +405,16 @@ test('formatter preference follows the closest installation independently of con
   assert.equal(projectBiome(source, root), undefined);
 });
 
+function setBiomePermission(context: TestContext, enabled: boolean) {
+  const previous = process.env.LOADWISE_ALLOW_BIOME;
+  context.after(() => {
+    if (previous === undefined) delete process.env.LOADWISE_ALLOW_BIOME;
+    else process.env.LOADWISE_ALLOW_BIOME = previous;
+  });
+  if (enabled) process.env.LOADWISE_ALLOW_BIOME = '1';
+  else delete process.env.LOADWISE_ALLOW_BIOME;
+}
+
 function installBiomeFixture(biomeFolder: string) {
   const shim = path.join(biomeFolder, 'node_modules', '@biomejs', 'biome', 'bin');
   fs.mkdirSync(shim, { recursive: true });
@@ -414,6 +424,7 @@ function installBiomeFixture(biomeFolder: string) {
     [
       'const fs = require("node:fs");',
       'const args = process.argv.slice(2);',
+      'fs.appendFileSync(require("node:path").join(__dirname, "calls.log"), args.includes("--reporter=json") ? "probe\\n" : "format\\n");',
       'if (args.includes("--reporter=json")) {',
       '  const skipped = args.at(-1).includes("ignored");',
       '  console.log(JSON.stringify({ command: "format", summary: { changed: Number(!skipped), unchanged: 0, skipped: Number(skipped) }, diagnostics: [] }));',
@@ -424,9 +435,37 @@ function installBiomeFixture(biomeFolder: string) {
       '}',
     ].join('\n'),
   );
+  return path.join(shim, 'calls.log');
 }
 
+test('Biome gets no probe before opt-in and keeps the inherited Prettier default', (context) => {
+  setBiomePermission(context, false);
+  const root = temporaryDirectory(context, 'loadwise-biome-permission-');
+  const app = path.join(root, 'app');
+  const calls = installBiomeFixture(app);
+  const before = 'const upper = 1;\n';
+  const after = 'const upper=2;\n';
+  const format = (filename: string) => {
+    const file = path.join(app, filename);
+    fs.writeFileSync(file, before);
+    return formatUpdates(root, [
+      { file, before, after, hunks: [{ key: 'upper', row: 0, removed: 1, added: 1 }] },
+    ]).texts.get(file);
+  };
+  capturingErrors(() => format('ignored.ts'));
+  assert.equal(fs.existsSync(calls), false);
+  installPrettier(root);
+  assert.equal(format('eligible.ts'), 'const upper = 2;\n');
+  assert.equal(fs.existsSync(calls), false);
+  process.env.LOADWISE_ALLOW_BIOME = '1';
+  assert.equal(format('ignored.ts'), undefined);
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'probe\n');
+  assert.equal(format('eligible.ts'), 'const upper =\n  2;\n');
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'probe\nprobe\nformat\n');
+});
+
 test('Biome formatting respects package config, ignored files, unrelated rows and syntax', (context) => {
+  setBiomePermission(context, true);
   const root = temporaryDirectory(context, 'loadwise-formatters-');
   const biomeFolder = path.join(root, 'biome package');
   const prettierFolder = path.join(root, 'prettier');
@@ -468,7 +507,32 @@ test('Biome formatting respects package config, ignored files, unrelated rows an
   assert.equal(fs.readFileSync(invalid.file, 'utf8'), invalid.after);
 });
 
+test('--no-format suppresses an explicitly allowed Biome in unified and per-checker fixes', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-biome-disabled-');
+  const calls = installBiomeFixture(root);
+  const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), '{"files":["slow.ts"]}');
+  const file = path.join(root, 'slow.ts');
+  for (const command of [
+    ['fix', '--yes', 'performance'],
+    ['perf', '--fix', '--yes'],
+  ]) {
+    fs.writeFileSync(file, example);
+    const result = spawnSync(process.execPath, [bin, ...command, '--no-format'], {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_ALLOW_BIOME: '1' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.notEqual(fs.readFileSync(file, 'utf8'), example);
+    assert.equal(fs.existsSync(calls), false);
+  }
+});
+
 test('whole-file Biome formatting preserves each fix owner when only the upper change gains a row', (context) => {
+  setBiomePermission(context, true);
   const root = temporaryDirectory(context, 'loadwise-biome-owners-');
   installBiomeFixture(root);
   const file = path.join(root, 'owners.ts');
@@ -494,6 +558,7 @@ test('whole-file Biome formatting preserves each fix owner when only the upper c
 });
 
 test('Biome keeps fix-only text when a formatter hunk crosses adjacent owners', (context) => {
+  setBiomePermission(context, true);
   const root = temporaryDirectory(context, 'loadwise-biome-adjacent-');
   installBiomeFixture(root);
   const file = path.join(root, 'adjacent.ts');

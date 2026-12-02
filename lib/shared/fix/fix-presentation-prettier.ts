@@ -13,7 +13,8 @@ import type {
   TypeScript,
 } from '../types/fix-presentation.js';
 
-const missingPrettierNote = 'Install prettier or configure and install Biome in the project to format applied fixes.';
+const missingPrettierNote =
+  'For project formatting, install Prettier or configure a local Biome installation and set LOADWISE_ALLOW_BIOME=1.';
 const scriptFile = /\.[cm]?[jt]sx?$/i;
 // Generous: a run formats every changed range of every touched file in one process.
 const formatTimeoutMs = 120_000;
@@ -184,10 +185,11 @@ async function formatInChild(
     return prettierByFolder.get(folder);
   };
   const results: FileFormatResult[] = [];
+  const allowBiome = process.env.LOADWISE_ALLOW_BIOME === '1';
   let loaded = false;
   for (const input of files) {
     const { file, text, ranges } = input;
-    const biome = projectBiome(path.dirname(file), root);
+    const biome = allowBiome ? projectBiome(path.dirname(file), root) : undefined;
     if (biome) {
       loaded = true;
       results.push(formatBiome(biome, input));
