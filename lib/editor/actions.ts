@@ -35,8 +35,12 @@ function command(title: string, name: string, argument: WorkspaceFix | Dismissal
   return { title, command: name, arguments: [argument] };
 }
 
+function individualFixTitle(ruleId: string, fix: WorkspaceFix): string {
+  return (fix.requiresExplicitSelection ? 'Review fix: ' : 'Apply fix: ') + ruleId;
+}
+
 function applyFixAction(entry: PublishedFinding, fix: WorkspaceFix, workspace: FixWorkspace): CodeAction {
-  const title = 'Apply fix: ' + entry.anchor.ruleId;
+  const title = individualFixTitle(entry.anchor.ruleId, fix);
   const action: CodeAction = {
     title,
     kind: CodeActionKind.QuickFix,
@@ -63,8 +67,9 @@ function applyFixAction(entry: PublishedFinding, fix: WorkspaceFix, workspace: F
   }
   const result = fixEdit(fix, workspace);
   if (result.edit === undefined) action.disabled = { reason: result.error };
-  // A new file in a missing folder goes through the command, which makes the folder first.
-  else if (missingFolders(result.createdFiles).length) action.command = command(title, commands.applyFix, fix);
+  // The command handles individual confirmation and creates any missing parent folders.
+  else if (fix.requiresExplicitSelection || missingFolders(result.createdFiles).length)
+    action.command = command(title, commands.applyFix, fix);
   else action.edit = result.edit;
   return action;
 }
@@ -160,7 +165,7 @@ function codeActions(
   return actions;
 }
 
-// One-click buttons above each fixable line, so applying a fix does not need the code action menu.
+// Buttons above each fixable line provide the same individual fix commands as the code action menu.
 function codeLenses(entries: readonly PublishedFinding[], uri: string): CodeLens[] {
   const fixable = entries.filter((entry) => entry.anchor.fix);
   const lenses: CodeLens[] = [];
@@ -175,7 +180,7 @@ function codeLenses(entries: readonly PublishedFinding[], uri: string): CodeLens
     const line = diagnostic.range.start.line;
     const range = { start: { line, character: 0 }, end: { line, character: 0 } };
     lenses.push(
-      { range, command: command('Apply fix: ' + anchor.ruleId, commands.applyFix, anchor.fix) },
+      { range, command: command(individualFixTitle(anchor.ruleId, anchor.fix), commands.applyFix, anchor.fix) },
       { range, command: command('Dismiss', commands.dismiss, anchor.dismissal) },
     );
   }
