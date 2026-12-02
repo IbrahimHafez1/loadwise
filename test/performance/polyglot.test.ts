@@ -413,6 +413,21 @@ test(
     assert.equal(mixedReport.skippedFiles.length, 1);
     assert.equal(mixedReport.skippedFiles[0].file, 'legacy.py');
 
+    const overlapping = spawnSync(
+      process.execPath,
+      [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', directory, path.join(directory, 'legacy.py'), '--json'],
+      { cwd: directory, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(overlapping.status, 2, overlapping.stderr);
+    assert.equal(JSON.parse(overlapping.stdout).skippedFiles.length, 1);
+
+    const text = spawnSync(process.execPath, [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', directory], {
+      cwd: directory,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.match(text.stderr, /Note: legacy\.py was skipped \(skipped=invalidUtf8\)\./);
+
     const skippedOnlyDir = fixture(context, {});
     fs.writeFileSync(
       path.join(skippedOnlyDir, 'legacy.py'),
