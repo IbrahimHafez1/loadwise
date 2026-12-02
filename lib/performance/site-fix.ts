@@ -114,6 +114,7 @@ const builderModuleLoaders: readonly (() => Promise<BuilderRegistryModule>)[] = 
   () => import('../reliability/site-fixes/resource-leaks.js'),
   () => import('../reliability/site-fixes/error-values.js'),
   () => import('../accessibility/site-fixes/buttons.js'),
+  () => import('../accessibility/site-fixes/viewport.js'),
   () => import('../security/site-fixes/injection.js'),
   () => import('../security/site-fixes/request-forgery.js'),
   () => import('../security/site-fixes/auth-crypto.js'),
