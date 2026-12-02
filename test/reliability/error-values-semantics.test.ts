@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { applyChangesToText } from '../../lib/editor/apply-fix.js';
 import { executable } from '../../lib/performance/engine/native-runtime.js';
+import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 import { checkErrorValues } from '../../lib/reliability/error-values.js';
 import { withProgram } from '../performance/helpers.js';
 import { tempDirectory } from '../shared/temp-project.js';
@@ -128,6 +130,32 @@ test('a selected Error cause edit preserves the original error and is stable on 
   assert.equal(second.status, 0, second.stderr);
   assert.equal(JSON.parse(second.stdout).applied.length, 0);
   assert.deepEqual(fs.readFileSync(file), fixed);
+});
+
+test('a reviewed Error cause fix refuses a stale catch binding above the throw', async (context) => {
+  const file = path.join(tempDirectory(context, 'loadwise-error-cause-stale-'), 'main.ts');
+  const source = [
+    'declare function load(): void;',
+    'try {',
+    '  load();',
+    '} catch (error) {',
+    "  throw new Error('wrapped');",
+    '}',
+  ].join('\n');
+  fs.writeFileSync(file, source);
+  const findings = withProgram(source, noPackages, (program, sourceFile) =>
+    checkErrorValues(sourceFile, file, program.getTypeChecker(), true),
+  );
+  await loadBuilders();
+  attachSiteFixes(findings, { comments: false });
+  const fix = findings.find(({ ruleId }) => ruleId === rethrown[0])?.fix;
+  assert.ok(fix?.requiresReview);
+  const renamed = source.replace('catch (error)', 'catch (renamed)');
+  assert.match(applyChangesToText(renamed, fix.changes).error ?? '', /changed since the scan/);
+  assert.equal(
+    applyChangesToText(source, fix.changes).text,
+    source.replace("new Error('wrapped')", "new Error('wrapped', { cause: error })"),
+  );
 });
 
 test('the checker keeps every name-based result for code without shadowing', () => {

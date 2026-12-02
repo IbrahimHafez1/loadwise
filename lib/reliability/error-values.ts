@@ -125,9 +125,8 @@ function checkRethrowWithoutCause(
   sourceFile: SourceFile,
   file: string,
   checker: CheckerAdapter | undefined,
-  findings: Finding[],
   supportsErrorOptions: boolean,
-) {
+): Finding | undefined {
   const caught = caughtError(clause, checker);
   // An underscore name says the value is unused on purpose; any other use in the block means the code looked at it.
   if (caught === undefined || caught.name.startsWith('_') || mentions(clause, caught, checker)) return;
@@ -146,8 +145,13 @@ function checkRethrowWithoutCause(
   );
   const edit =
     created === 'Error' && supportsErrorOptions && checker && planErrorCause(statement.expression, name, checker);
-  if (edit) finding[errorCausePlan] = { source: sourceFile.text, edit };
-  findings.push(finding);
+  if (edit) {
+    // Keep the catch binding in the same hunk so application rejects a rename after the scan.
+    const start = clause.getStart();
+    const source = sourceFile.text;
+    finding[errorCausePlan] = { source, edit: { ...edit, start, text: source.slice(start, edit.start) + edit.text } };
+  }
+  return finding;
 }
 
 function nonErrorValueKind(expression: Expression, checker: CheckerAdapter | undefined): string | undefined {
@@ -301,7 +305,8 @@ function checkErrorValues(
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isCatchClause(node)) {
-      checkRethrowWithoutCause(node, sourceFile, file, checker, findings, supportsErrorOptions);
+      const rethrow = checkRethrowWithoutCause(node, sourceFile, file, checker, supportsErrorOptions);
+      if (rethrow) findings.push(rethrow);
       checkLoggedWithoutStack(node, sourceFile, file, checker, findings);
     } else if (ts.isThrowStatement(node)) checkThrowNonError(node, sourceFile, file, checker, findings);
   });

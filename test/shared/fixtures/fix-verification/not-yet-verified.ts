@@ -35,6 +35,8 @@ const reasonsByRule = {
   'frontend-barrel-heavy-import': reviewVerificationReason,
   'express-missing-compression': reviewVerificationReason,
   'mongoose-hydrate-for-to-object': reviewVerificationReason,
+  'error-rethrown-without-cause':
+    'the shared verification harness scans loose files without compiler options; a configured-project CLI test in error-values-semantics.test.ts covers approval, runtime cause, rescan, and byte stability',
   'unused-export': reviewVerificationReason,
 };
 
