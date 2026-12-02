@@ -165,6 +165,8 @@ rule:
 constraints:
   PAT:
     kind: string
+    not:
+      has: { kind: interpolation, stopBy: end }
   FLAGS:
     not:
       any:

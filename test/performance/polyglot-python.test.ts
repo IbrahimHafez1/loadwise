@@ -163,6 +163,8 @@ def scan(values, dynamic_flags):
         re.compile("abc", flags=re.IGNORECASE)
         re.compile("abc", dynamic_flags)
         re.compile("abc", flags=dynamic_flags)
+        re.compile(f"^{value}$", re.IGNORECASE)
+        re.compile(f"^{value}$")
 `,
     });
     assert.deepEqual(found, [
