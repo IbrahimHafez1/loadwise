@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as helpers from '../helpers.js';
+import { ensureLoaded } from '../../../lib/performance/sql/pg-parser.js';
 import type { Finding } from '../../../lib/shared/types.js';
 
 // These fixtures use `SELECT *` freely; sql-select-star-in-query has its own tests, so the
@@ -14,8 +15,84 @@ export class Pool {
   connect(): Promise<PoolClient>;
 }
 export class Client {query(statement: Input, values?: unknown[]): Promise<unknown>}
-export interface PoolClient extends Client {release(): void}`;
+export interface PoolClient extends Client {release(destroy?: boolean | Error): void}`;
 const files = { 'node_modules/@types/pg/index.d.ts': declarations };
+
+test('literal session ownership is reported on a verified PostgreSQL pool', async () => {
+  await ensureLoaded();
+  const findings = lint(
+    [
+      "import type {Pool} from 'pg';",
+      'declare const pool: Pool, other: { query(statement: string): Promise<unknown> };',
+      "pool.query('SELECT pg_advisory_lock($1)', [4]);",
+      "pool.query({text: 'SELECT pg_catalog.pg_try_advisory_lock(5)'});",
+      "pool.query('/* set up worker */ LISTEN job_ready;');",
+      "pool['query']('LISTEN \"job.ready\"');",
+      "pool.query('NOTIFY job_ready');",
+      "pool.query('SELECT pg_advisory_xact_lock(5)');",
+      `pool.query("SELECT 'LISTEN task'; -- SELECT pg_advisory_lock(4)");`,
+      "pool.query('SELECT 1 /* LISTEN task; SELECT pg_advisory_lock(4) */');",
+      "pool.query('LISTEN job_ready; UNLISTEN job_ready;');",
+      "pool.query('SELECT pg_advisory_lock(4); SELECT pg_advisory_unlock(4);');",
+      "pool.query('BEGIN; LISTEN job_ready; ROLLBACK;');",
+      "pool.query('SELECT pg_advisory_lock(4); SELECT pg_advisory_unlock(99);');",
+      "other.query('LISTEN job_ready');",
+      "other.query('SELECT pg_advisory_lock(4)');",
+      "pool.query('SELECT pg_advisory_lock(4); SELECT pg_advisory_unlock(4)::boolean;');",
+      "pool.query('BEGIN; SAVEPOINT step; LISTEN jobs; ROLLBACK TO step; COMMIT;');",
+      "pool.query('SELECT pg_advisory_lock(4) WHERE false');",
+      "pool.query('SELECT pg_advisory_lock(4) LIMIT 0');",
+      "pool.query('BEGIN; SAVEPOINT step; LISTEN jobs; RELEASE step; COMMIT;');",
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [
+      ['pg-advisory-lock-session', 3],
+      ['pg-advisory-lock-session', 4],
+      ['pg-listen-session', 5],
+      ['pg-listen-session', 6],
+      ['pg-advisory-lock-session', 14],
+      ['pg-listen-session', 21],
+    ],
+  );
+  assert.ok(findings.every((finding) => finding.fix === undefined));
+});
+
+test('ordinary release reports an uncleared same-client PostgreSQL lock or subscription', async () => {
+  await ensureLoaded();
+  const findings = lint(
+    [
+      "import type {Pool} from 'pg';",
+      'declare const pool: Pool;',
+      "async function lockLeak() { const client = await pool.connect(); await client.query('SELECT pg_advisory_lock(4)'); client.release(); }",
+      "async function listenLeak() { const client = await pool.connect(); await client.query('LISTEN job_ready'); client.release(false); }",
+      "async function safeLock() { const client = await pool.connect(); await client.query('SELECT pg_advisory_lock($1)', [4]); await client.query('SELECT pg_advisory_unlock($1)', [4]); client.release(); }",
+      "async function safeListen() { const client = await pool.connect(); try { await client.query('LISTEN job_ready'); } finally { await client.query('UNLISTEN job_ready'); client.release(); } }",
+      "async function sameSession() { const client = await pool.connect(); try { await client.query('BEGIN'); await client.query('SELECT pg_advisory_xact_lock(4)'); await client.query('COMMIT'); } finally { client.release(); } }",
+      "async function destroyed() { const client = await pool.connect(); await client.query('LISTEN job_ready'); client.release(true); }",
+      "async function priorRelease() { const client = await pool.connect(); try { await client.query('LISTEN job_ready'); } finally { client.release(); } }",
+      "async function captured() { const cleanup = () => client.query('UNLISTEN job_ready'); const client = await pool.connect(); await client.query('LISTEN job_ready'); await cleanup(); client.release(); }",
+      "async function handlerSetup() { const client = await pool.connect(); await client.query('LISTEN job_ready'); client.on('notification', (await client.query('UNLISTEN job_ready'), onNotification)); client.release(); }",
+      "async function closesBoth() { const client = await pool.connect(); await client.query('SELECT pg_advisory_lock($1)', [4]); await client.query('SELECT pg_advisory_lock(5)'); await client.query('SELECT pg_advisory_unlock($1)', [5]); await client.query('SELECT pg_advisory_unlock(4)'); client.release(); }",
+      "async function listenerActive() { const client = await pool.connect(); await client.query('LISTEN job_ready'); client.on('notification', onNotification); client.release(); }",
+      "async function someLockHeld() { const client = await pool.connect(); await client.query('SELECT pg_advisory_lock(4)'); await client.query('SELECT pg_advisory_lock(5)'); await client.query('SELECT pg_advisory_unlock($1)', [5]); client.release(); }",
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    [
+      ['pg-advisory-lock-session', 3],
+      ['pg-listen-session', 4],
+      ['pg-listen-session', 9],
+      ['pg-listen-session', 13],
+      ['pg-advisory-lock-session', 14],
+    ],
+  );
+  assert.ok(findings.every((finding) => finding.fix === undefined));
+});
 
 test('standalone transaction commands require a checked-out PostgreSQL client', () => {
   const findings = lint(

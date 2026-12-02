@@ -2,6 +2,11 @@ name: Editor extension
 
 on:
   workflow_call:
+    inputs:
+      macos:
+        description: Build the macOS targets. Hosted macOS runners are scarce, so pull requests leave them to main.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -14,13 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, target: linux-x64 }
-          - { os: ubuntu-24.04-arm, target: linux-arm64 }
-          - { os: windows-latest, target: win32-x64 }
-          - { os: windows-11-arm, target: win32-arm64 }
-          - { os: macos-15-intel, target: darwin-x64 }
-          - { os: macos-latest, target: darwin-arm64 }
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]',
+          '{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"windows-latest","target":"win32-x64"},{"os":"windows-11-arm","target":"win32-arm64"}',
+          inputs.macos && ',{"os":"macos-15-intel","target":"darwin-x64"},{"os":"macos-latest","target":"darwin-arm64"}' || '')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

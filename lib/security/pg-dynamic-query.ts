@@ -5,8 +5,35 @@ import { ts } from '../performance/engine/compiler.js';
 import { analyzeFragment } from '../performance/datastores/pg-fragments.js';
 import { queryMethod, textArgument, usesDriverQuery, queryTypes } from '../performance/datastores/pg-integrity.js';
 import { allRuntimePartsValidated } from './pg-identifier-guards.js';
-import type { CallExpression } from 'typescript';
+import { isPlaceholderList } from './injection/sql.js';
+import type { CallExpression, Expression } from 'typescript';
 import type { RuleContext } from '../shared/types.js';
+
+function hasSeparateValues(call: CallExpression): boolean {
+  if (call.arguments.length >= 2) return true;
+  const first = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
+  if (!first || !ts.isObjectLiteralExpression(first)) return false;
+  return first.properties.some(
+    (property) =>
+      (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+      ts.isIdentifier(property.name) &&
+      property.name.text === 'values',
+  );
+}
+
+function isBoundPlaceholderFragment(operand: Expression, call: CallExpression, context: RuleContext): boolean {
+  if (isPlaceholderList(operand, call, context)) return true;
+  const value = ts.skipOuterExpressions(operand);
+  if (!ts.isIdentifier(value)) return false;
+  const declaration = context.checker.getSymbolAtLocation(value)?.valueDeclaration;
+  return Boolean(
+    declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    Boolean(declaration.parent.flags & ts.NodeFlags.Const) &&
+    declaration.initializer &&
+    isPlaceholderList(declaration.initializer, call, context),
+  );
+}
 
 function check(call: CallExpression, context: RuleContext) {
   if (!queryMethod(call)) return;
@@ -19,7 +46,10 @@ function check(call: CallExpression, context: RuleContext) {
   if (!usesDriverQuery(call, callee.expression, queryTypes, context)) return;
   if (concatenation && !(context.checker.getTypeAtLocation(query).flags & ts.TypeFlags.StringLike)) return;
   if (analyzeFragment(query, context.checker) !== undefined) return;
-  if (allRuntimePartsValidated(query, call, context.checker)) return;
+  const extraSafe = hasSeparateValues(call)
+    ? (operand: Expression) => isBoundPlaceholderFragment(operand, call, context)
+    : undefined;
+  if (allRuntimePartsValidated(query, call, context.checker, extraSafe)) return;
   context.report(
     query,
     'pg-dynamic-query-text',
