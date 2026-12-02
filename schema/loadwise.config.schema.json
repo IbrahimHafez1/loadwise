@@ -1246,6 +1246,27 @@
       "minProperties": 1,
       "additionalProperties": false
     },
+    "security": {
+      "type": "object",
+      "description": "Optional trusted imports for review guidance on security findings.",
+      "properties": {
+        "trustedBindings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "module": { "type": "string", "pattern": "^[A-Za-z0-9_@./:#-]+$" },
+              "export": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+              "use": { "enum": ["auth-route-middleware", "redirect-target-predicate"] }
+            },
+            "required": ["module", "export", "use"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "maintainability": {
       "type": "object",
       "description": "The content of the maintainability policy file.",
