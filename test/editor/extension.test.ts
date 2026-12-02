@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { registerTestHooks } from '../shared/register-test-hooks.js';
 
 interface MockState {
   isTrusted: boolean;
@@ -30,63 +30,8 @@ const state: MockState = {
 };
 Reflect.set(globalThis, stateKey, state);
 
-let registered = false;
-function ensureMockHooks() {
-  if (registered) return;
-  registered = true;
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier === 'vscode' || specifier === 'vscode-languageclient/node') {
-        return { shortCircuit: true, url: `mock:${specifier}` };
-      }
-      return nextResolve(specifier, context);
-    },
-    load(url, context, nextLoad) {
-      if (url === 'mock:vscode') {
-        return {
-          shortCircuit: true,
-          format: 'module',
-          source: `
-            const state = globalThis[Symbol.for('loadwise.test.vscodeMockState')];
-            export const workspace = {
-              get isTrusted() { return state.isTrusted; },
-              get workspaceFolders() { return state.workspaceFolders; },
-              onDidChangeWorkspaceFolders(fn) { state.folderListeners.push(fn); return { dispose() {} }; },
-              onDidGrantWorkspaceTrust(fn) { state.trustListeners.push(fn); return { dispose() {} }; },
-            };
-            export const commands = {
-              registerCommand(name, handler) {
-                state.commands.set(name, handler);
-                return { dispose() { state.commands.delete(name); } };
-              },
-            };
-          `,
-        };
-      }
-      if (url === 'mock:vscode-languageclient/node') {
-        return {
-          shortCircuit: true,
-          format: 'module',
-          source: `
-            const state = globalThis[Symbol.for('loadwise.test.vscodeMockState')];
-            export default {
-              TransportKind: { stdio: 1 },
-              LanguageClient: class {
-                start() { state.startCalls += 1; return state.nextStart(); }
-                stop() { state.stopCalls += 1; return Promise.resolve(); }
-                sendRequest(method, params) { state.requests.push({ method, params }); return Promise.resolve(); }
-              },
-            };
-          `,
-        };
-      }
-      return nextLoad(url, context);
-    },
-  });
-}
-
 test('extension retries startup after initial rejection, deduplicates pending starts, and cleans up on deactivate', async () => {
-  ensureMockHooks();
+  await registerTestHooks('./extension-mock-hooks.js', import.meta.url);
   const extUrl = pathToFileURL(packagePath('editor/extension.js')).href;
   const mod: {
     activate: (context: {

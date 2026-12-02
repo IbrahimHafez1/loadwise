@@ -4,7 +4,7 @@ import test from 'node:test';
 import { packagePath } from '../../lib/shared/package-root.js';
 
 test('dedicated evidence benchmark reports findings and clean controls for each input type', () => {
-  const run = spawnSync(process.execPath, [packagePath('bench/evidence/runner.mjs'), '--json'], {
+  const run = spawnSync(process.execPath, [packagePath('dist/bench/evidence/runner.js'), '--json'], {
     encoding: 'utf8',
     timeout: 60_000,
   });
