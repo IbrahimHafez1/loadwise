@@ -3,7 +3,14 @@ import { ts } from '../../performance/engine/compiler.js';
 import { constInitializer, effectiveProperty, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
 import { strip, propertyValue, isGlobalIdentifier, hopReason, isAllowedHost, isHostHeader } from './shared.js';
-import type { Block, CallExpression, Expression, NewExpression, ObjectLiteralExpression } from 'typescript';
+import type {
+  Block,
+  CallExpression,
+  Expression,
+  NewExpression,
+  ObjectLiteralExpression,
+  PropertyAccessExpression,
+} from 'typescript';
 import type { SecurityRuleContext, UrlControl } from '../../shared/types.js';
 
 /** How a client's calls take a URL: see `clients`. */
@@ -22,6 +29,8 @@ interface ClientCall {
 interface UrlArgument {
   expression: Expression;
   hostOnly: boolean;
+  /** `baseURL` is ignored by the client when the request URL is absolute. */
+  overridable?: boolean;
 }
 
 const ruleId = 'ssrf-request-url';
@@ -103,7 +112,7 @@ function urlArguments(call: CallExpression, client: ClientCall): UrlArgument[] {
   const found: UrlArgument[] = [];
   for (const name of ['url', 'baseURL', 'prefixUrl', 'origin']) {
     const value = propertyValue(first, name);
-    if (value) found.push({ expression: value, hostOnly: false });
+    if (value) found.push({ expression: value, hostOnly: false, overridable: name === 'baseURL' });
   }
   for (const name of ['hostname', 'host']) {
     const value = propertyValue(first, name);
@@ -173,7 +182,11 @@ function requiredTransports(
   if (client.module === 'http') return new Set(['http']);
   if (client.module === 'https') return new Set(['https']);
   const required = new Set<Transport>();
+  const hasAbsoluteUrl = candidates.some(
+    (candidate) => !candidate.overridable && possibleTransports(candidate.expression, context).size === 1,
+  );
   for (const candidate of candidates) {
+    if (candidate.overridable && hasAbsoluteUrl) continue;
     for (const transport of possibleTransports(candidate.expression, context)) required.add(transport);
   }
   return required;
@@ -203,6 +216,20 @@ function filteringFactoryTransports(
   return new Set(allTransports);
 }
 
+function filteringSingletonTransports(
+  value: PropertyAccessExpression,
+  context: SecurityRuleContext,
+): Set<Transport> | undefined {
+  const root = unwrapExpression(value.expression);
+  const binding = ts.isIdentifier(root) && importedFrom(root, context.checker);
+  if (!binding || !filterModules.has(binding.module)) return;
+  if (binding.module === 'request-filtering-agent') {
+    if (value.name.text === 'globalHttpAgent') return new Set(['http']);
+    if (value.name.text === 'globalHttpsAgent') return new Set(['https']);
+  }
+  return new Set(allTransports);
+}
+
 function filteringAgentTransports(
   expression: Expression,
   context: SecurityRuleContext,
@@ -222,6 +249,7 @@ function filteringAgentTransports(
     const returned = ts.isBlock(value.body) ? singleReturnExpression(value.body) : undefined;
     return returned && filteringAgentTransports(returned, context, depth + 1);
   }
+  if (ts.isPropertyAccessExpression(value)) return filteringSingletonTransports(value, context);
   if (ts.isCallExpression(value) || ts.isNewExpression(value)) return filteringFactoryTransports(value, context);
 }
 

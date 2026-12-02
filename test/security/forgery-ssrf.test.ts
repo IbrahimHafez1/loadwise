@@ -98,6 +98,19 @@ test('an enforced exact host allowlist and SSRF-filtering agents keep the reques
   const agentImport =
     "import { RequestFilteringHttpAgent, RequestFilteringHttpsAgent } from 'request-filtering-agent';";
   assert.equal(findings(expressRoute(pairedAgents, agentImport)).length, 0);
+  const absoluteOverridesBase =
+    "await axios.get(`https://${req.body.host}/`, { baseURL: 'http://base.example', httpsAgent: new RequestFilteringHttpsAgent() });";
+  assert.equal(findings(expressRoute(absoluteOverridesBase, agentImport)).length, 0);
+  const namespaceSingleton = 'await https.get({ hostname: req.body.host, agent: filtering.globalHttpsAgent });';
+  assert.equal(
+    findings(
+      expressRoute(
+        namespaceSingleton,
+        "import https from 'node:https'; import * as filtering from 'request-filtering-agent';",
+      ),
+    ).length,
+    0,
+  );
   const literalApproved =
     "await axios.get('https://api.example.com/items', { httpAgent: ssrfFilter('https://api.example.com/items') });";
   assert.equal(findings(expressRoute(literalApproved, "import ssrfFilter from 'ssrf-req-filter';")).length, 0);
