@@ -464,6 +464,62 @@ export const resolvers = {
   );
 });
 
+test('graphql-n-plus-one-resolver flags unbatched queries alongside DataLoader and ignores Array.find with named predicate', () => {
+  const resolver = `declare const db: { orders: { findMany(q: unknown): Promise<unknown[]> } };
+declare const userLoader: { load(id: string): Promise<unknown> };
+const cachedItems = [{ id: '1', name: 'a' }];
+const byParent = (id: string) => (item: { id: string }) => item.id === id;
+export const resolvers = {
+  Order: {
+    details: async (parent: { id: string; userId: string }) => {
+      const user = await userLoader.load(parent.userId);
+      const orders = await db.orders.findMany({ where: { userId: parent.id } });
+      return { user, orders };
+    },
+    inMemory: (parent: { id: string }) => cachedItems.find(byParent(parent.id)),
+  },
+};`;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver').map(({ line }) => line),
+    [9],
+  );
+});
+
+test('graphql-n-plus-one-resolver ignores readonly array searches and extracted batch callbacks', () => {
+  const resolver = `declare const db: { users: { findMany(q: unknown): Promise<unknown[]> } };
+declare class DataLoader<K, V> { constructor(batch: (keys: readonly K[]) => Promise<V[]>); load(key: K): Promise<V>; }
+declare const ctx: { cachedItems: readonly { id: string }[]; optionalItems?: { id: string }[]; loader?: DataLoader<string, unknown> };
+const matchesParent = (item: { id: string }) => item.id === '1';
+export const resolvers = {
+  Order: {
+    cached: (parent: { id: string }) => ctx.cachedItems.find(matchesParent),
+    optional: (parent: { id: string }) => ctx.optionalItems?.find(matchesParent),
+    viaLoader: (parent: { id: string }) => {
+      const batch = async (keys: readonly string[]) => db.users.findMany({ where: { id: { in: keys } } });
+      ctx.loader ??= new DataLoader(batch);
+      return ctx.loader.load(parent.id);
+    },
+  },
+};`;
+  assert.equal(findingsFor(resolver, 'graphql-n-plus-one-resolver').length, 0);
+});
+
+test('graphql-n-plus-one-resolver ignores namespaced DataLoader batch callbacks but flags direct queries', () => {
+  const resolver = `declare const db: { users: { findMany(q: unknown): Promise<unknown[]> } };
+declare const loaders: { DataLoader: new (batch: (keys: readonly string[]) => Promise<unknown[]>) => { load(key: string): Promise<unknown> } };
+export const resolvers = {
+  Order: {
+    viaLoader: (parent: { id: string }) =>
+      new loaders.DataLoader(async (keys) => db.users.findMany({ where: { id: { in: keys } } })).load(parent.id),
+    direct: (parent: { id: string }) => db.users.findMany({ where: { id: parent.id } }),
+  },
+};`;
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver').map(({ line }) => line),
+    [7],
+  );
+});
+
 // --- 4. react-context-value-recreated ------------------------------------------------------------
 
 test('react-context-value-recreated flags inline object and array literals in Provider value', () => {

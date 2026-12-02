@@ -143,11 +143,21 @@ function isDbOrHttpCall(node: Node, context: PerformanceRuleContext): node is Ca
   if (method === 'find' || method === 'select') {
     const firstArg = node.arguments[0];
     if (firstArg && (ts.isArrowFunction(firstArg) || ts.isFunctionExpression(firstArg))) return false;
+    const receiverSource = ts.isIdentifier(callee.expression)
+      ? constSource(callee.expression, context.checker)
+      : undefined;
+    const receiverType = context.checker.getNonNullableType(context.checker.getTypeAtLocation(callee.expression));
+    if (
+      ts.isArrayLiteralExpression(receiverSource ?? callee.expression) ||
+      (receiverType.getProperty('length') !== undefined && receiverType.getProperty('findIndex') !== undefined)
+    ) {
+      return false;
+    }
   }
-  if (method !== 'get' && method !== 'delete') return true;
-
-  const owner = standardInterface(node, context.checker);
+  const owner =
+    standardInterface(node, context.checker) ?? context.checker.getTypeAtLocation(callee.expression).getSymbol()?.name;
   if (owner !== undefined && IN_MEMORY_COLLECTIONS.has(owner)) return false;
+  if (method !== 'get' && method !== 'delete') return true;
   if (method === 'delete') return true;
 
   // A generic get can be an in-memory read. Require independent client or return-type evidence.
@@ -215,10 +225,26 @@ function checkGraphqlNPlusOneResolver(
   context: PerformanceRuleContext,
 ): void {
   if (!node.body || !isGraphqlFieldResolver(node)) return;
-  if (usesDataLoader(node.body)) return;
   let queryCall: CallExpression | undefined;
   function findQuery(current: Node): void {
     if (queryCall) return;
+    // A named batch callback is only deferred work (e.g. DataLoader's batch function), not a direct resolver query.
+    if (ts.isFunctionDeclaration(current)) return;
+    if (
+      ts.isVariableDeclaration(current) &&
+      current.initializer &&
+      (ts.isArrowFunction(current.initializer) || ts.isFunctionExpression(current.initializer))
+    ) {
+      return;
+    }
+    if (
+      ts.isNewExpression(current) &&
+      (ts.isIdentifier(current.expression)
+        ? /dataloader/i.test(current.expression.text)
+        : ts.isPropertyAccessExpression(current.expression) && /dataloader/i.test(current.expression.name.text))
+    ) {
+      return;
+    }
     if (isDbOrHttpCall(current, context)) {
       queryCall = current;
       return;
