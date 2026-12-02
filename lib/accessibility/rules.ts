@@ -4,11 +4,22 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText, walkElements } from './markup.js';
+import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
+import { hasPageScripting, mediaAutoplay, videoCaptionsReview } from './media-rules.js';
+import {
+  finding,
+  hasAttribute,
+  isCertainlyHidden,
+  isHiddenFromAssistiveTechnology,
+  isPossiblyHidden,
+  isStaticValue,
+  mayPreventTabFocus,
+  maySupplyName,
+} from './rule-utilities.js';
 
 interface RuleContext extends FormContext {
   document: MarkupDocument;
@@ -93,35 +104,6 @@ const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
 // model does not show, so headings in such a file are not compared.
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
 
-function finding(
-  document: MarkupDocument,
-  at: { line: number; column: number },
-  ruleId: string,
-  message: string,
-): Finding {
-  return { file: document.file, line: at.line, column: at.column, ruleId, message };
-}
-
-function hasAttribute(element: MarkupElement, name: string): boolean {
-  return attributeNamed(element, name) !== undefined;
-}
-
-function isStaticValue(element: MarkupElement, name: string, expected: string): boolean {
-  return staticAttributeText(element, name)?.trim().toLowerCase() === expected;
-}
-
-// aria-hidden, even a computed one, takes the element out of what assistive technology reads.
-function isHiddenFromAssistiveTechnology(element: MarkupElement): boolean {
-  const hidden = attributeNamed(element, 'aria-hidden');
-  return hidden !== undefined && (hidden.value.kind === 'dynamic' || hidden.value.text.trim().toLowerCase() === 'true');
-}
-
-// The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
-// so it does not count here; isPossiblyHidden is the cautious reading.
-function isCertainlyHidden(element: MarkupElement): boolean {
-  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
-}
-
 const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
 
 function isKnownTabStop(element: MarkupElement): boolean {
@@ -133,23 +115,6 @@ function isKnownTabStop(element: MarkupElement): boolean {
   if (element.tagName !== 'input') return true;
   const type = attributeNamed(element, 'type');
   return !type || (type.value.kind === 'static' && !['hidden', 'radio'].includes(type.value.text.trim().toLowerCase()));
-}
-
-function mayPreventTabFocus(element: MarkupElement): boolean {
-  return (
-    !element.isIntrinsic ||
-    element.hasSpreadAttributes ||
-    hasAttribute(element, 'hidden') ||
-    hasAttribute(element, 'inert') ||
-    hasAttribute(element, 'style') ||
-    hasAttribute(element, 'popover') ||
-    hasAttribute(element, 'v-show') ||
-    element.tagName === 'template' ||
-    element.tagName === 'datalist' ||
-    element.tagName === 'iframe' ||
-    (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
-    (['dialog', 'details'].includes(element.tagName) && staticAttributeText(element, 'open') === undefined)
-  );
 }
 
 function hasStaticAriaHidden(element: MarkupElement): boolean {
@@ -170,10 +135,6 @@ function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleCo
   ];
 }
 
-function isPossiblyHidden(element: MarkupElement): boolean {
-  return hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element);
-}
-
 function hasAccessibleNameAttribute(element: MarkupElement): boolean {
   return hasAttribute(element, 'aria-label') || hasAttribute(element, 'aria-labelledby');
 }
@@ -192,11 +153,6 @@ function isImageWithoutAlt(element: MarkupElement): boolean {
   }
   const isLinkedArea = element.tagName === 'area' && hasAttribute(element, 'href');
   return (element.tagName === 'img' || isLinkedArea) && !hasAttribute(element, 'alt');
-}
-
-function maySupplyName(element: MarkupElement, name: string): boolean {
-  const attribute = attributeNamed(element, name);
-  return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
 const imgMissingAlt: ElementRule = (element, context) => {
@@ -493,88 +449,6 @@ const linkTextNotDescriptive: ElementRule = (element, { document, ancestors }) =
   ];
 };
 
-// HTML boolean attributes are on by being present. The JSX translator omits falsy literal autoplay props and keeps
-// computed values dynamic, so only statically enabled autoplay is reported.
-function isSwitchedOn(element: MarkupElement, name: string): boolean {
-  return staticAttributeText(element, name) !== undefined;
-}
-
-const controlledAutoplayReview = 'Playback controls are present. Review whether the media should start by itself.';
-
-function uncertainMediaMarkup(element: MarkupElement): boolean {
-  return (
-    isPossiblyHidden(element) ||
-    mayPreventTabFocus(element) ||
-    element.isConditional === true ||
-    element.attributes.some(({ name, value }) => name.startsWith('on') || value.kind === 'dynamic')
-  );
-}
-
-function canReviewNativeMedia(element: MarkupElement, context: RuleContext): boolean {
-  return (
-    context.staticMediaDocument &&
-    !uncertainMediaMarkup(element) &&
-    !context.ancestors.some(uncertainMediaMarkup) &&
-    isSwitchedOn(element, 'controls') &&
-    Boolean(staticAttributeText(element, 'src')?.trim())
-  );
-}
-
-const mediaAutoplay: ElementRule = (element, context) => {
-  const { document, ancestors } = context;
-  if (!element.isIntrinsic || (element.tagName !== 'video' && element.tagName !== 'audio')) return [];
-  if (element.hasSpreadAttributes || !isSwitchedOn(element, 'autoplay') || hasAttribute(element, 'muted')) return [];
-  // Visible controls let the user pause it, and a player opened on request starts on purpose. Controls on a media
-  // element that is hidden are not there to use.
-  const hasUsableControls =
-    hasAttribute(element, 'controls') && !isCertainlyHidden(element) && !ancestors.some(isCertainlyHidden);
-  if (hasUsableControls) {
-    if (
-      !canReviewNativeMedia(element, context) ||
-      element.attributes.filter(({ name }) => name === 'autoplay').length !== 1
-    )
-      return [];
-    return [
-      {
-        ...finding(
-          document,
-          element,
-          'a11y-media-autoplay',
-          `This <${element.tagName}> starts playback automatically. Review whether the user should start playback with the supplied controls.`,
-        ),
-        contextualReason: controlledAutoplayReview,
-      },
-    ];
-  }
-  return [
-    finding(
-      document,
-      element,
-      'a11y-media-autoplay',
-      `This <${element.tagName}> starts playing on its own with sound, which talks over screen readers and cannot be stopped easily. Remove autoplay, or add muted or visible controls.`,
-    ),
-  ];
-};
-
-const videoCaptionsReview: ElementRule = (element, context) => {
-  if (element.tagName !== 'video' || !canReviewNativeMedia(element, context) || hasAttribute(element, 'muted'))
-    return [];
-  if (element.children.some((child) => child.tagName === 'track' || !child.isIntrinsic || child.hasSpreadAttributes))
-    return [];
-  const { document } = context;
-  return [
-    {
-      ...finding(
-        document,
-        element,
-        'a11y-video-captions-review',
-        'This video has no visible captions track. Review whether the media needs captions or already provides them.',
-      ),
-      contextualReason: 'Static markup cannot establish whether the video has speech, is silent, or embeds captions.',
-    },
-  ];
-};
-
 // `cc-number` keeps its hyphen; every other name is compared without separators so `given_name` and `givenName` match.
 function isPersonalDataName(rawName: string | undefined): boolean {
   const name = (rawName ?? '').trim().toLowerCase();
@@ -726,14 +600,6 @@ function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): 
   return walk.findings;
 }
 
-function hasScriptElement(document: MarkupDocument): boolean {
-  if (!/<script(?=[\s/>])/i.test(document.text)) return false;
-  for (const element of walkElements(document.roots)) {
-    if (element.tagName === 'script') return true;
-  }
-  return false;
-}
-
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
   const otherTemplates = includesOtherTemplates(document);
@@ -746,7 +612,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
       document.standaloneHtml === true &&
       plainHtmlFile.test(document.file) &&
       !otherTemplates &&
-      !hasScriptElement(document),
+      !hasPageScripting(document),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
@@ -756,4 +622,6 @@ function checkMarkup(document: MarkupDocument): Finding[] {
   return findings;
 }
 
-export { checkMarkup, controlledAutoplayReview };
+export { checkMarkup };
+export { controlledAutoplayReview } from './media-rules.js';
+export type { ElementRule, RuleContext };

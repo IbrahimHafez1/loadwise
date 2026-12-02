@@ -5,7 +5,59 @@ import { checkMarkup, controlledAutoplayReview } from '../rules.js';
 import { markupDocument } from '../template-file.js';
 
 const htmlFile = /\.html?$/i;
-const autoplayAttribute = /^autoplay(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?(?=[\s/>])/i;
+const autoplayAttribute = /autoplay(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?(?=[\s/>])/iy;
+const initializer = /\s*=/y;
+
+interface AutoplayOffset {
+  lineStart: number;
+  offset: number;
+}
+
+interface AutoplayIndex {
+  source: string;
+  offsets: ReadonlyMap<string, AutoplayOffset>;
+}
+
+const indexesByLoad = new WeakMap<SiteFixInput['load'], Map<string, AutoplayIndex>>();
+
+function indexAutoplayOffsets(file: string, source: string): ReadonlyMap<string, AutoplayOffset> {
+  const offsets = new Map<string, AutoplayOffset>();
+  const document = markupDocument(file, source);
+  if (!document) return offsets;
+  const locations = new Set(
+    checkMarkup(document)
+      .filter(
+        ({ ruleId, contextualReason }) =>
+          ruleId === 'a11y-media-autoplay' && contextualReason === controlledAutoplayReview,
+      )
+      .map(({ line, column }) => `${line}:${column}`),
+  );
+  if (!locations.size) return offsets;
+  const starts = lineStartsOf(source);
+  for (const element of walkElements(document.roots)) {
+    const location = `${element.line}:${element.column}`;
+    if (!locations.has(location)) continue;
+    const autoplay = attributeNamed(element, 'autoplay');
+    if (!autoplay) continue;
+    const lineStart = starts[autoplay.line - 1];
+    if (lineStart !== undefined) offsets.set(location, { lineStart, offset: lineStart + autoplay.column - 1 });
+  }
+  return offsets;
+}
+
+function autoplayOffsets(
+  file: string,
+  source: string,
+  load: SiteFixInput['load'],
+): ReadonlyMap<string, AutoplayOffset> {
+  let files = indexesByLoad.get(load);
+  if (!files) indexesByLoad.set(load, (files = new Map()));
+  const cached = files.get(file);
+  if (cached?.source === source) return cached.offsets;
+  const offsets = indexAutoplayOffsets(file, source);
+  files.set(file, { source, offsets });
+  return offsets;
+}
 
 function autoplayFix({ finding, text, load }: SiteFixInput): FixResult | undefined {
   if (finding.contextualReason !== controlledAutoplayReview) return;
@@ -13,30 +65,20 @@ function autoplayFix({ finding, text, load }: SiteFixInput): FixResult | undefin
   if (!file || line === undefined || column === undefined || !htmlFile.test(file)) return;
   const source = text ?? load(file)?.text;
   if (source === undefined) return;
-  const document = markupDocument(file, source);
-  if (!document) return;
-  const reviewable = checkMarkup(document).some(
-    (match) =>
-      match.ruleId === finding.ruleId &&
-      match.line === line &&
-      match.column === column &&
-      match.contextualReason === controlledAutoplayReview,
-  );
-  if (!reviewable) return;
-  const target = Array.from(walkElements(document.roots)).find(
-    (element) => element.line === line && element.column === column,
-  );
-  const autoplay = target && attributeNamed(target, 'autoplay');
-  if (!autoplay) return;
-  const lineStart = lineStartsOf(source)[autoplay.line - 1];
-  if (lineStart === undefined) return;
-  const offset = lineStart + autoplay.column - 1;
-  const token = autoplayAttribute.exec(source.slice(offset))?.[0];
+  const target = autoplayOffsets(file, source, load).get(`${line}:${column}`);
+  if (!target) return;
+  const { lineStart, offset } = target;
+  autoplayAttribute.lastIndex = offset;
+  const token = autoplayAttribute.exec(source)?.[0];
   if (!token) return;
   const end = offset + token.length;
-  if (!token.includes('=') && /^\s*=/.test(source.slice(end))) return;
+  initializer.lastIndex = end;
+  if (!token.includes('=') && initializer.test(source)) return;
   let start = offset;
-  while (start > lineStart && /[ \t]/.test(source[start - 1])) start--;
+  // A slash next to an unquoted value becomes part of that value in HTML.
+  if (source[end] !== '/') {
+    while (start > lineStart && /[ \t]/.test(source[start - 1])) start--;
+  }
   return {
     edits: [{ start, end, text: '' }],
     note: 'Verify users can still start playback using the existing controls.',
