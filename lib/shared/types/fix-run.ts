@@ -24,6 +24,15 @@ export interface FileUpdate {
   after: string;
 }
 
+/** Removes a file whose text still equals the recorded postimage. */
+export interface FileRemoval {
+  file: string;
+  before: string;
+  after: undefined;
+}
+
+export type ProjectEdit = FileUpdate | FileRemoval;
+
 export interface HunkedFileUpdate extends FileUpdate {
   hunks: readonly UpdateHunk[];
 }
