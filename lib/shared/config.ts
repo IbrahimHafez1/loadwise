@@ -46,20 +46,30 @@ const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
   'upload-without-size-limit': { maxBytes: { type: 'integer', min: 1 } },
 };
 
-function readConfigFile(filename: string): unknown {
+function readConfigFile(filename: string): string {
   try {
-    const contents = fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, '');
-    const config: unknown = JSON.parse(contents);
-    // A repeated key silently drops its first value, which would hide a policy scope or a rule
-    // level.
-    rejectDuplicateKeys(contents, 'config key');
-    return config;
+    return fs.readFileSync(filename, 'utf8');
   } catch (error) {
-    if (error instanceof TypeError) throw new Error(`Invalid ${filename}: ${error.message}`);
-    if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
     if (errorCode(error) === 'ENOENT') throw new Error('Cannot find config file ' + filename);
     throw error;
   }
+}
+
+function parseConfigFile(filename: string, source: string): LoadedConfig {
+  const contents = source.replace(/^\uFEFF/, '');
+  let config: unknown;
+  try {
+    config = JSON.parse(contents);
+    // A repeated key silently drops its first value, which would hide a policy scope or a rule
+    // level.
+    rejectDuplicateKeys(contents, 'config key');
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error(`Invalid ${filename}: ${error.message}`);
+    if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
+    throw error;
+  }
+  validateConfig(config, filename);
+  return { filename, directory: path.dirname(filename), config };
 }
 
 function stringList(value: unknown, label: string, problems: string[]): value is string[] {
@@ -197,9 +207,7 @@ function validateConfiguredCheckers(config: Record<string, unknown>, problems: s
 function loadConfig({ directory, explicit }: { directory: string; explicit?: string }): LoadedConfig | undefined {
   const filename = explicit === undefined ? path.join(directory, configFileName) : path.resolve(explicit);
   if (explicit === undefined && !fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) return undefined;
-  const config = readConfigFile(filename);
-  validateConfig(config, filename);
-  return { filename, directory: path.dirname(filename), config };
+  return parseConfigFile(filename, readConfigFile(filename));
 }
 
 // Keeps the spelling the scanner passed (so a pattern naming a symlinked subdirectory matches);
@@ -328,3 +336,4 @@ function loadSettings({
 }
 
 export { loadConfig, loadSettings, ruleOptionSchemas };
+export { configFileName, parseConfigFile };

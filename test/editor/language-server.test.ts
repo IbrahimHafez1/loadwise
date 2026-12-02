@@ -301,6 +301,28 @@ test('an invalid opted-in project policy retires diagnostics and their watcher u
   assert.equal(runLog(workspace).match(/--watch/g)?.length, 1);
 });
 
+test('an oversized opted-in policy is reported and clears its folder diagnostics', async (context) => {
+  const policy = 'loadwise.config.json';
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    [policy]: '{"checkers":["sec"]}',
+  });
+  seedOrders(workspace);
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: workspace.cli, useProjectCheckers: true } },
+  });
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => codes(client.diagnostics.get(uri)).join() === 'pg-dynamic-query-text', 'the initial policy');
+  fs.appendFileSync(path.join(workspace.root, policy), ' '.repeat(256 * 1024));
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, policy), type: 2 }] });
+  await until(() => client.diagnostics.get(uri)?.length === 0, 'oversized policy diagnostics to clear');
+  await until(
+    () => client.logs().some((line) => line.includes(policy) && line.includes('256 KiB')),
+    'the size warning',
+  );
+});
+
 test('diagnostics carry the checker, rule link, severity and related locations, with progress and logs', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',
@@ -425,6 +447,41 @@ for (const relativePatternSupport of [false, true]) {
     await client.exited;
   });
 }
+
+test('acknowledging a replacement project watch recovers edits made before it was active', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'config/compiler.json': '{}',
+    'orders.ts': ordersText,
+  });
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'deep-nesting')]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => codes(client.diagnostics.get(uri)).includes('deep-nesting'), 'the initial report');
+  const acknowledgement = Promise.withResolvers<null>();
+  let requested = false;
+  client.onRequest('client/registerCapability', (params) => {
+    if (!JSON.stringify(params).includes('config/compiler.json')) return null;
+    requested = true;
+    return acknowledgement.promise;
+  });
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'deep-control-flow')]);
+  client.notify('workspace/didChangeConfiguration', {
+    settings: { loadwise: { cli: workspace.cli, project: 'config/compiler.json' } },
+  });
+  await until(() => requested, 'replacement project watch registration');
+  await until(
+    () => codes(client.diagnostics.get(uri)).includes('deep-control-flow'),
+    'the first report for the new setting',
+  );
+  fs.writeFileSync(path.join(workspace.root, 'config/compiler.json'), '{ "compilerOptions": { "strict": true } }');
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'long-parameter-list')]);
+  acknowledgement.resolve(null);
+  await until(
+    () => codes(client.diagnostics.get(uri)).includes('long-parameter-list'),
+    'the report after watch acknowledgement',
+  );
+});
 
 test('hover, code actions, fix-all, code lenses and the apply command edit only the original lines', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {

@@ -13,7 +13,7 @@ import { hasFileWithSuffix, markupSuffixes, polyglotSuffixes, sourceSuffixes } f
 import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
-import { loadConfig } from '../shared/config.js';
+import { readProjectCheckers } from './project-policy.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -357,24 +357,27 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       task.markupOnly ? findings.filter(({ file }) => file !== undefined && isMarkupFile(file)) : findings,
     );
   }
+  function clearScan(): void {
+    stopWatch();
+    for (const id of reports.keys()) clear(id);
+  }
+  async function selectedCheckers(settings: LoadwiseSettings, scanSignal: AbortSignal): Promise<string[] | undefined> {
+    if (!settings.useProjectCheckers) return undefined;
+    try {
+      return await readProjectCheckers(root);
+    } catch (error) {
+      if (scanSignal.aborted || disposed.signal.aborted) return;
+      clearScan();
+      throw error;
+    }
+  }
   async function scan(version: number, scanSignal: AbortSignal): Promise<void> {
     const restart = restartRequested;
     restartRequested = false;
     if (restart) watchUnavailable = false;
     const settings = options.settings();
-    if (!settings.enabled) {
-      stopWatch();
-      for (const id of reports.keys()) clear(id);
-      return;
-    }
-    let selected: string[] | undefined;
-    try {
-      selected = settings.useProjectCheckers ? loadConfig({ directory: root })?.config.checkers : undefined;
-    } catch (error) {
-      stopWatch();
-      for (const id of reports.keys()) clear(id);
-      throw error;
-    }
+    if (!settings.enabled) return clearScan();
+    const selected = await selectedCheckers(settings, scanSignal);
     const target = await sourceTarget(settings.project);
     if (scanSignal.aborted || disposed.signal.aborted) return;
     // The incremental watcher always runs all three source checks together.

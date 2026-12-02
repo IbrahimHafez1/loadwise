@@ -384,8 +384,10 @@ function startServer(connection: Connection): void {
     const globPattern = watch.relativePatternSupport ? { baseUri: folder.uri, pattern } : '**/' + pattern;
     connection.client.register(DidChangeWatchedFilesNotification.type, { watchers: [{ globPattern }] }).then(
       (handle) => {
-        if (projectWatches.get(folder) === current) current.handle = handle;
-        else handle.dispose();
+        if (projectWatches.get(folder) !== current) return handle.dispose();
+        current.handle = handle;
+        // Catch changes before the client started delivering events for this project path.
+        folder.session.schedule({ restart: true });
       },
       (error: unknown) => {
         if (projectWatches.get(folder) === current) projectWatches.delete(folder);
