@@ -9,11 +9,15 @@ const files = {
   'node_modules/kysely/index.d.ts': `
     export declare class Kysely<DB> {
       selectFrom(table: keyof DB): SelectQueryBuilder;
+      deleteFrom(table: keyof DB): DeleteQueryBuilder;
     }
     export declare class SelectQueryBuilder {
       selectAll(): this;
       select(columns: string | string[] | (() => string)): this;
       where(...expression: unknown[]): this;
+      execute(): Promise<object[]>;
+    }
+    export declare class DeleteQueryBuilder {
       execute(): Promise<object[]>;
     }
   `,
@@ -56,5 +60,70 @@ test('Kysely scope policy rejects unstable identifiers and incomplete policy ent
   assert.throws(
     () => validateQueryPolicy({ kyselyScopes: { invoice: { field: 'scope.id' } } }),
     /Invalid kyselyScopes/,
+  );
+});
+
+test('Kysely scope proof keeps unrelated filters separate from tenant predicates', () => {
+  const source = `import { Kysely } from 'kysely';
+import { requireOrg } from '@app/auth';
+declare const db: Kysely<{invoice: object}>;
+db.selectFrom('invoice').where('organizationId', '=', requireOrg()).where('status', '!=', 'deleted').execute();
+db.selectFrom('invoice').where('organizationId', '!=', requireOrg()).execute();
+db.selectFrom('invoice').where('status', '!=', 'deleted').execute();
+`;
+  const found = lint(source, files, validateQueryPolicy(policyInput)).filter(
+    ({ ruleId }) => ruleId === 'kysely-scope-unverified',
+  );
+  assert.deepEqual(
+    found.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [5, true],
+      [6, false],
+    ],
+  );
+});
+
+test('Kysely package-owned selects without a visible root are contextual', () => {
+  const source = `import { Kysely, SelectQueryBuilder } from 'kysely';
+declare const db: Kysely<{invoice: object; publicData: object}>;
+declare function build(): SelectQueryBuilder;
+declare const unrelated: { execute(): Promise<object[]> };
+function run(builder: SelectQueryBuilder) {
+  builder.execute();
+}
+build().execute();
+unrelated.execute();
+db.deleteFrom('invoice').execute();
+db.selectFrom('publicData').execute();
+let reassigned = db.selectFrom('publicData');
+reassigned = db.selectFrom('invoice');
+reassigned.execute();
+`;
+  const found = lint(source, files, validateQueryPolicy(policyInput)).filter(
+    ({ ruleId }) => ruleId === 'kysely-scope-unverified',
+  );
+  assert.deepEqual(
+    found.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [6, true],
+      [8, true],
+      [14, true],
+    ],
+  );
+});
+
+test('Kysely preserves an explicitly configured __proto__ table as an own entry', () => {
+  const policy = validateQueryPolicy({
+    kyselyScopes: { ['__proto__']: { field: 'organizationId', from: '@app/auth', export: 'requireOrg' } },
+  });
+  assert.equal(Object.hasOwn(policy.kyselyScopes ?? {}, '__proto__'), true);
+  const source = `import { Kysely } from 'kysely';
+declare const db: Kysely<{__proto__: object}>;
+db.selectFrom('__proto__').execute();
+`;
+  const found = lint(source, files, policy).filter(({ ruleId }) => ruleId === 'kysely-scope-unverified');
+  assert.deepEqual(
+    found.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [[3, false]],
   );
 });

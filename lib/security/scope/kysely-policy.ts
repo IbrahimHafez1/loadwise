@@ -1,4 +1,5 @@
 import { ts } from '../../performance/engine/compiler.js';
+import { typeFromPackage } from '../../performance/analysis/package-types.js';
 import { scopeEvidence } from '../../performance/analysis/scope-evidence.js';
 import { declaredInPackage, stringValue } from '../../performance/schema/ts-helpers.js';
 import type { CallExpression, Expression, Node } from 'typescript';
@@ -8,6 +9,7 @@ import type { SecurityCheckModule } from '../types/security-check.js';
 const { plain, scalar, trustedValue } = scopeEvidence();
 const ruleId = 'kysely-scope-unverified';
 const packageNames = ['kysely'];
+const selectBuilderTypes = ['SelectQueryBuilder'];
 const executors = new Set(['execute', 'executeTakeFirst', 'executeTakeFirstOrThrow']);
 const simpleName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -28,6 +30,7 @@ function readChain(receiver: Expression, checker: CheckerAdapter) {
     if (ts.isIdentifier(current)) {
       const declaration: Node | undefined = checker.getSymbolAtLocation(current)?.valueDeclaration;
       if (!declaration || !ts.isVariableDeclaration(declaration)) break;
+      if (!(declaration.parent.flags & ts.NodeFlags.Const)) break;
       opaque = true;
       current = plain(declaration.initializer);
       continue;
@@ -51,12 +54,16 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   if (!scopes || !ts.isPropertyAccessExpression(access) || !executors.has(access.name.text)) return;
   if (ts.isOptionalChain(call) || !declaredInPackage(access, checker, packageNames)) return;
   const chain = readChain(access.expression, checker);
-  if (!chain) return;
-
-  const table = chain.root.arguments.length === 1 ? stringValue(chain.root.arguments[0]) : undefined;
   const dynamicTableReason = 'Static table identity is needed to verify the Kysely row scope.';
   const complexQueryReason = 'Review Kysely query composition before relying on the configured row scope.';
   const message = 'This Kysely read has no verified predicate for the configured row scope.';
+  if (!chain) {
+    if (typeFromPackage(checker.getTypeAtLocation(access.expression), packageNames, selectBuilderTypes))
+      context.report(access.name, ruleId, message, dynamicTableReason);
+    return;
+  }
+
+  const table = chain.root.arguments.length === 1 ? stringValue(chain.root.arguments[0]) : undefined;
   if (!table || !simpleName.test(table)) {
     context.report(access.name, ruleId, message, dynamicTableReason);
     return;
@@ -69,6 +76,8 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   for (const predicate of chain.predicates) {
     const [column, comparison, argument] = predicate.arguments;
     const field = stringValue(column);
+    if (predicate.arguments.length === 3 && field && field !== scope.field && field !== table + '.' + scope.field)
+      continue;
     const value = plain(argument);
     if (
       predicate.arguments.length !== 3 ||

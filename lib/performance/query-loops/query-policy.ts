@@ -67,7 +67,7 @@ function validateQueryPolicy(policy: unknown): PerformancePolicy {
     if (!record(scopes) || !Object.keys(scopes).length)
       throw new TypeError('Expected a nonempty ' + section + ' policy.');
     const drizzle = section === 'drizzleScopes';
-    const checkedScopes: Record<string, ScopePolicy> = {};
+    const checkedScopes: [string, ScopePolicy][] = [];
     for (const [name, scope] of Object.entries(scopes)) {
       if (
         !NAME.test(name) ||
@@ -89,9 +89,9 @@ function validateQueryPolicy(policy: unknown): PerformancePolicy {
           'Prisma exposes AND, OR and NOT as logical filters. Choose a distinct Prisma scalar field name and use @map to preserve the database column name.',
         );
       }
-      checkedScopes[name] = { ...scope, field: scope.field };
+      checkedScopes.push([name, { ...scope, field: scope.field }]);
     }
-    validated[section] = checkedScopes;
+    validated[section] = Object.fromEntries(checkedScopes);
   }
   if ('fireAndForget' in policy) {
     const names = policy.fireAndForget;
