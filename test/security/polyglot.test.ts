@@ -475,6 +475,9 @@ def lookup(mode, label):
     transform = {"lower": "lower", "upper": "upper"}[mode]
     connection.execute(f"SELECT id FROM catalogue WHERE label = {transform}(?)", (label,))
     connection.execute(f"SELECT id FROM catalogue WHERE label = {label} ORDER BY id")
+    field = {"short": "short_label", "full": "label"}[mode]
+    connection.execute(f'SELECT id FROM catalogue WHERE label = "{field}"')
+    connection.execute(f"SELECT id FROM catalogue WHERE label = '{label}'")
 `,
     });
     const result = await checkSecurityPolyglot([directory]);
@@ -482,7 +485,7 @@ def lookup(mode, label):
       result.findings
         .filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value')
         .map(({ line, ruleId }) => [line, ruleId]),
-      [[10, 'python-sqlite-unbound-value']],
+      [10, 13].map((line) => [line, 'python-sqlite-unbound-value']),
     );
   },
 );
