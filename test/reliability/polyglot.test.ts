@@ -87,6 +87,42 @@ test('Python rules flag bare and swallowed exceptions and keep expected control 
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
 });
 
+test('Python mutable defaults are reported only when their parameter is mutated', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'service.py': `def append(items=[]):
+    items.append(1)
+    return items
+
+def update(mapping={}):
+    mapping['key'] = 1
+
+def discard(values={1, 2}):
+    values.discard(2)
+
+def reassign(items=[]):
+    items = []
+    items.append(1)
+
+def defer(items=[]):
+    def inner():
+        items.append(1)
+    return inner
+
+def fresh(items=None):
+    items = [] if items is None else items
+    items.append(1)
+
+def immutable(items=()):
+    return items + (1,)
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'service.py:2:python-mutated-mutable-default',
+    'service.py:6:python-mutated-mutable-default',
+    'service.py:9:python-mutated-mutable-default',
+  ]);
+});
+
 test('Go rules flag discarded errors and early defers, not tests or defers', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'main.go': `package demo

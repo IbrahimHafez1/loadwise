@@ -261,6 +261,7 @@
                   "rules/reliability/prisma-transaction-client-escape",
                   "rules/reliability/promise-return-escapes-catch",
                   "rules/reliability/python-bare-except",
+                  "rules/reliability/python-mutated-mutable-default",
                   "rules/reliability/python-swallowed-exception",
                   "rules/reliability/query-runner-not-released",
                   "rules/reliability/react-async-effect-callback",
@@ -1482,6 +1483,10 @@
     {
       "source": "/rules/python-interactive-debugger",
       "destination": "/rules/maintainability/python-interactive-debugger"
+    },
+    {
+      "source": "/rules/python-mutated-mutable-default",
+      "destination": "/rules/reliability/python-mutated-mutable-default"
     },
     {
       "source": "/rules/python-n-plus-one-orm-loop",

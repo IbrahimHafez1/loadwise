@@ -30,3 +30,43 @@ rule:
     - has:
         kind: block
         regex: '^(pass|\.\.\.)$'
+
+---
+id: python-mutated-mutable-default
+language: Python
+severity: warning
+message: This mutates a default object shared between calls. Create a fresh object per invocation unless sharing is intentional.
+rule:
+  all:
+    - kind: expression_statement
+    - has:
+        any:
+          - pattern: $PARAM.$MUTATOR($$$ARGS)
+          - pattern: $PARAM[$INDEX] = $VALUE
+    - inside:
+        kind: block
+        inside:
+          kind: function_definition
+          field: body
+          has:
+            field: parameters
+            has:
+              all:
+                - any: [{ kind: default_parameter }, { kind: typed_default_parameter }]
+                - has: { field: name, pattern: $PARAM }
+                - has:
+                    field: value
+                    any: [{ kind: list }, { kind: dictionary }, { kind: set }]
+    - not:
+        follows:
+          stopBy: end
+          has:
+            stopBy: end
+            kind: assignment
+            has: { field: left, pattern: $PARAM }
+constraints:
+  PARAM: { kind: identifier }
+  MUTATOR:
+    {
+      regex: '^(append|extend|insert|remove|pop|clear|reverse|sort|update|setdefault|popitem|add|discard|difference_update|intersection_update|symmetric_difference_update)$',
+    }
