@@ -117,6 +117,23 @@ npx loadwise perf loadwise-demo.ts
 
 Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `loadwise-demo.ts` when finished. In your own application, install dependencies and generate any ORM client (`npx prisma generate`) first, then check stderr coverage notes for any skipped inputs. Start with `--min-impact high` to triage large reports.
 
+### Read-only Node.js scan
+
+```js
+import { scan } from 'loadwise';
+
+const result = await scan({ directory: './app', checkers: ['performance'] });
+if (result.status === 'invalid-input') throw new Error(result.notes);
+for (const finding of result.report?.performance?.findings ?? []) {
+  console.log(finding.ruleId, finding.file, finding.line);
+}
+if (result.status === 'incomplete') console.error(result.notes);
+```
+
+`scan()` runs the installed `loadwise check --json` in the selected directory, which defaults to the caller's working directory. Its options include `checkers`, `config` (relative to that directory), `workspace`, and one Git scope (`staged`, `uncommitted`, or `changedSince`). Findings and `_coverage` use the CLI report format.
+
+Use `status` to check coverage. A complete scan can return findings. An incomplete scan preserves the CLI exit code, any available report, and diagnostic notes. For example, a selected source checker that lacks a project configuration can return no report with exit code 0. A checker explicitly marked `not-applicable` counts as complete. Invalid scan arguments or configuration return `invalid-input` with notes. This first API covers read-only checks.
+
 ## Commands
 
 Generate shell completion with `loadwise completion bash` or `loadwise completion powershell`. Save and source the script for the current session to complete commands, options, checker names and project paths. See the [shell completion examples](https://loadwise.mintlify.app/commands#shell-completion).
