@@ -7,6 +7,7 @@ import { errorCode, errorMessage } from '../system/error-code.js';
 import { formatUpdates } from './fix-presentation.js';
 import { coalesceImportChanges, isPureImportChange } from './fix-imports.js';
 import { checkStagedTypes } from './fix-typecheck.js';
+import type { StagedHistory } from './fix-typecheck.js';
 import { currentText, writeFixUpdates } from './project-file-access.js';
 import type { Finding, FixChange } from '../types.js';
 import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js';
@@ -507,15 +508,14 @@ function splitEarlierTypeError(
 ): Split {
   const kept: FixableFinding[] = [];
   const refused: RefusedFinding[] = [];
+  const history: StagedHistory = { virtualFiles, watchedFiles, baselinePrograms: new Map() };
   for (const finding of findings) {
     const candidate = [...kept, finding];
     let reason: string | undefined;
     try {
       const staged = stageFixes(candidate, directory, virtualFiles);
       const ownFiles = new Set(finding.fix.changes.map((change) => realTarget(path.resolve(directory, change.file))));
-      reason =
-        checkStagedTypes(directory, staged, { virtualFiles, watchedFiles }, ownFiles) ??
-        staged.refusals.values().next().value;
+      reason = checkStagedTypes(directory, staged, history, ownFiles) ?? staged.refusals.values().next().value;
     } catch (error) {
       if (errorCode(error)) throw error;
       reason = errorMessage(error);

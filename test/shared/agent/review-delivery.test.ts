@@ -120,6 +120,31 @@ test('the review fallback hands off the exact scoped scan and fix receipts witho
     pending.files.map((file) => JSON.parse(fs.readFileSync(file, 'utf8')).report),
     [JSON.parse(scan.stdout), JSON.parse(fix.stdout)],
   );
+  const outcomesFile = 'outcomes.json';
+  for (const [index, raw] of [scan, fix].entries()) {
+    const outcomesPath = path.join(directory, outcomesFile);
+    fs.writeFileSync(outcomesPath, JSON.stringify({ outcomes: [] }));
+    const reportFile = 'terminal-report.json';
+    fs.writeFileSync(path.join(directory, reportFile), raw.stdout);
+    const verify = (file: string, status: number) =>
+      run(directory, ['agent', 'verify', '--outcomes', outcomesFile, file], status);
+    const missing = JSON.parse((await verify(reportFile, 1)).stdout);
+    assert.ok(missing.missing.length > 0);
+    assert.deepEqual(JSON.parse((await verify(pending.files[index], 1)).stdout), missing);
+    fs.writeFileSync(
+      outcomesPath,
+      JSON.stringify({
+        outcomes: missing.missing.map(({ checker, id }: { checker: string; id: string }) => ({
+          checker,
+          id,
+          status: 'verified',
+          evidence: 'Matched the saved finding against the terminal report.',
+        })),
+      }),
+    );
+    const complete = JSON.parse((await verify(pending.files[index], 0)).stdout);
+    assert.deepEqual(complete, JSON.parse((await verify(reportFile, 0)).stdout));
+  }
 });
 
 test('a storage failure keeps the applied-fix report and explains how to share the original edits', async (context) => {

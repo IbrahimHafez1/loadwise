@@ -14,11 +14,13 @@ import {
   referencesOf,
 } from './shared.js';
 import { enclosingBranches } from '../exposure/literals.js';
+import { bodyOf } from '../declarations.js';
 import type {
   BinaryExpression,
   CallExpression,
   Expression,
   Identifier,
+  NewExpression,
   Node,
   ObjectLiteralElementLike,
   ObjectLiteralExpression,
@@ -394,6 +396,42 @@ function checkTlsProperty(property: PropertyAssignment | ShorthandPropertyAssign
   reportTlsOverride(property, context);
 }
 
+function checkTlsHostnameVerification(agent: NewExpression, context: SecurityRuleContext) {
+  const optionsArgument = agent.arguments?.[0];
+  if (!optionsArgument || !fileMentions(context.sourceFile, ['checkServerIdentity'])) return;
+  const options = ts.skipOuterExpressions(optionsArgument);
+  if (!ts.isObjectLiteralExpression(options)) return;
+  const constructor = context.libraryCall(agent);
+  if (constructor?.module !== 'https' || (constructor.method ?? constructor.exported) !== 'Agent') return;
+  const property = effectiveProperty(options, 'checkServerIdentity', { guardSpreadGetters: true });
+  if (!property || property === 'unknown') return;
+  const callback = ts.isPropertyAssignment(property) ? ts.skipOuterExpressions(property.initializer) : property;
+  if (!ts.isMethodDeclaration(callback) && !ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return;
+  if (
+    ts.canHaveModifiers(callback) &&
+    ts.getModifiers(callback)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)
+  )
+    return;
+  if ('asteriskToken' in callback && callback.asteriskToken) return;
+  const body = bodyOf(callback);
+  if (!body || !ts.isBlock(body)) return;
+  const [first, last] = body.statements;
+  if (!first || !ts.isExpressionStatement(first) || body.statements.length > 2) return;
+  if (last && (!ts.isReturnStatement(last) || last.expression)) return;
+  const call = ts.skipOuterExpressions(first.expression);
+  if (!ts.isCallExpression(call) || call.arguments.length !== 2) return;
+  if (libraryFunction(call, context, ['tls']) !== 'checkServerIdentity') return;
+  const reason = context.fileContext.underNonProductionGuard(agent)
+    ? 'Hostname verifier is ignored outside production.'
+    : undefined;
+  context.report(
+    call,
+    'tls-verification-disabled',
+    'This HTTPS agent discards the built-in hostname verification result. Return the result or handle the verification error so a hostname mismatch is rejected.',
+    reason,
+  );
+}
+
 function environmentVariableName(target: Node) {
   const expression = ts.skipOuterExpressions(target);
   const access = ts.isPropertyAccessExpression(expression)
@@ -506,4 +544,4 @@ function checkCipher(call: CallExpression, context: SecurityRuleContext) {
     );
 }
 
-export { checkTlsProperty, checkTlsAssignment, checkMysqlTls, checkCipher };
+export { checkTlsProperty, checkTlsAssignment, checkTlsHostnameVerification, checkMysqlTls, checkCipher };

@@ -8,4 +8,4 @@ repository = "https://github.com/IbrahimHafez1/loadwise"
 
 [language_servers.loadwise]
 name = "Loadwise"
-languages = ["JavaScript", "JSX", "TypeScript", "TSX", "HTML", "Vue.js", "Svelte", "Python", "Go", "Java", "CSharp", "Rust"]
+languages = ["JavaScript", "JSX", "TypeScript", "TSX", "HTML", "Vue.js", "Svelte", "Python", "Go", "Java", "CSharp", "Rust", "Ruby", "PHP", "Kotlin", "C", "C++"]
