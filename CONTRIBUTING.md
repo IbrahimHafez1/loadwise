@@ -13,7 +13,7 @@ This project follows the [Code of Conduct](CODE_OF_CONDUCT.md). By participating
 npm ci --include=optional
 ```
 
-On a primary Git checkout with no effective `core.hooksPath`, the install enables the pre-commit hook in `hooks/` to format and lint staged files. It preserves local and inherited hook settings and leaves linked worktree configuration alone. If you installed with scripts disabled, run `npm run prepare` from the primary checkout to enable the hook under the same conditions.
+The install configures Git hooks only when run from the primary checkout and `core.hooksPath` has no effective value there. It sets `core.hooksPath` to `hooks` in the shared local Git config, so linked worktrees inherit the setting unless they have a worktree-specific override. The pre-commit hook formats and lints staged files. If you installed with scripts disabled, run `npm run prepare` from the primary checkout to enable the hook under the same conditions.
 
 ## Development Loop
 
