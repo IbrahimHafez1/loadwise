@@ -21,7 +21,8 @@ const quotedScalarStart = /^\s*(?:-\s+)?(?:["']?[A-Za-z_][\w.]*["']?\s*:\s+)?(["
 
 // Splits the text after an inline `{` at top-level commas and stops at the closing brace outside
 // quotes. A quote only opens at a scalar boundary, so an apostrophe inside a plain scalar
-// (O'Reilly) is literal. Returns undefined when the brace never closes or more than a comment follows.
+// (O'Reilly) is literal. Returns undefined when the brace never closes on the line (a comment
+// starts first) or more than a comment follows.
 function splitFlowEntries(rest: string): string[] | undefined {
   const parts: string[] = [];
   let start = 0;
@@ -35,6 +36,7 @@ function splitFlowEntries(rest: string): string[] | undefined {
       else if (ch === quote) quote = undefined;
       continue;
     }
+    if (ch === '#' && (index === 0 || /\s/.test(rest[index - 1]))) return undefined;
     if (atBoundary && (ch === '"' || ch === "'")) quote = ch;
     else if (ch === '}') {
       parts.push(rest.slice(start, index));
@@ -74,7 +76,7 @@ function flowEntriesOf(rest: string): Array<{ key: string; value: string }> {
   for (const raw of splitFlowEntries(rest) ?? []) {
     const match = mapEntry.exec(raw.trim());
     if (!match) continue;
-    entries.push({ key: match[1], value: unquoteScalar(match[2]) });
+    entries.push({ key: match[1], value: unquoteScalar(match[2].replace(/^&\S+\s+/, '')) });
   }
   return entries;
 }

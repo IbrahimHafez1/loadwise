@@ -171,6 +171,9 @@ test('compose environment secrets are reported with a redacted prefix', () => {
   assert.equal(flowAt('{ API_TOKEN: null } # keep unset }').length, 0);
   assert.equal(flowAt(`{ NAME: O'Reilly, NOTE: 'hello, API_TOKEN: ${realPassword}' }`).length, 0);
   assert.equal(flowAt('{ API_TOKEN: "\\x24API_TOKEN_FILE" }').length, 0);
+  assert.equal(flowAt(`{ NAME: service # note, API_TOKEN: ${realPassword} }`).length, 0);
+  assert.equal(flowAt('{ API_TOKEN: &ref $API_TOKEN }').length, 0);
+  assert.equal(flowAt(`{ API_TOKEN: &ref ${realPassword} }`).length, 1);
   assert.equal(
     flowAt(`{ API_TOKEN: "\\x${realPassword.charCodeAt(0).toString(16)}${realPassword.slice(1)}" }`).length,
     1,
