@@ -7,6 +7,7 @@ type YarnManifest = Manifest & { workspaces?: unknown };
 interface YarnEntry {
   selectors: string[];
   dependencies: string[];
+  installDependencies: string[];
   version: string;
   line: number;
   unknownEdges: boolean;
@@ -22,27 +23,46 @@ function packageSelector(value: string): { name: string; range: string } | undef
   return { name: value.slice(0, boundary), range: value.slice(boundary + 1) };
 }
 
+function addYarnEdge(entry: YarnEntry, line: string, isPeerEdge: boolean): void {
+  const edge = /^    "?([^"\s:]+)"?:?\s+(?:"([^"]+)"|(\S+))$/.exec(line);
+  if (!edge) {
+    entry.unknownEdges = true;
+    return;
+  }
+  const edgeDescriptor = descriptor(edge[1], edge[2] ?? edge[3]);
+  entry.dependencies.push(edgeDescriptor);
+  if (!isPeerEdge) entry.installDependencies.push(edgeDescriptor);
+}
+
 function yarnEntries(text: string): YarnEntry[] {
   const entries: YarnEntry[] = [];
   let entry: YarnEntry | undefined;
   let readingEdges = false;
+  let readingPeers = false;
   for (const [index, line] of text.split(/\r?\n/).entries()) {
     if (/^\S.*:$/.test(line) && !line.startsWith('#')) {
       const selectors = line
         .slice(0, -1)
         .split(',')
         .map((part) => part.trim().replaceAll(/^"|"$/g, ''));
-      entry = { selectors, dependencies: [], version: '', line: index + 1, unknownEdges: false };
+      entry = {
+        selectors,
+        dependencies: [],
+        installDependencies: [],
+        version: '',
+        line: index + 1,
+        unknownEdges: false,
+      };
       entries.push(entry);
       readingEdges = false;
+      readingPeers = false;
     } else if (entry && /^  \S/.test(line)) {
       const version = /^  version:? "?([^"\s]+)"?$/.exec(line);
       if (version) entry.version = version[1];
       readingEdges = /^  (?:dependencies|optionalDependencies|peerDependencies):$/.test(line);
+      readingPeers = line === '  peerDependencies:';
     } else if (entry && readingEdges && line.trim() && !line.trimStart().startsWith('#')) {
-      const edge = /^    "?([^"\s:]+)"?:?\s+"?([^"\s]+)"?$/.exec(line);
-      if (edge) entry.dependencies.push(descriptor(edge[1], edge[2]));
-      else entry.unknownEdges = true;
+      addYarnEdge(entry, line, readingPeers);
     }
   }
   return entries;
@@ -74,6 +94,31 @@ function manifestSelectors(fields: Manifest | undefined, keys: readonly (keyof M
   );
 }
 
+const nonRegistryRange = /^(?:link|file|workspace|portal|git|github|https?):/;
+
+function resolveYarnTarget(parsed: {
+  name: string;
+  range: string;
+}): { name: string; patched: boolean; source?: string } | undefined {
+  if (parsed.range.startsWith('patch:')) {
+    const locator = parsed.range.slice('patch:'.length).split('#')[0];
+    let decoded = locator;
+    try {
+      decoded = decodeURIComponent(locator);
+    } catch {
+      // Keep raw locator when percent-encoding is malformed.
+    }
+    const inner = packageSelector(decoded);
+    if (!inner) return undefined;
+    const innerRange = inner.range.replace(/^npm:/, '');
+    if (nonRegistryRange.test(innerRange) || innerRange.startsWith('patch:')) return undefined;
+    return { name: inner.name, patched: true, source: descriptor(inner.name, innerRange) };
+  }
+  if (nonRegistryRange.test(parsed.range)) return undefined;
+  const aliasTarget = parsed.range.startsWith('npm:') ? packageSelector(parsed.range.slice(4)) : undefined;
+  return { name: aliasTarget?.name ?? parsed.name, patched: false };
+}
+
 export function yarnPackages(text: string, root: string, manifest: YarnManifest | undefined): LockfilePackage[] {
   const entries = yarnEntries(text);
   const bySelector = new Map<string, YarnEntry>();
@@ -95,21 +140,33 @@ export function yarnPackages(text: string, root: string, manifest: YarnManifest 
   const development = reachable(devRoots, bySelector);
   // Classic lockfiles omit workspace declarations, so a root dev pin may also serve a workspace.
   const complete = production.complete && !(manifest?.workspaces && !/^__metadata:/m.test(text));
+  const patchSources = new Set<string>();
+  for (const entry of entries) {
+    const parsed = packageSelector(entry.selectors[0]);
+    const source = parsed && entry.version ? resolveYarnTarget(parsed)?.source : undefined;
+    if (source) patchSources.add(source);
+  }
+  // Peer requirements inherit their provider from an ancestor, so they never install the source entry themselves.
+  const referencedSelectors = new Set([...declaredSelectors, ...entries.flatMap((entry) => entry.installDependencies)]);
+  // Berry keeps the unpatched base entry only as the patch's source; it is not installed unless something else uses it.
+  const isPatchSourceOnly = (entry: YarnEntry) =>
+    entry.selectors.some((selector) => patchSources.has(selector.replace(/@npm:/, '@'))) &&
+    !entry.selectors.some((selector) => referencedSelectors.has(selector.replace(/@npm:/, '@')));
   return entries.flatMap((entry) => {
     const parsed = packageSelector(entry.selectors[0]);
-    if (!parsed || !entry.version || /^(?:link|file|workspace|portal|patch|git|github|https?):/.test(parsed.range))
-      return [];
-    const aliasTarget = parsed.range.startsWith('npm:') ? packageSelector(parsed.range.slice(4)) : undefined;
+    const target = parsed && entry.version ? resolveYarnTarget(parsed) : undefined;
+    if (!target || (!target.patched && isPatchSourceOnly(entry))) return [];
     const names = entry.selectors.flatMap((selector) => {
       const declared = packageSelector(selector);
       return declared && declaredSelectors.has(descriptor(declared.name, declared.range)) ? [declared.name] : [];
     });
     return [
       {
-        name: aliasTarget?.name ?? parsed.name,
+        name: target.name,
         version: entry.version,
         direct: names.length > 0,
         dev: complete && development.reached.has(entry) && !production.reached.has(entry),
+        ...(target.patched && { patched: true }),
         line: entry.line,
         declarations: [...new Set(names)].map((name) => ({ directory: root, name })),
       },

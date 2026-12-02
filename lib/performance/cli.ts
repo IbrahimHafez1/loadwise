@@ -9,6 +9,7 @@ import { parseCommand, readJsonFile, showHelp } from './cli/cli-arguments.js';
 import { printResult, scanFilter } from './cli/cli-output.js';
 import { projectDirectory, relativeToCwd, sourcePolicy, workspaceTarget } from './cli/cli-policy.js';
 import { checkCode } from './cli/cli-scan.js';
+import { terminalSafe } from '../shared/system/terminal-safe.js';
 
 async function checkPlan(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseCommand(args, { json: { type: 'boolean' } });
@@ -84,7 +85,9 @@ async function runPolyglot(
   // The renderer checks skipped-file arrays for exit status. Successful polyglot JSON retains its numeric zero.
   const printable: Omit<PolyglotScan, 'skippedFiles'> = result;
   if (!values.json) {
-    for (const { file, reason } of result.skippedFiles || []) console.error(`Note: ${file} was skipped (${reason}).`);
+    for (const { file, reason } of result.skippedFiles || []) {
+      console.error(terminalSafe(`Note: ${file} was skipped (${reason}).`));
+    }
   }
   const code = await printResult(printable, { ...values, ignore: [], settings, sourcePillar: pillar });
   notifyEditor(positionals.length === 1 ? positionals[0] : process.cwd());

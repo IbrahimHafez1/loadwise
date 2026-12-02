@@ -403,6 +403,37 @@ test('hover, code actions, fix-all, code lenses and the apply command edit only 
   assert.match(String(record(record(stale).disabled).reason), /changed since the last scan/);
 });
 
+test('hover shows rule explanation and docs link when finding has no fix, suggestion, or example', async (context) => {
+  const goCode =
+    'package main\nfunc join(items []string) string {\n  s := ""\n  for _, x := range items { s += x }\n  return s\n}\n';
+  const workspace = createWorkspace(temporaryBase(), 'goapp', {
+    'tsconfig.json': '{}',
+    'main.go': goCode,
+  });
+  writeReport(workspace, 'watch.json', [
+    {
+      ruleId: 'go-string-concat-in-loop',
+      file: 'main.go',
+      line: 4,
+      column: 29,
+      message: 'Concatenating strings in a loop allocates repeatedly; use strings.Builder.',
+    },
+  ]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'main.go');
+  await until(() => (client.diagnostics.get(uri)?.length ?? 0) === 1, 'go diagnostic');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, languageId: 'go', version: 1, text: goCode },
+  });
+
+  const hover = record(
+    await client.request('textDocument/hover', { textDocument: { uri }, position: { line: 3, character: 28 } }),
+  );
+  const markdown = String(record(hover.contents).value);
+  assert.match(markdown, /Concatenating strings in a loop allocates repeatedly/);
+  assert.match(markdown, /docs\/rules\/performance\/go-string-concat-in-loop\.md/);
+});
+
 test('dismissing persists to .loadwise/dismissed.json, hides the diagnostic, and restoring shows it again', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',
@@ -558,8 +589,53 @@ test(
     );
     assert.equal(found.source, 'loadwise perf');
     assert.equal(startLine(found), 5);
+    const config = path.join(workspace.root, 'tsconfig.json');
+    fs.writeFileSync(config, JSON.stringify({ files: ['missing.ts'] }));
+    await until(
+      () => client.logs().some((message) => message.includes('missing.ts')),
+      'the invalid config warning',
+      60_000,
+    );
+    await until(
+      () => !codes(client.diagnostics.get(uri)).includes('array-repeated-membership'),
+      'stale watch diagnostics to clear',
+    );
+    fs.writeFileSync(config, JSON.stringify({ files: ['slow.ts'] }));
+    await until(
+      () => codes(client.diagnostics.get(uri)).includes('array-repeated-membership'),
+      'the recovered watch finding',
+      60_000,
+    );
   },
 );
+
+test('ordinary watch stderr keeps valid diagnostics while a failed refresh clears only the watcher', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  seedOrders(workspace);
+  const signal = path.join(workspace.reports, 'watch-signal.txt');
+  fs.writeFileSync(signal, '');
+  fs.appendFileSync(
+    workspace.cli,
+    `
+    if (rest.includes('--watch')) fs.watchFile(${JSON.stringify(signal)}, {interval:50}, () => {
+      const text = fs.readFileSync(${JSON.stringify(signal)}, 'utf8');
+      if (text === 'note') process.stderr.write('Ordinary coverage note.\\n');
+      if (text === 'bad') console.log('{');
+    });
+  `,
+  );
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 4, 'findings from the watcher and security checker');
+  fs.writeFileSync(signal, 'note');
+  await until(() => client.logs().some((log) => log.includes('Ordinary coverage note.')), 'a coverage note');
+  assert.equal(client.diagnostics.get(uri)?.length, 4);
+  fs.writeFileSync(signal, 'bad');
+  await until(
+    () => codes(client.diagnostics.get(uri)).join() === 'pg-dynamic-query-text',
+    'only the independent checker to remain',
+  );
+});
 
 test('alternate configuration casing restarts the watcher on case-insensitive filesystems', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'src/app.ts': 'run();' });
