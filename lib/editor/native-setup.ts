@@ -35,8 +35,13 @@ function nvimSetup(server: EditorServerCommand) {
 if not vim.lsp.config.loadwise then
   vim.lsp.config('loadwise', {
     cmd = { ${[server.command, ...server.args].map(luaString).join(', ')} },
-    filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'html', 'vue', 'svelte', 'python', 'go', 'java', 'cs', 'rust' },
-    root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
+    filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'html', 'vue', 'svelte', 'python', 'go', 'java', 'cs', 'rust', 'ruby', 'php', 'kotlin', 'c', 'cpp' },
+    root_dir = function(bufnr, on_dir)
+      local file = vim.api.nvim_buf_get_name(bufnr)
+      if file == '' then return end
+      local root = vim.fs.root(bufnr, { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', 'Gemfile', '.git' })
+      on_dir(root or vim.fs.dirname(file))
+    end,
   })
 end
 vim.lsp.enable('loadwise')

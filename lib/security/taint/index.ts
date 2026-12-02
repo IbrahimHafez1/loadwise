@@ -79,6 +79,7 @@ const sinkKinds = new Set<string>([
   'nosql',
   'ldap',
   'shell',
+  'executable',
   'code',
   'regex',
   'regex-subject',

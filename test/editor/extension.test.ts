@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { packagePath } from '../../lib/shared/package-root.js';
 
 interface MockState {
   isTrusted: boolean;
   workspaceFolders: Array<{ uri: { scheme: string; fsPath: string } }>;
   folderListeners: Array<() => void>;
   trustListeners: Array<() => void>;
+  commands: Map<string, () => Promise<void>>;
+  requests: Array<{ method: string; params: unknown }>;
   startCalls: number;
   stopCalls: number;
   nextStart: () => Promise<void>;
@@ -20,6 +22,8 @@ const state: MockState = {
   workspaceFolders: [],
   folderListeners: [],
   trustListeners: [],
+  commands: new Map(),
+  requests: [],
   startCalls: 0,
   stopCalls: 0,
   nextStart: async () => {},
@@ -50,6 +54,12 @@ function ensureMockHooks() {
               onDidChangeWorkspaceFolders(fn) { state.folderListeners.push(fn); return { dispose() {} }; },
               onDidGrantWorkspaceTrust(fn) { state.trustListeners.push(fn); return { dispose() {} }; },
             };
+            export const commands = {
+              registerCommand(name, handler) {
+                state.commands.set(name, handler);
+                return { dispose() { state.commands.delete(name); } };
+              },
+            };
           `,
         };
       }
@@ -64,6 +74,7 @@ function ensureMockHooks() {
               LanguageClient: class {
                 start() { state.startCalls += 1; return state.nextStart(); }
                 stop() { state.stopCalls += 1; return Promise.resolve(); }
+                sendRequest(method, params) { state.requests.push({ method, params }); return Promise.resolve(); }
               },
             };
           `,
@@ -76,7 +87,7 @@ function ensureMockHooks() {
 
 test('extension retries startup after initial rejection, deduplicates pending starts, and cleans up on deactivate', async () => {
   ensureMockHooks();
-  const extUrl = pathToFileURL(path.resolve(import.meta.dirname, '../../../editor/extension.js')).href;
+  const extUrl = pathToFileURL(packagePath('editor/extension.js')).href;
   const mod: {
     activate: (context: {
       asAbsolutePath: (p: string) => string;
@@ -90,6 +101,8 @@ test('extension retries startup after initial rejection, deduplicates pending st
     state.workspaceFolders = [];
     state.folderListeners = [];
     state.trustListeners = [];
+    state.commands.clear();
+    state.requests = [];
     state.startCalls = 0;
     state.stopCalls = 0;
     state.nextStart = async () => {};
@@ -115,6 +128,14 @@ test('extension retries startup after initial rejection, deduplicates pending st
 
   for (const listener of state.trustListeners) listener();
   await new Promise((r) => setTimeout(r, 10));
+  assert.equal(state.startCalls, 2);
+
+  assert.deepEqual([...state.commands.keys()], ['loadwise.rescanWorkspace', 'loadwise.manageDismissed']);
+  for (const run of state.commands.values()) await run();
+  assert.deepEqual(state.requests, [
+    { method: 'workspace/executeCommand', params: { command: 'loadwise.scan' } },
+    { method: 'workspace/executeCommand', params: { command: 'loadwise.showDismissed' } },
+  ]);
   assert.equal(state.startCalls, 2);
 
   // The failed first candidate is stopped too, so a restarting client cannot leak.
