@@ -79,6 +79,8 @@ test('only the direct modifier on a proven Vitest registration receives an edit'
 
 for (const mutation of [
   "test.only = () => 'stub';",
+  "it.only = () => 'stub';",
+  "const alias = it; alias.only = () => 'stub';",
   "test['only'] = () => 'stub';",
   'delete test.only;',
   "Object.defineProperty(test, 'only', { value: () => 'stub' });",
@@ -93,7 +95,7 @@ for (const mutation of [
   test(`overwritten Node registration modifiers remain manual after ${mutation}`, (context) => {
     const name = 'custom-runner.test.cjs';
     const source = [
-      "const { test, describe } = require('node:test');",
+      "const { test, it, describe } = require('node:test');",
       mutation,
       "test.only('custom', () => {});",
       "describe.only('unchanged runner', () => {});",
@@ -133,6 +135,29 @@ test('harmless aliases and writes to shadowed aliases preserve the focused-test 
     [[5, true]],
   );
 });
+
+for (const escape of ['export const runner = test;', 'const runner = test; export { runner as sharedRunner };']) {
+  test(`a published Node alias keeps the focused-test finding manual after ${escape}`, (context) => {
+    const name = 'exported-runner.test.mjs';
+    const source = [
+      "import { test, describe } from 'node:test';",
+      escape,
+      "test.only('shared runner', () => {});",
+      "describe.only('unshared runner', () => {});",
+    ].join('\n');
+    const root = tempProject(context, { [name]: source });
+    const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
+    const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+    attachSiteFixes(findings, root, { comments: false });
+    assert.deepEqual(
+      findings.map(({ line, fix }) => [line, Boolean(fix)]),
+      [
+        [3, false],
+        [4, true],
+      ],
+    );
+  });
+}
 
 test('focus in registration options prevents an incomplete modifier edit', (context) => {
   const name = 'focus-options.test.cjs';

@@ -469,6 +469,14 @@ function optionRunnerImport(
   }
 }
 
+function nodeTestImportIdentity(binding: ts.Symbol, checker: ts.TypeChecker): 'node-test' | 'node-suite' | undefined {
+  const declaration = binding.declarations?.[0];
+  const imported = declaration && optionRunnerImport(declaration, checker);
+  if (imported?.moduleName !== 'node:test') return;
+  const kind = optionRunnerExport(imported.moduleName, imported.exportName);
+  if (kind === 'node-test' || kind === 'node-suite') return kind;
+}
+
 function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
   if (!ts.isCallExpression(node)) return false;
   const first = unwrapTestExpression(node.arguments[0]);
@@ -642,4 +650,4 @@ function checkTypeSafetyHygiene(sourceFile: SourceFile, file: string): Finding[]
   ];
 }
 
-export { checkTypeSafetyHygiene, isDirectFocusedTestModifier };
+export { checkTypeSafetyHygiene, isDirectFocusedTestModifier, nodeTestImportIdentity };
