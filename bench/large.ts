@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import type { CliFinding } from './types/cli-finding.js';
 import * as typescript from 'typescript';
+import { cleanupBenchmarkFixture } from './cleanup.js';
 
 const serviceCount = 8;
 const groupsPerService = 100;
@@ -178,9 +179,11 @@ function benchmarkLarge(args: readonly string[]): void {
     }
   } finally {
     if (reuse === -1 && !args.includes('--keep')) {
-      for (const filename of written) fs.unlinkSync(filename);
-      for (const dir of [...created].sort((left, right) => right.length - left.length)) fs.rmdirSync(dir);
-      fs.rmdirSync(root);
+      cleanupBenchmarkFixture(root, () => {
+        for (const filename of written) fs.unlinkSync(filename);
+        for (const dir of [...created].sort((left, right) => right.length - left.length)) fs.rmdirSync(dir);
+        fs.rmdirSync(root);
+      });
     }
   }
 }
