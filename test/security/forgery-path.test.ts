@@ -32,6 +32,28 @@ test('a checked match for an anchored filename format validates the original fil
   assert.equal(result.length, 0);
 });
 
+test('an anchored filename may require a nonempty ASCII alphanumeric extension', () => {
+  const body = [
+    'const { name } = req.params;',
+    'if (!allowedName.test(name)) return;',
+    "const filename = path.join('/srv/files', name);",
+    'await readFile(filename);',
+  ].join(' ');
+  const findingLines = (pattern: string) =>
+    findings(expressRoute(body, 'const allowedName = ' + pattern + ';')).map(({ line }) => line);
+
+  assert.deepEqual(findingLines('/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]+$/'), []);
+  for (const pattern of [
+    '/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]*$/',
+    '/^[a-zA-Z0-9_-]+\\.[a-z.-]+$/',
+    '/^[a-zA-Z0-9_-]+\\.[^a-z]+$/',
+    '/^[a-zA-Z0-9_-]+\\.[A-z]+$/',
+    '/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]+$/m',
+  ]) {
+    assert.deepEqual(findingLines(pattern), [7], pattern);
+  }
+});
+
 test('a filename guard must establish a closed format for the exact value reaching the path', () => {
   const guarded = (pattern: string, condition = 'if (!match) return;', extra = '') =>
     expressRoute(
