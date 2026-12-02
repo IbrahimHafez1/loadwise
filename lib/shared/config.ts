@@ -109,6 +109,22 @@ function matchesOptionType(value: unknown, type: RuleOptionType): boolean {
   return typeof value === type;
 }
 
+function normalizeAllowedOptionValues(
+  options: Record<string, unknown>,
+  option: string,
+  allowed: readonly string[] | undefined,
+  label: string,
+  problems: string[],
+): void {
+  const value = options[option];
+  if (!allowed || !Array.isArray(value)) return;
+  if (value.some((item) => !allowed.includes(item))) {
+    problems.push(`option "${option}" for ${label} can contain only: ${allowed.join(', ')}.`);
+    return;
+  }
+  options[option] = [...new Set(value)];
+}
+
 function checkRuleOptions(ruleId: string, options: unknown, label: string, problems: string[]): void {
   if (!isRecord(options)) {
     problems.push(`${label}.${ruleId}.options must be an object.`);
@@ -145,10 +161,7 @@ function checkRuleOptions(ruleId: string, options: unknown, label: string, probl
         problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be <= ${spec.max}.`);
       }
     }
-    const allowed = spec.values;
-    if (allowed && Array.isArray(value) && value.some((item) => !allowed.includes(item))) {
-      problems.push(`option "${option}" for rule "${ruleId}" in ${label} can contain only: ${allowed.join(', ')}.`);
-    }
+    normalizeAllowedOptionValues(options, option, spec.values, `rule "${ruleId}" in ${label}`, problems);
   }
 }
 

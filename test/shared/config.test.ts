@@ -320,6 +320,27 @@ test('the config schema enforces per-rule option keys matching ruleOptionSchemas
   }
 });
 
+test('console method allowances are deduplicated before resolving file policies', (context) => {
+  const repeatedErrors = Array.from({ length: 4096 }, () => 'error');
+  const directory = project(context, {
+    'loadwise.config.json': {
+      rules: { 'stray-console': { level: 'warn', options: { allowedMethods: [...repeatedErrors, 'warn'] } } },
+      overrides: [
+        {
+          files: ['debug/**'],
+          rules: { 'stray-console': { level: 'warn', options: { allowedMethods: ['debug', 'debug'] } } },
+        },
+        { files: ['strict/**'], rules: { 'stray-console': { level: 'warn', options: { allowedMethods: [] } } } },
+      ],
+    },
+  });
+  const settings = loadSettings({ directory });
+  const methods = (file: string) => settings.ruleOptions('stray-console', file)?.allowedMethods;
+  assert.deepEqual(methods('src/worker.ts'), ['error', 'warn']);
+  assert.deepEqual(methods('debug/worker.ts'), ['debug']);
+  assert.deepEqual(methods('strict/worker.ts'), []);
+});
+
 const duplicatedBody = `{
   const cleaned = input.trim();
   if (!cleaned || cleaned.length > 20) return fallback;
