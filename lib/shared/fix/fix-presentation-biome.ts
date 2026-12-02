@@ -15,6 +15,7 @@ const formatterBuffer = 16 * 1024 * 1024;
 interface BiomeProject {
   cwd: string;
   binary: string;
+  root: string;
 }
 
 function projectBiome(folder: string, root: string): BiomeProject | undefined {
@@ -30,7 +31,7 @@ function projectBiome(folder: string, root: string): BiomeProject | undefined {
     }
     if (!configDirectory && biomeConfigNames.some((name) => existsSync(path.join(directory, name))))
       configDirectory = directory;
-    if (configDirectory && binary) return { cwd: configDirectory, binary };
+    if (configDirectory && binary) return { cwd: configDirectory, binary, root };
     if (!path.relative(root, directory)) return;
   }
 }
@@ -76,7 +77,7 @@ function platformBinary(): string {
 let platformPackage: string | undefined;
 
 function formatBiome(
-  { binary, cwd }: BiomeProject,
+  { binary, cwd, root }: BiomeProject,
   { file, text, ranges }: FormatFile,
   deadline: number,
 ): FileFormatResult {
@@ -85,7 +86,11 @@ function formatBiome(
   const relative = path.relative(cwd, file);
   try {
     // The package's JS launcher spawns the native CLI. Supervise the actual formatter directly.
-    const executable = createRequire(realpathSync(binary)).resolve((platformPackage ??= platformBinary()));
+    const projectRoot = realpathSync(root);
+    const launcher = realpathSync(binary);
+    if (!isWithin(projectRoot, launcher)) return unchanged;
+    const executable = realpathSync(createRequire(launcher).resolve((platformPackage ??= platformBinary())));
+    if (!isWithin(projectRoot, executable)) return unchanged;
     const run = (args: string[], input?: string) => {
       const remaining = Math.ceil(deadline - performance.now());
       if (remaining <= 0) return;

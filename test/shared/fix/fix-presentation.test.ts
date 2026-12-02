@@ -10,6 +10,7 @@ import { applyChangesToText } from '../../../lib/editor/apply-fix.js';
 import { applyEdits, hunksFor, lineStartsOf, normalize } from '../../../lib/shared/fix/fix-hunks.js';
 import { introducedSyntaxError } from '../../../lib/shared/fix/fix-safety.js';
 import { formatBiome, platformBinary, projectBiome } from '../../../lib/shared/fix/fix-presentation-biome.js';
+import { formatRanges } from '../../../lib/shared/fix/fix-presentation-prettier.js';
 import { labelledLines } from '../../../lib/shared/fix/fix-terminal.js';
 import {
   createWriteTracker,
@@ -392,14 +393,14 @@ test('formatter preference follows the closest installation independently of con
   };
   const rootBinary = installBiome(root);
   fs.writeFileSync(path.join(source, 'biome.jsonc'), '{}');
-  assert.deepEqual(projectBiome(source, root), { cwd: source, binary: rootBinary });
+  assert.deepEqual(projectBiome(source, root), { cwd: source, binary: rootBinary, root });
   assert.equal(projectBiome(source, app), undefined);
   installPrettier(root);
   assert.equal(projectBiome(source, root), undefined);
   fs.unlinkSync(path.join(source, 'biome.jsonc'));
   fs.writeFileSync(path.join(root, 'biome.json'), '{}');
   const appBinary = installBiome(app);
-  assert.deepEqual(projectBiome(source, root), { cwd: root, binary: appBinary });
+  assert.deepEqual(projectBiome(source, root), { cwd: root, binary: appBinary, root });
   assert.equal(projectBiome(source, app), undefined);
   installPrettier(app);
   assert.equal(projectBiome(source, root), undefined);
@@ -460,6 +461,57 @@ function installBiomeFixture(biomeFolder: string, context: TestContext) {
   );
   return path.join(shim, 'calls.log');
 }
+
+test('Biome only probes native executables whose resolved location is within the formatting root', (context) => {
+  const parent = temporaryDirectory(context, 'loadwise-biome-resolved-root-');
+  const calls = installBiomeFixture(parent, context);
+  const root = path.join(parent, 'workspace');
+  const launcher = path.join(root, 'node_modules', '@biomejs', 'biome', 'bin', 'biome');
+  fs.mkdirSync(path.dirname(launcher), { recursive: true });
+  fs.writeFileSync(launcher, '');
+  fs.writeFileSync(path.join(root, 'biome.json'), '{}');
+  const file = path.join(root, 'eligible.ts');
+  const text = 'const changed=2;\n';
+  fs.writeFileSync(file, text);
+  const selection = projectBiome(root, root);
+  assert.ok(selection);
+  const input = { file, text, ranges: [{ start: 0, end: 1 }] };
+  const assertSkipped = () => {
+    assert.deepEqual(formatBiome(selection, input, Infinity), { file, steps: [text] });
+    assert.equal(fs.existsSync(calls), false);
+  };
+  // Node can resolve an optional platform package from an ancestor of the formatting root.
+  assertSkipped();
+  // A project-local package directory can also link to that same external installation.
+  const platformDirectory = path.dirname(platformBinary());
+  fs.symlinkSync(
+    path.join(parent, 'node_modules', platformDirectory),
+    path.join(root, 'node_modules', platformDirectory),
+    'junction',
+  );
+  assertSkipped();
+});
+
+test('a spent Biome budget leaves the Prettier worker available to its files', (context) => {
+  setBiomePermission(context, true);
+  const root = temporaryDirectory(context, 'loadwise-formatter-budgets-');
+  const biomeFolder = path.join(root, 'biome-project');
+  const prettierFolder = path.join(root, 'prettier-project');
+  const calls = installBiomeFixture(biomeFolder, context);
+  installPrettier(prettierFolder);
+  const inputs = [biomeFolder, prettierFolder].map((folder) => {
+    const file = path.join(folder, 'eligible.ts');
+    const text = 'const changed=2;\n';
+    fs.writeFileSync(file, text);
+    return { file, text, ranges: [{ start: 0, end: 1 }] };
+  });
+  let clockReads = 0;
+  context.mock.method(performance, 'now', () => (clockReads++ === 0 ? 0 : 121_000));
+  const results = formatRanges(packagePath('dist/lib/shared/fix/fix-presentation.js'), root, inputs);
+  assert.equal(fs.existsSync(calls), false);
+  assert.deepEqual(results?.get(inputs[0].file)?.steps, [inputs[0].text]);
+  assert.deepEqual(results?.get(inputs[1].file)?.steps, ['const changed = 2;\n']);
+});
 
 test('a custom Biome executable leaves the fix unchanged without probing the packaged binary', (context) => {
   const root = temporaryDirectory(context, 'loadwise-biome-override-');

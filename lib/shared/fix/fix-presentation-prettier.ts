@@ -28,21 +28,20 @@ function formatRanges(
 ): Map<string, FileFormatResult> | undefined {
   const scripts = files.filter(({ file, ranges }: FormatFile) => scriptFile.test(file) && ranges.length);
   if (!scripts.length) return new Map();
-  const deadline = performance.now() + formatTimeoutMs;
+  const biomeDeadline = performance.now() + formatTimeoutMs;
   const results = new Map<string, FileFormatResult>();
   const prettierFiles: FormatFile[] = [];
   for (const input of scripts) {
     const biome = process.env.LOADWISE_ALLOW_BIOME === '1' && projectBiome(path.dirname(input.file), root);
-    if (biome) results.set(input.file, formatBiome(biome, input, deadline));
+    if (biome) results.set(input.file, formatBiome(biome, input, biomeDeadline));
     else prettierFiles.push(input);
   }
-  const remaining = Math.ceil(deadline - performance.now());
-  if (!prettierFiles.length || remaining <= 0) return results;
+  if (!prettierFiles.length) return results;
   const child = spawnSync(process.execPath, [entryFile], {
     input: JSON.stringify({ root, files: prettierFiles }),
     encoding: 'utf8',
     maxBuffer: formatOutputLimit,
-    timeout: remaining,
+    timeout: formatTimeoutMs,
     windowsHide: true,
   });
   let output: FormatOutput;
