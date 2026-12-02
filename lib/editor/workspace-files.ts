@@ -1,7 +1,9 @@
 // Which files of a workspace folder feed the checkers, and so which changes trigger a rescan.
 import fs from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { dismissalsPath } from './dismissals.js';
+import { samePathSpelling } from './workspace-paths.js';
 import { isNamedConfigFile } from '../security/files/index.js';
 
 /** What a changed file means for the folder's scans. */
@@ -48,16 +50,68 @@ function suffixOf(filename: string): string {
   return path.extname(filename).slice(1).toLowerCase();
 }
 
+// An entry inside the directory with letters in its name shows whether lookups there fold case. A
+// case-sensitive directory can sit inside a case-insensitive parent, so the parent proves nothing.
+function foldsCase(directory: string): boolean {
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch {
+    return false;
+  }
+  const listed = new Set(names);
+  for (const base of names) {
+    const swapped = base === base.toLowerCase() ? base.toUpperCase() : base.toLowerCase();
+    // Both spellings listed means two separate entries (an alias symlink), not one folded name.
+    if (swapped !== base && !listed.has(swapped))
+      return samePathSpelling(path.join(directory, base), path.join(directory, swapped));
+  }
+  return false;
+}
+
+function matchesPathName(parent: string, name: string, matches: (name: string) => boolean): boolean {
+  if (matches(name)) return true;
+  const lower = name.toLowerCase();
+  return name !== lower && matches(lower) && samePathSpelling(path.join(parent, name), path.join(parent, lower));
+}
+
+function configName(name: string): boolean {
+  return configPatterns.some((pattern) => pattern.test(name));
+}
+
 // `project` is the folder's loadwise.project setting, which can name a config of any file name.
-function classifyChange(root: string, filename: string, project = ''): FileChangeKind {
+function classifyChange(root: string, filename: string, project = '', deleted = false): FileChangeKind {
   const relative = path.relative(root, filename);
-  if (relative === dismissalsPath) return 'dismissals';
-  if (project.trim() && path.relative(path.resolve(root, project.trim()), filename) === '') return 'config';
+  const isDismissalsSpelling = relative.toLowerCase() === dismissalsPath;
+  const store = path.join(root, dismissalsPath);
+  if (isDismissalsSpelling && samePathSpelling(store, filename)) return 'dismissals';
+  if (project.trim()) {
+    const configured = path.resolve(root, project.trim());
+    if (samePathSpelling(configured, filename)) return 'config';
+    if (deleted && configured.toLowerCase() === filename.toLowerCase() && !existsSync(configured)) return 'config';
+  }
+  // After deletion neither spelling exists to compare. Reloading the absent store clears stale decisions.
+  if (isDismissalsSpelling && !existsSync(filename) && !existsSync(store)) return 'dismissals';
   const segments = relative.split(path.sep);
-  if (segments.some((segment) => ignoredFolders.has(segment))) return 'ignored';
+  let parent = root;
+  let migration = false;
+  for (const segment of segments.slice(0, -1)) {
+    if (matchesPathName(parent, segment, (name) => ignoredFolders.has(name))) return 'ignored';
+    migration ||= matchesPathName(parent, segment, (name) => name === 'migrations');
+    parent = path.join(parent, segment);
+  }
   const name = path.basename(filename);
-  if (configPatterns.some((pattern) => pattern.test(name)) || segments.slice(0, -1).includes('migrations'))
+  if (matchesPathName(parent, name, configName) || migration) return 'config';
+  // A removed file can no longer establish its identity. On a case-folding filesystem a missing
+  // lower-case config is the same path; a surviving one is distinct.
+  if (
+    deleted &&
+    configName(name.toLowerCase()) &&
+    foldsCase(parent) &&
+    !existsSync(path.join(parent, name.toLowerCase()))
+  ) {
     return 'config';
+  }
   const suffix = suffixOf(filename);
   if (sourceSuffixes.has(suffix) || markupSuffixes.has(suffix)) return 'source';
   return isNamedConfigFile(filename) ? 'source' : 'ignored';

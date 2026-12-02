@@ -100,6 +100,27 @@ function runBatches(binary, args, files, cwd) {
   }
 }
 
+const TRANSIENT_INDEX_RENAME_ERRORS = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const INDEX_RENAME_RETRY_DELAYS_MS = [10, 15, 25, 40, 60, 80, 100];
+
+async function renameIndexWithRetry(source, target) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(source, target);
+      return;
+    } catch (error) {
+      if (
+        process.platform !== 'win32' ||
+        !TRANSIENT_INDEX_RENAME_ERRORS.has(error?.code) ||
+        attempt >= INDEX_RENAME_RETRY_DELAYS_MS.length
+      ) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, INDEX_RENAME_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
 async function stageFormattedFiles(snapshot, changed, originalDiff) {
   const index = fs.realpathSync(
     git(['rev-parse', '--path-format=absolute', '--git-path', 'index']).replace(/\r?\n$/, ''),
@@ -145,11 +166,21 @@ async function stageFormattedFiles(snapshot, changed, originalDiff) {
       git(['update-index', '--skip-worktree', '-z', '--stdin'], { ...options, input: nullSeparated(skipped) });
     fs.copyFileSync(privateIndex, lock);
     fs.chmodSync(lock, indexMode);
-    fs.renameSync(lock, index);
+    await renameIndexWithRetry(lock, index);
     published = true;
   } finally {
-    if (!published) fs.unlinkSync(lock);
+    if (!published) {
+      try {
+        fs.unlinkSync(lock);
+      } catch {
+        // Best-effort cleanup of our own lock; preserve any primary error.
+      }
+    }
   }
+}
+
+function sameDirectoryIdentity(actual, lexical) {
+  return process.platform === 'win32' ? actual.toLowerCase() === lexical.toLowerCase() : actual === lexical;
 }
 
 function syncWorkingFile(file, before, formatted, stagedExecutable) {
@@ -157,7 +188,7 @@ function syncWorkingFile(file, before, formatted, stagedExecutable) {
   const parent = path.dirname(target);
   let replacement;
   try {
-    if (fs.realpathSync.native(parent) !== parent) return;
+    if (!sameDirectoryIdentity(fs.realpathSync.native(parent), parent)) return;
     const initial = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
     if (!initial?.isFile()) return;
     if (stagedExecutable !== undefined && Boolean(initial.mode & 0o100n) !== stagedExecutable) return;
@@ -175,7 +206,7 @@ function syncWorkingFile(file, before, formatted, stagedExecutable) {
     fs.chmodSync(replacement, mode);
 
     // Recheck before publishing the complete file. An editor can still race the rename.
-    if (fs.realpathSync.native(parent) !== parent) return;
+    if (!sameDirectoryIdentity(fs.realpathSync.native(parent), parent)) return;
     const current = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
     if (
       !current?.isFile() ||

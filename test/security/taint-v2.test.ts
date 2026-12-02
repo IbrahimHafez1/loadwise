@@ -119,6 +119,136 @@ function routeLines(body: string, ruleId: string, preamble: string[] = []) {
     .map((finding) => finding.line);
 }
 
+test('request sources survive selected defaults, rest arguments and local destructuring writes', () => {
+  const cases: [string, boolean][] = [
+    ['const { label = req.body.label } = {}; exec(label);', true],
+    ["const { label = req.body.label } = { label: 'local' }; exec(label);", false],
+    ['function read(label = req.body.label) { exec(label); } read();', true],
+    ["function read(label = req.body.label) { exec(label); } read('local');", false],
+    ["function read(...parts: string[]) { exec(parts[1]); } read('local', req.body.label);", true],
+    ["function read(...parts: string[]) { exec(parts[0]); } read('local', req.body.label);", false],
+    ['let label; ({ label } = { label: req.body.label }); exec(label);', true],
+    ['let label; exec(label); ({ label } = { label: req.body.label });', false],
+    [
+      "function read(first: string, label = first) { exec(label); } read(req.body.label, 'local'); read('local');",
+      false,
+    ],
+    ["function read(...parts: string[]) { const [first] = parts; exec(first); } read('local', req.body.label);", false],
+    ["function read(...parts: string[]) { const [, next] = parts; exec(next); } read('local', req.body.label);", true],
+    ["let label; ({ label } = { label: req.body.label }); ({ label } = { label: 'local' }); exec(label);", false],
+  ];
+  for (const [body, expected] of cases)
+    assert.deepEqual(routeLines(body, 'command-injection'), expected ? [6] : [], body);
+});
+
+test('the final direct write controls projected bindings and array rest indices start at zero', () => {
+  function trace(body: string) {
+    const source =
+      "import express from 'express'; const app = express(); declare function sink(value: unknown): void; app.post('/', (req, res) => { " +
+      body +
+      ' });';
+    return withContext(source, stubs.express, (context, file) => context.taint.trace(sinkArgument(file), 'code'));
+  }
+  assert.ok(trace('let { label = req.body.label } = {}; sink(label);'));
+  assert.equal(Boolean(trace("let { label = req.body.label } = {}; label = 'local'; sink(label);")), false);
+  assert.equal(
+    Boolean(trace("let label; ({ label } = { label: req.body.label }); label = 'local'; sink(label);")),
+    false,
+  );
+  assert.ok(trace("let label; ({ label } = { label: 'local' }); label = req.body.label; sink(label);"));
+  assert.ok(
+    trace("let label; ({ label } = { label: 'local' }); if (req.body.flag) label = req.body.label; sink(label);"),
+  );
+  const read = (index: number) =>
+    `function read(...parts: string[]) { const [, ...tail] = parts; sink(tail[${index}]); } read('head', req.body.label, 'local');`;
+  assert.equal(
+    Boolean(trace("({ label } = { label: req.body.label }); var { label } = { label: 'local' }; sink(label);")),
+    false,
+  );
+  assert.ok(trace("var { label } = { label: 'local' }; ({ label } = { label: req.body.label }); sink(label);"));
+  assert.equal(
+    Boolean(trace("({ label } = { label: 'local' }); if (false) { var { label } = req.body; } sink(label);")),
+    false,
+  );
+  assert.ok(
+    trace("({ label } = { label: req.body.label }); if (false) { var { label } = { label: 'local' }; } sink(label);"),
+  );
+  assert.ok(trace("({ label } = { label: 'local' }); if (req.body.flag) { var { label } = req.body; } sink(label);"));
+  assert.equal(
+    Boolean(
+      trace("({ label } = { label: req.body.label }); if (true) { var { label } = { label: 'local' }; } sink(label);"),
+    ),
+    false,
+  );
+  assert.equal(
+    Boolean(
+      trace(
+        "({ label } = { label: req.body.label }); do { var { label } = { label: 'local' }; } while (false); sink(label);",
+      ),
+    ),
+    false,
+  );
+  assert.ok(trace("({ label } = { label: 'local' }); do { var { label } = req.body; } while (false); sink(label);"));
+  assert.ok(
+    trace(
+      "({ label } = { label: req.body.label }); do { if (req.body.flag) break; var { label } = { label: 'local' }; } while (false); sink(label);",
+    ),
+  );
+  assert.equal(
+    Boolean(
+      trace(
+        "({ label } = { label: req.body.label }); do { const marker = 1; var { label } = { label: 'local' }; } while (false); sink(label);",
+      ),
+    ),
+    false,
+  );
+  assert.equal(
+    Boolean(trace("({ label } = { label: 'local' }); while (false) { var { label } = req.body; } sink(label);")),
+    false,
+  );
+  const objectRest = (index: number) =>
+    `function read(...parts: string[]) { const {0: omitted, ...tail} = parts; sink(tail[${index}]); } read(req.body.first, req.body.second);`;
+  assert.equal(Boolean(trace(objectRest(0))), false);
+  assert.ok(trace(objectRest(1)));
+  assert.ok(trace(read(0)));
+  assert.equal(Boolean(trace(read(1))), false);
+});
+
+test('a destructuring rebind keeps later field writes and possible hoisted initializers', () => {
+  const rebind = "let record = { name: 'a' }; ({ record } = { record: { name: 'b' } });";
+  const local = "({ label } = { label: 'local' });";
+  const request = '({ label } = { label: req.body.label });';
+  const cases: [string, boolean][] = [
+    [`${rebind} record.name = req.body.name; exec(record.name);`, true],
+    [`${rebind} if (req.body.flag) record.name = req.body.name; exec(record.name);`, true],
+    [`${rebind} function fill() { record.name = req.body.name; } fill(); exec(record.name);`, true],
+    [`${rebind} record.other = req.body.name; exec(record.name);`, false],
+    [`${rebind} exec(record.name); record.name = req.body.name;`, false],
+    [
+      "let record = { name: 'a' }; record.name = req.body.name; ({ record } = { record: { name: 'b' } }); exec(record.name);",
+      false,
+    ],
+    [
+      "let record = { name: 'a' }; record.name = req.body.name; const run = () => { ({ record } = { record: { name: 'b' } }); exec(record.name); }; run();",
+      false,
+    ],
+    [`${local} if (req.body.flag) { var label = req.body.label; } exec(label);`, true],
+    [`${local} if (false) { var label = req.body.label; } exec(label);`, false],
+    [`${request} if (req.body.flag) { var label = 'other'; } exec(label);`, true],
+    [`${request} var label = 'other'; exec(label);`, false],
+    [`${local} for (var label = req.body.label; req.body.flag; ) break; exec(label);`, true],
+    [`${request} for (var label = 'other'; req.body.flag; ) break; exec(label);`, false],
+    [`${request} for (var label = 'other'; false; ) break; exec(label);`, false],
+    [`${local} for (var label of req.body.labels) break; exec(label);`, true],
+    [`${local} for (var { label } of req.body.labels) break; exec(label);`, true],
+    [`${request} for (var label of ['other']) break; exec(label);`, true],
+    [`${request} for (var label of ['other']) exec(label);`, false],
+    [`${local} for (var label of req.body.labels) exec(label);`, true],
+  ];
+  const wrong = cases.filter(([body, expected]) => routeLines(body, 'command-injection').length > 0 !== expected);
+  assert.deepEqual(wrong, []);
+});
+
 test('a local Number shadow does not make Number.isInteger a guard', () => {
   const shadowed = 'const Number = { isInteger: (_value: unknown) => true }; const cmd = String(req.query.cmd);';
   assert.equal(routeLines(`${shadowed} if (!Number.isInteger(cmd)) return; exec(cmd);`, 'command-injection').length, 1);
@@ -262,6 +392,58 @@ test('a nested field write that may not run keeps the initializer taint, a plain
   assert.equal(routeLines(logical, 'command-injection').length, 1);
   const overwritten = `${declared} record.nested = { other: String(req.query.o) }; exec(record.nested.cmd);`;
   assert.equal(routeLines(overwritten, 'command-injection').length, 0);
+});
+
+test('local record field updates preserve order and unknown spread fields', () => {
+  const cases: [string, boolean][] = [
+    ["const row = { nested: { title: 'local' } }; row.nested.title = req.body.label; exec(row.nested.title);", true],
+    ['const row = Object.create(null); row.title = req.body.label; exec(row.title);', true],
+    ["const row = { title: req.body.label }; row.title = 'local'; exec(row.title);", false],
+    ["const row = { title: req.body.label }; if (req.query.keep) row.title = 'local'; exec(row.title);", true],
+    ["const row = { title: req.body.label }; exec(row.title); row.title = 'local';", true],
+    [
+      "const row = { nested: { title: 'local' } }; if (req.query.run) { exec(row.nested.title); } row.nested.title = req.body.label;",
+      false,
+    ],
+    [
+      "const row = { nested: { title: 'local' } }; row.nested.title = req.body.label; if (req.query.run) { exec(row.nested.title); }",
+      true,
+    ],
+    [
+      "const row = { nested: { title: 'local' } }; const run = () => exec(row.nested.title); row.nested.title = req.body.label; run();",
+      true,
+    ],
+    [
+      "for (let iteration = 0; iteration < 2; iteration++) { if (iteration > 0) { exec(row.nested.title); } var row = { nested: { title: 'local' } }; row.nested.title = req.body.label; }",
+      true,
+    ],
+    [
+      "for (let iteration = 0; iteration < 2; iteration++) { if (iteration > 0) { exec(row.nested.title); } var row = { nested: { title: 'local' } }; row.nested.title = req.body.label; row.nested.title = 'local'; }",
+      false,
+    ],
+    [
+      "for (let iteration = 0; iteration < 2; iteration++) { var row = { nested: { title: 'local' } }; if (iteration > 0) { exec(row.nested.title); } row.nested.title = req.body.label; }",
+      false,
+    ],
+    [
+      "for (let iteration = 0; iteration < 2; iteration++) { row.nested.title = 'local'; if (iteration > 0) { exec(row.nested.title); } var row = { nested: { title: 'local' } }; row.nested.title = req.body.label; }",
+      false,
+    ],
+    [
+      "for (let iteration = 0; iteration < 2; iteration++) { if (req.query.run) { row.nested.title = 'local'; } if (iteration > 0) { exec(row.nested.title); } var row = { nested: { title: 'local' } }; row.nested.title = req.body.label; }",
+      true,
+    ],
+    ["const row = { ...req.body, title: 'local' }; exec(row.title);", false],
+    ["const row = { ...req.body, title: 'local' }; exec(row.other);", true],
+    ["const row = { title: 'local', ...req.body }; exec(row.title);", true],
+    [
+      "const row = { title: req.body.label }; const alias = row; row.title = 'local'; configure(alias); exec(row.title);",
+      true,
+    ],
+    ["const row = { ...req.body, title: 'local' }; const alias = row; configure(alias); exec(row.title);", true],
+  ];
+  for (const [body, expected] of cases)
+    assert.deepEqual(routeLines(body, 'command-injection'), expected ? [6] : [], body);
 });
 
 test('a let reassignment keeps nested fields from both an earlier field write and the new literal', () => {

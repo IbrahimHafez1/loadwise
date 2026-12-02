@@ -9,8 +9,10 @@ import type { ChangedRanges, ChangeSelection, LineRange } from '../types/changed
 const sourceExtensions = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', ...Object.keys(nonJsLanguages)];
 const sourcePathspecs = [
   ...sourceExtensions.map((extension) => `:(icase)*${extension}`),
-  ':(icase,glob)**/tsconfig.json',
-  ':(icase,glob)**/tsconfig.*.json',
+  ':(icase)tsconfig*.json',
+  ':(icase)**/tsconfig*.json',
+  ':(icase)jsconfig*.json',
+  ':(icase)**/jsconfig*.json',
 ];
 const declarationFile = /\.d\.[cm]?ts$/i;
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
@@ -91,6 +93,10 @@ function readChangedRanges(root: string, { staged, since }: ChangeSelection): Ch
   const diffText = runGit(root, [
     '-c',
     'core.quotepath=false',
+    '-c',
+    'diff.noprefix=false',
+    '-c',
+    'diff.mnemonicPrefix=false',
     'diff',
     '-U0',
     '--no-color',

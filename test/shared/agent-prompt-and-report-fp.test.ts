@@ -64,6 +64,46 @@ test('buildFpIssueUrl validates rule id and populates false-positive template pa
   assert.ok(!parsed.searchParams.get('why')?.includes('private-app'));
   assert.ok(parsed.searchParams.get('code')?.includes('Replace with a minimal'));
   assert.ok(parsed.searchParams.get('version')?.includes('Node'));
+
+  const quotedUrl = buildFpIssueUrl({
+    rule: 'array-repeated-find',
+    command: 'npx loadwise check "C:\\Users\\Alice Smith\\My Secret Repo\\src\\db query.ts" --only perf',
+    expected: 'No warning for "/Users/Alice Smith/My Secret Repo/src/db query.ts"',
+    note: 'Looked at "C:\\Users\\Alice Smith\\My Secret Repo\\src\\db query.ts" and \'/opt/My Secret Repo/sub dir/file.ts\'',
+  });
+  const decoded = new URL(quotedUrl).searchParams;
+  for (const field of ['title', 'command', 'expected', 'why']) {
+    const value = decoded.get(field) ?? '';
+    assert.ok(!value.includes('Alice Smith'), field);
+    assert.ok(!value.includes('My Secret Repo'), field);
+    assert.ok(!value.includes('db query.ts'), field);
+    assert.ok(!value.includes('file.ts'), field);
+  }
+  assert.ok(decoded.get('command')?.includes('npx loadwise check "<redacted-path>" --only perf'));
+});
+
+test('sanitizeFpText redacts quoted paths before Bearer, keeps text after the closing quote, and handles root-level files', () => {
+  assert.ok(!sanitizeFpText('"/Users/Alice Smith/Bearer Project/file.ts"').includes('Smith'));
+  assert.equal(
+    sanitizeFpText('Run "/tmp/a b/file" and then "/x/y"'),
+    'Run "<redacted-path>" and then "<redacted-path>"',
+  );
+  assert.ok(!sanitizeFpText('"/Private Project.txt"').includes('Private'));
+});
+
+test('sanitizeFpText redacts whole quoted paths with escaped quotes or credentialed URLs inside', () => {
+  const escaped = sanitizeFpText('"/Users/Alice Smith/secret\\"backup file.ts"');
+  assert.ok(!escaped.includes('backup') && !escaped.includes('Smith'));
+  const trailingSeparator = sanitizeFpText('Use "C:\\Private Project\\" and keep "this explanation".');
+  assert.ok(!trailingSeparator.includes('Private') && trailingSeparator.includes('this explanation'));
+  const withUrl = sanitizeFpText('"/Users/Alice Smith/https://u:p@host/file"');
+  assert.ok(!withUrl.includes('Smith') && !withUrl.includes('u:p'));
+});
+
+test('sanitizeFpText scans long unterminated quoted paths in linear time', () => {
+  const started = Date.now();
+  sanitizeFpText(`"${'/a'.repeat(50_000)}`);
+  assert.ok(Date.now() - started < 1000);
 });
 
 test('CLI smoke: loadwise agent prompt and loadwise report-fp run without network or browser', () => {

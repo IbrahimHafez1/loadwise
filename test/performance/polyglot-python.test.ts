@@ -49,6 +49,50 @@ def sync_fetch(url):
 );
 
 test(
+  'regression: python-sync-requests-in-async requires module import and ignores shadowed requests receivers',
+  nativeOnly,
+  async (context) => {
+    const found = await findingsFor(context, {
+      'imported.py': `import requests
+
+async def bad(url):
+    requests.get(url)
+
+async def shadowed(requests, url):
+    requests.get(url)
+
+async def reassigned(url):
+    requests = {}
+    requests.get(url)
+
+async def destructured(url):
+    requests, other = {}, None
+    requests.get(url)
+
+async def attribute_target(holder, url):
+    holder.requests, other = {}, None
+    requests.get(url)
+
+def unrelated_helper(requests):
+    return requests
+
+async def still_bad(items, url):
+    items.get(url)
+    requests.post(url)
+`,
+      'no_import.py': `async def dict_param(requests, url):
+    requests.get(url)
+`,
+    });
+    assert.deepEqual(found, [
+      ['python-sync-requests-in-async', 4],
+      ['python-sync-requests-in-async', 19],
+      ['python-sync-requests-in-async', 26],
+    ]);
+  },
+);
+
+test(
   'python-blocking-sleep-in-async reports time.sleep only directly inside async def',
   nativeOnly,
   async (context) => {
@@ -100,6 +144,34 @@ def scan(values):
     assert.deepEqual(found, [
       ['python-fixed-regex-in-loop', 6],
       ['python-fixed-regex-in-loop', 13],
+    ]);
+  },
+);
+
+test(
+  'regression: python-fixed-regex-in-loop catches constant flags and ignores dynamic options',
+  nativeOnly,
+  async (context) => {
+    const found = await findingsFor(context, {
+      'flags.py': `import re
+
+def scan(values, dynamic_flags):
+    for value in values:
+        re.compile("abc")
+        re.compile("abc", re.IGNORECASE)
+        re.compile("abc", re.IGNORECASE | re.MULTILINE)
+        re.compile("abc", flags=re.IGNORECASE)
+        re.compile("abc", dynamic_flags)
+        re.compile("abc", flags=dynamic_flags)
+        re.compile(f"^{value}$", re.IGNORECASE)
+        re.compile(f"^{value}$")
+`,
+    });
+    assert.deepEqual(found, [
+      ['python-fixed-regex-in-loop', 5],
+      ['python-fixed-regex-in-loop', 6],
+      ['python-fixed-regex-in-loop', 7],
+      ['python-fixed-regex-in-loop', 8],
     ]);
   },
 );

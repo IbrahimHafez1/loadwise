@@ -3,6 +3,7 @@
 import { ts } from '../engine/compiler.js';
 import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { prismaModelName } from './prisma.js';
+import { MONGOOSE_CHAIN_STEPS, isIdListOperator } from './unbounded-list-chain.js';
 import { querySite } from '../schema/query-sites.js';
 import { declaredInPackage, propertyName, objectProperty } from '../schema/ts-helpers.js';
 import { drizzleColumn } from '../schema/drizzle-schema.js';
@@ -20,7 +21,6 @@ import type {
   Expression,
   FunctionLikeDeclaration,
   Node,
-  ObjectLiteralElementLike,
   ParameterDeclaration,
   PropertyAccessExpression,
   VariableDeclaration,
@@ -81,8 +81,6 @@ const PG_RECEIVERS = ['Pool', 'Client', 'ClientBase', 'PoolClient'];
 const TYPEORM_LIST_METHODS = new Set(['find', 'findBy']);
 const SEQUELIZE_PACKAGES = ['sequelize', 'sequelize-typescript'];
 const SEQUELIZE_LIST_METHODS = new Set(['findAll', 'findAndCountAll']);
-// Query steps that keep a Mongoose find() a list of documents; `limit` among them bounds it.
-const MONGOOSE_CHAIN_STEPS = new Set(['sort', 'select', 'lean', 'populate', 'skip', 'limit', 'exec']);
 const BUILDER_LIMITS = new Set(['take', 'limit']);
 const DRIZZLE_SELECTS = new Set(['select', 'selectDistinct']);
 const DRIZZLE_CHAIN_STEPS = new Set([
@@ -109,7 +107,6 @@ const SERVICE_QUERY_REASON =
   'The query is in a service method a handler returns, so how large the table is and whether paging is applied upstream could not be checked.';
 const PAGING_PARAMETER = /pagin|page|take|limit|first|cursor|offset|skip|size/i;
 const SQL_ID_ANY = /\b(?:\w+\.)?_?id\s*=\s*any\s*\(\s*\$(\d+)\s*\)/i;
-const ID_LIST_OPERATORS = new Set(['in', '$in']);
 const ID_LIST_REASON =
   'The id list comes from request input and no size cap on it was found; a cap applied by the caller or a validation layer could not be ruled out.';
 const BUILDER_PINNED_ROW = /(?:^|\.)id\s*=\s*:/i;
@@ -135,13 +132,6 @@ function isBoundedValue(value: Expression): boolean {
     if (node.expression.text === 'In') return !!argument && ts.isArrayLiteralExpression(unwrap(argument));
   }
   return true;
-}
-
-function isIdListOperator(property: ObjectLiteralElementLike): boolean {
-  if (!ts.isPropertyAssignment(property)) return false;
-  const name = propertyName(property);
-  if (name) return ID_LIST_OPERATORS.has(name);
-  return ts.isComputedPropertyName(property.name) && property.name.expression.getText().endsWith('.in');
 }
 
 // `id: { in: ids }`, `_id: { $in: ids }`, `id: { [Op.in]: ids }` and `id: In(ids)`: the list a
@@ -234,16 +224,28 @@ const mongooseList: ListRecogniser = (call, access, context) => {
   const [filter, , options] = call.arguments;
   if (!lacksLimit(options, 'limit') || pinsDocumentId(filter)) return;
   let top = call;
+  let chainedIdList: Expression | undefined;
   while (
     ts.isPropertyAccessExpression(top.parent) &&
     top.parent.expression === top &&
     ts.isCallExpression(top.parent.parent) &&
     MONGOOSE_CHAIN_STEPS.has(top.parent.name.text)
   ) {
-    if (top.parent.name.text === 'limit') return;
+    const step = top.parent.name.text;
+    const [stepArgument] = top.parent.parent.arguments;
+    if (step === 'limit') return;
+    // Bounds supplied through chained modifiers: `.where({ _id })` and `.setOptions({ limit })`.
+    if (step === 'where' && pinsDocumentId(stepArgument)) return;
+    if (step === 'where') {
+      const stepIdList = idListOf(stepArgument, undefined);
+      // A repeated id-list predicate replaces the earlier one in Mongoose; the effective list is unclear, so stay silent.
+      if (stepIdList && (chainedIdList || idListOf(filter, undefined))) return;
+      chainedIdList ??= stepIdList;
+    }
+    if (step === 'setOptions' && !lacksLimit(stepArgument, 'limit')) return;
     top = top.parent.parent;
   }
-  return { label: 'find()', top, reportNode: access.name, idList: idListOf(filter, undefined) };
+  return { label: 'find()', top, reportNode: access.name, idList: idListOf(filter, undefined) ?? chainedIdList };
 };
 
 function chainSteps(expression: Expression): BuilderChain {
