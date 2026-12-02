@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { packagePath } from '../shared/package-root.js';
 import { writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
-import { editorDataDirectory, ensureEditorServer, type EditorServerCommand } from './setup-server.js';
+import { absoluteSetting, editorDataDirectory, ensureEditorServer, type EditorServerCommand } from './setup-server.js';
 
 function copyTemplate(relative: string, destination: string): void {
   const content = fs.readFileSync(packagePath('integrations', relative), 'utf8');
@@ -26,10 +26,18 @@ function prepareZed(directory: string, server: EditorServerCommand): string {
 function sublimePackages(): string {
   const home = os.homedir();
   if (process.platform === 'win32')
-    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Sublime Text', 'Packages');
+    return path.join(
+      absoluteSetting(process.env.APPDATA) || path.join(home, 'AppData', 'Roaming'),
+      'Sublime Text',
+      'Packages',
+    );
   if (process.platform === 'darwin')
     return path.join(home, 'Library', 'Application Support', 'Sublime Text', 'Packages');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'sublime-text', 'Packages');
+  return path.join(
+    absoluteSetting(process.env.XDG_CONFIG_HOME) || path.join(home, '.config'),
+    'sublime-text',
+    'Packages',
+  );
 }
 
 const sublimePackage = 'LSP-loadwise';
