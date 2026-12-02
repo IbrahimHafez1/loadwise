@@ -6,7 +6,7 @@ import type { Finding, FixSourceSnapshot } from '../types.js';
 const byteOrderMark = /^\uFEFF/;
 const sha256 = /^[\da-f]{64}$/;
 const editorSnapshotFileLimit = 512;
-const editorSnapshotByteLimit = 8 * 1024 * 1024;
+const snapshotByteLimit = 8 * 1024 * 1024;
 const staleSourceSnapshot = 'Project sources changed after the scan; rescan to review this fix';
 
 function sourceHash(texts: Iterable<string | undefined>): string | undefined {
@@ -76,6 +76,15 @@ function sourceSnapshotMatches(
   }
 }
 
+function boundedSnapshotReader(read: (file: string, maximumBytes: number) => string | undefined) {
+  let remaining = snapshotByteLimit;
+  return (file: string): string | undefined => {
+    const text = read(file, remaining);
+    if (text === undefined || (remaining -= Buffer.byteLength(text)) < 0) return;
+    return text;
+  };
+}
+
 function compatibleSnapshotKey({ ruleId, fix }: Finding): string | undefined {
   // These specific edits replace only a thrown literal with a built-in Error construction.
   if (ruleId === 'throw-non-error' && fix?.sourceSnapshot) return JSON.stringify(fix.sourceSnapshot);
@@ -83,7 +92,8 @@ function compatibleSnapshotKey({ ruleId, fix }: Finding): string | undefined {
 
 export {
   compatibleSnapshotKey,
-  editorSnapshotByteLimit,
+  boundedSnapshotReader,
+  snapshotByteLimit,
   editorSnapshotFileLimit,
   resolveSourceSnapshot,
   sourceHash,

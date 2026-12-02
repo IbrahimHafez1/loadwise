@@ -2,10 +2,10 @@ import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { isUnshadowedGlobal, staticMemberName, symbolOf } from '../shared/analysis/ast-semantics.js';
 import { outermostWrapper } from './resource-leaks.js';
 import { walkNodes } from './walk.js';
-import fs from 'node:fs';
 import path from 'node:path';
-import { sourceHash } from '../shared/fix/fix-source-snapshot.js';
-import { projectMembership } from '../shared/fix/fix-project-membership.js';
+import { boundedSnapshotReader, sourceHash, sourceSnapshotMatches } from '../shared/fix/fix-source-snapshot.js';
+import { configInputs } from '../performance/engine/review-config-inputs.js';
+import { projectInventory } from '../shared/fix/fix-project-membership.js';
 import { readBoundedFixText } from '../shared/fix/read-fix-text.js';
 import type {
   CheckerAdapter,
@@ -26,7 +26,6 @@ interface ThrowStringFinding extends Finding {
 const errorName = 'Error';
 const globalNames = new Set(['globalThis', 'global', 'window', 'self']);
 const projectErrorSources = new WeakMap<ProgramAdapter, FixSourceSnapshot | undefined>();
-const compilerConfigByteLimit = 1024 * 1024;
 
 function changesGlobalErrorBinding(root: Node): boolean {
   let current = outermostWrapper(root);
@@ -70,35 +69,54 @@ function isUnderProject(root: string, file: string): boolean {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
+function captureProjectSnapshot(
+  program: ProgramAdapter,
+  sources: readonly SourceFile[],
+): FixSourceSnapshot | undefined {
+  const options = program.getCompilerOptions();
+  const compilerConfig = typeof options.configFilePath === 'string' ? options.configFilePath : undefined;
+  const files = sources.map(({ fileName }) => fileName);
+  const root = path.dirname(compilerConfig ?? files[0]);
+  const inventory = projectInventory(root, Boolean(compilerConfig));
+  const texts = sources.map(({ text }) => text);
+  if (!inventory) return;
+  if (!files.every((file) => isUnderProject(root, file))) return;
+  if (compilerConfig) {
+    const config = configInputs(
+      compilerConfig,
+      inventory.directories,
+      new Set(files.map((file) => path.resolve(file))),
+    );
+    if (!config) return;
+    const parsedConfig = options.configFile;
+    if (
+      parsedConfig &&
+      typeof parsedConfig === 'object' &&
+      'text' in parsedConfig &&
+      config.get(path.resolve(compilerConfig)) !== parsedConfig.text
+    )
+      return;
+    for (const [filename, text] of config) {
+      files.push(filename);
+      texts.push(text);
+    }
+  }
+  const hash = sourceHash(texts);
+  if (!hash) return;
+  const snapshot = { files, hash, membership: { root, hash: inventory.hash } };
+  // Align the compiler's source texts, the config read set and the inventory before offering an edit.
+  if (sourceSnapshotMatches(snapshot, boundedSnapshotReader(readBoundedFixText))) return snapshot;
+}
+
 function safeProjectSources(program: ProgramAdapter, checker: CheckerAdapter, constructor: SymbolAdapter) {
   if (projectErrorSources.has(program)) return projectErrorSources.get(program);
   const sources = (program.getToolingSourceFiles?.() ?? program.getSourceFiles?.())?.filter(
     (source) => !source.isDeclarationFile && !/[\\/]node_modules[\\/]/i.test(source.fileName),
   );
-  let snapshot: FixSourceSnapshot | undefined;
-  if (sources?.length && !sources.some((source) => hasGlobalErrorWrite(source, checker, constructor))) {
-    const configPath = program.getCompilerOptions().configFilePath;
-    const compilerConfig = typeof configPath === 'string' ? configPath : undefined;
-    const texts: (string | undefined)[] = sources.map(({ text }) => text);
-    const files = sources.map(({ fileName }) => fileName);
-    if (compilerConfig) {
-      files.push(compilerConfig);
-      try {
-        texts.push(readBoundedFixText(compilerConfig, compilerConfigByteLimit));
-      } catch {
-        texts.push(undefined);
-      }
-    }
-    const hash = sourceHash(texts);
-    const root = path.dirname(compilerConfig ?? files[0]);
-    const membership = projectMembership(root);
-    if (hash && membership && files.every((file) => isUnderProject(root, file))) {
-      snapshot = { files, hash, membership: { root, hash: membership } };
-    } else if (hash && files.every((file) => !fs.existsSync(file))) {
-      // An in-memory compiler host has no on-disk inventory.
-      snapshot = { files, hash };
-    }
-  }
+  const snapshot =
+    sources?.length && !sources.some((source) => hasGlobalErrorWrite(source, checker, constructor))
+      ? captureProjectSnapshot(program, sources)
+      : undefined;
   projectErrorSources.set(program, snapshot);
   return snapshot;
 }

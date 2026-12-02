@@ -17,7 +17,10 @@ function isProjectMembershipFile(file: string): boolean {
   return sourceFile.test(file) || isProjectConfigurationFile(file);
 }
 
-function projectMembership(root: string): string | undefined {
+type DirectoryEntries = { files: string[]; directories: string[] };
+
+function projectInventory(root: string, storeDirectories = false) {
+  const directories = new Map<string, DirectoryEntries>();
   const entries: string[] = [];
   let remaining = inventoryEntryLimit;
   let configBytes = inventoryConfigByteLimit;
@@ -35,12 +38,19 @@ function projectMembership(root: string): string | undefined {
   }
   function visit(directory: string): boolean {
     const listing = fs.opendirSync(directory);
+    const contents: DirectoryEntries | undefined = storeDirectories ? { files: [], directories: [] } : undefined;
+    if (contents) directories.set(path.resolve(directory), contents);
     try {
       for (let entry = listing.readSync(); entry; entry = listing.readSync()) {
         if (--remaining < 0) return false;
         if (ignoredFolders.has(entry.name.toLowerCase())) continue;
         const filename = path.join(directory, entry.name);
-        if (entry.isDirectory() && !visit(filename)) return false;
+        if (entry.isDirectory()) {
+          contents?.directories.push(entry.name);
+          if (!visit(filename)) return false;
+        } else if (entry.isFile()) {
+          contents?.files.push(entry.name);
+        }
         // A link can admit source from outside the inventory or conceal new entries.
         if (entry.isSymbolicLink()) return false;
         if (entry.isFile() && isProjectMembershipFile(entry.name) && !record(filename)) return false;
@@ -51,10 +61,18 @@ function projectMembership(root: string): string | undefined {
     }
   }
   try {
-    if (visit(root)) return createHash('sha256').update(JSON.stringify(entries.sort())).digest('hex');
+    if (visit(root)) {
+      const hash = createHash('sha256').update(JSON.stringify(entries.sort())).digest('hex');
+      return { hash, directories };
+    }
   } catch {
     // A disappearing or unreadable entry leaves the inventory unverified.
   }
 }
 
-export { isProjectConfigurationFile, isProjectMembershipFile, projectMembership };
+function projectMembership(root: string): string | undefined {
+  return projectInventory(root)?.hash;
+}
+
+export { isProjectConfigurationFile, isProjectMembershipFile, projectInventory, projectMembership };
+export type { DirectoryEntries };

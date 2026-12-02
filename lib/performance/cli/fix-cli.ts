@@ -3,6 +3,7 @@ import path from 'node:path';
 import { askChoice, labelledLines } from '../../shared/fix/fix-terminal.js';
 import { applyFix } from '../../editor/apply-fix.js';
 import {
+  boundedSnapshotReader,
   compatibleSnapshotKey,
   sourceSnapshotMatches,
   staleSourceSnapshot,
@@ -69,15 +70,17 @@ function fileAccessFor(roots: readonly string[]) {
   return {
     forFinding(finding: Finding, fix: FindingFix): FileAccess | undefined {
       const proof = compatibleSnapshotKey(finding);
-      if (
-        !sourceSnapshotMatches(
+      const matches = () =>
+        sourceSnapshotMatches(
           fix.sourceSnapshot,
-          (file) => original(file, files.readFile(file), proof),
+          boundedSnapshotReader((file, maximumBytes) => {
+            const text = files.readSnapshotText(file, maximumBytes);
+            return text === undefined ? undefined : original(file, text, proof);
+          }),
           files.resolveDirectory,
-        )
-      )
-        return;
-      if (!proof) return files;
+        );
+      if (!matches()) return;
+      if (!fix.sourceSnapshot) return files;
       const seen = new Map<string, string>();
       return {
         ...files,
@@ -89,10 +92,11 @@ function fileAccessFor(roots: readonly string[]) {
         writeFile(file, text) {
           const filename = realTarget(path.resolve(file));
           const before = seen.get(filename);
-          if (before === undefined || files.readFile(file) !== before) throw new Error(staleSourceSnapshot);
+          if (before === undefined || files.readFile(file) !== before || !matches())
+            throw new Error(staleSourceSnapshot);
           const originalText = original(file, before, proof);
           files.writeFile(file, text);
-          writes.set(filename, { before: originalText, after: text, proof });
+          if (proof) writes.set(filename, { before: originalText, after: text, proof });
         },
       };
     },

@@ -7,11 +7,7 @@ import { pathToFileURL } from 'node:url';
 import type { TestContext } from 'node:test';
 import { isRecord } from '../../lib/shared/system/is-record.js';
 import { notifyEditor } from '../../lib/shared/agent/notify-editor.js';
-import {
-  editorSnapshotByteLimit,
-  editorSnapshotFileLimit,
-  sourceHash,
-} from '../../lib/shared/fix/fix-source-snapshot.js';
+import { snapshotByteLimit, editorSnapshotFileLimit, sourceHash } from '../../lib/shared/fix/fix-source-snapshot.js';
 import { projectMembership } from '../../lib/shared/fix/fix-project-membership.js';
 import { startLspClient, until } from './lsp-client.js';
 import type { LspClient } from './lsp-client.js';
@@ -1883,7 +1879,7 @@ test('a reviewed edit rechecks the project sources when its server command runs'
   assert.equal(edits(), 0);
 
   const savedSetup = path.join(workspace.root, 'setup.ts');
-  fs.truncateSync(savedSetup, editorSnapshotByteLimit + 1);
+  fs.truncateSync(savedSetup, snapshotByteLimit + 1);
   const offered = record(
     (await codeActions(client, uri, 0)).find((item) => record(item).title === 'Apply fix: throw-non-error'),
   );

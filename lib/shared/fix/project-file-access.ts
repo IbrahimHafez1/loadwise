@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { renameWithRetry, unlinkWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
-import { currentText, readFixText } from './read-fix-text.js';
+import { currentText, readBoundedFixText, readFixText } from './read-fix-text.js';
 import { realTarget } from '../system/real-target.js';
 import type { ProjectEdit } from '../types/fix-run.js';
 
@@ -18,6 +18,7 @@ const unavailableLinkErrors = new Set(['EACCES', 'EISDIR', 'ENOSYS', 'ENOTSUP', 
 interface ProjectFileAccess {
   assertCanFix(file: string): void;
   resolveDirectory(directory: string): string;
+  readSnapshotText(file: string, maximumBytes: number): string | undefined;
   readFile(file: string): string;
   writeFile(file: string, text: string): void;
 }
@@ -60,6 +61,10 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
       const { real } = resolveSafe(directory, true);
       if (!fs.statSync(real).isDirectory()) throw new Error('Expected project directory: ' + directory);
       return real;
+    },
+    readSnapshotText(file, maximumBytes) {
+      const { real } = resolveSafe(file);
+      return readBoundedFixText(real, maximumBytes)?.replace(/^\uFEFF/, '');
     },
     readFile(file) {
       const { absolute, real } = resolveSafe(file);
@@ -121,7 +126,7 @@ function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpd
 }
 
 // Stage the unified run's writes before replacing any file so a later failure can roll back earlier replacements.
-function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void): void {
+function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void, beforeWrite?: () => void): void {
   const staged: StagedUpdate[] = [];
   const written: StagedUpdate[] = [];
   try {
@@ -140,6 +145,7 @@ function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void)
         fs.closeSync(descriptor);
       }
     }
+    beforeWrite?.();
     commitStagedUpdates(staged, written);
     onCommit?.();
   } catch (error) {

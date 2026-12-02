@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { currentText, readBoundedFixText } from '../shared/fix/read-fix-text.js';
 import {
-  editorSnapshotByteLimit,
+  boundedSnapshotReader,
   sourceSnapshotMatches,
   staleSourceSnapshot,
 } from '../shared/fix/fix-source-snapshot.js';
@@ -122,16 +122,8 @@ function planReplace(change: WorkspaceFix['changes'][number], workspace: FixWork
 // create or pair of changes to the same lines rejects the whole fix, so a multi-file fix applies
 // all-or-nothing.
 function planFix(fix: WorkspaceFix, workspace: FixWorkspace): FixPlan {
-  let budget = editorSnapshotByteLimit;
   const read = workspace.snapshotText ?? readBoundedFixText;
-  if (
-    !sourceSnapshotMatches(fix.sourceSnapshot, (file) => {
-      const text = read(file, budget);
-      if (text === undefined || (budget -= Buffer.byteLength(text)) < 0) return;
-      return text;
-    })
-  )
-    return { error: staleSourceSnapshot };
+  if (!sourceSnapshotMatches(fix.sourceSnapshot, boundedSnapshotReader(read))) return { error: staleSourceSnapshot };
   const operations: FixOperation[] = [];
   const claimed = new Map<string, ClaimedFile>();
   let alreadyApplied = 0;
