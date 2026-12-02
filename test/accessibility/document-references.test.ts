@@ -3,6 +3,8 @@ import test from 'node:test';
 import ts from 'typescript';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
+import { checkCode } from '../../lib/performance/cli/cli-scan.js';
+import { tempProject } from '../shared/temp-project.js';
 import { checkTemplateFile } from './check-template-file.js';
 
 const idReferenceRule = 'a11y-invalid-id-reference';
@@ -21,6 +23,42 @@ function jsxNameFindings(markup: string) {
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   return checkMarkup(jsxDocument(sourceFile, file)).filter(({ ruleId }) => ruleId === svgNameRule);
 }
+
+test('ID-reference findings are collected without a variadic append, including in the shared report', async (context) => {
+  const push = Array.prototype.push;
+  context.after(() => {
+    Array.prototype.push = push;
+  });
+  Array.prototype.push = function (this: unknown[], ...entries: unknown[]) {
+    const [entry] = entries;
+    if (
+      entries.length > 1 &&
+      entry &&
+      typeof entry === 'object' &&
+      'ruleId' in entry &&
+      entry.ruleId === idReferenceRule
+    )
+      throw new Error('ID-reference findings must be appended individually');
+    return push.apply(this, entries);
+  };
+  assert.equal(referenceFindings('<p aria-describedby="shipping unavailable"></p>').length, 2);
+
+  const project = tempProject(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, types: [] }, files: ['index.ts'] }),
+    'index.ts': 'export const count = 1;\n',
+    'page.html':
+      '<html lang="en"><body><p aria-describedby="shipping"></p><p aria-describedby="unavailable"></p></body></html>',
+    'loadwise.config.json': JSON.stringify({ rules: { [idReferenceRule]: 'off' } }),
+  });
+  const log = context.mock.method(console, 'log', () => undefined);
+  context.mock.method(console, 'error', () => undefined);
+  assert.equal(await checkCode(['-p', project, '--with', 'sec,a11y', '--json']), 0);
+  const { accessibility, security } = JSON.parse(String(log.mock.calls.at(-1)?.arguments[0]));
+  assert.equal(accessibility.code, 0);
+  assert.deepEqual(JSON.parse(accessibility.stdout).findings, []);
+  assert.equal(security.code, 0);
+  assert.equal(JSON.parse(security.stdout).scannedFiles, 1);
+});
 
 test('static HTML can prove an ordinary missing or duplicate reference and an unnamed image', () => {
   const findings = referenceFindings(
@@ -123,17 +161,27 @@ test('SVG naming stays uncertain when a JSX prop can render the title', () => {
   assert.equal(jsxNameFindings('<svg role="img" />').length, 1);
 });
 
+test('SVG naming stays uncertain when Vue can supply markup containing a title', () => {
+  const vueFindings = (markup: string) =>
+    checkTemplateFile('Orders.vue', `<template>${markup}</template>`).filter(({ ruleId }) => ruleId === svgNameRule);
+  assert.deepEqual(vueFindings('<svg role="img" v-html="icon"></svg>'), []);
+  assert.equal(vueFindings('<svg role="img"></svg>').length, 1);
+});
+
 test('SVG display suppression applies to the image and its SVG ancestors', () => {
   for (const markup of [
     '<svg role="img" display="none"></svg>',
     '<svg><g display="none"><svg role="img"></svg></g></svg>',
     '<svg display="none"><svg role="img"></svg></svg>',
+    '<svg role="img" style="color: red; DISPLAY: none !important;"></svg>',
+    '<div style="display:none"><svg role="img"></svg></div>',
   ]) {
     assert.deepEqual(referenceFindings(markup), [], markup);
     assert.deepEqual(jsxNameFindings(markup), [], markup);
   }
   for (const markup of [
     '<svg role="img" display="inline"></svg>',
+    '<svg role="img" style="display:inline"></svg>',
     '<svg><g display="inline"><svg role="img"></svg></g></svg>',
     '<div display="none"><svg role="img"></svg></div>',
     '<svg><foreignObject><div display="none"><svg role="img"></svg></div></foreignObject></svg>',
@@ -141,4 +189,5 @@ test('SVG display suppression applies to the image and its SVG ancestors', () =>
     assert.equal(referenceFindings(markup).length, 1, markup);
   }
   assert.equal(jsxNameFindings('<svg role="img" display="inline" />').length, 1);
+  assert.deepEqual(jsxNameFindings('<svg role="img" style={computedStyle} />'), []);
 });

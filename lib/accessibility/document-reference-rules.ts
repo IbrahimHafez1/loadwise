@@ -1,7 +1,7 @@
 import type { Finding } from '../shared/types.js';
 import { attributeNamed, walkElements } from './markup.js';
 import type { MarkupDocument, MarkupElement } from './markup.js';
-import { finding, isPossiblyHidden, isStaticValue, maySupplyName } from './rule-utilities.js';
+import { finding, hasAttribute, isPossiblyHidden, isStaticValue, maySupplyName } from './rule-utilities.js';
 
 type DocumentIds = ReadonlyMap<string, readonly MarkupElement[]>;
 const maxTargetsPerId = 2;
@@ -23,11 +23,17 @@ function isUncertainMarkup(element: MarkupElement): boolean {
 
 // The tokenizer keeps attribute source text, including numeric and named HTML references.
 const possibleCharacterReference = /&(?:#(?:x[\da-f]|\d)|[a-z])/i;
+const inlineDisplayNone = /(?:^|;)\s*display\s*:\s*none\s*(?:!\s*important\s*)?(?:;|$)/i;
+
+function styleMayHide(element: MarkupElement): boolean {
+  const style = attributeNamed(element, 'style')?.value;
+  return style?.kind === 'dynamic' || (style?.kind === 'static' && inlineDisplayNone.test(style.text));
+}
 
 function svgAncestorMayHide(ancestors: readonly MarkupElement[]): boolean {
   let inSvg = false;
   for (const ancestor of ancestors) {
-    if (isUncertainMarkup(ancestor) || isPossiblyHidden(ancestor)) return true;
+    if (isUncertainMarkup(ancestor) || isPossiblyHidden(ancestor) || styleMayHide(ancestor)) return true;
     inSvg ||= ancestor.tagName === 'svg';
     if (inSvg && isStaticValue(ancestor, 'display', 'none')) return true;
     // The presentation attribute has no effect on HTML descendants of foreignObject.
@@ -41,10 +47,16 @@ function svgImageMissingName(
   { document, ancestors, documentIds }: DocumentReferenceContext,
 ): Finding[] {
   if (element.tagName !== 'svg' || isUncertainMarkup(element) || !isStaticValue(element, 'role', 'img')) return [];
-  if (isPossiblyHidden(element) || isStaticValue(element, 'display', 'none') || svgAncestorMayHide(ancestors))
+  if (
+    isPossiblyHidden(element) ||
+    styleMayHide(element) ||
+    isStaticValue(element, 'display', 'none') ||
+    svgAncestorMayHide(ancestors)
+  )
     return [];
   if (maySupplyName(element, 'aria-label')) return [];
-  if (attributeNamed(element, 'dangerouslysetinnerhtml')?.value.kind === 'dynamic') return [];
+  if (hasAttribute(element, 'v-html') || attributeNamed(element, 'dangerouslysetinnerhtml')?.value.kind === 'dynamic')
+    return [];
   const reference = attributeNamed(element, 'aria-labelledby');
   if (
     reference?.value.kind === 'dynamic' ||

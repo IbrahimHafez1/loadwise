@@ -159,7 +159,7 @@ function markupScan({ values, workspace, scope, markupFiles, hasNamedSources }: 
 function appendMarkupFindings(result: PerformanceScanResult, input: MarkupScanInput): void {
   const markup = markupScan(input);
   result.scannedFiles += markup.scannedFiles;
-  result.findings.push(...markup.findings);
+  for (const finding of markup.findings) result.findings.push(finding);
   if (markup.skippedFiles) result.skippedFiles = [...(result.skippedFiles ?? []), ...markup.skippedFiles];
 }
 
@@ -523,7 +523,9 @@ async function checkWithPillars({
     }
     const findings = takePillar(result.findings, jsonKey);
     if (isSecurity) findings.push(...fileFindings, ...(dependencies?.findings ?? []));
-    if (command === 'a11y') findings.push(...markup.findings);
+    if (command === 'a11y') {
+      for (const finding of markup.findings) findings.push(finding);
+    }
     const reportResult: PerformanceScanResult = { ...result, findings };
     if (command === 'a11y') {
       reportResult.scannedFiles += markup.scannedFiles;
