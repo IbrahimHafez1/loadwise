@@ -359,6 +359,66 @@ else console.log(JSON.stringify({
   assert.doesNotMatch(result.stdout, /#other/);
 });
 
+test('a progressing security check can use time the other checker leaves idle', (context) => {
+  const root = makeProject(
+    context,
+    `
+const checker = process.argv[2];
+if (checker === 'sec') {
+  setTimeout(() => console.log(JSON.stringify({ findings: [
+    { file: 'src/a.ts', line: 1, ruleId: 'bcrypt-low-cost', id: 'security', message: 'Fixture finding' }
+  ] })), 2600);
+} else console.log(JSON.stringify({ findings: [] }));
+`,
+  );
+  const result = runHook(root, 'src/a.ts', { LOADWISE_HOOK_TIMEOUT_MS: '4600' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /#security bcrypt-low-cost/);
+});
+
+test('Windows stops reusing an unconfirmed native checker slot', { skip: process.platform !== 'win32' }, (context) => {
+  const root = makeProject(
+    context,
+    `
+const fs = require('node:fs');
+const checker = process.argv[2];
+fs.appendFileSync('checker-runs.log', checker + '\\n');
+if (checker === 'perf' || checker === 'rel') setInterval(() => {}, 1000);
+else console.log(JSON.stringify({ findings: [] }));
+`,
+  );
+  const probe = path.join(root, 'tree-stop-probe.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+const { basename } = require('node:path');
+if (basename(process.argv[1] ?? '') === 'check-edited-file.mjs') {
+  const commands = require('node:child_process');
+  const execFile = commands.execFile;
+  commands.execFile = (command, args, options, callback) => {
+    if (basename(command).toLowerCase() === 'taskkill.exe') {
+      setImmediate(callback, new Error('Fixture tree stop did not complete'));
+      return;
+    }
+    return execFile(command, args, options, callback);
+  };
+  require('node:module').syncBuiltinESMExports();
+}
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src/example.py'), '# Fixture input\n');
+  const result = runHook(root, 'src/example.py', {
+    LOADWISE_HOOK_TIMEOUT_MS: '3000',
+    NODE_OPTIONS: '--require ' + JSON.stringify(probe.replaceAll('\\', '/')),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(fs.readFileSync(path.join(root, 'checker-runs.log'), 'utf8').trim().split('\n').sort(), [
+    'perf',
+    'rel',
+  ]);
+});
+
 test('the hook scopes polyglot and infrastructure checks to the edited file', (context) => {
   const root = makeProject(
     context,

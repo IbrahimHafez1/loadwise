@@ -73,31 +73,33 @@ function launcherFor(binary, args) {
 }
 
 async function stopChecker(child, cleanupTimeout) {
-  if (child.pid === undefined) return;
+  if (child.pid === undefined) return true;
   if (process.platform !== 'win32') {
     try {
       // This group was created for this checker, including its native scanner children.
       process.kill(-child.pid, 'SIGKILL');
+      return true;
     } catch {
       child.kill('SIGKILL');
+      return false;
     }
-    return;
   }
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) return false;
   const systemRoot = process.env.SystemRoot;
   if (!cleanupTimeout || !systemRoot || !path.isAbsolute(systemRoot)) {
     child.kill('SIGKILL');
-    return;
+    return false;
   }
-  await new Promise((resolve) =>
+  const treeStopped = await new Promise((resolve) =>
     execFile(
       path.join(systemRoot, 'System32', 'taskkill.exe'),
       ['/PID', String(child.pid), '/T', '/F'],
       { windowsHide: true, timeout: cleanupTimeout, killSignal: 'SIGKILL' },
-      () => resolve(),
+      (error) => resolve(!error),
     ),
   );
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  return treeStopped;
 }
 
 function parseCheckerReport(chunks) {
@@ -109,9 +111,9 @@ function parseCheckerReport(chunks) {
   }
 }
 
-async function runLoadwise(binary, args, cwd, deadline, wavesRemaining) {
+async function runLoadwise(binary, args, cwd, { deadline, wavesRemaining, hasPendingChecks }) {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) return null;
+  if (remaining <= 0) return { report: null, canReuseWorker: false };
   const launcher = launcherFor(binary, args);
   const checkerBudget = Math.ceil(remaining / wavesRemaining);
   const cleanupTimeout =
@@ -128,11 +130,17 @@ async function runLoadwise(binary, args, cwd, deadline, wavesRemaining) {
     let cleanup;
     const cancel = () => {
       if (cleanup) return;
+      clearTimeout(timer);
       child.stdout.destroy();
-      cleanup = stopChecker(child, cleanupTimeout).catch(() => {});
+      cleanup = stopChecker(child, cleanupTimeout).catch(() => false);
     };
+    // Reserve time while other checks are waiting. Once they have started, finish using the shared deadline.
+    let timer = setTimeout(() => {
+      const rest = deadline - Date.now() - cleanupTimeout;
+      if (!hasPendingChecks() && rest > 0) timer = setTimeout(cancel, rest);
+      else cancel();
+    }, checkerBudget - cleanupTimeout);
     activeCheckers.add(cancel);
-    const timer = setTimeout(cancel, checkerBudget - cleanupTimeout);
     child.stdout.on('data', (chunk) => {
       size += chunk.length;
       if (size > MAX_OUTPUT_BYTES) cancel();
@@ -141,9 +149,10 @@ async function runLoadwise(binary, args, cwd, deadline, wavesRemaining) {
     child.on('error', cancel);
     child.once('close', async (code, signal) => {
       clearTimeout(timer);
-      await cleanup;
+      const canReuseWorker = (await cleanup) ?? true;
       activeCheckers.delete(cancel);
-      resolve(cleanup || code === null || signal ? null : parseCheckerReport(chunks));
+      const report = cleanup || code === null || signal ? null : parseCheckerReport(chunks);
+      resolve({ report, canReuseWorker });
     });
   });
 }
@@ -188,19 +197,22 @@ async function checkFindings(local, relativeFile, deadline, checks) {
   const reports = [];
   const pending = checks.entries();
   const workers = Math.min(CONCURRENT_CHECKERS, checks.length);
+  let started = 0;
+  const hasPendingChecks = () => started < checks.length;
   await Promise.all(
     Array.from({ length: workers }, async () => {
       for (const [index, { args, fixCommand }] of pending) {
         if (interrupted) break;
         const wavesRemaining = Math.ceil((checks.length - index) / workers);
-        const report = await runLoadwise(
-          local.binary,
-          [...args, '--json'],
-          local.projectRoot,
+        started++;
+        const { report, canReuseWorker } = await runLoadwise(local.binary, [...args, '--json'], local.projectRoot, {
           deadline,
           wavesRemaining,
-        ).catch(() => null);
+          hasPendingChecks,
+        }).catch(() => ({ report: null, canReuseWorker: true }));
         reports[index] = findingsFor(report, local.projectRoot, relativeFile, fixCommand);
+        // An unconfirmed polyglot stop can leave its native scanner active.
+        if (!canReuseWorker && args[1] === 'polyglot') break;
       }
     }),
   );
