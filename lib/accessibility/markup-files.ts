@@ -9,7 +9,7 @@ import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
 import { analyzeTemplateFile } from './template-file.js';
 
-const markupFilePattern = /\.(?:html?|vue|svelte)$/i;
+const markupFilePattern = /\.(?:html?|vue|svelte|astro)$/i;
 
 function isMarkupFile(filename: string): boolean {
   return markupFilePattern.test(filename);

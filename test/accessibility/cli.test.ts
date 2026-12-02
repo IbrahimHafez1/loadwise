@@ -213,3 +213,39 @@ test('running the mixed-case HTML button fix twice preserves the first edit', (c
   assert.equal(second.status, 0, second.stderr || second.stdout);
   assert.equal(fs.readFileSync(file, 'utf8'), fixed);
 });
+
+test('static Astro markup discovery ignores frontmatter, expressions and unknown components', (context) => {
+  const directory = createProject(context, {
+    'src/Card.astro': [
+      '---',
+      'const fake = "<img src=code.png>";',
+      '---',
+      '<main>',
+      '  <img src="bound.png" alt={label} />',
+      '  {condition ? <img src="conditional.png" /> : null}',
+      '  <Picture><img src="slot.png" /></Picture>',
+      '  <img src="spread.png" {...props} />',
+      '  <img src="hero.png" />',
+      '  é <img src="hero2.png" />',
+      '  <><img src="fragment.png" /></>',
+      '  <Fragment set:html={content}><img src="overridden.png" /></Fragment>',
+      '</main>',
+    ].join('\r\n'),
+  });
+  for (const args of [
+    ['check', '--only', 'a11y', '--json'],
+    ['a11y', 'src/Card.astro', '--json'],
+  ]) {
+    const result = run(directory, args);
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(
+      (report.accessibility ?? report).findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+      [
+        ['a11y-img-missing-alt', 9, 3],
+        ['a11y-img-missing-alt', 10, 5],
+        ['a11y-img-missing-alt', 11, 5],
+      ],
+    );
+  }
+});
