@@ -1,13 +1,23 @@
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
-import { isDirectFocusedTestModifier, nodeTestImportIdentity } from '../quality/type-safety-hygiene.js';
+import {
+  isDirectFocusedTestModifier,
+  nodeTestImportIdentity,
+  vitestRunnerImportIdentity,
+} from '../quality/type-safety-hygiene.js';
 import { originalProgram } from './isolated-program.js';
 import type { SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 
-type RunnerIdentity = ts.Symbol | 'node-test' | 'node-suite';
-type RunnerReference = RunnerIdentity | 'node-test-object';
+type RunnerIdentity = ts.Symbol | 'node-test' | 'node-suite' | `vitest:${string}` | 'vitest-module';
+type NodeSuiteSlot = 'node-test.describe' | 'node-test.suite';
+type RunnerReference = RunnerIdentity | NodeSuiteSlot | 'node-test-object';
 
-const escapedBindings = new WeakMap<ts.SourceFile, ReadonlySet<RunnerIdentity>>();
+interface RunnerEscapes {
+  bindings: ReadonlySet<RunnerIdentity>;
+  suiteReplacements: ReadonlyMap<NodeSuiteSlot, number>;
+}
+
+const escapedBindings = new WeakMap<ts.SourceFile, RunnerEscapes>();
 const registrationMembers = new Set([
   'test',
   'it',
@@ -48,6 +58,10 @@ function memberName(node: ts.Node): string | undefined {
     return node.argumentExpression.text;
 }
 
+function nodeSuiteSlot(name: string | undefined): NodeSuiteSlot | undefined {
+  if (name === 'describe' || name === 'suite') return `node-test.${name}`;
+}
+
 function earlierConstInitializer(binding: ts.Symbol, checker: ts.TypeChecker): ts.Expression | undefined {
   const declaration = binding.valueDeclaration;
   if (
@@ -66,14 +80,16 @@ function earlierConstInitializer(binding: ts.Symbol, checker: ts.TypeChecker): t
 
 function runnerReference(node: ts.Node, checker: ts.TypeChecker): RunnerReference | undefined {
   let reference = ts.skipOuterExpressions(node);
-  let selectsSuite = false;
+  let suiteSlot: NodeSuiteSlot | undefined;
+  let firstMember: string | undefined;
   let wholeObject = true;
   while (true) {
     if (ts.isPropertyAccessExpression(reference) || ts.isElementAccessExpression(reference)) {
       const name = memberName(reference);
+      firstMember = name;
       // test.test and test.it are self-aliases. Otherwise the member closest to the runner determines its kind.
       if (name !== 'test' && name !== 'it') {
-        selectsSuite = name === 'describe' || name === 'suite';
+        suiteSlot = nodeSuiteSlot(name);
         wholeObject = false;
       }
       reference = ts.skipOuterExpressions(reference.expression);
@@ -86,15 +102,18 @@ function runnerReference(node: ts.Node, checker: ts.TypeChecker): RunnerReferenc
       reference = ts.skipOuterExpressions(initializer);
       continue;
     }
-    const identity = nodeTestImportIdentity(binding, checker) ?? binding;
+    const identity =
+      nodeTestImportIdentity(binding, checker) ?? vitestRunnerImportIdentity(binding, firstMember, checker) ?? binding;
     if (identity !== 'node-test') return identity;
-    if (selectsSuite) return 'node-suite';
+    if (suiteSlot) return suiteSlot;
     return wholeObject ? 'node-test-object' : identity;
   }
 }
 
 function runnerIdentity(reference: RunnerReference): RunnerIdentity {
-  return reference === 'node-test-object' ? 'node-test' : reference;
+  if (reference === 'node-test-object') return 'node-test';
+  if (reference === 'node-test.describe' || reference === 'node-test.suite') return 'node-suite';
+  return reference;
 }
 
 function isRegistrationMember(node: ts.Node): boolean {
@@ -127,6 +146,22 @@ function isTrackedUse(node: ts.Identifier, use: ts.Node, runner: RunnerReference
   );
 }
 
+function capturedChangedSuite(
+  receiver: ts.Expression,
+  checker: ts.TypeChecker,
+  replacements: ReadonlyMap<NodeSuiteSlot, number>,
+): boolean {
+  // Qualified references always read the current slot. A destructured CommonJS import reads once.
+  const declaration = referenceBinding(receiver, checker)?.declarations?.[0];
+  if (!declaration || !ts.isBindingElement(declaration)) return false;
+  const name = declaration.propertyName ?? declaration.name;
+  const slot = ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? nodeSuiteSlot(name.text) : undefined;
+  const replacement = slot ? replacements.get(slot) : undefined;
+  if (replacement === undefined) return false;
+  const capture = ts.findAncestor(declaration, ts.isVariableStatement);
+  return !capture || !ts.isSourceFile(capture.parent) || capture.end > replacement;
+}
+
 function runnerEscapes(receiver: ts.Expression, sourceFile: ts.SourceFile): boolean {
   const checker = originalProgram(sourceFile).getTypeChecker();
   const reference = runnerReference(receiver, checker);
@@ -134,7 +169,8 @@ function runnerEscapes(receiver: ts.Expression, sourceFile: ts.SourceFile): bool
   const identity = runnerIdentity(reference);
   let escaped = escapedBindings.get(sourceFile);
   if (!escaped) {
-    const escapes = new Set<RunnerIdentity>();
+    const bindings = new Set<RunnerIdentity>();
+    const suiteReplacements = new Map<NodeSuiteSlot, number>();
     walkNodes(sourceFile, (node) => {
       if (!ts.isIdentifier(node)) return;
       const use = registrationReference(node);
@@ -147,14 +183,30 @@ function runnerEscapes(receiver: ts.Expression, sourceFile: ts.SourceFile): bool
           : use;
       const runner = runnerReference(target, checker);
       if (!runner || isTrackedUse(node, use, runner, checker)) return;
-      escapes.add(runnerIdentity(runner));
-      // Passing the callable test object also exposes its shared describe and suite properties.
-      if (runner === 'node-test-object' && !changesMember) escapes.add('node-suite');
+      bindings.add(runnerIdentity(runner));
+      if (runner !== 'node-test-object') return;
+      // Passing the callable object exposes the original suite runner. Replacing a slot affects
+      // calls through that slot while a previously destructured suite keeps its original value.
+      if (!changesMember) bindings.add('node-suite');
+      else {
+        const replaced = nodeSuiteSlot(memberName(member));
+        if (!replaced) return;
+        const statement = use.parent.parent;
+        // Only a direct top-level replacement has a known order relative to a top-level capture.
+        const position = ts.isExpressionStatement(statement) && statement.parent === sourceFile ? use.pos : 0;
+        suiteReplacements.set(replaced, Math.min(position, suiteReplacements.get(replaced) ?? Infinity));
+      }
     });
-    escapedBindings.set(sourceFile, escapes);
-    escaped = escapes;
+    escaped = { bindings, suiteReplacements };
+    escapedBindings.set(sourceFile, escaped);
   }
-  return escaped.has(identity);
+  const { bindings, suiteReplacements } = escaped;
+  return (
+    bindings.has(identity) ||
+    ((reference === 'node-test.describe' || reference === 'node-test.suite') && suiteReplacements.has(reference)) ||
+    (identity === 'node-suite' && capturedChangedSuite(receiver, checker, suiteReplacements)) ||
+    (typeof identity === 'string' && identity.startsWith('vitest:') && bindings.has('vitest-module'))
+  );
 }
 
 function focusedTestFix({ node, sourceFile }: SiteFixInput) {

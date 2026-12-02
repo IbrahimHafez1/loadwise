@@ -481,6 +481,21 @@ function nodeTestImportIdentity(binding: ts.Symbol, checker: ts.TypeChecker): 'n
   if (kind === 'node-test' || kind === 'node-suite') return kind;
 }
 
+function vitestRunnerImportIdentity(
+  binding: ts.Symbol,
+  member: string | undefined,
+  checker: ts.TypeChecker,
+): `vitest:${string}` | 'vitest-module' | undefined {
+  const declaration = binding.declarations?.[0];
+  if (!declaration) return;
+  const imported = optionRunnerImport(declaration, checker);
+  if (imported?.moduleName === 'vitest' && FOCUSABLE_RUNNERS.has(imported.exportName))
+    return `vitest:${imported.exportName}`;
+  const name = ts.getNameOfDeclaration(declaration);
+  if (name && namespaceRunnerModule(name, checker) === 'vitest')
+    return member && FOCUSABLE_RUNNERS.has(member) ? `vitest:${member}` : 'vitest-module';
+}
+
 function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
   if (!ts.isCallExpression(node)) return false;
   const first = unwrapTestExpression(node.arguments[0]);
@@ -654,4 +669,4 @@ function checkTypeSafetyHygiene(sourceFile: SourceFile, file: string): Finding[]
   ];
 }
 
-export { checkTypeSafetyHygiene, isDirectFocusedTestModifier, nodeTestImportIdentity };
+export { checkTypeSafetyHygiene, isDirectFocusedTestModifier, nodeTestImportIdentity, vitestRunnerImportIdentity };

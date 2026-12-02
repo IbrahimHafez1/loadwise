@@ -77,6 +77,75 @@ test('only the direct modifier on a proven Vitest registration receives an edit'
   );
 });
 
+test('replacing the Node test.describe slot leaves its focused call manual', (context) => {
+  const name = 'replaced-suite.test.cjs';
+  const source = [
+    "const test = require('node:test');",
+    "const { describe } = require('node:test');",
+    'test.describe = Object.assign(() => {}, { only() {} });',
+    "test.describe.only('replacement suite', () => {});",
+    "describe.only('captured original suite', () => {});",
+  ].join('\n');
+  const root = tempProject(context, { [name]: source });
+  const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
+  const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+  attachSiteFixes(findings, root, { comments: false });
+  assert.deepEqual(
+    findings.map(({ line, column, fix }) => [line, column, Boolean(fix)]),
+    [
+      [4, 1, false],
+      [5, 1, true],
+    ],
+  );
+});
+
+test('a later CommonJS suite import can capture a replaced Node registration', (context) => {
+  const name = 'late-suite-import.test.cjs';
+  const source = [
+    "const test = require('node:test');",
+    "test['describe'] = Object.assign(() => {}, { only() {} });",
+    "const { describe, suite } = require('node:test');",
+    "describe.only('captured replacement', () => {});",
+    "suite.only('untouched export', () => {});",
+  ].join('\n');
+  const root = tempProject(context, { [name]: source });
+  const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
+  const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+  attachSiteFixes(findings, root, { comments: false });
+  assert.deepEqual(
+    findings.map(({ line, column, fix }) => [line, column, Boolean(fix)]),
+    [
+      [4, 1, false],
+      [5, 1, true],
+    ],
+  );
+});
+
+for (const mutation of ['other.only = () => {};', "vitest['test'].only = () => {};"]) {
+  test(`Vitest runner aliases share edits blocked by ${mutation}`, (context) => {
+    const name = 'shared-vitest.test.ts';
+    const source = [
+      "import { test as other } from 'vitest';",
+      "import { test, describe } from 'vitest';",
+      "import * as vitest from 'vitest';",
+      mutation,
+      "test.only('same registration function', () => {});",
+      "describe.only('different registration function', () => {});",
+    ].join('\n');
+    const root = tempProject(context, { [name]: source });
+    const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
+    const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+    attachSiteFixes(findings, root, { comments: false });
+    assert.deepEqual(
+      findings.map(({ line, column, fix }) => [line, column, Boolean(fix)]),
+      [
+        [5, 1, false],
+        [6, 1, true],
+      ],
+    );
+  });
+}
+
 for (const [mutation, suiteFixable] of [
   ["test.only = () => 'stub';", true],
   ["it.only = () => 'stub';", true],
