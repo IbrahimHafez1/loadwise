@@ -42,3 +42,22 @@ test('explain renders the HTML example for accessibility rules', () => {
   assert.equal(button.status, 0);
   assert.match(button.stdout, /Example change[\s\S]*<button type="button" onclick="save\(\)">/);
 });
+
+test('explain lists registered rules by checker and case-insensitive text', () => {
+  const result = run('explain', '--list', '--checker', 'rel', '--search', 'PostgreSQL');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /migration-index-not-concurrent/);
+  assert.match(result.stdout, /\(Reliability, default impact \w+\)/);
+  assert.ok(result.stdout.trim().split('\n').length > 1);
+  assert.doesNotMatch(result.stdout, /array-repeated-membership/);
+  const exact = run('explain', '--list', '--checker', 'performance', '--search', 'array-repeated-membership');
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.match(exact.stdout.trim(), /^array-repeated-membership \(Performance, default impact \w+\)$/);
+  const none = run('explain', '--list', '--search', 'unregistered-audit-example');
+  assert.equal(none.status, 0, none.stderr);
+  assert.match(none.stdout, /No matching rules/);
+  const invalid = run('explain', '--list', '--checker', 'unknown-checker');
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /^Invalid checker/);
+  assert.doesNotMatch(invalid.stderr, /Unexpected Loadwise error/);
+});
