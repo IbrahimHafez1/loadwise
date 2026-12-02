@@ -102,6 +102,14 @@ function editorStatus(editor: string | undefined) {
   return { editor, status: 'unavailable', reason: 'The local editor CLI could not list installed extensions.' };
 }
 
+function escapeReportLineBreaks(line: string): string {
+  return line
+    .replaceAll('\r', '\\r')
+    .replaceAll('\n', '\\n')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+}
+
 export function runDoctor(args: readonly string[]): number {
   const { positionals, values } = parseArgs({
     args: [...args],
@@ -147,7 +155,9 @@ export function runDoctor(args: readonly string[]): number {
           ),
           `Native TypeScript  ${report.native.status}  ${report.native.reason ?? ''}`.trimEnd(),
           `Editor  ${report.editor.status}  ${report.editor.reason ?? ''}`.trimEnd(),
-        ].join('\n'),
+        ]
+          .map(escapeReportLineBreaks)
+          .join('\n'),
       ),
     );
   }

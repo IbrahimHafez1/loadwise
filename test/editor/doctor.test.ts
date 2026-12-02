@@ -72,6 +72,28 @@ test('editor doctor reports missing native binaries and stale extension versions
   assert.equal(extensionStatus('other.editor@1.2.3', '0.7.0').status, 'missing');
 });
 
+test('editor doctor prints each workspace on one text row and preserves its name in JSON', (context) => {
+  const directory = tempDirectory(context, 'loadwise-doctor-workspace-name-');
+  const workspace = path.join(directory, 'packages', 'application');
+  const name = 'application\r\ncontinued\u2028section\u2029end';
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.writeFileSync(path.join(directory, 'package.json'), '{"workspaces":["packages/*"]}');
+  fs.writeFileSync(path.join(workspace, 'package.json'), JSON.stringify({ name }));
+
+  const args = [cli, 'editor', 'doctor', directory];
+  const text = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(
+    text.stdout,
+    /^Workspace  application\\r\\ncontinued\\u2028section\\u2029end \(packages\/application\)/m,
+  );
+  assert.doesNotMatch(text.stdout, /^continued|[\u2028\u2029]/m);
+
+  const json = spawnSync(process.execPath, [...args, '--json'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(json.status, 0, json.stderr);
+  assert.equal(JSON.parse(json.stdout).workspaces[0].name, name);
+});
+
 test('editor doctor reports malformed workspace manifests in path-free JSON and text', (context) => {
   const directory = tempDirectory(context, 'loadwise-doctor-invalid-workspace-');
   const workspace = path.join(directory, 'packages', 'application');
