@@ -30,7 +30,7 @@ const examples: RuleExamples = {
   ],
   'template-raw-html-binding': [
     '<div>{{ preview }}</div>',
-    'Use ordinary escaped interpolation for text. Review the source and sanitization when rich content is required.',
+    'Use escaped interpolation for text, with {{ preview }} in Vue or {preview} in Svelte. Review the source and sanitization when rich content is required.',
   ],
 };
 

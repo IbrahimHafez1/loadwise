@@ -108,6 +108,7 @@ function scanProjectFiles(
   roots: readonly string[],
   isChangedFile?: PathPredicate,
   isIgnored?: PathPredicate,
+  shouldCheckMarkup?: PathPredicate,
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles: SkippedFile[] = [];
@@ -119,7 +120,10 @@ function scanProjectFiles(
     scannedFiles++;
     const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const fileFindings = findingsFor(file, text);
-    const configuration = componentFile.test(file) ? checkComponentMarkup(file, text) : undefined;
+    const configuration =
+      componentFile.test(file) && shouldCheckMarkup?.(absolute) !== false
+        ? checkComponentMarkup(file, text)
+        : undefined;
     if (configuration) {
       fileFindings.push(...configuration.findings);
       if (configuration.skipReason)

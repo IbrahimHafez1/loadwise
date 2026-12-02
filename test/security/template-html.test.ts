@@ -80,3 +80,58 @@ test('unsupported Vue templates report incomplete security coverage without raw 
     assert.match(report.skippedFiles[0].reason, /lang="pug"/);
   }
 });
+test('template sanitizer bindings remain visible outside actual loop and slot scopes', (context) => {
+  const root = tempProject(context, {
+    'Preview.vue': [
+      "<script setup>import Purify from 'dompurify';</script>",
+      '<template>',
+      '  <div v-for="item in items" v-html="Purify.sanitize(item)"></div>',
+      '  <div v-for="Purify in items"><span v-html="Purify.sanitize(preview)"></span></div>',
+      '  <Panel v-slot="{ item: Purify }"><span v-html="Purify.sanitize(preview)"></span></Panel>',
+      '  <div v-html="Purify.sanitize(preview)"></div>',
+      '  <div v-html="&quot;static notice&quot;"></div>',
+      '  <div v-html="&#34;another notice&#x22;"></div>',
+      '</template>',
+    ].join('\n'),
+    'Preview.svelte': [
+      "<script>import Purify from 'dompurify';</script>",
+      '{#each items as item}{@html Purify.sanitize(item)}{/each}',
+      '{#each items as Purify}{@html Purify.sanitize(preview)}{:else}{@html Purify.sanitize(preview)}{/each}',
+      '<Panel let:Purify>{@html Purify.sanitize(preview)}</Panel>',
+      '<div>{@html Purify.sanitize(preview)}</div>',
+    ].join('\n'),
+  });
+  const findings = scanProjectFiles([root]).findings.filter(({ ruleId }) => ruleId === 'template-raw-html-binding');
+  assert.deepEqual(
+    findings.map(({ file, line }) => [path.basename(file ?? ''), line]),
+    [
+      ['Preview.svelte', 3],
+      ['Preview.svelte', 4],
+      ['Preview.vue', 4],
+      ['Preview.vue', 5],
+    ],
+  );
+});
+
+test('disabled raw HTML rule leaves unsupported template coverage out of direct and combined security reports', (context) => {
+  const root = tempProject(context, {
+    'tsconfig.json': JSON.stringify({ include: ['app.ts'] }),
+    'app.ts': 'export const preview = "example";',
+    'Preview.vue': '<template lang="pug">p Preview</template>',
+    'loadwise.config.json': JSON.stringify({
+      overrides: [{ files: ['Preview.vue'], rules: { 'template-raw-html-binding': 'off' } }],
+    }),
+  });
+  const bin = path.resolve('dist/bin/loadwise.js');
+  for (const args of [['sec'], ['perf', '--with', 'sec']]) {
+    const run = spawnSync(process.execPath, [bin, ...args, '--json'], {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const output = JSON.parse(run.stdout);
+    const report = output.security ? JSON.parse(output.security.stdout) : output;
+    assert.deepEqual(report.skippedFiles ?? [], []);
+  }
+});

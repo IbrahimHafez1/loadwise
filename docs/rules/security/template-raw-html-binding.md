@@ -16,7 +16,7 @@ Review the source of rich content and use escaped interpolation for ordinary tex
 
 ## Configuration
 
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
+Set the rule to `"off"` in `loadwise.config.json` to skip this analysis, including its template coverage notes.
 
 ```json
 { "rules": { "template-raw-html-binding": "off" } }

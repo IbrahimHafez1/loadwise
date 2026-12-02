@@ -6,7 +6,7 @@ import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import type { MarkupAttribute, MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
-import { templateDocument, vueBlockDocument } from './template-elements.js';
+import { TemplateBraceBudgetError, templateDocument, vueBlockDocument } from './template-elements.js';
 import type { RawHtmlBinding, TemplateDialect } from './template-elements.js';
 
 // A line this long is a bundler's output, not hand-written markup.
@@ -217,14 +217,15 @@ function readComponentBindings(
     const hasRawHtml = isSvelte ? text.includes('{@html') : text.includes('v-html');
     if (!hasRawHtml || isSkippedMarkup(file, text)) return { bindings, scripts };
     if (isSvelte) {
-      templateDocument(file, text, 'svelte', 0, text.length, { rawHtml, script });
+      templateDocument(file, text, 'svelte', { observers: { rawHtml, script } });
     } else if (vueStart !== undefined) {
       vueBlockDocument(file, text, vueStart, { rawHtml });
-      if (bindings.length) templateDocument(file, text, 'vue', 0, text.length, { script });
+      if (bindings.length) templateDocument(file, text, 'vue', { observers: { script } });
     }
     return { bindings, scripts };
   } catch (error) {
-    if (error instanceof UnsupportedVuePreprocessorError) return { bindings, scripts, skipReason: error.message };
+    if (error instanceof UnsupportedVuePreprocessorError || error instanceof TemplateBraceBudgetError)
+      return { bindings, scripts, skipReason: error.message };
     throw error;
   }
 }

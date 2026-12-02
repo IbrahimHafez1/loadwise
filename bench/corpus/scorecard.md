@@ -236,7 +236,7 @@ Manifest repositories: 17
 
 ## sec
 
-75 rules: 17 measured, 26 thin, 32 unmeasured
+76 rules: 17 measured, 26 thin, 33 unmeasured
 
 | Rule                              | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | --------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -268,6 +268,7 @@ Manifest repositories: 17
 | reflected-xss-response            | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | regex-from-input                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | template-injection                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| template-raw-html-binding         | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | upload-client-filename            | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | vm-sandbox-escape                 | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | vue-v-html-unsanitized            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -310,7 +311,7 @@ Manifest repositories: 17
 | weak-password-hash                | high     |   5 |   0 |      0 |     10 |      100% (5) |                 55% |   100% (5) |              55% | no  | measured   |
 | zip-slip-extraction               | high     |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
 | compose-hardcoded-secret          | high     |   0 |   0 |      0 |     14 |             - |                   - |          - |                - | no  | measured   |
-| jwt-decode-for-auth               | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | yes | thin       |
+| jwt-decode-for-auth               | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
 | knex-raw-dynamic-text             | critical |   0 |   0 |      1 |      4 |             - |                   - |     0% (1) |               0% | no  | thin       |
 | prisma-raw-unsafe-dynamic         | critical |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | yes | thin       |
 | prototype-pollution               | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |

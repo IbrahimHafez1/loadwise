@@ -4,6 +4,7 @@ import { intrinsicTagPattern } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 import { normalizeAttribute } from './template-attributes.js';
 import type { TemplateDialect } from './template-attributes.js';
+import { bindingNames, decodeVueExpression, svelteScopeNames, vueScopeNames } from './template-binding-scope.js';
 
 export type { TemplateDialect };
 
@@ -27,6 +28,13 @@ const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textar
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
 // recursion stays shallow.
 const maxOpenElements = 500;
+const maxBracePasses = 4;
+
+class TemplateBraceBudgetError extends Error {
+  constructor() {
+    super('Svelte template analysis exceeded its processing budget.');
+  }
+}
 
 const paragraphClosers = [
   'address',
@@ -93,6 +101,7 @@ interface OpenElement {
   hasSpreadAttributes: boolean;
   isConditional: boolean;
   vueLiteral: boolean;
+  scopedNames: string[];
   staticText?: string;
   children: MarkupElement[];
   line: number;
@@ -108,6 +117,7 @@ interface OpenElementInit {
   isConditional: boolean;
   isTransparent: boolean;
   vueLiteral?: boolean;
+  scopedNames?: string[];
 }
 
 interface ParsedAttributes {
@@ -117,13 +127,15 @@ interface ParsedAttributes {
   isSelfClosing: boolean;
   next: number;
   vueLiteral?: boolean;
-  rawHtml?: { expression: string; offset: number }[];
+  scopedNames?: string[];
+  rawHtml?: { expression: string | undefined; offset: number }[];
 }
 
 export interface RawHtmlBinding {
-  expression: string;
+  expression: string | undefined;
   line: number;
   column: number;
+  scopes: readonly (readonly string[])[];
 }
 
 interface TemplateObservers {
@@ -146,6 +158,9 @@ class TemplateParser {
   private readonly lineStarts: number[];
   private readonly stack: OpenElement[];
   private readonly lastIndexByNeedle = new Map<string, number>();
+  private readonly svelteScopes: { block: string; names: string[]; elementDepth: number }[] = [];
+  private readonly svelteRootNames: string[] = [];
+  private braceWorkLeft: number;
 
   constructor(
     private readonly text: string,
@@ -156,6 +171,7 @@ class TemplateParser {
     private readonly observers?: TemplateObservers,
   ) {
     this.position = start;
+    this.braceWorkLeft = (end - start) * maxBracePasses;
     this.lineStarts = sourcePosition ? [] : lineStartOffsets(text);
     this.stack = [
       this.openElement({
@@ -208,6 +224,7 @@ class TemplateParser {
       hasSpreadAttributes,
       isConditional,
       vueLiteral: init.vueLiteral ?? false,
+      scopedNames: init.scopedNames ?? [],
       children: [],
       line,
       column,
@@ -256,10 +273,7 @@ class TemplateParser {
   private readBrace(at: number): number {
     if (this.dialect === 'svelte') {
       const end = this.closingBrace(at);
-      if (end !== -1 && this.observers?.rawHtml) {
-        const expression = /^@html\s+([\s\S]+)$/.exec(this.text.slice(at + 1, end - 1))?.[1];
-        if (expression) this.observers.rawHtml({ expression, ...this.lineAndColumn(at) });
-      }
+      if (end !== -1 && this.observers?.rawHtml) this.observeSvelteBrace(at, this.text.slice(at + 1, end - 1));
       return end;
     }
     if (this.text[at + 1] === '#' && this.dialect === 'html') return this.skipUntil('#}', at + 2);
@@ -270,12 +284,43 @@ class TemplateParser {
     return this.skipUntil('}}', at + 2);
   }
 
+  private observeSvelteBrace(at: number, content: string): void {
+    const marker = /^([#:/@])(\w+)\s*([\s\S]*)$/.exec(content);
+    if (!marker) return;
+    const [, prefix, block, expression] = marker;
+    if (prefix === '#') {
+      if (this.svelteScopes.length >= maxOpenElements) throw new TemplateBraceBudgetError();
+      this.svelteScopes.push({ block, names: svelteScopeNames(block, expression), elementDepth: this.stack.length });
+    } else if (prefix === '/') {
+      if (this.svelteScopes.at(-1)?.block === block) this.svelteScopes.pop();
+    } else if (prefix === ':') {
+      const scope = this.svelteScopes.at(-1);
+      if (scope) scope.names = svelteScopeNames(block, expression);
+    } else if (block === 'const') {
+      const blockScope = this.svelteScopes.at(-1);
+      const localScope = this.stack.length > 1 ? this.top().scopedNames : this.svelteRootNames;
+      const names = blockScope?.elementDepth === this.stack.length ? blockScope.names : localScope;
+      names.push(...bindingNames(expression));
+    } else if (block === 'html' && expression) {
+      this.observers?.rawHtml?.({
+        expression,
+        ...this.lineAndColumn(at),
+        scopes: [
+          this.svelteRootNames,
+          ...this.stack.map((frame) => frame.scopedNames),
+          ...this.svelteScopes.map((scope) => scope.names),
+        ],
+      });
+    }
+  }
+
   /** The offset just after the `}` closing the `{` at `open`, skipping nested braces and string literals; -1 if none. */
   private closingBrace(open: number): number {
     if (this.indexWithin('}', open) === -1) return -1;
     let depth = 0;
     let quote = '';
     for (let index = open; index < this.end; index++) {
+      if (this.observers?.rawHtml && --this.braceWorkLeft < 0) throw new TemplateBraceBudgetError();
       const character = this.text[index];
       if (quote) {
         if (character === '\\') index++;
@@ -342,10 +387,15 @@ class TemplateParser {
       isConditional: parsed.isConditional,
       isTransparent: this.isTransparentTag(tagName),
       vueLiteral: this.top().vueLiteral || parsed.vueLiteral,
+      scopedNames: parsed.scopedNames,
     });
     if (!frame.vueLiteral && this.observers?.rawHtml) {
       for (const binding of parsed.rawHtml ?? []) {
-        this.observers.rawHtml({ expression: binding.expression, ...this.lineAndColumn(binding.offset) });
+        this.observers.rawHtml({
+          expression: binding.expression,
+          ...this.lineAndColumn(binding.offset),
+          scopes: [...this.stack.map((ancestor) => ancestor.scopedNames), frame.scopedNames],
+        });
       }
     }
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
@@ -426,7 +476,14 @@ class TemplateParser {
     const { value, isBraced, next } = this.readAttributeValue(nameEnd);
     if (this.dialect === 'vue' && this.observers?.rawHtml) {
       if (rawName === 'v-pre') parsed.vueLiteral = true;
-      if (rawName === 'v-html' && value) (parsed.rawHtml ??= []).push({ expression: value, offset: index });
+      if (rawName === 'v-html' && value) {
+        (parsed.rawHtml ??= []).push({ expression: decodeVueExpression(value), offset: index });
+      } else {
+        const names = vueScopeNames(rawName, value);
+        if (names.length) (parsed.scopedNames ??= []).push(...names);
+      }
+    } else if (this.dialect === 'svelte' && this.observers?.rawHtml && rawName.startsWith('let:')) {
+      (parsed.scopedNames ??= []).push(...bindingNames(value ?? rawName.slice(4)));
     }
     this.record(parsed, index, normalizeAttribute(this.dialect, rawName, value, isBraced));
     return next;
@@ -514,9 +571,7 @@ function templateDocument(
   file: string,
   text: string,
   dialect: TemplateDialect,
-  start = 0,
-  end = text.length,
-  observers?: TemplateObservers,
+  { start = 0, end = text.length, observers }: { start?: number; end?: number; observers?: TemplateObservers } = {},
 ): MarkupDocument {
   const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length), undefined, observers).parse();
   return { file, roots, text };
@@ -532,4 +587,4 @@ function mappedAngularDocument(file: string, text: string, sourcePosition: Posit
   return { file, text, roots };
 }
 
-export { templateDocument, mappedAngularDocument, vueBlockDocument };
+export { TemplateBraceBudgetError, templateDocument, mappedAngularDocument, vueBlockDocument };

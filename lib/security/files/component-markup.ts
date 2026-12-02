@@ -1,10 +1,10 @@
 import ts from 'typescript';
 import { readComponentBindings } from '../../accessibility/template-file.js';
+import type { RawHtmlBinding } from '../../accessibility/template-elements.js';
+import { unknownVueBinding } from '../../accessibility/template-binding-scope.js';
 import type { FileFinding } from '../types/file-finding.js';
 
 const ruleId = 'template-raw-html-binding';
-const localTemplateBindings =
-  /v-for[\s=]|v-slot[:\s=]|\s#[^\s=>/]+|\blet:|\{(?:#(?:each|snippet|await)|:(?:then|catch)|@const)\b/;
 
 function provenSanitizers(scripts: readonly string[]): Set<string> {
   const imported = new Set<string>();
@@ -21,8 +21,10 @@ function provenSanitizers(scripts: readonly string[]): Set<string> {
   return imported;
 }
 
-function isKnownSafe(expression: string, sanitizers: ReadonlySet<string>): boolean {
+function isKnownSafe({ expression, scopes }: RawHtmlBinding, sanitizers: ReadonlySet<string>): boolean {
+  if (expression === undefined) return false;
   const parsed = ts.createSourceFile('binding.ts', `const value = (${expression});`, ts.ScriptTarget.Latest, true);
+  if (parsed.parseDiagnostics?.length) return false;
   const [statement] = parsed.statements;
   if (parsed.statements.length !== 1 || !ts.isVariableStatement(statement)) return false;
   const initializer = statement.declarationList.declarations[0]?.initializer;
@@ -35,16 +37,19 @@ function isKnownSafe(expression: string, sanitizers: ReadonlySet<string>): boole
     ts.isPropertyAccessExpression(value.expression) &&
     value.expression.name.text === 'sanitize' &&
     ts.isIdentifier(value.expression.expression) &&
-    sanitizers.has(value.expression.expression.text)
+    isVisibleSanitizer(value.expression.expression.text, sanitizers, scopes)
   );
+}
+
+function isVisibleSanitizer(name: string, sanitizers: ReadonlySet<string>, scopes: RawHtmlBinding['scopes']): boolean {
+  return sanitizers.has(name) && !scopes.some((names) => names.includes(name) || names.includes(unknownVueBinding));
 }
 
 function checkComponentMarkup(file: string, text: string): { findings: FileFinding[]; skipReason?: string } {
   const { bindings, scripts, skipReason } = readComponentBindings(file, text);
-  // Loop and slot bindings can shadow a component import.
-  const sanitizers = localTemplateBindings.test(text) ? new Set<string>() : provenSanitizers(scripts);
+  const sanitizers = provenSanitizers(scripts);
   const findings = bindings
-    .filter(({ expression }) => !isKnownSafe(expression, sanitizers))
+    .filter((binding) => !isKnownSafe(binding, sanitizers))
     .map(({ line, column }) => ({
       ruleId,
       line,
@@ -56,4 +61,4 @@ function checkComponentMarkup(file: string, text: string): { findings: FileFindi
   return { findings, ...(skipReason && { skipReason }) };
 }
 
-export { checkComponentMarkup };
+export { checkComponentMarkup, ruleId as templateRawHtmlRule };
