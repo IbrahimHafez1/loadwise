@@ -74,6 +74,8 @@ Add `--record-reversal` to an applied fix to save the exact evidence needed for 
 
 If a recorded apply or reversal is interrupted, run `loadwise agent history` from the project directory to find its run ID and state, then preview the same reversal command. While the receipt state is `applying`, history lists the intended edits under `planned`. Recovery skips files already in their exact original state and refuses files that match neither recorded state. A successful reversal marks the receipt complete.
 
+The Python debugger pilot accepts `loadwise fix --polyglot-preview <sha256> --id <finding-id>`. Save the SHA-256 of the exact UTF-8 file bytes alongside the ID from a maintainability check. The command can preview replacing a lone `breakpoint()` with `pass` in a small module containing just one zero-argument function. It honors workspace and changed-line selections and checks the file and replacement with the same optional ast-grep parser. The pilot only previews the edit. Review whether the debugger or a custom breakpoint hook is intentional before editing.
+
 Use the same directory, project configuration, workspace, and changed-line selection when going from a scan to a fix:
 
 ```sh

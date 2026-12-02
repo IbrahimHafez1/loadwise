@@ -5,10 +5,15 @@ import { reviewMarkers } from '../performance/analysis/review-context.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { astroDocument } from './astro-template.js';
-import type { MarkupDocument } from './markup.js';
+import type { MarkupAttribute, MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
-import { templateDocument, vueBlockDocument } from './template-elements.js';
-import type { TemplateDialect } from './template-elements.js';
+import {
+  TemplateBraceBudgetError,
+  TemplateNestingLimitError,
+  templateDocument,
+  vueBlockDocument,
+} from './template-elements.js';
+import type { RawHtmlBinding, TemplateDialect } from './template-elements.js';
 
 // A line this long is a bundler's output, not hand-written markup.
 const minifiedLineLength = 5000;
@@ -105,6 +110,13 @@ class UnsupportedVuePreprocessorError extends Error {
   }
 }
 
+class UnterminatedVueTagError extends Error {
+  constructor() {
+    super('Vue template discovery stopped at an unterminated opening tag.');
+    this.name = 'UnterminatedVueTagError';
+  }
+}
+
 /** The value of the exact `lang` attribute of an opening tag; ignores `data-lang` and text inside other quoted values. */
 function langAttribute(openingTag: string): string | undefined {
   const attributePattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
@@ -115,7 +127,7 @@ function langAttribute(openingTag: string): string | undefined {
 }
 
 /** The content of the top-level `<template>` block of a .vue file; undefined when absent. Throws on unsupported `lang`. */
-function vueTemplateStart(text: string): number | undefined {
+function vueTemplateStart(text: string, reportUnterminatedTag = false): number | undefined {
   let index = 0;
   while (index < text.length) {
     const tagStart = text.indexOf('<', index);
@@ -129,6 +141,7 @@ function vueTemplateStart(text: string): number | undefined {
     const name = openingTagStartPattern.exec(text.slice(tagStart, tagStart + 64))?.[1];
     const tagEnd = name ? openingTagEnd(text, tagStart) : -1;
     if (!name || tagEnd === -1) {
+      if (name && reportUnterminatedTag) throw new UnterminatedVueTagError();
       index = tagStart + 1;
       continue;
     }
@@ -224,4 +237,45 @@ function analyzeTemplateFile(file: string, text: string): { findings: Finding[];
   }
 }
 
-export { analyzeTemplateFile };
+function readComponentBindings(
+  file: string,
+  text: string,
+): { bindings: RawHtmlBinding[]; scripts: string[]; skipReason?: string } {
+  const bindings: RawHtmlBinding[] = [];
+  const scripts: string[] = [];
+  const isSvelte = file.toLowerCase().endsWith('.svelte');
+  const rawHtml = (binding: RawHtmlBinding) => bindings.push(binding);
+  const script = (source: string, attributes: readonly MarkupAttribute[]) => {
+    if (isSvelte) {
+      if (attributes.some(({ name }) => name === 'module' || name === 'context')) return;
+    } else if (!attributes.some(({ name, value }) => name === 'setup' && value.kind === 'static')) {
+      return;
+    }
+    scripts.push(source);
+  };
+  try {
+    if (isSkippedMarkup(file, text)) return { bindings, scripts };
+    // Unsupported dialects cannot be ruled out with a native-template token prefilter.
+    const vueStart = isSvelte ? undefined : vueTemplateStart(text, true);
+    const hasRawHtml = isSvelte ? text.includes('{@html') : text.includes('v-html');
+    if (!hasRawHtml) return { bindings, scripts };
+    if (isSvelte) {
+      templateDocument(file, text, 'svelte', { observers: { rawHtml, script } });
+    } else if (vueStart !== undefined) {
+      vueBlockDocument(file, text, vueStart, { rawHtml });
+      if (bindings.length) templateDocument(file, text, 'vue', { observers: { script } });
+    }
+    return { bindings, scripts };
+  } catch (error) {
+    if (
+      error instanceof UnsupportedVuePreprocessorError ||
+      error instanceof UnterminatedVueTagError ||
+      error instanceof TemplateBraceBudgetError ||
+      error instanceof TemplateNestingLimitError
+    )
+      return { bindings: [], scripts: [], skipReason: error.message };
+    throw error;
+  }
+}
+
+export { analyzeTemplateFile, readComponentBindings };

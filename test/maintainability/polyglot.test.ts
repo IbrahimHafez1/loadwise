@@ -33,6 +33,115 @@ function fixture(context: TestContext) {
 const braced = (prefix: string, decision: string, work: string, suffix: string) => (depth: number) =>
   [prefix, ...Array(depth).fill(decision + ' {'), work, ...Array(depth).fill('}'), suffix].join('\n');
 
+test(
+  'Python reports production debugger stops and excludes shadows and development entrypoints',
+  nativeOnly,
+  async (context) => {
+    const { root, files, write } = fixture(context);
+    write('service.py', 'import pdb\n\ndef serve():\n    breakpoint()\n    pdb.set_trace()\n');
+    write('shadow.py', 'import pdb\ndef simulate(pdb, breakpoint):\n    breakpoint()\n    pdb.set_trace()\n');
+    write('nested.py', 'def init():\n    import pdb\ndef serve():\n    pdb.set_trace()\n');
+    write('hooks.py', 'def breakpoint():\n    return None\n');
+    write('hooked.py', 'from hooks import *\nimport pdb\n\ndef serve():\n    breakpoint()\n    pdb.set_trace()\n');
+    write('test_service.py', 'breakpoint()\n');
+    write('cli.py', 'if __name__ == "__main__":\n    breakpoint()\n');
+    const { findings } = await analyzePolyglot({ root, files });
+    assert.deepEqual(
+      findings
+        .filter(({ ruleId }) => ruleId === 'python-interactive-debugger')
+        .map(({ file, line }) => `${file}:${line}`)
+        .sort(),
+      ['hooked.py:6', 'service.py:4', 'service.py:5'],
+    );
+  },
+);
+
+test('Python debugger calls in the alternatives to a script guard still run on import', nativeOnly, async (context) => {
+  const { root, files, write } = fixture(context);
+  write(
+    'service.py',
+    [
+      'if (("__main__") == (__name__)):',
+      '    breakpoint()',
+      'elif enabled:',
+      '    breakpoint()',
+      'else:',
+      '    breakpoint()',
+    ].join('\n'),
+  );
+  const { findings, unparsable } = await analyzePolyglot({ root, files });
+  assert.deepEqual(unparsable, []);
+  assert.deepEqual(
+    findings.filter(({ ruleId }) => ruleId === 'python-interactive-debugger').map(({ line }) => line),
+    [4, 6],
+  );
+});
+
+test('Python recognizes equivalent string literals in script guards', nativeOnly, async (context) => {
+  const { root, files, write } = fixture(context);
+  for (const [file, literal] of [
+    ['raw.py', 'r"__main__"'],
+    ['triple-single.py', "'''__main__'''"],
+    ['triple-double.py', 'R"""__main__"""'],
+    ['unicode.py', 'U"__main__"'],
+    ['formatted.py', 'rF"__main__"'],
+    ['bytes.py', 'b"__main__"'],
+  ]) {
+    write(file, `if __name__ == ${literal}:\n    breakpoint()\n`);
+  }
+  write('service.py', 'breakpoint()\n');
+  const { findings, unparsable } = await analyzePolyglot({ root, files });
+  assert.deepEqual(unparsable, []);
+  assert.deepEqual(
+    findings
+      .filter(({ ruleId }) => ruleId === 'python-interactive-debugger')
+      .map(({ file, line }) => `${file}:${line}`)
+      .sort(),
+    ['bytes.py:2', 'service.py:1'],
+  );
+});
+
+test(
+  'Python distinguishes project-local pdb modules and packages from the standard library',
+  nativeOnly,
+  async (context) => {
+    const { root, files, write } = fixture(context);
+    for (const directory of ['unshadowed', 'local-module', 'local-package/pdb']) {
+      fs.mkdirSync(path.join(root, directory), { recursive: true });
+    }
+    const source = 'import pdb\npdb.set_trace()\nbreakpoint()\n';
+    write('unshadowed/service.py', source);
+    write('local-module/service.py', source);
+    write('local-package/service.py', source);
+    // Local import resolution is relevant even when a shadowing file is outside the selected scan.
+    fs.writeFileSync(path.join(root, 'local-module/pdb.py'), 'def set_trace(): return None\n');
+    fs.writeFileSync(path.join(root, 'local-package/pdb/__init__.py'), 'def set_trace(): return None\n');
+    const { findings, unparsable } = await analyzePolyglot({ root, files });
+    assert.deepEqual(unparsable, []);
+    assert.deepEqual(
+      findings
+        .filter(({ ruleId }) => ruleId === 'python-interactive-debugger')
+        .map(({ file, line }) => `${file}:${line}`)
+        .sort(),
+      ['local-module/service.py:3', 'local-package/service.py:3', 'unshadowed/service.py:2', 'unshadowed/service.py:3'],
+    );
+  },
+);
+
+test('oversized Python debugger evidence leaves other scan findings available', nativeOnly, async (context) => {
+  const { root, files, write } = fixture(context);
+  write('crowded.py', 'breakpoint()\n'.repeat(130));
+  write('normal.py', 'breakpoint()\n');
+  const warning = context.mock.method(process.stderr, 'write', () => true);
+  const { findings, unparsable } = await analyzePolyglot({ root, files });
+  assert.deepEqual(unparsable, []);
+  assert.deepEqual(
+    findings.filter(({ ruleId }) => ruleId === 'python-interactive-debugger').map(({ file }) => file),
+    ['normal.py'],
+  );
+  assert.ok(warning.mock.calls.some(({ arguments: args }) => String(args[0]).includes('per-file limit for 1 file')));
+});
+
 test('polyglot compares original C# bodies after retrying conditional assignments', nativeOnly, async (context) => {
   const { root, files, write } = fixture(context);
   const body = `{

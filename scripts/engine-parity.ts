@@ -1,6 +1,6 @@
 // Runs `loadwise perf` and `loadwise rel` on the JS and native engines for each project and fails
 // when their results differ.
-// Usage: node dist/scripts/engine-parity.js [projectDir ...] With no arguments it scans the repos in
+// Usage: node dist/scripts/engine-parity.js [--require-scanned-files] [projectDir ...]. With no projects it scans the repos in
 // bench/corpus/manifest.json under ../loadwise-corpus.
 
 import fs from 'node:fs';
@@ -13,7 +13,8 @@ const LOADWISE_DIR = packageRoot;
 const CLI_PATH = path.join(LOADWISE_DIR, 'dist/bin/loadwise.js');
 const MANIFEST_PATH = path.join(LOADWISE_DIR, 'bench', 'corpus', 'manifest.json');
 const DEFAULT_CORPUS_DIR = path.join(LOADWISE_DIR, '..', 'loadwise-corpus');
-const ENGINES = ['js', 'native'];
+const ENGINES = ['js', 'native'] as const;
+type Engine = (typeof ENGINES)[number];
 // Both checkers report from the shared source pass, so both must agree across engines.
 const COMMANDS = ['perf', 'rel'];
 const RUN_TIMEOUT_MS = 20 * 60 * 1000;
@@ -21,6 +22,7 @@ const MAX_OUTPUT_BYTES = 1024 * 1024 * 1024;
 const NOT_COMPARABLE_EXIT_CODE = 2;
 const MAX_EXAMPLES_PER_RULE = 5;
 const FINDINGS_EXIT_CODE = 1;
+const REQUIRE_SCANNED_FILES_FLAG = '--require-scanned-files';
 
 type KeyedFinding = Pick<Finding, 'file' | 'line' | 'column' | 'ruleId'>;
 
@@ -34,6 +36,7 @@ interface ParsedKey {
 
 /** The parts of `loadwise perf --json` output the comparison reads. */
 interface EngineReport {
+  engine?: string;
   findings?: Finding[];
   scannedFiles?: unknown;
   skippedFiles?: unknown;
@@ -71,25 +74,43 @@ function difference(left: ReadonlySet<string>, right: ReadonlySet<string>): Pars
 }
 
 const normalizeList = (value: unknown): string =>
-  JSON.stringify(Array.isArray(value) ? [...value].map(String).sort() : (value ?? null));
+  JSON.stringify(Array.isArray(value) ? value.map((entry) => JSON.stringify(entry)).sort() : (value ?? null));
 
 // A run is { exitCode, stderrFirstLine, result } where result is the parsed --json output (or
 // null).
-function isComparable(run: EngineRun): run is EngineRun & { result: EngineReport } {
-  return run.exitCode !== NOT_COMPARABLE_EXIT_CODE && Boolean(run.result);
+function isComparable(
+  run: EngineRun,
+  engine: Engine,
+  minimumScannedFiles: number,
+): run is EngineRun & { result: EngineReport & { scannedFiles: number } } {
+  const scannedFiles = run.result?.scannedFiles;
+  return (
+    (run.exitCode === 0 || run.exitCode === FINDINGS_EXIT_CODE) &&
+    run.result?.engine === engine &&
+    Array.isArray(run.result.findings) &&
+    typeof scannedFiles === 'number' &&
+    Number.isInteger(scannedFiles) &&
+    scannedFiles >= minimumScannedFiles
+  );
 }
 
-function compareRuns(jsRun: EngineRun, nativeRun: EngineRun): EngineComparison {
-  if (!isComparable(jsRun) || !isComparable(nativeRun)) {
-    const failed = isComparable(jsRun) ? nativeRun : jsRun;
-    const reason = failed.stderrFirstLine || `exit code ${failed.exitCode}`;
+function compareRuns(jsRun: EngineRun, nativeRun: EngineRun, requireScannedFiles = false): EngineComparison {
+  const minimumScannedFiles = requireScannedFiles ? 1 : 0;
+  const jsComparable = isComparable(jsRun, 'js', minimumScannedFiles);
+  if (!jsComparable || !isComparable(nativeRun, 'native', minimumScannedFiles)) {
+    const [failed, engine] = jsComparable ? [nativeRun, 'native'] : [jsRun, 'js'];
+    const { engine: reportedEngine, scannedFiles } = failed.result ?? {};
+    const reason =
+      failed.stderrFirstLine ||
+      `expected a complete ${engine} report with an integer scannedFiles >= ${minimumScannedFiles} ` +
+        `(received ${reportedEngine ?? 'no engine'}, scannedFiles ${JSON.stringify(scannedFiles) ?? 'missing'}, exit ${failed.exitCode})`;
     return { kind: 'not-comparable', reason };
   }
   const jsKeys = keySet(jsRun.result.findings);
   const nativeKeys = keySet(nativeRun.result.findings);
   const onlyJs = difference(jsKeys, nativeKeys);
   const onlyNative = difference(nativeKeys, jsKeys);
-  const scannedDiffers = normalizeList(jsRun.result.scannedFiles) !== normalizeList(nativeRun.result.scannedFiles);
+  const scannedDiffers = jsRun.result.scannedFiles !== nativeRun.result.scannedFiles;
   const skippedDiffers = normalizeList(jsRun.result.skippedFiles) !== normalizeList(nativeRun.result.skippedFiles);
   const same = !onlyJs.length && !onlyNative.length && !scannedDiffers && !skippedDiffers;
   return { kind: same ? 'same' : 'different', onlyJs, onlyNative, scannedDiffers, skippedDiffers };
@@ -156,19 +177,22 @@ function defaultProjects(): string[] {
 }
 
 function main(argv: readonly string[]): number {
-  const projects = argv.length > 0 ? argv.map((project) => path.resolve(project)) : defaultProjects();
+  const requireScannedFiles = argv[0] === REQUIRE_SCANNED_FILES_FLAG;
+  const projectArgs = requireScannedFiles ? argv.slice(1) : argv;
+  const projects = projectArgs.length > 0 ? projectArgs.map((project) => path.resolve(project)) : defaultProjects();
   let different = false;
-  let comparable = 0;
+  let incomplete = false;
   for (const project of projects) {
     for (const command of COMMANDS) {
       const [jsRun, nativeRun] = ENGINES.map((engine) => runEngine(project, engine, command));
-      const comparison = compareRuns(jsRun, nativeRun);
+      const comparison = compareRuns(jsRun, nativeRun, requireScannedFiles);
       console.log(formatComparison(`${project} (${command})`, comparison).join('\n'));
       if (comparison.kind === 'different') different = true;
-      if (comparison.kind !== 'not-comparable') comparable += 1;
+      if (comparison.kind === 'not-comparable') incomplete = true;
     }
   }
-  if (different || (projects.length > 0 && comparable === 0)) return FINDINGS_EXIT_CODE;
+  if (different) return FINDINGS_EXIT_CODE;
+  if (incomplete) return NOT_COMPARABLE_EXIT_CODE;
   return 0;
 }
 
