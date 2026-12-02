@@ -11,6 +11,7 @@ import type { Node } from 'typescript';
 import { ts } from '../../lib/performance/engine/compiler.js';
 import { checkBoundaryAccess } from '../../lib/reliability/boundary-access.js';
 import fixBuilders from '../../lib/reliability/site-fixes/boundary-access.js';
+import { withProgram } from '../performance/helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -441,13 +442,35 @@ test('skips reads guarded inside the same expression', (context) => {
   assert.deepEqual(analyze(context, body, false).findings, []);
 });
 
-test('does not report a project reading its own package.json or a config file', (context) => {
-  const manifest =
-    "export function a(raw: string) { return JSON.parse(readFileSync('package.json', 'utf8')).exports.import; }";
-  assert.deepEqual(
-    analyze(context, `declare function readFileSync(p: string, e: string): string;\n${manifest}`, true).findings,
-    [],
+test('distinguishes tracked, source-relative package manifest fields from unverified parsing', () => {
+  const source = [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    "import { fileURLToPath } from 'node:url';",
+    'const filename = fileURLToPath(import.meta.url);',
+    'const directory = path.dirname(filename);',
+    "const manifestFile = path.join(directory, '..', '..', '..', 'package.json');",
+    "const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));",
+    'export const buildScript = manifest.scripts.build;',
+    'export const missingParent = manifest.absentFixtureProperty.build;',
+    "const direct = JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));",
+    'export const testScript = direct.scripts.test;',
+    "export function uncertain(raw: string) { return JSON.parse(raw + 'package.json').value.key; }",
+    "export function dynamic(file: string) { return JSON.parse(fs.readFileSync(file, 'utf8')).scripts.test; }",
+    'const alias = manifest;',
+    'delete alias.scripts;',
+    'export const removedParent = manifest.scripts.build;',
+    'const directAlias = direct;',
+    'directAlias.scripts = undefined;',
+    'export const replacedParent = direct.scripts.build;',
+  ].join('\n');
+  const findings = withProgram(source, {}, (program, file) =>
+    checkBoundaryAccess(file, 'source/tool.ts', program.getTypeChecker()),
   );
+  assert.deepEqual(lineCount(findings), [9, 12, 13, 16, 19]);
+});
+
+test('does not report a project config file', (context) => {
   const configBody = 'export function b(req: Req) { return req.body.user.email; }';
   assert.deepEqual(analyze(context, configBody, true, 'ts', 'rollup.config.js').findings, []);
 });
