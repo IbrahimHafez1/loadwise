@@ -86,7 +86,7 @@ const collectionSamples = [
 const smallRewriteSamples = [
   sample(
     'json-roundtrip-clone',
-    'export function run(items: object[]) {\n  const copies: object[] = [];\n  for (const item of items) copies.push(JSON.parse(JSON.stringify(item)));\n  return copies;\n}\n',
+    'export function run(items: object[]) {\n  return items.map(() => JSON.parse(JSON.stringify({ active: true, tags: ["ready"] })));\n}\n',
   ),
   sample('return-newline', "function labeledBlock() {\n  return\n  { error: 'Unavailable' }\n}\n"),
   sample(

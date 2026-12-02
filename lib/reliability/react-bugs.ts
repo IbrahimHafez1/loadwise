@@ -17,6 +17,7 @@ import type {
   FunctionDeclaration,
   FunctionExpression,
   Node,
+  ParameterDeclaration,
   SourceFile,
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
@@ -126,12 +127,15 @@ function isEmptyStringLiteral(expression: Expression): boolean {
 }
 
 // `prev => prev`, `prev || true`, `prev + 0`, and `prev + ''` settle on a value React bails out on; `prev + 1`, `!prev`, and `[...prev, x]` never do.
-function changesValue(result: Expression, previousName: string | undefined): boolean {
+function changesValue(result: Expression, previousParameter: ParameterDeclaration, checker: CheckerAdapter): boolean {
   if (ts.isArrayLiteralExpression(result) || ts.isObjectLiteralExpression(result)) return true;
   if (ts.isPrefixUnaryExpression(result) && result.operator === ts.SyntaxKind.ExclamationToken) {
-    // Only `!previous` flips the value; `!!previous` and `!true` settle on a value React bails out on.
+    // Only negating the updater parameter flips the prior state on every run.
     const operand = withoutParentheses(result.operand);
-    return previousName !== undefined && ts.isIdentifier(operand) && operand.text === previousName;
+    return (
+      ts.isIdentifier(operand) &&
+      checker.getSymbolAtLocation(operand)?.declarations?.includes(previousParameter) === true
+    );
   }
   if (!ts.isBinaryExpression(result)) return false;
   const kind = result.operatorToken.kind;
@@ -167,9 +171,11 @@ function isFreshValue(argument: Expression, checker: CheckerAdapter): boolean {
   const updater = functionBodyOf(value, checker);
   if (!updater || updater.parameters.length === 0) return false;
   const results = updaterResults(updater);
-  const previousParameter = updater.parameters[0].name;
-  const previousName = ts.isIdentifier(previousParameter) ? previousParameter.text : undefined;
-  return results.length > 0 && results.every((result) => result !== undefined && changesValue(result, previousName));
+  const previousParameter = updater.parameters[0];
+  return (
+    results.length > 0 &&
+    results.every((result) => result !== undefined && changesValue(result, previousParameter, checker))
+  );
 }
 
 function freshSetterCall(expression: Expression, checker: CheckerAdapter): CallExpression | undefined {

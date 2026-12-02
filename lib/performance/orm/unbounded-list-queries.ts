@@ -4,6 +4,20 @@ import { ts } from '../engine/compiler.js';
 import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { prismaModelName } from './prisma.js';
 import { MONGOOSE_CHAIN_STEPS, isIdListOperator } from './unbounded-list-chain.js';
+import { supabaseRead } from '../datastores/supabase.js';
+import { methodOwner } from './orm-owners.js';
+import { isDrizzleRelationalList } from './drizzle.js';
+import {
+  RULE_ID,
+  PG_PACKAGES,
+  PG_RECEIVERS,
+  SEQUELIZE_PACKAGES,
+  calledProjectMethod,
+  checkHandlerLimit,
+  checkLimitOneHop,
+  checkSearchWindow,
+  limitValue,
+} from './unbounded-list-page-size.js';
 import { querySite } from '../schema/query-sites.js';
 import { declaredInPackage, propertyName, objectProperty } from '../schema/ts-helpers.js';
 import { drizzleColumn } from '../schema/drizzle-schema.js';
@@ -11,11 +25,11 @@ import {
   enclosingRequestHandler,
   isFunctionLikeDeclaration,
   reachesResponse,
-  isRequestHandler,
   isUserScopedQuery,
   USER_SCOPED_REASON,
 } from '../request/request-handlers.js';
 import { traceInputs, boundOf, requestInputOf, leafName } from '../request/request-inputs.js';
+import { consumesLazyQuery } from '../query-loops/query-results.js';
 import type {
   CallExpression,
   Expression,
@@ -59,28 +73,9 @@ interface ParameterPosition {
   parameterIndex: number;
 }
 
-/** A page-size expression of a list call, with the call that carries it. */
-interface LimitCall {
-  call: CallExpression;
-  value: Expression;
-}
-
-/**
- * How a call sets its page size: the methods it applies to and the option or argument that holds
- * the size.
- */
-interface LimitOptionSite {
-  methods: ReadonlySet<string>;
-  option: string;
-  isOrm(access: PropertyAccessExpression, context: PerformanceRuleContext): boolean;
-}
-
-const RULE_ID = 'unbounded-list-query';
-const PG_PACKAGES = ['pg', '@types/pg', 'pg-pool', '@types/pg-pool'];
-const PG_RECEIVERS = ['Pool', 'Client', 'ClientBase', 'PoolClient'];
 const TYPEORM_LIST_METHODS = new Set(['find', 'findBy']);
-const SEQUELIZE_PACKAGES = ['sequelize', 'sequelize-typescript'];
 const SEQUELIZE_LIST_METHODS = new Set(['findAll', 'findAndCountAll']);
+const MIKRO_ORM_CORE = ['@mikro-orm/core'];
 const BUILDER_LIMITS = new Set(['take', 'limit']);
 const DRIZZLE_SELECTS = new Set(['select', 'selectDistinct']);
 const DRIZZLE_CHAIN_STEPS = new Set([
@@ -206,6 +201,46 @@ const sequelizeList: ListRecogniser = (call, access, context) => {
   const where = objectProperty(unwrap(options), 'where');
   if (pinsUniqueRow(where, undefined)) return;
   return { label: `${method}()`, top: call, reportNode: access.name, idList: idListOf(where, undefined) };
+};
+
+function isMikroOrmKeyList(where: Expression | undefined): boolean {
+  const filter = unwrap(where);
+  // An array of filter objects is an OR, which can match more rows than it has elements.
+  return (
+    !!filter &&
+    ts.isArrayLiteralExpression(filter) &&
+    filter.elements.every((element) => {
+      const value = unwrap(element);
+      return (
+        ts.isStringLiteralLike(value) ||
+        ts.isNumericLiteral(value) ||
+        ts.isBigIntLiteral(value) ||
+        (ts.isPrefixUnaryExpression(value) &&
+          (value.operator === ts.SyntaxKind.MinusToken || value.operator === ts.SyntaxKind.PlusToken) &&
+          ts.isNumericLiteral(value.operand))
+      );
+    })
+  );
+}
+
+const mikroOrmList: ListRecogniser = (call, access, context) => {
+  const method = access.name.text;
+  if ((method !== 'find' && method !== 'findAll') || methodOwner(access.name, context.checker) !== 'MikroORM') return;
+  const receiver = access.expression;
+  const manager = context.isPackageType(receiver, MIKRO_ORM_CORE, ['EntityManager']);
+  if (!manager && !context.isPackageType(receiver, MIKRO_ORM_CORE, ['EntityRepository'])) return;
+  const parameters = manager ? call.arguments.slice(1) : call.arguments;
+  const options = parameters[method === 'find' ? 1 : 0];
+  if (!lacksLimit(options, 'limit')) return;
+  const where = method === 'find' ? parameters[0] : objectProperty(unwrap(options), 'where');
+  const table = querySite(call, context.checker)?.table;
+  if (isMikroOrmKeyList(where) || pinsUniqueRow(where, table)) return;
+  return { label: `${method}()`, top: call, reportNode: access.name, idList: idListOf(where, table) };
+};
+
+const drizzleRelationalList: ListRecogniser = (call, access, context) => {
+  if (!isDrizzleRelationalList(access.name, context.checker) || !lacksLimit(call.arguments[0], 'limit')) return;
+  return { label: 'findMany()', top: call, reportNode: access.name };
 };
 
 function pinsDocumentId(filter: Expression | undefined): boolean {
@@ -385,8 +420,10 @@ const recognisers: readonly ListRecogniser[] = [
   typeormFind,
   typeormBuilder,
   drizzleList,
+  drizzleRelationalList,
   pgList,
   sequelizeList,
+  mikroOrmList,
   mongooseList,
 ];
 
@@ -406,31 +443,6 @@ function handlerLabel(handler: FunctionLikeDeclaration): string {
 
 function message(label: string, exposure: string): string {
   return `${label} has no row limit and its rows are returned from ${exposure}, so the response, memory use and query time grow with the table. Add paging (\`take\`/\`limit\` with a stable order, or a cursor) and cap the page size. Ignore if the table is small by construction.`;
-}
-
-// A method, a function, or a function assigned to a variable (`export const list = async () =>
-// ...`).
-function isProjectFunction(declaration: Node): declaration is FunctionLikeDeclaration {
-  if (ts.isMethodDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) return true;
-  return (
-    (ts.isArrowFunction(declaration) || ts.isFunctionExpression(declaration)) &&
-    ts.isVariableDeclaration(declaration.parent) &&
-    declaration.parent.initializer === declaration
-  );
-}
-
-// A project method with a body that is not itself a route: the one hop a handler's returned call is
-// followed through.
-function calledProjectMethod(call: CallExpression, checker: CheckerAdapter): FunctionWithBody | undefined {
-  const declaration = checker.getResolvedSignature(call)?.declaration;
-  if (!declaration || !isProjectFunction(declaration)) return;
-  const file = declaration.getSourceFile();
-  if (!hasBody(declaration) || file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName)) return;
-  return isRequestHandler(declaration) ? undefined : declaration;
-}
-
-function hasBody(fn: FunctionLikeDeclaration): fn is FunctionWithBody {
-  return fn.body !== undefined;
 }
 
 function definedNames(names: readonly (string | undefined)[]): string[] {
@@ -513,135 +525,6 @@ function checkOneHop(call: CallExpression, handler: RequestHandlerFunction, cont
   })(method.body);
 }
 
-// A page size read from request input with no upper cap lets one request ask for the whole table.
-const SQL_LIMIT_PARAMETER = /\blimit\s+\$(\d+)/i;
-const LIMIT_OPTION_SITES: readonly LimitOptionSite[] = [
-  {
-    methods: new Set(['findMany']),
-    option: 'take',
-    isOrm: (access, context) => !!prismaModelName(access.name, context.checker),
-  },
-  {
-    methods: new Set(['find', 'findAndCount']),
-    option: 'take',
-    isOrm: (access, context) => declaredInPackage(access, context.checker, ['typeorm']),
-  },
-  {
-    methods: new Set(['findAll', 'findAndCountAll']),
-    option: 'limit',
-    isOrm: (access, context) => declaredInPackage(access, context.checker, SEQUELIZE_PACKAGES),
-  },
-];
-const LIMIT_CHAIN_SITES = [
-  { method: 'take', packages: ['typeorm'] },
-  { method: 'limit', packages: ['typeorm', 'mongoose', 'knex', 'drizzle-orm'] },
-];
-
-function optionValue(options: Expression | undefined, name: string): Expression | undefined {
-  const literal = unwrap(options);
-  if (!literal || !ts.isObjectLiteralExpression(literal)) return;
-  for (const property of literal.properties) {
-    if (propertyName(property) !== name) continue;
-    if (ts.isShorthandPropertyAssignment(property)) return property.name;
-    if (ts.isPropertyAssignment(property)) return property.initializer;
-  }
-}
-
-function pgLimitValue(
-  call: CallExpression,
-  access: PropertyAccessExpression,
-  context: PerformanceRuleContext,
-): Expression | undefined {
-  const [text, values] = call.arguments;
-  const sql = unwrap(text);
-  const isPg = context.isPackageType(access.expression, PG_PACKAGES, PG_RECEIVERS);
-  if (!sql || !ts.isStringLiteralLike(sql) || !isPg) return;
-  const parameter = SQL_LIMIT_PARAMETER.exec(sql.text);
-  const list = unwrap(values);
-  if (parameter && list && ts.isArrayLiteralExpression(list)) return list.elements[Number(parameter[1]) - 1];
-}
-
-// The expression holding the page size of a list call, or undefined when the call does not set one.
-function limitValue(call: CallExpression, context: PerformanceRuleContext): Expression | undefined {
-  const access = call.expression;
-  if (!ts.isPropertyAccessExpression(access)) return;
-  const method = access.name.text;
-  if (method === 'query') return pgLimitValue(call, access, context);
-  const chainSite = LIMIT_CHAIN_SITES.find((site) => site.method === method);
-  if (chainSite && declaredInPackage(access, context.checker, chainSite.packages)) return call.arguments[0];
-  const optionSite = LIMIT_OPTION_SITES.find((site) => site.methods.has(method));
-  if (optionSite?.isOrm(access, context)) return optionValue(call.arguments[0], optionSite.option);
-}
-
-function limitMessage(label: string): string {
-  return `${label} comes from request input with no upper cap, so one request can ask for the whole table and the response, memory use and query time grow with it. Cap the page size (e.g. \`Math.min(limit, 100)\`, or a \`max\` on the schema field).`;
-}
-
-function limitLabel(access: PropertyAccessExpression): string {
-  return `The page size of ${access.name.text}()`;
-}
-
-function checkHandlerLimit(
-  call: CallExpression,
-  access: PropertyAccessExpression,
-  value: Expression,
-  handler: RequestHandlerFunction,
-  context: PerformanceRuleContext,
-): void {
-  const statuses = traceInputs(value, handler, requestInputOf(handler)).map((source) =>
-    boundOf(source, handler, context),
-  );
-  if (statuses.includes('unbounded')) {
-    return context.report(access.name, RULE_ID, limitMessage(limitLabel(access)));
-  }
-  if (!statuses.includes('unknown')) return;
-  const reason = 'The request value is validated by a schema whose limit on this field could not be read.';
-  context.report(access.name, RULE_ID, limitMessage(limitLabel(access)), reason);
-}
-
-function limitCallsIn(method: FunctionWithBody, context: PerformanceRuleContext): LimitCall[] {
-  const found: LimitCall[] = [];
-  (function visit(node: Node): void {
-    const value = ts.isCallExpression(node) ? limitValue(node, context) : undefined;
-    if (ts.isCallExpression(node) && value) found.push({ call: node, value });
-    if (!ts.isFunctionLike(node) || node === method) ts.forEachChild(node, visit);
-  })(method);
-  return found;
-}
-
-// One hop: a service method that sets its page size from a parameter, called with request input.
-function checkLimitOneHop(
-  call: CallExpression,
-  handler: RequestHandlerFunction,
-  context: PerformanceRuleContext,
-): boolean {
-  const method = calledProjectMethod(call, context.checker);
-  if (!method || !hasBody(method)) return false;
-  const parameterInput = (parameter: ParameterDeclaration): ParameterPosition => ({
-    parameterIndex: method.parameters.indexOf(parameter),
-  });
-  for (const site of limitCallsIn(method, context)) {
-    const open = traceInputs(site.value, method, parameterInput).filter(
-      (source) => boundOf(source, method, context) !== 'bounded',
-    );
-    for (const source of open) {
-      const argument = call.arguments[source.parameterIndex];
-      if (!argument) continue;
-      const requestSources = traceInputs(argument, handler, requestInputOf(handler)).map((input) => ({
-        ...input,
-        name: source.name,
-      }));
-      if (!requestSources.some((input) => boundOf(input, handler, context) === 'unbounded')) continue;
-      const reason =
-        'The page size is applied in a service method this request handler calls, so a cap applied inside it or by the caller could not be ruled out.';
-      const label = `The page size applied by ${unwrap(call.expression).getText()}()`;
-      context.report(call, RULE_ID, limitMessage(label), reason);
-      return true;
-    }
-  }
-  return false;
-}
-
 function idListMessage(label: string): string {
   return `${label} filters by an id list taken from request input with no size cap, so one request can send ids for the whole table and the response, memory use and query time grow with it. Cap the list length (for example reject more than 100 ids).`;
 }
@@ -676,10 +559,29 @@ function checkIdList(
 function check(call: CallExpression, context: PerformanceRuleContext): void {
   const handler = enclosingRequestHandler(call);
   if (!handler) return;
+  if (checkSearchWindow(call, handler, context)) return;
+  const read = supabaseRead(call, context);
+  if (read) {
+    if (
+      !read.headOnly &&
+      !read.steps.has('range') &&
+      !read.steps.has('limit') &&
+      !read.steps.has('single') &&
+      !read.steps.has('maybeSingle') &&
+      consumesLazyQuery(call, context.checker) &&
+      reachesResponse(call, handler)
+    ) {
+      context.report(
+        call,
+        RULE_ID,
+        'This Supabase list response has no requested page size. The server row cap depends on deployment settings. Set a bounded range or limit and return pagination metadata.',
+      );
+    }
+    return;
+  }
   const pageSize = limitValue(call, context);
   const access = call.expression;
-  if (pageSize && ts.isPropertyAccessExpression(access))
-    return checkHandlerLimit(call, access, pageSize, handler, context);
+  if (pageSize && ts.isPropertyAccessExpression(access)) return checkHandlerLimit(access, pageSize, handler, context);
   if (checkLimitOneHop(call, handler, context)) return;
   const list = recognised(call, context);
   if (!list) return checkOneHop(call, handler, context);

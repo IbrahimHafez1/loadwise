@@ -52,6 +52,51 @@ test('reports an unlimited Prisma findMany returned from a Nest route', () => {
   assert.match(finding.message, /findMany\(\) has no row limit/);
 });
 
+test('reports returned MikroORM collection reads with the correct overload options', () => {
+  const owned = {
+    ...files,
+    'node_modules/@mikro-orm/core/index.d.ts': `
+      export class EntityManager {
+        find<T>(entity: string, where: object, options?: object): Promise<T[]>;
+        findAll<T>(entity: string, options?: object): Promise<T[]>;
+      }
+      export class EntityRepository<T> {
+        find(where: object, options?: object): Promise<T[]>;
+        findAll(options?: object): Promise<T[]>;
+      }`,
+  };
+  const source =
+    header +
+    `import type { EntityManager, EntityRepository } from '@mikro-orm/core';
+    declare const manager: EntityManager, repository: EntityRepository<Item>;
+    declare const local: { findAll(): Item[] };
+    export class Items {
+      @Get('a') a() { return manager.find('Item', { name: 'x' }); }
+      @Get('b') b() { return repository.findAll(); }
+      @Get('c') c() { return manager.find('Item', { name: 'x' }, { limit: 20 }); }
+      @Get('d') d() { return repository.find({ name: 'x' }, { limit: 20 }); }
+      @Get('e') e() { return manager.find('Item', { id: userId }); }
+      @Get('f') f() { return repository.findAll({ where: { id: userId } }); }
+      @Get('g') g() { return local.findAll(); }
+      background() { return repository.findAll(); }
+      @Get('keys') keys() { return manager.find('Item', [1, -2, 'three']); }
+      @Get('filters') filters() { return manager.find('Item', [{ name: 'x' }, { name: 'y' }]); }
+      @Get('spread') spread() { return manager.find('Item', [...ids]); }
+    }`;
+  const found = lint(source, owned).filter(({ ruleId }) => ruleId === RULE_ID);
+  assert.deepEqual(
+    found.map(({ line, ruleId }) => [line, ruleId]),
+    [
+      [13, RULE_ID],
+      [14, RULE_ID],
+      [22, RULE_ID],
+      [23, RULE_ID],
+    ],
+  );
+  assert.match(found[0].message, /find\(\) has no row limit/);
+  assert.match(found[1].message, /findAll\(\) has no row limit/);
+});
+
 test('follows the rows through a local into an Express-style response', () => {
   assert.equal(
     findings(`export async function list(req: unknown, res: typeof response) {

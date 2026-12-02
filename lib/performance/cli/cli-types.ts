@@ -37,13 +37,11 @@ export interface PolicySource {
 }
 
 /**
- * What a perf scan produces before it is printed: the shared report fields, the engine and the
- * dependency count.
+ * What a perf scan produces before it is printed: the shared report fields and the engine.
  */
 
 export interface PerformanceScanResult extends SourceReportResult {
   engine?: string;
-  scannedPackages?: number;
 }
 
 /** The parsed flags once the scan has added its settings and the folder that names the project. */
