@@ -86,16 +86,29 @@ test('linked checkout explains the shared default hook and accepts an explicitly
   const git = (cwd: string, ...args: string[]) => {
     const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
+    return result.stdout + result.stderr;
   };
   git(root, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '--allow-empty', '-qm', 'base');
   git(root, 'worktree', 'add', '--detach', linked);
-  const install = () =>
-    spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'block'], { cwd: linked, encoding: 'utf8' });
+  const install = (temporaryHooksPath?: string) =>
+    spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'block'], {
+      cwd: linked,
+      encoding: 'utf8',
+      env: temporaryHooksPath
+        ? {
+            ...process.env,
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: 'core.hooksPath',
+            GIT_CONFIG_VALUE_0: temporaryHooksPath,
+          }
+        : process.env,
+    });
 
   const shared = install();
   assert.equal(shared.status, 2);
   assert.match(shared.stderr, /shared.*other worktrees/i);
-  assert.match(shared.stderr, /primary checkout/i);
+  assert.match(shared.stderr, /if the shared hooks directory is inside the primary checkout/i);
+  assert.match(shared.stderr, /test the replacement hooks before switching/i);
   assert.match(shared.stderr, /git config --worktree core\.hooksPath \.loadwise-hooks/);
   assert.equal(fs.existsSync(hookFile), false);
 
@@ -108,12 +121,31 @@ test('linked checkout explains the shared default hook and accepts an explicitly
   assert.equal(fs.existsSync(path.join(outsideFolder, 'pre-commit')), false);
 
   git(root, 'config', '--unset', 'core.hooksPath');
+  const sharedCheck = '#!/bin/sh\necho existing-shared-check\n';
+  fs.writeFileSync(hookFile, sharedCheck, { mode: 0o755 });
+  const localFolder = path.join(linked, '.loadwise-hooks');
+  fs.mkdirSync(localFolder);
+  const localHook = path.join(localFolder, 'pre-commit');
+  fs.copyFileSync(hookFile, localHook);
+  assert.equal(install(outsideFolder).status, 2);
+  assert.match(git(linked, 'hook', 'run', 'pre-commit'), /existing-shared-check/);
+  const local = install('.loadwise-hooks');
+  assert.equal(local.status, 0, local.stderr);
+  assert.equal(fs.readFileSync(hookFile, 'utf8'), sharedCheck);
+  const replacement = fs.readFileSync(localHook, 'utf8');
+  assert.ok(replacement.startsWith(sharedCheck));
+  assert.match(replacement, /loadwise check --staged/);
+  const activeHooks = () =>
+    spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: linked, encoding: 'utf8' }).stdout.trim();
+  assert.equal(path.resolve(linked, activeHooks()), path.dirname(hookFile));
+  assert.match(
+    git(linked, '-c', 'core.hooksPath=.loadwise-hooks', 'hook', 'run', 'pre-commit'),
+    /existing-shared-check/,
+  );
   git(root, 'config', 'extensions.worktreeConfig', 'true');
   git(linked, 'config', '--worktree', 'core.hooksPath', '.loadwise-hooks');
-  const local = install();
-  assert.equal(local.status, 0, local.stderr);
-  assert.match(fs.readFileSync(path.join(linked, '.loadwise-hooks', 'pre-commit'), 'utf8'), /loadwise check --staged/);
-  assert.equal(fs.existsSync(hookFile), false);
+  assert.equal(path.resolve(linked, activeHooks()), localFolder);
+  assert.equal(fs.readFileSync(hookFile, 'utf8'), sharedCheck);
 });
 
 test('a primary checkout with a separate Git directory keeps the outside-root refusal', (context) => {
@@ -128,6 +160,21 @@ test('a primary checkout with a separate Git directory keeps the outside-root re
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Refusing to write git hook outside repository root/);
   assert.doesNotMatch(result.stderr, /shared.*other worktrees/i);
+  const linked = tempDirectory(context, 'loadwise-linked-separate-gitdir-');
+  const commit = spawnSync(
+    'git',
+    ['-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '--allow-empty', '-qm', 'base'],
+    { cwd: checkout, encoding: 'utf8' },
+  );
+  assert.equal(commit.status, 0, commit.stderr);
+  const add = spawnSync('git', ['worktree', 'add', '--detach', linked], { cwd: checkout, encoding: 'utf8' });
+  assert.equal(add.status, 0, add.stderr);
+  const linkedResult = spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'warn'], {
+    cwd: linked,
+    encoding: 'utf8',
+  });
+  assert.equal(linkedResult.status, 2);
+  assert.match(linkedResult.stderr, /if the shared hooks directory is inside the primary checkout/i);
   assert.equal(fs.existsSync(path.join(gitDir, 'hooks', 'pre-commit')), false);
 });
 

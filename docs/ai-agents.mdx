@@ -50,3 +50,19 @@ npx loadwise agent init --hook off     # removes only this block
 ```
 
 The hook runs `loadwise check --staged` from the project folder, so every tool that commits through git sees findings from the selected checkers on the staged lines. It writes a marked block into the hooks folder (honouring `core.hooksPath`) or into `.husky/pre-commit` when `.husky/` exists, appends to a hook you already have, and rerunning it replaces only its own block, including blocks written by earlier releases. With lefthook it edits nothing and prints the command to add. `git commit --no-verify` skips the hook.
+
+### Linked Git worktrees
+
+Git's default hooks directory is shared between linked worktrees. To update the shared hook, run the installer in the corresponding project in the primary checkout if its hooks directory is inside that checkout. A primary checkout created with an external `--separate-git-dir` can also refuse this operation.
+
+For a checkout-local hook, prepare the replacement before changing Git's persistent settings.
+
+1. In the linked checkout, use `git rev-parse --git-path hooks` to identify the active hooks directory. Prepare `.loadwise-hooks` at the checkout root with every active hook and helper it needs. Preserve executable permissions and any hook-manager configuration. Changing `core.hooksPath` redirects every Git hook in that checkout.
+2. From the project directory, run the installer with a temporary override. For example, in Git Bash or a POSIX shell with Loadwise installed locally:
+
+   ```sh
+   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=.loadwise-hooks npx --no loadwise agent init --hook block
+   ```
+
+3. Test the replacement using `git -c core.hooksPath=.loadwise-hooks hook run pre-commit` and your normal checks for the other active hooks. The previous directory remains active for ordinary Git commands while you prepare and verify the replacement.
+4. After verification, enable worktree-specific configuration following `git help worktree` if needed. Then run `git config --worktree core.hooksPath .loadwise-hooks` in the linked checkout.

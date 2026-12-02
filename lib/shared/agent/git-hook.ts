@@ -180,8 +180,9 @@ function installHook(projectRoot: string, mode: string): HookInstallResult {
   if (!relHook || relHook === '..' || relHook.startsWith('..' + path.sep) || path.isAbsolute(relHook)) {
     if (isSharedWorktreeHook(gitRoot, resolvedHook)) {
       throw new Error(
-        'This Git hook is shared with other worktrees. To update the shared hook, rerun this command in the corresponding project in the primary checkout. ' +
-          'For a checkout-local hook, first enable worktree-specific configuration as described in "git help worktree". Then run this in the linked checkout and retry:\n' +
+        'This Git hook is shared with other worktrees. If the shared hooks directory is inside the primary checkout, rerun this command in the corresponding project there to update the shared hook. ' +
+          'For a checkout-local setup, prepare .loadwise-hooks with all existing checks and their helper files. Run this command with a temporary core.hooksPath override and test the replacement hooks before switching Git to them. ' +
+          'Only after verification, with worktree-specific configuration enabled (see "git help worktree"), run:\n' +
           '  git config --worktree core.hooksPath .loadwise-hooks',
       );
     }
