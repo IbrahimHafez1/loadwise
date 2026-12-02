@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { packagePath } from '../../lib/shared/package-root.js';
+import { registerTestHooks } from '../shared/register-test-hooks.js';
 
 interface MockState {
   isTrusted: boolean;
   workspaceFolders: Array<{ uri: { scheme: string; fsPath: string } }>;
   folderListeners: Array<() => void>;
   trustListeners: Array<() => void>;
+  commands: Map<string, () => Promise<void>>;
+  requests: Array<{ method: string; params: unknown }>;
   startCalls: number;
   stopCalls: number;
   nextStart: () => Promise<void>;
@@ -20,63 +22,17 @@ const state: MockState = {
   workspaceFolders: [],
   folderListeners: [],
   trustListeners: [],
+  commands: new Map(),
+  requests: [],
   startCalls: 0,
   stopCalls: 0,
   nextStart: async () => {},
 };
 Reflect.set(globalThis, stateKey, state);
 
-let registered = false;
-function ensureMockHooks() {
-  if (registered) return;
-  registered = true;
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier === 'vscode' || specifier === 'vscode-languageclient/node') {
-        return { shortCircuit: true, url: `mock:${specifier}` };
-      }
-      return nextResolve(specifier, context);
-    },
-    load(url, context, nextLoad) {
-      if (url === 'mock:vscode') {
-        return {
-          shortCircuit: true,
-          format: 'module',
-          source: `
-            const state = globalThis[Symbol.for('loadwise.test.vscodeMockState')];
-            export const workspace = {
-              get isTrusted() { return state.isTrusted; },
-              get workspaceFolders() { return state.workspaceFolders; },
-              onDidChangeWorkspaceFolders(fn) { state.folderListeners.push(fn); return { dispose() {} }; },
-              onDidGrantWorkspaceTrust(fn) { state.trustListeners.push(fn); return { dispose() {} }; },
-            };
-          `,
-        };
-      }
-      if (url === 'mock:vscode-languageclient/node') {
-        return {
-          shortCircuit: true,
-          format: 'module',
-          source: `
-            const state = globalThis[Symbol.for('loadwise.test.vscodeMockState')];
-            export default {
-              TransportKind: { stdio: 1 },
-              LanguageClient: class {
-                start() { state.startCalls += 1; return state.nextStart(); }
-                stop() { state.stopCalls += 1; return Promise.resolve(); }
-              },
-            };
-          `,
-        };
-      }
-      return nextLoad(url, context);
-    },
-  });
-}
-
 test('extension retries startup after initial rejection, deduplicates pending starts, and cleans up on deactivate', async () => {
-  ensureMockHooks();
-  const extUrl = pathToFileURL(path.resolve(import.meta.dirname, '../../../editor/extension.js')).href;
+  await registerTestHooks('./extension-mock-hooks.js', import.meta.url);
+  const extUrl = pathToFileURL(packagePath('editor/extension.js')).href;
   const mod: {
     activate: (context: {
       asAbsolutePath: (p: string) => string;
@@ -90,6 +46,8 @@ test('extension retries startup after initial rejection, deduplicates pending st
     state.workspaceFolders = [];
     state.folderListeners = [];
     state.trustListeners = [];
+    state.commands.clear();
+    state.requests = [];
     state.startCalls = 0;
     state.stopCalls = 0;
     state.nextStart = async () => {};
@@ -115,6 +73,14 @@ test('extension retries startup after initial rejection, deduplicates pending st
 
   for (const listener of state.trustListeners) listener();
   await new Promise((r) => setTimeout(r, 10));
+  assert.equal(state.startCalls, 2);
+
+  assert.deepEqual([...state.commands.keys()], ['loadwise.rescanWorkspace', 'loadwise.manageDismissed']);
+  for (const run of state.commands.values()) await run();
+  assert.deepEqual(state.requests, [
+    { method: 'workspace/executeCommand', params: { command: 'loadwise.scan' } },
+    { method: 'workspace/executeCommand', params: { command: 'loadwise.showDismissed' } },
+  ]);
   assert.equal(state.startCalls, 2);
 
   // The failed first candidate is stopped too, so a restarting client cannot leak.

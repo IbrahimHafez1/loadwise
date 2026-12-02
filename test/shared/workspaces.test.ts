@@ -414,14 +414,67 @@ test('invalid workspace manifests explain why discovery could not run', (context
   assert.match(invalidPattern.stderr, /workspaces.*package\.json.*non-empty strings/);
 });
 
-test('unsupported inline pnpm globs exit 2 and explain the supported layout', (context) => {
+test('inline pnpm workspace globs match block lists with exclusions and spaces', (context) => {
   const root = monorepo(context, {
-    'pnpm-workspace.yaml': "packages: ['packages/*']\n",
-    ...packageFiles('packages/api', 'api', slowSource),
+    'pnpm-workspace.yaml':
+      'packages: ["packages/*", \'!packages/skip\', "special folders/*", "comma,group/*"] # comment\n',
+    ...packageFiles('packages/keep', 'keep'),
+    ...packageFiles('packages/skip', 'skip'),
+    ...packageFiles('special folders/one', 'one'),
+    ...packageFiles('comma,group/two', 'two'),
+    ...packageFiles('ignored/three', 'three'),
   });
-  const run = loadwise(root, 'check', '--only', 'perf,sec');
-  assert.equal(run.code, 2, run.stderr);
-  assert.match(run.stderr, /pnpm-workspace\.yaml.*own "- pattern" line/);
+  const flow = names(root).sort();
+  const scan = loadwise(root, 'check', '--only', 'maint', '--workspace', './packages/keep', '--json');
+  assert.equal(scan.code, 0, scan.stderr || scan.stdout);
+  fs.writeFileSync(
+    path.join(root, 'pnpm-workspace.yaml'),
+    "packages:\n  - 'packages/*'\n  - '!packages/skip'\n  - 'special folders/*'\n  - 'comma,group/*'\n",
+  );
+  assert.deepEqual(flow, names(root).sort());
+  assert.deepEqual(flow, ['keep', 'one', 'two']);
+});
+
+test('malformed and non-list pnpm workspace declarations retain diagnostics', (context) => {
+  const root = monorepo(context, { ...packageFiles('packages/api', 'api') });
+  for (const manifest of ['packages: package', 'packages: ["packages/*"', 'packages: [42]', 'packages: [""]']) {
+    fs.writeFileSync(path.join(root, 'pnpm-workspace.yaml'), manifest);
+    assert.throws(() => names(root), /packages.*pnpm-workspace\.yaml/);
+  }
+});
+
+test('pnpm flow sequences reject plain mapping entries', (context) => {
+  const root = monorepo(context, { ...packageFiles('packages/api', 'api') });
+  for (const entry of ['packages/*: ignored', 'packages/*:', '? packages/*']) {
+    fs.writeFileSync(path.join(root, 'pnpm-workspace.yaml'), `packages: [${entry}]`);
+    assert.throws(() => names(root), /Invalid packages flow sequence/, entry);
+  }
+});
+
+test('pnpm flow sequences require quotes around base-prefixed integers', (context) => {
+  const root = monorepo(context, {
+    ...packageFiles('0x2a', 'hex'),
+    ...packageFiles('0o52', 'octal'),
+    ...packageFiles('0X2B', 'upper-x'),
+  });
+  const workspace = path.join(root, 'pnpm-workspace.yaml');
+  for (const entry of ['0x2a', '0xAB', '0o52']) {
+    fs.writeFileSync(workspace, `packages: [${entry}]`);
+    assert.throws(() => names(root), /Invalid packages flow sequence/, entry);
+  }
+  fs.writeFileSync(workspace, 'packages: ["0x2a", \'0o52\', 0X2B]');
+  assert.deepEqual(names(root).sort(), ['hex', 'octal', 'upper-x']);
+});
+
+test('pnpm flow sequences preserve dotted glob strings and reject decimal numbers', (context) => {
+  const root = monorepo(context, { ...packageFiles('.1.2', 'dotted') });
+  const workspace = path.join(root, 'pnpm-workspace.yaml');
+  fs.writeFileSync(workspace, 'packages: [.1.2]');
+  assert.deepEqual(names(root), ['dotted']);
+  for (const entry of ['.12', '+.12', '-.12', '1.2e3']) {
+    fs.writeFileSync(workspace, `packages: [${entry}]`);
+    assert.throws(() => names(root), /Invalid packages flow sequence/, entry);
+  }
 });
 
 test('explicit workspace selectors report an error when no typed workspace can run', (context) => {

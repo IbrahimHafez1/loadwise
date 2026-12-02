@@ -61,8 +61,47 @@ function projectConfig(directory: string): string | undefined {
   return projectConfigs.map((name) => path.join(directory, name)).find(isFile);
 }
 
-// Only the `packages:` list of the file: a block of `- glob` lines, optionally quoted.
+function isPlainWorkspaceGlob(pattern: string): boolean {
+  // YAML permits compact mappings as flow entries and resolves unquoted base-prefixed integers.
+  if (/(?:^\?(?:[ \t]|$)|:(?:[ \t]|$))/.test(pattern) || /^(?:0o[0-7]+|0x[0-9a-fA-F]+)$/.test(pattern)) return false;
+  return !/^(?:[!&*]|[-+]?(?:\.\d+|\d+(?:\.\d*)?)(?:e[-+]?\d+)?$|true$|false$|null$|~$)/i.test(pattern);
+}
+
+function pnpmFlowPatterns(text: string, filename: string): string[] {
+  const patterns: string[] = [];
+  const separator = /(?:\s|#[^\r\n]*(?:\r?\n|$))*/y;
+  const value = /"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\r\n]|'')*)'|([^\n\r,[\]{}"'#]+?)(?=\s*[,\]])/y;
+  let offset = 1;
+  while (offset < text.length) {
+    separator.lastIndex = offset;
+    separator.exec(text);
+    offset = separator.lastIndex;
+    if (/^\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/.test(text.slice(offset))) return patterns;
+    value.lastIndex = offset;
+    const match = value.exec(text);
+    if (!match) break;
+    const [quoted, singleQuoted, plain] = match.slice(1);
+    let pattern: string;
+    try {
+      pattern = quoted !== undefined ? JSON.parse(match[0]) : (singleQuoted?.replaceAll("''", "'") ?? plain.trim());
+    } catch {
+      break;
+    }
+    if (!pattern.trim() || (plain !== undefined && !isPlainWorkspaceGlob(pattern))) break;
+    patterns.push(pattern);
+    separator.lastIndex = value.lastIndex;
+    separator.exec(text);
+    offset = separator.lastIndex;
+    if (text[offset] === ',') offset++;
+    else if (text[offset] !== ']') break;
+  }
+  throw new Error(`Invalid packages flow sequence in ${filename}. Use a list of non-empty workspace globs.`);
+}
+
+// Read only the top-level packages list, which may use either sequence layout.
 function pnpmPatterns(text: string, filename: string): string[] {
+  const flow = /^packages[ \t]*:[ \t]*(?=\[)/m.exec(text);
+  if (flow) return pnpmFlowPatterns(text.slice(flow.index + flow[0].length), filename);
   const patterns: string[] = [];
   let inPackages = false;
   for (const line of text.split(/\r?\n/)) {
@@ -73,7 +112,7 @@ function pnpmPatterns(text: string, filename: string): string[] {
       patterns.push(item[1].trim().replace(/^(['"])(.*)\1$/, '$2'));
     } else if (/^\S/.test(content)) {
       inPackages = /^packages\s*:\s*$/.test(content);
-      if (!inPackages && /^packages\s*:/.test(content) && !/^packages\s*:\s*\[\s*\]$/.test(content)) {
+      if (!inPackages && /^packages\s*:/.test(content)) {
         throw new Error(
           `Unsupported packages list in ${filename}. Put each workspace glob on its own "- pattern" line under "packages:".`,
         );

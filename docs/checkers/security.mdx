@@ -32,6 +32,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`cors-credentials-any-origin`](/rules/security/cors-credentials-any-origin) (high): A credentialed CORS response allows arbitrary origins.
 - [`cors-origin-regex-unanchored`](/rules/security/cors-origin-regex-unanchored) (medium): A CORS origin regex also accepts look-alike hosts.
 - [`database-error-in-response`](/rules/security/database-error-in-response) (medium): An HTTP response includes a raw database error message.
+- [`discarded-signature-verification-result`](/rules/security/discarded-signature-verification-result) (high): A standalone call discards the result of Node.js synchronous signature verification.
 - [`dockerfile-add-remote-url`](/rules/security/dockerfile-add-remote-url) (medium): A Dockerfile ADD instruction retrieves a resource from a remote URL.
 - [`dockerfile-runs-as-root`](/rules/security/dockerfile-runs-as-root) (medium): The final image selects root or inherits an unverified base-image user.
 - [`dockerfile-secret-in-build`](/rules/security/dockerfile-secret-in-build) (high): A Dockerfile exposes a secret through a build argument or environment variable.
@@ -89,6 +90,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`storage-object-public-acl`](/rules/security/storage-object-public-acl) (high): A storage upload makes the object publicly readable.
 - [`template-autoescape-disabled`](/rules/security/template-autoescape-disabled) (medium): A template engine is configured to render values without HTML escaping.
 - [`template-injection`](/rules/security/template-injection) (critical): Request data is interpreted as template source rather than a template value.
+- [`template-raw-html-binding`](/rules/security/template-raw-html-binding) (medium): A Vue or Svelte template inserts a dynamic value as raw HTML.
 - [`tls-verification-disabled`](/rules/security/tls-verification-disabled) (high): A TLS client skips certificate or server hostname verification.
 - [`typeorm-dynamic-query-text`](/rules/security/typeorm-dynamic-query-text) (critical): A dynamic SQL fragment reaches TypeORM without parameter binding.
 - [`upload-client-filename`](/rules/security/upload-client-filename) (medium): A file upload is stored under the original name supplied by the client.
@@ -120,6 +122,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`java-sql-string-concat`](/rules/security/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.
 - [`python-insecure-deserialization`](/rules/security/python-insecure-deserialization) (high): pickle or marshal deserialization of untrusted data can execute arbitrary code.
 - [`python-requests-tls-verify-disabled`](/rules/security/python-requests-tls-verify-disabled) (high): Calling Python requests with verify=False disables TLS certificate verification.
+- [`python-sqlite-unbound-value`](/rules/security/python-sqlite-unbound-value) (medium): A Python sqlite3 query inserts a value into SQL text instead of binding it.
 - [`python-subprocess-shell-true`](/rules/security/python-subprocess-shell-true) (high): subprocess with shell=True or os.system passes input through a shell, risking command injection.
 - [`python-unsafe-yaml-load`](/rules/security/python-unsafe-yaml-load) (high): yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.
 - [`rust-command-shell`](/rules/security/rust-command-shell) (high): Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.

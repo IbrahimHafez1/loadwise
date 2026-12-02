@@ -3,7 +3,7 @@
 import type { Node as PgNode } from '@pgsql/types';
 import type { ParseErrorInfo } from './pg-statements.js';
 
-export type MigrationDialect = 'postgres' | 'mysql';
+export type MigrationDialect = 'postgres' | 'mysql' | 'sqlite';
 
 export type OperationKind =
   | 'create-table'
@@ -27,6 +27,7 @@ export type OperationKind =
   | 'set-lock-timeout'
   | 'transaction-begin'
   | 'transaction-end'
+  | 'lock-table-access-exclusive'
   | 'table-rewrite-command'
   | 'unparsed'
   | 'data'
@@ -111,13 +112,28 @@ export interface OperationInit extends OperationPosition {
   transactionScope?: number;
   /** Outermost callback proven to share the connection with this statement. */
   transactionConnectionScope?: number;
+  transactionAncestorScopes?: readonly number[];
   onlyParent?: boolean;
+  postgresInheritanceParent?: Pick<MigrationOperation, 'table' | 'tableSchema'>;
+  postgresPartitionChild?: Pick<MigrationOperation, 'table' | 'tableSchema'>;
+  postgresNewSchema?: string;
+  postgresLockNowait?: boolean;
   command?: string;
   subtype?: string;
   location?: number;
   /** Offset of the statement in its raw query string; MySQL statements only. */
   statementStart?: number;
   statementKind?: string;
+  /** Source table of a SQLite INSERT SELECT that projects every source column and row. */
+  sqliteCopyFrom?: { table: string; tableSchema?: string };
+  /** SQLite table keys resolved against the schemas known at this statement. */
+  sqliteTableKeys?: { table: string; copyFrom?: string | null; renamedTo: string | null };
+  /** Requested SQLite foreign-key enforcement outside a transaction. */
+  sqliteForeignKeys?: 'enabled' | 'disabled' | 'unknown';
+  /** Schema targeted by an unscoped SQLite foreign_key_check pragma. */
+  sqliteForeignKeyCheck?: string;
+  /** SQLite replacement table with a conflict algorithm that can skip or discard rows. */
+  sqliteMayDiscardRows?: boolean;
   algorithm?: string | null;
   lock?: string | null;
   parseError?: ParseErrorInfo;
