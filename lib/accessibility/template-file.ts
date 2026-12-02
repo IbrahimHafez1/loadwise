@@ -6,7 +6,12 @@ import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import type { MarkupAttribute, MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
-import { TemplateBraceBudgetError, templateDocument, vueBlockDocument } from './template-elements.js';
+import {
+  TemplateBraceBudgetError,
+  TemplateNestingLimitError,
+  templateDocument,
+  vueBlockDocument,
+} from './template-elements.js';
 import type { RawHtmlBinding, TemplateDialect } from './template-elements.js';
 
 // A line this long is a bundler's output, not hand-written markup.
@@ -237,7 +242,8 @@ function readComponentBindings(
     if (
       error instanceof UnsupportedVuePreprocessorError ||
       error instanceof UnterminatedVueTagError ||
-      error instanceof TemplateBraceBudgetError
+      error instanceof TemplateBraceBudgetError ||
+      error instanceof TemplateNestingLimitError
     )
       return { bindings: [], scripts: [], skipReason: error.message };
     throw error;

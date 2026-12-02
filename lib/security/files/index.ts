@@ -11,7 +11,6 @@ import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
 import examplesModule from '../examples/files.cjs';
 const examples: Record<string, readonly [string, string]> = examplesModule.default;
-import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import type { ScanResult, SkippedFile } from '../../shared/types.js';
 import type { FileFinding } from '../types/file-finding.js';
 import type { PathPredicate } from '../types/project-files.js';
@@ -105,13 +104,19 @@ function filesToRead(
   return [...new Set([...projectFiles, ...topLevelConfig])].filter((absolute) => !isSkippedFile(absolute));
 }
 
-function readScannedFile(absolute: string, markupFile: string | undefined, skippedFiles: SkippedFile[]) {
+function recordComponentSkip(skippedFiles: Map<string, SkippedFile>, file: string, reason: string): void {
+  if (skippedFiles.has(file)) return;
+  skippedFiles.set(file, { file, reason });
+  console.error(`Note: ${file}: ${reason}`);
+}
+
+function readScannedFile(absolute: string, markupFile: string | undefined, skippedFiles: Map<string, SkippedFile>) {
   try {
     return readText(absolute);
   } catch (error) {
     if (!markupFile) throw error;
     const reason = 'Component could not be read during raw HTML template analysis.';
-    recordSkippedFile(skippedFiles, { file: markupFile, reason }, `${markupFile}: ${reason}`);
+    recordComponentSkip(skippedFiles, markupFile, reason);
     return undefined;
   }
 }
@@ -131,7 +136,7 @@ function scanProjectFiles(
   shouldCheckMarkup?: PathPredicate,
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
-  const skippedFiles: SkippedFile[] = [];
+  const skippedFiles = new Map<string, SkippedFile>();
   let scannedFiles = 0;
   const files = new Set(roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup)));
   for (const absolute of files) {
@@ -144,19 +149,14 @@ function scanProjectFiles(
     const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
     if (configuration) {
       fileFindings.push(...configuration.findings);
-      if (configuration.skipReason)
-        recordSkippedFile(
-          skippedFiles,
-          { file, reason: configuration.skipReason },
-          `${file}: ${configuration.skipReason}`,
-        );
+      if (configuration.skipReason) recordComponentSkip(skippedFiles, file, configuration.skipReason);
     }
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);
     for (const finding of fileFindings) findings.push(completeFinding(file, finding, review?.(finding)));
   }
   findings.sort((first, second) => first.file.localeCompare(second.file) || first.line - second.line);
-  return { scannedFiles, findings, ...(skippedFiles.length && { skippedFiles }) };
+  return { scannedFiles, findings, ...(skippedFiles.size && { skippedFiles: [...skippedFiles.values()] }) };
 }
 
 export { hasInfrastructureFiles, isNamedConfigFile, scanProjectFiles };

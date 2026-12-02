@@ -36,6 +36,12 @@ class TemplateBraceBudgetError extends Error {
   }
 }
 
+class TemplateNestingLimitError extends Error {
+  constructor() {
+    super('Raw HTML template analysis exceeded its element nesting limit.');
+  }
+}
+
 const paragraphClosers = [
   'address',
   'article',
@@ -390,6 +396,10 @@ class TemplateParser {
       vueLiteral: this.top().vueLiteral || parsed.vueLiteral,
       scopedNames: parsed.scopedNames,
     });
+    const isIntrinsicLower = intrinsicTagPattern.test(tagName);
+    const hasNoChildren = parsed.isSelfClosing || (isIntrinsicLower && voidElements.has(tagName));
+    const isTooDeep = this.stack.length > maxOpenElements;
+    if (isTooDeep && !hasNoChildren && this.observers?.rawHtml) throw new TemplateNestingLimitError();
     if (!frame.vueLiteral && this.observers?.rawHtml) {
       for (const binding of parsed.rawHtml ?? []) {
         this.observers.rawHtml({
@@ -399,10 +409,8 @@ class TemplateParser {
         });
       }
     }
-    const isIntrinsicLower = intrinsicTagPattern.test(tagName);
     if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
-    const isTooDeep = this.stack.length > maxOpenElements;
-    if (parsed.isSelfClosing || isTooDeep || (isIntrinsicLower && voidElements.has(tagName))) {
+    if (hasNoChildren || isTooDeep) {
       this.stack.push(frame);
       this.closeTop();
       return parsed.next;
@@ -588,4 +596,10 @@ function mappedAngularDocument(file: string, text: string, sourcePosition: Posit
   return { file, text, roots };
 }
 
-export { TemplateBraceBudgetError, templateDocument, mappedAngularDocument, vueBlockDocument };
+export {
+  TemplateBraceBudgetError,
+  TemplateNestingLimitError,
+  templateDocument,
+  mappedAngularDocument,
+  vueBlockDocument,
+};

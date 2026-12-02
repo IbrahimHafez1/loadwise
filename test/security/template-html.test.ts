@@ -130,6 +130,19 @@ test('incomplete component coverage does not classify bindings against a partial
   assert.deepEqual(incomplete.findings, []);
 });
 
+test('excessive element nesting leaves component coverage incomplete', () => {
+  const depthBeyondLimit = 501;
+  const nested = (markup: string) => '<div>\n'.repeat(depthBeyondLimit) + markup + '</div>\n'.repeat(depthBeyondLimit);
+  for (const [file, markup] of [
+    ['Preview.vue', `<template>${nested('<span v-html="notice"></span>')}</template>`],
+    ['Preview.svelte', nested('<span>{@html notice}</span>')],
+  ]) {
+    const incomplete = checkComponentMarkup(file, markup);
+    assert.match(incomplete.skipReason ?? '', /element nesting limit/i);
+    assert.deepEqual(incomplete.findings, []);
+  }
+});
+
 test('tracked components without other file checks are admitted only when the template rule is enabled', (context) => {
   const root = tempProject(context, {
     'Preview.vue': '<template lang="pug">p Preview</template>',
@@ -145,7 +158,7 @@ test('tracked components without other file checks are admitted only when the te
   const disabled = scanProjectFiles([root], undefined, undefined, () => false);
   assert.equal(disabled.scannedFiles, 0);
   assert.deepEqual(disabled.skippedFiles ?? [], []);
-  const enabled = scanProjectFiles([root]);
+  const enabled = scanProjectFiles([root, root]);
   assert.equal(enabled.scannedFiles, 2);
   assert.equal(enabled.skippedFiles?.length, 1);
 });
