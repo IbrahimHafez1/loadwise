@@ -215,7 +215,7 @@ function diagnosticProject(context: TestContext, checker?: string) {
 test('edit-hook debug is opt-in and distinguishes missing launchers from a clean scan', (context) => {
   const editedFile = 'src/view.html';
   const missing = diagnosticProject(context);
-  const clean = diagnosticProject(context, 'console.log(JSON.stringify({ findings: [] }));');
+  const clean = diagnosticProject(context, 'console.log(JSON.stringify({ scannedFiles: 1, findings: [] }));');
   const quiet = { LOADWISE_HOOK_DEBUG: undefined };
   const debug = { LOADWISE_HOOK_DEBUG: '1' };
   for (const fixture of [missing, clean]) {
@@ -234,6 +234,30 @@ test('edit-hook debug is opt-in and distinguishes missing launchers from a clean
     assert.equal(result.stdout, '');
     assert.equal(result.stderr, expected);
   }
+});
+
+test('edit-hook debug only calls an observed single-file scan clean', (context) => {
+  const debug = { LOADWISE_HOOK_DEBUG: '1' };
+  for (const report of [
+    { findings: [] },
+    { scannedFiles: 0, findings: [] },
+    { scannedFiles: 2, findings: [] },
+    { scannedFiles: 1, skippedFiles: [{ file: 'src/view.html', reason: 'unreadable' }], findings: [] },
+  ]) {
+    const root = diagnosticProject(context, `console.log(${JSON.stringify(JSON.stringify(report))});`);
+    const result = runHook(root, 'src/view.html', debug);
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, '');
+  }
+  const projectScan = makeProject(
+    context,
+    "console.log(JSON.stringify({ scannedFiles: process.argv[2] === 'maint' ? 1 : 0, findings: [] }));",
+  );
+  const result = runHook(projectScan, 'src/a.ts', debug);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
 });
 
 test('edit-hook debug reports a timeout without leaking child output', (context) => {

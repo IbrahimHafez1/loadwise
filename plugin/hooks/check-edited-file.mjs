@@ -128,6 +128,13 @@ function parseCheckerReport(chunks) {
   }
 }
 
+function provesCleanFile(checker, report) {
+  // Maintainability scans changed files as a group, so its count cannot identify the edited file.
+  if (checker === 'maint' || report.findings.length !== 0 || report.scannedFiles !== 1) return false;
+  const skipped = report.skippedFiles;
+  return skipped === undefined || skipped === 0 || (Array.isArray(skipped) && skipped.length === 0);
+}
+
 async function runLoadwise(binary, args, cwd, { deadline, wavesRemaining, hasPendingChecks }) {
   const remaining = deadline - Date.now();
   const [checker] = args;
@@ -179,7 +186,7 @@ async function runLoadwise(binary, args, cwd, { deadline, wavesRemaining, hasPen
         if (code === null || signal) diagnostic('could not finish', checker);
         else if (!report) diagnostic('returned invalid output', checker);
         else if (code !== 0 && code !== 1) diagnostic('returned incomplete coverage', checker);
-        else if (code === 0 && report.findings.length === 0) diagnostic('completed clean scan', checker);
+        else if (code === 0 && provesCleanFile(checker, report)) diagnostic('completed clean scan', checker);
       }
       resolve({ report, canReuseWorker });
     });
