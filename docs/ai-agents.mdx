@@ -96,4 +96,6 @@ Use pre-commit 3.2 or later and Node.js 22.13 or later on `PATH`. Install the pu
 
 If your repository uses Git's default hooks directory and pre-commit is not installed there, run `pre-commit install`.
 
-If `git config --get core.hooksPath` returns a path, keep that setting. Have the hook owner add `pre-commit run --hook-stage pre-commit` as a step in the existing pre-commit hook or hook manager and propagate a failing exit status. If the hook already invokes Loadwise directly, replace that invocation with the framework step to avoid scanning twice. For a shared hook, run the framework step only in checkouts with a `.pre-commit-config.yaml` and coordinate the change with the other hook owners. If the existing hook already runs the framework, adding the configuration is enough.
+If `git config --get core.hooksPath` returns a path, keep that setting. Have the hook owner add `pre-commit run --hook-stage pre-commit` as a step in the existing pre-commit hook or hook manager and propagate a failing exit status. If the existing hook already runs the framework, adding the configuration is enough.
+
+Keep an existing direct Loadwise check until that checkout enables Loadwise in its framework configuration. Then use the framework step alone to avoid scanning twice. For a shared hook, make this change per checkout, run the framework step only where `.pre-commit-config.yaml` exists, and coordinate with the other hook owners.
