@@ -15,25 +15,44 @@ function isGeneratedCacheFile(filename: string): boolean {
   return temporaryCacheFilename.test(name) || (cacheFilename.test(name) && ownedCacheRecord(filename) !== undefined);
 }
 
+function trustedAncestor(
+  entry: fs.Stats,
+  uid: number | undefined,
+  cacheOwned: boolean,
+  isCacheDirectory: boolean,
+): boolean {
+  // System-owned path aliases such as macOS /var are allowed above the selected root.
+  if (!entry.isDirectory()) return entry.isSymbolicLink() && uid !== undefined && entry.uid === 0 && !cacheOwned;
+  if (uid === undefined) return true;
+  if (entry.uid !== uid && (cacheOwned || entry.uid !== 0)) return false;
+  // Sticky shared ancestors such as /tmp protect user-owned children against replacement.
+  if (entry.mode & 0o022 && (cacheOwned || !(entry.mode & 0o1000))) return false;
+  return !isCacheDirectory || (entry.mode & 0o077) === 0;
+}
+
 function trustedCacheAncestors(directory: string): boolean {
   const uid = process.getuid?.();
   const customRoot = path.dirname(directory);
   for (let current = directory; ; current = path.dirname(current)) {
     const entry = fs.lstatSync(current, { throwIfNoEntry: false });
-    if (entry) {
-      const cacheOwned = current === directory || current === customRoot;
-      // System-owned path aliases such as macOS /var are allowed above the selected root.
-      if (!entry.isDirectory() && !(entry.isSymbolicLink() && uid !== undefined && entry.uid === 0 && !cacheOwned))
-        return false;
-      if (uid !== undefined && !entry.isSymbolicLink()) {
-        if (entry.uid !== uid && (cacheOwned || entry.uid !== 0)) return false;
-        // Sticky shared ancestors such as /tmp protect user-owned children against replacement.
-        if (entry.mode & 0o022 && (cacheOwned || !(entry.mode & 0o1000))) return false;
-        if (current === directory && entry.mode & 0o077) return false;
-      }
-    }
+    const isCacheDirectory = current === directory;
+    const cacheOwned = isCacheDirectory || current === customRoot;
+    if (entry && !trustedAncestor(entry, uid, cacheOwned, isCacheDirectory)) return false;
     if (path.dirname(current) === current) return true;
   }
+}
+
+function createCacheDirectories(parent: string, missing: readonly string[], canonical: string): boolean {
+  for (const name of missing) {
+    parent = path.join(parent, name);
+    try {
+      fs.mkdirSync(parent, { mode: 0o700 });
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') return false;
+    }
+    if (!fs.lstatSync(parent).isDirectory() || !trustedCacheAncestors(canonical)) return false;
+  }
+  return true;
 }
 
 function trustedCacheDirectory(requested: string, create = false): string | undefined {
@@ -47,20 +66,10 @@ function trustedCacheDirectory(requested: string, create = false): string | unde
       missing.unshift(path.basename(current));
       current = path.dirname(current);
     }
-    let parent = fs.realpathSync.native(current);
+    const parent = fs.realpathSync.native(current);
     const canonical = path.join(parent, ...missing);
     if (canonical !== directory && !trustedCacheAncestors(canonical)) return;
-    if (create) {
-      for (const name of missing) {
-        parent = path.join(parent, name);
-        try {
-          fs.mkdirSync(parent, { mode: 0o700 });
-        } catch (error) {
-          if (errorCode(error) !== 'EEXIST') return;
-        }
-        if (!fs.lstatSync(parent).isDirectory() || !trustedCacheAncestors(canonical)) return;
-      }
-    }
+    if (create && !createCacheDirectories(parent, missing, canonical)) return;
     return canonical;
   } catch {
     return;
@@ -108,7 +117,12 @@ function ownedCacheRecord(filename: string): fs.Stats | undefined {
 
 function readCacheEntry<Result>(filename: string, isValid: (value: unknown) => value is Result): Result | undefined {
   return withTrustedCacheFile(filename, true, (descriptor) => {
-    const record: unknown = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+    let record: unknown;
+    try {
+      record = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+    } catch {
+      return;
+    }
     if (!record || typeof record !== 'object' || !('report' in record) || !isValid(record.report)) return;
     const now = new Date();
     fs.futimesSync(descriptor, now, now);

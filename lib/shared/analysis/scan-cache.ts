@@ -203,6 +203,19 @@ function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputS
   };
 }
 
+function excludeGeneratedCacheFiles(topLevel: string, cacheDirectory: string, names: Set<string>): void {
+  if (!isWithin(topLevel, cacheDirectory)) return;
+  const relativeCache = path.relative(topLevel, cacheDirectory).split(path.sep).join('/') || '.';
+  const generated = [...names].filter(
+    (name) => path.posix.dirname(name) === relativeCache && isGeneratedCacheFile(path.join(topLevel, name)),
+  );
+  if (!generated.length) return;
+  const tracked = git(topLevel, ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--', relativeCache]);
+  if (tracked === undefined) return;
+  const trackedNames = new Set(tracked.split('\0'));
+  for (const name of generated) if (!trackedNames.has(name)) names.delete(name);
+}
+
 // Checkers may read ancestor configs and repository-level files, so the whole repository is the
 // input set. Undefined outside git, where no cache is used.
 function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | undefined {
@@ -211,19 +224,7 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
   const listing = git(topLevel, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (listing === undefined) return undefined;
   const names = new Set(listing.split('\0').filter(Boolean).sort());
-  if (isWithin(topLevel, cacheDirectory)) {
-    const relativeCache = path.relative(topLevel, cacheDirectory).split(path.sep).join('/') || '.';
-    const generated = [...names].filter(
-      (name) => path.posix.dirname(name) === relativeCache && isGeneratedCacheFile(path.join(topLevel, name)),
-    );
-    if (generated.length) {
-      const tracked = git(topLevel, ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--', relativeCache]);
-      if (tracked !== undefined) {
-        const trackedNames = new Set(tracked.split('\0'));
-        for (const name of generated) if (!trackedNames.has(name)) names.delete(name);
-      }
-    }
-  }
+  excludeGeneratedCacheFiles(topLevel, cacheDirectory, names);
   const hash = crypto.createHash('sha256').update(topLevel);
   // Match Git's canonical paths when cwd is a symlink or uses a Windows short name.
   let relativeCwd: string;
