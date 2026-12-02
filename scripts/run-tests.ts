@@ -51,6 +51,7 @@ const nodeOptionsWithValues = new Set([
   '--redirect-warnings',
   '--require',
   '-r',
+  '--unhandled-rejections',
   '--watch-path',
 ]);
 

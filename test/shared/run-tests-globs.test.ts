@@ -108,6 +108,20 @@ test('explicit files bypass suite discovery and preserve separate Node option va
   assert.match(run.stdout, /^# tests 1$/m);
 });
 
+test('Node unhandled-rejection mode accepts separate and inline values before test files', (context) => {
+  const { fixtures, runTests } = runnerFixture(context);
+  const selected = fixtures[0];
+  for (const args of [
+    ['--unhandled-rejections', 'strict'],
+    ['--unhandled-rejections=strict', '--', selected.file],
+  ]) {
+    const run = runTests('--test-concurrency', '1', '--test-name-pattern', selected.name + '$', ...args);
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, new RegExp(`^ok \\d+ - ${selected.name}$`, 'm'));
+  }
+});
+
 test('explicit absolute and relative paths can be combined without the option separator', (context) => {
   const { directory, fixtures, runTests } = runnerFixture(context);
   const [absolute, relative] = fixtures;
