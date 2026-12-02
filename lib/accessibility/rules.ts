@@ -9,13 +9,17 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
+import { buttonMissingName, nestedInteractive } from './native-interactive.js';
 import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
 import type { DocumentIds } from './document-reference-rules.js';
 import {
+  contentSettingAttributes,
   finding,
   hasAttribute,
+  isCertainlyHidden,
   isHiddenFromAssistiveTechnology,
   isPossiblyHidden,
+  isPresentationalRole,
   isStaticValue,
   maySupplyName,
 } from './rule-utilities.js';
@@ -71,7 +75,6 @@ const genericLinkTexts: ReadonlySet<string> = new Set([
   'this link',
 ]);
 // Attributes that put other content into a link than the literal text the source shows.
-const contentSettingAttributes: readonly string[] = ['v-html', 'v-text', 'innerhtml', 'textcontent', 'innertext'];
 const personalDataNames: ReadonlySet<string> = new Set([
   'email',
   'emailaddress',
@@ -102,12 +105,6 @@ const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
 // A branch of a Svelte `{#if}` / `{#await}` or an Angular `@if` renders instead of its sibling branch, which the element
 // model does not show, so headings in such a file are not compared.
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
-
-// The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
-// so it does not count here; isPossiblyHidden is the cautious reading.
-function isCertainlyHidden(element: MarkupElement): boolean {
-  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
-}
 
 const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
 
@@ -161,13 +158,6 @@ function hasAccessibleNameAttribute(element: MarkupElement): boolean {
   return hasAttribute(element, 'aria-label') || hasAttribute(element, 'aria-labelledby');
 }
 
-function isPresentationalRole(element: MarkupElement): boolean {
-  const role = attributeNamed(element, 'role');
-  if (!role) return false;
-  if (role.value.kind === 'dynamic') return true;
-  return ['presentation', 'none'].includes(role.value.text.trim().toLowerCase());
-}
-
 function isImageWithoutAlt(element: MarkupElement): boolean {
   if (element.tagName === 'input' && isStaticValue(element, 'type', 'image')) {
     const alt = attributeNamed(element, 'alt');
@@ -176,71 +166,6 @@ function isImageWithoutAlt(element: MarkupElement): boolean {
   const isLinkedArea = element.tagName === 'area' && hasAttribute(element, 'href');
   return (element.tagName === 'img' || isLinkedArea) && !hasAttribute(element, 'alt');
 }
-
-function isUncertainInteractiveMarkup(element: MarkupElement): boolean {
-  return (
-    !element.isIntrinsic ||
-    element.hasSpreadAttributes ||
-    element.isConditional === true ||
-    ['iframe', 'slot', 'template'].includes(element.tagName)
-  );
-}
-
-const buttonMissingName: ElementRule = (element, context) => {
-  const { document, ancestors, includesOtherTemplates } = context;
-  if (element.tagName !== 'button' || !element.hasOnlyElementChildren || includesOtherTemplates) return [];
-  if (isUncertainInteractiveMarkup(element) || isPossiblyHidden(element) || isPresentationalRole(element)) return [];
-  if (
-    ancestors.some(
-      (ancestor) =>
-        isUncertainInteractiveMarkup(ancestor) || isPossiblyHidden(ancestor) || ancestor.tagName === 'label',
-    )
-  )
-    return [];
-  if (['aria-label', 'aria-labelledby', 'title'].some((name) => maySupplyName(element, name))) return [];
-  if (['children', 'dangerouslysetinnerhtml', ...contentSettingAttributes].some((name) => hasAttribute(element, name)))
-    return [];
-  const id = attributeNamed(element, 'id');
-  if (id && labelMayTargetId(id, context)) return [];
-  if (element.children.some((child) => isUncertainInteractiveMarkup(child) || !isCertainlyHidden(child))) return [];
-  return [
-    finding(
-      document,
-      element,
-      'a11y-button-missing-name',
-      'This button has no accessible name. Add text or a label that describes its action.',
-    ),
-  ];
-};
-
-function hasStaticHref(element: MarkupElement): boolean {
-  return element.tagName === 'a' && !!staticAttributeText(element, 'href')?.trim();
-}
-
-const nestedInteractive: ElementRule = (element, { document, ancestors, includesOtherTemplates }) => {
-  const isButton = element.tagName === 'button';
-  if (!isButton && !hasStaticHref(element)) return [];
-  if (
-    includesOtherTemplates ||
-    isUncertainInteractiveMarkup(element) ||
-    isPossiblyHidden(element) ||
-    ancestors.some((ancestor) => isUncertainInteractiveMarkup(ancestor) || isPossiblyHidden(ancestor))
-  )
-    return [];
-  const outer = ancestors.findLast((ancestor) => (isButton ? hasStaticHref(ancestor) : ancestor.tagName === 'button'));
-  if (!outer) return [];
-  return [
-    {
-      ...finding(
-        document,
-        element,
-        'a11y-nested-interactive',
-        `A <${element.tagName}> is nested inside a <${outer.tagName}>. Separate the controls so each action has its own focus and activation behavior.`,
-      ),
-      related: [{ file: document.file, line: outer.line, column: outer.column }],
-    },
-  ];
-};
 
 const imgMissingAlt: ElementRule = (element, context) => {
   const { document, ancestors } = context;
@@ -735,3 +660,4 @@ function checkMarkup(document: MarkupDocument): Finding[] {
 }
 
 export { checkMarkup };
+export type { ElementRule };
