@@ -403,14 +403,15 @@ function* tableHistoryInCurrentTransaction(
   const hasSavepointRollback = currentTransaction.some((earlier) => earlier.savepointAction === 'rollback');
   for (let index = currentTransaction.length - 1; index >= 0; index--) {
     const earlier = currentTransaction[index];
-    if (earlier.changesSearchPath && !operation.tableSchema) return;
+    const changesTableLookup = earlier.changesSearchPath && !operation.tableSchema;
     const earlierTable = postgresTableIdentity(earlier);
     const renameTarget =
       earlier.kind === 'rename-table'
         ? postgresTableIdentity({ table: earlier.newName ?? null, tableSchema: earlier.tableSchema })
         : null;
-    if (earlierTable !== tableIdentity && renameTarget !== tableIdentity) continue;
+    if (!changesTableLookup && earlierTable !== tableIdentity && renameTarget !== tableIdentity) continue;
     if (hasSavepointRollback && mayBeRolledBackToSavepoint(currentTransaction, index)) continue;
+    if (changesTableLookup) return;
     if (renameTarget === tableIdentity) {
       if (!earlierTable || containsPlaceholder(earlier.table)) return;
       tableIdentity = earlierTable;
@@ -418,7 +419,7 @@ function* tableHistoryInCurrentTransaction(
     }
     if (earlier.kind === 'rename-table' || earlier.kind === 'drop-table') return;
     yield earlier;
-    if (earlier.kind === 'create-table') return;
+    if (earlier.kind === 'create-table' && !earlier.createIfAbsent) return;
   }
 }
 

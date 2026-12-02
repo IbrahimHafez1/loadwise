@@ -29,6 +29,7 @@ function checkCode(text: string, file = 'migration.ts', registry = createPostgre
 const rules = (findings: MigrationFinding[]) => findings.map((finding: MigrationFinding) => finding.ruleId);
 const only = (findings: MigrationFinding[], ruleId: string) =>
   findings.filter((finding: MigrationFinding) => finding.ruleId === ruleId);
+const locations = (findings: MigrationFinding[]) => findings.map(({ line, column }) => [line, column]);
 const withLockTimeout = (sql: string) => "SET lock_timeout = '5s';\n" + sql;
 
 function assertFindingShape(finding: MigrationFinding) {
@@ -82,6 +83,38 @@ describe('Postgres locking rules', () => {
       warnings.map(({ line }) => line),
       [7],
     );
+  });
+
+  test('LOCK TABLE traces new tables through rolled-back search_path changes only', () => {
+    const findings = (afterSetting: string) =>
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'CREATE TABLE fresh (id int);',
+            'SAVEPOINT before_setting;',
+            'SET LOCAL search_path = staging;',
+            afterSetting,
+            'LOCK TABLE fresh;',
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(findings('ROLLBACK TO before_setting;'), []);
+    assert.deepEqual(locations(findings('RELEASE before_setting;')), [[6, 1]]);
+  });
+
+  test('LOCK TABLE preserves proven creation through CREATE TABLE IF NOT EXISTS', () => {
+    const findings = (earlier: string) =>
+      only(
+        checkSql(
+          ['BEGIN;', earlier, 'CREATE TABLE IF NOT EXISTS fresh (id int);', 'LOCK TABLE fresh;', 'COMMIT;'].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(findings('CREATE TABLE fresh (id int);'), []);
+    assert.deepEqual(locations(findings('')), [[4, 1]]);
   });
 
   test('CREATE INDEX on an existing table without CONCURRENTLY, worded for Prisma', () => {
@@ -716,7 +749,7 @@ describe('Postgres constraint rules', () => {
     );
     const findings = checkSql(sql, 'prisma');
     assert.deepEqual(rules(findings), ['migration-constraint-not-valid']);
-    assert.equal(findings[0].line, 3);
+    assert.deepEqual(locations(findings), [[3, 40]]);
     assert.match(findings[0].message, /same transaction as its `NOT VALID` add/);
   });
 
@@ -729,56 +762,91 @@ describe('Postgres constraint rules', () => {
       assert.deepEqual(findings(`BEGIN; ${add} ${boundary} ${validate} COMMIT;`), [], boundary);
     }
     assert.deepEqual(findings(`${add} ${validate}`), []);
-    assert.equal(findings(`${add} ${validate}`, 'drizzle').length, 1);
+    assert.deepEqual(locations(findings([add, validate].join('\n'), 'drizzle')), [[3, 48]]);
   });
 
   test('VALIDATE distinguishes tables sharing the same constraint name', () => {
     const add = 'ALTER TABLE staging.orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;';
     const findings = (table: string) =>
       only(
-        checkSql(withLockTimeout(`BEGIN; ${add} ALTER TABLE ${table} VALIDATE CONSTRAINT positive; COMMIT;`)),
+        checkSql(
+          withLockTimeout(['BEGIN;', add, `ALTER TABLE ${table} VALIDATE CONSTRAINT positive;`, 'COMMIT;'].join('\n')),
+        ),
         'migration-constraint-not-valid',
       );
     assert.deepEqual(findings('public.orders'), []);
     assert.deepEqual(findings('staging.invoices'), []);
     assert.deepEqual(findings('orders'), []);
-    assert.equal(findings('staging.orders').length, 1);
+    assert.deepEqual(locations(findings('staging.orders')), [[4, 48]]);
   });
 
   test('VALIDATE only traces an add that survives rollback to a savepoint', () => {
     const add = 'ALTER TABLE orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;';
     const validate = 'ALTER TABLE orders VALIDATE CONSTRAINT positive;';
-    const findingsAfter = (sql: string) =>
-      only(checkSql(withLockTimeout(`BEGIN; ${sql} ${validate} COMMIT;`)), 'migration-constraint-not-valid');
-    assert.deepEqual(findingsAfter(`SAVEPOINT before_add; ${add} ROLLBACK TO before_add;`), []);
-    assert.equal(findingsAfter(`${add} SAVEPOINT after_add; ROLLBACK TO after_add;`).length, 1);
-    assert.equal(findingsAfter(`SAVEPOINT before_add; ${add} RELEASE before_add;`).length, 1);
+    const findingsAfter = (steps: string[]) =>
+      only(
+        checkSql(withLockTimeout(['BEGIN;', ...steps, validate, 'COMMIT;'].join('\n'))),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(findingsAfter(['SAVEPOINT before_add;', add, 'ROLLBACK TO before_add;']), []);
+    assert.deepEqual(locations(findingsAfter([add, 'SAVEPOINT after_add;', 'ROLLBACK TO after_add;'])), [[6, 40]]);
+    assert.deepEqual(locations(findingsAfter(['SAVEPOINT before_add;', add, 'RELEASE before_add;'])), [[6, 40]]);
+  });
+
+  test('VALIDATE traces constraint adds through rolled-back search_path changes only', () => {
+    const findings = (afterSetting: string) =>
+      only(
+        checkSql(
+          withLockTimeout(
+            [
+              'BEGIN;',
+              'ALTER TABLE orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;',
+              'SAVEPOINT before_setting;',
+              'SET LOCAL search_path = staging;',
+              afterSetting,
+              'ALTER TABLE orders VALIDATE CONSTRAINT positive;',
+              'COMMIT;',
+            ].join('\n'),
+          ),
+        ),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(locations(findings('ROLLBACK TO before_setting;')), [[7, 40]]);
+    assert.deepEqual(findings('RELEASE before_setting;'), []);
   });
 
   test('VALIDATE follows table renames that survive within the current transaction', () => {
     const add = 'ALTER TABLE staging.orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;';
     const rename = 'ALTER TABLE staging.orders RENAME TO archived_orders;';
-    const findings = (steps: string, table: string) =>
+    const findings = (steps: string[], table: string) =>
       only(
-        checkSql(withLockTimeout(`BEGIN; ${add} ${steps} ALTER TABLE ${table} VALIDATE CONSTRAINT positive; COMMIT;`)),
+        checkSql(
+          withLockTimeout(
+            ['BEGIN;', add, ...steps, `ALTER TABLE ${table} VALIDATE CONSTRAINT positive;`, 'COMMIT;'].join('\n'),
+          ),
+        ),
         'migration-constraint-not-valid',
       );
-    assert.equal(findings(rename, 'staging.archived_orders').length, 1);
-    assert.equal(
-      findings(`${rename} ALTER TABLE staging.archived_orders RENAME TO completed_orders;`, 'staging.completed_orders')
-        .length,
-      1,
+    assert.deepEqual(locations(findings([rename], 'staging.archived_orders')), [[5, 57]]);
+    assert.deepEqual(
+      locations(
+        findings(
+          [rename, 'ALTER TABLE staging.archived_orders RENAME TO completed_orders;'],
+          'staging.completed_orders',
+        ),
+      ),
+      [[6, 58]],
     );
-    assert.deepEqual(findings(rename, 'public.archived_orders'), []);
+    assert.deepEqual(findings([rename], 'public.archived_orders'), []);
     assert.deepEqual(
       findings(
-        `${rename} CREATE TABLE staging.orders (total int CONSTRAINT positive CHECK (total > 0));`,
+        [rename, 'CREATE TABLE staging.orders (total int CONSTRAINT positive CHECK (total > 0));'],
         'staging.orders',
       ),
       [],
     );
-    const rollback = `SAVEPOINT before_rename; ${rename} ROLLBACK TO before_rename;`;
-    assert.equal(findings(rollback, 'staging.orders').length, 1);
+    const rollback = ['SAVEPOINT before_rename;', rename, 'ROLLBACK TO before_rename;'];
+    assert.deepEqual(locations(findings(rollback, 'staging.orders')), [[7, 48]]);
     assert.deepEqual(findings(rollback, 'staging.archived_orders'), []);
   });
 
@@ -800,11 +868,13 @@ describe('Postgres constraint rules', () => {
       ),
       [],
     );
-    assert.equal(
-      findings(`await knex.transaction(async (trx) => { await trx.raw('${add}'); await trx.raw('${validate}'); });`)
-        .length,
-      1,
-    );
+    const body = [
+      'await knex.transaction(async (trx) => {',
+      `  await trx.raw('${add}');`,
+      `  await trx.raw('${validate}');`,
+      '});',
+    ].join('\n');
+    assert.deepEqual(locations(findings(body)), [[3, 57]]);
   });
 
   test('UNIQUE and PRIMARY KEY without USING INDEX', () => {
