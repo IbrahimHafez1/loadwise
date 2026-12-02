@@ -195,3 +195,39 @@ test('barrel preview respects explicit runtime exports and defers ambiguous star
     assert.deepEqual(proveBarrelSubpaths(declaration, options), destinations, exports);
   }
 });
+
+test('barrel preview checks the emitted import condition under Preserve and Bundler', (context) => {
+  const source = 'import { format as formatDate } from "date-fns";\n';
+  const packageFolder = 'node_modules/date-fns';
+  const root = tempProject(context, {
+    'package.json': packageJson,
+    'widget.tsx': source,
+    [`${packageFolder}/index.js`]: 'export { format } from "date-fns/internal-format";\n',
+    [`${packageFolder}/index.d.ts`]: 'export { format } from "./format.js";\n',
+    [`${packageFolder}/format.js`]: 'export function format() { return 1; }\n',
+    [`${packageFolder}/format.d.ts`]: 'export declare function format(): number;\n',
+    [`${packageFolder}/alternate.js`]: 'export function format() { return 2; }\n',
+  });
+  const file = path.join(root, 'widget.tsx');
+  const [declaration] = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true).statements;
+  assert.ok(ts.isImportDeclaration(declaration));
+  const options = { module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler };
+  const manifest = path.join(root, packageFolder, 'package.json');
+  const useImportTarget = (target: string) =>
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        name: 'date-fns',
+        sideEffects: false,
+        exports: {
+          '.': './index.js',
+          './format': './format.js',
+          './internal-format': { import: target, require: './format.js' },
+        },
+      }),
+    );
+  useImportTarget('./alternate.js');
+  assert.equal(proveBarrelSubpaths(declaration, options), undefined);
+  useImportTarget('./format.js');
+  assert.deepEqual(proveBarrelSubpaths(declaration, options), { format: 'date-fns/format' });
+});

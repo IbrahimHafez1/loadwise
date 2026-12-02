@@ -2,7 +2,7 @@ import path from 'node:path';
 import bundled from 'typescript';
 import { isRecord } from '../../shared/system/is-record.js';
 import { realTarget } from '../../shared/system/real-target.js';
-import type { CompilerOptions, ExportDeclaration, ImportDeclaration, SourceFile } from 'typescript';
+import type { CompilerOptions, ExportDeclaration, ImportDeclaration, SourceFile, StringLiteral } from 'typescript';
 import { ts } from '../engine/compiler.js';
 
 const defaultSubpathPackages = new Set(['lodash', 'lodash-es', '@mui/icons-material']);
@@ -59,11 +59,10 @@ function hasExport(source: SourceFile, name: string): boolean {
 interface BarrelSubpathContext {
   root: string;
   name: string;
-  file: string;
-  barrel: SourceFile;
+  importSpecifier: StringLiteral;
   typeBarrel: SourceFile;
   reexports: readonly ExportDeclaration[];
-  resolve: (specifier: string, containing: string, runtime: boolean) => string | undefined;
+  resolve: (specifier: string, usage: StringLiteral, runtime: boolean) => string | undefined;
 }
 
 function explicitlyExportsName(entry: ExportDeclaration, name: string): boolean {
@@ -101,24 +100,24 @@ function effectiveRuntimeExport(
 }
 
 function runtimeTargetForExport(
-  { barrel, reexports, resolve }: BarrelSubpathContext,
+  { reexports, resolve }: BarrelSubpathContext,
   imported: string,
   expectedExport: string,
 ): string | undefined {
   const entry = effectiveRuntimeExport(reexports, imported, expectedExport);
   if (!entry?.moduleSpecifier || entry.attributes || !bundled.isStringLiteral(entry.moduleSpecifier)) return;
-  const target = resolve(entry.moduleSpecifier.text, barrel.fileName, true);
+  const target = resolve(entry.moduleSpecifier.text, entry.moduleSpecifier, true);
   if (target) return realTarget(target);
 }
 
 function verifiedSubpath(context: BarrelSubpathContext, imported: string): string | undefined {
-  const { root, name, file, typeBarrel, resolve } = context;
+  const { root, name, importSpecifier, typeBarrel, resolve } = context;
   const expectedExport = defaultSubpathPackages.has(name) ? 'default' : imported;
   const runtimeTarget = runtimeTargetForExport(context, imported, expectedExport);
   if (!runtimeTarget) return;
   for (const candidate of [`${name}/${imported}`, `${name}/${imported}.js`]) {
-    const typePath = resolve(candidate, file, false);
-    const runtimePath = resolve(candidate, file, true);
+    const typePath = resolve(candidate, importSpecifier, false);
+    const runtimePath = resolve(candidate, importSpecifier, true);
     if (!typePath || !runtimePath || !inPackage(root, typePath) || !inPackage(root, runtimePath)) continue;
     if (realTarget(runtimePath) !== runtimeTarget) continue;
     const runtimeSource = readSource(runtimePath);
@@ -148,7 +147,7 @@ function verifiedSubpath(context: BarrelSubpathContext, imported: string): strin
           element.name.text === imported &&
           (element.propertyName ?? element.name).text === expectedExport,
       );
-      return exportsBinding && resolve(entry.moduleSpecifier.text, typeBarrel.fileName, false) === typePath;
+      return exportsBinding && resolve(entry.moduleSpecifier.text, entry.moduleSpecifier, false) === typePath;
     });
     if (sameDeclaration) return candidate;
   }
@@ -159,7 +158,8 @@ function proveBarrelSubpaths(
   options: CompilerOptions,
 ): Record<string, string> | undefined {
   if (!ts.isStringLiteral(declaration.moduleSpecifier) || declaration.attributes) return;
-  const name = declaration.moduleSpecifier.text;
+  const importSpecifier = declaration.moduleSpecifier;
+  const name = importSpecifier.text;
   if (!defaultSubpathPackages.has(name) && name !== 'date-fns') return;
   const clause = declaration.importClause;
   const bindings = clause?.namedBindings;
@@ -172,32 +172,49 @@ function proveBarrelSubpaths(
   // A new proof reads the current package inventory, even when the editor reuses its program.
   const runtimeCache = bundled.createModuleResolutionCache(directory, canonicalName, runtimeOptions);
   const typeCache = bundled.createModuleResolutionCache(directory, canonicalName, options);
-  function resolve(specifier: string, containing: string, runtime: boolean) {
+  function resolve(specifier: string, usage: StringLiteral, runtime: boolean) {
+    const source = usage.getSourceFile();
+    const containing = source.fileName;
     const settings = runtime ? runtimeOptions : options;
     const cache = runtime ? runtimeCache : typeCache;
-    const mode = bundled.getImpliedNodeFormatForFile(
+    const impliedNodeFormat = bundled.getImpliedNodeFormatForFile(
       containing,
       cache.getPackageJsonInfoCache(),
       bundled.sys,
       settings,
     );
-    return bundled.resolveModuleName(specifier, containing, settings, bundled.sys, cache, undefined, mode)
-      .resolvedModule?.resolvedFileName;
+    const file: SourceFile = Object.assign(Object.create(source), { impliedNodeFormat });
+    const mode = bundled.getModeForUsageLocation(file, usage, settings);
+    const resolveMode = (resolutionMode: typeof mode) =>
+      bundled.resolveModuleName(specifier, containing, settings, bundled.sys, cache, undefined, resolutionMode)
+        .resolvedModule?.resolvedFileName;
+    const resolved = resolveMode(mode);
+    // Standalone parses lack the compiler program's package scope. Do not rely on a differing
+    // conditional target when that missing context could change the selected branch.
+    if (
+      mode !== undefined &&
+      impliedNodeFormat !== undefined &&
+      mode !== impliedNodeFormat &&
+      Reflect.get(source, 'packageJsonScope') === undefined &&
+      resolveMode(impliedNodeFormat) !== resolved
+    )
+      return;
+    return resolved;
   }
   try {
-    const runtime = resolve(name, file, true);
+    const runtime = resolve(name, importSpecifier, true);
     if (!runtime) return;
     const root = packageDirectory(runtime, name);
     const barrel = root && inPackage(root, runtime) && readSource(runtime);
     if (!root || !barrel) return;
-    const typeBarrelPath = resolve(name, file, false);
+    const typeBarrelPath = resolve(name, importSpecifier, false);
     const typeBarrel = typeBarrelPath && inPackage(root, typeBarrelPath) && readSource(typeBarrelPath);
     if (!typeBarrel) return;
     // An explicit package declaration of side-effect freedom is necessary. Still reject visible
     // initialization in the barrel itself and require that its re-export points at the same file.
     const reexports = barrel.statements.filter(bundled.isExportDeclaration);
     if (reexports.length !== barrel.statements.length) return;
-    const context = { root, name, file, barrel, typeBarrel, reexports, resolve };
+    const context = { root, name, importSpecifier, typeBarrel, reexports, resolve };
     const destinations: [string, string][] = [];
     for (const binding of bindings.elements) {
       if (binding.isTypeOnly) continue;
