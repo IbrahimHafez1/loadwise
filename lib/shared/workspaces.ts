@@ -9,6 +9,13 @@ import { isTempRoot } from './project-root.js';
 import * as ts from 'typescript';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { workspaceGitEntries } from '../maintainability/cli/git-inventory.js';
+import {
+  isWithin,
+  scopedWorkspaceDirectories,
+  selectWorkspaces,
+  workspaceBoundary,
+  workspaceBoundaryError,
+} from './workspace-selection.js';
 
 export interface WorkspaceDirectory {
   name: string;
@@ -57,8 +64,13 @@ async function isProjectDirectory(filename: string): Promise<boolean> {
   }
 }
 
-function projectConfig(directory: string): string | undefined {
-  return projectConfigs.map((name) => path.join(directory, name)).find(isFile);
+function projectConfig(directory: string, allowed?: (filename: string) => boolean): string | undefined {
+  return projectConfigs
+    .map((name) => path.join(directory, name))
+    .find((filename) => {
+      if (allowed && !allowed(filename)) throw new Error(workspaceBoundaryError);
+      return isFile(filename);
+    });
 }
 
 function isPlainWorkspaceGlob(pattern: string): boolean {
@@ -133,16 +145,21 @@ function patternList(patterns: unknown, field: string, filename: string): string
   return patterns;
 }
 
-function workspacePatterns(root: string): string[] {
-  const manifestFile = path.join(root, 'package.json');
+function workspacePatterns(root: string, allowed?: (filename: string) => boolean): string[] {
+  const declaration = (name: string): string => {
+    const filename = path.join(root, name);
+    if (allowed && !allowed(filename)) throw new Error(workspaceBoundaryError);
+    return filename;
+  };
+  const manifestFile = declaration('package.json');
   const manifest = readJson(manifestFile);
   const declared = manifest?.workspaces;
   const fromManifest = Array.isArray(declared) ? declared : isRecord(declared) ? declared.packages : undefined;
   if (declared !== undefined) return patternList(fromManifest, 'workspaces', manifestFile);
-  const pnpmFile = path.join(root, 'pnpm-workspace.yaml');
+  const pnpmFile = declaration('pnpm-workspace.yaml');
   const pnpmText = readText(pnpmFile);
   if (pnpmText !== undefined) return pnpmPatterns(pnpmText, pnpmFile);
-  const lernaFile = path.join(root, 'lerna.json');
+  const lernaFile = declaration('lerna.json');
   const lerna = readJson(lernaFile);
   return lerna?.packages === undefined ? [] : patternList(lerna.packages, 'packages', lernaFile);
 }
@@ -156,30 +173,43 @@ function subdirectories(directory: string): string[] {
 
 // Directories under `directory` matching the remaining glob segments; `**` spans zero or more
 // levels. A membership query visits only directories on the path to its target.
-function matchSegments(directory: string, segments: readonly string[], matches: Set<string>, target?: string): void {
-  if (target && !isWithin(directory, target)) return;
+function matchSegments(
+  directory: string,
+  segments: readonly string[],
+  matches: Set<string>,
+  target?: string,
+  allowed?: (filename: string) => boolean,
+): void {
+  if ((target && !isWithin(directory, target)) || (allowed && !allowed(directory))) return;
   if (!segments.length) {
     if (!target || path.relative(directory, target) === '') matches.add(directory);
     return;
   }
   const [segment, ...rest] = segments;
   if (segment === '**') {
-    matchSegments(directory, rest, matches, target);
+    matchSegments(directory, rest, matches, target, allowed);
     if (target && path.relative(directory, target) === '') return;
-    for (const name of subdirectories(directory)) matchSegments(path.join(directory, name), segments, matches, target);
+    for (const name of subdirectories(directory))
+      matchSegments(path.join(directory, name), segments, matches, target, allowed);
     return;
   }
   if (!/[*?{]/.test(segment)) {
     const next = path.join(directory, segment);
-    if (fs.statSync(next, { throwIfNoEntry: false })?.isDirectory()) matchSegments(next, rest, matches, target);
+    if ((!allowed || allowed(next)) && fs.statSync(next, { throwIfNoEntry: false })?.isDirectory())
+      matchSegments(next, rest, matches, target, allowed);
     return;
   }
   const matcher = globExpression(segment);
   for (const name of subdirectories(directory))
-    if (matcher.test(name)) matchSegments(path.join(directory, name), rest, matches, target);
+    if (matcher.test(name)) matchSegments(path.join(directory, name), rest, matches, target, allowed);
 }
 
-function expandPattern(root: string, pattern: string, target?: string): Set<string> {
+function expandPattern(
+  root: string,
+  pattern: string,
+  target?: string,
+  allowed?: (filename: string) => boolean,
+): Set<string> {
   const segments = pattern
     .replaceAll('\\', '/')
     .replace(/^\.\//, '')
@@ -188,50 +218,71 @@ function expandPattern(root: string, pattern: string, target?: string): Set<stri
     .filter((segment) => segment && segment !== '.');
   const matches = new Set<string>();
   if (segments.some((segment) => segment === '..' || segment.includes('\0'))) return matches;
-  matchSegments(root, segments, matches, target);
+  matchSegments(root, segments, matches, target, allowed);
   return matches;
 }
 
-function packageDirectories(root: string, patterns: readonly string[], target?: string): string[] {
+function packageDirectories(
+  root: string,
+  patterns: readonly string[],
+  target?: string,
+  allowed?: (filename: string) => boolean,
+): string[] {
   const included = new Set<string>();
   for (const pattern of patterns.filter((entry) => !entry.startsWith('!'))) {
-    for (const directory of expandPattern(root, pattern, target)) included.add(directory);
+    for (const directory of expandPattern(root, pattern, target, allowed)) included.add(directory);
   }
   for (const pattern of patterns.filter((entry) => entry.startsWith('!'))) {
-    for (const directory of expandPattern(root, pattern.slice(1), target)) included.delete(directory);
+    for (const directory of expandPattern(root, pattern.slice(1), target, allowed)) included.delete(directory);
   }
   included.delete(root);
-  return [...included].filter((directory) => isFile(path.join(directory, 'package.json'))).sort();
+  return [...included].sort();
 }
 
-function declaredWorkspaceDirectories(root: string): string[] {
-  return packageDirectories(root, workspacePatterns(root));
+function workspaceManifest(directory: string): string {
+  return path.join(directory, 'package.json');
+}
+
+function declaredWorkspaceDirectories(root: string, allowed?: (filename: string) => boolean): string[] {
+  return packageDirectories(root, workspacePatterns(root, allowed), undefined, allowed).filter((directory) => {
+    const manifest = workspaceManifest(directory);
+    return (!allowed || allowed(manifest)) && isFile(manifest);
+  });
 }
 
 function isWorkspaceMember(root: string, directory: string): boolean {
   return packageDirectories(root, workspacePatterns(root), directory).some(
-    (member) => path.relative(member, directory) === '',
+    (member) => path.relative(member, directory) === '' && isFile(workspaceManifest(member)),
   );
 }
 
 // { packages: [{ name, directory, config }], withoutConfig: [{ name, directory }] } for a monorepo root;
 // both lists are empty when the root declares no workspaces.
-function discoverWorkspaces(root: string): { packages: WorkspacePackage[]; withoutConfig: WorkspaceDirectory[] } {
+function discoverWorkspaces(
+  root: string,
+  selectors: readonly string[] = [],
+  caller = process.cwd(),
+): {
+  packages: WorkspacePackage[];
+  withoutConfig: WorkspaceDirectory[];
+} {
+  const allowed = selectors.length ? workspaceBoundary(root) : undefined;
+  const directories = declaredWorkspaceDirectories(root, allowed);
+  const readWorkspace = (directory: string): WorkspaceDirectory => {
+    const manifestName = readJson(workspaceManifest(directory))?.name;
+    return { name: typeof manifestName === 'string' ? manifestName : path.relative(root, directory), directory };
+  };
+  const workspaces = allowed
+    ? scopedWorkspaceDirectories(root, selectors, caller, directories, allowed, readWorkspace)
+    : directories.map(readWorkspace);
   const packages: WorkspacePackage[] = [];
   const withoutConfig: WorkspaceDirectory[] = [];
-  for (const directory of declaredWorkspaceDirectories(root)) {
-    const manifestName = readJson(path.join(directory, 'package.json'))?.name;
-    const name = typeof manifestName === 'string' ? manifestName : path.relative(root, directory);
-    const config = projectConfig(directory);
-    if (config) packages.push({ name, directory, config });
-    else withoutConfig.push({ name, directory });
+  for (const workspace of workspaces) {
+    const config = projectConfig(workspace.directory, allowed);
+    if (config) packages.push({ ...workspace, config });
+    else withoutConfig.push(workspace);
   }
   return { packages, withoutConfig };
-}
-
-function isWithin(directory: string, filename: string): boolean {
-  const relative = path.relative(directory, filename);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
 function isPackageRoot(directory: string): boolean {
@@ -269,9 +320,16 @@ function coveringConfig(directory: string): string | undefined {
 
 function packagesByName(workspaceRoot: string, patterns: readonly string[]): Map<string, string> {
   const packages = new Map<string, string>();
-  for (const packageDirectory of packageDirectories(workspaceRoot, patterns)) {
-    const name = readJson(path.join(packageDirectory, 'package.json'))?.name;
-    if (typeof name === 'string') packages.set(name, packageDirectory);
+  const allowed = workspaceBoundary(workspaceRoot);
+  for (const directory of packageDirectories(workspaceRoot, patterns, undefined, allowed)) {
+    const manifest = workspaceManifest(directory);
+    if (!allowed(manifest) || !isFile(manifest)) continue;
+    try {
+      const name = readJson(manifest)?.name;
+      if (typeof name === 'string') packages.set(name, directory);
+    } catch {
+      // A sibling with an unreadable manifest cannot resolve an import by package name.
+    }
   }
   return packages;
 }
@@ -325,40 +383,6 @@ function workspaceSourceEntry(directory: string, subpath: string): string | unde
     }
   }
   return undefined;
-}
-
-function realDirectory(directory: string): string {
-  try {
-    return fs.realpathSync.native(directory);
-  } catch {
-    return path.resolve(directory);
-  }
-}
-
-// A selector is a package name or a path to its folder, relative to the working directory or to the
-// root.
-function selectWorkspaces<Workspace extends WorkspaceDirectory>(
-  packages: readonly Workspace[],
-  root: string,
-  selectors: readonly string[],
-  caller = process.cwd(),
-): readonly Workspace[] {
-  if (!selectors.length) return packages;
-  const chosen = new Set<Workspace>();
-  for (const selector of selectors) {
-    const resolvedCandidates = [path.resolve(caller, selector), path.resolve(root, selector)];
-    const candidates = new Set(resolvedCandidates);
-    const realCandidates = new Set(resolvedCandidates.map(realDirectory));
-    const matched = packages.filter(
-      ({ name, directory }) =>
-        name === selector || candidates.has(directory) || realCandidates.has(realDirectory(directory)),
-    );
-    if (!matched.length) {
-      throw new Error(`--workspace ${selector} matches no workspace package.`);
-    }
-    for (const entry of matched) chosen.add(entry);
-  }
-  return packages.filter((entry) => chosen.has(entry));
 }
 
 const implementationSource = /(?<!\.d)\.[cm]?[jt]sx?$/i;

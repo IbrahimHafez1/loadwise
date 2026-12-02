@@ -22,7 +22,7 @@ import { loadSettings } from '../../shared/config.js';
 import { annotateImpact, filterMinImpact, parseMinImpact } from '../../shared/reporting/impact-levels.js';
 import { printTerminalLine, terminalSafe } from '../../shared/system/terminal-safe.js';
 import { impactByRule } from '../../reliability/rule-ids.js';
-import { discoverWorkspaces, isWithin, selectWorkspaces } from '../../shared/workspaces.js';
+import { discoverWorkspaces, isWithin } from '../../shared/workspaces.js';
 import type { Finding } from '../../shared/types.js';
 import type {
   ContractCompare,
@@ -358,9 +358,8 @@ function contractScope(
   settings: LoadedSettings,
 ): (file: string) => boolean {
   if (!selectors.length) return (file) => !settings.isIgnored?.(cwd, file);
-  const { packages, withoutConfig } = discoverWorkspaces(cwd);
-  const selected = selectWorkspaces([...packages, ...withoutConfig], cwd, selectors, reportRoot);
-  const prefixes = selected.map(({ directory }) => {
+  const { packages, withoutConfig } = discoverWorkspaces(cwd, selectors, reportRoot);
+  const prefixes = [...packages, ...withoutConfig].map(({ directory }) => {
     const relative = path.relative(cwd, directory).split(path.sep).join('/');
     return relative ? relative + '/' : '';
   });

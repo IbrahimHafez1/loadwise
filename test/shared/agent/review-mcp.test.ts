@@ -192,6 +192,7 @@ test('MCP paginates the same workspace-scoped changed-line findings as the offli
     'packages/other/package.json': '{"name":"other"}',
     'packages/other/tsconfig.json': '{"include":["*.ts"]}',
     'packages/other/existing.ts': source,
+    'packages/broken/package.json': '{malformed unrelated workspace',
   });
   const outside = tempProject(context, { 'package.json': '{"name":"outside"}', 'tsconfig.json': '{}' });
   function git(...args: string[]) {
@@ -238,11 +239,20 @@ test('MCP paginates the same workspace-scoped changed-line findings as the offli
   const first = await send(call(3, 'loadwise_check', { ...scope, uncommitted: true }));
   assert.equal(first.isError, false, textOf(first, 0));
   const page: ReportPage = JSON.parse(textOf(first, 0));
-  assert.ok(page.nextOffset !== null && page.nextOffset > 0);
+  assert.ok(page.nextOffset !== null && page.nextOffset > 0, textOf(first, 0));
   const event = await readReport(first);
   const direct = spawnSync(
     process.execPath,
-    [packagePath('dist/bin/loadwise.js'), 'check', '--json', '--only', 'perf', '--uncommitted', '--workspace', 'app'],
+    [
+      packagePath('dist/bin/loadwise.js'),
+      'check',
+      '--json',
+      '--only',
+      'perf',
+      '--uncommitted',
+      '--workspace',
+      './packages/app',
+    ],
     { cwd: project, encoding: 'utf8', windowsHide: true },
   );
   assert.equal(direct.status, 1, direct.stderr);
@@ -270,11 +280,11 @@ test('MCP paginates the same workspace-scoped changed-line findings as the offli
 
 test('MCP rejects a declared workspace linked outside the configured project', async (context) => {
   const project = tempProject(context, { 'package.json': '{"workspaces":["linked"]}' });
-  const outside = tempProject(context, { 'package.json': '{"name":"outside"}', 'tsconfig.json': '{}' });
+  const outside = tempProject(context, { 'package.json': '{malformed outside workspace', 'tsconfig.json': '{}' });
   await fs.symlink(outside, path.join(project, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
   const [, reply] = await exchange(project, [
     request(1, 'initialize', { protocolVersion: '2025-11-25' }),
-    call(2, 'loadwise_check', { workspace: ['outside'] }),
+    call(2, 'loadwise_check', { workspace: ['linked'] }),
   ]);
   assert.ok(reply);
   const result = resultOf(reply);

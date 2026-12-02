@@ -238,15 +238,10 @@ async function workspaceArguments(directory: string, value: unknown): Promise<st
     new Set(value).size !== value.length
   )
     throw new Error('workspace must contain one or more distinct package names or paths.');
-  const { discoverWorkspaces, isWithin, selectWorkspaces } = await import('../workspaces.js');
+  const { discoverWorkspaces } = await import('../workspaces.js');
   const root = realTarget(directory);
-  const { packages, withoutConfig } = discoverWorkspaces(root);
-  const chosen = selectWorkspaces([...packages, ...withoutConfig], root, value, root);
-  return chosen.flatMap((entry) => {
-    const target = realTarget(entry.directory);
-    if (!isWithin(root, target)) throw new Error('Workspace packages must stay within the configured project.');
-    return optionArguments('--workspace', target);
-  });
+  const { packages, withoutConfig } = discoverWorkspaces(root, value, root);
+  return [...packages, ...withoutConfig].flatMap(({ directory }) => optionArguments('--workspace', directory));
 }
 
 async function freshReport(directory: string, args: ToolArguments, session: McpSession): Promise<ToolResult> {

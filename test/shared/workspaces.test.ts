@@ -76,6 +76,25 @@ function names(root: string) {
   return discoverWorkspaces(root).packages.map(({ name }) => name);
 }
 
+test('workspace paths read only the selected package manifest and still reject a malformed selected manifest', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    ...packageFiles('packages/app', 'app'),
+    'packages/broken/package.json': '{malformed manifest',
+    ...packageFiles('packages/other', 'other'),
+  });
+  const readFile = context.mock.method(fs, 'readFileSync');
+  assert.deepEqual(
+    discoverWorkspaces(root, ['./packages/app'], root).packages.map(({ name }) => name),
+    ['app'],
+  );
+  assert.deepEqual(
+    readFile.mock.calls.map(({ arguments: [filename] }) => path.relative(root, String(filename)).replaceAll('\\', '/')),
+    ['package.json', 'packages/app/package.json'],
+  );
+  assert.throws(() => discoverWorkspaces(root, ['./packages/broken'], root), /Invalid JSON in .*broken/);
+});
+
 function loadwise(root: string, ...args: string[]) {
   const run = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
