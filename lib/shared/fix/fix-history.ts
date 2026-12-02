@@ -11,6 +11,7 @@ import { realTarget } from '../system/real-target.js';
 import { pillars } from '../reporting/pillars.js';
 import { isRecord } from '../system/is-record.js';
 import { reversalProof } from './fix-reversal-proof.js';
+import { withReversalLock } from './reversal-lock.js';
 import type { ReversalProof } from './fix-reversal-proof.js';
 import type { FileUpdate } from '../types/fix-run.js';
 
@@ -214,20 +215,33 @@ function publishRecord(file: string, data: object, assertCurrent?: () => void): 
   }
 }
 
-function writeRecord(directory: string, filenameSuffix: string, data: object): string {
+function writeRecord(
+  directory: string,
+  filenameSuffix: string,
+  data: object,
+  commit?: (runId: string) => void,
+): string {
   const timestamp = new Date();
   // Same-millisecond decisions must replay in the order they were written.
   const sequence = process.hrtime.bigint().toString().padStart(20, '0');
   const id = [timestamp.getTime(), sequence, randomUUID()].join('-');
-  publishRecord(path.join(directory, id + filenameSuffix), { at: timestamp.toISOString(), ...data });
-  return id;
+  const publish = () => {
+    publishRecord(path.join(directory, id + filenameSuffix), {
+      at: timestamp.toISOString(),
+      ...data,
+      ...(commit && { reversalState: 'applying' }),
+    });
+    commit?.(id);
+    return id;
+  };
+  return commit ? withReversalLock(directory, id, publish) : publish();
 }
 
 function writeReceipt(
   history: HistoryStorage | undefined,
   directory: string,
   groups: ReceiptGroups,
-  reversal?: { proof: ReversalProof; state?: 'applying' },
+  reversal?: { proof: ReversalProof; commit?: (runId: string) => void },
 ): string | undefined {
   if (!history || !groups.applied.length) return;
   try {
@@ -238,13 +252,10 @@ function writeReceipt(
     for (const finding of groups.pendingReview) {
       if (finding.fix) finding.fix.changes = finding.fix.changes.filter(inProject);
     }
-    return writeRecord(history.directory, '.json', {
-      directory: path.resolve(directory),
-      ...groups,
-      ...(reversal && { reversal: reversal.proof, reversalState: reversal.state }),
-    });
+    const record = { directory: path.resolve(directory), ...groups, ...(reversal && { reversal: reversal.proof }) };
+    return writeRecord(history.directory, '.json', record, reversal?.commit);
   } catch (error) {
-    if (reversal) throw new Error('Could not save reversible fix history.', { cause: error });
+    if (reversal) throw error;
     console.error(
       'Fixes were applied, but Loadwise could not save their review history: ' +
         (error instanceof Error ? error.message : String(error)),
@@ -256,7 +267,7 @@ function recordBulk(
   directory: string,
   result: BulkFixResult,
   updates?: readonly FileUpdate[],
-  reversalState?: 'applying',
+  commit?: (runId: string) => void,
 ): string | undefined {
   const history = updates
     ? (storage(directory, false) ?? storage(directory, true, agentOnlySuffix))
@@ -273,7 +284,7 @@ function recordBulk(
       alreadyApplied: [],
       failed: [],
     },
-    updates && { proof: reversalProof(directory, updates), state: reversalState },
+    updates && { proof: reversalProof(directory, updates), commit },
   );
 }
 
@@ -341,14 +352,22 @@ function readReceipt(directory: string, name: string): HistoryRecord {
   }
 }
 
-function readReversalReceipt(directory: string, runId: string) {
+function locateReversal(directory: string, runId: string) {
   const filename = runId + '.json';
   if (!runFile.test(filename)) throw new Error('Invalid fix run ID. Use the ID printed when the fix was recorded.');
   const matches = readableHistory(directory).filter(({ directory: recordsDirectory }) =>
     fs.lstatSync(path.join(recordsDirectory, filename), { throwIfNoEntry: false }),
   );
   if (matches.length !== 1) throw new Error('No unique matching fix receipt in this project: ' + runId);
-  const recordsDirectory = matches[0].directory;
+  return { filename, recordsDirectory: matches[0].directory };
+}
+
+function withReversalReceiptLock<Result>(directory: string, runId: string, run: () => Result): Result {
+  return withReversalLock(locateReversal(directory, runId).recordsDirectory, runId, run);
+}
+
+function readReversalReceipt(directory: string, runId: string) {
+  const { filename, recordsDirectory } = locateReversal(directory, runId);
   const receipt = readReceipt(recordsDirectory, filename);
   if (
     typeof receipt.directory !== 'string' ||
@@ -471,6 +490,7 @@ export {
   enableHistory,
   recordBulk,
   readReversalReceipt,
+  withReversalReceiptLock,
   checkerHistory,
   historyReport,
   saveReviewOutcomes,

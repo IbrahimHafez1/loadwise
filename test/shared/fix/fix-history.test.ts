@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -148,6 +149,10 @@ test('a recorded apply has private recovery evidence before the first project fi
       const [receipt] = fs.readdirSync(directory).filter((name) => name.endsWith('.json'));
       assert.ok(receipt, 'The recovery receipt must already be published');
       assert.equal(JSON.parse(fs.readFileSync(path.join(directory, receipt), 'utf8')).reversalState, 'applying');
+      if (fs.readFileSync(existing, 'utf8') === 'original\n') {
+        const runId = receipt.slice(0, -'.json'.length);
+        assert.throws(() => runReverse({ directory: root, runId, apply: true, json: true }), /already in progress/);
+      }
     }
     rename(source, destination);
   });
@@ -158,6 +163,46 @@ test('a recorded apply has private recovery evidence before the first project fi
     JSON.parse(fs.readFileSync(path.join(directory, result.reversalId + '.json'), 'utf8')).reversalState,
     'applied',
   );
+});
+
+test('a competing reversal must wait until the active run commits and releases its claim', (context) => {
+  const root = tempDirectory(context, 'loadwise-reversal-claim-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  const first = path.join(root, 'first.txt');
+  const second = path.join(root, 'second.txt');
+  for (const file of [first, second]) fs.writeFileSync(file, 'updated');
+  const directory = enableHistory(root);
+  const result = {
+    applied: [{ id: 'test', ruleId: 'test-rule', message: 'Captured edits' }],
+    manual: [],
+    pendingReview: [],
+  };
+  const reversalId = recordBulk(
+    root,
+    result,
+    [first, second].map((file) => ({ file, before: 'original', after: 'updated' })),
+  );
+  assert.ok(reversalId);
+  const exited = spawnSync(process.execPath, ['-e', '']);
+  assert.equal(exited.status, 0);
+  const stale = path.join(directory, `${reversalId}.reversal-${exited.pid}-${randomUUID()}.lock`);
+  fs.writeFileSync(stale, '');
+  const reverse = () => runReverse({ directory: root, runId: reversalId, apply: true, json: true });
+  const rename = fs.renameSync;
+  let competitorChecked = false;
+  context.mock.method(fs, 'renameSync', (source: string, destination: string) => {
+    rename(source, destination);
+    if (destination === first && !competitorChecked) {
+      competitorChecked = true;
+      assert.throws(reverse, /already in progress/);
+      assert.equal(fs.readFileSync(second, 'utf8'), 'updated');
+    }
+  });
+  assert.equal(reverse(), 0);
+  assert.equal(competitorChecked, true);
+  assert.deepEqual(fs.readdirSync(directory), [reversalId + '.json']);
+  for (const file of [first, second]) assert.equal(fs.readFileSync(file, 'utf8'), 'original');
+  assert.throws(reverse, /already been reversed/);
 });
 
 for (const state of ['applying', 'reversing']) {

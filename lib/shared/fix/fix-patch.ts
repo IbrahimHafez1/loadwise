@@ -14,6 +14,14 @@ function stageText(root: string, name: string, text: string | undefined): void {
   fs.writeFileSync(file, text, { flag: 'wx' });
 }
 
+function gitPatchEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_ATTR_NOSYSTEM: '1' };
+  for (const name of Object.keys(env)) {
+    if (name.toUpperCase() === 'GIT_DIFF_OPTS') delete env[name];
+  }
+  return env;
+}
+
 function renderFixPatch(updates: readonly ProjectEdit[], directory: string): Buffer {
   if (!updates.length) return Buffer.alloc(0);
   const root = realTarget(directory);
@@ -53,7 +61,7 @@ function renderFixPatch(updates: readonly ProjectEdit[], directory: string): Buf
         'a',
         'b',
       ],
-      { cwd: scratch, env: { ...process.env, GIT_ATTR_NOSYSTEM: '1' }, windowsHide: true, maxBuffer: patchOutputLimit },
+      { cwd: scratch, env: gitPatchEnvironment(), windowsHide: true, maxBuffer: patchOutputLimit },
     );
     if (generated.error) throw new Error('Could not generate a Git patch: ' + generated.error.message);
     if (generated.status !== 0 && generated.status !== 1)

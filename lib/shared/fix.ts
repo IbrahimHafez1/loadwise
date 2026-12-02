@@ -16,6 +16,7 @@ import { attachRecipeFixes } from './fix/fix-recipes.js';
 import { readReversalReceipt, recordBulk } from './fix/fix-history.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
 import { hunkRange, writeFixes } from './fix/fix-convergence.js';
+import { writeFixUpdates } from './fix/project-file-access.js';
 import { stylePatchLine } from './system/terminal-style.js';
 import { printTerminalLine, terminalSafe } from './system/terminal-safe.js';
 import { optionArguments, quoteArgument } from './system/shell-argument.js';
@@ -311,17 +312,18 @@ function applyBulkFixes(
     verifyTypes,
     dryRun,
     validateUpdates: guard?.validateUpdates,
-    prepareCommit: recordReversal
+    commitUpdates: recordReversal
       ? (applied, updates) => {
           reversalId = recordBulk(
             directory,
             { applied, manual, pendingReview: includeReview ? [] : review },
             updates,
-            'applying',
+            (runId) => {
+              const receipt = readReversalReceipt(directory, runId);
+              writeFixUpdates(updates, () => receipt.setState('applied'));
+            },
           );
           if (!reversalId) throw new Error('Could not save reversible fix history.');
-          const receipt = readReversalReceipt(directory, reversalId);
-          return () => receipt.setState('applied');
         }
       : undefined,
   });

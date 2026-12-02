@@ -148,11 +148,15 @@ test('patch context and new-file bytes ignore Git display and global attributes 
   execFileSync('git', ['config', '--file', config, 'diff.context', '0']);
   execFileSync('git', ['config', '--file', config, 'core.attributesFile', attributes]);
   const previousConfig = process.env.GIT_CONFIG_GLOBAL;
+  const previousDiffOpts = process.env.GIT_DIFF_OPTS;
   context.after(() => {
     if (previousConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
     else process.env.GIT_CONFIG_GLOBAL = previousConfig;
+    if (previousDiffOpts === undefined) delete process.env.GIT_DIFF_OPTS;
+    else process.env.GIT_DIFF_OPTS = previousDiffOpts;
   });
   process.env.GIT_CONFIG_GLOBAL = config;
+  process.env.GIT_DIFF_OPTS = '--unified=0';
   const existing = path.join(directory, 'existing.txt');
   const generated = path.join(directory, 'generated.txt');
   const before = 'first\nsecond\nthird\n';

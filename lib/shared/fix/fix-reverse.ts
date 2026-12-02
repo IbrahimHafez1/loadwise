@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { realTarget } from '../system/real-target.js';
 import { terminalSafe } from '../system/terminal-safe.js';
-import { readReversalReceipt } from './fix-history.js';
+import { readReversalReceipt, withReversalReceiptLock } from './fix-history.js';
 import { renderFixPatch } from './fix-patch.js';
 import { reverseTarget } from './fix-reversal-proof.js';
 import { writeFixUpdates } from './project-file-access.js';
@@ -13,8 +13,7 @@ interface ReverseFixOptions {
   json: boolean;
 }
 
-function runReverse({ directory, runId, apply, json }: ReverseFixOptions): number {
-  const root = realTarget(directory);
+function executeReverse(root: string, { runId, apply, json }: ReverseFixOptions): number {
   const receipt = readReversalReceipt(root, runId);
   const recovering = receipt.state === 'applying' || receipt.state === 'reversing';
   const updates = reverseTarget(root, receipt.proof, recovering);
@@ -34,6 +33,12 @@ function runReverse({ directory, runId, apply, json }: ReverseFixOptions): numbe
     if (patch) process.stdout.write(terminalSafe(patch));
   }
   return 0;
+}
+
+function runReverse(options: ReverseFixOptions): number {
+  const root = realTarget(options.directory);
+  const run = () => executeReverse(root, options);
+  return options.apply ? withReversalReceiptLock(root, options.runId, run) : run();
 }
 
 export { runReverse };
