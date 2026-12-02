@@ -42,6 +42,80 @@ function finding(file: string, line: number, before: string, after: string): Fix
   };
 }
 
+test('configured resource budgets require selecting each fix by ID', (context) => {
+  const outputRule = 'llm-call-without-max-tokens';
+  const timeoutRule = 'pool-without-connection-timeout';
+  const files = {
+    'package.json': '{"type":"module","dependencies":{"openai":"1.0.0","pg":"1.0.0"}}',
+    'tsconfig.json': '{"compilerOptions":{"module":"NodeNext","target":"ES2022","types":[]},"include":["*.ts"]}',
+    'node_modules/openai/package.json': '{"name":"openai","type":"module","types":"index.d.ts"}',
+    'node_modules/openai/index.d.ts':
+      'export class Responses { create(options: { model: string; max_output_tokens?: number }): Promise<unknown>; }\n' +
+      'export default class OpenAI { responses: Responses; }',
+    'node_modules/pg/package.json': '{"name":"pg","types":"index.d.ts"}',
+    'node_modules/pg/index.d.ts':
+      'export class Pool { constructor(config: { max?: number; connectionTimeoutMillis?: number }); }',
+    'loadwise.config.json': JSON.stringify({
+      rules: {
+        [outputRule]: { level: 'warn', options: { maxOutputTokens: 123 } },
+        [timeoutRule]: { level: 'warn', options: { connectionTimeoutMillis: 2500 } },
+      },
+    }),
+    'service.ts': [
+      "import OpenAI from 'openai';",
+      "import { Pool } from 'pg';",
+      "export const summary = new OpenAI().responses.create({ model: 'm' });",
+      'new Pool({ max: 2 });',
+      '',
+    ].join('\n'),
+  };
+  const { run, read } = project(context, files);
+  const args = [
+    'fix',
+    '--only',
+    'perf,rel',
+    '--rule',
+    outputRule,
+    '--rule',
+    timeoutRule,
+    '--no-comments',
+    '--no-format',
+  ];
+
+  const bulk = run(...args, '--all', '--json');
+  assert.equal(bulk.status, 0, bulk.stderr);
+  assert.equal(read('service.ts'), files['service.ts']);
+  const { applied, pendingReview }: { applied: Finding[]; pendingReview: Finding[] } = JSON.parse(bulk.stdout);
+  assert.deepEqual(applied, []);
+  assert.deepEqual(pendingReview.map(({ ruleId }) => ruleId).sort(), [outputRule, timeoutRule], bulk.stdout);
+  assert.ok(pendingReview.every(({ fix }) => fix?.requiresReview && fix.requiresExplicitSelection));
+  const expectedEdits = [
+    [outputRule, [/max_output_tokens: 123/, /connectionTimeoutMillis/]],
+    [timeoutRule, [/connectionTimeoutMillis: 2500/, /max_output_tokens/]],
+  ] as const;
+  for (const [ruleId, [expected, untouched]] of expectedEdits) {
+    const finding = pendingReview.find((entry) => entry.ruleId === ruleId);
+    assert.ok(finding);
+    const selected = project(context, files);
+    const apply = selected.run(...args, '--id', finding.id, '--json');
+    assert.equal(apply.status, 0, apply.stderr);
+    assert.deepEqual(
+      JSON.parse(apply.stdout).applied.map((finding: Finding) => finding.ruleId),
+      [ruleId],
+    );
+    const after = selected.read('service.ts');
+    assert.match(after, expected);
+    assert.doesNotMatch(after, untouched);
+    const rescan = selected.run(...args, '--all', '--json');
+    assert.equal(rescan.status, 0, rescan.stderr);
+    assert.deepEqual(
+      JSON.parse(rescan.stdout).pendingReview.map((finding: Finding) => finding.ruleId),
+      [ruleId === outputRule ? timeoutRule : outputRule],
+    );
+    assert.equal(selected.read('service.ts'), after);
+  }
+});
+
 test('patch export requires stdout to be redirected away from a terminal', async (context) => {
   const stdout = process.stdout;
   const previous = Object.getOwnPropertyDescriptor(stdout, 'isTTY');

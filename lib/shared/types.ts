@@ -20,6 +20,8 @@ export interface FindingFix {
   changes: FixChange[];
   note?: string;
   requiresReview?: boolean;
+  /** The bulk fix command leaves this edit pending until the finding is selected by ID. */
+  requiresExplicitSelection?: boolean;
   comment?: string;
 }
 
@@ -81,6 +83,7 @@ export interface FixResult {
   targets?: FileTarget[];
   note?: string;
   requiresReview?: boolean;
+  requiresExplicitSelection?: boolean;
   omitWhyComment?: boolean;
   comment?: string;
   separateEdits?: boolean;

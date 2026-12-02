@@ -44,7 +44,7 @@ function tokenBudget({ finding, node, sourceFile, text }: SiteFixInput): FixResu
   return {
     edits: [addProperty(options, `${preview.key}: ${preview.budget}`, text)],
     note: 'Uses the project’s explicit token budget. Review the feature’s truncation behavior before applying it.',
-    requiresReview: true,
+    requiresExplicitSelection: true,
   };
 }
 

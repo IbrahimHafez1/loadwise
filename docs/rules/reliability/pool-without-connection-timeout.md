@@ -22,6 +22,8 @@ The preview requires a constructor declaration that accepts the configured numbe
 
 Set `connectionTimeoutMillis` to your timeout in milliseconds to enable a review-only edit. The accepted range is 1 to 2,147,483,647, and the option has no default.
 
+Preview the individual edit with `loadwise fix rel --id <id> --dry-run`. Apply it with `loadwise fix rel --id <id>` after review.
+
 ```json
 {
   "rules": { "pool-without-connection-timeout": { "level": "warn", "options": { "connectionTimeoutMillis": 2500 } } }
