@@ -135,7 +135,7 @@ test('tracked prefilter pathspecs stay bounded for an ambiguous glob without inc
   assert.deepEqual(inventory.files, [kept]);
   assert.ok(inventory.exclusions && inventory.exclusions.size < ignoredCount);
   const hits = searchTrackedText(directory, 'sample', inventory.exclusions);
-  assert.ok(hits?.has(kept));
+  assert.ok(hits);
   assert.deepEqual(
     inventory.files.filter((file) => hits.has(file)),
     [kept],
