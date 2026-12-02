@@ -36,6 +36,33 @@ test('discarded-signature-verification-result flags only standalone synchronous 
   }
 });
 
+test('discarded-signature-verification-result requires the Node crypto module function', () => {
+  const source = [
+    "import defaultCrypto, { subtle } from 'node:crypto';",
+    "import * as namespaceCrypto from 'crypto';",
+    "const requiredCrypto = require('node:crypto');",
+    "const { verify: requireVerify, subtle: requiredSubtle } = require('crypto');",
+    'declare const body: Uint8Array, key: string, signature: Uint8Array, webKey: CryptoKey;',
+    "subtle.verify('HMAC', webKey, signature, body);",
+    "defaultCrypto.subtle.verify('HMAC', webKey, signature, body);",
+    "namespaceCrypto.subtle.verify('HMAC', webKey, signature, body);",
+    "requiredCrypto.subtle.verify('HMAC', webKey, signature, body);",
+    "requiredSubtle.verify('HMAC', webKey, signature, body);",
+    "require('node:crypto').subtle.verify('HMAC', webKey, signature, body);",
+    "defaultCrypto.verify('sha256', body, key, signature);",
+    "requiredCrypto.verify('sha256', body, key, signature);",
+    "requireVerify('sha256', body, key, signature);",
+    "require('crypto').verify('sha256', body, key, signature);",
+    'function local(require: (id: string) => { verify(...args: unknown[]): Promise<boolean> }) {',
+    "  require('crypto').verify('sha256', body, key, signature);",
+    '}',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source, {});
+  for (const findings of [typed, untyped]) {
+    assert.deepEqual(lines(findings, 'discarded-signature-verification-result'), [12, 13, 14, 15]);
+  }
+});
+
 test('secret-compared-non-constant-time reports digests and secret-named values compared with request input', () => {
   const source = [
     "import express from 'express';",
