@@ -160,6 +160,13 @@ function isHookMode(mode: string): mode is HookMode {
   return hookModes.some((candidate) => candidate === mode);
 }
 
+function isSharedWorktreeHook(gitRoot: string, resolvedHook: string): boolean {
+  const commonDir = path.resolve(gitRoot, gitOutput(gitRoot, ['rev-parse', '--git-common-dir']));
+  if (path.relative(path.join(commonDir, 'hooks', 'pre-commit'), resolvedHook)) return false;
+  const gitDir = path.resolve(gitRoot, gitOutput(gitRoot, ['rev-parse', '--git-dir']));
+  return path.relative(commonDir, gitDir) !== '';
+}
+
 function installHook(projectRoot: string, mode: string): HookInstallResult {
   if (!isHookMode(mode)) throw new Error('--hook must be block, warn or off.');
   const resolvedProject = realTarget(path.resolve(projectRoot));
@@ -171,6 +178,13 @@ function installHook(projectRoot: string, mode: string): HookInstallResult {
   const resolvedHook = realTarget(filename);
   const relHook = path.relative(gitRoot, resolvedHook);
   if (!relHook || relHook === '..' || relHook.startsWith('..' + path.sep) || path.isAbsolute(relHook)) {
+    if (isSharedWorktreeHook(gitRoot, resolvedHook)) {
+      throw new Error(
+        'This Git hook is shared with other worktrees. To update the shared hook, rerun this command in the corresponding project in the primary checkout. ' +
+          'For a checkout-local hook, first enable worktree-specific configuration as described in "git help worktree". Then run this in the linked checkout and retry:\n' +
+          '  git config --worktree core.hooksPath .loadwise-hooks',
+      );
+    }
     throw new Error(`Refusing to write git hook outside repository root: ${filename}`);
   }
   const existing = readIfPresent(filename);

@@ -80,6 +80,57 @@ test('.husky takes precedence and core.hooksPath is honoured', (context) => {
   assert.ok(fs.readFileSync(path.join(custom.root, 'custom-hooks', 'pre-commit'), 'utf8').includes(blockMarker));
 });
 
+test('linked checkout explains the shared default hook and accepts an explicitly local path', (context) => {
+  const { root, hookFile } = repository(context);
+  const linked = tempDirectory(context, 'loadwise-linked-hook-');
+  const git = (cwd: string, ...args: string[]) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git(root, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '--allow-empty', '-qm', 'base');
+  git(root, 'worktree', 'add', '--detach', linked);
+  const install = () =>
+    spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'block'], { cwd: linked, encoding: 'utf8' });
+
+  const shared = install();
+  assert.equal(shared.status, 2);
+  assert.match(shared.stderr, /shared.*other worktrees/i);
+  assert.match(shared.stderr, /primary checkout/i);
+  assert.match(shared.stderr, /git config --worktree core\.hooksPath \.loadwise-hooks/);
+  assert.equal(fs.existsSync(hookFile), false);
+
+  const outsideFolder = tempDirectory(context, 'loadwise-external-hooks-');
+  git(root, 'config', 'core.hooksPath', outsideFolder);
+  const outside = install();
+  assert.equal(outside.status, 2);
+  assert.match(outside.stderr, /Refusing to write git hook outside repository root/);
+  assert.doesNotMatch(outside.stderr, /shared.*other worktrees/i);
+  assert.equal(fs.existsSync(path.join(outsideFolder, 'pre-commit')), false);
+
+  git(root, 'config', '--unset', 'core.hooksPath');
+  git(root, 'config', 'extensions.worktreeConfig', 'true');
+  git(linked, 'config', '--worktree', 'core.hooksPath', '.loadwise-hooks');
+  const local = install();
+  assert.equal(local.status, 0, local.stderr);
+  assert.match(fs.readFileSync(path.join(linked, '.loadwise-hooks', 'pre-commit'), 'utf8'), /loadwise check --staged/);
+  assert.equal(fs.existsSync(hookFile), false);
+});
+
+test('a primary checkout with a separate Git directory keeps the outside-root refusal', (context) => {
+  const checkout = tempDirectory(context, 'loadwise-separate-checkout-');
+  const gitDir = tempDirectory(context, 'loadwise-separate-gitdir-');
+  const setup = spawnSync('git', ['init', '-q', '--separate-git-dir', gitDir, checkout], { encoding: 'utf8' });
+  assert.equal(setup.status, 0, setup.stderr);
+  const result = spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'warn'], {
+    cwd: checkout,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Refusing to write git hook outside repository root/);
+  assert.doesNotMatch(result.stderr, /shared.*other worktrees/i);
+  assert.equal(fs.existsSync(path.join(gitDir, 'hooks', 'pre-commit')), false);
+});
+
 test('lefthook is not edited; the command to add is printed', (context) => {
   const { root, installHook, hookFile } = repository(context);
   fs.writeFileSync(path.join(root, 'lefthook.yml'), 'pre-commit:\n  commands: {}\n');
