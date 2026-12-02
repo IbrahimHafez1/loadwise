@@ -189,3 +189,67 @@ test('one-hop findings stay quiet for paged methods, bounded queries and unretur
     [],
   );
 });
+
+test('follows Mongoose query modifiers like .session() before .limit() or .exec()', () => {
+  const mongooseFiles = {
+    ...files,
+    'node_modules/mongoose/index.d.ts': `export declare class Query<T> {
+      session(s: unknown): this;
+      where(filter: string | object): this;
+      equals(v: unknown): this;
+      setOptions(options: object): this;
+      collation(opts: object): this;
+      limit(n: number): this;
+      exec(): Promise<T>;
+    }
+    export declare class Model<T> { find(filter?: object): Query<T[]>; }`,
+  };
+  const mongooseHeader = `import { Controller, Get } from '@nestjs/common';
+import type { Model } from 'mongoose';
+declare const UserModel: Model<{ id: number }>;
+`;
+  const findingsOf = (chain: string) =>
+    lint(
+      `${mongooseHeader}@Controller() export class Users {
+  @Get('all') all(tx: unknown) {
+    return ${chain};
+  }
+}`,
+      mongooseFiles,
+    ).filter((finding: Finding) => finding.ruleId === RULE_ID);
+  assert.deepEqual(findingsOf('UserModel.find().session(tx).collation({ locale: "en" }).limit(50).exec()'), []);
+  assert.deepEqual(findingsOf("UserModel.find().where({ _id: '507f1f77bcf86cd799439011' }).exec()"), []);
+  assert.deepEqual(findingsOf('UserModel.find().setOptions({ limit: 50 }).exec()'), []);
+  assert.deepEqual(
+    findingsOf(
+      "UserModel.find().where({ _id: { $in: ['507f1f77bcf86cd799439011', '507f1f77bcf86cd799439012'] } }).exec()",
+    ),
+    [],
+  );
+  const uncappedList = lint(
+    `${mongooseHeader}@Controller() export class Users {
+  @Get('all') all(@Body() body: { ids: string[] }) {
+    return UserModel.find().where({ _id: { $in: body.ids } }).exec();
+  }
+}`.replace('Controller, Get', 'Controller, Get, Body'),
+    {
+      ...mongooseFiles,
+      'node_modules/@nestjs/common/index.d.ts': `${files['node_modules/@nestjs/common/index.d.ts']}
+    export declare function Body(): ParameterDecorator;`,
+    },
+  ).filter((finding: Finding) => finding.ruleId === RULE_ID);
+  assert.equal(uncappedList.length, 1);
+  assert.equal(lineOf(uncappedList[0]), mongooseHeader.split('\n').length + 2, 'the finding sits on the find() call');
+  assert.deepEqual(
+    findingsOf(
+      "UserModel.find().where({ _id: { $in: ids } }).where({ _id: { $in: ['507f1f77bcf86cd799439011'] } }).exec()",
+    ),
+    [],
+  );
+  assert.equal(findingsOf('UserModel.find().where({ active: true }).exec()').length, 1);
+  assert.equal(findingsOf('UserModel.find().setOptions({ lean: true }).exec()').length, 1);
+
+  const unbounded = findingsOf('UserModel.find().session(tx).exec()');
+  assert.equal(unbounded.length, 1);
+  assert.equal(lineOf(unbounded[0]), mongooseHeader.split('\n').length + 2, 'the finding sits on the find() call');
+});

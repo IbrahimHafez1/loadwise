@@ -37,6 +37,8 @@ export interface LoadedConfig {
  */
 export interface LoadwiseSettings {
   filename: string | undefined;
+  /** The folder of the loaded config, the base its override globs match against. */
+  directory: string | undefined;
   /**
    * Lets a checker leave ignored files out of its scan; undefined when the config ignores nothing.
    */

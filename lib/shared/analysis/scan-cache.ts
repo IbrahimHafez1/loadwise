@@ -280,6 +280,41 @@ function fileHash(absolute: string, existingStat?: fs.Stats, namedConfig = false
   }
 }
 
+type ConfigEntry = { entry?: string; unfingerprintable?: true };
+
+function configFileEntry(candidate: string): ConfigEntry {
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(candidate, { throwIfNoEntry: false });
+  } catch {
+    // An inaccessible config cannot be fingerprinted, so bypass the cache.
+    return { unfingerprintable: true };
+  }
+  if (!stat?.isFile()) return {};
+  // Pass the statSync result (which follows symlinks) so symlinked configs hash target contents.
+  const hash = fileHash(candidate, stat);
+  if (!hash || hash === 'missing') return { unfingerprintable: true };
+  return { entry: `${candidate} ${hash}` };
+}
+
+function directoryConfigFingerprint(directory: string, stopAt: string): string | undefined {
+  const entries: string[] = [];
+  let current = path.resolve(directory);
+  const boundary = path.resolve(stopAt);
+  while (true) {
+    for (const configName of ['loadwise-baseline.json', 'loadwise.config.json']) {
+      const result = configFileEntry(path.join(current, configName));
+      if (result.unfingerprintable) return undefined;
+      if (result.entry) entries.push(result.entry);
+    }
+    if (current === boundary) break;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return entries.join(' ');
+}
+
 function cacheKey(args: readonly string[], cwd: string): string | undefined {
   const directory = path.resolve(cwd);
   if (launchFingerprints && !launchFingerprints.has(directory)) {
@@ -310,12 +345,21 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
     if (stat?.isDirectory() && !inputs.coversWorkspaces(absolute)) return undefined;
     const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
     const namedProject = flag === '-p' || flag === '--project';
-    namedFiles.push(stat?.isFile() ? (fileHash(absolute, stat, namedProject) ?? '') : '');
-    // A selected subproject may read an ignored config or baseline beside its tsconfig.
-    const projectDirectory = stat?.isDirectory() ? absolute : stat?.isFile() ? path.dirname(absolute) : undefined;
-    if (projectDirectory && projectDirectory !== directory) {
-      for (const name of loadwiseConfigNames)
-        namedFiles.push(projectConfigHash(path.join(projectDirectory, name)) ?? '');
+    if (stat?.isFile() || (namedProject && stat?.isSymbolicLink())) {
+      namedFiles.push(fileHash(absolute, stat, namedProject) ?? '');
+      // A selected subproject may read an ignored config or baseline beside its tsconfig.
+      const projectDirectory = path.dirname(absolute);
+      if (stat?.isFile() && projectDirectory !== directory) {
+        const fingerprint = directoryConfigFingerprint(projectDirectory, directory);
+        if (fingerprint === undefined) return undefined;
+        namedFiles.push(fingerprint);
+      }
+    } else if (stat?.isDirectory()) {
+      const fingerprint = directoryConfigFingerprint(absolute, directory);
+      if (fingerprint === undefined) return undefined;
+      namedFiles.push(fingerprint);
+    } else {
+      namedFiles.push('');
     }
   }
   const parts = [formatVersion, loadwiseFingerprint(), directory, args, namedFiles, environment, inputs.fingerprint];

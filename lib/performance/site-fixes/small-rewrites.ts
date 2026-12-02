@@ -1,6 +1,15 @@
 import { ts, textOf, replaceNode, calleeCall, requireReview } from './helpers.js';
+import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { awaitedResult, outsideWrappers } from '../query-loops/query-results.js';
-import type { BinaryExpression, CallExpression, Expression, Node } from 'typescript';
+import type {
+  BinaryExpression,
+  BindingName,
+  CallExpression,
+  Expression,
+  ImportClause,
+  Node,
+  Statement,
+} from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
 
 // --- json-roundtrip-clone ---
@@ -9,26 +18,181 @@ function isJsonCall(node: Node, methodName: string): node is CallExpression {
   if (!ts.isCallExpression(node) || ts.isOptionalChain(node)) return false;
   const callee = ts.skipOuterExpressions(node.expression);
   return (
-    ts.isPropertyAccessExpression(callee) &&
-    callee.name.text === methodName &&
+    staticMemberName(callee) === methodName &&
+    (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
     ts.isIdentifier(callee.expression) &&
     callee.expression.text === 'JSON'
   );
+}
+
+function bindingHasName(binding: BindingName, name: string): boolean {
+  if (ts.isIdentifier(binding)) return binding.text === name;
+  return binding.elements.some((element) => ts.isBindingElement(element) && bindingHasName(element.name, name));
+}
+
+function declaresName(statement: Statement, name: string): boolean {
+  if (ts.isVariableStatement(statement)) {
+    return statement.declarationList.declarations.some((decl) => bindingHasName(decl.name, name));
+  }
+  if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) return statement.name?.text === name;
+  if (ts.isImportDeclaration(statement) && statement.importClause) return stmtHasBinding(statement.importClause, name);
+  return false;
+}
+
+function scopeDeclaresName(scope: Node, name: string): boolean {
+  if (ts.isFunctionLike(scope)) {
+    if (scope.parameters.some((param) => bindingHasName(param.name, name))) return true;
+    return (ts.isFunctionDeclaration(scope) || ts.isFunctionExpression(scope)) && scope.name?.text === name;
+  }
+  if (ts.isCatchClause(scope)) {
+    return Boolean(scope.variableDeclaration && bindingHasName(scope.variableDeclaration.name, name));
+  }
+  if (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) {
+    const { initializer } = scope;
+    return Boolean(
+      initializer &&
+      ts.isVariableDeclarationList(initializer) &&
+      initializer.declarations.some((declaration) => bindingHasName(declaration.name, name)),
+    );
+  }
+  if (ts.isBlock(scope) || ts.isSourceFile(scope)) return scope.statements.some((st) => declaresName(st, name));
+  if (ts.isCaseBlock(scope)) {
+    return scope.clauses.some((clause) => clause.statements.some((st) => declaresName(st, name)));
+  }
+  return false;
+}
+
+function isIdentifierShadowed(node: Node, name: string): boolean {
+  for (let current: Node | undefined = node.parent; current; current = current.parent) {
+    if (scopeDeclaresName(current, name)) return true;
+  }
+  return false;
+}
+
+function stmtHasBinding(clause: ImportClause, name: string): boolean {
+  if (clause.name?.text === name) return true;
+  if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+    return clause.namedBindings.elements.some((element) => element.name.text === name);
+  }
+  return Boolean(
+    clause.namedBindings && ts.isNamespaceImport(clause.namedBindings) && clause.namedBindings.name.text === name,
+  );
+}
+
+function countIdentifierUses(scope: Node, name: string): number {
+  let count = 0;
+  (function visit(current: Node): void {
+    if (ts.isIdentifier(current) && current.text === name) count++;
+    ts.forEachChild(current, visit);
+  })(scope);
+  return count;
+}
+
+function hasSideEffectBefore(statement: Statement, target: CallExpression): boolean {
+  let found = false;
+  (function visit(node: Node): void {
+    if (found || node.pos >= target.pos) return;
+    if (node.end <= target.pos) {
+      if (
+        ts.isCallExpression(node) ||
+        ts.isNewExpression(node) ||
+        ts.isDeleteExpression(node) ||
+        ts.isAwaitExpression(node) ||
+        ts.isYieldExpression(node) ||
+        ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+          (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) ||
+        (ts.isBinaryExpression(node) &&
+          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
+      ) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  })(statement);
+  return found;
+}
+
+// The two-step rewrite moves the stringified argument into the parse call, so the parse must run whenever its statement does.
+function runsUnconditionally(parse: CallExpression, statement: Statement): boolean {
+  let child: Node = parse;
+  for (let current: Node = parse.parent; current !== statement; child = current, current = current.parent) {
+    if (ts.isFunctionLike(current)) return false;
+    if (ts.isConditionalExpression(current) && current.condition !== child) return false;
+    if (ts.isOptionalChain(current) && ts.isCallExpression(current) && current.expression !== child) return false;
+    if (ts.isOptionalChain(current) && ts.isElementAccessExpression(current) && current.argumentExpression === child)
+      return false;
+    if (
+      ts.isBinaryExpression(current) &&
+      current.right === child &&
+      (current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+        current.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+        current.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    )
+      return false;
+  }
+  return true;
+}
+
+function twoStepStringify(
+  parse: CallExpression,
+  arg: Expression,
+): { statement: Statement; value: Expression } | undefined {
+  if (!ts.isIdentifier(arg)) return;
+  const parseStatement = ts.findAncestor(parse, ts.isStatement);
+  if (!parseStatement || (!ts.isBlock(parseStatement.parent) && !ts.isSourceFile(parseStatement.parent))) return;
+  const siblings = parseStatement.parent.statements;
+  const index = siblings.indexOf(parseStatement);
+  if (index <= 0) return;
+  const previous = siblings[index - 1];
+  if (!ts.isVariableStatement(previous) || !(previous.declarationList.flags & ts.NodeFlags.Const)) return;
+  if (previous.declarationList.declarations.length !== 1) return;
+  const [declaration] = previous.declarationList.declarations;
+  if (!ts.isIdentifier(declaration.name) || declaration.name.text !== arg.text || !declaration.initializer) return;
+  const stringify = ts.skipOuterExpressions(declaration.initializer);
+  if (!isJsonCall(stringify, 'stringify') || stringify.arguments.length !== 1) return;
+  const [value] = stringify.arguments;
+  if (ts.isSpreadElement(value)) return;
+  if (countIdentifierUses(parseStatement.parent, arg.text) !== 2) return;
+  if (hasSideEffectBefore(parseStatement, parse)) return;
+  // A loop header re-evaluates the parse, and with it the moved stringify argument, on every iteration. A for-in/of header
+  // can also declare a binding that shadows the moved argument.
+  if (
+    ts.isWhileStatement(parseStatement) ||
+    ts.isDoStatement(parseStatement) ||
+    ts.isForStatement(parseStatement) ||
+    ts.isForInStatement(parseStatement) ||
+    ts.isForOfStatement(parseStatement)
+  )
+    return;
+  if (!runsUnconditionally(parse, parseStatement)) return;
+  return { statement: previous, value };
 }
 
 function jsonCloneFix({ node }: SiteFixInput): FixResult | undefined {
   if (!node) return;
   const parse = ts.findAncestor(node, (current): current is CallExpression => isJsonCall(current, 'parse'));
   if (!parse || parse.arguments.length !== 1) return;
-  const stringify = ts.skipOuterExpressions(parse.arguments[0]);
-  // A replacer or indentation argument changes what the round trip keeps, so structuredClone is not
-  // equivalent.
-  if (!isJsonCall(stringify, 'stringify') || stringify.arguments.length !== 1) return;
-  const [value] = stringify.arguments;
-  if (ts.isSpreadElement(value)) return;
+  if (isIdentifierShadowed(parse, 'structuredClone')) return;
+  const arg = ts.skipOuterExpressions(parse.arguments[0]);
+  const note =
+    'structuredClone keeps Dates, Maps, Sets and undefined values where the JSON round trip turned Dates into strings and dropped undefined; class instances lose their prototype in both. It throws on functions and symbols, which the round trip silently dropped.';
+  if (isJsonCall(arg, 'stringify') && arg.arguments.length === 1) {
+    const [value] = arg.arguments;
+    if (ts.isSpreadElement(value)) return;
+    return { edits: [replaceNode(parse, `structuredClone(${textOf(value)})`)], note, requiresReview: true };
+  }
+  const twoStep = twoStepStringify(parse, arg);
+  if (!twoStep) return;
+  const parseStatement = ts.findAncestor(parse, ts.isStatement);
+  if (!parseStatement) return;
   return {
-    edits: [replaceNode(parse, `structuredClone(${textOf(value)})`)],
-    note: 'structuredClone keeps Dates, Maps, Sets and undefined values where the JSON round trip turned Dates into strings and dropped undefined; class instances lose their prototype in both. It throws on functions and symbols, which the round trip silently dropped.',
+    edits: [
+      { start: twoStep.statement.getStart(), end: parseStatement.getStart(), text: '' },
+      replaceNode(parse, `structuredClone(${textOf(twoStep.value)})`),
+    ],
+    note,
     requiresReview: true,
   };
 }

@@ -59,6 +59,8 @@ export interface PublishOptions {
   isDismissed?(entry: DismissalEntry): boolean;
   /** The loadwise.severity setting: one level for every finding, or 'default'. */
   severity?: string;
+  /** Resolves loadwise.severity for a specific file when nested workspace folders override it. */
+  severityFor?(filename: string): string | undefined;
   /** The open buffer or the file on disk; undefined when the file does not exist. */
   documentFor(filename: string): EditorDocument | undefined;
   /** Reads the current saved text once when assigning new report sites to a dirty buffer. */
@@ -419,7 +421,7 @@ function buildDiagnostic(
   const diagnostic: Diagnostic = {
     range: site.range,
     message: preview ? preview + '\n' + anchor.message : anchor.message,
-    severity: severityFor(finding, options.severity),
+    severity: severityFor(finding, options.severityFor ? options.severityFor(site.filename) : options.severity),
     source: anchor.source,
     code: finding.ruleId,
     // LSP clients can preserve this identity while their tracked ranges move in an unsaved buffer.
@@ -625,9 +627,13 @@ function comparisonMarkdown(
   return parts;
 }
 
-function hoverMarkdown(document: EditorDocument, { anchor }: PublishedFinding, range: Range): string | undefined {
+function hoverMarkdown(
+  document: EditorDocument,
+  { anchor, diagnostic }: PublishedFinding,
+  range: Range,
+): string | undefined {
   const { example, comparison } = examplesFor(document, range, anchor);
-  if (!comparison && !example) return;
+  if (!comparison && !example && !anchor.message) return;
   const parts: string[] = [];
   const firstLine = recommendation(document, range, anchor);
   if (firstLine) parts.push('**' + escapeMarkdown(firstLine) + '**');
@@ -641,7 +647,13 @@ function hoverMarkdown(document: EditorDocument, { anchor }: PublishedFinding, r
   }
   const note = comparison ? comparison.note : example?.note;
   if (note) parts.push(paragraphs(note));
+  const docsHref = diagnostic.codeDescription?.href;
+  if (!comparison && !example && docsHref) parts.push(`[${escapeMarkdown(anchor.ruleId)}](${docsHref})`);
   return parts.join('\n\n');
+}
+
+function indentation(text: string): number {
+  return text.length - text.trimStart().length;
 }
 
 /** The hover for a position: one section per rule flagged there, or undefined. */
@@ -660,10 +672,14 @@ function hoverFor(
     let issueRange = entry.diagnostic.range;
     const original = publishedSources.get(entry);
     if (document.isDirty || (original && original.document !== document)) {
-      if (original?.document.lineAt(entry.anchor.line - 1).text.trim() !== currentLine) continue;
+      const originalText = original?.document.lineAt(entry.anchor.line - 1).text;
+      if (originalText?.trim() !== currentLine) continue;
       const line = liveLine(document, entry.anchor.line, original, root);
       if (line !== position.line + 1) continue;
-      issueRange = sourceRange({ line, column: entry.anchor.column }, document);
+      // Indentation edits move the flagged token, so shift the saved column by the indent change.
+      const column = entry.anchor.column + indentation(document.lineAt(position.line).text) - indentation(originalText);
+      if (column < 1) continue;
+      issueRange = sourceRange({ line, column }, document);
     }
     const range = word && samePosition(word.start, issueRange.start) ? word : issueRange;
     if (!rangeContains(range, position) || shown.has(entry.anchor.ruleId)) continue;

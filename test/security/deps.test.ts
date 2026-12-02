@@ -1003,3 +1003,161 @@ test('fresh legacy advisory cache still reports findings without unsafe advice o
   assert.match(finding.message, /OLD/);
   assert.equal(finding.fixedVersion, undefined);
 });
+
+test('Yarn Berry patch: protocol retains qualified coverage without replacement commands', async (context) => {
+  const dependencies = {
+    lodash: 'patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch',
+  };
+  const lock = [
+    '__metadata:',
+    '  version: 8',
+    '',
+    '"lodash@patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch":',
+    '  version: 4.17.20',
+    '  resolution: "lodash@patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch"',
+    '',
+  ].join('\n');
+  const root = project(context, {
+    'package.json': JSON.stringify({ dependencies }, null, 2),
+    'yarn.lock': lock,
+  });
+  const packages = packagesOf(root);
+  assert.deepEqual(Object.keys(packages), ['lodash@4.17.20']);
+  assert.equal(packages['lodash@4.17.20'].direct, true);
+  assert.equal(packages['lodash@4.17.20'].patched, true);
+
+  const { findings } = await scanDependencies(
+    root,
+    scanOptionsFor(context, {
+      'lodash@4.17.20': [
+        vulnerability('GHSA-patch', {
+          affected: [
+            {
+              package: { ecosystem: 'npm', name: 'lodash' },
+              ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.17.21' }] }],
+            },
+          ],
+        }),
+      ],
+    }),
+  );
+  assert.equal(findings.length, 1);
+  const [finding] = findings;
+  assert.equal(finding.contextualReason, 'patched via Yarn patch: protocol');
+  assert.match(finding.message, /Patched via Yarn patch: protocol/);
+  assert.doesNotMatch(finding.message, /yarn add|resolutions/);
+});
+
+test('Yarn Berry patch: source entry keeps patched qualification unless a separate use installs it unpatched', (context) => {
+  const patchRange = 'patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch';
+  const lockFor = (baseKey: string) =>
+    [
+      '__metadata:',
+      '  version: 8',
+      '',
+      `"lodash@${patchRange}":`,
+      '  version: 4.17.20',
+      `  resolution: "lodash@${patchRange}"`,
+      '',
+      `"${baseKey}":`,
+      '  version: 4.17.20',
+      '  resolution: "lodash@npm:4.17.20"',
+      '',
+    ].join('\n');
+  const sourceOnly = project(context, {
+    'package.json': JSON.stringify({ dependencies: { lodash: patchRange } }),
+    'yarn.lock': lockFor('lodash@npm:4.17.20'),
+  });
+  assert.equal(packagesOf(sourceOnly)['lodash@4.17.20'].patched, true);
+
+  const alsoUnpatched = project(context, {
+    'package.json': JSON.stringify({ dependencies: { lodash: patchRange, other: '^1.0.0' } }),
+    'yarn.lock': lockFor('lodash@npm:4.17.20').replace(
+      '__metadata:',
+      '__metadata:\n  version: 8\n\n"other@^1.0.0":\n  version: 1.0.0\n  dependencies:\n    lodash: "npm:4.17.20"\n#',
+    ),
+  });
+  assert.notEqual(packagesOf(alsoUnpatched)['lodash@4.17.20'].patched, true);
+});
+
+test('Yarn Berry patch: source entry ignores peer requirements but keeps quoted ranges with spaces as unpatched uses', (context) => {
+  const patchRange = 'patch:lodash@npm%3A4.17.20#./.yarn/patches/lodash-npm-4.17.20.patch';
+  const lockWith = (baseKey: string, otherEdges: string[]) =>
+    [
+      '__metadata:',
+      '  version: 8',
+      '',
+      `"lodash@${patchRange}":`,
+      '  version: 4.17.20',
+      `  resolution: "lodash@${patchRange}"`,
+      '',
+      `"${baseKey}":`,
+      '  version: 4.17.20',
+      '  resolution: "lodash@npm:4.17.20"',
+      '',
+      '"other@^1.0.0":',
+      '  version: 1.0.0',
+      ...otherEdges,
+      '',
+    ].join('\n');
+  const manifest = JSON.stringify({ dependencies: { lodash: patchRange, other: '^1.0.0' } });
+
+  const peerOnly = project(context, {
+    'package.json': manifest,
+    'yarn.lock': lockWith('lodash@npm:4.17.20', ['  peerDependencies:', '    lodash: "npm:4.17.20"']),
+  });
+  assert.equal(packagesOf(peerOnly)['lodash@4.17.20'].patched, true);
+
+  const peerAndDependency = project(context, {
+    'package.json': manifest,
+    'yarn.lock': lockWith('lodash@npm:4.17.20', [
+      '  dependencies:',
+      '    lodash: "npm:4.17.20"',
+      '  peerDependencies:',
+      '    lodash: "npm:4.17.20"',
+    ]),
+  });
+  assert.notEqual(packagesOf(peerAndDependency)['lodash@4.17.20'].patched, true);
+
+  const spacedRange = project(context, {
+    'package.json': manifest,
+    'yarn.lock': lockWith('lodash@npm:4.17.20, lodash@npm:>=4.17.0 <4.17.21', [
+      '  dependencies:',
+      '    lodash: "npm:>=4.17.0 <4.17.21"',
+    ]),
+  });
+  assert.notEqual(packagesOf(spacedRange)['lodash@4.17.20'].patched, true);
+});
+
+test('pnpm v9 lockfiles written with YAML flow maps preserve production reachability and attribution', (context) => {
+  const manifest = JSON.stringify({
+    dependencies: { alpha: '^1.0.0' },
+    devDependencies: { beta: '^2.0.0' },
+  });
+  const flowLock = `lockfileVersion: '9.0'
+
+importers:
+  .:
+    dependencies: { alpha: { specifier: ^1.0.0, version: 1.0.0 } }
+    devDependencies: { beta: { specifier: ^2.0.0, version: 2.0.0 } }
+
+packages:
+  alpha@1.0.0: { resolution: { integrity: sha512-a } }
+  beta@2.0.0: { resolution: { integrity: sha512-b } }
+  gamma@3.0.0: { resolution: { integrity: sha512-g } }
+
+snapshots:
+  alpha@1.0.0: { optionalDependencies: { gamma: 3.0.0 } }
+  beta@2.0.0: {}
+  gamma@3.0.0: {}
+`;
+  const root = project(context, { 'package.json': manifest, 'pnpm-lock.yaml': flowLock });
+  const packages = packagesOf(root);
+  assert.deepEqual(Object.keys(packages), ['alpha@1.0.0', 'beta@2.0.0', 'gamma@3.0.0']);
+  assert.equal(packages['alpha@1.0.0'].direct, true);
+  assert.equal(packages['alpha@1.0.0'].dev, false);
+  assert.equal(packages['beta@2.0.0'].direct, true);
+  assert.equal(packages['beta@2.0.0'].dev, true);
+  assert.equal(packages['gamma@3.0.0'].direct, false);
+  assert.equal(packages['gamma@3.0.0'].dev, false);
+});

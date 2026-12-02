@@ -36,6 +36,7 @@ const MAX_OUTPUT_BYTES = 1024 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const CORPUS_PATH_MARKER = 'loadwise-corpus/';
 const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'concurrency', 'min-precision']);
+const FLAG_NAMES_BOOLEAN = new Set(['scorecard', 'json', 'write-scores']);
 const RULE_COLUMN_WIDTH = 52;
 const NUMBER_COLUMN_WIDTH = 6;
 
@@ -133,8 +134,23 @@ interface ScanJob {
 function parseArgs(argv: readonly string[]): ScoreOptions {
   const options: ScoreOptions = {};
   for (let index = 0; index < argv.length; index++) {
-    const name = argv[index].replace(/^--/, '');
-    options[name] = FLAG_NAMES_WITH_VALUE.has(name) ? argv[++index] : true;
+    const raw = argv[index];
+    if (!raw.startsWith('--')) throw new Error(`Unexpected argument: ${raw}`);
+    const body = raw.slice(2);
+    const eqIndex = body.indexOf('=');
+    const name = eqIndex === -1 ? body : body.slice(0, eqIndex);
+    if (FLAG_NAMES_WITH_VALUE.has(name)) {
+      const value = eqIndex === -1 ? argv[++index] : body.slice(eqIndex + 1);
+      if (value === undefined || value === '' || (eqIndex === -1 && value.startsWith('--'))) {
+        throw new Error(`Missing value for --${name}`);
+      }
+      options[name] = value;
+    } else if (FLAG_NAMES_BOOLEAN.has(name)) {
+      if (eqIndex !== -1) throw new Error(`Option --${name} does not take a value`);
+      options[name] = true;
+    } else {
+      throw new Error(`Unknown option: --${name}`);
+    }
   }
   return options;
 }
@@ -272,12 +288,33 @@ function readLabels(repoNames: readonly string[]): Record<string, Label[]> {
   return labelsByRepo;
 }
 
-function parseScan(text: string, pillar: string): ScoredFinding[] | null {
-  const scan: Record<string, { findings?: ScoredFinding[] } | undefined> | null = text.trim() ? JSON.parse(text) : null;
-  return scan?.[PILLARS[pillar]]?.findings ?? null;
+interface ParsedScan {
+  findings: ScoredFinding[];
+  skippedFiles: number;
+  incompleteReason?: string;
 }
 
-function readFromDirectory(directory: string, repo: string, pillar: string): ScoredFinding[] | null {
+function parseScan(text: string, pillar: string, status: number | null = 0): ParsedScan | null {
+  const scan: Record<string, { findings?: ScoredFinding[]; skippedFiles?: unknown } | undefined> | null = text.trim()
+    ? JSON.parse(text)
+    : null;
+  const coverage: { _coverage?: Record<string, { status?: unknown } | undefined> } | null = scan;
+  const section = scan?.[PILLARS[pillar]];
+  if (!section?.findings) return null;
+  const skipped = section.skippedFiles;
+  const skippedFiles = Array.isArray(skipped) ? skipped.length : typeof skipped === 'number' ? skipped : 0;
+  const incompleteReason =
+    skippedFiles > 0
+      ? `incomplete scan (${skippedFiles} skipped file${skippedFiles === 1 ? '' : 's'})`
+      : status !== 0 && status !== 1
+        ? `incomplete scan (exit status ${status ?? 'signal'})`
+        : coverage?._coverage?.[PILLARS[pillar]]?.status === 'incomplete'
+          ? 'incomplete scan (coverage marked incomplete)'
+          : undefined;
+  return { findings: section.findings, skippedFiles, incompleteReason };
+}
+
+function readFromDirectory(directory: string, repo: string, pillar: string): ParsedScan | null {
   const file = path.join(directory, `${repo}.${pillar}.json`);
   return fs.existsSync(file) ? parseScan(fs.readFileSync(file, 'utf8'), pillar) : null;
 }
@@ -287,7 +324,7 @@ function gitHead(repoDir: string): string | null {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-function runLoadwiseAsync(loadwiseDir: string, repoDir: string, pillar: string): Promise<ScoredFinding[] | null> {
+function runLoadwiseAsync(loadwiseDir: string, repoDir: string, pillar: string): Promise<ParsedScan | null> {
   const cliPath = path.join(loadwiseDir, 'dist', 'bin', 'loadwise.js');
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -307,10 +344,10 @@ function runLoadwiseAsync(loadwiseDir: string, repoDir: string, pillar: string):
       clearTimeout(timer);
       reject(new Error(`loadwise ${pillar} on ${repoDir}: ${error.message}`));
     });
-    child.on('close', () => {
+    child.on('close', (status) => {
       clearTimeout(timer);
       try {
-        resolve(parseScan(stdout, pillar));
+        resolve(parseScan(stdout, pillar, status));
       } catch (error) {
         reject(error);
       }
@@ -355,16 +392,17 @@ async function collectUnits(
   }
   const outputs = await runPool(
     jobs.map(({ name, repoDir, pillar }) => async () => {
-      const findings = options.from
+      const scan = options.from
         ? readFromDirectory(path.resolve(options.from), name, pillar)
         : await runLoadwiseAsync(loadwiseDir, repoDir, pillar);
-      return { name, pillar, findings };
+      return { name, pillar, scan };
     }),
     options.from ? 1 : concurrency,
   );
-  for (const { name, pillar, findings } of outputs) {
-    if (findings) units.push({ repo: name, pillar, findings });
-    else skipped.push(`${name}.${pillar}: no scan output`);
+  for (const { name, pillar, scan } of outputs) {
+    if (!scan) skipped.push(`${name}.${pillar}: no scan output`);
+    else if (scan.incompleteReason) skipped.push(`${name}.${pillar}: ${scan.incompleteReason}`);
+    else units.push({ repo: name, pillar, findings: scan.findings });
   }
   return { units, skipped };
 }
@@ -478,15 +516,16 @@ function precisionGate(rules: StatsByRule, minimum: number | undefined) {
 }
 
 async function main(argv: readonly string[]): Promise<number> {
-  const options = parseArgs(argv);
-  if (options.scorecard) return await writeScorecard();
+  let options: ScoreOptions;
   let minPrecision: number | undefined;
   try {
+    options = parseArgs(argv);
     minPrecision = parseMinPrecision(options['min-precision']);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
   }
+  if (options.scorecard) return await writeScorecard();
   const manifest = readJson<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
   const wanted = options.repos ? new Set(options.repos.split(',')) : null;
   const repos = manifest.repos.filter((repo) => !wanted || wanted.has(repo.name));
@@ -572,6 +611,7 @@ export {
   findBelowFloor,
   parseArgs,
   parseMinPrecision,
+  parseScan,
   overallPrecision,
   findBelowMinPrecision,
   main,

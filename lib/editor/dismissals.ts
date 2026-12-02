@@ -5,10 +5,11 @@
 // can be shared through version control.
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeFileAtomic } from '../shared/system/atomic-write.js';
-import { errorMessage } from '../shared/system/error-code.js';
+import { unlinkWithRetry, writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
+import { realTarget } from '../shared/system/real-target.js';
+import { errorCode, errorMessage } from '../shared/system/error-code.js';
 import { isRecord } from '../shared/system/is-record.js';
-import { isRealPathInside } from './workspace-paths.js';
+import { isInside, samePathSpelling } from './workspace-paths.js';
 import type { DismissalEntry, Dismissals } from './types/dismissal.js';
 
 /** The saved dismissals, or why the file cannot be read; such a file is never overwritten. */
@@ -28,7 +29,24 @@ const maxDismissalBytes = 4 * 1024 * 1024;
 const occurrenceMarker = '\nloadwise-occurrence:';
 
 function keyOf({ file, ruleId, lineText, occurrence }: DismissalEntry): string {
-  return JSON.stringify([file, ruleId, lineText ?? null, occurrence ?? null]);
+  return JSON.stringify([file.toLowerCase(), ruleId, lineText ?? null, occurrence ?? null]);
+}
+
+function dismissalIndex(entries: readonly DismissalEntry[]) {
+  const pathsByKey = new Map<string, Set<string>>();
+  for (const entry of entries) {
+    const key = keyOf(entry);
+    const files = pathsByKey.get(key) ?? new Set<string>();
+    files.add(entry.file);
+    pathsByKey.set(key, files);
+  }
+  return (entry: DismissalEntry) => {
+    const files = pathsByKey.get(keyOf(entry));
+    if (!files) return false;
+    if (files.has(entry.file)) return true;
+    for (const file of files) if (samePathSpelling(file, entry.file)) return true;
+    return false;
+  };
 }
 
 function storedEntry(root: string, stored: unknown): DismissalEntry | undefined {
@@ -76,11 +94,11 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
   const filename = path.join(root, dismissalsPath);
   const describe = (problem: string) => dismissalsPath.split(path.sep).join('/') + ' in ' + root + ' ' + problem + '.';
   let current: DismissalEntry[] = [];
-  let keys = new Set<string>();
+  let matches = dismissalIndex([]);
   let pendingWrite: Promise<void> = Promise.resolve();
   function replace(next: DismissalEntry[]): void {
     current = next;
-    keys = new Set(current.map(keyOf));
+    matches = dismissalIndex(current);
   }
   // A file that does not parse keeps the dismissals already shown: it may be mid-rewrite by a
   // checkout, and an edit the user is still making should not flood the editor with findings.
@@ -93,19 +111,39 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
   // one. The shown state changes only once the file holds it.
   function update(transform: (entries: DismissalEntry[]) => DismissalEntry[]): Promise<void> {
     const next = pendingWrite
-      .catch(() => {})
+      .catch(() => {
+        // A failed earlier write already reported its error to its own caller; this one starts afresh.
+      })
       .then(() => {
-        const stored = readEntries(filename, root);
-        if (stored.entries === undefined) {
-          throw new Error(describe(stored.problem) + ' Fix or remove it, then try again; it was left unchanged.');
-        }
-        if (!isRealPathInside(root, filename)) {
+        const target = realTarget(filename);
+        if (!isInside(realTarget(root), target)) {
           throw new Error(describe('resolves outside the workspace folder') + ' Nothing was written.');
         }
-        const entries = transform(stored.entries);
-        fs.mkdirSync(path.dirname(filename), { recursive: true });
-        writeFileAtomic(filename, serialize(root, entries));
-        replace(entries);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const lock = target + '.lock';
+        let descriptor: number;
+        try {
+          descriptor = fs.openSync(lock, 'wx', 0o600);
+        } catch (error) {
+          if (errorCode(error) !== 'EEXIST') throw error;
+          throw new Error(
+            'A dismissal update is already locked. Retry after the other editor finishes. If all editors are closed, remove the stale lock at ' +
+              lock +
+              '.',
+          );
+        }
+        try {
+          const stored = readEntries(target, root);
+          if (stored.entries === undefined) {
+            throw new Error(describe(stored.problem) + ' Fix or remove it, then try again; it was left unchanged.');
+          }
+          const entries = transform(stored.entries);
+          writeResolvedFileAtomic(target, serialize(root, entries));
+          replace(entries);
+        } finally {
+          fs.closeSync(descriptor);
+          unlinkWithRetry(lock);
+        }
       });
     pendingWrite = next;
     return next;
@@ -114,17 +152,17 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
   return {
     entries: () => [...current],
     has(site) {
-      if (keys.has(keyOf(site)) || keys.has(keyOf({ file: site.file, ruleId: site.ruleId }))) return true;
+      if (matches(site) || matches({ file: site.file, ruleId: site.ruleId })) return true;
       // Older line-only entries are safe only when exactly one finding currently matches.
-      return site.occurrence === '1/1' && keys.has(keyOf({ ...site, occurrence: undefined }));
+      return site.occurrence === '1/1' && matches({ ...site, occurrence: undefined });
     },
     add(entry) {
-      const key = keyOf(entry);
-      return update((entries) => [...entries.filter((existing) => keyOf(existing) !== key), entry]);
+      const matchesNew = dismissalIndex([entry]);
+      return update((entries) => (entries.some(matchesNew) ? entries : [...entries, entry]));
     },
     remove(removed) {
-      const gone = new Set(removed.map(keyOf));
-      return update((entries) => entries.filter((entry) => !gone.has(keyOf(entry))));
+      const matchesRemoved = dismissalIndex(removed);
+      return update((entries) => entries.filter((entry) => !matchesRemoved(entry)));
     },
     reload: load,
   };
