@@ -1,14 +1,45 @@
 id: rust-command-shell
 language: Rust
 severity: warning
-message: Spawning a shell with Command::new("sh") or Command::new("bash") risks command injection. Invoke the target executable directly with .arg().
+message: Invoking a shell through Command can expose command text to shell interpretation. Invoke the target executable directly with .arg().
 rule:
   any:
     - pattern: Command::new("sh")
     - pattern: Command::new("bash")
     - pattern: std::process::Command::new("sh")
     - pattern: std::process::Command::new("bash")
-
+    - all:
+        - any:
+            - pattern: $SHELL.arg($MODE)
+            - pattern: $SHELL.args([$MODE, $$$ARGS])
+        - any:
+            - all:
+                - has:
+                    field: function
+                    has:
+                      field: value
+                      regex: '^(?:std::process::)?Command::new\s*\(\s*"(?:/[^"/]+)*/(?:sh|bash)"\s*\)$'
+                - has:
+                    field: arguments
+                    regex: '^\(\s*(?:\[\s*)?"-c"'
+            - all:
+                - has:
+                    field: function
+                    has:
+                      field: value
+                      regex: '^(?:std::process::)?Command::new\s*\(\s*"(?i:(?:[a-z]:[\\/]+(?:[^"\\/]+[\\/]+)*)?cmd(?:\.exe)?)"\s*\)$'
+                - has:
+                    field: arguments
+                    regex: '(?i)^\(\s*(?:\[\s*)?"/[ck]"'
+            - all:
+                - has:
+                    field: function
+                    has:
+                      field: value
+                      regex: '^(?:std::process::)?Command::new\s*\(\s*"(?i:(?:[a-z]:[\\/]+(?:[^"\\/]+[\\/]+)*)?(?:powershell|pwsh)(?:\.exe)?)"\s*\)$'
+                - has:
+                    field: arguments
+                    regex: '(?i)^\(\s*(?:\[\s*)?"-(?:c|command)"'
 ---
 id: rust-unsafe-raw-pointer-deref
 language: Rust

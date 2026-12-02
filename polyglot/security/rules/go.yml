@@ -2,12 +2,67 @@ id: go-exec-command-shell
 language: Go
 severity: warning
 message: Invoking a shell via exec.Command risks command injection. Execute the target binary directly with explicit arguments.
+utils:
+  next-argument:
+    not:
+      regex: '^(?:,|(?s:/\*.*\*/)|//[^\r\n]*)$'
+  exec-selector:
+    kind: selector_expression
+    has:
+      field: operand
+      kind: identifier
+      regex: '^exec$'
+  shell-in-command-mode:
+    any:
+      - all:
+          - regex: '^"(?:(?:/[^"/]+)*/)?(?:sh|bash)"$'
+          - precedes:
+              regex: '^"-c"$'
+              stopBy:
+                matches: next-argument
+      - all:
+          - regex: '(?i)^"(?:[a-z]:[\\/]+(?:[^"\\/]+[\\/]+)*)?cmd(?:\.exe)?"$'
+          - precedes:
+              regex: '(?i)^"/[ck]"$'
+              stopBy:
+                matches: next-argument
+      - all:
+          - regex: '(?i)^"(?:[a-z]:[\\/]+(?:[^"\\/]+[\\/]+)*)?(?:powershell|pwsh)(?:\.exe)?"$'
+          - precedes:
+              regex: '(?i)^"-(?:c|command)"$'
+              stopBy:
+                matches: next-argument
 rule:
+  kind: call_expression
   any:
-    - pattern: exec.Command("sh", "-c", $$$ARGS)
-    - pattern: exec.Command("bash", "-c", $$$ARGS)
-    - pattern: exec.CommandContext($CTX, "sh", "-c", $$$ARGS)
-    - pattern: exec.CommandContext($CTX, "bash", "-c", $$$ARGS)
+    - all:
+        - has:
+            field: function
+            matches: exec-selector
+            has: { field: field, regex: '^Command$' }
+        - has:
+            field: arguments
+            has:
+              nthChild:
+                position: 1
+                ofRule:
+                  not:
+                    kind: comment
+              matches: shell-in-command-mode
+    - all:
+        - has:
+            field: function
+            matches: exec-selector
+            has: { field: field, regex: '^CommandContext$' }
+        - has:
+            field: arguments
+            has:
+              nthChild:
+                position: 2
+                ofRule:
+                  not:
+                    kind: comment
+              matches: shell-in-command-mode
 
 ---
 id: go-sql-sprintf-injection
