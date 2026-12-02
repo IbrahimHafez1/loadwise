@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadBuilders } from '../../lib/performance/site-fix.js';
-import type { TextEdit } from '../../lib/shared/types.js';
+import type { FixResult, TextEdit } from '../../lib/shared/types.js';
 import { checkTemplateFile } from './check-template-file.js';
 
 const missingLanguage = 'a11y-html-missing-lang';
 const malformedLanguage = 'a11y-html-invalid-lang';
 
 test('the HTML language review edit preserves spelling and quoting and fixes the finding on rescan', async () => {
-  const builder = (await loadBuilders()).get(missingLanguage);
+  const builders = await loadBuilders();
+  assert.ok(builders);
+  const builder = builders.get(missingLanguage);
   assert.ok(builder);
   for (const [declared, expected] of [
     [
@@ -23,7 +25,7 @@ test('the HTML language review edit preserves spelling and quoting and fixes the
   ]) {
     const finding = checkTemplateFile('page.html', declared).find(({ ruleId }) => ruleId === missingLanguage);
     assert.ok(finding);
-    const fix = builder({ finding, text: declared, load: () => null });
+    const fix: FixResult | undefined = builder({ finding, text: declared, load: () => null });
     assert.ok(fix?.requiresReview);
     assert.equal(fix.edits?.length, 1);
     const edit: TextEdit | undefined = fix.edits?.[0];
@@ -35,11 +37,13 @@ test('the HTML language review edit preserves spelling and quoting and fixes the
       [],
     );
   }
-  assert.equal((await loadBuilders()).has(malformedLanguage), false);
+  assert.equal(builders.has(malformedLanguage), false);
 });
 
 test('the HTML language review edit defers ambiguous or unsupported sources', async () => {
-  const builder = (await loadBuilders()).get(missingLanguage);
+  const builders = await loadBuilders();
+  assert.ok(builders);
+  const builder = builders.get(missingLanguage);
   assert.ok(builder);
   for (const [file, text] of [
     ['page.html', '<html><body>Bonjour</body></html>'],
