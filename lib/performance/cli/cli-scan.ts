@@ -525,8 +525,9 @@ async function checkWithPillars({
     if (isSecurity) findings.push(...(securityFiles?.findings ?? []), ...(dependencies?.findings ?? []));
     if (command === 'a11y') findings.push(...markup.findings);
     const reportResult: PerformanceScanResult = { ...result, findings };
-    if (isSecurity && securityFiles?.skippedFiles?.length)
+    if (isSecurity && securityFiles?.skippedFiles?.length) {
       reportResult.skippedFiles = [...(reportResult.skippedFiles ?? []), ...securityFiles.skippedFiles];
+    }
     if (command === 'a11y') {
       reportResult.scannedFiles += markup.scannedFiles;
       if (markup.skippedFiles)

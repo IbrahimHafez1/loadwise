@@ -32,6 +32,10 @@ const examples: RuleExamples = {
     'securityContext:\n  privileged: false',
     'Review the capabilities the workload actually needs before changing its security context.',
   ],
+  'template-raw-html-binding': [
+    '<div>{{ preview }}</div>',
+    'Use escaped interpolation for text, with {{ preview }} in Vue or {preview} in Svelte. Review the source and sanitization when rich content is required.',
+  ],
 };
 
 export default examples;

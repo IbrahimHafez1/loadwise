@@ -88,7 +88,7 @@ function analyzeSource(
   if (generated) usage.dynamicUnresolved = [];
   return {
     generated,
-    duplicates: extractImplementations(source, file, generated),
+    duplicates: extractImplementations(source, file, generated, limits?.minDuplicateNodes),
     findings: [
       ...analyzeFunctions(source, file, limits),
       ...accessFindings,

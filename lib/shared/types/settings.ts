@@ -43,13 +43,12 @@ export interface LoadwiseSettings {
    * Lets a checker leave ignored files out of its scan; undefined when the config ignores nothing.
    */
   isIgnored: ((fileBase: string, file: string) => boolean) | undefined;
-  /** Checks whether a rule is disabled for a particular file, including path overrides. */
-  isRuleOff(ruleId: string, fileBase: string, file: string): boolean;
   performance: RulePolicy | undefined;
   maintainability: RulePolicy | undefined;
   checkers: string[] | undefined;
   /** Returns the effective per-rule options for a rule and optional relative file path, if any. */
   ruleOptions(ruleId: string, relativeFile?: string): RuleOptions | undefined;
+  isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean;
   /** Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level. */
   apply(findings: Finding[], fileBase: string): Finding[];
   /** "warn" never counts, "error" always counts, and the rest count when isContract allows them. */

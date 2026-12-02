@@ -123,3 +123,58 @@ test('a limit error on a later worker batch rejects the scan', async (context) =
   };
   await assert.rejects(scan(root, policy, { parallelFrom: 1 }), /Fixture threshold failure/);
 });
+
+test('duplicate minimum syntax nodes preserves defaults and respects per-file overrides', async (context) => {
+  const root = tempDirectory(context, 'maint-duplicate-threshold-');
+  const files = ['loose-a.js', 'loose-b.js', 'strict.js'];
+  for (const [index, file] of files.entries()) {
+    fs.writeFileSync(
+      path.join(root, file),
+      `export function copy${index}(input) {
+      const value = input.trim();
+      if (!value) return '';
+      return value.toLowerCase();
+    }`,
+    );
+  }
+  const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+  const filename = path.join(root, 'loadwise.config.json');
+  function runCli() {
+    return spawnSync(process.execPath, [bin, 'maint', root, '--json'], { cwd: root, encoding: 'utf8' });
+  }
+  const baseline = runCli();
+  assert.ok(baseline.stdout, baseline.stderr);
+  assert.deepEqual(
+    parseReport(baseline.stdout).findings.filter(({ ruleId }) => ruleId === 'duplicate-implementation'),
+    [],
+  );
+
+  fs.writeFileSync(
+    filename,
+    JSON.stringify({
+      rules: { 'duplicate-implementation': warn({ minNodes: 12 }) },
+      overrides: [{ files: ['strict.js'], rules: { 'duplicate-implementation': warn({ minNodes: 8192 }) } }],
+    }),
+  );
+  const configured = runCli();
+  assert.ok(configured.stdout, configured.stderr);
+  const findings = parseReport(configured.stdout).findings.filter(
+    ({ ruleId }) => ruleId === 'duplicate-implementation',
+  );
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, 'loose-a.js');
+  assert.deepEqual([findings[0].line, findings[0].column], [1, 17]);
+  const { related } = findings[0];
+  assert.ok(Array.isArray(related));
+  assert.deepEqual(
+    related.map(({ file }) => file),
+    ['loose-b.js'],
+  );
+
+  for (const minNodes of [0, 8193, 12.5]) {
+    fs.writeFileSync(filename, JSON.stringify({ rules: { 'duplicate-implementation': warn({ minNodes }) } }));
+    const invalid = runCli();
+    assert.equal(invalid.status, 2);
+    assert.match(invalid.stderr, /minNodes.*(must be >= 1|must be <= 8192|must be a integer)/);
+  }
+});

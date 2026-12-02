@@ -13,6 +13,8 @@ const descriptionByRule = {
   'cookie-missing-security-flags': 'A sensitive cookie is set without the expected security attributes.',
   'cors-credentials-any-origin': 'A credentialed CORS response allows arbitrary origins.',
   'cors-origin-regex-unanchored': 'A CORS origin regex also accepts look-alike hosts.',
+  'csharp-binaryformatter-request-deserialization':
+    'Legacy BinaryFormatter.Deserialize consumes an ASP.NET Core request stream.',
   'csharp-ef-from-sql-raw':
     'FromSqlRaw or ExecuteSqlRaw receives a concatenated or interpolated string, risking SQL injection.',
   'csharp-process-start':
@@ -47,6 +49,8 @@ const descriptionByRule = {
   'hardcoded-secret': 'The source supplies a literal credential or cryptographic secret.',
   'insecure-cipher': 'A cryptographic operation selects an insecure cipher or mode.',
   'insecure-random-for-secret': 'A sensitive token or secret uses a non-cryptographic random source.',
+  'java-objectinputstream-request-deserialization':
+    'Java ObjectInputStream.readObject consumes a servlet request body.',
   'java-runtime-exec':
     'Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.',
   'java-sql-string-concat': 'A SQL query built by string concatenation risks SQL injection.',
@@ -90,6 +94,7 @@ const descriptionByRule = {
   'regex-catastrophic-backtracking':
     'A regular expression that can backtrack exponentially or in polynomial time runs on request input.',
   'regex-from-input': 'Request input supplies a regular expression pattern without recognized escaping.',
+  'request-selected-executable': 'Request input selects the program at a resolved process-launch API.',
   'rust-command-shell': 'Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.',
   'rust-reqwest-danger-accept-invalid-certs':
     'Calling danger_accept_invalid_certs(true) on a reqwest client disables TLS certificate verification.',
@@ -108,6 +113,7 @@ const descriptionByRule = {
   'storage-object-public-acl': 'A storage upload makes the object publicly readable.',
   'template-autoescape-disabled': 'A template engine is configured to render values without HTML escaping.',
   'template-injection': 'Request data is interpreted as template source rather than a template value.',
+  'template-raw-html-binding': 'A Vue or Svelte template inserts a dynamic value as raw HTML.',
   'tls-verification-disabled': 'A TLS client skips certificate or server hostname verification.',
   'typeorm-dynamic-query-text': 'A dynamic SQL fragment reaches TypeORM without parameter binding.',
   'upload-client-filename': 'A file upload is stored under the original name supplied by the client.',

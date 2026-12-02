@@ -52,7 +52,7 @@ export interface ScanSessionOptions {
 
 export interface ScanSession {
   schedule(options?: { restart?: boolean; filesAddedOrRemoved?: boolean; savedSource?: string }): void;
-  scanNow(): Promise<void>;
+  scanNow(ready?: () => boolean): Promise<boolean>;
   reports(): Iterable<CheckerReport>;
   isScanning(): boolean;
   /** The process id of the running incremental watcher, if any. */
@@ -263,7 +263,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   const reports = new Map<string, CheckerReport>();
   let revision = 0;
   let scannedRevision = -1;
-  let running: Promise<void> | undefined;
+  let running: Promise<boolean> | undefined;
   let timer: NodeJS.Timeout | undefined;
   let activeScan: AbortController | undefined;
   let scanning = false;
@@ -424,14 +424,18 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       options.onStatus();
     }
   }
-  function start(): Promise<void> {
+  function start(ready?: () => boolean): Promise<boolean> {
     clearTimeout(timer);
-    // A stale scan is aborted by schedule(); wait for it to wind down, then scan the newest state
-    // once.
-    const previous = running;
-    const current: Promise<void> = (previous ?? Promise.resolve()).then(runScan).finally(() => {
-      if (running === current) running = undefined;
-    });
+    // After the cancelled scan winds down, a newer settings request may still be pending.
+    const current = (running ?? Promise.resolve())
+      .then(async () => {
+        if (ready && !ready()) return false;
+        await runScan();
+        return true;
+      })
+      .finally(() => {
+        if (running === current) running = undefined;
+      });
     running = current;
     return current;
   }
@@ -462,9 +466,9 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   }
   return {
     schedule,
-    scanNow() {
+    scanNow(ready) {
       schedule({ restart: true });
-      return start();
+      return start(ready);
     },
     reports: () => reports.values(),
     isScanning: () => scanning || Boolean(perfWatch?.pending),

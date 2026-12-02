@@ -10,6 +10,7 @@ import { compareOpenApi } from '../../lib/performance/contracts/openapi.js';
 
 interface ContractsReport {
   findings: Finding[];
+  incomplete?: true;
 }
 
 interface CheckReport {
@@ -113,6 +114,269 @@ function openApi(overrides = {}) {
 }
 
 describe('loadwise rel contracts: OpenAPI', () => {
+  const linkedContract = (reference: string, schemas: object = {}) =>
+    openApi({
+      paths: {
+        '/orders': {
+          post: { requestBody: { content: { 'application/json': { schema: { $ref: reference } } } } },
+        },
+      },
+      components: { schemas },
+    });
+
+  test('compares an edited external schema through an unchanged nested reference', (context) => {
+    const schemaFile = 'api/schemas/order fields.json';
+    const order = { properties: { quantity: { type: 'number' } } };
+    const root = repository(
+      context,
+      {
+        'api/openapi.json': linkedContract('./definitions/request.json#/order'),
+        'api/definitions/request.json': '{"order":{"$ref":"../schemas/order%20fields.json"}}',
+        [schemaFile]: JSON.stringify(order, null, 2),
+      },
+      { [schemaFile]: JSON.stringify({ ...order, required: ['quantity'] }, null, 2) },
+    );
+    const run = contracts(root);
+    assert.equal(run.code, 1, run.stderr);
+    assert.deepEqual(ruleLines(run), [`api-required-input ${schemaFile}`]);
+    assert.equal(run.report.findings[0].line, 3);
+    assert.match(run.report.findings[0].message, /Request field "quantity" of POST \/orders is now required/);
+  });
+
+  test('marks a deleted reference incomplete and preserves findings from other documents', (context) => {
+    const schemaFile = 'schemas/order.json';
+    const root = repository(
+      context,
+      {
+        'openapi.json': linkedContract(`./${schemaFile}`),
+        'other/openapi.json': openApi(),
+        [schemaFile]: '{}',
+        'tsconfig.json': '{"files":["a.ts"]}',
+        'a.ts': 'export const version = 1;\n',
+      },
+      { 'other/openapi.json': openApi({ paths: {} }) },
+    );
+    fs.unlinkSync(path.join(root, schemaFile));
+    const run = contracts(root);
+    assert.equal(run.code, 2);
+    assert.equal(run.report.incomplete, true);
+    assert.equal(run.report.findings.length, 3);
+    assert.ok(
+      run.report.findings.every(
+        ({ file, ruleId }) => file === 'other/openapi.json' && ruleId === 'api-removed-operation',
+      ),
+    );
+    assert.match(run.stderr, /Skipped openapi\.json: incomplete OpenAPI comparison.*schemas\/order\.json/i);
+
+    const combined = spawnSync(process.execPath, [BIN, 'check', '--only', 'rel', '--changed-since', 'HEAD', '--json'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, LOADWISE_AGENT: '0' },
+    });
+    assert.equal(combined.status, 2, combined.stderr);
+    const report = parseCheckReport(combined.stdout);
+    assert.equal(report.reliability.incomplete, true);
+    assert.deepEqual(report.reliability.findings, run.report.findings);
+  });
+
+  test('resolves a referenced path item relative to the file that defines it', (context) => {
+    const endpoint = 'api/paths/order.json';
+    const schemaFile = 'api/schemas/order.json';
+    const contract = openApi({ paths: { '/orders': { $ref: './paths/order.json' } } });
+    const orderSchema = (fields: string[]) =>
+      JSON.stringify({ properties: Object.fromEntries(fields.map((field) => [field, { type: 'string' }])) });
+    const root = repository(
+      context,
+      {
+        'api/openapi.json': contract,
+        [endpoint]: JSON.stringify({
+          get: {
+            responses: { 200: { content: { 'application/json': { schema: { $ref: '../schemas/order.json' } } } } },
+          },
+        }),
+        [schemaFile]: orderSchema(['id', 'name']),
+      },
+      { [schemaFile]: orderSchema(['id']) },
+    );
+    const run = contracts(root);
+    assert.equal(run.code, 1, run.stderr);
+    assert.deepEqual(ruleLines(run), [`api-removed-field ${schemaFile}`]);
+    assert.match(run.report.findings[0].message, /Response field "name" of GET \/orders/);
+  });
+
+  test('marks a malformed changed entry incomplete while retaining other findings', (context) => {
+    const root = repository(
+      context,
+      { 'openapi.json': openApi(), 'other/openapi.json': openApi() },
+      { 'openapi.json': '{"openapi":', 'other/openapi.json': openApi({ paths: {} }) },
+    );
+    const run = contracts(root);
+    assert.equal(run.code, 2);
+    assert.equal(run.report.incomplete, true);
+    assert.deepEqual(ruleLines(run), Array(3).fill('api-removed-operation other/openapi.json'));
+    assert.match(run.stderr, /Skipped openapi\.json: incomplete OpenAPI comparison:/);
+  });
+
+  test('marks a missing local pointer and an alias loop incomplete', async (context) => {
+    const order = '#/components/schemas/Order';
+    const alias = '#/components/schemas/Alias';
+    for (const [name, schemas, unresolved] of [
+      ['missing pointer', {}, order],
+      ['alias loop', { Order: { $ref: alias }, Alias: { $ref: order } }, alias],
+    ] as const) {
+      await context.test(name, (nestedContext) => {
+        const contract = (definitions: object) => linkedContract(order, definitions);
+        const root = repository(
+          nestedContext,
+          { 'openapi.json': contract({ Order: { type: 'object' } }) },
+          { 'openapi.json': contract(schemas) },
+        );
+        const run = contracts(root);
+        assert.equal(run.code, 2);
+        assert.equal(run.report.incomplete, true);
+        assert.deepEqual(run.report.findings, []);
+        assert.ok(run.stderr.includes(`cannot resolve openapi.json refers to "${unresolved}" in the working tree`));
+      });
+    }
+  });
+
+  test('compares scalar request and response schema type sets at the root', () => {
+    const contract = (request: string[], response: string[]) =>
+      openApi({
+        openapi: '3.1.0',
+        components: { schemas: { NewUser: { type: request }, User: { type: response } } },
+      });
+    const previous = contract(['string', 'null'], ['integer']);
+    const stable = contract(['null', 'string'], ['integer']);
+    assert.deepEqual(compareOpenApi(previous, stable), []);
+    const next = contract(['string'], ['integer', 'null']);
+    const findings = compareOpenApi(previous, next);
+    assert.deepEqual(
+      findings.map(({ ruleId }) => ruleId),
+      ['api-type-changed', 'api-type-changed'],
+    );
+    assert.ok(findings.some(({ message }) => message.includes('Request body')));
+    assert.ok(findings.some(({ message }) => message.includes('Response body')));
+    assert.deepEqual(compareOpenApi(next, previous), []);
+  });
+
+  test('bounds cross-file cycles and does not retrieve remote references', (context) => {
+    const root = repository(
+      context,
+      {
+        'openapi.json': linkedContract('./order.json'),
+        'order.json': '{"$ref":"./cycle.json"}',
+        'cycle.json': '{"$ref":"./order.json"}',
+      },
+      { 'openapi.json': linkedContract('https://127.0.0.1:1/order.json') },
+    );
+    const run = contracts(root);
+    assert.equal(run.code, 2);
+    assert.deepEqual(run.report.findings, []);
+    assert.match(run.stderr, /comparison base/);
+    assert.match(
+      run.stderr,
+      /Skipped openapi\.json: incomplete OpenAPI comparison.*https:\/\/127\.0\.0\.1:1\/order\.json/i,
+    );
+  });
+
+  test('reports a missing external JSON Pointer after its target is removed', (context) => {
+    const schemaFile = 'order.json';
+    const contract = linkedContract(`./${schemaFile}#/definitions/order~1input`);
+    const root = repository(
+      context,
+      { 'openapi.json': contract, [schemaFile]: '{"definitions":{"order/input":{"type":"object"}}}' },
+      { [schemaFile]: '{"definitions":{}}' },
+    );
+    const run = contracts(root);
+    assert.equal(run.code, 2);
+    assert.equal(run.report.incomplete, true);
+    assert.deepEqual(run.report.findings, []);
+    assert.match(run.stderr, /order\.json#\/definitions\/order~1input.*working tree/);
+    assert.doesNotMatch(run.stderr, /comparison base/);
+  });
+
+  test('compares OpenAPI 3.1 type sets in request and response direction', () => {
+    const contract = (request: string[], response: string[]) =>
+      openApi({
+        openapi: '3.1.0',
+        components: {
+          schemas: {
+            NewUser: { properties: { email: { type: request } } },
+            User: { properties: { id: { type: response } } },
+          },
+        },
+      });
+    const previous = contract(['string', 'null'], ['integer']);
+    const stable = contract(['null', 'string'], ['integer']);
+    assert.deepEqual(compareOpenApi(previous, stable), []);
+    const next = contract(['string'], ['integer', 'null']);
+    const findings = compareOpenApi(previous, next);
+    assert.equal(findings.length, 2);
+    assert.ok(findings.every(({ ruleId }) => ruleId === 'api-type-changed'));
+    assert.ok(findings.some(({ message }) => message.includes('Request field "email"')));
+    assert.ok(findings.some(({ message }) => message.includes('Response field "id"')));
+    assert.deepEqual(compareOpenApi(next, previous), []);
+  });
+
+  test('compares named OpenAPI 3.1 webhook operations independently of ordinary paths', () => {
+    const before = openApi({
+      openapi: '3.1.0',
+      webhooks: { userCreated: { post: { responses: { 200: { description: 'ok' } } } } },
+    });
+    const after = openApi({ openapi: '3.1.0', webhooks: { userCreated: { get: {} }, userUpdated: { post: {} } } });
+    const findings = compareOpenApi(before, after);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].ruleId, 'api-removed-operation');
+    assert.match(findings[0].message, /Webhook POST userCreated was removed/);
+    assert.deepEqual(
+      compareOpenApi(after, before).map(({ message }) => message.split(' was removed')[0]),
+      ['Webhook GET userCreated', 'Webhook POST userUpdated'],
+    );
+  });
+
+  test('locates removed OpenAPI webhooks in referenced Path Items', () => {
+    const before = openApi({ openapi: '3.1.0', webhooks: { userCreated: { $ref: './hooks.json#/userCreated' } } });
+    const after = openApi({ openapi: '3.1.0', webhooks: {} });
+    const unresolved: string[] = [];
+    const options = {
+      entryFile: 'api/openapi.json',
+      readDocument: (_side: 'old' | 'new', file: string) =>
+        file === 'api/hooks.json' ? JSON.stringify({ userCreated: { post: {} } }) : null,
+      onUnresolved: (_side: 'old' | 'new', _file: string, reference: string) => unresolved.push(reference),
+    };
+    const findings = compareOpenApi(before, after, options);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].file, 'api/hooks.json');
+    assert.match(findings[0].message, /Webhook POST userCreated was removed/);
+    assert.deepEqual(compareOpenApi(before, before, options), []);
+    assert.deepEqual(unresolved, []);
+  });
+
+  test('compares both branches of an OpenAPI 3.1 array and object type set', () => {
+    const contract = (withFields: boolean, types = ['object', 'array']) =>
+      openApi({
+        openapi: '3.1.0',
+        components: {
+          schemas: {
+            User: {
+              type: types,
+              properties: withFields ? { id: { type: 'string' } } : {},
+              items: { type: 'object', properties: withFields ? { name: { type: 'string' } } : {} },
+            },
+          },
+        },
+      });
+    const before = contract(true);
+    const after = contract(false);
+    const findings = compareOpenApi(before, after);
+    assert.equal(findings.length, 2);
+    assert.ok(findings.every(({ ruleId }) => ruleId === 'api-removed-field'));
+    assert.ok(findings.some(({ message }) => message.includes('"id"')));
+    assert.ok(findings.some(({ message }) => message.includes('"[].name"')));
+    assert.deepEqual(compareOpenApi(before, contract(true, ['array', 'object'])), []);
+  });
+
   test('flags removed operations, response fields, new required inputs, type changes and removed enum values', (context) => {
     const next = JSON.parse(openApi());
     delete next.paths['/users'].delete;
@@ -220,7 +484,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
     }
   });
 
-  test('ignores malformed $ref escapes, prototype keys, and recursive array $ref cycles', () => {
+  test('reports malformed and inherited $ref targets but accepts recursive array schemas', () => {
     const doc = JSON.stringify({
       openapi: '3.0.0',
       paths: {
@@ -251,7 +515,21 @@ describe('loadwise rel contracts: OpenAPI', () => {
         },
       },
     });
-    assert.deepEqual(compareOpenApi(doc, doc), []);
+    const unresolved = new Set<string>();
+    assert.deepEqual(
+      compareOpenApi(doc, doc, {
+        entryFile: 'openapi.json',
+        readDocument: () => null,
+        onUnresolved: (side, _file, reference) => unresolved.add(`${side}: ${reference}`),
+      }),
+      [],
+    );
+    assert.deepEqual([...unresolved].sort(), [
+      'new: #/components/schemas/%E0%A4%A',
+      'new: #/toString',
+      'old: #/components/schemas/%E0%A4%A',
+      'old: #/toString',
+    ]);
   });
 
   test('ignores required readOnly properties in request bodies while flagging writable required inputs', () => {

@@ -37,6 +37,7 @@ type RuleOptionsSchema = Record<string, RuleOptionSpec>;
 const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
   'deep-control-flow': { maxDepth: { type: 'integer', min: 1 } },
   'high-branch-complexity': { maxComplexity: { type: 'integer', min: 1 } },
+  'duplicate-implementation': { minNodes: { type: 'integer', min: 1, max: 8192 } },
   'long-parameter-list': { maxParams: { type: 'integer', min: 1 } },
   'large-module': { maxLines: { type: 'integer', min: 1 } },
   'large-class': { maxMethods: { type: 'integer', min: 1 }, maxLines: { type: 'integer', min: 1 } },
@@ -263,13 +264,14 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     // Lets a checker leave ignored files out of its scan; undefined when the config ignores
     // nothing.
     isIgnored: config.ignore?.length ? isIgnoredIn : undefined,
-    isRuleOff(ruleId: string, fileBase: string, file: string): boolean {
-      return levelFor(ruleId, relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file))) === 'off';
-    },
     performance: config.performance,
     maintainability: config.maintainability,
     checkers: config.checkers,
     ruleOptions,
+    isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean {
+      const relativeFile = relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file));
+      return levelFor(ruleId, relativeFile) !== 'off';
+    },
     // Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level.
     // fileBase is the folder the findings' file paths are relative to.
     apply(findings: Finding[], fileBase: string): Finding[] {

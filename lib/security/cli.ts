@@ -33,6 +33,7 @@ import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
 import { kubernetesScanFilter, scanProjectFiles } from './files/index.js';
+import { templateRawHtmlRule } from './files/component-markup.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
 import * as report from '../shared/reporting/source-report.js';
 import { sourceHistoryProject } from '../shared/fix/fix-history.js';
@@ -214,10 +215,13 @@ function scanFiles(
   const roots =
     workspace && values.workspace.length ? workspace.packages.map(({ directory }) => path.resolve(directory)) : [root];
   const isIgnored = values.settings?.isIgnored;
+  const base = process.cwd();
+  const templateIgnored = values.ignore.includes(templateRawHtmlRule);
   return scanProjectFiles(
     roots,
     isChangedFile,
-    isIgnored && ((file) => isIgnored(process.cwd(), file)),
+    isIgnored && ((file) => isIgnored(base, file)),
+    (file) => !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, base, file) !== false,
     kubernetesScanFilter(values.settings, values.ignore),
   );
 }
@@ -376,6 +380,7 @@ async function runPolyglot(args: readonly string[]): Promise<number> {
       json: { type: 'boolean' },
       format: { type: 'string' },
       'min-impact': { type: 'string' },
+      'include-contextual': { type: 'boolean', default: false },
       'loadwise-config': { type: 'string' },
     },
   });
