@@ -327,7 +327,7 @@ function onlySerializesTelemetry(tryBlock: Block): boolean {
 }
 
 const explanatoryComment =
-  /\b(?:error|errors|exception|exceptions|fails?|failed|failing|failure|failures|throw|throws|thrown|reject|rejects|rejected|safe|ignore|ignored|ignoring|fallback|optional|best[- ]effort|non[- ]blocking|retry|retries|swallow|swallowed|expected|benign|harmless|no[- ]?op|will recover|defaults?|missing|continu\w*|skipp\w*|lint|eslint|loadwise)\b/i;
+  /\b(?:error|errors|exception|exceptions|fails?|failed|failing|failure|failures|throw|throws|thrown|reject|rejects|rejected|safe|ignore|ignored|ignoring|fall back|fallback|optional|best[- ]effort|non[- ]blocking|retry|retries|swallow|swallowed|expected|benign|harmless|no[- ]?op|will recover|defaults?|missing|continu\w*|skipp\w*|lint|eslint|loadwise)\b/i;
 
 function hasExplanatoryLeadingComment(sourceFile: SourceFile, pos: number): boolean {
   const ranges = ts.getLeadingCommentRanges(sourceFile.text, pos);

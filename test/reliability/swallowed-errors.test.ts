@@ -189,6 +189,11 @@ test('section headings above try do not excuse empty catches and empty Promise.c
     '  try { return readSettings(); } catch {}',
     '  return builtInSettings;',
     '}',
+    'function loadFallbackSettings() {',
+    '  // Fall back to built-in settings.',
+    '  try { return readSettings(); } catch {}',
+    '  return builtInSettings;',
+    '}',
   ].join('\n');
   assert.deepEqual(check(explained), []);
 
