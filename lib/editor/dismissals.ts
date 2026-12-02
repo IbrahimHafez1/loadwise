@@ -94,7 +94,9 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
   // one. The shown state changes only once the file holds it.
   function update(transform: (entries: DismissalEntry[]) => DismissalEntry[]): Promise<void> {
     const next = pendingWrite
-      .catch(() => {})
+      .catch(() => {
+        // A failed earlier write already reported its error to its own caller; this one starts afresh.
+      })
       .then(() => {
         const target = realTarget(filename);
         if (!isInside(realTarget(root), target)) {
