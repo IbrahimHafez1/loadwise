@@ -34,6 +34,7 @@ type SiteFixLoader = (filename: string) => LoadedFile | null;
 
 interface FixOptions {
   comments?: boolean;
+  deferReview?: (finding: Finding) => boolean;
 }
 
 /**
@@ -205,7 +206,11 @@ function createFileCache(): SiteFixLoader {
 // `comments: false` leaves out the why-comment above the fixed statement. Builders see `comments`
 // too: one that writes a comment specific to the site into its edits returns that text, unindented,
 // as `comment`.
-function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: FixOptions = {}): FindingFix | undefined {
+function buildFix(
+  finding: Finding,
+  load: SiteFixLoader,
+  { comments = true, deferReview }: FixOptions = {},
+): FindingFix | undefined {
   const build = buildersByRule().get(finding.ruleId);
   if (!build) return;
   const location = locateFinding(finding, load);
@@ -214,7 +219,7 @@ function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: Fi
   const result = withSyntax(bundled, () =>
     build({ finding, node, sourceFile: entry?.sourceFile, text: entry?.text, load, comments }),
   );
-  if (!result) return;
+  if (!result || (result.requiresReview && deferReview?.(finding))) return;
   const targets =
     result.targets ?? (entry && finding.file !== undefined ? [{ file: finding.file, edits: result.edits }] : []);
   const commentRows: Array<{ file: string; row: number }> = [];

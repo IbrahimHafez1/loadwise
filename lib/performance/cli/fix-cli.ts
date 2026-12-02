@@ -207,10 +207,11 @@ interface AutomaticSummary {
   readonly fixable: number;
   readonly findings: readonly Finding[];
   readonly all: boolean;
+  readonly deferredReview: number;
 }
 
-function printAutomaticSummary({ applied, failed, fixable, findings, all }: AutomaticSummary): void {
-  const review = all ? findings.filter((finding: Finding) => finding.fix?.requiresReview).length : 0;
+function printAutomaticSummary({ applied, failed, fixable, findings, all, deferredReview }: AutomaticSummary): void {
+  const review = all ? deferredReview + findings.filter((finding: Finding) => finding.fix?.requiresReview).length : 0;
   const manual = findings.length - fixable - review;
   console.log(
     `\nApplied ${applied} of ${fixable} automatic fix(es)` +
@@ -232,8 +233,20 @@ async function applyFixes(
     format,
   }: AllFixOptions = {},
 ): Promise<number> {
+  const history = checkerHistoryFixHistory(project, process.cwd(), checker);
+  let deferredReview = 0;
   if (findings.length || withheld.length) await loadBuilders();
-  attachSiteFixes(findings);
+  attachSiteFixes(findings, {
+    // Receipts keep the original edit preview. Unattended runs without receipts only need the review count.
+    deferReview:
+      all && checker === 'a11y' && !history
+        ? (finding) => {
+            if (finding.ruleId !== 'a11y-media-autoplay') return false;
+            deferredReview++;
+            return true;
+          }
+        : undefined,
+  });
   withoutComments(findings, comments);
   const tracker = createWriteTracker();
   const fixable = findings.filter(
@@ -241,7 +254,6 @@ async function applyFixes(
   );
   if (!all && !process.stdin.isTTY)
     throw new Error('--fix asks before each change; use --fix --yes without a terminal.');
-  const history = checkerHistoryFixHistory(project, process.cwd(), checker);
   if (history && withheld.length) attachSiteFixes(withheld);
   let applyRest = all;
   const files = fileAccessFor(roots);
@@ -269,7 +281,14 @@ async function applyFixes(
   }
   if (format !== false && applied.length) tracker.format(project ?? process.cwd());
   history?.finish([], failed, findings.concat(withheld));
-  printAutomaticSummary({ applied: applied.length, failed: failed.length, fixable: fixable.length, findings, all });
+  printAutomaticSummary({
+    applied: applied.length,
+    failed: failed.length,
+    fixable: fixable.length,
+    findings,
+    all,
+    deferredReview,
+  });
   if (applied.length) console.log('Review the changes and run your tests; rerun the check to confirm.');
   if (failed.length) console.log('Rescan the project to review the remaining fixes.');
   return failed.length ? 2 : 0;

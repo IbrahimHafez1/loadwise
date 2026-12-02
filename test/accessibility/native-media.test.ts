@@ -1,10 +1,41 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import autoplayBuilders from '../../lib/accessibility/site-fixes/media-autoplay.js';
+import { applyFixes } from '../../lib/performance/cli/fix-cli.js';
+import { attachSiteFixes } from '../../lib/performance/site-fix.js';
+import { tempDirectory } from '../shared/temp-project.js';
 import { checkTemplateFile } from './check-template-file.js';
 
 const captions = 'a11y-video-captions-review';
 const autoplay = 'a11y-media-autoplay';
+
+test('unattended accessibility fixes skip rendering reviewed autoplay previews', async (context) => {
+  const source = '<audio controls src=sound.ogg autoplay></audio>';
+  const directory = tempDirectory(context, 'loadwise-media-fix-');
+  const file = path.join(directory, 'page.html');
+  fs.writeFileSync(file, source);
+  const [finding] = checkTemplateFile('page.html', source);
+  finding.file = file;
+  finding.id = 'reviewed-autoplay';
+  const reported = { ...finding };
+  const output = context.mock.method(console, 'log', () => {});
+  assert.equal(await applyFixes([finding], { all: true, checker: 'a11y', project: null, roots: [directory] }), 0);
+  assert.equal(finding.fix, undefined);
+  assert.equal(fs.readFileSync(file, 'utf8'), source);
+  assert.match(
+    output.mock.calls.map(({ arguments: args }) => args.join(' ')).join('\n'),
+    /1 fix\(es\) require individual review/,
+  );
+
+  attachSiteFixes([reported]);
+  assert.equal(reported.fix?.requiresReview, true);
+  assert.deepEqual(
+    reported.fix?.changes.map(({ after }) => after),
+    ['<audio controls src=sound.ogg></audio>'],
+  );
+});
 
 test('static videos with a source and controls get only a contextual caption review', () => {
   const source = '<main>\n  <video controls src="announcement.mp4"></video>\n</main>';
