@@ -94,6 +94,7 @@ const descriptionByRule = {
   'regex-catastrophic-backtracking':
     'A regular expression that can backtrack exponentially or in polynomial time runs on request input.',
   'regex-from-input': 'Request input supplies a regular expression pattern without recognized escaping.',
+  'request-selected-executable': 'Request input selects the program at a resolved process-launch API.',
   'rust-command-shell': 'Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.',
   'rust-reqwest-danger-accept-invalid-certs':
     'Calling danger_accept_invalid_certs(true) on a reqwest client disables TLS certificate verification.',

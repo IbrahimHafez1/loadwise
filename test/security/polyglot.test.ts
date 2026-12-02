@@ -343,6 +343,85 @@ test(
   },
 );
 
+test(
+  'CSharp Process.Start rule distinguishes literal direct argv from shell or unknown execution',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Commands.cs': `using System.Diagnostics;
+class Commands {
+  void Check(string input) {
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { "status" } });
+    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("report-tool") { ArgumentList = { "status", "summary" }, UseShellExecute = false });
+    Process.Start(new ProcessStartInfo("cmd.exe") { UseShellExecute = false, ArgumentList = { "/c", "status" } });
+    Process.Start(new ProcessStartInfo(input) { UseShellExecute = false, ArgumentList = { "status" } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { input } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = true, ArgumentList = { "status" } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { "status" }, FileName = input });
+  }
+}
+`,
+      'Local.cs': `using System.Diagnostics;
+class Process {
+  public static void Start(string message) { }
+  void Print() { Process.Start("status"); }
+}
+`,
+      'GlobalUsings.cs': 'global using System.Diagnostics;',
+      'GlobalCommands.cs': `class GlobalCommands {
+  void Check() { Process.Start("report-tool"); }
+}
+`,
+      'GenericCommands.cs': `using System.Diagnostics;
+class Process<T> { }
+class GenericCommands {
+  void Check() { Process.Start("report-tool"); }
+}
+`,
+      'ScopedCommands.cs': `namespace Framework {
+  using System.Diagnostics;
+  class ScopedCommands {
+    void Check() { Process.Start("report-tool"); }
+  }
+}
+namespace Local {
+  class Process {
+    public static void Start(string message) { }
+  }
+  class LocalCommands {
+    void Print() { Process.Start("status"); }
+  }
+}
+`,
+      'NestedCommands.cs': `namespace Outer {
+  class Process { }
+  namespace Inner {
+    using Process = System.Diagnostics.Process;
+    class Commands {
+      void Check() { Process.Start("report-tool"); }
+    }
+  }
+}
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    const locations = result.findings
+      .filter(({ ruleId }) => ruleId === 'csharp-process-start')
+      .map(({ file, line }) => `${path.basename(file)}:${line}`);
+    assert.deepEqual(locations, [
+      'Commands.cs:6',
+      'Commands.cs:7',
+      'Commands.cs:8',
+      'Commands.cs:9',
+      'Commands.cs:10',
+      'GenericCommands.cs:4',
+      'GlobalCommands.cs:2',
+      'NestedCommands.cs:6',
+      'ScopedCommands.cs:4',
+    ]);
+  },
+);
+
 test('loadwise sec polyglot CLI dispatches and outputs JSON findings', nativeOnly, (context) => {
   const directory = fixture(context, {
     'vuln.py': `import pickle

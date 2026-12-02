@@ -78,6 +78,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`reflected-xss-response`](/rules/security/reflected-xss-response) (low): An HTML response reflects request data without recognized escaping.
 - [`regex-catastrophic-backtracking`](/rules/security/regex-catastrophic-backtracking) (high): A regular expression that can backtrack exponentially or in polynomial time runs on request input.
 - [`regex-from-input`](/rules/security/regex-from-input) (medium): Request input supplies a regular expression pattern without recognized escaping.
+- [`request-selected-executable`](/rules/security/request-selected-executable) (high): Request input selects the program at a resolved process-launch API.
 - [`secret-compared-non-constant-time`](/rules/security/secret-compared-non-constant-time) (medium): A secret is compared with an operation that can vary in timing with its contents.
 - [`secret-in-log`](/rules/security/secret-in-log) (high): A log statement can expose a credential, token, or other secret.
 - [`secret-in-url-query`](/rules/security/secret-in-url-query) (medium): A password, token or API key is passed in a URL query string.

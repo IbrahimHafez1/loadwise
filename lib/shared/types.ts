@@ -305,6 +305,7 @@ export type SinkKind =
   | 'nosql'
   | 'ldap'
   | 'shell'
+  | 'executable'
   | 'code'
   | 'regex'
   | 'regex-subject'
