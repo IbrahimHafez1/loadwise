@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { applyChangesToText } from '../../../lib/editor/apply-fix.js';
 import { applyEdits, hunksFor, lineStartsOf, normalize } from '../../../lib/shared/fix/fix-hunks.js';
+import { isRecord } from '../../../lib/shared/system/is-record.js';
 import { introducedSyntaxError } from '../../../lib/shared/fix/fix-safety.js';
-import { formatBiome, platformBinary, projectBiome } from '../../../lib/shared/fix/fix-presentation-biome.js';
+import { formatBiome, projectBiome } from '../../../lib/shared/fix/fix-presentation-biome.js';
 import { formatRanges } from '../../../lib/shared/fix/fix-presentation-prettier.js';
 import { labelledLines } from '../../../lib/shared/fix/fix-terminal.js';
 import {
@@ -416,11 +417,17 @@ function setBiomePermission(context: TestContext, enabled: boolean) {
   else delete process.env.LOADWISE_ALLOW_BIOME;
 }
 
+function fixtureBiomeBinary(): string {
+  const report = process.platform === 'linux' ? process.report.getReport() : undefined;
+  const musl = isRecord(report) && isRecord(report.header) && !report.header.glibcVersionRuntime;
+  const platform = [process.platform, process.arch, ...(musl ? ['musl'] : [])].join('-');
+  return path.join('@biomejs', 'cli-' + platform, process.platform === 'win32' ? 'biome.exe' : 'biome');
+}
 function installBiomeFixture(biomeFolder: string, context: TestContext) {
   const shim = path.join(biomeFolder, 'node_modules', '@biomejs', 'biome', 'bin');
   fs.mkdirSync(shim, { recursive: true });
   fs.writeFileSync(path.join(shim, 'biome'), '');
-  const executable = path.join(biomeFolder, 'node_modules', platformBinary());
+  const executable = path.join(biomeFolder, 'node_modules', fixtureBiomeBinary());
   fs.mkdirSync(path.dirname(executable), { recursive: true });
   try {
     fs.linkSync(process.execPath, executable);
@@ -483,7 +490,7 @@ test('Biome only probes native executables whose resolved location is within the
   // Node can resolve an optional platform package from an ancestor of the formatting root.
   assertSkipped();
   // A project-local package directory can also link to that same external installation.
-  const platformDirectory = path.dirname(platformBinary());
+  const platformDirectory = path.dirname(fixtureBiomeBinary());
   fs.symlinkSync(
     path.join(parent, 'node_modules', platformDirectory),
     path.join(root, 'node_modules', platformDirectory),

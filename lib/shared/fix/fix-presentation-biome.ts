@@ -119,4 +119,4 @@ function formatBiome(
   }
 }
 
-export { formatBiome, platformBinary, projectBiome };
+export { formatBiome, projectBiome };
