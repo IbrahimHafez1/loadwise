@@ -3,6 +3,8 @@ import test from 'node:test';
 import ts from 'typescript';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
+import { attributeNamed } from '../../lib/accessibility/markup.js';
+import { templateDocument } from '../../lib/accessibility/template-elements.js';
 import { checkCode } from '../../lib/performance/cli/cli-scan.js';
 import { tempProject } from '../shared/temp-project.js';
 import { checkTemplateFile } from './check-template-file.js';
@@ -190,4 +192,51 @@ test('SVG display suppression applies to the image and its SVG ancestors', () =>
   }
   assert.equal(jsxNameFindings('<svg role="img" display="inline" />').length, 1);
   assert.deepEqual(jsxNameFindings('<svg role="img" style={computedStyle} />'), []);
+});
+
+test('SVG checks defer comment-bearing inline styles and inspect shared styles once', () => {
+  for (const markup of [
+    '<svg role="img" style="/* decoration */ display:none"></svg>',
+    '<div style="display: /* decoration */ none"><svg role="img"></svg></div>',
+  ])
+    assert.deepEqual(referenceFindings(markup), [], markup);
+
+  const document = templateDocument(
+    'page.html',
+    '<div style="display:block"><svg role="img"></svg><svg role="img"></svg></div>',
+    'html',
+  );
+  const style = attributeNamed(document.roots[0], 'style')?.value;
+  assert.ok(style?.kind === 'static');
+  let reads = 0;
+  const text = style.text;
+  Object.defineProperty(style, 'text', {
+    get() {
+      reads++;
+      return text;
+    },
+  });
+  assert.deepEqual(
+    checkMarkup(document).map(({ ruleId }) => ruleId),
+    [svgNameRule, svgNameRule],
+  );
+  assert.equal(reads, 1);
+});
+
+test('ID-reference findings do not repeat review reason text from the same source line', () => {
+  const nextReason = 'A second review for a different part of the document';
+  const findings = referenceFindings(
+    `\n<!-- loadwise-reviewed ${idReferenceRule} -- These links are known to be populated later -->\n` +
+      '<p aria-describedby="first second"></p><p aria-labelledby="third"></p>\n' +
+      `<p aria-labelledby="fourth"></p> <!-- loadwise-reviewed ${idReferenceRule} -- ${nextReason} -->`,
+  );
+  assert.deepEqual(
+    findings.map(({ contextualReason }) => contextualReason),
+    [
+      'Reviewed in source: These links are known to be populated later',
+      'Reviewed in source at line 2.',
+      'Reviewed in source at line 2.',
+      `Reviewed in source: ${nextReason}`,
+    ],
+  );
 });
