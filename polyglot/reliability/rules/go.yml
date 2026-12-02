@@ -306,12 +306,15 @@ utils:
   request-package-parameter:
     kind: parameter_declaration
     has: { field: name, pattern: $PKG }
+  request-package-short-binding:
+    kind: short_var_declaration
+    has: { field: left, has: { kind: identifier, pattern: $PKG } }
   request-package-for-clause:
     kind: for_clause
-    has:
-      field: initializer
-      kind: short_var_declaration
-      has: { field: left, has: { kind: identifier, pattern: $PKG } }
+    has: { field: initializer, matches: request-package-short-binding }
+  request-package-switch:
+    any: [{ kind: expression_switch_statement }, { kind: type_switch_statement }]
+    has: { field: initializer, matches: request-package-short-binding }
 rule:
   all:
     - pattern:
@@ -388,6 +391,16 @@ rule:
           - inside:
               field: update
               matches: request-package-for-clause
+              stopBy: { kind: function_declaration }
+    - not:
+        any:
+          - inside:
+              field: value
+              matches: request-package-switch
+              stopBy: { kind: function_declaration }
+          - inside:
+              any: [{ kind: expression_case }, { kind: type_case }, { kind: default_case }]
+              inside: { matches: request-package-switch }
               stopBy: { kind: function_declaration }
     - not:
         inside:

@@ -469,6 +469,75 @@ for req in caches:
   ]);
 });
 
+test('Go request advisories preserve package resolution around switch initializers', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'switch.go': `package example
+import outbound "net/http"
+type cache struct{}
+func (cache) Get(string) bool { return true }
+func lookup(r *outbound.Request, cached cache) {
+    switch outbound := cached; outbound.Get("current") {
+    case outbound.Get("expired"):
+        outbound.Get("cached")
+    default:
+        outbound.Get("default")
+    }
+    outbound.Get("https://example.test/")
+}
+func initializer(r *outbound.Request) {
+    switch outbound, err := outbound.Get("https://example.test/"); err == nil {
+    default:
+        _ = outbound
+    }
+}
+func typed(r *outbound.Request, cached cache, item any) {
+    switch outbound := cached; item.(type) {
+    case bool:
+        outbound.Get("cached")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'switch.go:12:go-http-call-without-deadline',
+    'switch.go:15:go-http-call-without-deadline',
+  ]);
+});
+
+test(
+  'Python request advisories distinguish unpacked bindings and lambda parameter names',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'bindings.py': `import requests
+
+def local_lookup():
+    requests, unused = ({}, None)
+    return requests.get("cached")
+
+def remote_lookup(url, handlers):
+    handlers[requests], unused = ({}, None)
+    return requests.get(url)
+
+local = lambda requests: requests.get("cached")
+local_default = lambda requests={}: requests.get("cached")
+local_keywords = lambda **requests: requests.get("cached")
+remote = lambda url: requests.get(url)
+remote_default = lambda url=requests: requests.get(url)
+default_value = lambda requests=requests.get("https://example.test/"): (
+    requests.get("cached")
+)
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'bindings.py:9:python-requests-without-timeout',
+      'bindings.py:14:python-requests-without-timeout',
+      'bindings.py:15:python-requests-without-timeout',
+      'bindings.py:16:python-requests-without-timeout',
+    ]);
+  },
+);
+
 test('hidden request advisories count once without reopening the source for IDs', nativeOnly, async (context) => {
   const requestsPerLine = 24;
   const directory = fixture(context, {

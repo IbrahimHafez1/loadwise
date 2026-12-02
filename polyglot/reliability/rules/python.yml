@@ -143,7 +143,7 @@ utils:
           stopBy: { not: { matches: request-unpacking-target } }
   request-assignment:
     kind: assignment
-    has: { field: left, pattern: $CLIENT }
+    has: { field: left, matches: request-binding-target }
   request-loop-binding:
     kind: for_statement
     has: { field: left, matches: request-binding-target }
@@ -205,6 +205,19 @@ rule:
                 has:
                   matches: request-scope-binding
                   stopBy: { matches: request-scope-boundary }
+    - not:
+        inside:
+          kind: lambda
+          field: body
+          stopBy: end
+          has:
+            field: parameters
+            has:
+              any:
+                - { kind: identifier, pattern: $CLIENT }
+                - { kind: default_parameter, has: { field: name, pattern: $CLIENT } }
+                - any: [{ kind: list_splat_pattern }, { kind: dictionary_splat_pattern }]
+                  has: { kind: identifier, pattern: $CLIENT }
 constraints:
   CLIENT: { kind: identifier }
   METHOD: { regex: '^(request|get|post|put|patch|delete|head|options)$' }
