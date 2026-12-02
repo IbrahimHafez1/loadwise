@@ -24,10 +24,19 @@ function fixture(context: TestContext): string {
   return root;
 }
 
-function scaffold(root: string, id = ruleId) {
+function scaffold(root: string, id = ruleId, nodeArgs: readonly string[] = []) {
   return spawnSync(
     process.execPath,
-    [packagePath('dist/scripts/scaffold-rule.js'), '--id', id, '--description', description, '--impact', 'medium'],
+    [
+      ...nodeArgs,
+      packagePath('dist/scripts/scaffold-rule.js'),
+      '--id',
+      id,
+      '--description',
+      description,
+      '--impact',
+      'medium',
+    ],
     { cwd: root, encoding: 'utf8', windowsHide: true },
   );
 }
@@ -69,4 +78,41 @@ test('scaffolding refuses duplicate IDs, invalid names, and existing destination
   assert.equal(fs.readFileSync(path.join(root, schema), 'utf8'), originalSchema);
   assert.equal(fs.readFileSync(path.join(root, regression), 'utf8'), 'existing author work');
   assert.ok(!fs.existsSync(path.join(root, page)));
+});
+
+test('scaffolding removes partial and completed outputs when an exclusive write fails', (context) => {
+  const root = fixture(context);
+  const testFile = path.join(fs.realpathSync(root), regression);
+  const preload = path.join(root, 'failed-write.cjs');
+  fs.writeFileSync(
+    preload,
+    `
+const fs = require('node:fs');
+const filename = ${JSON.stringify(testFile)};
+const open = fs.openSync;
+const write = fs.writeFileSync;
+let descriptor;
+fs.openSync = function (file, ...args) {
+  const opened = open(file, ...args);
+  if (file === filename) descriptor = opened;
+  return opened;
+};
+fs.writeFileSync = function (file, contents, options) {
+  if (file === filename || file === descriptor) {
+    write(file, Buffer.from(contents).subarray(0, 8), options);
+    throw Object.assign(new Error('simulated out of space'), { code: 'ENOSPC' });
+  }
+  return write(file, contents, options);
+};
+`,
+  );
+  const failed = scaffold(root, ruleId, ['--require', preload]);
+  assert.equal(failed.status, 2, failed.stderr);
+  assert.match(failed.stderr, /simulated out of space/);
+  for (const output of [page, regression]) assert.equal(fs.existsSync(path.join(root, output)), false);
+  for (const metadata of [registry, schema]) {
+    assert.deepEqual(fs.readFileSync(path.join(root, metadata)), fs.readFileSync(packagePath(metadata)));
+  }
+  const retry = scaffold(root);
+  assert.equal(retry.status, 0, retry.stderr);
 });

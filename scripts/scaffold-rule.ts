@@ -179,6 +179,26 @@ function scaffoldRule(directory: string, rule: RuleStarter): void {
   );
 }
 
+function createScaffoldOutput(filename: string, contents: string, rollback: (() => void)[]): void {
+  const descriptor = fs.openSync(filename, 'wx');
+  try {
+    const created = fs.fstatSync(descriptor, { bigint: true });
+    const expected = Buffer.from(contents);
+    let written = false;
+    rollback.push(() => {
+      const current = fs.lstatSync(filename, { bigint: true, throwIfNoEntry: false });
+      if (!current || current.dev !== created.dev || current.ino !== created.ino) return;
+      if (current.size > BigInt(expected.length)) return;
+      const actual = fs.readFileSync(filename);
+      if ((written ? expected : expected.subarray(0, actual.length)).equals(actual)) fs.unlinkSync(filename);
+    });
+    fs.writeFileSync(descriptor, expected);
+    written = true;
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
 function writeScaffoldFiles(
   outputs: readonly [filename: string, contents: string][],
   updates: readonly [filename: string, before: string, after: string][],
@@ -186,10 +206,7 @@ function writeScaffoldFiles(
   const completed: (() => void)[] = [];
   try {
     for (const [filename, contents] of outputs) {
-      fs.writeFileSync(filename, contents, { flag: 'wx' });
-      completed.push(() => {
-        if (fs.readFileSync(filename, 'utf8') === contents) fs.unlinkSync(filename);
-      });
+      createScaffoldOutput(filename, contents, completed);
     }
     for (const [filename, before, after] of updates) {
       if (fs.readFileSync(filename, 'utf8') !== before) throw new Error('File changed during scaffolding: ' + filename);

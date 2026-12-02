@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Stats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import { rejectDuplicateKeys } from '../performance/query-loops/query-policy.js';
 import { isRecord } from './system/is-record.js';
 
@@ -14,6 +14,7 @@ export interface DeclarativeImportRule {
 const packedFilename = /\.loadwise-rules\.json$/;
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const maxPackBytes = 1024 * 1024;
+const packReadFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
 
 function inside(directory: string, filename: string): boolean {
   const relative = path.relative(directory, filename);
@@ -39,8 +40,15 @@ function invalidPackFile(requested: string): Error {
   return new Error('Rule pack must be a regular JSON file of at most 1 MiB: ' + requested);
 }
 
-function checkPackFile(stat: Stats, requested: string): void {
+function checkPackFile(stat: BigIntStats, requested: string): void {
   if (!stat.isFile() || stat.size > maxPackBytes) throw invalidPackFile(requested);
+}
+
+function checkOpenedPack(checked: BigIntStats, opened: BigIntStats, requested: string): void {
+  if (checked.dev !== opened.dev || checked.ino !== opened.ino) {
+    throw new Error('Rule pack changed while opening: ' + requested);
+  }
+  checkPackFile(opened, requested);
 }
 
 function resolvePack(directory: string, requested: string): string {
@@ -52,18 +60,42 @@ function resolvePack(directory: string, requested: string): string {
     throw new Error('Cannot find rule pack ' + candidate, { cause: error });
   }
   checkPackLocation(fs.realpathSync(directory), real, requested);
-  checkPackFile(fs.statSync(real), requested);
   return real;
 }
 
+function packSource(buffer: Buffer, used: number, requested: string): string {
+  if (used > maxPackBytes) throw invalidPackFile(requested);
+  return buffer.toString('utf8', 0, used);
+}
+
+function readPack(filename: string, requested: string): string {
+  const checked = fs.lstatSync(filename, { bigint: true });
+  checkPackFile(checked, requested);
+  const descriptor = fs.openSync(filename, packReadFlags);
+  try {
+    checkOpenedPack(checked, fs.fstatSync(descriptor, { bigint: true }), requested);
+    const buffer = Buffer.alloc(maxPackBytes + 1);
+    let used = 0;
+    while (used < buffer.length) {
+      const bytesRead = fs.readSync(descriptor, buffer, used, buffer.length - used, null);
+      if (!bytesRead) break;
+      used += bytesRead;
+    }
+    return packSource(buffer, used, requested);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
 async function readEditorPack(filename: string, requested: string, signal: AbortSignal): Promise<string> {
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
-  const file = await fs.promises.open(filename, flags);
+  const checked = await fs.promises.lstat(filename, { bigint: true });
+  signal.throwIfAborted();
+  const file = await fs.promises.open(filename, packReadFlags);
   try {
     signal.throwIfAborted();
-    const stat = await file.stat();
+    const opened = await file.stat({ bigint: true });
     signal.throwIfAborted();
-    checkPackFile(stat, requested);
+    checkOpenedPack(checked, opened, requested);
     const buffer = Buffer.alloc(maxPackBytes + 1);
     let used = 0;
     while (used < buffer.length) {
@@ -72,8 +104,7 @@ async function readEditorPack(filename: string, requested: string, signal: Abort
       if (!bytesRead) break;
       used += bytesRead;
     }
-    if (used > maxPackBytes) throw invalidPackFile(requested);
-    return buffer.toString('utf8', 0, used);
+    return packSource(buffer, used, requested);
   } finally {
     await file.close();
   }
@@ -145,7 +176,7 @@ export function loadRulePacks(
   const rules = new Map<string, DeclarativeImportRule>();
   for (const requested of paths) {
     const filename = resolvePack(directory, requested);
-    addPackRules(fs.readFileSync(filename, 'utf8'), filename, rules, builtInIds);
+    addPackRules(readPack(filename, requested), filename, rules, builtInIds);
   }
   return [...rules.values()];
 }

@@ -142,6 +142,34 @@ test('editor project policy closes oversized pack files without parsing them', a
   assert.equal(closed, true);
 });
 
+test('editor project policy rejects a file that differs from the checked pack', async (context) => {
+  const settings = { checkers: ['maint'], rulePacks: [packPath] };
+  const root = tempProject(context, {
+    'loadwise.config.json': JSON.stringify(settings),
+    [packPath]: pack,
+    'other.json': pack,
+  });
+  const filename = await fs.realpath(path.join(root, packPath));
+  const open = fs.open;
+  let closed = false;
+  context.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+    if (args[0] !== filename) return open(...args);
+    const file = await open(path.join(root, 'other.json'), args[1], args[2]);
+    context.mock.method(file, 'read', () => assert.fail('unexpected pack file was read'));
+    const close = file.close.bind(file);
+    context.mock.method(file, 'close', async () => {
+      await close();
+      closed = true;
+    });
+    return file;
+  });
+  await assert.rejects(
+    createProjectCheckerReader(root)(new AbortController().signal),
+    /rule pack changed while opening/i,
+  );
+  assert.equal(closed, true);
+});
+
 test('a cancelled editor pack read closes the file and skips the remaining stale pack paths', async (context) => {
   const nextPackPath = 'next.loadwise-rules.json';
   const oldSettings = { checkers: ['sec'], rulePacks: [packPath, nextPackPath] };

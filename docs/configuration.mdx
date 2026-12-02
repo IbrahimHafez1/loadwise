@@ -41,6 +41,8 @@ An unknown key or rule id, a wrong level or a malformed section exits with code 
 
 Set `"rulePacks": ["config/team.loadwise-rules.json"]` in `loadwise.config.json` to include a local rule pack in maintainability and unified scans. Each path is relative to the config file and must resolve inside its directory. Pack files contain versioned JSON data.
 
+Source checks validate declared packs while loading the shared configuration. The maintainability cache fingerprints the loaded rules before starting a scan and expects those rules to stay stable until the scan finishes.
+
 ```json
 {
   "version": 1,

@@ -138,6 +138,25 @@ test('project rule packs reject invalid syntax, colliding IDs, and paths outside
   assert.throws(() => loadSettings({ directory: root }), /within the config directory/i);
 });
 
+test('CLI project policy rejects a file that differs from the checked pack', (context) => {
+  const pack = {
+    version: 1,
+    namespace: 'example',
+    rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+  };
+  const root = project(context, {
+    'loadwise.config.json': { rulePacks: [rulePackName] },
+    [rulePackName]: pack,
+    'other.json': pack,
+  });
+  const filename = fs.realpathSync(path.join(root, rulePackName));
+  const open = fs.openSync;
+  context.mock.method(fs, 'openSync', (...[file, ...options]: Parameters<typeof open>) =>
+    open(file === filename ? path.join(root, 'other.json') : file, ...options),
+  );
+  assert.throws(() => loadSettings({ directory: root }), /rule pack changed while opening/i);
+});
+
 function perfRun(root: string, ...args: string[]) {
   const run = loadwise(root, 'perf', '-p', 'tsconfig.json', '--json', ...args);
   const findings = run.stdout ? JSON.parse(run.stdout).findings : [];
