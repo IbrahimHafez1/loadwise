@@ -1,10 +1,10 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { walkNodes } from '../../reliability/walk.js';
-import { constInitializer } from '../../shared/analysis/ast-semantics.js';
+import { constInitializer, staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { declaredTypeImport } from '../bindings.js';
 import { isExpressRegistration } from '../express-registration.js';
 import { isReassigned } from '../taint/guards.js';
-import type { CallExpression, Expression, Identifier, ParameterDeclaration } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node, ParameterDeclaration } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
 
 type MediaType = 'html' | 'non-html' | 'unknown';
@@ -108,17 +108,56 @@ function refersToResponse(identifier: Identifier, response: SymbolAdapter, check
   return false;
 }
 
+function readsStatusCode(identifier: Identifier): boolean {
+  const access = identifier.parent;
+  if (
+    (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) ||
+    access.expression !== identifier ||
+    staticMemberName(access) !== 'statusCode'
+  )
+    return false;
+  let expression: Node = access;
+  while (ts.isOuterExpression(expression.parent) && expression.parent.expression === expression) {
+    expression = expression.parent;
+  }
+  return !ts.isAssignmentTarget(expression) && !ts.isDeleteExpression(expression.parent);
+}
+
+function directHelperBody(call: CallExpression, checker: CheckerAdapter): Node | undefined {
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (!ts.isIdentifier(callee)) return;
+  const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
+  if (declaration && ts.isFunctionDeclaration(declaration) && !declaration.asteriskToken) return declaration.body;
+  const initializer = constInitializer(callee, checker);
+  if (
+    initializer &&
+    (ts.isArrowFunction(initializer) || (ts.isFunctionExpression(initializer) && !initializer.asteriskToken))
+  )
+    return initializer.body;
+}
+
+function mayUseResponse(root: Node, response: SymbolAdapter, checker: CheckerAdapter, checkHelpers: boolean): boolean {
+  let changed = false;
+  walkNodes(root, (node) => {
+    if (ts.isIdentifier(node)) {
+      changed = refersToResponse(node, response, checker) && !readsStatusCode(node);
+    } else if (checkHelpers && ts.isCallExpression(node)) {
+      // One directly invoked same-file helper can close over the response without passing it as an argument.
+      const body = directHelperBody(node, checker);
+      changed =
+        body !== undefined &&
+        body.getSourceFile() === root.getSourceFile() &&
+        mayUseResponse(body, response, checker, false);
+    }
+    return changed;
+  });
+  return changed;
+}
+
 function sinkArgumentsMayChangeResponse(call: CallExpression, receiver: Identifier, checker: CheckerAdapter): boolean {
   const response = checker.getSymbolAtLocation(receiver);
   if (!response) return true;
-  return call.arguments.some((argument) => {
-    let mayChange = false;
-    walkNodes(argument, (node) => {
-      mayChange = ts.isIdentifier(node) && refersToResponse(node, response, checker);
-      return mayChange;
-    });
-    return mayChange;
-  });
+  return call.arguments.some((argument) => mayUseResponse(argument, response, checker, true));
 }
 
 function hasNoBody(call: CallExpression, status: number | 'unknown' | undefined, method: string): boolean {

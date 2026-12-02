@@ -103,6 +103,32 @@ test('response state in sink arguments cannot prove the earlier HTML type or sta
   assert.deepEqual([findings[0].line, findings[0].column], [4, 77]);
 });
 
+test('reading the Express status code preserves the earlier response evidence', () => {
+  for (const body of [
+    "res.type('text/plain').send('<p>' + req.query.name + res.statusCode + '</p>');",
+    "const output = res; res.type('text/plain').send('<p>' + req.query.name + output['statusCode'] + '</p>');",
+    "res.status(204).type('html').send('<p>' + req.query.name + res.statusCode + '</p>');",
+  ])
+    assert.deepEqual(findingsOf(xssRule, route(body), stubs.express), [], body);
+
+  const body = "res.status(204).type('html').send('<p>' + req.query.name + ((res.statusCode) = 200) + '</p>');";
+  const [finding] = findingsOf(xssRule, route(body), stubs.express);
+  assert.ok(finding?.contextualReason);
+  assert.deepEqual([finding.line, finding.column], [4, 77]);
+});
+
+test('directly called local helpers can change their captured response', () => {
+  for (const body of [
+    "function format() { res.type('text/plain'); return ''; } res.type('html').end('<p>' + req.query.name + format() + '</p>');",
+    "const format = () => (res.type('text/plain'), ''); res.type('html').end('<p>' + req.query.name + format() + '</p>');",
+  ])
+    assert.deepEqual(findingsOf(xssRule, route(body), stubs.express), [], body);
+
+  const readOnly =
+    "const suffix = () => res.statusCode; res.type('text/plain').send('<p>' + req.query.name + suffix() + '</p>');";
+  assert.deepEqual(findingsOf(xssRule, route(readOnly), stubs.express), []);
+});
+
 test('send retains contextual traces while end requires a direct request field', () => {
   const source = route("res.type('html').send('<p>' + req.query.name.trim() + '</p>');");
   const findings = findingsOf(xssRule, source, stubs.express);
