@@ -385,18 +385,18 @@ fn commands() {
 `,
     });
     const result = await checkSecurityPolyglot([directory]);
-    const locations = result.findings.map(({ file, line }) => `${path.basename(file)}:${line}`).sort();
-    assert.deepEqual(locations, [
-      'shell.go:13',
-      'shell.go:14',
-      'shell.go:4',
-      'shell.go:5',
-      'shell.go:6',
-      'shell.go:7',
-      'shell.rs:3',
-      'shell.rs:4',
-      'shell.rs:5',
-      'shell.rs:6',
+    const findings = result.findings.map(({ file, line, ruleId }) => `${path.basename(file)}:${line} ${ruleId}`).sort();
+    assert.deepEqual(findings, [
+      'shell.go:13 go-exec-command-shell',
+      'shell.go:14 go-exec-command-shell',
+      'shell.go:4 go-exec-command-shell',
+      'shell.go:5 go-exec-command-shell',
+      'shell.go:6 go-exec-command-shell',
+      'shell.go:7 go-exec-command-shell',
+      'shell.rs:3 rust-command-shell',
+      'shell.rs:4 rust-command-shell',
+      'shell.rs:5 rust-command-shell',
+      'shell.rs:6 rust-command-shell',
     ]);
   },
 );
