@@ -391,6 +391,7 @@
                   "rules/security/jwt-verify-without-algorithms",
                   "rules/security/jwt-weak-secret-literal",
                   "rules/security/knex-raw-dynamic-text",
+                  "rules/security/kysely-scope-unverified",
                   "rules/security/ldap-filter-injection",
                   "rules/security/mass-assignment",
                   "rules/security/mysql-dynamic-query-text",
@@ -1091,6 +1092,10 @@
     {
       "source": "/rules/known-reads-awaited-serially",
       "destination": "/rules/performance/known-reads-awaited-serially"
+    },
+    {
+      "source": "/rules/kysely-scope-unverified",
+      "destination": "/rules/security/kysely-scope-unverified"
     },
     {
       "source": "/rules/large-class",

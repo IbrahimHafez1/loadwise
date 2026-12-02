@@ -31,6 +31,7 @@ const phase5Rules: Record<string, { needs: string }> = {
 };
 
 const groups: Record<string, Record<string, { needs: string }>> = {
+  scope: { 'kysely-scope-unverified': { needs: 'types' } },
   injection: injectionRules,
   'request-forgery': requestForgeryRules,
   'auth-crypto': authCryptoRules,
@@ -97,6 +98,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'jwt-verify-without-algorithms': 'high',
   'jwt-weak-secret-literal': 'high',
   'knex-raw-dynamic-text': 'critical',
+  'kysely-scope-unverified': 'high',
   'ldap-filter-injection': 'high',
   'mass-assignment': 'high',
   'mysql-dynamic-query-text': 'critical',

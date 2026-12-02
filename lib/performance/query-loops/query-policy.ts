@@ -53,15 +53,15 @@ function validateQueryPolicy(policy: unknown): PerformancePolicy {
     !record(policy) ||
     !Object.keys(policy).length ||
     Object.keys(policy).some(
-      (key) => !['prismaScopes', 'drizzleScopes', 'parallelReads', 'fireAndForget'].includes(key),
+      (key) => !['prismaScopes', 'drizzleScopes', 'kyselyScopes', 'parallelReads', 'fireAndForget'].includes(key),
     )
   ) {
     throw new TypeError(
-      'Expected a query policy containing prismaScopes, drizzleScopes, parallelReads or fireAndForget.',
+      'Expected a query policy containing prismaScopes, drizzleScopes, kyselyScopes, parallelReads or fireAndForget.',
     );
   }
   const validated: PerformancePolicy = {};
-  for (const section of ['prismaScopes', 'drizzleScopes'] as const) {
+  for (const section of ['prismaScopes', 'drizzleScopes', 'kyselyScopes'] as const) {
     if (!(section in policy)) continue;
     const scopes = policy[section];
     if (!record(scopes) || !Object.keys(scopes).length)
@@ -84,7 +84,7 @@ function validateQueryPolicy(policy: unknown): PerformancePolicy {
       ) {
         throw new TypeError('Invalid ' + section + ' entry. Supply literal names and stable module specifiers.');
       }
-      if (!drizzle && ['AND', 'OR', 'NOT'].includes(scope.field)) {
+      if (section === 'prismaScopes' && ['AND', 'OR', 'NOT'].includes(scope.field)) {
         throw new TypeError(
           'Prisma exposes AND, OR and NOT as logical filters. Choose a distinct Prisma scalar field name and use @map to preserve the database column name.',
         );

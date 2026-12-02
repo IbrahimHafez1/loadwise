@@ -1,0 +1,92 @@
+import { ts } from '../../performance/engine/compiler.js';
+import { scopeEvidence } from '../../performance/analysis/scope-evidence.js';
+import { declaredInPackage, stringValue } from '../../performance/schema/ts-helpers.js';
+import type { CallExpression, Expression, Node } from 'typescript';
+import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
+import type { SecurityCheckModule } from '../types/security-check.js';
+
+const { plain, scalar, trustedValue } = scopeEvidence();
+const ruleId = 'kysely-scope-unverified';
+const packageNames = ['kysely'];
+const executors = new Set(['execute', 'executeTakeFirst', 'executeTakeFirstOrThrow']);
+const simpleName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function simpleProjection(argument: Expression | undefined): boolean {
+  const expression = plain(argument);
+  if (!expression) return false;
+  const columns = ts.isArrayLiteralExpression(expression) ? expression.elements : [expression];
+  return columns.length > 0 && columns.every((column) => /^[\w]+(?:\.[\w]+)?$/.test(stringValue(column) ?? ''));
+}
+
+function readChain(receiver: Expression, checker: CheckerAdapter) {
+  const predicates: CallExpression[] = [];
+  const visited = new Set<Node>();
+  let opaque = false;
+  let current: Expression | undefined = plain(receiver);
+  while (current && !visited.has(current)) {
+    visited.add(current);
+    if (ts.isIdentifier(current)) {
+      const declaration: Node | undefined = checker.getSymbolAtLocation(current)?.valueDeclaration;
+      if (!declaration || !ts.isVariableDeclaration(declaration)) break;
+      opaque = true;
+      current = plain(declaration.initializer);
+      continue;
+    }
+    if (!ts.isCallExpression(current) || !ts.isPropertyAccessExpression(current.expression)) break;
+    const access = current.expression;
+    if (ts.isOptionalChain(current) || !declaredInPackage(access, checker, packageNames)) break;
+    const name = access.name.text;
+    if (name === 'selectFrom') return { root: current, predicates, opaque };
+    if (name === 'where') predicates.push(current);
+    else if (name === 'select' && current.arguments.length === 1) opaque ||= !simpleProjection(current.arguments[0]);
+    else if (name !== 'selectAll' || current.arguments.length) opaque = true;
+    current = plain(access.expression);
+  }
+}
+
+function check(call: CallExpression, context: SecurityRuleContext) {
+  const scopes = context.policy?.kyselyScopes;
+  const access = call.expression;
+  const checker = context.checker;
+  if (!scopes || !ts.isPropertyAccessExpression(access) || !executors.has(access.name.text)) return;
+  if (ts.isOptionalChain(call) || !declaredInPackage(access, checker, packageNames)) return;
+  const chain = readChain(access.expression, checker);
+  if (!chain) return;
+
+  const table = chain.root.arguments.length === 1 ? stringValue(chain.root.arguments[0]) : undefined;
+  const dynamicTableReason = 'Static table identity is needed to verify the Kysely row scope.';
+  const complexQueryReason = 'Review Kysely query composition before relying on the configured row scope.';
+  const message = 'This Kysely read has no verified predicate for the configured row scope.';
+  if (!table || !simpleName.test(table)) {
+    context.report(access.name, ruleId, message, dynamicTableReason);
+    return;
+  }
+  if (!Object.hasOwn(scopes, table)) return;
+  const scope = scopes[table];
+
+  let opaque = chain.opaque || !context.strictNullChecks;
+  let verified = false;
+  for (const predicate of chain.predicates) {
+    const [column, comparison, argument] = predicate.arguments;
+    const field = stringValue(column);
+    const value = plain(argument);
+    if (
+      predicate.arguments.length !== 3 ||
+      !field ||
+      stringValue(comparison) !== '=' ||
+      !value ||
+      ts.isAsExpression(value) ||
+      ts.isTypeAssertionExpression(value) ||
+      !scalar(checker.getTypeAtLocation(value), false)
+    ) {
+      opaque = true;
+      continue;
+    }
+    verified ||= (field === scope.field || field === table + '.' + scope.field) && trustedValue(value, scope, checker);
+  }
+  if (verified && !opaque) return;
+  context.report(access.name, ruleId, message, opaque ? complexQueryReason : undefined);
+}
+
+const checks: SecurityCheckModule['checks'] = { CallExpression: [check] };
+export { checks };
