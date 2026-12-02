@@ -52,6 +52,19 @@ function workflowJob(source, name) {
   return lines.slice(start, end < 0 ? undefined : end).join('\n');
 }
 
+test('manual release resumption requires the exact default branch before verifying the original run', () => {
+  const step = 'Require the default branch for manual resumption';
+  const verifier = workflowJob(workflow, 'resume-verification');
+  assert.match(verifier, /DEFAULT_BRANCH: \$\{\{ github\.event\.repository\.default_branch \}\}/);
+  const guard = verifier.indexOf(`- name: ${step}`);
+  assert.ok(guard >= 0 && guard < verifier.indexOf('- name: Verify the original run'));
+  const finalizer = workflowJob(workflow, 'github-release');
+  assert.match(finalizer, /needs\.resume-verification\.result == 'success'/);
+  runStep(step, '', { DEFAULT_BRANCH: 'release/main', GITHUB_REF: 'refs/heads/release/main' });
+  for (const ref of ['refs/heads/topic', 'refs/heads/release/Main', 'refs/tags/release/main'])
+    runStep(step, '', { DEFAULT_BRANCH: 'release/main', GITHUB_REF: ref }, 1);
+});
+
 test('release resumption passes the original run query and filters as separate arguments', (context) => {
   const runner = withFixture(context);
   const output = path.join(runner, 'output');
@@ -190,6 +203,9 @@ test('map preparation stays outside npm staging and resumes only from the origin
   assert.match(associate, /if: inputs\.source-run-id != '' && needs\.verify\.outputs\.maps == 'true'/);
   assert.match(associate, /name: release-sentry-maps-\$\{\{ needs\.verify\.outputs\.commit \}\}/);
   assert.match(associate, /run-id: \$\{\{ inputs\.source-run-id \}\}/);
+  assert.match(associate, /id: symbols\n        continue-on-error: true/);
+  assert.match(associate, /if: steps\.symbols\.outcome == 'failure'/);
+  assert.match(associate, /sourcemaps: \$\{\{ steps\.symbols\.outcome == 'success' && 'symbols' \|\| '' \}\}/);
 });
 
 test('release finalization accepts editor assets only when their digests match the selected run', (context) => {

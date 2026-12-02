@@ -79,6 +79,7 @@ jobs:
     steps:
       - name: Download the verified tag build's symbols
         id: symbols
+        continue-on-error: true
         if: inputs.source-run-id != '' && needs.verify.outputs.maps == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -86,6 +87,9 @@ jobs:
           path: symbols
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source-run-id }}
+      - name: Note unavailable source maps
+        if: steps.symbols.outcome == 'failure'
+        run: echo "::warning::Sentry source maps were unavailable. Continuing with release and commit metadata."
       - name: Associate published release
         uses: getsentry/action-release@2e505a70ff06dac263413242aa3617fec90134e5 # v3.9.1
         env:
