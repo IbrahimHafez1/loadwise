@@ -55,30 +55,30 @@ function parsePrismaSchema(rawContent: string): PrismaSchemaInfo {
   const modelPattern = /\bmodel\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g;
   for (const match of content.matchAll(modelPattern)) {
     const [, modelName, body] = match;
-    const compoundMatch = /@@id\(\s*\[([^\]]+)\]/.exec(body);
-    if (compoundMatch) {
-      const keys = compoundMatch[1]
-        .split(',')
-        .map((part) => part.trim().replace(/\(.*/, ''))
-        .filter(Boolean);
-      if (keys.length) {
-        primaryKeys.set(modelName, keys);
-        continue;
-      }
-    }
-    for (const line of body.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('@@')) continue;
-      if (/@id(?:\s*\(|\s|$)/.test(trimmed)) {
-        const fieldMatch = /^([A-Za-z_]\w*)\b/.exec(trimmed);
-        if (fieldMatch) {
-          primaryKeys.set(modelName, [fieldMatch[1]]);
-          break;
-        }
-      }
-    }
+    const keys = compoundPrimaryKey(body) ?? singlePrimaryKey(body);
+    if (keys) primaryKeys.set(modelName, keys);
   }
   return { nativeDistinct, primaryKeys };
+}
+
+function compoundPrimaryKey(modelBody: string): string[] | undefined {
+  const compoundMatch = /@@id\(\s*\[([^\]]+)\]/.exec(modelBody);
+  if (!compoundMatch) return;
+  const keys = compoundMatch[1]
+    .split(',')
+    .map((part) => part.trim().replace(/\(.*/, ''))
+    .filter(Boolean);
+  return keys.length ? keys : undefined;
+}
+
+function singlePrimaryKey(modelBody: string): string[] | undefined {
+  for (const line of modelBody.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('@@')) continue;
+    if (!/@id(?:\s*\(|\s|$)/.test(trimmed)) continue;
+    const fieldMatch = /^([A-Za-z_]\w*)\b/.exec(trimmed);
+    if (fieldMatch) return [fieldMatch[1]];
+  }
 }
 
 function readSchemaInfo(projectRoot: string): PrismaSchemaInfo {

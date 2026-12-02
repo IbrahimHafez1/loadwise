@@ -20,6 +20,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`crlf-unsafe-line-split`](/rules/reliability/crlf-unsafe-line-split) (medium): Splitting file text on a bare newline leaves carriage returns on CRLF lines and can change exact comparisons.
 - [`csharp-async-void`](/rules/reliability/csharp-async-void) (high): An async void method cannot be awaited and can crash the process on unhandled exceptions.
 - [`csharp-disposable-without-using`](/rules/reliability/csharp-disposable-without-using) (medium): A C# stream, connection or other IDisposable is created without using, so an exception leaks it.
+- [`db-pool-client-not-released`](/rules/reliability/db-pool-client-not-released) (high): A locally checked-out database connection can leave its scope without being released.
 - [`discarded-error-result`](/rules/reliability/discarded-error-result) (high): A call discards a typed Either or Result that can carry a failure as a value.
 - [`drizzle-unfiltered-write`](/rules/reliability/drizzle-unfiltered-write) (critical): A Drizzle update or delete executes without an effective where clause.
 - [`drizzle-write-preflight`](/rules/reliability/drizzle-write-preflight) (medium): A separate existence check before a Drizzle write can race with another request.
@@ -41,6 +42,8 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`next-server-env-in-client`](/rules/reliability/next-server-env-in-client) (high): A 'use client' file reads a process.env variable without the NEXT_PUBLIC\_ prefix, so it is unavailable in the browser by default.
 - [`parse-failure-resets-file`](/rules/reliability/parse-failure-resets-file) (high): A write after a read or parse failure can replace unreadable contents at the same path.
 - [`payment-missing-idempotency-key`](/rules/reliability/payment-missing-idempotency-key) (high): A Stripe call that moves money has no idempotency key, so a retry can charge or pay out twice.
+- [`pg-advisory-lock-session`](/rules/reliability/pg-advisory-lock-session) (high): A PostgreSQL session can return to the pool while it holds an advisory lock.
+- [`pg-listen-session`](/rules/reliability/pg-listen-session) (high): A PostgreSQL listener connection can return to the pool while it is still subscribed.
 - [`pg-transaction-on-pool`](/rules/reliability/pg-transaction-on-pool) (critical): A transaction statement is sent to a pool, so its statements can run on different connections.
 - [`pool-without-connection-timeout`](/rules/reliability/pool-without-connection-timeout) (medium): A pg Pool or Client sets no connectionTimeoutMillis, so its default of 0 waits for a connection forever.
 - [`prisma-dependent-writes`](/rules/reliability/prisma-dependent-writes) (high): Adjacent Prisma creates pass a value from the first record into the next write.
@@ -72,7 +75,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`unguarded-boundary-access`](/rules/reliability/unguarded-boundary-access) (medium): A nested property is read from outside input or a lookup that can be missing, so absent data throws a TypeError.
 - [`unreachable-code`](/rules/reliability/unreachable-code) (medium): Statements follow a return, throw, break or continue in the same block and never run.
 - [`upload-without-size-limit`](/rules/reliability/upload-without-size-limit) (high): A multer or Nest upload interceptor has no file size limit.
-- [`webhook-missing-idempotency-check`](/rules/reliability/webhook-missing-idempotency-check) (medium): A webhook route inserts rows without first checking whether the event was already processed.
+- [`webhook-missing-idempotency-check`](/rules/reliability/webhook-missing-idempotency-check) (medium): A webhook route inserts rows without visible atomic deduplication by event ID.
 
 {/* loadwise:rules:end */}
 

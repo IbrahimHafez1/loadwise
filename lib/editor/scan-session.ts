@@ -307,9 +307,9 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
         current.pending = false;
         show(perf, perf, findings);
       },
-      onError(error: Error) {
+      onError(error: Error, reportUnavailable: boolean) {
         if (perfWatch !== current) return;
-        // A config or project error produces no report; stop showing the scan as in progress.
+        if (reportUnavailable) clear(perf);
         current.pending = false;
         logError(perf, error.message);
         options.onStatus();
@@ -318,6 +318,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
         if (perfWatch !== current) return;
         perfWatch = undefined;
         watchUnavailable = true;
+        clear(perf);
         logError(perf, error.message + ' Falling back to full rescans after each change.');
         schedule();
       },
