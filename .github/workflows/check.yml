@@ -145,7 +145,7 @@ jobs:
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
       - name: Run representative recall cases
-        if: ${{ github.event_name == 'pull_request' && matrix.shard == 1 && !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ github.event_name == 'pull_request' && needs.lint.outputs.docs-only != 'true' && matrix.shard == 1 && !cancelled() && steps.build.outcome == 'success' }}
         run: npm run bench:recall:smoke
 
   # Node 22 and Windows run on main pushes and on OS/packaging/CI-sensitive PRs (or with the `full-ci` label).
@@ -308,7 +308,7 @@ jobs:
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js
       - name: Run representative recall cases
-        if: ${{ github.event_name == 'pull_request' && !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ github.event_name == 'pull_request' && needs.lint.outputs.docs-only != 'true' && !cancelled() && steps.build.outcome == 'success' }}
         run: npm run bench:recall:smoke
       - if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.lint.outputs.docs-only != 'true' }}
         run: >-
