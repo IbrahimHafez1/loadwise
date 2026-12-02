@@ -140,6 +140,60 @@ test('tracked prefilter pathspecs stay bounded for an ambiguous glob without inc
     inventory.files.filter((file) => hits.has(file)),
     [kept],
   );
+
+  const canonical = fs.realpathSync.native;
+  let lookups = 0;
+  context.mock.method(fs.realpathSync, 'native', (...args: Parameters<typeof canonical>) => {
+    if (args[0] === generated) {
+      lookups++;
+      throw Object.assign(new Error('fixture lookup denied'), { code: 'EACCES' });
+    }
+    return canonical(...args);
+  });
+  const incompleteExclusions = listProjectFiles(directory, (file, subtree) =>
+    match(path.relative(directory, file).split(path.sep).join('/'), subtree),
+  );
+  assert.equal(lookups, 1);
+  assert.equal(incompleteExclusions.unsafeTrackedDirectories, true);
+  assert.deepEqual(incompleteExclusions.unverifiedTrackedFiles, []);
+});
+
+test('a tracked parent already excluded from Git prefiltering needs no verification', (context) => {
+  const directory = tempDirectory(context, 'loadwise-effective-exclusions-');
+  const excludedParents = ['ignored', '.next'].map((segment) => path.join(directory, segment));
+  for (const parent of excludedParents) {
+    fs.mkdirSync(parent);
+    fs.writeFileSync(path.join(parent, 'file.txt'), 'neutral fixture');
+  }
+  fs.writeFileSync(path.join(directory, 'Dockerfile'), 'FROM scratch\n');
+  fs.writeFileSync(path.join(directory, 'Neutral.txt'), 'neutral fixture');
+  for (const args of [
+    ['init', '-q'],
+    ['add', '-f', '.'],
+  ]) {
+    const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const canonical = fs.realpathSync.native;
+  let lookups = 0;
+  context.mock.method(fs.realpathSync, 'native', (...args: Parameters<typeof canonical>) => {
+    if (excludedParents.includes(String(args[0]))) {
+      lookups++;
+      throw Object.assign(new Error('fixture lookup denied'), { code: 'EACCES' });
+    }
+    return canonical(...args);
+  });
+  const match = createIgnoreMatcher(['ignored']);
+  const ignored = (file: string, subtree?: boolean) =>
+    match(path.relative(directory, file).split(path.sep).join('/'), subtree);
+  const inventory = listProjectFiles(directory, ignored);
+  assert.deepEqual(inventory.exclusions, new Set([':(exclude,literal).next', ':(exclude,literal)ignored']));
+  assert.equal(inventory.unsafeTrackedDirectories, false);
+  assert.equal(searchTrackedText(directory, 'neutral', inventory.exclusions)?.size, 1);
+  const result = scanProjectFiles([directory], undefined, ignored);
+  assert.equal(result.scannedFiles, 1);
+  assert.equal(result.skippedFiles, undefined);
+  assert.equal(lookups, 0);
 });
 
 test('tracked security reads require contained canonical parents and retain shared configuration', (context) => {

@@ -70,10 +70,14 @@ function isEnvFileName(name: string) {
   return /^\.env(?:\..+)?$/i.test(name);
 }
 
-// Whether a folder holding the file is skipped; the file's own name is not a folder.
-function isSkippedPath(root: string, absolute: string) {
+// The first skipped folder holding the file; the file's own name is not a folder.
+function skippedParent(root: string, absolute: string): string | undefined {
   const segments = path.relative(root, absolute).split(path.sep).slice(0, -1);
-  return segments.some((_, index) => isSkippedFolder(root, segments.slice(0, index + 1).join('/')));
+  let relative = '';
+  for (const segment of segments) {
+    relative = relative ? relative + '/' + segment : segment;
+    if (isSkippedFolder(root, relative)) return path.join(root, relative);
+  }
 }
 
 function canonicalDirectory(directory: string): string | undefined {
@@ -114,29 +118,35 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate): ProjectFiles
     }
   }
   let remainingExclusionBytes = maxGitExclusionBytes;
+  function excludeFromGrep(excluded: string): boolean {
+    const exclusion = ':(exclude,literal)' + path.relative(root, excluded).split(path.sep).join('/');
+    if (exclusions.has(exclusion)) return true;
+    const bytes = Buffer.byteLength(exclusion) + 3;
+    if (bytes > remainingExclusionBytes) return false;
+    exclusions.add(exclusion);
+    remainingExclusionBytes -= bytes;
+    return true;
+  }
   const selectedFiles = files.filter((file) => {
+    let excluded = skippedParent(root, file);
+    if (!excluded && isIgnored?.(file)) {
+      // Coalesce siblings when the ignore rules exclude the entire folder.
+      excluded = file;
+      while (excluded !== root && isIgnored(path.dirname(excluded), true)) excluded = path.dirname(excluded);
+    }
+    // A successful exclusion keeps this path out of grep. If the argument budget is exhausted,
+    // grep can still reach it and needs the same parent check as an eligible file.
+    if (excluded && excludeFromGrep(excluded)) return false;
+
     const parent = path.dirname(file);
     if (!trackedDirectories.has(parent)) trackedDirectories.set(parent, resolveTrackedParent(parent));
     const canonical = trackedDirectories.get(parent);
     if (canonical === null) {
       // Grep can touch unselected index paths too, but coverage concerns only eligible files.
       unsafeTrackedDirectories = true;
-      if (!isIgnored?.(file) && !isSkippedPath(root, file)) unverifiedTrackedFiles.push(file);
+      if (!excluded) unverifiedTrackedFiles.push(file);
     }
-    if (!canonical) return false;
-    if (!isIgnored?.(file)) return !isSkippedPath(root, file);
-    // Coalesce ignored siblings when a whole directory is excluded, keeping Git's argument list
-    // short.
-    let excluded = file;
-    while (excluded !== root && isIgnored(path.dirname(excluded), true)) excluded = path.dirname(excluded);
-    const exclusion = ':(exclude,literal)' + path.relative(root, excluded).split(path.sep).join('/');
-    // This prefilter is optional. Keep the command bounded and still read only selected files.
-    const bytes = Buffer.byteLength(exclusion) + 3;
-    if (!exclusions.has(exclusion) && bytes <= remainingExclusionBytes) {
-      exclusions.add(exclusion);
-      remainingExclusionBytes -= bytes;
-    }
-    return false;
+    return !!canonical && !excluded;
   });
   const canonicalTop = top && canonicalDirectory(top);
   if (top && canonicalTop) trackedDirectories.set(top, canonicalTop);
