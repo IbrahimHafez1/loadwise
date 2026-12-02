@@ -189,6 +189,39 @@ describe('loadwise rel migrations', () => {
     );
   });
 
+  test('SQLite rebuilds compare resolved table identities across mixed qualifiers', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-rebuild-schemas-');
+    const cases = [
+      { file: 'mixed.sql', drop: 'MAIN.original' },
+      { file: 'shadow.sql', drop: 'main.original', shadow: 'temp.original' },
+    ];
+    for (const { file, drop, shadow } of cases) {
+      write(
+        root,
+        file,
+        [
+          ...(shadow ? [`CREATE TEMP TABLE ${shadow} (id INTEGER);`] : []),
+          'PRAGMA foreign_keys = OFF;',
+          'BEGIN;',
+          'CREATE TABLE main.replacement (id INTEGER);',
+          'INSERT INTO replacement SELECT * FROM original;',
+          `DROP TABLE ${drop};`,
+          'ALTER TABLE replacement RENAME TO original;',
+          'PRAGMA foreign_key_check;',
+          'COMMIT;',
+          'PRAGMA foreign_keys = ON;',
+        ].join('\n'),
+      );
+    }
+    const result = migrations(root, '--dialect', 'sqlite', '--json', ...cases.map(({ file }) => file));
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ file, line, ruleId }) => [file, line, ruleId]),
+      [['shadow.sql', 6, 'migration-breaking-drop']],
+    );
+  });
+
   test('SQLite resolves unqualified changes to a tracked temp table before main', (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-temp-shadow-');
     write(

@@ -1,10 +1,6 @@
 import { compactSql, createFinding, quoteIdentifier, tableKey } from './operations.js';
 import type { MigrationFinding, MigrationOperation, MigrationUnit } from '../types/migration-operations.js';
 
-function objectKey({ table, tableSchema }: { table: string | null; tableSchema?: string }): string | null {
-  return tableKey(table, 'sqlite', tableSchema);
-}
-
 interface TransactionOutcome {
   rolledBack: boolean;
   foreignKeyCheck?: { index: number; schema: string };
@@ -46,18 +42,20 @@ function copiesRowsBeforeSwap(operations: MigrationOperation[], index: number): 
     created?.kind !== 'create-table' ||
     created.createIfAbsent ||
     swapped?.kind !== 'rename-table' ||
-    !copied?.sqliteCopyFrom
+    !copied?.sqliteTableKeys
   )
     return false;
   if (created.sqliteMayDiscardRows) return false;
-  const replacement = objectKey(created);
+  const replacement = created.sqliteTableKeys?.table;
+  const originalKey = original.sqliteTableKeys?.table;
   return (
-    original.table !== null &&
-    replacement !== objectKey(original) &&
-    objectKey(copied) === replacement &&
-    objectKey(swapped) === replacement &&
-    objectKey(copied.sqliteCopyFrom) === objectKey(original) &&
-    objectKey({ table: swapped.newName ?? null, tableSchema: swapped.tableSchema }) === objectKey(original)
+    replacement !== undefined &&
+    originalKey !== undefined &&
+    replacement !== originalKey &&
+    copied.sqliteTableKeys.table === replacement &&
+    swapped.sqliteTableKeys?.table === replacement &&
+    copied.sqliteTableKeys.copyFrom === originalKey &&
+    swapped.sqliteTableKeys.renamedTo === originalKey
   );
 }
 
@@ -89,7 +87,7 @@ function checkSqliteUnit({ operations }: MigrationUnit): MigrationFinding[] {
       kind === 'drop-table' &&
       check &&
       check.index > index + 1 &&
-      tableKey(table, 'sqlite', check.schema) === tableKey(table, 'sqlite', tableSchema ?? 'main') &&
+      tableKey(table, 'sqlite', check.schema) === operation.sqliteTableKeys?.table &&
       copiesRowsBeforeSwap(operations, index)
     ) {
       return;

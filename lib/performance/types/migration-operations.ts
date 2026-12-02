@@ -120,6 +120,8 @@ export interface OperationInit extends OperationPosition {
   statementKind?: string;
   /** Source table of a SQLite INSERT SELECT that projects every source column and row. */
   sqliteCopyFrom?: { table: string; tableSchema?: string };
+  /** SQLite table keys resolved against the schemas known at this statement. */
+  sqliteTableKeys?: { table: string; copyFrom?: string | null; renamedTo: string | null };
   /** Requested SQLite foreign-key enforcement outside a transaction. */
   sqliteForeignKeys?: 'enabled' | 'disabled' | 'unknown';
   /** Schema targeted by an unscoped SQLite foreign_key_check pragma. */

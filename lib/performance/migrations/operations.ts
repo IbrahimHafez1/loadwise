@@ -136,7 +136,7 @@ function snapshotTableTracking(state: TableTracking): TableTracking {
 }
 
 function tableSchemaForOperation(
-  operation: MigrationOperation,
+  operation: Pick<MigrationOperation, 'kind' | 'table' | 'tableSchema'>,
   dialect: MigrationDialect,
   { temporaryTables, unknownTemporaryTables }: TableTracking,
 ): string | undefined {
@@ -145,6 +145,22 @@ function tableSchemaForOperation(
   if (operation.kind === 'create-table') return 'main';
   if (temporaryTables.has(tableKey(operation.table, dialect, 'temp'))) return 'temp';
   return unknownTemporaryTables ? undefined : 'main';
+}
+
+function annotateSqliteTableKeys(
+  operation: MigrationOperation,
+  dialect: MigrationDialect,
+  { key, schema, renamedKey }: { key: string | null; schema: string | undefined; renamedKey: string | null },
+  state: TableTracking,
+): void {
+  if (dialect !== 'sqlite' || schema === undefined || !key) return;
+  const copy = operation.sqliteCopyFrom;
+  const copySchema = copy && tableSchemaForOperation({ kind: 'data', ...copy }, 'sqlite', state);
+  operation.sqliteTableKeys = {
+    table: key,
+    renamedTo: renamedKey,
+    copyFrom: copySchema === undefined ? undefined : tableKey(copy?.table, 'sqlite', copySchema),
+  };
 }
 
 function forgetSqliteTableTracking(state: TableTracking): void {
@@ -250,6 +266,7 @@ function annotateUnit(
     const schema = tableSchemaForOperation(operation, dialect, tableTracking);
     const key = tableKey(operation.table, dialect, schema);
     const renamedKey = operation.kind === 'rename-table' ? tableKey(operation.newName, dialect, schema) : null;
+    annotateSqliteTableKeys(operation, dialect, { key, schema, renamedKey }, tableTracking);
     if (
       operation.kind === 'create-table' &&
       key &&
