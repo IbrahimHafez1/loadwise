@@ -153,6 +153,47 @@ test('Python YAML rule requires a provably safe loader in the loader argument', 
   );
 });
 
+test('Python YAML loader evidence follows the exact attribute and binding scope', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'attributes.py': [
+      'import yaml',
+      'yaml.Dumper = yaml.SafeDumper',
+      'yaml.BaseLoader = alternate',
+      'yaml.load("a: 1", Loader=yaml.SafeLoader)',
+      'yaml.load("a: 1", Loader=yaml.BaseLoader)',
+    ].join('\n'),
+    'replaced.py': ['import yaml', 'yaml.SafeLoader = alternate', 'yaml.load("a: 1", Loader=yaml.SafeLoader)'].join(
+      '\n',
+    ),
+    'parameters.py': [
+      'import yaml',
+      'def read(doc=yaml.safe_dump({}), schema: yaml.SafeLoader = None):',
+      '    return yaml.load(doc, Loader=yaml.SafeLoader)',
+      'def local_module(yaml: object, doc):',
+      '    return yaml.load(doc, Loader=yaml.SafeLoader)',
+    ].join('\n'),
+    'classes.py': [
+      'import yaml',
+      'class Options:',
+      '    yaml = alternate',
+      '    data = yaml.load("a: 1", Loader=yaml.SafeLoader)',
+      '    def parse(self, doc):',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      'yaml.load("a: 1", Loader=yaml.SafeLoader)',
+    ].join('\n'),
+  });
+  const result = await checkSecurityPolyglot([directory]);
+  assert.deepEqual(
+    result.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['attributes.py', 5, 'python-unsafe-yaml-load'],
+      ['classes.py', 4, 'python-unsafe-yaml-load'],
+      ['parameters.py', 5, 'python-unsafe-yaml-load'],
+      ['replaced.py', 3, 'python-unsafe-yaml-load'],
+    ],
+  );
+});
+
 test(
   'regression: Python rules catch unsafe yaml multi-document loaders and allow safe variants',
   nativeOnly,

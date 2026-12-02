@@ -29,9 +29,32 @@ utils:
       any:
         - pattern: $BINDING
         - kind: attribute
-          has:
-            field: object
-            pattern: $BINDING
+          all:
+            - has:
+                field: object
+                pattern: $BINDING
+            - has:
+                field: attribute
+                pattern: $LOADER
+  loader-binding-scope:
+    any: [{ kind: function_definition }, { kind: class_definition }]
+  bare-loader-parameter:
+    any:
+      - all: [{ kind: identifier }, { pattern: $BINDING }]
+      - all:
+          - any: [{ kind: list_splat_pattern }, { kind: dictionary_splat_pattern }]
+          - has:
+              kind: identifier
+              pattern: $BINDING
+  loader-parameter:
+    any:
+      - matches: bare-loader-parameter
+      - all:
+          - any: [{ kind: default_parameter }, { kind: typed_default_parameter }]
+          - has: { field: name, pattern: $BINDING }
+      - kind: typed_parameter
+        has:
+          matches: bare-loader-parameter
   shadowed-loader:
     any:
       - inside:
@@ -40,9 +63,7 @@ utils:
           has:
             field: parameters
             has:
-              kind: identifier
-              pattern: $BINDING
-              stopBy: end
+              matches: loader-parameter
       - inside:
           kind: function_definition
           stopBy: end
@@ -51,14 +72,24 @@ utils:
             has:
               matches: rebinds-loader
               stopBy:
-                kind: function_definition
+                matches: loader-binding-scope
+      - inside:
+          kind: class_definition
+          stopBy:
+            matches: loader-binding-scope
+          has:
+            field: body
+            has:
+              matches: rebinds-loader
+              stopBy:
+                matches: loader-binding-scope
       - inside:
           kind: module
           stopBy: end
           has:
             matches: rebinds-loader
             stopBy:
-              kind: function_definition
+              matches: loader-binding-scope
   imported-pyyaml-module:
     kind: identifier
     all:
@@ -90,7 +121,9 @@ utils:
         all:
           - has:
               field: attribute
-              matches: safe-loader-name
+              all:
+                - matches: safe-loader-name
+                - pattern: $LOADER
           - has:
               field: object
               matches: imported-pyyaml-module

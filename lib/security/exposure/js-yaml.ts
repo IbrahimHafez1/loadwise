@@ -1,52 +1,46 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { createRequire } from 'node:module';
 import { major, valid } from 'semver';
 import { ts } from '../../performance/engine/compiler.js';
-import { effectiveProperty, staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import { effectiveProperty, staticMemberName, staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom, stripExpression } from '../bindings.js';
-import { calledExport, fieldWritesOf, initializerOf } from '../injection/shared.js';
+import { calledExport, fieldWritesOf, initializerOf, positionalArguments } from '../injection/shared.js';
+import { fieldWritesTo } from '../taint/guards.js';
 import { objectLiteralOf } from './literals.js';
-import type { CallExpression, Expression } from 'typescript';
-import type { SecurityRuleContext } from '../../shared/types.js';
+import type {
+  CallExpression,
+  Expression,
+  ObjectLiteralElementLike,
+  ObjectLiteralExpression,
+  Program,
+} from 'typescript';
+import type { ProgramAdapter, SecurityRuleContext } from '../../shared/types.js';
 
 const ruleId = 'js-yaml-unsafe-schema';
 const loaders = new Set(['load', 'loadAll', 'safeLoad', 'safeLoadAll']);
 const versions = new WeakMap<SecurityRuleContext, number | undefined>();
 
-function manifestMajor(filename: string): number | undefined {
-  try {
-    const manifest: { name?: string; version?: string } = JSON.parse(fs.readFileSync(filename, 'utf8'));
-    return manifest.name === 'js-yaml' && manifest.version && valid(manifest.version)
-      ? major(manifest.version)
-      : undefined;
-  } catch {
-    return undefined;
+function resolvedMajor(context: SecurityRuleContext): number | undefined {
+  const { sourceFile } = context;
+  const program: ProgramAdapter & Partial<Pick<Program, 'getResolvedModule' | 'getModeForUsageLocation'>> =
+    context.program;
+  if (!program.getResolvedModule || !program.getModeForUsageLocation) return;
+  let version: number | undefined;
+  // Reuse the compiler cache. Dependency ranges, @types packages and unavailable resolution do not
+  // establish the installed loader version.
+  for (const specifier of sourceFile.imports ?? []) {
+    if (specifier.text !== 'js-yaml') continue;
+    const mode = program.getModeForUsageLocation(sourceFile, specifier);
+    const id = program.getResolvedModule(sourceFile, specifier.text, mode)?.resolvedModule?.packageId;
+    if (id?.name !== 'js-yaml' || !valid(id.version)) return;
+    const resolvedVersion = major(id.version);
+    if (version !== undefined && version !== resolvedVersion) return;
+    version = resolvedVersion;
   }
+  return version;
 }
 
 function installedMajor(context: SecurityRuleContext): number | undefined {
-  if (versions.has(context)) return versions.get(context);
-  let version: number | undefined;
-  try {
-    // Resolve the package as seen by this source file. Never import or evaluate its code.
-    const fromSource = createRequire(path.resolve(context.sourceFile.fileName));
-    let directory = path.dirname(fromSource.resolve('js-yaml'));
-    for (;;) {
-      const manifest = path.join(directory, 'package.json');
-      if (fs.existsSync(manifest)) {
-        version = manifestMajor(manifest);
-        break;
-      }
-      const parent = path.dirname(directory);
-      if (parent === directory) break;
-      directory = parent;
-    }
-  } catch {
-    // Declared dependency ranges do not prove which version resolves at this call.
-  }
-  versions.set(context, version);
-  return version;
+  if (!versions.has(context)) versions.set(context, resolvedMajor(context));
+  return versions.get(context);
 }
 
 function importedMember(
@@ -80,11 +74,61 @@ function enablesConstructors(schema: Expression, version: number, context: Secur
   );
 }
 
-function optionsArgument(call: CallExpression, name: string, context: SecurityRuleContext): Expression | undefined {
-  const second = stripExpression(call.arguments[1]);
+function optionsArgument(
+  args: readonly Expression[],
+  name: string,
+  context: SecurityRuleContext,
+): Expression | undefined {
+  const second = stripExpression(args[1]);
   if (!name.endsWith('All')) return second;
-  if (call.arguments[2]) return stripExpression(call.arguments[2]);
+  if (args[2]) return stripExpression(args[2]);
   return objectLiteralOf(second, context.checker) ? second : undefined;
+}
+
+function hasUnknownPrototype(options: ObjectLiteralExpression): boolean {
+  return options.properties.some(
+    (property) =>
+      ts.isPropertyAssignment(property) &&
+      !ts.isComputedPropertyName(property.name) &&
+      staticPropertyName(property.name) === '__proto__' &&
+      stripExpression(property.initializer).kind !== ts.SyntaxKind.NullKeyword,
+  );
+}
+
+function reassignedLoader(call: CallExpression, name: string, context: SecurityRuleContext): boolean {
+  const callee = stripExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+  const receiver = stripExpression(callee.expression);
+  if (!ts.isIdentifier(receiver)) return false;
+  const symbol = context.checker.getSymbolAtLocation(receiver);
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  if (!declaration) return false;
+  const callScope = ts.findAncestor(call, ts.isFunctionLike);
+  return fieldWritesTo(declaration, context.sourceFile, context.checker).some(
+    ({ path: fields, assignment }) =>
+      fields.length === 1 &&
+      (fields[0] === name || fields[0] === undefined) &&
+      (assignment.end <= call.pos || ts.findAncestor(assignment, ts.isFunctionLike) !== callScope),
+  );
+}
+
+function schemaOption(
+  args: readonly Expression[],
+  name: string,
+  context: SecurityRuleContext,
+): ObjectLiteralElementLike | 'unknown' | undefined {
+  if (args.some(ts.isSpreadElement)) return 'unknown';
+  const option = optionsArgument(args, name, context);
+  // A dynamic second argument to loadAll may be an iterator or options. It cannot prove a default.
+  const second = stripExpression(args[1]);
+  if (!option && second && !ts.isArrowFunction(second) && !ts.isFunctionExpression(second)) return 'unknown';
+  if (option && ts.isIdentifier(option) && fieldWritesOf(option, context.checker).length) return 'unknown';
+  if (!option) return;
+  const options = objectLiteralOf(option, context.checker);
+  if (!options) return 'unknown';
+  const schema = effectiveProperty(options, 'schema', { guardSpreadGetters: true });
+  if (!schema && hasUnknownPrototype(options)) return 'unknown';
+  return schema;
 }
 
 function check(call: CallExpression, context: SecurityRuleContext) {
@@ -93,17 +137,11 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   const binding = context.libraryCall(call);
   const name = calledExport(binding);
   if (binding?.module !== 'js-yaml' || !name || !loaders.has(name)) return;
+  if (reassignedLoader(call, name, context)) return;
   const version = installedMajor(context);
   if (version !== 3 && version !== 4) return;
   if (version === 4 && name.startsWith('safe')) return;
-  const option = optionsArgument(call, name, context);
-  // A dynamic second argument to loadAll may be an iterator or options. It cannot prove a default.
-  const second = stripExpression(call.arguments[1]);
-  if (!option && second && !ts.isArrowFunction(second) && !ts.isFunctionExpression(second)) return;
-  if (option && ts.isIdentifier(option) && fieldWritesOf(option, context.checker).length) return;
-  const options = objectLiteralOf(option, context.checker);
-  if (option && !options) return;
-  const schema = options && effectiveProperty(options, 'schema', { guardSpreadGetters: true });
+  const schema = schemaOption(positionalArguments(call.arguments), name, context);
   if (schema === 'unknown') return;
   const value =
     schema &&

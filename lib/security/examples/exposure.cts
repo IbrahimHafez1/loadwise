@@ -48,6 +48,10 @@ const examples: RuleExamples = {
     'new ApolloServer({ typeDefs, resolvers, validationRules: [depthLimit(7)] });',
     'A depth or cost limit rejects abusive nested queries before they run.',
   ],
+  'js-yaml-unsafe-schema': [
+    "import yaml from 'js-yaml';\nconst config = yaml.load(input, { schema: yaml.JSON_SCHEMA });",
+    'Choose a data-only schema that covers the supported input types.',
+  ],
   'jsx-javascript-url': [
     "const safeHref = /^https?:\\/\\//i.test(next) || /^\\/(?!\\/)/.test(next) ? next : '/';",
     'Allow only http(s) or same-site relative URLs, then render the checked value in the href.',

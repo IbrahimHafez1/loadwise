@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { main as securityMain } from '../../lib/security/cli.js';
 import type { scanProjectFiles } from '../../lib/security/files/index.js';
-import { packagePath } from '../../lib/shared/package-root.js';
 import { tempProject } from '../shared/temp-project.js';
 
-test('js-yaml reviews the constructor schema of the resolved installed package', (context) => {
+test('js-yaml reviews the constructor schema of the resolved installed package', async (context) => {
   const source = [
     "import yaml from 'js-yaml';",
     "import { all as legacyTypes } from 'js-yaml-js-types';",
@@ -33,23 +32,42 @@ test('js-yaml reviews the constructor schema of the resolved installed package',
     'const mutableOptions = { schema: configured };',
     'mutableOptions.schema = yaml.DEFAULT_SCHEMA;',
     'yaml.loadAll(preview, mutableOptions);',
+    'yaml.load(...[input, { schema: yaml.DEFAULT_SAFE_SCHEMA }]);',
+    'yaml.load(...[input]);',
+    'yaml.load(input, ...args);',
+    'yaml.load(input, { __proto__: { schema: yaml.DEFAULT_SAFE_SCHEMA } });',
+    'yaml.load(input, { __proto__: null });',
+    'yaml.load(input, { ["__proto__"]: { schema: yaml.DEFAULT_SAFE_SCHEMA } });',
+    'yaml.load(input, { __proto__: inherit, schema: yaml.DEFAULT_FULL_SCHEMA });',
+    'declare const args: unknown[];',
+    'declare const inherit: object;',
+    'yaml.load = yaml.safeLoad;',
+    'yaml.load(input);',
   ].join('\n');
+  const commonJsSource = [
+    "const yaml = require('js-yaml');",
+    'const text = "title: Preview";',
+    'yaml.load(text);',
+    'yaml.dump = () => text;',
+    'yaml.load(text);',
+    'yaml.load = yaml.safeLoad;',
+    'yaml.load(text);',
+  ].join('\n');
+  const log = context.mock.method(console, 'log', () => {});
   for (const [version, expected] of [
-    ['3.14.2', [5, 11, 14, 17, 18]],
+    ['3.14.2', [5, 11, 14, 17, 18, 28, 31, 32, 33, 3, 5]],
     ['4.2.0', [7, 13, 20, 21]],
   ] as const) {
     const root = tempProject(context, {
       'app.ts': source,
+      'reader.cjs': commonJsSource,
       'node_modules/js-yaml/package.json': JSON.stringify({ name: 'js-yaml', version, main: 'index.js' }),
       'node_modules/js-yaml/index.js': '',
     });
-    const run = spawnSync(
-      process.execPath,
-      [packagePath('dist/bin/loadwise.js'), 'sec', '-p', root, '--json', '--include-contextual'],
-      { encoding: 'utf8' },
-    );
-    assert.ok(run.status === 0 || run.status === 1, run.stderr);
-    const report: Awaited<ReturnType<typeof scanProjectFiles>> = JSON.parse(run.stdout);
+    log.mock.resetCalls();
+    const status = await securityMain(['-p', root, '--json', '--include-contextual']);
+    assert.ok(status === 0 || status === 1);
+    const report: Awaited<ReturnType<typeof scanProjectFiles>> = JSON.parse(log.mock.calls.at(-1)?.arguments[0] ?? '');
     const findings = report.findings.filter(({ ruleId }) => ruleId === 'js-yaml-unsafe-schema');
     assert.deepEqual(
       findings.map(({ line }) => line),
