@@ -118,15 +118,31 @@ function parsedOrigin(expression: Expression, checker: CheckerAdapter, keys?: st
     return value;
 }
 
-function writtenExpression(node: Node): Expression | undefined {
-  if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-    if (isAccess(unwrapExpression(node.left))) return node.left;
+function assignmentTargets(left: Expression): AccessExpression[] {
+  const targets: AccessExpression[] = [];
+  const pending: Node[] = [left];
+  for (let candidate = pending.pop(); candidate; candidate = pending.pop()) {
+    const target = unwrapExpression(candidate);
+    if (isAccess(target)) targets.push(target);
+    else if (ts.isArrayLiteralExpression(target)) {
+      for (const element of target.elements) pending.push(element);
+    } else if (ts.isObjectLiteralExpression(target)) {
+      for (const property of target.properties) pending.push(property);
+    } else if (ts.isPropertyAssignment(target)) pending.push(target.initializer);
+    else if (ts.isSpreadElement(target) || ts.isSpreadAssignment(target)) pending.push(target.expression);
+    // Default-value assignments are visited separately as binary expressions.
   }
-  if (ts.isDeleteExpression(node)) return node.expression;
+  return targets;
+}
+
+function writtenExpressions(node: Node): readonly Expression[] {
+  if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) return assignmentTargets(node.left);
+  if (ts.isDeleteExpression(node)) return [node.expression];
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
     if (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-      return node.operand;
+      return [node.operand];
   }
+  return [];
 }
 
 function storedExpressions(node: Node): readonly Expression[] {
@@ -221,8 +237,7 @@ function possibleMutations(sourceFile: SourceFile, checker: CheckerAdapter): Map
         else mutations.set(origin.pos, [use]);
       });
     };
-    const written = writtenExpression(node);
-    if (written) record(written);
+    for (const written of writtenExpressions(node)) record(written);
     const exported = namedExportValue(node, checker);
     if (exported) record(exported, true);
     for (const escaped of escapingExpressions(node)) record(escaped, true);

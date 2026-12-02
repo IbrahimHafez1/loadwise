@@ -668,6 +668,29 @@ test('only functions that can run before the read invalidate verified manifest p
   );
 });
 
+test('destructuring targets invalidate manifest proof while destructuring reads keep it', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const objectTarget = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    '({ replacement: objectTarget.scripts.build } = { replacement: undefined });',
+    'export const afterObjectWrite = objectTarget.scripts.build.length;',
+    'const arrayTarget = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    '([{ replacement: arrayTarget.scripts.build }] = [{ replacement: undefined }]);',
+    'export const afterArrayWrite = arrayTarget.scripts.build.length;',
+    'const original = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'const [script] = [original.scripts.build];',
+    'const { [original.scripts.test]: extracted } = {};',
+    'export const stillVerified = original.scripts.build.length;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(
+    fixture.findings(),
+    [5, 8].map((line) => ({ ruleId, line })),
+  );
+});
+
 test('does not report a project config file', (context) => {
   const configBody = 'export function b(req: Req) { return req.body.user.email; }';
   assert.deepEqual(analyze(context, configBody, true, 'ts', 'rollup.config.js').findings, []);
