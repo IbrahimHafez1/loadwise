@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import { SourceMap } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
+import { parseArgs } from 'node:util';
+import { sourceCheckOptions, validateSourceOptions } from '../../lib/performance/analysis/source-options.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 import { tempDirectory } from './temp-project.js';
 import {
@@ -43,6 +45,14 @@ test('isExpectedCliError filters user CLI usage and validation errors', () => {
   );
   assert.equal(isExpectedCliError(new Error('Expected an existing JS or TS source file: foo')), true);
   assert.equal(isExpectedCliError(new Error('--fail-on must be all or contract.')), true);
+  assert.equal(
+    isExpectedCliError(
+      new Error(
+        'The Sublime package link at /pkg/Loadwise has a missing target. Remove the stale link and rerun setup.',
+      ),
+    ),
+    true,
+  );
   assert.equal(isExpectedCliError(new TypeError("Cannot read properties of undefined (reading 'foo')")), false);
   assert.equal(
     isExpectedCliError(new Error("Cannot find module './missing.js' imported from /app/bin/loadwise.js")),
@@ -200,13 +210,35 @@ test('reportCrash never follows a redirect from the configured loopback endpoint
     response.end();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
   context.after(
     () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
   );
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
 
   const sent = await reportCrash(new Error('loopback test'), 'check', `http://key@127.0.0.1:${address.port}/123`);
   assert.equal(sent, false);
   assert.deepEqual(requests, ['/api/123/envelope/']);
+});
+
+test('isExpectedCliError classifies CliUsageError regardless of message wording and rejects unexpected errors', async () => {
+  const { CliUsageError, isExpectedCliError } = await import('../../lib/shared/system/sentry.js');
+  assert.equal(isExpectedCliError(new CliUsageError('--only needs at least one finding id.')), true);
+  assert.equal(isExpectedCliError(new CliUsageError('--native is an alias for --engine native.')), true);
+  assert.equal(isExpectedCliError(new CliUsageError('arbitrary validation wording')), true);
+  assert.equal(isExpectedCliError(new TypeError('Cannot read properties of undefined')), false);
+});
+
+test('source option validation throws CliUsageError that isExpectedCliError classifies as expected', async () => {
+  const { CliUsageError, isExpectedCliError } = await import('../../lib/shared/system/sentry.js');
+  for (const args of [
+    ['--fix', '--only', ','],
+    ['--native', '--engine', 'js'],
+  ]) {
+    const { values, positionals } = parseArgs({ args, options: sourceCheckOptions, allowPositionals: true });
+    assert.throws(
+      () => validateSourceOptions(values, positionals, {}),
+      (error) => error instanceof CliUsageError && isExpectedCliError(error),
+    );
+  }
 });

@@ -301,19 +301,25 @@ function typeReexportRemoval(sourceFile: SourceFile, statement: ExportDeclaratio
   if (usedElsewhere || !marker) return;
   const lines = sourceFile.text.split(/\r?\n/);
   const rowOf = (offset: number) => sourceFile.getLineAndCharacterOfPosition(offset).line;
-  const first = rowOf(declaration.getStart(sourceFile));
+  let first = rowOf(declaration.getStart(sourceFile));
   const exportRow = rowOf(statement.getStart(sourceFile));
+  const exportEndRow = rowOf(statement.end);
   const removed = new Set<number>();
   for (let row = first; row <= rowOf(declaration.end); row++) removed.add(row);
-  removed.add(exportRow);
+  for (let row = exportRow; row <= exportEndRow; row++) removed.add(row);
   // Keep one blank line where the re-export sat between two.
-  if (!lines[exportRow - 1]?.trim() && !lines[exportRow + 1]?.trim() && exportRow + 1 < lines.length)
-    removed.add(exportRow + 1);
+  if (!lines[exportRow - 1]?.trim() && !lines[exportEndRow + 1]?.trim() && exportEndRow + 1 < lines.length)
+    removed.add(exportEndRow + 1);
   let last = Math.max(...removed);
-  // A line change needs at least one remaining line, so include the next one unchanged.
+  // A line change needs at least one remaining line, so include an adjacent line unchanged.
   if (last + 1 < lines.length) last++;
-  const span = lines.slice(first, last + 1);
-  const kept = span.filter((_line, index) => !removed.has(first + index));
+  let span = lines.slice(first, last + 1);
+  let kept = span.filter((_line, index) => !removed.has(first + index));
+  if (!kept.length && first > 0) {
+    first--;
+    span = lines.slice(first, last + 1);
+    kept = span.filter((_line, index) => !removed.has(first + index));
+  }
   if (!kept.length) return;
   return { name, change: { line: first + 1, before: span.join('\n'), after: kept.join('\n') } };
 }
