@@ -150,6 +150,27 @@ function sqliteIndex(tokens: Token[], index: number): StatementFields | undefine
     return { kind: 'other' };
 }
 
+function sqliteSavepoint(tokens: Token[]): StatementFields | undefined {
+  const command = tokens[0]?.word;
+  let nameIndex = 1;
+  if (command === 'ROLLBACK') {
+    if (keyword(tokens, nameIndex, 'TRANSACTION')) nameIndex++;
+    if (!keyword(tokens, nameIndex, 'TO')) return;
+    nameIndex++;
+  } else if (command !== 'SAVEPOINT' && command !== 'RELEASE') {
+    return;
+  }
+  if (command !== 'SAVEPOINT' && keyword(tokens, nameIndex, 'SAVEPOINT')) nameIndex++;
+  const name = tokens[nameIndex]?.name ?? tokens[nameIndex]?.literal;
+  if (name === undefined || tokens.length !== nameIndex + 1) return;
+  return {
+    // Retain the coverage finding until migration rules model operations inside savepoints.
+    kind: 'unparsed',
+    savepointAction: command === 'SAVEPOINT' ? 'create' : command === 'RELEASE' ? 'release' : 'rollback',
+    savepointName: name.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase()),
+  };
+}
+
 function statement(tokens: Token[]): StatementFields | undefined {
   if (keyword(tokens, 0, 'CREATE', 'TABLE')) return sqliteCreate(tokens, 2);
   if (keyword(tokens, 0, 'CREATE', 'TEMP', 'TABLE') || keyword(tokens, 0, 'CREATE', 'TEMPORARY', 'TABLE')) {
@@ -172,6 +193,7 @@ function statement(tokens: Token[]): StatementFields | undefined {
   if (keyword(tokens, 0, 'PRAGMA')) return sqlitePragma(tokens);
   if (keyword(tokens, 0, 'CREATE', 'INDEX')) return sqliteIndex(tokens, 2);
   if (keyword(tokens, 0, 'CREATE', 'UNIQUE', 'INDEX')) return sqliteIndex(tokens, 3);
+  return sqliteSavepoint(tokens);
 }
 
 function extractSqlite(sql: string, file: string, mapOffset: OffsetMapper): SqlExtraction {

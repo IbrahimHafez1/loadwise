@@ -293,6 +293,81 @@ describe('loadwise rel migrations', () => {
     assert.ok(findings.some(({ line, ruleId }) => line === 6 && ruleId === 'migration-breaking-drop'));
   });
 
+  test('SQLite savepoint rollback preserves tables created before the savepoint', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-savepoint-fresh-');
+    write(
+      root,
+      'fresh.sql',
+      [
+        'CREATE TABLE main.scratch (id INTEGER);',
+        'BEGIN;',
+        'SAVEPOINT "Before Changes";',
+        'DROP TABLE main.scratch;',
+        'ROLLBACK TO SAVEPOINT "before changes";',
+        'DROP TABLE main.scratch;',
+        'ROLLBACK TRANSACTION TO "before changes";',
+        'DROP TABLE main.scratch;',
+        'RELEASE SAVEPOINT "before changes";',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'fresh.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, ruleId }) => [line, ruleId]),
+      [3, 5, 7, 9].map((line) => [line, 'migration-unparsed']),
+    );
+  });
+
+  test('SQLite treats directly recreated existing names as existing tables', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-recreated-name-');
+    write(
+      root,
+      'recreated.sql',
+      [
+        'DROP TABLE original;',
+        'CREATE TABLE main.original (id INTEGER);',
+        'ALTER TABLE original RENAME TO archived;',
+        'DROP TABLE archived;',
+        'CREATE TABLE new_only (id INTEGER);',
+        'DROP TABLE new_only;',
+        'CREATE TABLE main.new_only (id INTEGER);',
+        'DROP TABLE new_only;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'recreated.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.toSorted((first, second) => first.line - second.line).map(({ line, ruleId }) => [line, ruleId]),
+      [
+        [1, 'migration-breaking-drop'],
+        [3, 'migration-breaking-rename'],
+        [4, 'migration-breaking-drop'],
+      ],
+    );
+  });
+
+  test('SQLite clears reverted creation evidence after rolling back an outermost savepoint', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-outer-savepoint-');
+    write(
+      root,
+      'rollback.sql',
+      [
+        'SAVEPOINT changes;',
+        'ALTER TABLE main.original RENAME TO archived;',
+        'CREATE TABLE main.original (id INTEGER);',
+        'ROLLBACK;',
+        'DROP TABLE main.original;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.ok(findings.some(({ line, ruleId }) => line === 5 && ruleId === 'migration-breaking-drop'));
+  });
+
   test('SQLite restores table identities on rollback and keeps changes after commit', (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-rollback-');
     const statements = [

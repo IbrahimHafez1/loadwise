@@ -121,6 +121,11 @@ interface TableTracking {
   unknownTemporaryTables: boolean;
 }
 
+interface SqliteSavepoint {
+  name: string | undefined;
+  tables: TableTracking;
+}
+
 function snapshotTableTracking(state: TableTracking): TableTracking {
   return {
     createdTables: new Set(state.createdTables),
@@ -142,6 +147,41 @@ function tableSchemaForOperation(
   return unknownTemporaryTables ? undefined : 'main';
 }
 
+function forgetSqliteTableTracking(state: TableTracking): void {
+  state.createdTables.clear();
+  state.temporaryTables.clear();
+  state.unknownTemporaryTables = true;
+}
+
+function applySqliteSavepoint(
+  dialect: MigrationDialect,
+  { kind, savepointAction, savepointName, transactionRollback }: MigrationOperation,
+  state: TableTracking,
+  savepoints: SqliteSavepoint[],
+): TableTracking {
+  if (dialect !== 'sqlite') return state;
+  if (kind === 'transaction-end') {
+    const start = savepoints[0];
+    savepoints.length = 0;
+    return transactionRollback && start ? snapshotTableTracking(start.tables) : state;
+  }
+  if (savepointAction === 'create') {
+    savepoints.push({ name: savepointName, tables: snapshotTableTracking(state) });
+    return state;
+  }
+  if (savepointAction) {
+    const index = savepoints.findLastIndex(({ name }) => name === savepointName);
+    if (index !== -1) {
+      const { tables } = savepoints[index];
+      savepoints.length = savepointAction === 'rollback' ? index + 1 : index;
+      return savepointAction === 'rollback' ? snapshotTableTracking(tables) : state;
+    }
+  }
+  if (kind === 'unparsed') forgetSqliteTableTracking(state);
+  if (kind === 'unparsed') savepoints.length = 0;
+  return state;
+}
+
 function trackSqliteTable(
   dialect: MigrationDialect,
   operation: MigrationOperation,
@@ -151,11 +191,6 @@ function trackSqliteTable(
 ): void {
   if (dialect !== 'sqlite') return;
   const { createdTables, temporaryTables, droppedExistingTables } = state;
-  if (operation.kind === 'unparsed') {
-    createdTables.clear();
-    temporaryTables.clear();
-    state.unknownTemporaryTables = true;
-  }
   if (operation.kind === 'drop-table') {
     if (key && !operation.createdInSameUnit) droppedExistingTables.add(key);
     createdTables.delete(key);
@@ -186,8 +221,10 @@ function annotateUnit(
   let renamedIntoTables = new Set<string | null>();
   let sqliteTransactionStart: { tables: TableTracking; renamed: Set<string | null> } | undefined;
   const savepoints: Savepoint[] = [];
+  const sqliteSavepoints: SqliteSavepoint[] = [];
   let explicitTransaction = false;
   for (const operation of operations) {
+    tableTracking = applySqliteSavepoint(dialect, operation, tableTracking, sqliteSavepoints);
     if (operation.kind === 'transaction-begin') {
       if (dialect === 'sqlite' && !explicitTransaction) {
         sqliteTransactionStart = {
@@ -213,7 +250,13 @@ function annotateUnit(
     const schema = tableSchemaForOperation(operation, dialect, tableTracking);
     const key = tableKey(operation.table, dialect, schema);
     const renamedKey = operation.kind === 'rename-table' ? tableKey(operation.newName, dialect, schema) : null;
-    if (operation.kind === 'create-table' && key && !operation.createIfAbsent) createdTables.add(key);
+    if (
+      operation.kind === 'create-table' &&
+      key &&
+      !operation.createIfAbsent &&
+      !tableTracking.droppedExistingTables.has(key)
+    )
+      createdTables.add(key);
     operation.createdInSameUnit = createdTables.has(key);
     operation.emptiedInSameUnit = key !== null && emptiedTables.has(key);
     if (operation.kind === 'drop-index') operation.emptiedTables = new Set(emptiedTables);
