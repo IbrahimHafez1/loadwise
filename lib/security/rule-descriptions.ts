@@ -50,6 +50,7 @@ const descriptionByRule = {
   'java-runtime-exec':
     'Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.',
   'java-sql-string-concat': 'A SQL query built by string concatenation risks SQL injection.',
+  'js-yaml-unsafe-schema': 'A resolved js-yaml loader enables JavaScript-specific YAML constructors.',
   'jsx-javascript-url':
     'In React 18 and older or Preact, a URL search parameter or location hash starts a JSX href, action or iframe src (javascript: XSS).',
   'jwt-decode-for-auth': 'Authentication uses decoded JWT claims without verifying the token signature.',

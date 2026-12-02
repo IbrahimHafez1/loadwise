@@ -122,6 +122,37 @@ fn run(ptr: *const i32) -> i32 {
   ]);
 });
 
+test('Python YAML rule requires a provably safe loader in the loader argument', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'loaders.py': [
+      'import yaml',
+      'from yaml import BaseLoader, SafeLoader, CSafeLoader as AcceleratedSafeLoader',
+      'yaml.load(doc, yaml.SafeLoader)',
+      'yaml.load(doc, Loader=yaml.BaseLoader)',
+      'yaml.load(doc, CSafeLoaderShadow)',
+      'yaml.load(doc, Loader=BaseLoader)',
+      'yaml.load(doc, AcceleratedSafeLoader)',
+      'yaml.load(doc, Loader=DynamicSafeLoader)',
+      'yaml.load(doc, Loader=unknown.SafeLoader)',
+      'yaml.load(yaml.SafeLoader, yaml.FullLoader)',
+      'def other_loader(SafeLoader):',
+      '    return yaml.load(doc, SafeLoader)',
+      'def other_module(yaml):',
+      '    return yaml.load(doc, yaml.SafeLoader)',
+      'import yaml as yaml_api',
+      'yaml.load(doc, Loader=yaml_api.CBaseLoader)',
+      'def reassigned_loader(loader):',
+      '    BaseLoader = loader',
+      '    return yaml.load(doc, BaseLoader)',
+    ].join('\n'),
+  });
+  const result = await checkSecurityPolyglot([directory]);
+  assert.deepEqual(
+    result.findings.filter(({ ruleId }) => ruleId === 'python-unsafe-yaml-load').map(({ line }) => line),
+    [5, 8, 9, 10, 12, 14, 19],
+  );
+});
+
 test(
   'regression: Python rules catch unsafe yaml multi-document loaders and allow safe variants',
   nativeOnly,

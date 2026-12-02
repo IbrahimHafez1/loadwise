@@ -15,7 +15,123 @@ rule:
 id: python-unsafe-yaml-load
 language: Python
 severity: warning
-message: yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects. Use yaml.safe_load / yaml.safe_load_all or pass Loader=yaml.SafeLoader.
+message: This YAML load has no recognized safe loader. Use yaml.safe_load, yaml.safe_load_all or pass a PyYAML SafeLoader or BaseLoader.
+utils:
+  safe-loader-name:
+    regex: '^(?:C?SafeLoader|C?BaseLoader)$'
+  rebinds-loader:
+    any:
+      - kind: assignment
+      - kind: augmented_assignment
+      - kind: for_statement
+    has:
+      field: left
+      any:
+        - pattern: $BINDING
+        - kind: attribute
+          has:
+            field: object
+            pattern: $BINDING
+  shadowed-loader:
+    any:
+      - inside:
+          kind: function_definition
+          stopBy: end
+          has:
+            field: parameters
+            has:
+              kind: identifier
+              pattern: $BINDING
+              stopBy: end
+      - inside:
+          kind: function_definition
+          stopBy: end
+          has:
+            field: body
+            has:
+              matches: rebinds-loader
+              stopBy:
+                kind: function_definition
+      - inside:
+          kind: module
+          stopBy: end
+          has:
+            matches: rebinds-loader
+            stopBy:
+              kind: function_definition
+  imported-pyyaml-module:
+    kind: identifier
+    all:
+      - pattern: $BINDING
+      - inside:
+          stopBy: end
+          follows:
+            kind: import_statement
+            stopBy: end
+            has:
+              any:
+                - kind: dotted_name
+                  regex: '^yaml$'
+                  has:
+                    pattern: $BINDING
+                - kind: aliased_import
+                  all:
+                    - has:
+                        field: name
+                        regex: '^yaml$'
+                    - has:
+                        field: alias
+                        pattern: $BINDING
+      - not:
+          matches: shadowed-loader
+  safe-loader-value:
+    any:
+      - kind: attribute
+        all:
+          - has:
+              field: attribute
+              matches: safe-loader-name
+          - has:
+              field: object
+              matches: imported-pyyaml-module
+      - kind: identifier
+        all:
+          - pattern: $BINDING
+          - inside:
+              stopBy: end
+              follows:
+                kind: import_from_statement
+                stopBy: end
+                all:
+                  - has:
+                      field: module_name
+                      regex: '^yaml$'
+                  - has:
+                      any:
+                        - kind: dotted_name
+                          all:
+                            - matches: safe-loader-name
+                            - has:
+                                pattern: $BINDING
+                        - kind: aliased_import
+                          all:
+                            - has:
+                                field: name
+                                matches: safe-loader-name
+                            - has:
+                                field: alias
+                                pattern: $BINDING
+          - not:
+              matches: shadowed-loader
+  safe-loader-expression:
+    any:
+      - matches: safe-loader-value
+      - kind: parenthesized_expression
+        has:
+          matches: safe-loader-value
+          stopBy:
+            not:
+              kind: parenthesized_expression
 rule:
   any:
     - pattern: yaml.unsafe_load($$$ARGS)
@@ -25,26 +141,25 @@ rule:
             - pattern: yaml.load($$$ARGS)
             - pattern: yaml.load_all($$$ARGS)
         - not:
-            any:
-              - has:
-                  stopBy: end
-                  kind: keyword_argument
-                  regex: 'SafeLoader'
-              - has:
-                  kind: argument_list
-                  has:
-                    any:
-                      - kind: attribute
-                        regex: '^yaml\.C?SafeLoader$'
-                      - kind: identifier
-                        regex: '^C?SafeLoader$'
-                      - kind: parenthesized_expression
-                        has:
-                          any:
-                            - kind: attribute
-                              regex: '^yaml\.C?SafeLoader$'
-                            - kind: identifier
-                              regex: '^C?SafeLoader$'
+            has:
+              field: arguments
+              has:
+                any:
+                  - all:
+                      - nthChild:
+                          position: 2
+                          ofRule:
+                            not:
+                              kind: comment
+                      - matches: safe-loader-expression
+                  - kind: keyword_argument
+                    all:
+                      - has:
+                          field: name
+                          regex: '^Loader$'
+                      - has:
+                          field: value
+                          matches: safe-loader-expression
 
 ---
 id: python-subprocess-shell-true

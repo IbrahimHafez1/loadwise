@@ -88,6 +88,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'insecure-random-for-secret': 'high',
   'java-runtime-exec': 'medium',
   'java-sql-string-concat': 'high',
+  'js-yaml-unsafe-schema': 'high',
   'jsx-javascript-url': 'high',
   'jwt-decode-for-auth': 'high',
   'jwt-none-algorithm': 'critical',

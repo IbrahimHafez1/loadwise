@@ -1,0 +1,23 @@
+---
+id: js-yaml-unsafe-schema
+title: js-yaml-unsafe-schema
+description: "A resolved js-yaml loader enables JavaScript-specific YAML constructors."
+checker: security
+group: "Rules"
+impact: high
+fixable: manual
+---
+
+## What it flags
+
+Reviews actual js-yaml imports when the installed package can be resolved without loading it. The rule recognizes v3 default full loading, explicit v3 full schemas, and a v4 default schema extended with the js-yaml-js-types aggregate. v4 data-only defaults and unresolved versions stay quiet. Unknown schemas and custom loaders remain outside this check. [js-yaml migration notes](https://github.com/nodeca/js-yaml/blob/master/CHANGELOG.md#400---2021-01-03)
+
+Review where the source data comes from and use a schema limited to the necessary data types at untrusted boundaries. The finding is contextual and report-only.
+
+## Configuration
+
+Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
+
+```json
+{ "rules": { "js-yaml-unsafe-schema": "off" } }
+```
