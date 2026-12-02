@@ -371,6 +371,46 @@ test('a fix whose own changes touch the same lines is refused', (context) => {
   assert.equal(fixAllEdit([fix], diskWorkspace()).applied, 0);
 });
 
+test('fix all combines only compatible import additions and keeps each statement fix atomic', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const filename = path.join(root, 'orders.ts');
+  const sourceImport = "import { x } from './pkg';";
+  const names = (bindings: string) => 'import { ' + bindings + " } from './pkg';";
+  fs.writeFileSync(filename, [sourceImport, 'one();', 'two();'].join('\n'));
+  const fix = (afterImport: string, line: number, before: string, after: string): WorkspaceFix => ({
+    changes: [
+      { filename, file: 'orders.ts', line: 1, before: sourceImport, after: afterImport },
+      { filename, file: 'orders.ts', line, before, after },
+    ],
+    note: undefined,
+    requiresReview: false,
+  });
+  const first = fix(names('x, a'), 2, 'one();', 'a();');
+  const second = fix(names('x, b'), 3, 'two();', 'b();');
+  const combined = fixAllEdit([first, second], diskWorkspace());
+  assert.equal(combined.applied, 2);
+  const changes = combined.edit.documentChanges ?? [];
+  assert.equal(changes.length, 1);
+  assert.ok('edits' in changes[0]);
+  assert.deepEqual(
+    changes[0].edits.map((edit) => 'newText' in edit && edit.newText),
+    [names('x, a, b'), 'a();', 'b();'],
+  );
+  for (const conflict of [
+    fix(names('x, b as a'), 3, 'two();', 'other();'),
+    fix(names('b'), 3, 'two();', 'other();'),
+    fix("import { x, b } from './other';", 3, 'two();', 'other();'),
+    fix(names('x, b'), 2, 'one();', 'other();'),
+  ]) {
+    const result = fixAllEdit([first, conflict], diskWorkspace());
+    assert.equal(result.applied, 1);
+    assert.equal(result.skipped, 1);
+    assert.deepEqual(result.edit, fixEdit(first, diskWorkspace()).edit);
+  }
+  fs.writeFileSync(filename, [names('renamed'), 'one();', 'two();'].join('\n'));
+  assert.equal(fixAllEdit([first, second], diskWorkspace()).applied, 0);
+});
+
 test('new files come before the edits of existing ones, and their missing folders are listed', (context) => {
   const root = tempDirectory(context, 'loadwise-writes-');
   const filename = path.join(root, 'orders.ts');
