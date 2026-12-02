@@ -1,9 +1,20 @@
 import { validRoleNames } from './aria-tables.js';
 import { attributeNamed, staticAttributeText } from './markup.js';
+import type { MarkupElement } from './markup.js';
 import { finding, hasAttribute, isPossiblyHidden, isStaticValue } from './rule-utilities.js';
 import type { ElementRule } from './rules.js';
 
 const noOpLinkDestination = /^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i;
+
+function linkDestination(element: MarkupElement, ancestors: readonly MarkupElement[]) {
+  const href = attributeNamed(element, 'href');
+  if (href) return href.value;
+  const xlink = attributeNamed(element, 'xlink:href') ?? attributeNamed(element, 'xlinkhref');
+  if (!xlink) return;
+  // foreignObject returns to HTML. A nested SVG establishes a new SVG scope.
+  const boundary = ancestors.findLast(({ tagName }) => tagName === 'svg' || tagName.toLowerCase() === 'foreignobject');
+  return boundary?.tagName === 'svg' ? xlink.value : undefined;
+}
 
 const placeholderLinkAction: ElementRule = (element, { document, ancestors, includesOtherTemplates }) => {
   if (element.tagName !== 'a' || !element.isIntrinsic || element.hasSpreadAttributes || includesOtherTemplates)
@@ -19,7 +30,7 @@ const placeholderLinkAction: ElementRule = (element, { document, ancestors, incl
     )
   )
     return [];
-  const destination = attributeNamed(element, 'href')?.value;
+  const destination = linkDestination(element, ancestors);
   if (destination?.kind === 'dynamic') return [];
   const href = destination?.text.trim() ?? '';
   if (href && !noOpLinkDestination.test(href) && !(href === '#' && isStaticValue(element, 'role', 'button'))) return [];

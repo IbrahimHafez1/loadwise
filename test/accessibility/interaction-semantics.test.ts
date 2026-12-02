@@ -52,6 +52,9 @@ test('anchors with click actions and unusable destinations are reviewed as actio
     '<a href="" onclick="show()">Open dialog</a>',
     '<a href="javascript:void(0)" onclick="show()">Open dialog</a>',
     '<a href="#" role="button" onclick="show()">Open dialog</a>',
+    '<a xlink:href="/help" onclick="show()">Open dialog</a>',
+    '<svg><a href="" xlink:href="/help" onclick="show()">Open dialog</a></svg>',
+    '<svg><foreignObject><a xlink:href="/help" onclick="show()">Open dialog</a></foreignObject></svg>',
   ])
     assert.equal(htmlFindings(source, placeholderLink).length, 1, source);
 
@@ -66,6 +69,7 @@ test('anchors with click actions and unusable destinations are reviewed as actio
     '<iframe><a onclick="show()">Open dialog</a></iframe>',
     '<a href="{{ destination }}" onclick="show()">Open dialog</a>',
     '<button onclick="show()">Open dialog</button>',
+    '<svg><a xlink:href="/help" onclick="track()">Help</a></svg>',
   ])
     assert.deepEqual(htmlFindings(source, placeholderLink), [], source);
 
@@ -75,6 +79,10 @@ test('anchors with click actions and unusable destinations are reviewed as actio
     <a onClick={show} {...props}>Open dialog</a>
     <a onClick={() => {}}>Open dialog</a>
     <Link onClick={show}>Open dialog</Link>
+    <a onClick={null}>Label</a>
+    <a onClick={void 0}>Label</a>
+    <svg><a xlinkHref="/help" onClick={track}>Help</a></svg>
+    <svg><a xlinkHref={link} onClick={track}>Help</a></svg>
   </main>;`;
   assert.deepEqual(
     jsxFindings(jsx, placeholderLink).map(({ line }) => line),

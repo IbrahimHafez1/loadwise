@@ -96,7 +96,7 @@ function isPropagationOnlyHandler(attribute: JsxAttribute): boolean {
   return statements.every(isPropagationOnlyCall);
 }
 
-function isOmittedTextAttribute(attribute: JsxAttribute, checker: CheckerAdapter | undefined): boolean {
+function isOmittedJsxAttribute(attribute: JsxAttribute, checker: CheckerAdapter | undefined): boolean {
   const initializer = attribute.initializer;
   if (!initializer) return true;
   if (!ts.isJsxExpression(initializer) || !initializer.expression) return false;
@@ -142,9 +142,10 @@ function translateAttributes(
       unwrapExpression(initializer.expression).kind === ts.SyntaxKind.FalseKeyword
     )
       continue;
-    if (name === 'onclick' && isPropagationOnlyHandler(attribute)) continue;
+    if (name === 'onclick' && (isOmittedJsxAttribute(attribute, checker) || isPropagationOnlyHandler(attribute)))
+      continue;
     if (name === 'autoplay' && isFalsyAutoplay(attribute)) continue;
-    if ((name === 'alt' || name === 'title') && isOmittedTextAttribute(attribute, checker)) continue;
+    if ((name === 'alt' || name === 'title') && isOmittedJsxAttribute(attribute, checker)) continue;
     attributes.push({ name, value: attributeValue(attribute, name), ...position(sourceFile, attribute.name) });
   }
   return { attributes, hasSpreadAttributes };
