@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { polyglotSelectionStamp } from '../../lib/editor/polyglot-selection.js';
+import { createPolyglotSelectionReader } from '../../lib/editor/polyglot-selection.js';
 import { tempProject } from '../shared/temp-project.js';
 
 test('polyglot selection changes when Git excludes or the project policy change', async (context) => {
@@ -14,7 +14,8 @@ test('polyglot selection changes when Git excludes or the project policy change'
   git('config', 'core.excludesFile', configured);
   const exclude = path.join(root, '.git', 'info', 'exclude');
   const policy = path.join(root, 'loadwise.config.json');
-  const stamp = () => polyglotSelectionStamp(root, new AbortController().signal);
+  const read = createPolyglotSelectionReader(root);
+  const stamp = async () => (await read(new AbortController().signal))?.content;
   const original = await stamp();
   assert.ok(original);
   fs.appendFileSync(path.join(root, 'orders.ts'), '// a TS-only edit\n');
@@ -28,4 +29,19 @@ test('polyglot selection changes when Git excludes or the project policy change'
   fs.writeFileSync(policy, '{"ignore":["queue.py"]}');
   const loadwise = await stamp();
   assert.ok(loadwise && loadwise !== user);
+
+  const python = path.join(root, 'queue.py');
+  const { atime, mtime } = fs.statSync(python);
+  fs.writeFileSync(python, 'print("later")\n');
+  fs.utimesSync(python, atime, mtime);
+  const changed = await stamp();
+  assert.ok(changed && changed !== loadwise);
+});
+
+test('polyglot selection bounds the total bytes read across files', async (context) => {
+  const root = tempProject(context, {});
+  const source = Buffer.alloc(1024 * 1024);
+  for (let index = 0; index < 9; index++) fs.writeFileSync(path.join(root, `queue-${index}.py`), source);
+  const read = createPolyglotSelectionReader(root);
+  assert.equal(await read(new AbortController().signal), undefined);
 });

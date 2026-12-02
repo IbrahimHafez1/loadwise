@@ -14,7 +14,7 @@ import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
 import { createProjectCheckerReader } from './project-policy.js';
-import { polyglotSelectionStamp } from './polyglot-selection.js';
+import { createPolyglotSelectionReader } from './polyglot-selection.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -268,8 +268,8 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   const disposed = new AbortController();
   const reports = new Map<string, CheckerReport>();
   const completedPolyglot = new Map<string, string>();
-  // Null is the first scan. Undefined means the latest reports have no comparable selection.
-  let polyglotSelection: string | null | undefined = null;
+  const readPolyglotSelection = createPolyglotSelectionReader(root);
+  let polyglotSelection: string | undefined;
   let revision = 0;
   let scannedRevision = -1;
   let running: Promise<boolean> | undefined;
@@ -363,17 +363,13 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     if (polyglot && completedPolyglot.get(task.id) === script) return;
     const { findings, coverageNote } = await readFindings(script, task.args, root, scanSignal);
     if (scanSignal.aborted || disposed.signal.aborted) return;
-    if (coverageNote) {
-      completedPolyglot.delete(task.id);
-      logError(task.id, coverageNote);
-    } else if (polyglot) {
-      completedPolyglot.set(task.id, script);
-    }
+    if (coverageNote) logError(task.id, coverageNote);
     show(
       task.id,
       task.source,
       task.markupOnly ? findings.filter(({ file }) => file !== undefined && isMarkupFile(file)) : findings,
     );
+    return polyglot && !coverageNote;
   }
   function clearScan(): void {
     stopWatch();
@@ -388,6 +384,50 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       clearScan();
       throw error;
     }
+  }
+  async function runScanTasks(
+    tasks: readonly ScanTask[],
+    script: string,
+    selected: readonly string[] | undefined,
+    restart: boolean,
+    scanSignal: AbortSignal,
+  ): Promise<void> {
+    let checkedSelection = false;
+    let before: Awaited<ReturnType<typeof readPolyglotSelection>>;
+    const refreshed: string[] = [];
+    for (const task of tasks) {
+      if (scanSignal.aborted || disposed.signal.aborted) return;
+      if (task.args && selected && !selected.includes(task.args[0])) {
+        clear(task.id);
+        continue;
+      }
+      if (!checkedSelection && task.args?.[1] === 'polyglot') {
+        checkedSelection = true;
+        before = await readPolyglotSelection(scanSignal);
+        if (scanSignal.aborted || disposed.signal.aborted) return;
+        if (!before || before.content !== polyglotSelection) {
+          completedPolyglot.clear();
+          polyglotSelection = undefined;
+        }
+      }
+      try {
+        if (await runTask(task, script, restart, scanSignal)) refreshed.push(task.id);
+      } catch (error) {
+        if (scanSignal.aborted || disposed.signal.aborted) return;
+        clear(task.id);
+        logError(task.id, messageOf(error));
+      }
+    }
+    if (!before || !refreshed.length || scanSignal.aborted) return;
+    const after = await readPolyglotSelection(scanSignal);
+    if (scanSignal.aborted || disposed.signal.aborted) return;
+    if (!after || after.content !== before.content || after.generation !== before.generation) {
+      completedPolyglot.clear();
+      polyglotSelection = undefined;
+      return;
+    }
+    polyglotSelection = after.content;
+    for (const id of refreshed) completedPolyglot.set(id, script);
   }
   async function scan(version: number, scanSignal: AbortSignal): Promise<void> {
     const restart = restartRequested;
@@ -408,28 +448,8 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     if (!watching) stopWatch();
     inputs ??= probeInputs();
     const tasks = scanTasks(target, watching, await inputs, configless);
-    if (tasks.some(({ args }) => args?.[1] === 'polyglot' && (!selected || selected.includes(args[0])))) {
-      const needsSelection = completedPolyglot.size > 0 || polyglotSelection === null;
-      const selection = needsSelection ? await polyglotSelectionStamp(root, scanSignal) : undefined;
-      if (scanSignal.aborted || disposed.signal.aborted) return;
-      if (!selection || selection !== polyglotSelection) completedPolyglot.clear();
-      polyglotSelection = selection;
-    }
-    const script = settings.cli || options.defaultCli;
-    for (const task of tasks) {
-      if (disposed.signal.aborted || version !== revision) return;
-      if (task.args && selected && !selected.includes(task.args[0])) {
-        clear(task.id);
-        continue;
-      }
-      try {
-        await runTask(task, script, restart, scanSignal);
-      } catch (error) {
-        if (disposed.signal.aborted || version !== revision) return;
-        clear(task.id);
-        logError(task.id, messageOf(error));
-      }
-    }
+    if (version !== revision) return;
+    await runScanTasks(tasks, settings.cli || options.defaultCli, selected, restart, scanSignal);
   }
   async function runScan(): Promise<void> {
     const version = revision;

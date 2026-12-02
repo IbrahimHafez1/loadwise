@@ -1055,6 +1055,7 @@ test('edits known to affect only existing JS or TS files keep completed polyglot
   assert.equal(polyglotStarts(), 3);
   assert.deepEqual(codes(client.diagnostics.get(pythonUri)), [pythonRule]);
 
+  const beforePython = finishes();
   writeReport(workspace, 'perf-polyglot.json', []);
   fs.appendFileSync(path.join(workspace.root, 'queue.py'), '\n# Python edit\n');
   client.notify('workspace/didChangeWatchedFiles', {
@@ -1063,7 +1064,16 @@ test('edits known to affect only existing JS or TS files keep completed polyglot
       { uri: pythonUri, type: 2 },
     ],
   });
-  await until(() => polyglotStarts() === 6 && client.diagnostics.get(pythonUri)?.length === 0, 'the Python refresh');
+  await until(
+    () => finishes() > beforePython && polyglotStarts() === 6 && client.diagnostics.get(pythonUri)?.length === 0,
+    'the Python refresh and its selection baseline',
+  );
+
+  const afterPython = finishes();
+  fs.appendFileSync(path.join(workspace.root, 'orders.ts'), '\n// TypeScript edit after Python\n');
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: ordersUri, type: 2 }] });
+  await until(() => finishes() > afterPython, 'the TypeScript-only rescan after Python');
+  assert.equal(polyglotStarts(), 6);
 });
 
 test('incomplete standalone polyglot scans retry after TypeScript-only edits', async (context) => {
@@ -1146,6 +1156,66 @@ test('a TS-only edit refreshes polyglot findings after an unobserved ignore chan
   await until(() => finishes() > beforeRevertedPolicy, 'the scan after the ignore configuration reverted');
   assert.equal(polyglotStarts(), 12);
   assert.equal(client.diagnostics.get(pythonUri)?.length, 0);
+});
+
+test('polyglot reports are not reused after a policy changes and reverts inside a scan', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'polyglot-in-flight-policy', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    'queue.py': 'print("ready")\n',
+    '.ignore': 'other.py\n',
+  });
+  fs.appendFileSync(
+    workspace.cli,
+    `\nif (checker === 'perf' && rest[0] === 'polyglot' && !fs.existsSync(path.join(reports, 'reverted'))) {
+  const ignore = path.join(process.cwd(), '.ignore');
+  const original = fs.readFileSync(ignore);
+  fs.writeFileSync(ignore, 'queue.py\\n');
+  fs.writeFileSync(ignore, original);
+  fs.writeFileSync(path.join(reports, 'reverted'), '');
+}\n`,
+  );
+  const client = await startServer(context, workspace);
+  const finishes = () =>
+    client.notifications.filter(({ method, params }) => method === '$/progress' && /"end"/.test(JSON.stringify(params)))
+      .length;
+  const polyglotStarts = () => [...runLog(workspace).matchAll(/^(perf|rel|sec) polyglot /gm)].length;
+  await until(() => finishes() > 0 && polyglotStarts() === 3, 'the first polyglot scan');
+  const beforeEdit = finishes();
+  fs.appendFileSync(path.join(workspace.root, 'orders.ts'), '\n// TypeScript edit\n');
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, 'orders.ts'), type: 2 }] });
+  await until(() => finishes() > beforeEdit, 'the TypeScript rescan after the policy reverted');
+  assert.equal(polyglotStarts(), 6);
+});
+
+test('a stalled polyglot selection does not delay ordinary diagnostics or start more probes', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'stalled-polyglot-selection', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    'queue.py': 'print("ready")\n',
+  });
+  const probe = path.join(workspace.base, 'stall-selection.cjs');
+  const probes = path.join(workspace.base, 'selection-probes.log');
+  fs.writeFileSync(
+    probe,
+    `const fs = require('node:fs');
+const opendir = fs.promises.opendir;
+fs.promises.opendir = function(directory, ...args) {
+  if (directory !== ${JSON.stringify(workspace.root)}) return opendir.call(this, directory, ...args);
+  fs.appendFileSync(${JSON.stringify(probes)}, 'open\\n');
+  return new Promise(() => {});
+};`,
+  );
+  const ordersUri = fileUri(workspace, 'orders.ts');
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'deep-control-flow')]);
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probe] });
+  await until(() => fs.existsSync(probes), 'the selection verifier to start');
+  assert.deepEqual(codes(client.diagnostics.get(ordersUri)), ['deep-control-flow']);
+  const runs = () => [...runLog(workspace).matchAll(/^(perf|rel|sec) polyglot /gm)].length;
+  await until(() => runs() === 3, 'normal polyglot scans after the verifier deadline');
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: ordersUri, type: 2 }] });
+  await until(() => runs() === 6, 'normal polyglot scans while the old probe remains stalled');
+  assert.equal(fs.readFileSync(probes, 'utf8'), 'open\n');
 });
 
 test('with the watcher running, template findings come from an accessibility scan of their own', async (context) => {
