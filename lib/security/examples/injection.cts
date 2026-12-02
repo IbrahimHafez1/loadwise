@@ -23,6 +23,10 @@ const examples: RuleExamples = {
     "const rows = await knex('users').whereRaw('lower(email) = ?', [email]).orderByRaw('?? desc', [column]);",
     'Bind values with `?` and identifiers with `??`; choose identifiers from an allowlist.',
   ],
+  'ldap-filter-injection': [
+    "const filter = `(uid=${escapeFilterValue(req.query.uid)})`;\nconst { searchEntries } = await client.search(baseDn, { scope: 'sub', filter });",
+    'Escape each interpolated value for an LDAP filter (RFC 4515) or build the filter with the library helper.',
+  ],
   'mysql-dynamic-query-text': [
     "const [rows] = await pool.execute('SELECT id FROM users WHERE email = ?', [email]);",
     'Pass values as placeholders; choose table and column names from a fixed allowlist.',

@@ -101,6 +101,137 @@ function angularOnPushFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
+// `.aborted` is deliberately not recognised: the fixer adds a fresh controller, so an existing
+// `signal.aborted` check never reflects the abort that cleanup performs.
+function isCancellationAwareText(text: string): boolean {
+  return /\bAbortError\b/.test(text);
+}
+
+function containsThrow(node: Node): boolean {
+  let found = false;
+  function visit(current: Node): void {
+    if (found) return;
+    if (ts.isFunctionLike(current)) return;
+    if (ts.isThrowStatement(current)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(current, visit);
+  }
+  if (ts.isFunctionLike(node) && 'body' in node && node.body) visit(node.body);
+  else visit(node);
+  return found;
+}
+
+function isNegatedCancellationCondition(expression: Expression): boolean {
+  const unwrapped = ts.skipOuterExpressions(expression);
+  if (ts.isPrefixUnaryExpression(unwrapped) && unwrapped.operator === ts.SyntaxKind.ExclamationToken) return true;
+  if (!ts.isBinaryExpression(unwrapped)) return false;
+  const op = unwrapped.operatorToken.kind;
+  return op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+}
+
+function isCancellationSafeBody(node: Node, sourceFile: SourceFile): boolean {
+  const body =
+    ts.isArrowFunction(node) || ts.isFunctionExpression(node) ? node.body : ts.isCatchClause(node) ? node.block : node;
+  if (!body) return false;
+  if (!isCancellationAwareText(body.getText(sourceFile))) return false;
+  if (!containsThrow(body)) return true;
+  if (!ts.isBlock(body)) return false;
+  for (let index = 0; index < body.statements.length; index++) {
+    const statement = body.statements[index];
+    if (ts.isIfStatement(statement) && isCancellationAwareText(statement.expression.getText(sourceFile))) {
+      const negated = isNegatedCancellationCondition(statement.expression);
+      const cancelBranch = negated ? statement.elseStatement : statement.thenStatement;
+      if (cancelBranch && containsThrow(cancelBranch)) return false;
+      const tailHasThrow = body.statements.slice(index + 1).some(containsThrow);
+      if (!negated && tailHasThrow) {
+        const returnsOrExits =
+          ts.isReturnStatement(statement.thenStatement) ||
+          (ts.isBlock(statement.thenStatement) &&
+            statement.thenStatement.statements.some((inner) => ts.isReturnStatement(inner)));
+        return returnsOrExits;
+      }
+      if (negated && tailHasThrow) return false;
+      return true;
+    }
+    if (containsThrow(statement)) return false;
+  }
+  return false;
+}
+
+// A safe catch only covers the chain when nothing chained after it can reject on the fulfilled
+// `undefined` it produces.
+function isTerminalChainCall(chainCall: Node): boolean {
+  let current = chainCall;
+  while (current.parent && ts.isParenthesizedExpression(current.parent)) current = current.parent;
+  return !(ts.isPropertyAccessExpression(current.parent) && current.parent.expression === current);
+}
+
+function isNullishArgument(argument: Expression | undefined): boolean {
+  if (!argument) return false;
+  const unwrapped = ts.skipOuterExpressions(argument);
+  return unwrapped.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(unwrapped) && unwrapped.text === 'undefined');
+}
+
+function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: Node, sourceFile: SourceFile): boolean {
+  let current: Node = fetchCall;
+  while (current.parent && current.parent !== effectCallback) {
+    const parent = current.parent;
+    if (ts.isParenthesizedExpression(parent)) {
+      current = parent;
+      continue;
+    }
+    if (
+      ts.isPropertyAccessExpression(parent) &&
+      parent.expression === current &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent
+    ) {
+      const chainCall = parent.parent;
+      const method = parent.name.text;
+      if (
+        method === 'catch' &&
+        chainCall.arguments[0] &&
+        isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[0]), sourceFile) &&
+        isTerminalChainCall(chainCall)
+      )
+        return true;
+      // The rejection callback of `.then(onFulfilled, onRejected)` does not cover a rejection from
+      // `onFulfilled` (e.g. an aborted body read), so only `.then(undefined, onRejected)` is safe.
+      if (
+        method === 'then' &&
+        isNullishArgument(chainCall.arguments[0]) &&
+        chainCall.arguments[1] &&
+        isCancellationSafeBody(ts.skipOuterExpressions(chainCall.arguments[1]), sourceFile) &&
+        isTerminalChainCall(chainCall)
+      )
+        return true;
+      current = chainCall;
+      continue;
+    }
+    if (ts.isAwaitExpression(parent)) return isAwaitCaughtByCancellationSafeCatch(parent, effectCallback, sourceFile);
+    break;
+  }
+  return false;
+}
+
+function isAwaitCaughtByCancellationSafeCatch(awaitNode: Node, effectCallback: Node, sourceFile: SourceFile): boolean {
+  let child: Node = awaitNode;
+  for (
+    let ancestorNode: Node | undefined = awaitNode.parent;
+    ancestorNode && ancestorNode !== effectCallback;
+    child = ancestorNode, ancestorNode = ancestorNode.parent
+  ) {
+    if (ts.isFunctionLike(ancestorNode)) return false;
+    if (ts.isTryStatement(ancestorNode) && ancestorNode.tryBlock === child && ancestorNode.catchClause) {
+      // An intervening catch may rewrap the error, so the outer catch no longer sees AbortError.
+      return isCancellationSafeBody(ancestorNode.catchClause, sourceFile);
+    }
+  }
+  return false;
+}
+
 // A return inside a try or catch block still runs the `finally` block, which can start the target.
 function returnEntersFinallyAfter(node: Node, root: Node, targetStart: number): boolean {
   for (let child = node, parent = node.parent; child !== root && parent; child = parent, parent = parent.parent) {
@@ -165,9 +296,13 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   }
   const closeBrace = callback.body.end - 1;
   edits.push({ start: closeBrace, end: closeBrace, text: `  return () => ${controller}.abort();\n` });
+  const cancellationAware = hasCancellationAwareHandler(fetchCall, callback, sourceFile);
   return {
     edits,
-    note: 'Creates an `AbortController`, passes `controller.signal` to `fetch()`, and aborts on unmount.',
+    ...(cancellationAware ? {} : { requiresReview: true }),
+    note: cancellationAware
+      ? 'Creates an `AbortController`, passes `controller.signal` to `fetch()`, and aborts on unmount.'
+      : 'Creates an `AbortController`, passes `controller.signal` to `fetch()`, and aborts on unmount. Aborting rejects with `AbortError`; verify rejection handling so unmount does not trigger unhandled rejections.',
   };
 }
 
@@ -428,10 +563,7 @@ export default {
     'OnPush skips change detection for @Input() objects mutated in place; confirm inputs are immutable or signal/observable-driven.',
     angularOnPushFix,
   ),
-  'react-fetch-in-effect-no-abort': requireReview(
-    'Aborting the fetch during cleanup can reject its promise. Confirm the effect handles cancellation and preserves other errors.',
-    reactFetchAbortFix,
-  ),
+  'react-fetch-in-effect-no-abort': reactFetchAbortFix,
   'dom-listener-without-cleanup': domListenerCleanupFix,
   'angular-subscribe-without-cleanup': requireReview(
     'Confirm `takeUntilDestroyed()` is called inside an injection context (constructor or field initializer).',

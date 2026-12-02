@@ -17,6 +17,7 @@ import { importedFrom } from '../../security/bindings.js';
 import { calleeName, isFunctionWithBody } from '../analysis/call-syntax.js';
 import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { createReferenceChecks } from '../engine/reference-checks.js';
+import { topLevelSelectStar } from './sql-select-star.js';
 import type {
   CallExpression,
   DoStatement,
@@ -68,7 +69,6 @@ const SQL_QUERY_PACKAGES = [
   '.prisma',
 ];
 const SQL_QUERY_METHODS = new Set(['query', 'execute', 'raw', '$queryRawUnsafe']);
-const SELECT_STAR_RE = /^\s*select\s+(?:\w+\.)?\*\s+from\s+(?!\(|information_schema\b|pg_)/i;
 const SINGLE_ROW_RE = /\bwhere\b[\s\S]*\bid\s*=|\blimit\s+1\b/i;
 
 const HTTP_MODULES = new Set(['got', 'ky', 'undici', 'node-fetch', 'axios']);
@@ -116,7 +116,9 @@ function staticSqlText(node: Node | undefined): string | undefined {
   if (!node) return;
   const expression = ts.skipOuterExpressions(node);
   if (ts.isStringLiteralLike(expression)) return expression.text;
-  if (ts.isTemplateExpression(expression)) return expression.head.text;
+  if (ts.isTemplateExpression(expression)) {
+    return expression.head.text + expression.templateSpans.map((span) => ` ? ${span.literal.text}`).join('');
+  }
 }
 
 // ---- sql-select-star-in-query ----
@@ -125,13 +127,15 @@ function checkSelectStar(call: CallExpression, context: PerformanceRuleContext):
   const callee = propertyAccessCallee(call);
   if (!callee || !SQL_QUERY_METHODS.has(callee.name.text)) return;
   const sql = staticSqlText(call.arguments[0]);
-  if (!sql || !SELECT_STAR_RE.test(sql)) return;
+  if (!sql) return;
+  const parsed = topLevelSelectStar(sql);
+  if (!parsed?.isSelectStar) return;
   if (!declaredInPackage(callee, context.checker, SQL_QUERY_PACKAGES)) return;
   context.report(
     call.arguments[0],
     'sql-select-star-in-query',
     'Raw SQL uses `SELECT *`, which transfers columns the code may not need, defeats covering-index scans, and exposes any column added later. List the columns you need.',
-    SINGLE_ROW_RE.test(sql)
+    SINGLE_ROW_RE.test(parsed.fromClause)
       ? 'A single-row lookup transfers little data; an explicit column list still keeps newly added sensitive columns out of the result.'
       : undefined,
   );
