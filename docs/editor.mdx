@@ -67,7 +67,7 @@ Start Neovim from the project root. For Neovim 0.11+ (`init.lua`), use the built
 ```lua
 vim.lsp.config('loadwise', {
   cmd = { 'node', '/absolute/path/to/loadwise.js', 'lsp', '--stdio' },
-  filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'python' },
+  filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'python', 'ruby', 'php', 'kotlin', 'c', 'cpp' },
   root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
   init_options = { loadwise = { severity = 'default' } },
 })

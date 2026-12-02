@@ -35,7 +35,7 @@ function nvimSetup(server: EditorServerCommand) {
 if not vim.lsp.config.loadwise then
   vim.lsp.config('loadwise', {
     cmd = { ${[server.command, ...server.args].map(luaString).join(', ')} },
-    filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'html', 'vue', 'svelte', 'python', 'go', 'java', 'cs', 'rust' },
+    filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'html', 'vue', 'svelte', 'python', 'go', 'java', 'cs', 'rust', 'ruby', 'php', 'kotlin', 'c', 'cpp' },
     root_markers = { 'loadwise.config.json', 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' },
   })
 end

@@ -37,6 +37,11 @@ test('native editor setup creates, repeats and upgrades generated files while pr
     assert.match(setup(editor.name, servers[0]), /Configured/);
     const before = fs.readFileSync(file, 'utf8');
     assert.ok(before.includes(editor.expected), before);
+    if (editor.name === 'nvim') {
+      const filetypes = /filetypes = \{(.*?)\}/.exec(before)?.[1];
+      for (const language of ['typescript', 'ruby', 'php', 'kotlin', 'c', 'cpp'])
+        assert.ok(filetypes?.includes("'" + language + "'"), filetypes);
+    }
     assert.match(setup(editor.name, servers[0]), /Already configured/);
     assert.match(setup(editor.name, servers[1]), /Updated/);
     const updated = fs.readFileSync(file, 'utf8');
