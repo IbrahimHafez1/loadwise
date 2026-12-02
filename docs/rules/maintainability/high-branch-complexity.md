@@ -29,3 +29,15 @@ Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
   "rules": { "high-branch-complexity": "off" }
 }
 ```
+
+For JavaScript and TypeScript files, an object with a `level` and `options` sets the rule's threshold. It takes a `maxComplexity` option, a positive integer. The rule then reports a function whose weighted score is above `maxComplexity`. Without the option, it reports from a weighted score of 15.
+
+```json
+{
+  "rules": {
+    "high-branch-complexity": { "level": "warn", "options": { "maxComplexity": 20 } }
+  }
+}
+```
+
+`level` is required: `"warn"` reports findings without changing the exit code. An `overrides` entry can set different options for the files it matches, and its options win over the top-level ones.

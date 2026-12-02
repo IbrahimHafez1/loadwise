@@ -43,8 +43,8 @@ function postMessageOriginFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
-function dangerouslySetInnerHtmlFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
-  if (!node || !sourceFile || text === undefined || !/\bDOMPurify\b/.test(text)) return;
+function dangerouslySetInnerHtmlFix({ node, sourceFile, finding }: SiteFixInput): FixResult | undefined {
+  if (!node || !sourceFile || finding.hasDomPurify !== true) return;
   const attr = ancestor(node, ts.isJsxAttribute);
   if (!attr || attr.name.getText(sourceFile) !== 'dangerouslySetInnerHTML') return;
   const init = attr.initializer;
