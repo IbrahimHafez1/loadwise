@@ -82,14 +82,18 @@ Restoring hook routing leaves the repository-wide `extensions.worktreeConfig` se
 
 ### pre-commit framework
 
-For repositories using the Python [pre-commit framework](https://pre-commit.com/), add this entry to `.pre-commit-config.yaml`. Pin `rev` to a release tag or commit that contains the hook manifest.
+For repositories using the Python [pre-commit framework](https://pre-commit.com/), add this entry to `.pre-commit-config.yaml`. The example pins a commit that contains the hook manifest.
 
 ```yaml
 repos:
   - repo: https://github.com/IbrahimHafez1/loadwise
-    rev: <loadwise-revision>
+    rev: b4f57b8c1ac938a9f757bf0ccb12d6e3f16303b8
     hooks:
       - id: loadwise
 ```
 
-Use pre-commit 3.2 or later and Node.js 22.13 or later on `PATH`. Install the published `loadwise` package as a dev dependency in the repository root's `node_modules`, then run `pre-commit install`. The hook invokes that installation directly. The framework temporarily shelves unstaged edits, and Loadwise checks staged lines using the Git index.
+Use pre-commit 3.2 or later and Node.js 22.13 or later on `PATH`. Install the published `loadwise` package as a dev dependency in the repository root's `node_modules`. The hook invokes that installation directly. The framework temporarily shelves unstaged edits, and Loadwise checks staged lines using the Git index.
+
+If your repository uses Git's default hooks directory and pre-commit is not installed there, run `pre-commit install`.
+
+If `git config --get core.hooksPath` returns a path, keep that setting. Have the hook owner add `pre-commit run --hook-stage pre-commit` as a step in the existing pre-commit hook or hook manager and propagate a failing exit status. If the hook already invokes Loadwise directly, replace that invocation with the framework step to avoid scanning twice. For a shared hook, run the framework step only in checkouts with a `.pre-commit-config.yaml` and coordinate the change with the other hook owners. If the existing hook already runs the framework, adding the configuration is enough.
