@@ -9,6 +9,7 @@ import { createDismissals, dismissalsPath } from '../../lib/editor/dismissals.js
 import { createEditorDocument, readDiskDocument } from '../../lib/editor/editor-document.js';
 import { fixAllEdit, fixEdit, missingFolders } from '../../lib/editor/fix-edits.js';
 import { classifyChange, watchedGlobs } from '../../lib/editor/workspace-files.js';
+import { samePathSpelling } from '../../lib/editor/workspace-paths.js';
 import type { FixWorkspace } from '../../lib/editor/fix-edits.js';
 import type { WorkspaceFix } from '../../lib/editor/diagnostics.js';
 
@@ -184,6 +185,38 @@ test('dirty related locations without a known saved snapshot leave the primary f
   );
   assert.equal(diagnostics.length, 1);
   assert.deepEqual(diagnostics[0].diagnostic.relatedInformation, []);
+});
+
+test('dismissal casing follows the actual filesystem and keeps the original display spelling', async (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const original = { file: path.join(root, 'Orders.ts'), ruleId: 'rule' };
+  const alternate = { ...original, file: path.join(root, 'orders.ts') };
+  fs.writeFileSync(original.file, '');
+  const aliases = fs.existsSync(alternate.file);
+  if (!aliases) fs.writeFileSync(alternate.file, 'distinct');
+  const dismissals = createDismissals(root, options);
+  await dismissals.add(original);
+  assert.equal(dismissals.has(alternate), aliases);
+  await dismissals.add(alternate);
+  dismissals.reload();
+  assert.equal(dismissals.entries().length, aliases ? 1 : 2);
+  assert.equal(dismissals.entries()[0].file, original.file);
+  assert.equal(dismissals.has(alternate), true);
+  const alternateStore = path.join(root, dismissalsPath.toUpperCase());
+  assert.equal(classifyChange(root, alternateStore), aliases ? 'dismissals' : 'ignored');
+  await dismissals.remove([alternate]);
+  dismissals.reload();
+  assert.equal(dismissals.has(original), !aliases);
+  if (aliases) {
+    fs.unlinkSync(alternateStore);
+    assert.equal(classifyChange(root, alternateStore), 'dismissals');
+  }
+});
+
+test('a deleted project config spelled like the dismissals store stays a config', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const projectFile = path.join(root, dismissalsPath.toUpperCase());
+  assert.equal(classifyChange(root, projectFile, path.relative(root, projectFile)), 'config');
 });
 
 test('independent dismissal writers preserve unrelated entries when add and remove overlap', async (context) => {
@@ -519,4 +552,17 @@ test('Python dismissals distinguish replacement functions with identical neighbo
     scan('replacement').map(({ anchor }) => anchor.line),
     [3, 7],
   );
+});
+
+test('separately listed case-variant parent folders are not one spelling', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  try {
+    fs.mkdirSync(path.join(root, 'Src'));
+    fs.mkdirSync(path.join(root, 'src'));
+    fs.writeFileSync(path.join(root, 'Src', 'orders.ts'), 'x');
+    fs.symlinkSync(path.join(root, 'Src', 'orders.ts'), path.join(root, 'src', 'orders.ts'), 'file');
+  } catch {
+    return; // Case-folding filesystem or no symlink rights: the separate folders cannot exist.
+  }
+  assert.equal(samePathSpelling(path.join(root, 'Src', 'orders.ts'), path.join(root, 'src', 'orders.ts')), false);
 });
