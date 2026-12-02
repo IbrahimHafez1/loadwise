@@ -87,6 +87,7 @@ Use Node.js 22.13.0 or later. Install Loadwise in the project with `npm install 
 ```sh
 npx loadwise check                            # scan the project
 npx loadwise explain array-repeated-membership # understand a rule
+npx loadwise explain --list --checker perf    # browse rule IDs
 npx loadwise fix                              # preview automatic edits
 ```
 
