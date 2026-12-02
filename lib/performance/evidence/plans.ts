@@ -147,14 +147,16 @@ function inspectPostgres(root: unknown): PlanInspection {
         });
     }
     const plans = children(node.Plans ?? []);
-    const [onlyChild] = plans;
-    const relationship = member(onlyChild, 'Parent Relationship');
+    const primaryChildren = plans.filter((child) => {
+      const relationship = member(child, 'Parent Relationship');
+      return !(typeof relationship === 'string' && ['InitPlan', 'SubPlan'].includes(relationship));
+    });
+    const [onlyChild] = primaryChildren;
     if (
       node['Node Type'] === 'Limit' &&
-      plans.length === 1 &&
+      primaryChildren.length === 1 &&
       object(onlyChild) &&
-      onlyChild['Actual Loops'] === loops &&
-      !(typeof relationship === 'string' && ['InitPlan', 'SubPlan'].includes(relationship))
+      onlyChild['Actual Loops'] === loops
     ) {
       const childAverage = count(onlyChild['Actual Rows'], 'limit child Actual Rows', true);
       const walked = count(Math.round(childAverage * loops), 'limit child total rows');

@@ -102,3 +102,54 @@ test('only a newly generated credential deliberately printed by a CLI command is
     [8],
   );
 });
+
+test('secret-in-log inspects inline payloads inside unshadowed replacer-free JSON.stringify', () => {
+  const source = [
+    'declare const logger: any;',
+    'export function logPayload(token: string, requestId: string, payload: { token: string }) {',
+    '  logger.info(JSON.stringify({ token }));',
+    '  logger.info(JSON.stringify([{ token }]));',
+    "  logger.info(JSON.stringify({ token }, ['requestId']));",
+    '  logger.info(JSON.stringify(payload));',
+    '  logger.info(JSON.stringify({ requestId }));',
+    '}',
+    'export function logShadowed(token: string) {',
+    '  const JSON = { stringify: (v: unknown) => String(v) };',
+    '  logger.info(JSON.stringify({ token }));',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsOf(ruleId, source).map(({ line }) => line),
+    [3, 4],
+  );
+});
+
+test('secret-in-log skips JSON.stringify values that serialization omits or replaces', () => {
+  const source = [
+    'declare const logger: any;',
+    'export function logOmitted(token: string) {',
+    '  logger.info(JSON.stringify({ token }));',
+    '  logger.info(JSON.stringify({ token: undefined }));',
+    "  logger.info(JSON.stringify({ token, toJSON() { return '[REDACTED]'; } }));",
+    "  logger.info(JSON.stringify({ nested: { token, toJSON: () => 'x' } }));",
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsOf(ruleId, source).map(({ line }) => line),
+    [3],
+  );
+});
+
+test('secret-in-log still inspects raw logger arguments that define toJSON or undefined fields', () => {
+  const source = [
+    'declare const logger: any;',
+    'export function logRaw(token: string) {',
+    "  logger.info({ token, toJSON() { return '[REDACTED]'; } });",
+    '  logger.info({ token: undefined });',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsOf(ruleId, source).map(({ line }) => line),
+    [3, 4],
+  );
+});

@@ -82,3 +82,42 @@ test('files named by mocha options, a package.json test config or express.static
   assert.ok(isEntryPoint('public/assets/css/theme.ts'));
   assert.equal(isEntryPoint('src/dead.ts'), false);
 });
+
+test('mocha specs with Windows path separators, brackets, braces and exclusions resolve as entry points', (context) => {
+  const root = tempDirectory(context, 'p2-mocha-win-');
+  const write = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  write('package.json', JSON.stringify({ name: 'app' }));
+  write(
+    '.mocharc.json',
+    JSON.stringify({
+      spec: [
+        'hooks\\batch\\*.js',
+        '!hooks\\batch\\skip.js',
+        'hooks\\variants\\[ab].js',
+        'hooks\\braces\\{one,two}.js',
+        'posix/suite/*.js',
+      ],
+    }),
+  );
+  const files = [
+    'hooks/batch/probe.js',
+    'hooks/batch/skip.js',
+    'hooks/variants/a.js',
+    'hooks/variants/c.js',
+    'hooks/braces/one.js',
+    'hooks/braces/three.js',
+    'posix/suite/run.js',
+    'src/dead.js',
+  ];
+  for (const file of files) write(file, 'export const ok = 1;');
+  const { isEntryPoint } = createEntryPoints(root, ['package.json', '.mocharc.json', ...files], files);
+  for (const file of ['hooks/batch/probe.js', 'hooks/variants/a.js', 'hooks/braces/one.js', 'posix/suite/run.js']) {
+    assert.ok(isEntryPoint(file), file);
+  }
+  for (const file of ['hooks/batch/skip.js', 'hooks/variants/c.js', 'hooks/braces/three.js', 'src/dead.js']) {
+    assert.equal(isEntryPoint(file), false, file);
+  }
+});
