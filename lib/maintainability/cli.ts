@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { configuredLimits } from './quality/limits.js';
-import { parseArgs } from 'node:util';
 import { exampleFor } from './examples.js';
 import { impactByRule } from './rule-ids.js';
 import {
@@ -12,7 +11,7 @@ import {
 } from '../shared/reporting/impact-levels.js';
 import { fixLines } from './cli/fix-text.js';
 import { loadSettings } from '../shared/config.js';
-import { extractBaselineFlags } from '../shared/reporting/baseline-flags.js';
+import { parseMaintainabilityArguments } from './cli/scan-arguments.js';
 import { resolveFormat, renderReports } from '../shared/formats/index.js';
 import { reportAutomaticFixes } from '../shared/reporting/automatic-fix-signal.js';
 import { contractRules } from '../shared/formats/contract-rules.js';
@@ -181,32 +180,7 @@ async function selectedWorkspaceFolders(root: string, selectors: readonly string
 }
 
 function parseScanOptions(args: string[]): HelpRequest | ParsedScanOptions {
-  const { args: checkerArgs, ...baselineOptions } = extractBaselineFlags(args);
-  const { values, positionals } = parseArgs({
-    args: checkerArgs,
-    allowPositionals: true,
-    options: {
-      help: { type: 'boolean', short: 'h' },
-      json: { type: 'boolean' },
-      format: { type: 'string' },
-      config: { type: 'string' },
-      'loadwise-config': { type: 'string' },
-      ignore: { type: 'string', multiple: true, default: [] },
-      graph: { type: 'string' },
-      'include-contextual': { type: 'boolean' },
-      'fail-on': { type: 'string' },
-      'min-impact': { type: 'string' },
-      staged: { type: 'boolean' },
-      'changed-since': { type: 'string' },
-      fix: { type: 'boolean' },
-      yes: { type: 'boolean' },
-      only: { type: 'string', multiple: true, default: [] },
-      comments: { type: 'boolean' },
-      'no-comments': { type: 'boolean' },
-      'no-format': { type: 'boolean' },
-      workspace: { type: 'string', multiple: true, default: [] },
-    },
-  });
+  const { values, positionals, baselineOptions } = parseMaintainabilityArguments(args);
   const onlyIds = values.only
     .flatMap((list: string) => list.split(','))
     .map((id) => id.trim())

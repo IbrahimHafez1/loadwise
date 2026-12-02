@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { writeResolvedFileAtomic } from '../lib/shared/system/atomic-write.js';
 import { impactLevels } from '../lib/shared/reporting/impact-levels.js';
 import type { ImpactLevel } from '../lib/shared/types.js';
-import { parsePage, readRegistry } from './rule-docs.js';
+import { escapeMdx, parsePage, readRegistry } from './rule-docs.js';
 
 const registryFile = 'lib/maintainability/rule-ids.ts';
 const schemaFile = 'schema/loadwise.config.schema.json';
@@ -116,11 +116,11 @@ function canonicalPage(rule: RuleStarter): string {
     '',
     '## What it flags',
     '',
-    rule.description,
+    escapeMdx(rule.description),
     '',
     '## How to review',
     '',
-    '<!-- Add a failing example, its safe counterpart, and the evidence needed for this rule. -->',
+    '{/* Add a failing example, its safe counterpart, and the evidence needed for this rule. */}',
     '',
   ].join('\n');
 }

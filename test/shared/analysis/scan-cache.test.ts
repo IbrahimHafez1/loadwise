@@ -72,15 +72,17 @@ test('an identical rerun replays the stored report byte for byte', async (contex
   assert.deepEqual(second, first);
 });
 
-test('changing an ignored declarative rule pack invalidates a maintainability report', async (context) => {
+test('changing an ignored rule pack in a maintainability directory after flags invalidates its report', async (context) => {
   isolateCache(context);
   const root = project(context);
+  const selected = path.join(root, 'selected');
+  fs.mkdirSync(selected);
   const pack = 'app.loadwise-rules.json';
   fs.writeFileSync(path.join(root, '.gitignore'), pack + '\n');
-  fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify({ rulePacks: [pack] }));
+  fs.writeFileSync(path.join(selected, 'loadwise.config.json'), JSON.stringify({ rulePacks: [pack] }));
   function writePack(module: string) {
     fs.writeFileSync(
-      path.join(root, pack),
+      path.join(selected, pack),
       JSON.stringify({
         version: 1,
         namespace: 'test',
@@ -90,7 +92,7 @@ test('changing an ignored declarative rule pack invalidates a maintainability re
   }
   let calls = 0;
   const scan = () =>
-    cachedRun(['maint', '.', '--json'], root, async () => ({
+    cachedRun(['maint', '--json', '--ignore', 'unreferenced-file', 'selected'], root, async () => ({
       code: 0,
       stderr: '',
       stdout: String(++calls),

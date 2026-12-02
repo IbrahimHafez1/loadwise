@@ -11,6 +11,7 @@ import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
 import { loadConfig } from '../config.js';
+import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 
 const formatVersion = 2;
 const maxEntries = 20;
@@ -355,14 +356,11 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
   const directory = path.resolve(cwd);
   let declarativeRules;
   if (args[0] === 'maint') {
-    const configIndex = args.indexOf('--loadwise-config');
-    const configured =
-      configIndex === -1
-        ? args.find((arg) => arg.startsWith('--loadwise-config='))?.slice('--loadwise-config='.length)
-        : args[configIndex + 1];
-    const explicit = configured === undefined ? undefined : path.resolve(directory, configured);
-    const project = args[1] && !args[1].startsWith('-') ? path.resolve(directory, args[1]) : directory;
     try {
+      const { values, positionals } = parseMaintainabilityArguments(args.slice(1));
+      const configured = values['loadwise-config'];
+      const explicit = configured === undefined ? undefined : path.resolve(directory, configured);
+      const project = path.resolve(directory, positionals[0] ?? '.');
       declarativeRules = loadConfig({ directory: project, explicit })?.declarativeRules;
     } catch {
       // Let the checker report invalid config or missing packs. An old report must not hide them.

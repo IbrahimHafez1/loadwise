@@ -11,7 +11,7 @@ import { tempDirectory } from './temp-project.js';
 const registry = 'lib/maintainability/rule-ids.ts';
 const schema = 'schema/loadwise.config.schema.json';
 const ruleId = 'array-iteration-example';
-const description = 'An example rule with an explicit input.';
+const description = 'Use Set<T> for {curly} inputs.';
 const page = 'docs/rules/maintainability/' + ruleId + '.md';
 const regression = 'test/maintainability/' + ruleId + '.test.ts';
 
@@ -36,10 +36,14 @@ test('scaffolding writes a canonical maintainability page, positive/control test
   const root = fixture(context);
   const create = scaffold(root);
   assert.equal(create.status, 0, create.stderr);
-  const canonical = parsePage('maintainability/' + ruleId + '.md', fs.readFileSync(path.join(root, page), 'utf8'));
+  const pageText = fs.readFileSync(path.join(root, page), 'utf8');
+  const canonical = parsePage('maintainability/' + ruleId + '.md', pageText);
   assert.equal(canonical.id, ruleId);
   assert.equal(canonical.impact, 'medium');
   assert.equal(canonical.description, description);
+  assert.ok(pageText.includes('Use Set\\<T\\> for \\{curly\\} inputs.'));
+  assert.match(pageText, /\{\/\* Add a failing example.* \*\/\}/);
+  assert.doesNotMatch(pageText, /<!--/);
   const starter = fs.readFileSync(path.join(root, regression), 'utf8');
   assert.match(starter, /test\.todo.*positive/);
   assert.match(starter, /test\.todo.*control/);
