@@ -1,7 +1,10 @@
 import { ts } from '../engine/compiler.js';
 
 import { analyzeFragment } from './pg-fragments.js';
-import type { CallExpression, Expression, MemberName, PropertyName, StringLiteralLike } from 'typescript';
+import { effectsAtOrdinaryRelease } from './pg-session-release.js';
+import { newSessionEffects, recordSessionEffects, sessionSqlCandidate } from './pg-session-sql.js';
+import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import type { CallExpression, Expression, MemberName, Node, PropertyName, StringLiteralLike } from 'typescript';
 import type { RuleContext } from '../../shared/types.js';
 
 const pgPackages = ['pg', '@types/pg', 'pg-pool', '@types/pg-pool'];
@@ -97,35 +100,79 @@ function queryMethod(call: CallExpression): MemberName | StringLiteralLike | und
   return method?.text === 'query' && call.arguments.length ? method : undefined;
 }
 
-function checkPgIntegrity(call: CallExpression, context: RuleContext) {
-  const access = call.expression;
-  const method = queryMethod(call);
-  if (!method) return;
-  // queryMethod found a name, so the callee is a property or element access.
-  if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return;
+function querySql(call: CallExpression, receiver: Expression, context: RuleContext): string | undefined {
+  if (!call.arguments[0]) return;
   const query = textArgument(call.arguments[0]);
   if (!query) return;
+  if (ts.isStringLiteralLike(query)) return query.text;
+  const concatenation = ts.isBinaryExpression(query) && query.operatorToken.kind === ts.SyntaxKind.PlusToken;
+  const assembled = ts.isTemplateExpression(query) || concatenation;
+  if (!assembled && !ts.isIdentifier(query)) return;
+  if (assembled && !usesDriverQuery(call, receiver, queryTypes, context)) return;
+  if (concatenation && !(context.checker.getTypeAtLocation(query).flags & ts.TypeFlags.StringLike)) return;
+  const text = analyzeFragment(query, context.checker);
+  return typeof text === 'string' ? text : undefined;
+}
 
-  let text: ReturnType<typeof analyzeFragment>;
-  if (ts.isStringLiteralLike(query)) text = query.text;
-  else {
-    const concatenation = ts.isBinaryExpression(query) && query.operatorToken.kind === ts.SyntaxKind.PlusToken;
-    const assembled = ts.isTemplateExpression(query) || concatenation;
-    if (!assembled && !ts.isIdentifier(query)) return;
-    if (assembled && !usesDriverQuery(call, access.expression, queryTypes, context)) return;
-    if (concatenation && !(context.checker.getTypeAtLocation(query).flags & ts.TypeFlags.StringLike)) return;
-    text = analyzeFragment(query, context.checker);
+function reportEffects(
+  effects: ReturnType<typeof newSessionEffects>,
+  node: Node,
+  context: RuleContext,
+  source: 'pool' | 'release',
+): void {
+  const pool = source === 'pool';
+  if (effects.advisoryLocks.size > 0) {
+    const problem = pool
+      ? 'This query can acquire a session advisory lock and return its connection to the pool.'
+      : 'This release can return the connection to the pool with a session advisory lock still held.';
+    context.report(
+      node,
+      'pg-advisory-lock-session',
+      `${problem} Keep the same checked-out client throughout the protected work and unlock on that client before release. Discard the connection if cleanup fails.`,
+    );
   }
-  if (
-    typeof text === 'string' &&
-    transactionControl(text) &&
-    usesDriverQuery(call, access.expression, poolTypes, context)
-  ) {
+  if (effects.subscriptions.size > 0) {
+    const problem = pool
+      ? 'LISTEN subscribes the connection used by this query, but pool.query() returns that connection to the pool.'
+      : 'This release can return a PostgreSQL connection that is still subscribed to notifications.';
+    context.report(
+      node,
+      'pg-listen-session',
+      `${problem} Keep one checked-out client for the listener’s lifetime and unsubscribe on that client before release. Discard the connection if cleanup fails.`,
+    );
+  }
+}
+
+function checkSessionRelease(call: CallExpression, receiver: Expression, context: RuleContext): void {
+  if (!ts.isIdentifier(receiver) || !usesDriverQuery(call, receiver, queryTypes, context)) return;
+  const effects = effectsAtOrdinaryRelease(call, receiver, {
+    context,
+    isCheckout: (checkout, pool) => usesDriverQuery(checkout, pool, poolTypes, context),
+    isClientQuery: (query, client) => usesDriverQuery(query, client, queryTypes, context),
+    queryText: (query) => querySql(query, receiver, context),
+  });
+  if (effects) reportEffects(effects, call.expression, context, 'release');
+}
+
+function checkPgIntegrity(call: CallExpression, context: RuleContext) {
+  const access = call.expression;
+  if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return;
+  if (staticMemberName(access) === 'release') checkSessionRelease(call, access.expression, context);
+  const method = queryMethod(call);
+  if (!method) return;
+  const text = querySql(call, access.expression, context);
+  if (text === undefined) return;
+
+  if (transactionControl(text) && usesDriverQuery(call, access.expression, poolTypes, context)) {
     context.report(
       method,
       'pg-transaction-on-pool',
       'Each pool.query() can run on a different connection, so BEGIN and COMMIT do not share one transaction. Use `const client = await pool.connect()`, run every statement on `client`, and call `client.release()` in finally.',
     );
+  }
+  if (sessionSqlCandidate.test(text) && usesDriverQuery(call, access.expression, poolTypes, context)) {
+    const effects = newSessionEffects();
+    if (recordSessionEffects(text, effects)) reportEffects(effects, method, context, 'pool');
   }
 }
 

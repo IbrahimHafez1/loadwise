@@ -8,7 +8,7 @@ import { withProgram } from '../performance/helpers.js';
 import { analyzeFile } from '../../lib/accessibility/analyze.js';
 import { tempDirectory } from '../shared/temp-project.js';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
-import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
+import { checkTemplateFile } from './check-template-file.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import buttonFixes from '../../lib/accessibility/site-fixes/buttons.js';
 import { createFileCache } from '../../lib/performance/site-fix.js';

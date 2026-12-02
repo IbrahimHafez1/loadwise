@@ -346,7 +346,7 @@ app.post('/webhooks/stripe', async (req, res) => {
   assert.ok(found[0].contextualReason);
 });
 
-test('a webhook that looks the event up first, only updates, or is not a webhook is quiet', () => {
+test('a lookup before insertion is not atomic; updates, unrelated routes and reads stay quiet', () => {
   const source = `import express from 'express';
 import { Payment } from './models';
 const app = express();
@@ -367,7 +367,65 @@ app.get('/webhooks/ping', async (req, res) => {
   await Payment.create({ eventId: req.body.id });
   res.sendStatus(200);
 });`;
-  assert.deepEqual(findings(source, expressFiles, webhookRule), []);
+  assert.deepEqual(
+    findings(source, expressFiles, webhookRule).map(({ line }) => line),
+    [6],
+  );
+});
+
+test('webhook inserts require conflict handling on the same event identity', () => {
+  const source = [
+    "import express from 'express'; import {db, events, other} from 'drizzle-orm';",
+    'const app = express();',
+    "app.post('/webhook', async (req,res) => {",
+    '  if(req.body.flag) { await db.query("SELECT 1"); } else { await db.insert(events).values({eventId:req.body.id}); }',
+    '});',
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:events.eventId}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values([{eventId:req.body.id}]).onConflictDoNothing({target:events.eventId}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[events.eventId]}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values([{eventId:req.body.id}]); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:other.eventId}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:events.name}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[other.eventId]}); });",
+    "app.post('/webhook', async (req,res) => { await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:[events.name]}); });",
+  ].join('\n');
+  const packages = {
+    ...expressFiles,
+    'node_modules/drizzle-orm/index.d.ts': [
+      'export declare const events: {eventId:string;name:string}; export declare const other: typeof events;',
+      'export declare const db: {query(s:string):unknown;insert(table: typeof events): {values(row:unknown): {onConflictDoNothing(options:unknown):unknown}}};',
+    ].join('\n'),
+  };
+  assert.deepEqual(
+    findings(source, packages, webhookRule).map(({ line }) => line),
+    [4, 9, 10, 11, 12, 13],
+  );
+});
+
+test('an atomic event claim with an empty-result early return guards later inserts', () => {
+  const claim =
+    'const claimed = await db.insert(events).values({eventId:req.body.id}).onConflictDoNothing({target:events.eventId}).returning({eventId:events.eventId});';
+  const source = [
+    "import express from 'express'; import {db, events} from 'drizzle-orm'; import { Payment } from './models';",
+    'const app = express();',
+    `app.post('/webhook', async (req,res) => { ${claim} if (!claimed.length) return; await Payment.create({eventId:req.body.id}); });`,
+    `app.post('/webhook', async (req,res) => { ${claim} if (claimed.length === 0) { res.sendStatus(200); return; } await Payment.create({eventId:req.body.id}); });`,
+    `app.post('/webhook', async (req,res) => { ${claim} await Payment.create({eventId:req.body.id}); });`,
+    `app.post('/webhook', async (req,res) => { ${claim} if (claimed.length) return; await Payment.create({eventId:req.body.id}); });`,
+    "app.post('/webhook', async (req,res) => { const seen = await db.query('SELECT 1'); if (!seen) return; await Payment.create({eventId:req.body.id}); });",
+    `app.post('/webhook', async (req,res) => { ${claim} if (!claimed.length) { await Payment.create({eventId:req.body.id}); return; } });`,
+  ].join('\n');
+  const packages = {
+    ...expressFiles,
+    'node_modules/drizzle-orm/index.d.ts': [
+      'export declare const events: {eventId:string}; export declare const db: {query(s:string):unknown;',
+      'insert(table: typeof events): {values(row:unknown): {onConflictDoNothing(options:unknown):{returning(fields:unknown):Promise<unknown[]>}}}};',
+    ].join('\n'),
+  };
+  assert.deepEqual(
+    findings(source, packages, webhookRule).map(({ line }) => line),
+    [5, 6, 7, 8],
+  );
 });
 
 test('a post() on an untyped object is quiet for webhook paths', () => {
