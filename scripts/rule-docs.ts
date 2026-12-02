@@ -44,7 +44,7 @@ import {
   securityRules,
 } from '../lib/security/rule-ids.js';
 import { packageRoot } from '../lib/shared/package-root.js';
-import { writeFileAtomic } from '../lib/shared/system/atomic-write.js';
+import { writeFileAtomic, writeResolvedFileAtomic } from '../lib/shared/system/atomic-write.js';
 
 const CHECKERS = ['performance', 'reliability', 'maintainability', 'security', 'accessibility'] as const;
 type Checker = (typeof CHECKERS)[number];
@@ -65,8 +65,8 @@ const SITE_MARKER_PATTERN =
 // Characters that start markup, an expression or emphasis or a link in MDX prose.
 const MDX_SPECIAL_PATTERN = /[\\<>{}*_[\]]/g;
 const EXAMPLE_HEADING = '## Example from the editor';
-const CONFIGURATION_HEADING = '\n## Configuration\n';
-const EXAMPLE_SECTION_PATTERN = /\n## Example from the editor\n[\s\S]*?(?=\n## |$)/;
+const CONFIGURATION_HEADING = /^## Configuration\r?$/m;
+const EXAMPLE_SECTION_PATTERN = /(?:^|\r?\n)## Example from the editor\r?\n[\s\S]*?(?=\r?\n## |$)/;
 const EXAMPLE_FENCE = '```';
 const exampleByChecker = {
   accessibility: accessibilityExample,
@@ -109,6 +109,11 @@ interface RulePage {
   fixable: string;
   related: string[];
   body: string;
+}
+
+interface GeneratedRuleExample {
+  source: string;
+  text: string;
 }
 
 const isChecker = (value: string): value is Checker => CHECKERS.some((checker) => checker === value);
@@ -305,15 +310,15 @@ const escapeMdx = (text: string): string =>
 async function renderRuleExamples(
   rootDir: string,
   entries: readonly { file: string; page: RulePage }[],
-): Promise<Map<string, string>> {
+): Promise<Map<string, GeneratedRuleExample>> {
   const pending = new Set(publishedExampleLanguages.keys());
-  const outputs = new Map<string, string>();
+  const outputs = new Map<string, GeneratedRuleExample>();
   for (const { file, page } of entries) {
     const language = publishedExampleLanguages.get(page.id);
     if (!language && !page.body.includes(EXAMPLE_HEADING)) continue;
     const relative = `${RULE_DOCS_DIR}/${file}`;
     const filename = path.join(rootDir, relative);
-    const source = fs.readFileSync(filename, 'utf8').replaceAll('\r\n', '\n');
+    const source = fs.readFileSync(filename, 'utf8');
     const withoutExample = source.replace(EXAMPLE_SECTION_PATTERN, '');
     let next = withoutExample;
     if (language) {
@@ -325,7 +330,7 @@ async function renderRuleExamples(
       ) {
         throw new Error(`${relative}: missing or unsupported editor example for ${language}`);
       }
-      if (!withoutExample.includes(CONFIGURATION_HEADING))
+      if (!CONFIGURATION_HEADING.test(withoutExample))
         throw new Error(`${relative}: expected a Configuration heading for the editor example`);
       const fenced = (code: string): string =>
         [EXAMPLE_FENCE + example.language, code.trim(), EXAMPLE_FENCE].join('\n');
@@ -335,14 +340,28 @@ async function renderRuleExamples(
         fenced(example.code),
         ...[example.note, example.review].filter((note): note is string => Boolean(note)).map(escapeMdx),
       ].join('\n\n');
-      next = withoutExample.replace(CONFIGURATION_HEADING, () => `\n${section}\n\n## Configuration\n`);
+      // Format only generated Markdown so authored content retains its exact bytes.
+      const options = (await prettier.resolveConfig(filename)) ?? {};
+      const formatted = await prettier.format(section, { ...options, filepath: filename, endOfLine: 'lf' });
+      const newline = source.includes('\r\n') ? '\r\n' : '\n';
+      next = withoutExample.replace(
+        CONFIGURATION_HEADING,
+        (heading) => formatted.replaceAll('\n', newline) + newline + heading,
+      );
       pending.delete(page.id);
     }
-    const options = (await prettier.resolveConfig(filename)) ?? {};
-    outputs.set(relative, await prettier.format(next, { ...options, filepath: filename }));
+    outputs.set(relative, { source, text: next });
   }
   if (pending.size) throw new Error(`Cannot find the rule pages for editor examples: ${[...pending].join(', ')}`);
   return outputs;
+}
+
+function writeRuleExample(filename: string, { source, text }: GeneratedRuleExample): void {
+  writeResolvedFileAtomic(filename, text, () => {
+    if (fs.readFileSync(filename, 'utf8') !== source) {
+      throw new Error(`Rule page changed during generation: ${filename}. Run npm run docs:rules again.`);
+    }
+  });
 }
 
 function siteBlock(checker: string, groupKey: string, pages: readonly RulePage[]): string {
@@ -465,10 +484,12 @@ async function main(argv: readonly string[]): Promise<number> {
   const configText = fs.readFileSync(configPath, 'utf8');
   outputs.set(SITE_CONFIG, await renderSiteConfig(configPath, configText, readme, pages));
   for (const [name, text] of await renderSitePages(rootDir, pages)) outputs.set(`${SITE_DIR}/${name}`, text);
-  for (const [file, text] of await renderRuleExamples(rootDir, entries)) outputs.set(file, text);
-  const stale = [...outputs].filter(
-    ([file, text]) => fs.readFileSync(path.join(rootDir, file), 'utf8').replaceAll('\r\n', '\n') !== text,
-  );
+  const examples = await renderRuleExamples(rootDir, entries);
+  for (const [file, { text }] of examples) outputs.set(file, text);
+  const stale = [...outputs].filter(([file, text]) => {
+    const current = fs.readFileSync(path.join(rootDir, file), 'utf8');
+    return (examples.has(file) ? current : current.replaceAll('\r\n', '\n')) !== text;
+  });
   if (argv.includes('--check')) {
     if (stale.length === 0) return 0;
     console.error(
@@ -476,7 +497,12 @@ async function main(argv: readonly string[]): Promise<number> {
     );
     return 1;
   }
-  for (const [file, text] of stale) writeFileAtomic(path.join(rootDir, file), text);
+  for (const [file, text] of stale) {
+    const filename = path.join(rootDir, file);
+    const example = examples.get(file);
+    if (example) writeRuleExample(filename, example);
+    else writeFileAtomic(filename, text);
+  }
   console.log(
     stale.length === 0
       ? 'The rule docs are up to date.'
@@ -512,6 +538,7 @@ export {
   readRegistry,
   renderReadme,
   renderRuleExamples,
+  writeRuleExample,
   renderSiteConfig,
   renderSitePages,
   escapeCell,

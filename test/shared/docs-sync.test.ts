@@ -13,10 +13,12 @@ import {
   readRegistry,
   renderReadme,
   renderRuleExamples,
+  writeRuleExample,
 } from '../../scripts/rule-docs.js';
 import { repositoryUrl, ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 import { ruleOptionSchemas } from '../../lib/shared/config.js';
+import { tempProject } from './temp-project.js';
 
 const root = packageRoot;
 const binEntry = path.join(root, 'dist/bin/loadwise.js');
@@ -190,11 +192,11 @@ test('every rule id has exactly one README anchor', () => {
 
 test('selected rule examples are current and preserve the editor language and review guidance', async () => {
   const generated = await renderRuleExamples(root, pages);
-  for (const [file, text] of generated) {
-    assert.equal(fs.readFileSync(path.join(root, file), 'utf8').replaceAll('\r\n', '\n'), text, file);
+  for (const [file, { source, text }] of generated) {
+    assert.equal(source, text, file);
   }
   const markdownFor = (route: string): string => {
-    const rendered = generated.get(`docs/rules/${route}.md`);
+    const rendered = generated.get(`docs/rules/${route}.md`)?.text.replaceAll('\r\n', '\n');
     assert.ok(rendered, route);
     return rendered.split('## Example from the editor\n')[1].split('## Configuration\n')[0];
   };
@@ -211,6 +213,33 @@ test('selected rule examples are current and preserve the editor language and re
   assert.ok(image.includes('alt='));
   assert.ok(markdownFor('performance/python-copy-growing-list').includes('```python'));
   assert.ok(markdownFor('performance/typeorm-transaction-in-loop').includes('rollback behavior can be preserved'));
+});
+
+test('rule example writes retain authored formatting and refuse edits saved after rendering', async (context) => {
+  const originals = await renderRuleExamples(root, pages);
+  const rulePath = 'docs/rules/performance/array-repeated-membership.md';
+  const authored = '## Authored notes\r\n\r\n-   Deliberate formatting.\r\n\r\n';
+  const files = Object.fromEntries([...originals].map(([file, { source }]) => [file, source]));
+  files['.prettierrc.json'] = fs.readFileSync(path.join(root, '.prettierrc.json'), 'utf8');
+  files[rulePath] = files[rulePath]
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\n', '\r\n')
+    .replace('## Example from the editor', authored + '## Example from the editor')
+    .replace('new Set(allowedIds)', 'stale example');
+  const project = tempProject(context, files);
+  const rendered = await renderRuleExamples(project, readPages(project));
+  const selected = rendered.get(rulePath);
+  assert.ok(selected);
+  assert.equal(selected.text, selected.source.replace('stale example', 'new Set(allowedIds)'));
+  const filename = path.join(project, rulePath);
+  const concurrent = selected.source.replace('Deliberate formatting.', 'An edit saved during generation.');
+  fs.writeFileSync(filename, concurrent);
+  assert.throws(() => writeRuleExample(filename, selected), /Rule page changed during generation/);
+  assert.equal(fs.readFileSync(filename, 'utf8'), concurrent);
+  const retry = (await renderRuleExamples(project, readPages(project))).get(rulePath);
+  assert.ok(retry);
+  writeRuleExample(filename, retry);
+  assert.equal(fs.readFileSync(filename, 'utf8'), concurrent.replace('stale example', 'new Set(allowedIds)'));
 });
 
 // A later docs site reads these pages as MDX, where a bare < or { starts markup or an expression.
