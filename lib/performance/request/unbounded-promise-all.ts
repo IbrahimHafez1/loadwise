@@ -16,6 +16,7 @@ import {
   constSource,
   containsMatchingNode,
   enclosingLoop,
+  identifiersByName,
   isGlobalMethodCall,
   isStatementLoop,
   valueSymbol,
@@ -482,11 +483,90 @@ function promiseAllInput(expression: Expression): Expression {
   return ts.isOmittedExpression(element) || ts.isSpreadElement(element) ? value : unwrapExpression(element);
 }
 
+// Reject aliases and writes before treating an awaited array as unchanged.
+function singleUseConstSource(reference: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const source = constSource(reference, checker);
+  if (!source) return;
+  const binding = valueSymbol(reference, checker);
+  const declaration = binding?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return;
+  const references = identifiersByName(reference.getSourceFile()).get(reference.text) ?? [];
+  if (
+    references.some((node) => node !== declaration.name && node !== reference && valueSymbol(node, checker) === binding)
+  )
+    return;
+  return source;
+}
+
+function pushesSettledBatch(reference: Identifier, checker: CheckerAdapter): boolean {
+  const member = reference.parent;
+  if (!ts.isPropertyAccessExpression(member) || member.expression !== reference || member.name.text !== 'push')
+    return false;
+  const call = member.parent;
+  if (!ts.isCallExpression(call) || call.expression !== member || call.arguments.length !== 1) return false;
+  const [argument] = call.arguments;
+  if (!ts.isSpreadElement(argument)) return false;
+  const batch = unwrapExpression(argument.expression);
+  const awaited = ts.isIdentifier(batch) ? singleUseConstSource(batch, checker) : batch;
+  if (!awaited || !ts.isAwaitExpression(awaited)) return false;
+  const aggregate = unwrapExpression(awaited.expression);
+  return ts.isCallExpression(aggregate) && isGlobalMethodCall(aggregate, 'Promise', 'all', checker);
+}
+
+// A local helper can prove settlement even during a file-only scan without dependency types.
+function awaitsLocalSettledBatches(source: Expression, checker: CheckerAdapter): boolean {
+  const call = unwrapExpression(source);
+  if (!ts.isCallExpression(call)) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isIdentifier(callee)) return false;
+  const symbol = valueSymbol(callee, checker);
+  const helper = symbol?.valueDeclaration;
+  const file = call.getSourceFile();
+  if (!helper || !ts.isFunctionDeclaration(helper) || !helper.body || helper.getSourceFile() !== file) return false;
+  if (
+    (identifiersByName(file).get(callee.text) ?? []).some(
+      (node) => ts.isAssignmentTarget(node) && valueSymbol(node, checker) === symbol,
+    )
+  )
+    return false;
+  const returned = helper.body.statements.at(-1);
+  if (!returned || !ts.isReturnStatement(returned) || !returned.expression) return false;
+  const result = unwrapExpression(returned.expression);
+  if (!ts.isIdentifier(result)) return false;
+  const initial = constSource(result, checker);
+  if (!initial || !ts.isArrayLiteralExpression(initial) || initial.elements.length) return false;
+  const binding = valueSymbol(result, checker);
+  const declaration = binding?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  if (containsMatchingNode(helper.body, (node) => ts.isReturnStatement(node) && node !== returned)) return false;
+  const references = (identifiersByName(helper.body).get(result.text) ?? []).filter(
+    (reference) =>
+      reference !== declaration.name && reference !== result && valueSymbol(reference, checker) === binding,
+  );
+  return references.length > 0 && references.every((reference) => pushesSettledBatch(reference, checker));
+}
+
+function isAlreadyResolvedCollection(value: Expression, checker: CheckerAdapter): boolean {
+  if (!ts.isIdentifier(value)) return false;
+  const source = singleUseConstSource(value, checker);
+  if (!source || !ts.isAwaitExpression(source)) return false;
+  const array = checker.getTypeAtLocation(value);
+  if (!checker.isArrayType(array)) return false;
+  const [item] = checker.getTypeArguments(array);
+  if (!item) return false;
+  const elementTypes = item.isUnion() ? (item.types ?? []) : [item];
+  // An object with no declared then property can still hold a promise structurally.
+  const scalarElements =
+    elementTypes.length > 0 && elementTypes.every((type) => (type.flags & SCALAR_TYPE_FLAGS) !== 0);
+  return scalarElements || awaitsLocalSettledBatches(source.expression, checker);
+}
+
 function checkUnboundedPromiseAll(call: CallExpression, context: PerformanceRuleContext, cliReason?: string): void {
   const settled = isGlobalMethodCall(call, 'Promise', 'allSettled', context.checker);
   if ((!settled && !isGlobalMethodCall(call, 'Promise', 'all', context.checker)) || call.arguments.length === 0) return;
   const arg = promiseAllInput(call.arguments[0]);
   if (ts.isArrayLiteralExpression(arg) || hasDeclaredReadonlyTupleBound(arg, context.checker)) return;
+  if (isAlreadyResolvedCollection(arg, context.checker)) return;
   if (
     ts.isIdentifier(arg) &&
     (isFreshLiteralAlias(arg, context.checker) || directlyTruncatedBeforeUse(arg, context.checker))
