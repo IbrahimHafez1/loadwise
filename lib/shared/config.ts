@@ -8,6 +8,7 @@ import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
 import { createGlobMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
+import { jsoncSyntaxError, maskJsonComments } from './system/jsonc-config.js';
 import type { Finding } from './types.js';
 import type {
   ConfigOverride,
@@ -67,7 +68,9 @@ function readConfigFile(filename: string): string {
 }
 
 function parseConfigSource(filename: string, source: string) {
-  const contents = source.replace(/^\uFEFF/, '');
+  const text = source.replace(/^\uFEFF/, '');
+  const jsonc = path.extname(filename).toLowerCase() === '.jsonc';
+  const contents = jsonc ? maskJsonComments(filename, text) : text;
   let config: unknown;
   try {
     config = JSON.parse(contents);
@@ -76,7 +79,10 @@ function parseConfigSource(filename: string, source: string) {
     rejectDuplicateKeys(contents, 'config key');
   } catch (error) {
     if (error instanceof TypeError) throw new Error(`Invalid ${filename}: ${error.message}`);
-    if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
+    if (error instanceof SyntaxError) {
+      if (jsonc) throw jsoncSyntaxError(filename, contents, error);
+      throw new Error('Invalid JSON in ' + filename);
+    }
     throw error;
   }
   if (!isRecord(config)) throw new Error(`Invalid ${filename}: expected a JSON object.`);
@@ -94,6 +100,15 @@ function validatedConfig(
   for (const { ruleId } of declarativeRules ?? []) knownRules.add(ruleId);
   validateConfig(config, filename, knownRules);
   return { filename, directory, config, ...(declarativeRules && { declarativeRules }) };
+}
+
+function parseConfigFile(filename: string, source: string): LoadedConfig {
+  const parsed = parseConfigSource(filename, source);
+  const knownRules = registeredRuleIds();
+  const declarativeRules = parsed.packPaths.length
+    ? loadRulePacks(parsed.directory, parsed.packPaths, knownRules)
+    : undefined;
+  return validatedConfig(parsed, knownRules, declarativeRules);
 }
 
 async function parseEditorConfigFile(filename: string, source: string, signal: AbortSignal): Promise<LoadedConfig> {
@@ -243,12 +258,7 @@ function validateConfiguredCheckers(config: Record<string, unknown>, problems: s
 function loadConfig({ directory, explicit }: { directory: string; explicit?: string }): LoadedConfig | undefined {
   const filename = explicit === undefined ? path.join(directory, configFileName) : path.resolve(explicit);
   if (explicit === undefined && !fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) return undefined;
-  const parsed = parseConfigSource(filename, readConfigFile(filename));
-  const knownRules = registeredRuleIds();
-  const declarativeRules = parsed.packPaths.length
-    ? loadRulePacks(parsed.directory, parsed.packPaths, knownRules)
-    : undefined;
-  return validatedConfig(parsed, knownRules, declarativeRules);
+  return parseConfigFile(filename, readConfigFile(filename));
 }
 
 function levelOf(setting: RuleSetting | undefined): string | undefined {
@@ -362,4 +372,4 @@ function loadSettings({
 }
 
 export { loadConfig, loadSettings, ruleOptionSchemas };
-export { configFileName, parseEditorConfigFile };
+export { configFileName, parseConfigFile, parseEditorConfigFile };

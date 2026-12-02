@@ -87,6 +87,7 @@ Use Node.js 22.13.0 or later. Install Loadwise in the project with `npm install 
 ```sh
 npx loadwise check                            # scan the project
 npx loadwise explain array-repeated-membership # understand a rule
+npx loadwise explain --list --checker perf    # browse rule IDs
 npx loadwise fix                              # preview automatic edits
 ```
 
@@ -232,6 +233,8 @@ For maintainability, a JS/TS function-level finding (`high-branch-complexity`, `
 ## Configuration
 
 One optional file, `loadwise.config.json`, sets the defaults for every checker. `loadwise check` looks for it in the checked directory and each checker command (`loadwise perf`, `rel`, `maint`, `sec` or `a11y`) in the project folder; `--config <file>` on `check` (`--loadwise-config <file>` on the checker commands) names another one. Add `$schema` for editor completion and validation.
+
+Select a `.jsonc` file explicitly to use `//` line comments or `/* … */` block comments. Keep the rest of the file in strict JSON syntax. Syntax errors identify the file and include the line and column when available.
 
 ```json
 {
@@ -1018,6 +1021,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 | <a id="java-sql-string-concat"></a>[`java-sql-string-concat`](docs/rules/security/java-sql-string-concat.md)                                                                         | high   | A SQL query built by string concatenation risks SQL injection.                                       |
 | <a id="python-insecure-deserialization"></a>[`python-insecure-deserialization`](docs/rules/security/python-insecure-deserialization.md)                                              | high   | pickle or marshal deserialization of untrusted data can execute arbitrary code.                      |
 | <a id="python-requests-tls-verify-disabled"></a>[`python-requests-tls-verify-disabled`](docs/rules/security/python-requests-tls-verify-disabled.md)                                  | high   | Calling Python requests with verify=False disables TLS certificate verification.                     |
+| <a id="python-sqlite-unbound-value"></a>[`python-sqlite-unbound-value`](docs/rules/security/python-sqlite-unbound-value.md)                                                          | medium | A Python sqlite3 query inserts a value into SQL text instead of binding it.                          |
 | <a id="python-subprocess-shell-true"></a>[`python-subprocess-shell-true`](docs/rules/security/python-subprocess-shell-true.md)                                                       | high   | subprocess with shell=True or os.system passes input through a shell, risking command injection.     |
 | <a id="python-unsafe-yaml-load"></a>[`python-unsafe-yaml-load`](docs/rules/security/python-unsafe-yaml-load.md)                                                                      | high   | yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.                |
 | <a id="rust-command-shell"></a>[`rust-command-shell`](docs/rules/security/rust-command-shell.md)                                                                                     | high   | Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.               |

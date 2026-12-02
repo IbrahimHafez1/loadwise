@@ -449,6 +449,7 @@
                   "rules/security/java-sql-string-concat",
                   "rules/security/python-insecure-deserialization",
                   "rules/security/python-requests-tls-verify-disabled",
+                  "rules/security/python-sqlite-unbound-value",
                   "rules/security/python-subprocess-shell-true",
                   "rules/security/python-unsafe-yaml-load",
                   "rules/security/rust-command-shell",
@@ -1489,6 +1490,10 @@
     {
       "source": "/rules/python-requests-tls-verify-disabled",
       "destination": "/rules/security/python-requests-tls-verify-disabled"
+    },
+    {
+      "source": "/rules/python-sqlite-unbound-value",
+      "destination": "/rules/security/python-sqlite-unbound-value"
     },
     {
       "source": "/rules/python-subprocess-shell-true",

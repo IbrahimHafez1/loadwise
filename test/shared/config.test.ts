@@ -68,6 +68,33 @@ test('project rule packs produce stable unified, SARIF and baseline findings', (
   assert.deepEqual(JSON.parse(repeated.stdout).maintainability.findings, []);
 });
 
+test('explicit JSONC loads project rule packs alongside nested policy', (context) => {
+  const maintainability = { boundaries: [{ from: 'src', disallow: ['legacy'] }] };
+  const root = project(context, {
+    'loadwise.config.json': { checkers: ['perf'] },
+    'selected.jsonc':
+      '/* Project policy */\n' +
+      JSON.stringify({
+        checkers: ['maint'],
+        rulePacks: [rulePackName],
+        rules: { [localRuleId]: 'warn' },
+        maintainability,
+      }),
+    [rulePackName]: {
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    },
+  });
+  const settings = loadSettings({ directory: root, explicit: path.join(root, 'selected.jsonc') });
+  assert.deepEqual(settings.checkers, ['maint']);
+  assert.deepEqual(settings.maintainability, maintainability);
+  assert.deepEqual(
+    settings.declarativeRules?.map(({ ruleId }) => ruleId),
+    [localRuleId],
+  );
+});
+
 test('unified checks apply project rule levels, file overrides and CLI ignores', (context) => {
   const settings = {
     rulePacks: [rulePackName],

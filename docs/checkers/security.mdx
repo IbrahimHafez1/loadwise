@@ -120,6 +120,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`java-sql-string-concat`](/rules/security/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.
 - [`python-insecure-deserialization`](/rules/security/python-insecure-deserialization) (high): pickle or marshal deserialization of untrusted data can execute arbitrary code.
 - [`python-requests-tls-verify-disabled`](/rules/security/python-requests-tls-verify-disabled) (high): Calling Python requests with verify=False disables TLS certificate verification.
+- [`python-sqlite-unbound-value`](/rules/security/python-sqlite-unbound-value) (medium): A Python sqlite3 query inserts a value into SQL text instead of binding it.
 - [`python-subprocess-shell-true`](/rules/security/python-subprocess-shell-true) (high): subprocess with shell=True or os.system passes input through a shell, risking command injection.
 - [`python-unsafe-yaml-load`](/rules/security/python-unsafe-yaml-load) (high): yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.
 - [`rust-command-shell`](/rules/security/rust-command-shell) (high): Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.
