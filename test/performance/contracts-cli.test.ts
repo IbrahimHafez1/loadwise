@@ -73,6 +73,24 @@ function contracts(root: string, ...args: string[]) {
   return { code: run.status, stderr: run.stderr, report };
 }
 
+function withUnavailableBaseline(context: TestContext, files: string[], run: () => void): void {
+  const originalExec = childProcess.execFileSync;
+  const targets = new Set(files.map((file) => ':./' + file));
+  const mock = context.mock.method(childProcess, 'execFileSync', (...call: Parameters<typeof originalExec>) => {
+    const [command, args] = call;
+    if (command === 'git' && args?.[0] === 'show' && targets.has(args[1].slice(args[1].indexOf(':'))))
+      throw new Error('baseline blob fixture unavailable');
+    return originalExec(...call);
+  });
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
 const ruleLines = ({ report }: { report: ContractsReport }) =>
   report.findings.map(({ ruleId, file }) => `${ruleId} ${file}`).sort();
 
@@ -232,6 +250,17 @@ test('Protobuf recognizes RPC moves between existing files with and without file
   assert.ok(deleted.report.findings.some(({ message }) => message.includes('shop.Legacy.Ping')));
 });
 
+test('an existing Protobuf identity in another edited tree does not prove a move', (context) => {
+  const source = 'package shop; service Orders { rpc Get (Order) returns (Order); }';
+  const root = repository(
+    context,
+    { 'one/orders.proto': source, 'two/orders.proto': source },
+    { 'one/orders.proto': 'package shop; service Orders {}', 'two/orders.proto': source + '\n// unrelated edit' },
+  );
+  const report = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.deepEqual(ruleLines({ report }), ['api-removed-operation one/orders.proto']);
+});
+
 test('tRPC recognizes a uniquely matched moved router with revision-local imports', (context) => {
   const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
   const router =
@@ -302,8 +331,8 @@ test('tRPC reports missing modules discovered only through a renamed export', (c
 });
 
 test('tRPC compares roots written entirely with factory aliases', (context) => {
-  const factory =
-    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const make = t.router, proc = t.procedure;";
+  const factory = String.raw`import { \u0069nitTRPC as initialize } from '@trpc/\u0073erver';
+      const t = initialize.create(); export const make = t.router, proc = t.procedure;`;
   const before = "import { make, proc } from './factory'; export const api = make({ get: proc.query(() => null) });";
   const root = repository(
     context,
@@ -325,6 +354,61 @@ test('ordinary TypeScript changes do not read unrelated working-tree source for 
   assert.ok(!reads.mock.calls.some(({ arguments: [file] }) => file === path.join(root, 'unchanged.ts')));
 });
 
+test('plain marker text in baseline TypeScript does not trigger tRPC discovery', (context) => {
+  const root = repository(
+    context,
+    { 'changed.ts': 'export const before = "@trpc/server";', 'untouched.ts': 'export const stable = 1;' },
+    { 'changed.ts': 'export const after = 2;' },
+  );
+  const reads = context.mock.method(fs, 'readFileSync');
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, undefined);
+  assert.ok(!reads.mock.calls.some(({ arguments: [file] }) => file === path.join(root, 'untouched.ts')));
+});
+
+test('unreadable unchanged baseline roots are incomplete when their dependencies change', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const root = repository(
+    context,
+    {
+      'api.ts': "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) });",
+      'factory.ts': factory,
+      'api.proto': 'import "types.proto"; service Orders { rpc Get (Order) returns (Order); }',
+      'types.proto': 'message Order { string id = 1; }',
+    },
+    {
+      'factory.ts': factory + '\n// changed',
+      'types.proto': 'message Order { int32 id = 1; }',
+    },
+  );
+  const stderr = context.mock.method(console, 'error', () => {});
+  withUnavailableBaseline(context, ['api.ts', 'api.proto'], () => {
+    assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+    const notices = stderr.mock.calls.map(({ arguments: [message] }) => String(message));
+    assert.ok(notices.some((notice) => /api\.ts.*baseline.*unavailable/i.test(notice)));
+    assert.ok(notices.some((notice) => /api\.proto.*baseline.*unavailable/i.test(notice)));
+  });
+});
+
+test('an unreadable tRPC factory produces incomplete coverage even when neither router inventory can be built', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const entry = "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(context, { 'factory.ts': factory, 'api.ts': entry }, { 'api.ts': entry + '\n// changed' });
+  const file = path.join(root, 'factory.ts');
+  const readFile = fs.readFileSync;
+  context.mock.method(fs, 'readFileSync', (...call: Parameters<typeof readFile>) => {
+    if (call[0] === file) throw new Error('worktree fixture unavailable');
+    return readFile(...call);
+  });
+  const stderr = context.mock.method(console, 'error', () => {});
+  withUnavailableBaseline(context, ['factory.ts'], () => {
+    const result = checkContracts({ cwd: root, ref: 'HEAD' });
+    assert.equal(result.incomplete, true);
+    assert.ok(
+      stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*factory.*unavailable/i.test(String(message))),
+    );
+  });
+});
+
 test('unreadable changed baseline roots are incomplete while newly added files have no baseline', (context) => {
   const router =
     "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const api = t.router({ get: t.procedure.query(() => null) });";
@@ -339,25 +423,14 @@ test('unreadable changed baseline roots are incomplete while newly added files h
       'new.proto': proto,
     },
   );
-  const originalExec = childProcess.execFileSync;
   const stderr = context.mock.method(console, 'error', () => {});
-  context.mock.method(childProcess, 'execFileSync', (...call: Parameters<typeof originalExec>) => {
-    const [command, args] = call;
-    if (command === 'git' && args?.[0] === 'show' && /:\.\/existing\.(ts|proto)$/.test(args[1]))
-      throw new Error('baseline blob fixture unavailable');
-    return originalExec(...call);
-  });
-  syncBuiltinESMExports();
-  try {
+  withUnavailableBaseline(context, ['existing.ts', 'existing.proto'], () => {
     assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
     const notices = stderr.mock.calls.map(({ arguments: [message] }) => String(message));
     assert.ok(notices.some((notice) => /existing\.ts.*baseline.*unavailable/i.test(notice)));
     assert.ok(notices.some((notice) => /existing\.proto.*baseline.*unavailable/i.test(notice)));
     assert.ok(notices.every((notice) => !/new\.(ts|proto)/.test(notice)));
-  } finally {
-    context.mock.restoreAll();
-    syncBuiltinESMExports();
-  }
+  });
 });
 
 test('contract imports do not follow canonical checkout paths into excluded directories', (context) => {

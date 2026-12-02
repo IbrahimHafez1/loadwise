@@ -12,13 +12,13 @@ import {
   insideNodeModules,
   listBaselineFiles,
   listProjectFiles,
-  mightUseTrpcAtBase,
   readAtBase,
   readOpenApiAtBase,
+  trpcBaselineCandidates,
 } from './git-files.js';
 import { compareOpenApi } from './openapi.js';
 import { compareProtobuf, protobufRpcNames } from './protobuf.js';
-import { compareTrpc } from './trpc.js';
+import { compareTrpc, hasTrpcInitializerImport } from './trpc.js';
 import { movedTrpcExports } from './trpc-moves.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
@@ -344,6 +344,7 @@ function changedContractFile(context: ContractContext, file: string): boolean {
 function changedProtobufRpcs(
   context: ContractContext,
   files: readonly string[],
+  baseline: ReadonlySet<string>,
   read: ReturnType<typeof cacheContractReads>,
   unavailable: (file: string, error: unknown) => void,
 ) {
@@ -355,8 +356,14 @@ function changedProtobufRpcs(
       unavailable(file, 'Protobuf source is unavailable.');
       continue;
     }
+    const previous = baseline.has(file) ? read('old', file) : '';
+    if (previous === null) {
+      unavailable(file, 'Protobuf baseline source is unavailable.');
+      continue;
+    }
     try {
-      for (const name of protobufRpcNames(source)) names.add(name);
+      const existing = new Set(protobufRpcNames(previous));
+      for (const name of protobufRpcNames(source)) if (!existing.has(name)) names.add(name);
     } catch (error) {
       unavailable(file, error);
     }
@@ -374,12 +381,12 @@ function protobufFindings(context: ContractContext, files: string[], scanned: Se
     skipped.add(file);
     console.error(terminalSafe(`Skipped ${file}: ${error instanceof Error ? error.message : String(error)}`));
   };
-  const movedRpcs = changedProtobufRpcs(context, files, read, unavailable);
+  const movedRpcs = changedProtobufRpcs(context, files, baseline, read, unavailable);
   const findings = files.flatMap((file) => {
     if (skipped.has(file) || !baseline.has(file)) return [];
     const oldText = read('old', file);
     if (oldText === null) {
-      if (changedContractFile(context, file)) unavailable(file, 'Protobuf baseline source is unavailable.');
+      unavailable(file, 'Protobuf baseline source is unavailable.');
       return [];
     }
     const newText = context.deleted.has(file) ? '' : read('new', file);
@@ -413,26 +420,43 @@ function protobufFindings(context: ContractContext, files: string[], scanned: Se
   return { findings, incomplete };
 }
 
-function trpcModuleReader(read: ReturnType<typeof cacheContractReads>, dependencies?: Set<string>): ModuleReader {
+function trpcModuleReader(
+  read: ReturnType<typeof cacheContractReads>,
+  exists: (side: ContractSide, file: string) => boolean,
+  trace?: { dependencies: Set<string>; unreadable: Set<string> },
+): ModuleReader {
   return (side, fromFile, specifier) => {
     const joined = path.posix.join(path.posix.dirname(fromFile), specifier).replace(/\.[cm]?[jt]s$/, '');
     for (const candidate of [`${joined}.ts`, `${joined}/index.ts`]) {
-      dependencies?.add(candidate);
+      trace?.dependencies.add(candidate);
       const text = read(side, candidate);
       if (text !== null) return { text, file: candidate };
+      // A known file cannot be treated as absent or replaced by a lower-priority index.ts.
+      if (exists(side, candidate)) {
+        trace?.unreadable.add(`tRPC module ${specifier} from ${fromFile} is unavailable.`);
+        return null;
+      }
     }
     return null;
   };
 }
 
-function trpcFindings(context: ContractContext, files: string[], scanned: Set<string>, baseline: Set<string>) {
+function trpcFindings(
+  context: ContractContext,
+  files: string[],
+  scanned: Set<string>,
+  baseline: ReadonlySet<string>,
+  worktree: ReadonlySet<string>,
+) {
   // A shared router factory can be read from Git for multiple entry files.
   const read = cacheContractReads((side, file) => readProjectFile(context, side, file));
+  const exists = (side: ContractSide, file: string) =>
+    side === 'old' ? baseline.has(file) : worktree.has(file) && !context.deleted.has(file);
   const moved = movedTrpcExports(
     files.filter((file) => context.deleted.has(file)),
     files.filter((file) => context.changed.has(file) && !context.deleted.has(file) && !baseline.has(file)),
     read,
-    trpcModuleReader(read),
+    trpcModuleReader(read, exists),
   );
   let incomplete = false;
   const unavailable = (file: string, reason: string) => {
@@ -443,7 +467,7 @@ function trpcFindings(context: ContractContext, files: string[], scanned: Set<st
     if (!baseline.has(file)) return [];
     const oldText = read('old', file);
     if (oldText === null) {
-      if (changedContractFile(context, file)) unavailable(file, 'tRPC baseline source is unavailable.');
+      unavailable(file, 'tRPC baseline source is unavailable.');
       return [];
     }
     if (!oldText.includes('export')) return [];
@@ -453,15 +477,31 @@ function trpcFindings(context: ContractContext, files: string[], scanned: Set<st
       return [];
     }
     const dependencies = new Set([file]);
-    const compared = compareTrpc(oldText, newText, file, trpcModuleReader(read, dependencies), moved.get(file));
+    const unreadable = new Set<string>();
+    const compared = compareTrpc(
+      oldText,
+      newText,
+      file,
+      trpcModuleReader(read, exists, { dependencies, unreadable }),
+      moved.get(file),
+    );
     if (![...dependencies].some((candidate) => changedContractFile(context, candidate))) return [];
     scanned.add(file);
-    incomplete ||= compared.incomplete.length > 0;
-    for (const reason of [...compared.incomplete, ...compared.unknown])
+    incomplete ||= unreadable.size > 0 || compared.incomplete.length > 0;
+    for (const reason of new Set([...compared.incomplete, ...unreadable, ...compared.unknown]))
       console.error(terminalSafe(`${file}: ${reason}`));
     return compared.findings.map((finding) => ({ ...finding, file }));
   });
   return { findings, incomplete };
+}
+
+function mightUseTrpc(context: ContractContext): boolean {
+  const candidates = trpcBaselineCandidates(context.base, context.cwd);
+  if (!candidates) return true;
+  return candidates.some((file) => {
+    const source = readProjectFile(context, 'old', file);
+    return source === null || hasTrpcInitializerImport(source, file);
+  });
 }
 
 // `side` says which version the finding's line belongs to; removals point at the base version.
@@ -495,10 +535,10 @@ function checkContracts({
   const comparedFormats = new Set<string>();
   context.forbidsUnknownInput = controllers.length > 0 && projectForbidsUnknownInput(context, files);
   const tsFiles = byFormat('.ts');
-  const trpcFiles = tsFiles.length && mightUseTrpcAtBase(base, cwd) ? tsFiles : [];
+  const trpcFiles = tsFiles.length && mightUseTrpc(context) ? tsFiles : [];
   const protobufFiles = byFormat('.proto');
   const baseline = trpcFiles.length || protobufFiles.length ? listBaselineFiles(base, cwd) : new Set<string>();
-  const trpc = trpcFindings(context, trpcFiles, comparedFormats, baseline);
+  const trpc = trpcFindings(context, trpcFiles, comparedFormats, baseline, projectFiles);
   const protobuf = protobufFindings(context, protobufFiles, comparedFormats, baseline);
   const findings = [
     ...openApi.findings,

@@ -40,13 +40,14 @@ function listBaselineFiles(base: string, cwd: string): Set<string> {
   return new Set(splitNul(git(['ls-tree', '-r', '--name-only', '-z', base, '--', '.'], cwd)));
 }
 
-function mightUseTrpcAtBase(base: string, cwd: string): boolean {
+function trpcBaselineCandidates(base: string, cwd: string): string[] | undefined {
   // A proven factory traces to initTRPC from @trpc/server. Include escaped identifier spellings.
   try {
-    git(
+    const matched = git(
       [
         'grep',
-        '-q',
+        '-l',
+        '-z',
         '-F',
         '-e',
         '@trpc/server',
@@ -61,16 +62,11 @@ function mightUseTrpcAtBase(base: string, cwd: string): boolean {
       ],
       cwd,
     );
-    return true;
+    return splitNul(matched).map((match) => match.slice(base.length + 1));
   } catch (error) {
     // grep exits 1 for no matches. A Git failure must not be treated as proof of absence.
-    return !(
-      error instanceof Error &&
-      'status' in error &&
-      error.status === 1 &&
-      'stderr' in error &&
-      error.stderr === ''
-    );
+    if (error instanceof Error && 'status' in error && error.status === 1 && 'stderr' in error && error.stderr === '')
+      return [];
   }
 }
 
@@ -106,7 +102,7 @@ export {
   insideNodeModules,
   listBaselineFiles,
   listProjectFiles,
-  mightUseTrpcAtBase,
   readAtBase,
   readOpenApiAtBase,
+  trpcBaselineCandidates,
 };

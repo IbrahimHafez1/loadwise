@@ -250,9 +250,16 @@ function narrows(previous: Validator, replacement: Validator): boolean {
   return (replacement.minimum ?? 0) > (previous.minimum ?? 0);
 }
 
+function hasTrpcInitializer(scope: Scope): boolean {
+  return [...scope.imports.values()].some(({ module, name }) => module === '@trpc/server' && name === 'initTRPC');
+}
+
+export function hasTrpcInitializerImport(text: string, file: string): boolean {
+  return hasTrpcInitializer(parseScope(file, text));
+}
+
 function hasRouterEvidence(scope: Scope, lookup: Lookup): boolean {
-  if ([...scope.imports.values()].some(({ module, name }) => module === '@trpc/server' && name === 'initTRPC'))
-    return true;
+  if (hasTrpcInitializer(scope)) return true;
   if (scope.source.parseDiagnostics?.length) return false;
   for (const name of scope.exported.values()) {
     const expression = name && scope.values.get(name);
