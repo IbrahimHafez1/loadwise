@@ -279,33 +279,39 @@ function fileHash(absolute: string, existingStat?: fs.Stats, namedConfig = false
   }
 }
 
+type ConfigEntry = { entry?: string; unfingerprintable?: true };
+
+function configFileEntry(candidate: string): ConfigEntry {
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(candidate, { throwIfNoEntry: false });
+  } catch {
+    // An inaccessible config cannot be fingerprinted, so bypass the cache.
+    return { unfingerprintable: true };
+  }
+  if (!stat?.isFile()) return {};
+  // Pass the statSync result (which follows symlinks) so symlinked configs hash target contents.
+  const hash = fileHash(candidate, stat);
+  if (!hash || hash === 'missing') return { unfingerprintable: true };
+  return { entry: `${candidate} ${hash}` };
+}
+
 function directoryConfigFingerprint(directory: string, stopAt: string): string | undefined {
   const entries: string[] = [];
   let current = path.resolve(directory);
   const boundary = path.resolve(stopAt);
   while (true) {
     for (const configName of ['loadwise-baseline.json', 'loadwise.config.json']) {
-      const candidate = path.join(current, configName);
-      let stat: fs.Stats | undefined;
-      try {
-        stat = fs.statSync(candidate, { throwIfNoEntry: false });
-      } catch {
-        // An inaccessible config cannot be fingerprinted, so bypass the cache.
-        return undefined;
-      }
-      if (stat?.isFile()) {
-        // Pass the statSync result (which follows symlinks) so symlinked configs hash target contents.
-        const hash = fileHash(candidate, stat);
-        if (!hash || hash === 'missing') return undefined;
-        entries.push(`${candidate}\0${hash}`);
-      }
+      const result = configFileEntry(path.join(current, configName));
+      if (result.unfingerprintable) return undefined;
+      if (result.entry) entries.push(result.entry);
     }
     if (current === boundary) break;
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;
   }
-  return entries.join('\0');
+  return entries.join(' ');
 }
 
 function cacheKey(args: readonly string[], cwd: string): string | undefined {
