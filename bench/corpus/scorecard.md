@@ -325,12 +325,13 @@ Manifest repositories: 17
 
 ## a11y
 
-14 rules: 5 measured, 1 thin, 8 unmeasured
+15 rules: 5 measured, 1 thin, 9 unmeasured
 
 | Rule                            | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | a11y-aria-hidden-focus          | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-button-missing-type        | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| a11y-data-table-missing-headers | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-heading-level-skipped      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-input-missing-autocomplete | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-invalid-aria               | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
