@@ -243,11 +243,10 @@ test('SARIF preserves ordered evidence, sourced rule metadata and exact multi-fi
       },
     ],
   };
-  const [run] = JSON.parse(
-    formatSarif([
-      { pillar: 'security', root: repository, repositoryDirectory: path.join(repository, 'packages/app'), report },
-    ]),
-  ).runs;
+  const sarif = formatSarif([
+    { pillar: 'security', root: repository, repositoryDirectory: path.join(repository, 'packages/app'), report },
+  ]);
+  const [run] = JSON.parse(sarif).runs;
   assert.equal(run.columnKind, 'utf16CodeUnits');
   assert.equal(run.tool.driver.rules[0].defaultConfiguration.level, 'warning');
   assert.equal(run.tool.driver.rules[0].properties.impact, 'high');
@@ -266,7 +265,8 @@ test('SARIF preserves ordered evidence, sourced rule metadata and exact multi-fi
     locations.map(({ executionOrder }: { executionOrder: number }) => executionOrder),
     [0, 1],
   );
-  assert.equal(locations[0].location.message.text, 'Value starts here.');
+  assert.ok(!sarif.includes('Value starts here.'));
+  assert.ok(!sarif.includes('Value reaches the reported site.'));
   assert.deepEqual(locations[0].location.physicalLocation.region, { startLine: 1 });
   assert.equal(result.relatedLocations[0].id, 1);
   assert.equal(result.relatedLocations[0].message.text, 'Definition.');
@@ -340,6 +340,33 @@ test('SARIF omits unsafe, stale and conflicting replacement proposals without lo
   assert.equal(run.results.length, fixes.length);
   for (const result of run.results.slice(0, -2)) assert.equal(result.fixes, undefined);
   for (const result of run.results.slice(-2)) assert.equal(result.fixes.length, 1);
+});
+
+test('SARIF shares the fix verification read budget across runs and preserves findings', (context) => {
+  const before = 'const limit = 1;';
+  const after = 'const limit = 2;';
+  const size = (1 << 20) - 1;
+  const source = before + '\n' + ' '.repeat(size - before.length - 1);
+  const files = Array.from({ length: 9 }, (_, index) => `source-${index}.ts`);
+  const directory = project(context, Object.fromEntries(files.map((file) => [file, source])));
+  const findings = files.map((file, index) => ({
+    file,
+    line: 1,
+    ruleId: 'test-rule',
+    message: 'Test finding.',
+    id: String(index),
+    fix: { changes: [{ file, line: 1, before, after }] },
+  }));
+  const firstRun = { pillar: 'performance' as const, root: directory, report: { findings: findings.slice(0, 4) } };
+  const secondRun = { pillar: 'maintainability' as const, root: directory, report: { findings: findings.slice(4) } };
+  const [withinBudget] = JSON.parse(formatSarif([firstRun])).runs;
+  assert.equal(withinBudget.results[0].fixes.length, 1);
+  const { runs }: { runs: { results: { fixes?: unknown }[] }[] } = JSON.parse(formatSarif([firstRun, secondRun]));
+  assert.deepEqual(
+    runs.map(({ results }) => results.length),
+    [4, 5],
+  );
+  for (const run of runs) for (const result of run.results) assert.equal(result.fixes, undefined);
 });
 
 test('scanning another checkout locates source findings in the checked repository', (context) => {

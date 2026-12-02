@@ -3,7 +3,7 @@ import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
 import { findingLevel, positivePosition, repositoryPathFor } from './finding-location.js';
-import { conflictingFixes, proposeFixes } from './sarif-fixes.js';
+import { conflictingFixes, createFixReadBudget, proposeFixes } from './sarif-fixes.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
 import type { VerifiedChange, VerifiedFix } from './sarif-fixes.js';
@@ -78,7 +78,7 @@ function sourceRange(startLine: number | undefined, startColumn: number | undefi
   };
 }
 
-function evidenceLocation(repositoryPath: RepositoryPath, evidence: Record<string, unknown>, message: unknown) {
+function evidenceLocation(repositoryPath: RepositoryPath, evidence: Record<string, unknown>, message?: unknown) {
   if (typeof evidence.file !== 'string' || !evidence.file || evidence.file.includes('\0')) return;
   const startLine = knownPosition(evidence.line);
   const startColumn = knownPosition(evidence.column);
@@ -99,9 +99,7 @@ function evidenceLocation(repositoryPath: RepositoryPath, evidence: Record<strin
 
 function evidenceFor(repositoryPath: RepositoryPath, finding: Finding) {
   const steps = Array.isArray(finding.trace)
-    ? finding.trace.flatMap((step: unknown) =>
-        isRecord(step) ? (evidenceLocation(repositoryPath, step, step.text) ?? []) : [],
-      )
+    ? finding.trace.flatMap((step: unknown) => (isRecord(step) ? (evidenceLocation(repositoryPath, step) ?? []) : []))
     : [];
   const related = Array.isArray(finding.related)
     ? finding.related.flatMap((site: unknown) =>
@@ -229,16 +227,18 @@ function hasReport(entry: ReportEntry): entry is RanReportEntry {
 }
 
 function formatSarif(entries: readonly ReportEntry[]): string {
+  const budget = createFixReadBudget();
   const prepared = entries.filter(hasReport).map((entry) => {
     const repositoryPath = repositoryPathFor(entry.root, entry.repositoryDirectory);
-    return { entry, repositoryPath, proposals: proposeFixes(entry, repositoryPath) };
+    return { entry, repositoryPath, proposals: proposeFixes(entry, repositoryPath, budget) };
   });
-  const conflicts = conflictingFixes(prepared.flatMap(({ proposals }) => proposals));
+  // With incomplete source coverage, we cannot rule out a conflict with an unchecked proposal.
+  const conflicts = budget.exhausted ? undefined : conflictingFixes(prepared.flatMap(({ proposals }) => proposals));
   const runs = prepared.map(({ entry, repositoryPath, proposals }) =>
     runFor(
       entry,
       repositoryPath,
-      proposals.map(({ fix }) => (fix && !conflicts.has(fix) ? fix : undefined)),
+      proposals.map(({ fix }) => (fix && conflicts && !conflicts.has(fix) ? fix : undefined)),
     ),
   );
   return JSON.stringify({ version: '2.1.0', $schema: sarifSchema, runs }, null, 2);

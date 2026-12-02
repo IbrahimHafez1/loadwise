@@ -8,7 +8,15 @@ import type { RanReportEntry, RepositoryPath } from '../types/report-formats.js'
 
 const byteOrderMark = '\uFEFF';
 const maxSourceBytes = 1 << 20;
+const maxReportSourceBytes = 8 * maxSourceBytes;
+const maxReportSourceFiles = 256;
 const lineBreak = /[\r\n\u2028\u2029]/u;
+
+function createFixReadBudget() {
+  return { bytes: maxReportSourceBytes, files: maxReportSourceFiles, exhausted: false };
+}
+
+type FixReadBudget = ReturnType<typeof createFixReadBudget>;
 
 interface FixSource {
   path: string;
@@ -43,7 +51,25 @@ function isInDirectory(relative: string): boolean {
   return Boolean(relative) && !path.isAbsolute(relative) && !relative.split(/[\\/]/).some((part) => part === '..');
 }
 
-function readSource(file: string): Buffer | undefined {
+function readVerifiedBytes(descriptor: number, size: number, budget: FixReadBudget): Buffer | undefined {
+  // Reserve an extra byte to detect a file that grew after opening without reading the new content.
+  const capacity = size + 1;
+  if (capacity > budget.bytes) {
+    budget.exhausted = true;
+    return;
+  }
+  budget.bytes -= capacity;
+  const bytes = Buffer.allocUnsafe(capacity);
+  let offset = 0;
+  while (offset < capacity) {
+    const count = fs.readSync(descriptor, bytes, offset, capacity - offset, null);
+    if (count === 0) break;
+    offset += count;
+  }
+  if (offset === size) return bytes.subarray(0, size);
+}
+
+function readSource(file: string, budget: FixReadBudget): Buffer | undefined {
   const stat = fs.lstatSync(file, { bigint: true });
   if (!stat.isFile() || stat.nlink !== 1n || stat.size > maxSourceBytes) return;
   const descriptor = fs.openSync(
@@ -61,16 +87,17 @@ function readSource(file: string): Buffer | undefined {
       fs.realpathSync.native(file) !== file
     )
       return;
-    return fs.readFileSync(descriptor);
+    return readVerifiedBytes(descriptor, Number(opened.size), budget);
   } finally {
     fs.closeSync(descriptor);
   }
 }
 
-function sourceReader(root: string, projectDirectory: string, repositoryPath: RepositoryPath) {
+function sourceReader(root: string, projectDirectory: string, repositoryPath: RepositoryPath, budget: FixReadBudget) {
   const project = path.resolve(projectDirectory);
   const sources = new Map<string, FixSource | undefined>();
   function read(file: string): FixSource | undefined {
+    if (budget.exhausted) return;
     const absolute = path.resolve(root, file);
     try {
       const canonicalProject = fs.realpathSync.native(project);
@@ -82,9 +109,14 @@ function sourceReader(root: string, projectDirectory: string, repositoryPath: Re
       const uriPath = repositoryPath(real);
       // Never publish a replacement against repository internals or a relative URI that can escape.
       if (!isInDirectory(uriPath) || uriPath.split('/').some((part) => part.toLowerCase() === '.git')) return;
-      const bytes = readSource(real);
+      if (budget.files === 0) {
+        budget.exhausted = true;
+        return;
+      }
+      budget.files--;
+      const bytes = readSource(real, budget);
       let source: FixSource | undefined;
-      if (bytes && bytes.length <= maxSourceBytes && isUtf8(bytes)) {
+      if (bytes && isUtf8(bytes)) {
         const text = bytes.toString('utf8');
         if (!text.includes('\0') && !/[\u2028\u2029]|\r(?!\n)/u.test(text)) {
           source = {
@@ -194,8 +226,8 @@ function touchedLines(change: unknown, read: (file: string) => FixSource | undef
   };
 }
 
-function proposeFixes(entry: RanReportEntry, repositoryPath: RepositoryPath): FixProposal[] {
-  const read = sourceReader(entry.root, entry.repositoryDirectory ?? entry.root, repositoryPath);
+function proposeFixes(entry: RanReportEntry, repositoryPath: RepositoryPath, budget: FixReadBudget): FixProposal[] {
+  const read = sourceReader(entry.root, entry.repositoryDirectory ?? entry.root, repositoryPath, budget);
   return entry.report.findings.map(({ fix }) => {
     const verified = verifyFix(fix, read);
     const changes = Array.isArray(fix?.changes) ? fix.changes : [];
@@ -228,15 +260,14 @@ function conflictingFixes(proposals: readonly FixProposal[]): Set<VerifiedFix> {
     let furthest = ranges[0];
     for (let index = 1; index < ranges.length; index++) {
       const current = ranges[index];
-      if (current.first <= furthest.last) {
-        if (furthest.fix) conflicts.add(furthest.fix);
-        if (current.fix) conflicts.add(current.fix);
-      }
+      const overlaps = current.first <= furthest.last;
+      if (overlaps && furthest.fix) conflicts.add(furthest.fix);
+      if (overlaps && current.fix) conflicts.add(current.fix);
       if (current.last > furthest.last) furthest = current;
     }
   }
   return conflicts;
 }
 
-export { conflictingFixes, proposeFixes };
+export { conflictingFixes, createFixReadBudget, proposeFixes };
 export type { VerifiedFix, VerifiedChange };
