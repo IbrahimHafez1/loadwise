@@ -2,11 +2,30 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export function identifyRelease({ manifest, published, tag, head, tags, ancestors }) {
+export function identifyRelease({
+  manifest,
+  published,
+  tag,
+  head,
+  tags,
+  ancestors,
+  verifiedCommit,
+  verifiedIntegrity,
+}) {
   const { name, version } = manifest;
   if (name !== 'loadwise' || tag !== `v${version}` || tags.get(tag) !== head)
     throw new Error('The checked-out version, tag and commit must match.');
-  if (published.name !== name || published.versions?.[version]?.gitHead !== head)
+  const npmVersion = published.versions?.[version];
+  const workflowVerified = Boolean(verifiedCommit || verifiedIntegrity);
+  const proofMismatch =
+    workflowVerified &&
+    (verifiedCommit !== head || !verifiedIntegrity || npmVersion?.dist?.integrity !== verifiedIntegrity);
+  if (
+    published.name !== name ||
+    !npmVersion ||
+    proofMismatch ||
+    (npmVersion.gitHead ? npmVersion.gitHead !== head : !workflowVerified)
+  )
     throw new Error('The public npm version does not identify this release commit.');
 
   // A delayed approval or a backport may follow a newer release on another branch.
@@ -39,6 +58,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     head: git('rev-parse', 'HEAD'),
     tags,
     ancestors: git('rev-list', '--first-parent', 'HEAD').split('\n'),
+    verifiedCommit: process.env.VERIFIED_COMMIT,
+    verifiedIntegrity: process.env.VERIFIED_PACKAGE_INTEGRITY,
   });
   if (!previous)
     console.log('No earlier published tag in this commit history. Creating the release without a commit range.');

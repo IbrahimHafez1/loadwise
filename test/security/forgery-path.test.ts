@@ -32,6 +32,28 @@ test('a checked match for an anchored filename format validates the original fil
   assert.equal(result.length, 0);
 });
 
+test('an anchored filename may require a nonempty ASCII alphanumeric extension', () => {
+  const body = [
+    'const { name } = req.params;',
+    'if (!allowedName.test(name)) return;',
+    "const filename = path.join('/srv/files', name);",
+    'await readFile(filename);',
+  ].join(' ');
+  const findingLines = (pattern: string) =>
+    findings(expressRoute(body, 'const allowedName = ' + pattern + ';')).map(({ line }) => line);
+
+  assert.deepEqual(findingLines('/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]+$/'), []);
+  for (const pattern of [
+    '/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]*$/',
+    '/^[a-zA-Z0-9_-]+\\.[a-z.-]+$/',
+    '/^[a-zA-Z0-9_-]+\\.[^a-z]+$/',
+    '/^[a-zA-Z0-9_-]+\\.[A-z]+$/',
+    '/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]+$/m',
+  ]) {
+    assert.deepEqual(findingLines(pattern), [7], pattern);
+  }
+});
+
 test('a filename guard must establish a closed format for the exact value reaching the path', () => {
   const guarded = (pattern: string, condition = 'if (!match) return;', extra = '') =>
     expressRoute(
@@ -200,6 +222,43 @@ test('only directory checks that govern the same resolved path quiet a finding',
     findings(expressRoute(`${resolved} if (full.startsWith('/srv/files' + path.sep)) { ${read} }`)).length,
     0,
   );
+});
+
+test('an immutable local copy keeps a proven containment check', () => {
+  const resolve = "const full = path.resolve('/srv/files', req.params.name);";
+  const copy = 'const filename = full;';
+  const read = 'await readFile(filename);';
+  const prefix = "if (!full.startsWith('/srv/files' + path.sep)) return;";
+  const relative = [
+    "const relativePath = path.relative('/srv/files', full);",
+    "if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) return;",
+  ].join(' ');
+  assert.deepEqual(findings(expressRoute([resolve, prefix, copy, read].join(' '))), []);
+  const literalPrefix = "if (!full.startsWith('/srv/files/')) return;";
+  assert.deepEqual(findings(expressRoute([resolve, literalPrefix, copy, read].join(' '))), []);
+  assert.deepEqual(findings(expressRoute([resolve, copy, relative, read].join(' '))), []);
+});
+
+test('unproven copies and guards stay reportable', () => {
+  const resolve = "const full = path.resolve('/srv/files', req.params.name);";
+  const prefix = "if (!full.startsWith('/srv/files' + path.sep)) return;";
+  const read = 'await readFile(filename);';
+  for (const body of [
+    [resolve, prefix, 'let filename = full;', read],
+    [resolve, prefix, 'const filename = full;', 'filename = req.params.name;', read],
+    [resolve, "if (!full.startsWith('/srv/other' + path.sep)) return;", 'const filename = full;', read],
+    [resolve, String.raw`if (!full.startsWith('/srv/files\\')) return;`, 'const filename = full;', read],
+    [resolve, prefix, 'const filename = full + req.params.name;', read],
+    [resolve, 'async function open() {', prefix, 'const filename = full;', read, '} await open();'],
+  ]) {
+    const source = body.join(' ');
+    const result = findings(expressRoute(source));
+    assert.deepEqual(
+      result.map(({ ruleId, line }) => ({ ruleId, line })),
+      [{ ruleId, line: 7 }],
+      source,
+    );
+  }
 });
 
 test('an uploaded file name is contextual and the multer path is clean', () => {
