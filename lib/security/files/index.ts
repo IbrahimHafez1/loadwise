@@ -77,16 +77,29 @@ function filesToRead(
   isIgnored: PathPredicate | undefined,
   shouldCheckMarkup: PathPredicate | undefined,
 ) {
-  const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored);
+  const { files, tracked, topLevelFiles, exclusions, trackedDirectories, unsafeTrackedDirectories } = listProjectFiles(
+    root,
+    isIgnored,
+  );
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
+  function readable(selected: readonly string[]) {
+    return selected
+      .filter((file) => !isSkippedFile(file))
+      .map((file) => {
+        const parent = trackedDirectories?.get(path.dirname(file));
+        return [file, parent ? path.join(parent, path.basename(file)) : file] as const;
+      });
+  }
   if (isChangedFile) {
     // A changed-file scan already has a small candidate set and needs no repository-wide token
     // search.
-    return [...files, ...topLevelConfig].filter((file) => isChangedFile(file) && !isSkippedFile(file));
+    return readable([...files, ...topLevelConfig].filter((file) => isChangedFile(file)));
   }
-  if (!tracked) return files.filter((absolute) => !isSkippedFile(absolute));
-  if (!files.length) return topLevelConfig.filter((file) => !isSkippedFile(file));
-  const withTokens = searchTrackedText(root, tokenSearchPattern, exclusions);
+  if (!tracked) return readable(files);
+  if (!files.length) return readable(topLevelConfig);
+  // The grep prefilter can inspect other index paths. Use only the validated candidates instead
+  // when any tracked parent could resolve outside this workspace.
+  const withTokens = unsafeTrackedDirectories ? undefined : searchTrackedText(root, tokenSearchPattern, exclusions);
   // A failed prefilter gives no information about the files it would have matched.
   const projectFiles = withTokens
     ? files.filter(
@@ -94,7 +107,7 @@ function filesToRead(
           isNamedConfigFile(absolute) || withTokens.has(absolute) || includesMarkupCheck(absolute, shouldCheckMarkup),
       )
     : files;
-  return [...new Set([...projectFiles, ...topLevelConfig])].filter((absolute) => !isSkippedFile(absolute));
+  return readable([...projectFiles, ...topLevelConfig]);
 }
 
 function recordComponentSkip(skippedFiles: Map<string, SkippedFile>, file: string, reason: string): void {
@@ -138,11 +151,11 @@ function scanProjectFiles(
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles = new Map<string, SkippedFile>();
   let scannedFiles = 0;
-  const files = new Set(roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup)));
-  for (const absolute of files) {
+  const files = new Map(roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup)));
+  for (const [absolute, readPath] of files) {
     const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
-    const text = readScannedFile(absolute, checkMarkup ? file : undefined, skippedFiles);
+    const text = readScannedFile(readPath, checkMarkup ? file : undefined, skippedFiles);
     if (text === undefined) continue;
     scannedFiles++;
     const fileFindings = findingsFor(file, text);

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { listFiles } from '../../lib/maintainability/cli/inputs.js';
 import { listProjectFiles, searchTrackedText } from '../../lib/security/files/project-files.js';
+import { scanProjectFiles } from '../../lib/security/files/index.js';
 import { loadSettings } from '../../lib/shared/config.js';
 import { createIgnoreMatcher } from '../../lib/shared/system/glob.js';
 import { tempDirectory } from './temp-project.js';
@@ -139,4 +140,37 @@ test('tracked prefilter pathspecs stay bounded for an ambiguous glob without inc
     inventory.files.filter((file) => hits.has(file)),
     [kept],
   );
+});
+
+test('tracked security reads require contained canonical parents and retain shared configuration', (context) => {
+  const directory = tempDirectory(context, 'loadwise-ignore-containment-');
+  const root = path.join(directory, 'workspace');
+  const disputedParent = path.join(root, 'generated', 'reviewed');
+  fs.mkdirSync(disputedParent, { recursive: true });
+  fs.writeFileSync(path.join(disputedParent, 'Preview.vue'), '<template lang="pug">p Preview</template>');
+  fs.writeFileSync(path.join(root, 'Healthy.vue'), '<template><p>Preview</p></template>');
+  fs.writeFileSync(path.join(root, 'Neutral.txt'), 'Plain fixture text.');
+  fs.writeFileSync(path.join(directory, 'Dockerfile'), 'FROM scratch\n');
+  for (const args of [
+    ['init', '-q'],
+    ['add', '.'],
+  ]) {
+    const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const canonical = fs.realpathSync.native;
+  context.mock.method(fs.realpathSync, 'native', (...args: Parameters<typeof canonical>) =>
+    args[0] === disputedParent ? path.join(directory, 'outside') : canonical(...args),
+  );
+  const match = createIgnoreMatcher(['generated', { include: 'generated/reviewed' }]);
+  const ignored = (file: string, subtree?: boolean) =>
+    match(path.relative(root, file).split(path.sep).join('/'), subtree);
+  const inventory = listProjectFiles(root, ignored);
+  assert.equal(inventory.unsafeTrackedDirectories, true);
+  assert.deepEqual(inventory.files, [path.join(root, 'Healthy.vue'), path.join(root, 'Neutral.txt')]);
+  assert.ok(inventory.topLevelFiles.includes(path.join(directory, 'Dockerfile')));
+  const scan = scanProjectFiles([root], undefined, ignored);
+  // The neutral text is read only when the native prefilter is bypassed.
+  assert.equal(scan.scannedFiles, 3);
+  assert.deepEqual(scan.skippedFiles ?? [], []);
 });

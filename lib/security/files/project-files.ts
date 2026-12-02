@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { isBuildOutputFolder } from '../../shared/system/build-output.js';
+import { errorCode } from '../../shared/system/error-code.js';
 import type { PathPredicate, ProjectFiles } from '../types/project-files.js';
 
 const skippedDirectories = new Set(['.git', '.next', '.nuxt', '.turbo', '.venv', 'node_modules']);
@@ -75,6 +76,20 @@ function isSkippedPath(root: string, absolute: string) {
   return segments.some((_, index) => isSkippedFolder(root, segments.slice(0, index + 1).join('/')));
 }
 
+function canonicalDirectory(directory: string): string | undefined {
+  try {
+    return fs.realpathSync.native(directory);
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return undefined;
+    throw error;
+  }
+}
+
+function containsDirectory(root: string, directory: string): boolean {
+  const relative = path.relative(root, directory);
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
 // { files, tracked, topLevelFiles }: files are absolute; tracked says whether they come from git;
 // topLevelFiles are the files directly in the git top-level above `root`, which a monorepo keeps
 // its Dockerfile and compose files in.
@@ -84,8 +99,32 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate): ProjectFiles
   const top = enclosingTopLevel(root);
   const topLevelFiles = top ? (trackedFiles(top, ':(glob)*') ?? []) : [];
   const exclusions = new Set<string>();
+  const trackedDirectories = new Map<string, string | undefined>();
+  const canonicalRoot = canonicalDirectory(root);
+  if (canonicalRoot) trackedDirectories.set(path.resolve(root), canonicalRoot);
+  let unsafeTrackedDirectories = false;
+  function tracksContainedPath(file: string): boolean {
+    const parent = path.dirname(file);
+    if (!trackedDirectories.has(parent)) {
+      let canonical: string | undefined;
+      if (canonicalRoot && containsDirectory(root, parent)) {
+        try {
+          canonical = canonicalDirectory(parent);
+        } catch {
+          unsafeTrackedDirectories = true;
+        }
+        if (canonical && !containsDirectory(canonicalRoot, canonical)) {
+          unsafeTrackedDirectories = true;
+          canonical = undefined;
+        }
+      } else unsafeTrackedDirectories = true;
+      trackedDirectories.set(parent, canonical);
+    }
+    return trackedDirectories.get(parent) !== undefined;
+  }
   let remainingExclusionBytes = maxGitExclusionBytes;
   const selectedFiles = files.filter((file) => {
+    if (!tracksContainedPath(file)) return false;
     if (!isIgnored?.(file)) return !isSkippedPath(root, file);
     // Coalesce ignored siblings when a whole directory is excluded, keeping Git's argument list
     // short.
@@ -100,10 +139,18 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate): ProjectFiles
     }
     return false;
   });
+  const canonicalTop = top && canonicalDirectory(top);
+  if (top && canonicalTop) trackedDirectories.set(top, canonicalTop);
+  const sharedFiles =
+    top && canonicalTop
+      ? topLevelFiles.filter((file) => path.relative(top, path.dirname(file)) === '' && !isIgnored?.(file))
+      : [];
   return {
     files: selectedFiles,
     tracked: true,
-    topLevelFiles: topLevelFiles.filter((file) => !isIgnored?.(file)),
+    topLevelFiles: sharedFiles,
+    trackedDirectories,
+    unsafeTrackedDirectories,
     exclusions,
   };
 }
