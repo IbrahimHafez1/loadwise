@@ -448,3 +448,28 @@ test('polyglot excludes configured ignore globs before parsing across perf, rel,
   );
   assert.equal(unignored.status, 2);
 });
+
+test('polyglot applies ignore globs when the project is reached through a symlinked root', nativeOnly, (context) => {
+  const root = fixture(context, {});
+  const realProject = path.join(root, 'real-project');
+  const linkedProject = path.join(root, 'linked-project');
+  fs.mkdirSync(path.join(realProject, 'generated'), { recursive: true });
+  fs.writeFileSync(path.join(realProject, 'app.py'), 'def grow(items):\n    return items\n');
+  fs.writeFileSync(path.join(realProject, 'generated', 'unfinished.py'), 'from (\n');
+  try {
+    fs.symlinkSync(realProject, linkedProject, 'dir');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EPERM')
+      return context.skip('symlink creation is not permitted');
+    throw error;
+  }
+  const config = path.join(linkedProject, 'loadwise.config.json');
+  fs.writeFileSync(config, JSON.stringify({ ignore: ['generated/**'] }));
+  const run = spawnSync(
+    process.execPath,
+    [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', '.', '--loadwise-config', config, '--json'],
+    { cwd: realProject, encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).scannedFiles, 1);
+});

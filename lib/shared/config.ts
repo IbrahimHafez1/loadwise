@@ -210,6 +210,19 @@ function optionsOf(setting: RuleSetting | undefined): RuleOptions | undefined {
   return typeof setting === 'object' ? setting.options : undefined;
 }
 
+function realDirectory(directory: string): string {
+  try {
+    return fs.realpathSync.native(directory);
+  } catch {
+    return directory;
+  }
+}
+
+// Resolves symlinks in the parent only, so a symlinked file keeps its own name.
+function realParent(file: string): string {
+  return path.join(realDirectory(path.dirname(file)), path.basename(file));
+}
+
 // What a checker needs from the config: its policy section, plus the filters that apply to its
 // findings.
 function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly string[]): LoadwiseSettings {
@@ -245,8 +258,10 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
   }
 
   function isIgnoredIn(fileBase: string, file: string): boolean {
+    // The config directory and the scanned file can reach the same place through different
+    // spellings (a symlinked temp root such as macOS /var), so compare their real locations.
     const relativeFile = path
-      .relative(loaded?.directory ?? fileBase, path.resolve(fileBase, file))
+      .relative(realDirectory(loaded?.directory ?? fileBase), realParent(path.resolve(fileBase, file)))
       .split(path.sep)
       .join('/');
     return isIgnored(relativeFile);
