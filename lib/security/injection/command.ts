@@ -34,12 +34,9 @@ function childProcessExport(call: CallExpression, context: SecurityRuleContext):
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isIdentifier(callee)) return;
   const initializer = initializerOf(callee, context.checker);
-  if (
-    !initializer ||
-    !ts.isCallExpression(initializer) ||
-    calledExport(context.libraryCall(initializer)) !== 'promisify'
-  )
-    return;
+  if (!initializer || !ts.isCallExpression(initializer)) return;
+  const wrapper = context.libraryCall(initializer);
+  if (wrapper?.module !== 'util' || calledExport(wrapper) !== 'promisify') return;
   const wrapped = initializer.arguments[0] && ts.skipOuterExpressions(initializer.arguments[0]);
   if (!wrapped) return;
   const binding = ts.isIdentifier(wrapped)
@@ -219,4 +216,36 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   }
 }
 
-export { check };
+function checkExecutable(call: CallExpression, context: SecurityRuleContext) {
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    !spawnCommands.has(callee.name.text) &&
+    !execaSpawns.has(callee.name.text)
+  )
+    return;
+  const exported = childProcessExport(call, context);
+  const binding = exported ? undefined : context.libraryCall(call);
+  const name = exported ?? calledExport(binding);
+  const module = exported ? 'child_process' : binding?.module;
+  const direct =
+    name !== undefined &&
+    ((module === 'child_process' && spawnCommands.has(name)) || (module === 'execa' && execaSpawns.has(name)));
+  if (!direct) return;
+  const args = positionalArguments(call.arguments);
+  const first = args[0];
+  if (!first || ts.isSpreadElement(first) || usesShell(args, context)) return;
+
+  const trace = context.taint.trace(first, 'executable');
+  if (!trace) return;
+  reportTraced(
+    context,
+    first,
+    'request-selected-executable',
+    'Request data selects the executable for a process launch. Resolve external choices to an explicit mapping of approved executables.',
+    trace,
+    'Review the executable selection boundary and any approved mapping not visible at this call.',
+  );
+}
+
+export { check, checkExecutable };
