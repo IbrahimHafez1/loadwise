@@ -90,6 +90,8 @@ npx loadwise explain array-repeated-membership # understand a rule
 npx loadwise fix                              # preview automatic edits
 ```
 
+See the [companion lint setup](docs/quickstart.mdx#use-loadwise-alongside-a-linter) for a reproducible overlap check and a CI example.
+
 Run `npx loadwise fix --apply` to apply the automatic edits. To work on local changes only, use `npx loadwise check --uncommitted` and `npx loadwise fix --uncommitted`. Use `npx loadwise --version` to see the installed version.
 
 Use `npx loadwise fix --patch > preview.diff` to export edits without changing project files. Add `--record-reversal` to an applied fix to keep a private receipt, then use `npx loadwise fix --reverse <run-id>` to preview undoing that run.
@@ -103,7 +105,7 @@ After your first scan, [share a useful finding or a false positive](https://gith
 From a project with `loadwise` installed, copy the bundled example to a disposable file and scan it:
 
 ```sh
-node -e "require('node:fs').copyFileSync('node_modules/loadwise/examples/slow.ts', 'loadwise-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
+node -e "require('node:fs').copyFileSync(require.resolve('loadwise/examples/slow.ts'), 'loadwise-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
 npx loadwise perf loadwise-demo.ts
 npx loadwise explain array-repeated-membership
 npx loadwise perf loadwise-demo.ts --fix --only FINDING_ID
@@ -431,6 +433,17 @@ examples/slow.ts:7:48 [array-repeated-find #9ab891a8b8f7] medium: Each item can 
 Run in the directory containing `tsconfig.json` or `jsconfig.json`, pass `-p path/to/config.json`, or give explicit JS/TS files (checked with ES2022 and NodeNext defaults). A project check follows project references. JavaScript files that the found config leaves out because `allowJs` is off are still checked with the standalone defaults and named in a note; a config passed with `-p` is checked exactly as it lists its files. Install the application's driver declarations and generate its Prisma client first: unresolved types, wrappers and deferred callbacks can hide findings. Test, seed and operator-tooling sources (`scripts`, `seeds`, `prisma/seed.ts`, `*.seed.ts`, deployment, migrations) make per-item query, index, serial-await, Redis `KEYS`, pure-JavaScript hashing, Prisma dependent-write and Drizzle whole-table-write findings contextual. `prisma-count-for-existence` findings may carry `idField`, the model's single primary-key field that the fix selects.
 
 Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.com/microsoft/typescript-go) compiler on Node.js 22.13+ with the optional native package for your platform (same findings; 1.7–2.2 times faster on the 3,200-file benchmark in [PERFORMANCE.md](PERFORMANCE.md), and the gain depends on the project) and fall back to TypeScript 6.0.3 with a stderr note when TypeScript 7 rejects the configuration (for example `baseUrl` or `moduleResolution: "node10"`). `--engine native` (alias `--native`) requires TypeScript 7 and reports incompatible configuration as exit 2; `--engine js` always uses TypeScript 6.0.3. `perf --json` names the engine in `engine` (`"js"` or `"native"`). `--watch` uses TypeScript 6.0.3 on a single project; with `--watch --json` each completed scan writes one JSON line.
+
+If your npm registry omits the optional native TypeScript packages, install with those dependencies omitted and scan with the JavaScript compiler:
+
+```sh
+npm install --save-dev --omit=optional loadwise
+npx loadwise perf --engine js --json
+```
+
+Automatic engine selection also falls back to JavaScript when the optional binary is absent. The report sets `engine` to `"js"`. Explicit native mode (`--engine native` or `--native`) requires the matching TypeScript binary and exits 2 if it is missing.
+
+`--omit=optional` also removes `@ast-grep/cli`. JavaScript and TypeScript source checks still run, but polyglot checks skip Python, Go, Java, C#, and Rust until the optional scanner is installed.
 
 <!-- loadwise:rules:start checker=performance group=source-checks -->
 
