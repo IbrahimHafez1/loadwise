@@ -1186,7 +1186,31 @@ test('a network failure rejects with a clear message instead of passing', async 
   );
 });
 
-test('OSV retries transient batch and detail responses without resetting the request budget', async (context) => {
+test('OSV gives each healthy request its own timeout across a long lookup', async (context) => {
+  let elapsed = 0;
+  const deadlines = new Map<AbortSignal, number>();
+  context.mock.method(AbortSignal, 'timeout', (duration: number) => {
+    const signal = new AbortController().signal;
+    deadlines.set(signal, elapsed + duration);
+    return signal;
+  });
+  let calls = 0;
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    elapsed += 16_000;
+    assert.ok(init?.signal && elapsed < (deadlines.get(init.signal) ?? 0));
+    return ++calls === 1
+      ? Response.json({ results: [{ vulns: [{ id: 'LOCAL-TEST-1' }] }] })
+      : Response.json({ id: 'LOCAL-TEST-1' });
+  };
+  const found = await findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+    cacheDirectory: tempDirectory(context),
+    fetchImpl,
+  });
+  assert.equal(found.get('local-fixture-package@1.0.0')?.[0].id, 'LOCAL-TEST-1');
+  assert.equal(calls, 2);
+});
+
+test('OSV retries transient batch and detail responses with separate initial request timeouts', async (context) => {
   const cacheDirectory = tempDirectory(context);
   const calls: { url: string; signal?: AbortSignal | null }[] = [];
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -1212,7 +1236,66 @@ test('OSV retries transient batch and detail responses without resetting the req
   assert.equal(calls[0].url, calls[1].url);
   assert.equal(calls[2].url, calls[3].url);
   assert.ok(calls[0].signal);
-  assert.ok(calls.every(({ signal }) => signal === calls[0].signal));
+  assert.ok(calls.every(({ signal }) => signal));
+  assert.notEqual(calls[0].signal, calls[2].signal);
+});
+
+test('OSV retry time spent reading one response reduces the allowance for later retry delays', async (context) => {
+  let elapsed = 0;
+  context.mock.method(performance, 'now', () => elapsed);
+  let calls = 0;
+  const fetchImpl: typeof fetch = async () => {
+    switch (++calls) {
+      case 1:
+        return new Response(null, { status: 429, headers: { 'Retry-After': '0' } });
+      case 2: {
+        const response = Response.json({ results: [{ vulns: [{ id: 'LOCAL-TEST-1' }] }] });
+        const readBody = response.json.bind(response);
+        context.mock.method(response, 'json', () => {
+          elapsed += 15_000;
+          return readBody();
+        });
+        return response;
+      }
+      default:
+        return new Response(null, { status: 503, headers: { 'Retry-After': '20' } });
+    }
+  };
+  await assert.rejects(
+    findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+      cacheDirectory: tempDirectory(context),
+      fetchImpl,
+    }),
+    /HTTP 503/,
+  );
+  assert.equal(calls, 3);
+});
+
+test('parallel OSV detail retries share the same elapsed retry window', async (context) => {
+  const ids = ['LOCAL-FIRST', 'LOCAL-SECOND'];
+  const attempted = new Set<string>();
+  const signals: AbortSignal[] = [];
+  const bothRetrying = Promise.withResolvers<void>();
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/querybatch')) return Response.json({ results: [{ vulns: ids.map((id) => ({ id })) }] });
+    if (!attempted.has(url)) {
+      attempted.add(url);
+      return new Response(null, { status: 503, headers: { 'Retry-After': '0' } });
+    }
+    assert.ok(init?.signal);
+    signals.push(init.signal);
+    if (signals.length === ids.length) bothRetrying.resolve();
+    await bothRetrying.promise;
+    return Response.json({ id: url.split('/').at(-1) });
+  };
+  const found = await findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+    cacheDirectory: tempDirectory(context),
+    fetchImpl,
+  });
+  assert.equal(found.get('local-fixture-package@1.0.0')?.length, ids.length);
+  assert.equal(signals.length, ids.length);
+  assert.equal(signals[0], signals[1]);
 });
 
 test('OSV refuses retry delays beyond the remaining budget and caps transient attempts', async (context) => {

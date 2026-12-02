@@ -188,8 +188,35 @@ function isVulnerabilityRecord(value: unknown): value is OsvRecord {
 interface OsvTransport {
   origin: string;
   fetchImpl: typeof fetch;
+  retries: RetryBudget;
+}
+
+interface RetryWindow {
   signal: AbortSignal;
   deadline: number;
+}
+
+// Concurrent detail requests spend the same elapsed time when their retries overlap.
+class RetryBudget {
+  private remainingMs = requestTimeoutMs;
+  private active = 0;
+  private window?: RetryWindow;
+
+  enter() {
+    this.window ??= {
+      signal: AbortSignal.timeout(Math.ceil(this.remainingMs)),
+      deadline: performance.now() + this.remainingMs,
+    };
+    this.active++;
+    return this.window;
+  }
+
+  leave() {
+    if (--this.active === 0 && this.window) {
+      this.remainingMs = Math.max(0, this.window.deadline - performance.now());
+      this.window = undefined;
+    }
+  }
 }
 
 function retryDelay(response: Response, attempt: number): number {
@@ -199,28 +226,14 @@ function retryDelay(response: Response, attempt: number): number {
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - Date.now()) : retryBackoffMs * 2 ** attempt;
 }
 
-async function requestResponse(transport: OsvTransport, url: string, init?: RequestInit): Promise<Response> {
-  const { fetchImpl, signal, deadline } = transport;
-  for (let attempt = 0; ; attempt++) {
-    let response: Response;
-    try {
-      signal.throwIfAborted();
-      response = await fetchImpl(url, { ...init, signal, redirect: 'error' });
-    } catch (error) {
-      throw new Error(
-        `Could not reach the OSV vulnerability database (${describeNetworkError(error)}). Check the network connection and retry.`,
-      );
-    }
-    if (response.ok) return response;
-    await response.body?.cancel().catch(() => {});
-    const error = new Error(`The OSV vulnerability database answered HTTP ${response.status} for ${url}.`);
-    if (attempt + 1 >= maxAttempts || !retryStatuses.has(response.status)) throw error;
-    const wait = retryDelay(response, attempt);
-    if (signal.aborted || wait >= deadline - performance.now()) throw error;
-    if (wait > 0)
-      await delay(wait, undefined, { signal }).catch(() => {
-        throw error;
-      });
+async function requestResponse(fetchImpl: typeof fetch, url: string, signal: AbortSignal, init?: RequestInit) {
+  try {
+    signal.throwIfAborted();
+    return await fetchImpl(url, { ...init, signal, redirect: 'error' });
+  } catch (error) {
+    throw new Error(
+      `Could not reach the OSV vulnerability database (${describeNetworkError(error)}). Check the network connection and retry.`,
+    );
   }
 }
 
@@ -232,14 +245,31 @@ async function requestJson<Body>(
   init?: RequestInit,
 ): Promise<Body> {
   const url = `${transport.origin}${requestPath}`;
-  const response = await requestResponse(transport, url, init);
-  // A proxy or captive portal can answer 200 with HTML or an empty body; that must read as a
-  // database problem.
-  const body: unknown = await response.json().catch(() => null);
-  if (!isBody(body)) {
-    throw new Error(`The OSV vulnerability database returned an unexpected answer for ${url}. Retry later.`);
+  let signal = AbortSignal.timeout(requestTimeoutMs);
+  let retryWindow: RetryWindow | undefined;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const response = await requestResponse(transport.fetchImpl, url, signal, init);
+      if (response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        if (isBody(body)) return body;
+        throw new Error(`The OSV vulnerability database returned an unexpected answer for ${url}. Retry later.`);
+      }
+      await response.body?.cancel().catch(() => {});
+      const error = new Error(`The OSV vulnerability database answered HTTP ${response.status} for ${url}.`);
+      if (attempt + 1 >= maxAttempts || !retryStatuses.has(response.status)) throw error;
+      retryWindow ??= transport.retries.enter();
+      signal = retryWindow.signal;
+      const wait = retryDelay(response, attempt);
+      if (signal.aborted || wait >= retryWindow.deadline - performance.now()) throw error;
+      if (wait > 0)
+        await delay(wait, undefined, { signal }).catch(() => {
+          throw error;
+        });
+    }
+  } finally {
+    if (retryWindow) transport.retries.leave();
   }
-  return body;
 }
 
 // Keeps what the report needs, so the cache stays small.
@@ -357,8 +387,7 @@ async function findVulnerabilities(
   const transport: OsvTransport = {
     origin,
     fetchImpl,
-    deadline: performance.now() + requestTimeoutMs,
-    signal: AbortSignal.timeout(requestTimeoutMs),
+    retries: new RetryBudget(),
   };
   const uncached: PackageVersion[] = [];
   const seenUncached = new Set<string>();
