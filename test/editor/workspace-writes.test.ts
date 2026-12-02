@@ -227,7 +227,7 @@ test('independent dismissal writers preserve unrelated entries when add and remo
   await store.add(entry('original'));
   // The store reads the resolved path; on macOS the temp directory is a symlink (/var -> /private/var).
   const filename = fs.realpathSync(path.join(root, dismissalsPath));
-  const read = fs.readFileSync;
+  const open = fs.openSync;
   let competitor: 'add' | 'remove' | undefined;
   const concurrent = (operation: string) =>
     spawnSync(
@@ -248,15 +248,14 @@ test('independent dismissal writers preserve unrelated entries when add and remo
       ],
       { encoding: 'utf8', windowsHide: true },
     );
-  context.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
-    const content = read(...args);
+  context.mock.method(fs, 'openSync', (...args: Parameters<typeof open>) => {
     if (args[0] === filename && competitor) {
       const second = concurrent(competitor);
       competitor = undefined;
       assert.equal(second.status, 1, second.stderr);
       assert.match(second.stderr, /Retry after the other editor finishes/);
     }
-    return content;
+    return open(...args);
   });
   for (const operation of ['add', 'remove'] as const) {
     competitor = operation;

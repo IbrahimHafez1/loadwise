@@ -768,11 +768,12 @@ test('an exited performance watcher falls back to full scans and restarts after 
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   const signal = path.join(workspace.reports, 'watch-exit.txt');
   fs.writeFileSync(signal, '');
+  // Poll the marker value so an early write cannot be missed during fixture startup.
   fs.appendFileSync(
     workspace.cli,
-    `if (rest.includes('--watch')) fs.watchFile(${JSON.stringify(signal)}, { interval: 50 }, () => {
+    `if (rest.includes('--watch')) setInterval(() => {
       if (fs.readFileSync(${JSON.stringify(signal)}, 'utf8') === 'exit') process.exit(7);
-    });`,
+    }, 50);`,
   );
   const finding = (ruleId: string) => ({ file: 'orders.ts', ruleId, line: 1, column: 1, message: ruleId });
   writeReport(workspace, 'watch.json', [finding('array-repeated-membership')]);
