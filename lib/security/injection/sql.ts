@@ -5,7 +5,7 @@
 // makes the finding default. Assembled text with no traced part is
 // contextual: it is usually an internal identifier or a placeholder list, and only a reader can
 // tell.
-import { ts } from '../../performance/engine/compiler.js';
+import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf, isValidatedIdentifier } from '../pg-identifier-guards.js';
 import { isPrunedType } from '../taint/sanitizers.js';
@@ -20,7 +20,18 @@ import type {
   Node,
   PropertyDeclaration,
 } from 'typescript';
-import type { CheckerAdapter, LibraryCall, SecurityRuleContext, SymbolAdapter, Trace } from '../../shared/types.js';
+import type {
+  CheckerAdapter,
+  LibraryCall,
+  RuleContext,
+  SecurityRuleContext,
+  SymbolAdapter,
+  Trace,
+} from '../../shared/types.js';
+
+type PlaceholderContext = Pick<RuleContext, 'checker'> & {
+  libraryCall?: SecurityRuleContext['libraryCall'];
+};
 
 const untracedReason =
   'No request value was traced into this SQL text; confirm every runtime part is a fixed or allowlisted fragment.';
@@ -94,7 +105,7 @@ function isAssembled(node: Node) {
   );
 }
 
-function isFixedPart(part: Expression, call: CallExpression, context: SecurityRuleContext): boolean {
+function isFixedPart(part: Expression, call: CallExpression, context: PlaceholderContext): boolean {
   const { checker } = context;
   if (analyzeFragment(part, checker) !== undefined || isPrunedType(part, checker)) return true;
   if (isPlaceholderList(part, call, context) || isSequelizeEscape(part, context)) return true;
@@ -104,14 +115,14 @@ function isFixedPart(part: Expression, call: CallExpression, context: SecurityRu
 }
 
 // Fixed text, or text assembled only from fixed parts.
-function isFixedText(value: Expression, call: CallExpression, context: SecurityRuleContext, depth: number) {
+function isFixedText(value: Expression, call: CallExpression, context: PlaceholderContext, depth: number) {
   return isFixedPart(value, call, context) || unresolvedParts(value, call, context, depth + 1)?.length === 0;
 }
 
 function isFixedPlaceholderCallback(
   callbackNode: Expression,
   call: CallExpression,
-  context: SecurityRuleContext,
+  context: PlaceholderContext,
 ): boolean {
   const callback = ts.skipOuterExpressions(callbackNode);
   if (!(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return false;
@@ -134,7 +145,7 @@ function isFixedPlaceholderCallback(
 // `ids.map(() => '?').join(', ')`, `Array(n).fill('?').join(', ')`,
 // `Array.from({ length: n }, () => '?').join(', ')`, or `ids.map((_, i) => '$' + (i + 1))`:
 // one placeholder per value, built without reading dynamic element values.
-function isPlaceholderList(node: Expression, call: CallExpression, context: SecurityRuleContext) {
+function isPlaceholderList(node: Expression, call: CallExpression, context: PlaceholderContext) {
   let list = ts.skipOuterExpressions(node);
   if (ts.isCallExpression(list) && methodName(list) === 'join') {
     const [separator] = list.arguments;
@@ -152,7 +163,7 @@ function isPlaceholderList(node: Expression, call: CallExpression, context: Secu
   if (method === 'from' && list.arguments.length === 2) {
     const receiver = receiverOf(list);
     const root = receiver && ts.skipOuterExpressions(receiver);
-    if (root && ts.isIdentifier(root) && root.text === 'Array') {
+    if (root && ts.isIdentifier(root) && root.text === 'Array' && isBuiltInArrayFrom(list, root, context)) {
       return isFixedPlaceholderCallback(list.arguments[1], call, context);
     }
   }
@@ -161,12 +172,20 @@ function isPlaceholderList(node: Expression, call: CallExpression, context: Secu
 }
 
 // A custom `map` or `fill` can return runtime text without calling its callback, so a method the
-// project declares itself loses the placeholder-list exemption; the library's array methods and an
-// unresolved call (plain JavaScript, loose request types) keep it.
-function isBuiltInArrayReceiver(list: CallExpression, context: SecurityRuleContext) {
-  if (!ts.isPropertyAccessExpression(list.expression)) return false;
-  const method = context.checker.getSymbolAtLocation(list.expression.name);
-  return !method?.declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile);
+// project or a package declares loses the placeholder-list exemption; the language's own array
+// methods and an unresolved call (plain JavaScript, loose request types) keep it.
+function isBuiltInArrayReceiver(list: CallExpression, context: PlaceholderContext) {
+  const callee = ts.skipOuterExpressions(list.expression);
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  const method = context.checker.getSymbolAtLocation(callee.name);
+  return !method?.declarations?.some((declaration) => !isDefaultLibrary(context.checker, declaration.getSourceFile()));
+}
+
+// A project-declared `Array` or `from` can return runtime text without calling its callback.
+function isBuiltInArrayFrom(list: CallExpression, array: Identifier, context: PlaceholderContext) {
+  const isProjectDeclared = (symbol: ReturnType<PlaceholderContext['checker']['getSymbolAtLocation']>) =>
+    symbol?.declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile);
+  return !isProjectDeclared(context.checker.getSymbolAtLocation(array)) && isBuiltInArrayReceiver(list, context);
 }
 
 // Any identifier with the same text counts as a use, shadowed or not, so the answer errs towards
@@ -180,7 +199,8 @@ function isNameUsedIn(name: Identifier, body: Node) {
 }
 
 // `sequelize.escape(value)` quotes the value as an SQL literal.
-function isSequelizeEscape(node: Expression, context: SecurityRuleContext) {
+function isSequelizeEscape(node: Expression, context: PlaceholderContext) {
+  if (!context.libraryCall) return false;
   const escape = ts.skipOuterExpressions(node);
   return (
     ts.isCallExpression(escape) &&
@@ -298,7 +318,7 @@ function isLiteralLoopElement(identifier: Identifier, checker: CheckerAdapter) {
 
 // `this.table` for a private field whose initializer and every `=` or `+=` in its class are fixed
 // text. Any other write (`++`, destructuring) leaves it unresolved.
-function isFixedPrivateField(node: Expression, call: CallExpression, context: SecurityRuleContext) {
+function isFixedPrivateField(node: Expression, call: CallExpression, context: PlaceholderContext) {
   const access = ts.skipOuterExpressions(node);
   if (!ts.isPropertyAccessExpression(access) || access.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
   const { checker } = context;
@@ -321,7 +341,7 @@ function fieldValuesAreFixed(
   declaration: PropertyDeclaration,
   symbol: SymbolAdapter,
   call: CallExpression,
-  context: SecurityRuleContext,
+  context: PlaceholderContext,
 ) {
   const { checker } = context;
   const values: Expression[] = declaration.initializer ? [declaration.initializer] : [];
@@ -371,7 +391,7 @@ function localValues(identifier: Identifier, checker: CheckerAdapter): Expressio
 function unresolvedParts(
   node: Expression,
   call: CallExpression,
-  context: SecurityRuleContext,
+  context: PlaceholderContext,
   depth = 0,
 ): Expression[] | undefined {
   const text = ts.skipOuterExpressions(node);
@@ -539,7 +559,7 @@ function mysqlText(
 function isSequelizeInstance(
   receiver: Expression | undefined,
   library: LibraryCall | undefined,
-  context: SecurityRuleContext,
+  context: PlaceholderContext,
 ): boolean {
   if (hasModule(sequelizeModules, library?.module)) return true;
   if (!receiver) return false;
@@ -548,7 +568,7 @@ function isSequelizeInstance(
   if (name === 'sequelize') return true;
   return createdBy(
     node,
-    (created) => ts.isNewExpression(created) && hasModule(sequelizeModules, context.libraryCall(created)?.module),
+    (created) => ts.isNewExpression(created) && hasModule(sequelizeModules, context.libraryCall?.(created)?.module),
     context.checker,
   );
 }
@@ -596,4 +616,4 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   if (sequelize) checkText(sequelize, call, 'sequelize-dynamic-query-text', context);
 }
 
-export { check };
+export { check, isPlaceholderList };
