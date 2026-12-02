@@ -162,7 +162,7 @@ async function saveDismissals(context: ServerContext, save: () => Promise<void>)
 async function dismiss(context: ServerContext, value: unknown): Promise<void> {
   const target = dismissalArgument(context, value);
   if (!target) return;
-  if (await saveDismissals(context, () => target.folder.dismissals.add(target.entry))) context.republish(target.folder);
+  if (await saveDismissals(context, () => target.folder.dismissals.add(target.entry))) context.republishAll();
 }
 
 function allDismissed(context: ServerContext): FolderDismissal[] {
@@ -174,7 +174,7 @@ async function restore(context: ServerContext, restored: readonly FolderDismissa
   for (const { folder, entry } of restored) byFolder.set(folder, [...(byFolder.get(folder) ?? []), entry]);
   for (const [folder, entries] of byFolder) {
     if (!context.hasFolder(folder)) continue;
-    if (await saveDismissals(context, () => folder.dismissals.remove(entries))) context.republish(folder);
+    if (await saveDismissals(context, () => folder.dismissals.remove(entries))) context.republishAll();
   }
 }
 

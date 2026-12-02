@@ -671,6 +671,41 @@ test('dismissing persists to .loadwise/dismissed.json, hides the diagnostic, and
   await until(() => client.diagnostics.get(uri)?.length === 4, 'restore all');
 });
 
+test(
+  'explicit rescan reloads external dismissals and rule settings in clients without file watchers',
+  { timeout: 120_000 },
+  async (context) => {
+    const base = temporaryBase();
+    const source = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
+    const folders = ['first', 'second'].map((name) =>
+      createWorkspace(base, name, { 'tsconfig.json': JSON.stringify({ files: ['slow.ts'] }), 'slow.ts': source }),
+    );
+    const client = await startServer(context, folders[0], {
+      initializationOptions: {},
+      clientCapabilities: { workspace: { workspaceFolders: true } },
+    });
+    const rule = 'array-repeated-membership';
+    const visible = (index: number) => codes(client.diagnostics.get(fileUri(folders[index], 'slow.ts'))).includes(rule);
+    await until(() => visible(0), 'first findings', 60_000);
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [{ name: 'second', uri: folders[1].uri }], removed: [] },
+    });
+    await until(() => visible(1), 'second findings', 60_000);
+    const dismissal = path.join(folders[0].root, '.loadwise/dismissed.json');
+    fs.mkdirSync(path.dirname(dismissal), { recursive: true });
+    fs.writeFileSync(dismissal, JSON.stringify([{ file: 'slow.ts', ruleId: rule }]));
+    const config = path.join(folders[1].root, 'loadwise.config.json');
+    fs.writeFileSync(config, JSON.stringify({ rules: { [rule]: 'off' } }));
+    const scan = () => client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    await scan();
+    await until(() => !visible(0) && !visible(1), 'external additions reflected', 60_000);
+    fs.unlinkSync(dismissal);
+    fs.unlinkSync(config);
+    await scan();
+    await until(() => visible(0) && visible(1), 'external removals reflected', 60_000);
+  },
+);
+
 test('showDismissed pages beyond ten entries so any individual dismissal can be restored', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',
@@ -909,6 +944,59 @@ test('alternate configuration casing restarts the watcher on case-insensitive fi
     await until(() => codes(client.diagnostics.get(uri)).includes('deep-nesting'), 'source rescan completed');
     assert.equal(watcherStarts(), 1);
   }
+});
+
+test('an exited performance watcher falls back to full scans and restarts after a config change', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  const signal = path.join(workspace.reports, 'watch-exit.txt');
+  fs.writeFileSync(signal, '');
+  // Poll the marker value so an early write cannot be missed during fixture startup.
+  fs.appendFileSync(
+    workspace.cli,
+    `if (rest.includes('--watch')) setInterval(() => {
+      if (fs.readFileSync(${JSON.stringify(signal)}, 'utf8') === 'exit') process.exit(7);
+    }, 50);`,
+  );
+  const finding = (ruleId: string) => ({ file: 'orders.ts', ruleId, line: 1, column: 1, message: ruleId });
+  writeReport(workspace, 'watch.json', [finding('array-repeated-membership')]);
+  writeReport(workspace, 'perf.json', [finding('array-repeated-find')]);
+  const client = await startServer(context, workspace);
+  const ordersUri = fileUri(workspace, 'orders.ts');
+  const diagnostic = () => codes(client.diagnostics.get(ordersUri)).join();
+  const watchRuns = () => runLog(workspace).match(/--watch/g)?.length ?? 0;
+  const watcherPid = () => Number(fs.readFileSync(path.join(workspace.reports, 'watch.pid'), 'utf8'));
+  await until(() => diagnostic() === 'array-repeated-membership', 'initial watcher diagnostics');
+  const failedPid = watcherPid();
+
+  fs.writeFileSync(signal, 'exit');
+  await until(() => diagnostic() === 'array-repeated-find', 'fallback diagnostics after the watcher exits');
+  assert.ok(client.logs().some((log) => log.includes('Falling back to full rescans')));
+  assert.equal(isRunning(failedPid), false);
+  assert.equal(watchRuns(), 1);
+
+  writeReport(workspace, 'perf.json', [finding('filter-for-existence')]);
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: ordersUri, type: 2 }] });
+  await until(() => diagnostic() === 'filter-for-existence', 'another full scan on a source change');
+  assert.equal(watchRuns(), 1);
+
+  fs.writeFileSync(signal, '');
+  writeReport(workspace, 'watch.json', [finding('offset-limit-pagination')]);
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(workspace, 'tsconfig.json'), type: 2 }],
+  });
+  await until(() => diagnostic() === 'offset-limit-pagination', 'fresh watcher diagnostics after the config change');
+  const healthyPid = watcherPid();
+  assert.notEqual(healthyPid, failedPid);
+  assert.equal(watchRuns(), 2);
+  assert.ok(isRunning(healthyPid));
+
+  const fallbacks = () => client.logs().filter((log) => log.includes('Falling back to full rescans')).length;
+  await client.request('shutdown');
+  client.notify('exit');
+  await client.exited;
+  await until(() => !isRunning(healthyPid), 'the intentionally stopped watcher to exit');
+  assert.equal(watchRuns(), 2);
+  assert.equal(fallbacks(), 1);
 });
 
 function runLog(workspace: Workspace): string {

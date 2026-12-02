@@ -25,3 +25,13 @@ Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
   "rules": { "duplicate-implementation": "off" }
 }
 ```
+
+For JavaScript and TypeScript, use an integer from 1 through 8192 for `minNodes`, the minimum number of TypeScript syntax-tree nodes in each function body, including the body block. The default is 30 nodes. The three-statement minimum and analysis caps apply at every setting. A file override changes which functions in that file are eligible for a match. Other languages keep their own thresholds.
+
+```json
+{
+  "rules": {
+    "duplicate-implementation": { "level": "warn", "options": { "minNodes": 45 } }
+  }
+}
+```
