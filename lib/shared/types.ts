@@ -241,6 +241,7 @@ export interface RulePolicy {
     ruleId: string,
     relativeFile?: string,
   ) => Readonly<Record<string, number | boolean | string>> | undefined;
+  isRuleEnabled?: (ruleId: string, filename: string) => boolean;
   projectDirectory?: string;
   [setting: string]: unknown;
 }

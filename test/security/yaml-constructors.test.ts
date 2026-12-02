@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
+import { check as checkJsYaml } from '../../lib/security/exposure/js-yaml.js';
+import { loadSettings } from '../../lib/shared/config.js';
+import type { SecurityRuleContext } from '../../lib/shared/types.js';
 import { main as securityMain } from '../../lib/security/cli.js';
 import type { scanProjectFiles } from '../../lib/security/files/index.js';
 import { tempProject } from '../shared/temp-project.js';
@@ -114,4 +119,41 @@ test('js-yaml reviews the constructor schema of the resolved installed package',
     );
     assert.ok(findings.every(({ contextualReason, fix }) => contextualReason && !fix));
   }
+});
+
+test('disabling the js-yaml rule skips semantic analysis and respects file overrides', (context) => {
+  const rule = 'js-yaml-unsafe-schema';
+  const root = tempProject(context, {
+    'loadwise.config.json': JSON.stringify({
+      rules: { [rule]: 'off' },
+      overrides: [{ files: ['enabled.ts'], rules: { [rule]: 'warn' } }],
+    }),
+  });
+  const { isRuleEnabled } = loadSettings({ directory: root });
+  const filename = path.join(root, 'disabled.ts');
+  assert.equal(isRuleEnabled(rule, filename), false);
+  assert.equal(isRuleEnabled(rule, path.join(root, 'enabled.ts')), true);
+  const call = ts.factory.createCallExpression(ts.factory.createIdentifier('load'), undefined, []);
+  const infer = () => assert.fail('a disabled rule must not perform semantic analysis');
+  const ruleContext: SecurityRuleContext = {
+    policy: { isRuleEnabled },
+    sourceFile: ts.createSourceFile(filename, '', ts.ScriptTarget.Latest),
+    strictNullChecks: false,
+    libraryCall: infer,
+    isPackageType: infer,
+    report: infer,
+    get checker() {
+      return infer();
+    },
+    get program() {
+      return infer();
+    },
+    get fileContext() {
+      return infer();
+    },
+    get taint() {
+      return infer();
+    },
+  };
+  checkJsYaml(call, ruleContext);
 });

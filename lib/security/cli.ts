@@ -260,6 +260,7 @@ async function scanProjectSources(
             policy: {
               ...sourcePolicy(values.policy, values.settings).read(),
               ruleOptions: values.settings.ruleOptions,
+              isRuleEnabled: values.settings.isRuleEnabled,
               projectDirectory: values.settings.directory ?? directory,
             },
             onlyFiles: scanFilter(values.settings, scope),

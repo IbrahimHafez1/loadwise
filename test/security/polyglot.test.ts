@@ -266,6 +266,44 @@ test('Python YAML loader evidence follows the exact attribute and binding scope'
   );
 });
 
+test('Python YAML safe loader evidence uses the latest import of its local name', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'direct-order.py': [
+      'import yaml',
+      'from formats import Loader as Reader',
+      'from yaml import SafeLoader as Reader',
+      'from pathlib import Path',
+      'yaml.load("title: Preview", Reader)',
+      'from formats import Loader as Reader',
+      'yaml.load("title: Preview", Reader)',
+      'from yaml import BaseLoader as Reader',
+      'from pathlib import PurePath',
+      'yaml.load("title: Preview", Reader)',
+    ].join('\n'),
+    'module-order.py': [
+      'def outer(yaml):',
+      '    def parse(doc):',
+      '        import json as yaml',
+      '        import yaml',
+      '        from pathlib import Path',
+      '        yaml.load(doc, yaml.SafeLoader)',
+      '        import json as yaml',
+      '        yaml.load(doc, yaml.SafeLoader)',
+      '        import yaml.tokens',
+      '        yaml.load(doc, yaml.SafeLoader)',
+      '    return parse',
+    ].join('\n'),
+  });
+  const result = await checkSecurityPolyglot([directory]);
+  assert.deepEqual(
+    result.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['direct-order.py', 7, 'python-unsafe-yaml-load'],
+      ['module-order.py', 8, 'python-unsafe-yaml-load'],
+    ],
+  );
+});
+
 test(
   'regression: Python rules catch unsafe yaml multi-document loaders and allow safe variants',
   nativeOnly,

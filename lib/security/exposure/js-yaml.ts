@@ -42,7 +42,10 @@ function resolvedMajor(context: SecurityRuleContext): number | undefined {
 }
 
 function installedMajor(context: SecurityRuleContext): number | undefined {
-  if (!versions.has(context)) versions.set(context, resolvedMajor(context));
+  if (!versions.has(context)) {
+    const enabled = context.policy?.isRuleEnabled?.(ruleId, context.sourceFile.fileName) !== false;
+    versions.set(context, enabled ? resolvedMajor(context) : undefined);
+  }
   return versions.get(context);
 }
 
@@ -198,11 +201,11 @@ function schemaOption(
 function check(call: CallExpression, context: SecurityRuleContext) {
   const callee = stripExpression(call.expression);
   if (ts.isPropertyAccessExpression(callee) && !loaders.has(callee.name.text)) return;
+  const version = installedMajor(context);
+  if (version !== 3 && version !== 4) return;
   const binding = context.libraryCall(call);
   const name = calledExport(binding);
   if (binding?.module !== 'js-yaml' || !name || !loaders.has(name)) return;
-  const version = installedMajor(context);
-  if (version !== 3 && version !== 4) return;
   if (version === 4 && name.startsWith('safe')) return;
   if (referenceWasWritten(callee, context)) return;
   const schema = schemaOption(call, name, context);
