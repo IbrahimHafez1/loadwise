@@ -34,6 +34,7 @@ test('palette commands start a trusted workspace client and invoke the existing 
     isTrusted: false,
     createFileSystemWatcher: () => ({ ...disposable, onDidCreate: () => disposable }),
     onDidChangeWorkspaceFolders: () => disposable,
+    onDidChangeConfiguration: () => disposable,
     onDidGrantWorkspaceTrust: () => disposable,
     onDidOpenTextDocument: () => disposable,
   };

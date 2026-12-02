@@ -28,6 +28,7 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
               get workspaceFolders() { return state.workspaceFolders; },
               onDidChangeWorkspaceFolders(fn) { state.folderListeners.push(fn); return { dispose() {} }; },
               onDidGrantWorkspaceTrust(fn) { state.trustListeners.push(fn); return { dispose() {} }; },
+              onDidChangeConfiguration(fn) { state.configurationListeners.push(fn); return { dispose() {} }; },
               onDidOpenTextDocument(fn) { state.openListeners.push(fn); return { dispose() {} }; },
               getWorkspaceFolder(uri) {
                 return state.workspaceFolders.find(({ uri: base }) => base.scheme === uri.scheme &&

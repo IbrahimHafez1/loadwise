@@ -174,6 +174,16 @@ export function activate(context) {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(retryStart),
     vscode.workspace.onDidGrantWorkspaceTrust(retryStart),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (
+        !token.isCancellationRequested &&
+        vscode.workspace.workspaceFolders?.some(
+          (folder) => folder.uri.scheme === 'file' && event.affectsConfiguration('loadwise.project', folder.uri),
+        )
+      ) {
+        retryStart();
+      }
+    }),
     vscode.commands.registerCommand('loadwise.rescanWorkspace', runServerCommand('loadwise.scan')),
     vscode.commands.registerCommand('loadwise.manageDismissed', runServerCommand('loadwise.showDismissed')),
   );

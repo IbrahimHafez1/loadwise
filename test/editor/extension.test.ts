@@ -11,6 +11,9 @@ interface MockState {
   trustListeners: Array<() => void>;
   openListeners: Array<(document: { uri: { scheme: string; fsPath: string } }) => void>;
   createListeners: Array<() => void>;
+  configurationListeners: Array<
+    (event: { affectsConfiguration: (section: string, scope: { scheme: string; fsPath: string }) => boolean }) => void
+  >;
   filesByFolder: Map<string, string[]>;
   checkedFolders: string[];
   project?: string;
@@ -30,6 +33,7 @@ const state: MockState = {
   trustListeners: [],
   openListeners: [],
   createListeners: [],
+  configurationListeners: [],
   filesByFolder: new Map(),
   checkedFolders: [],
   beforeFind: async () => {},
@@ -61,6 +65,7 @@ function reset() {
   state.trustListeners = [];
   state.openListeners = [];
   state.createListeners = [];
+  state.configurationListeners = [];
   state.filesByFolder = new Map([['/repo', ['src/app.ts']]]);
   state.checkedFolders = [];
   state.project = undefined;
@@ -203,6 +208,30 @@ test('extension finds unopened inputs in other local roots and defers probing un
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(state.checkedFolders, ['/notes', '/infra']);
   assert.equal(state.startCalls, 1, 'unopened project in the second local folder');
+  await extension.deactivate();
+});
+
+test('a dormant extension starts when its local workspace gains a custom project setting', async () => {
+  const extension = await loadExtension();
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/notes' } }];
+  await extension.activate({ asAbsolutePath: (file) => file, subscriptions: [] });
+  const changed = async (section: string, root: string) => {
+    for (const listener of state.configurationListeners) {
+      listener({ affectsConfiguration: (key, scope) => key === section && scope.fsPath === root });
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  state.project = 'config/custom.json';
+  await changed('loadwise.enabled', '/notes');
+  await changed('loadwise.project', '/other-workspace');
+  assert.equal(state.startCalls, 0);
+  state.project = '';
+  await changed('loadwise.project', '/notes');
+  assert.equal(state.startCalls, 0, 'removing the project remains dormant');
+  state.project = 'config/custom.json';
+  await changed('loadwise.project', '/notes');
+  assert.equal(state.startCalls, 1, 'setting a project triggers startup without a file event');
   await extension.deactivate();
 });
 
