@@ -257,4 +257,4 @@ function readComponentBindings(
   }
 }
 
-export { analyzeTemplateFile, readComponentBindings };
+export { analyzeTemplateFile, isAngularTemplate, readComponentBindings };
