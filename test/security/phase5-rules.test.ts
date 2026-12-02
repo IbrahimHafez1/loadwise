@@ -149,8 +149,49 @@ test('jwt-weak-secret-literal: reports short or weak literal secrets in jwt call
     1,
   );
   assert.equal(
-    scan('JwtModule.register({ secret: "changeme-super-secret-value-123456" });', 'jwt-weak-secret-literal').length,
+    scan(
+      'import { JwtModule } from "@nestjs/jwt";\nJwtModule.register({ secret: "changeme-super-secret-value-123456" });',
+      'jwt-weak-secret-literal',
+    ).length,
     1,
+  );
+  assert.deepEqual(
+    scan(
+      'function verify(a: string, b: string) { return a + b; }\nverify("tok", "short");\nconst helper = { verify: (a: string, b: string) => a + b };\nhelper.verify("tok", "short");',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+});
+
+test('jwt-weak-secret-literal: treats NestJS JwtService string payloads as payload, not secret', () => {
+  assert.deepEqual(
+    scan(
+      'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService) { return jwt.sign("user-id"); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  const optionsSecret = scan(
+    'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService) { return jwt.sign({ sub: 1 }, { secret: "short" }); }',
+    'jwt-weak-secret-literal',
+  );
+  assert.equal(optionsSecret.length, 1);
+  assert.equal(optionsSecret[0].line, 2);
+  assert.equal(optionsSecret[0].column, 73);
+  assert.deepEqual(
+    scan(
+      'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService, extra: object) { return jwt.sign({}, { secret: "short", ...extra }); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(
+      'import { JwtService } from "@nestjs/jwt";\nfunction issue(jwt: JwtService) { return jwt.sign({}, { secret: "short", ["sec" + "ret"]: "A9vK2mQ7xR4pL8nT6zW3cH5jB0dF1sYg" }); }',
+      'jwt-weak-secret-literal',
+    ),
+    [],
   );
 });
 
