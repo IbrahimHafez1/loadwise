@@ -2,6 +2,7 @@ import { createPositionIndex } from '../sql/locations.js';
 import * as pgParser from '../sql/pg-parser.js';
 import { parseMysqlStatements } from '../sql/mysql-tokens.js';
 import { createOperation, containsPlaceholder } from './operations.js';
+import { extractSqlite } from './extract-sqlite.js';
 import { selectedSettings, variableSettings } from './postgres-settings.js';
 import type {
   AlterTableCmd,
@@ -573,6 +574,7 @@ function extractSqlText(sqlText: string, { dialect, file, mapOffset }: SqlExtrac
   const text = sqlText.charCodeAt(0) === 0xfeff ? sqlText.slice(1) : sqlText;
   const mapper = mapOffset ?? defaultMapper(text);
   if (dialect === 'mysql') return extractMysql(text, { file, mapOffset: mapper });
+  if (dialect === 'sqlite') return extractSqlite(text, file, mapper);
   return extractPostgres(text, { file, mapOffset: mapper });
 }
 
