@@ -17,6 +17,7 @@ const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const policyName = 'loadwise.config.json';
 const rawPolicyName = 'scope.json';
 const scopeRule = 'prisma-scope-unverified';
+const regExpRule = 'js-fixed-regexp-in-loop';
 const requirement = { field: 'tenantId', from: '@app/auth', export: 'requireAuthorizedTenantId' };
 const rawPolicyFor = (model: string) => JSON.stringify({ prismaScopes: { [model]: requirement } });
 const policyFor = (model: string) => JSON.stringify({ performance: { prismaScopes: { [model]: requirement } } });
@@ -145,7 +146,16 @@ async function exerciseWatch(context: TestContext, explicit: boolean) {
   const contentsFor = explicit ? rawPolicyFor : policyFor;
   write(filename, contentsFor('Ledger'));
   const args = [bin, 'perf', '--watch', '--json', '-p', 'app'];
-  if (explicit) args.push('--policy', filename);
+  const setRegExpLevel = (level: 'off' | 'warn') =>
+    write('app/' + policyName, JSON.stringify({ rules: { [regExpRule]: level } }));
+  if (explicit) {
+    args.push('--policy', filename, '--include-contextual');
+    fs.appendFileSync(
+      path.join(root, 'app', 'perf.ts'),
+      "\nexport function scan(values: string[]) { for (const value of values) new RegExp('abc').test(value); }",
+    );
+    setRegExpLevel('off');
+  }
   const child = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   const closed = once(child, 'close');
   const combined = new PassThrough();
@@ -177,6 +187,14 @@ async function exerciseWatch(context: TestContext, explicit: boolean) {
   }
   try {
     await expectSnapshot([expectedProject[0]], 'initial startup', watchStartupTimeout);
+    if (explicit) {
+      setRegExpLevel('warn');
+      const enabled = parseReport(await nextLine('enabling the fixed RegExp rule'));
+      assert.deepEqual(locations(enabled), [expectedProject[0], ['perf.ts', 2, regExpRule]]);
+      assert.equal(enabled.findings.find(({ ruleId }) => ruleId === regExpRule)?.level, 'warn');
+      setRegExpLevel('off');
+      await expectSnapshot([expectedProject[0]], 'disabling the fixed RegExp rule');
+    }
     write(filename, contentsFor('Invoice'));
     await expectSnapshot([expectedProject[0]], 'enabling the Invoice policy');
     write(filename, '{');

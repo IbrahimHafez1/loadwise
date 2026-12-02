@@ -3,7 +3,7 @@ import path from 'node:path';
 import { rulesByPillar } from '../../shared/rule-registry.js';
 import { sourceCheckOptions, validateSourceOptions } from '../analysis/source-options.js';
 import { annotateImpact, filterMinImpact } from '../../shared/reporting/impact-levels.js';
-import { loadSettings } from '../../shared/config.js';
+import { configFileName, loadSettings } from '../../shared/config.js';
 import { baselineForScan } from '../../shared/reporting/baseline.js';
 import { resolveFormat } from '../../shared/formats/index.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
@@ -226,24 +226,15 @@ export async function checkCode(
   };
   const basePolicySource = sourcePolicy(values.policy, values.settings);
   const runsPerformance = pillar.command === 'perf' || withCommands.includes('perf');
-  const withRuleSettings = (base: ReturnType<PolicySource['read']>, settings: typeof values.settings) => ({
-    ...base,
+  const policyForSettings = (settings: typeof values.settings) => ({
+    ...basePolicySource.read(),
     ruleOptions: settings.ruleOptions,
     // Override globs are relative to the config file's folder, which can differ from the scan folder.
     projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
     performanceRuleEnabled: (ruleId: string, filename: string) =>
       runsPerformance && !values.ignore.includes(ruleId) && settings.isRuleEnabled(ruleId, directory, filename),
   });
-  const policySource: PolicySource = {
-    filename: basePolicySource.filename,
-    // Watch refreshes reread the config so edited rule options apply without a restart.
-    read: () =>
-      withRuleSettings(
-        basePolicySource.read(),
-        values.watch ? loadSettings({ directory, explicit: values['loadwise-config'] }) : values.settings,
-      ),
-  };
-  const policy = policySource.read();
+  const policy = policyForSettings(values.settings);
   if (withCommands.length)
     return checkWithPillars({
       values,
@@ -257,7 +248,7 @@ export async function checkCode(
       commands: [pillar.command, ...withCommands],
       markupFiles,
     });
-  if (values.watch) return watchSource(values, policySource);
+  if (values.watch) return watchSource(values, basePolicySource.filename, policyForSettings);
   const scanned = await scanSource({
     values,
     positionals,
@@ -330,8 +321,14 @@ function resolveScanInputs(
   return { directory, inferredFiles };
 }
 
-async function watchSource(values: ScanValues, policySource: PolicySource): Promise<number> {
+async function watchSource(
+  values: ScanValues,
+  policyFilename: string | undefined,
+  policyForSettings: (settings: ScanValues['settings']) => ReturnType<PolicySource['read']>,
+): Promise<number> {
   const { watchProject } = await import('./watch.js');
+  let settings = values.settings;
+  const settingsFilename = settings.filename ?? path.join(values.projectDirectory, configFileName);
   const logError = (error: unknown) => {
     const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : error;
     // The editor must distinguish an unusable refresh from ordinary stderr coverage notes.
@@ -342,10 +339,17 @@ async function watchSource(values: ScanValues, policySource: PolicySource): Prom
     }
   };
   const watcher = watchProject(values.project ?? '.', {
-    policySource,
+    policySource: {
+      filename: policyFilename,
+      settingsFilename,
+      read() {
+        settings = loadSettings({ directory: values.projectDirectory, explicit: values['loadwise-config'] });
+        return policyForSettings(settings);
+      },
+    },
     onResult(result) {
       appendPrismaSchemaFindings(result, [values.project ?? '.']);
-      void printResult(result, values).catch(logError);
+      void printResult(result, { ...values, settings }).catch(logError);
     },
     onError: logError,
   });

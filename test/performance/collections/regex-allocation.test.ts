@@ -25,6 +25,9 @@ const source = `function scan(values: string[], pattern: string, flags: string) 
   do { new RegExp('abc').test(pattern); } while (false);
   while (true) { new RegExp('abc').test(pattern); break; }
   do { new RegExp('abc').test(pattern); break; } while (true);
+  while (true) { const match = new RegExp('abc').test(pattern); break; }
+  do { const [match] = new RegExp('abc').exec(pattern) ?? []; break; } while (false);
+  do { const match = (new RegExp('abc').exec(pattern)); break; } while (true);
 }
 function custom(RegExp: new (text: string) => { test(value: string): boolean }, values: string[]) {
   for (const value of values) new RegExp('abc').test(value);
@@ -78,6 +81,9 @@ function assertQuietForGlobalChanges(scan: (input: string) => readonly Finding[]
     "Object.defineProperty(globalThis, 'RegExp', { value: custom });",
     "Object.defineProperty(RegExp.prototype, 'exec', { value: () => null });",
     "Reflect.defineProperty(globalThis, 'RegExp', { value: custom });",
+    'Object.assign(RegExp.prototype, { test() { return true; } });',
+    "Object.assign(globalThis['RegExp'].prototype, {}, { ['exec']: () => null });",
+    'Object.assign(globalThis, { RegExp: custom });',
   ]) {
     const findings = scan(`export function scan(values: string[], custom: RegExpConstructor) {
       ${change}
@@ -93,6 +99,29 @@ function assertQuietForGlobalChanges(scan: (input: string) => readonly Finding[]
 
 test('fixed RegExp allocation respects direct changes to the global constructor and its methods', () => {
   assertQuietForGlobalChanges(lint);
+});
+
+function assertUnrelatedAssign(scan: (input: string) => readonly Finding[]): void {
+  const controls = [
+    'Object.assign(RegExp.prototype, { toString() { return "abc"; } });',
+    'const Object = { assign() {} }; Object.assign(RegExp.prototype, { test() { return true; } });',
+    'Object.assign({}, { test() { return true; } });',
+  ];
+  for (const control of controls) {
+    const findings = scan(`function scan(values: string[]) {
+  ${control}
+  for (const value of values) new RegExp('abc').test(value);
+}`).filter((finding) => finding.ruleId === ruleId);
+    assert.deepEqual(
+      findings.map(({ line, column }) => [line, column]),
+      [[3, 31]],
+      control,
+    );
+  }
+}
+
+test('unrelated property copies and a shadowed Object.assign preserve the finding', () => {
+  assertUnrelatedAssign(lint);
 });
 
 function assertCanBypassBreak(scan: (input: string) => readonly Finding[]): void {
@@ -135,6 +164,7 @@ test(
     const { lint: lintNative } = await import('../native-fixture.js');
     assertContextualFindings(lintNative(source, {}));
     assertQuietForGlobalChanges((input) => lintNative(input, {}));
+    assertUnrelatedAssign((input) => lintNative(input, {}));
     assertCanBypassBreak((input) => lintNative(input, {}));
   },
 );
