@@ -441,6 +441,128 @@ test('fix-typecheck: resolves per-package tsconfig.json in monorepos without a r
   assert.match(result.refused[0].reason, /TS2304/);
 });
 
+test('fix convergence: explains pass-limit stop only for findings still deferred at pass 4', (context) => {
+  const initial = ['const v1 = 1;', 'const v2 = 2;', 'const v3 = 3;', 'const v4 = 4;', 'const v5 = 5;', ''].join('\n');
+  const root = fixture(context, { 'a.ts': initial });
+  const file = path.join(root, 'a.ts');
+  const fiveFindings: Finding[] = [
+    {
+      id: 'p1',
+      ruleId: 'r-overlap',
+      checker: 'perf',
+      file: 'a.ts',
+      line: 1,
+      message: 'overlap',
+      fix: {
+        changes: [
+          {
+            file,
+            line: 1,
+            before: 'const v1 = 1;\nconst v2 = 2;\nconst v3 = 3;\nconst v4 = 4;\nconst v5 = 5;',
+            after: 'const v1 = 10;\nconst v2 = 2;\nconst v3 = 3;\nconst v4 = 4;\nconst v5 = 5;',
+          },
+        ],
+      },
+    },
+    {
+      id: 'p2',
+      ruleId: 'r-overlap',
+      checker: 'perf',
+      file: 'a.ts',
+      line: 2,
+      message: 'overlap',
+      fix: {
+        changes: [
+          {
+            file,
+            line: 2,
+            before: 'const v2 = 2;\nconst v3 = 3;\nconst v4 = 4;\nconst v5 = 5;',
+            after: 'const v2 = 20;\nconst v3 = 3;\nconst v4 = 4;\nconst v5 = 5;',
+          },
+        ],
+      },
+    },
+    {
+      id: 'p3',
+      ruleId: 'r-overlap',
+      checker: 'perf',
+      file: 'a.ts',
+      line: 3,
+      message: 'overlap',
+      fix: {
+        changes: [
+          {
+            file,
+            line: 3,
+            before: 'const v3 = 3;\nconst v4 = 4;\nconst v5 = 5;',
+            after: 'const v3 = 30;\nconst v4 = 4;\nconst v5 = 5;',
+          },
+        ],
+      },
+    },
+    {
+      id: 'p4',
+      ruleId: 'r-overlap',
+      checker: 'perf',
+      file: 'a.ts',
+      line: 4,
+      message: 'overlap',
+      fix: {
+        changes: [{ file, line: 4, before: 'const v4 = 4;\nconst v5 = 5;', after: 'const v4 = 40;\nconst v5 = 5;' }],
+      },
+    },
+    {
+      id: 'p5',
+      ruleId: 'r-overlap',
+      checker: 'perf',
+      file: 'a.ts',
+      line: 5,
+      message: 'overlap',
+      fix: { changes: [{ file, line: 5, before: 'const v5 = 5;', after: 'const v5 = 50;' }] },
+    },
+  ];
+
+  // 5 chained overlaps exceed the 4-pass budget: 4 apply, 5th stops with pass-limit explanation.
+  const five = applyBulkFixes(fiveFindings, root, { verifyTypes: false });
+  assert.equal(five.applied.length, 4);
+  assert.equal(five.refused.length, 1);
+  assert.match(five.refused[0].reason, /4-pass fix convergence limit/);
+
+  // 2 chained overlaps finish in 2 passes: no pass-limit explanation.
+  const root2 = fixture(context, { 'b.ts': 'const v1 = 1;\nconst v2 = 2;\n' });
+  const file2 = path.join(root2, 'b.ts');
+  const two = applyBulkFixes(
+    [
+      {
+        id: 'q1',
+        ruleId: 'r-overlap',
+        checker: 'perf',
+        file: 'b.ts',
+        line: 1,
+        message: 'overlap',
+        fix: {
+          changes: [
+            { file: file2, line: 1, before: 'const v1 = 1;\nconst v2 = 2;', after: 'const v1 = 10;\nconst v2 = 2;' },
+          ],
+        },
+      },
+      {
+        id: 'q2',
+        ruleId: 'r-overlap',
+        checker: 'perf',
+        file: 'b.ts',
+        line: 2,
+        message: 'overlap',
+        fix: { changes: [{ file: file2, line: 2, before: 'const v2 = 2;', after: 'const v2 = 20;' }] },
+      },
+    ],
+    root2,
+    { verifyTypes: false },
+  );
+  assert.equal(two.applied.length, 2);
+  assert.equal(two.refused.length, 0);
+});
+
 test('fix-typecheck: stops at nested git repo root and keeps workspace-root tsconfig for member packages', (context) => {
   const outer = fixture(context, {
     'tsconfig.json': JSON.stringify({
