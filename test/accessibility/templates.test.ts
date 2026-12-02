@@ -10,7 +10,7 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from '../../lib/a
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import { templateDocument } from '../../lib/accessibility/template-elements.js';
 import type { TemplateDialect } from '../../lib/accessibility/template-elements.js';
-import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
+import { checkTemplateFile } from './check-template-file.js';
 import { withProgram } from '../performance/helpers.js';
 import { analyzeFile } from '../../lib/accessibility/analyze.js';
 

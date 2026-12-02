@@ -194,8 +194,4 @@ function analyzeTemplateFile(file: string, text: string): { findings: Finding[];
   }
 }
 
-function checkTemplateFile(file: string, text: string): Finding[] {
-  return analyzeTemplateFile(file, text).findings;
-}
-
-export { analyzeTemplateFile, checkTemplateFile };
+export { analyzeTemplateFile };
