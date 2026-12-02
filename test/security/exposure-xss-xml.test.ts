@@ -35,6 +35,60 @@ test('immutable local HTML bindings are also traced for Koa response bodies', ()
   assert.match(findings[0].message, /^`ctx\.query\.name` is placed into an HTML response/);
 });
 
+test('explicit HTML on the Express response reports direct request fields by default', () => {
+  for (const body of [
+    "res.type('html').send('<p>' + req.query.name + '</p>');",
+    "res.set('Content-Type', 'text/html; charset=utf-8'); res.end('<p>' + req.query.name + '</p>');",
+    "const name = req.query.name; res.type('text').type('html').end('<p>' + name + '</p>');",
+    "const unrelated = 'application/json'; res.status(200).type('html').send('<p>' + req.query.name + '</p>');",
+  ]) {
+    const findings = findingsOf(xssRule, route(body), stubs.express);
+    assert.equal(findings.length, 1, body);
+    assert.equal(findings[0].contextualReason, undefined, body);
+  }
+});
+
+test('response type evidence is ordered, receiver-specific and invalidated by unknown work', () => {
+  for (const body of [
+    "res.type('html').type('text/plain').send('<p>' + req.query.name + '</p>');",
+    "res.set('content-type', 'application/json'); res.send('<p>' + req.query.name + '</p>');",
+    "other.type('html'); res.end('<p>' + req.query.name + '</p>');",
+    "res.type('html'); other.end('<p>' + req.query.name + '</p>');",
+    "res.type('html'); configure(res); res.end('<p>' + req.query.name + '</p>');",
+    "res.type('html').status(configure(res)).end('<p>' + req.query.name + '</p>');",
+    "res.type('html'); res.set('content-type', selected); res.end('<p>' + req.query.name + '</p>');",
+    "if (enabled) res.type('html'); res.end('<p>' + req.query.name + '</p>');",
+    "res.end('<p>' + req.query.name + '</p>'); res.type('html');",
+    "res = other; res.type('html').end('<p>' + req.query.name + '</p>');",
+    "res.type('html').end('<p>' + escapeHtml(req.query.name) + '</p>');",
+  ])
+    assert.deepEqual(findingsOf(xssRule, route(body), stubs.express), [], body);
+});
+
+test('send retains contextual traces while end requires a direct request field', () => {
+  const source = route("res.type('html').send('<p>' + req.query.name.trim() + '</p>');");
+  const findings = findingsOf(xssRule, source, stubs.express);
+  assert.equal(findings.length, 1);
+  assert.ok(findings[0].contextualReason);
+  const transformed = route("res.type('html').end('<p>' + req.query.name.trim() + '</p>');");
+  assert.deepEqual(findingsOf(xssRule, transformed, stubs.express), []);
+  const indirect = route("const name = req.query.name.trim(); res.type('html').end('<p>' + name + '</p>');");
+  assert.deepEqual(findingsOf(xssRule, indirect, stubs.express), []);
+  const mixed = route("res.type('html').send('<p>' + req.query.name.trim() + req.query.other + '</p>');");
+  const direct = findingsOf(xssRule, mixed, stubs.express);
+  assert.equal(direct.length, 1);
+  assert.equal(direct[0].contextualReason, undefined);
+});
+
+test('an imported Express response parameter is recognized in a standalone handler', () => {
+  const source =
+    "import type { Request, Response as Reply } from 'express'; " +
+    "export function greet(input: Request, output: Reply) { output.type('html').end('<p>' + input.query.name + '</p>'); }";
+  const findings = findingsOf(xssRule, source, stubs.express);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].contextualReason, undefined);
+});
+
 test('escaped values, JSON, plain text and server data are clean', () => {
   const bodies = [
     'res.send(`<h1>Hello ${escapeHtml(req.query.name)}</h1>`);',

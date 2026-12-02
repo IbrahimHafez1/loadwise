@@ -4,14 +4,14 @@ import { ts } from '../../performance/engine/compiler.js';
 import { constInitializer } from '../../shared/analysis/ast-semantics.js';
 import { unwrap, chainRootName, methodName } from './literals.js';
 import { reportTraced } from './report.js';
-import type { BinaryExpression, CallExpression, Expression } from 'typescript';
+import { expressResponseType } from './response-content-type.js';
+import type { BinaryExpression, CallExpression, Expression, ParameterDeclaration } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
 
 const ruleId = 'reflected-xss-response';
 const message = '`<source>` is placed into an HTML response without escaping. Escape it or return JSON.';
-const contextualReason = 'Contextual in v1; confirm the response is served as HTML.';
+const contextualReason = 'Confirm the response is served as HTML and the value reaches it without HTML escaping.';
 const responseNames = new Set(['res', 'response', 'reply']);
-const jsonContentTypePattern = /application\/json|\.type\(\s*['"]json['"]\s*\)/;
 
 interface StringParts {
   values: Expression[];
@@ -63,22 +63,61 @@ function stringParts(
   return parts;
 }
 
-function checkBody(body: Expression, context: SecurityRuleContext) {
-  const scope = ts.findAncestor(body, ts.isFunctionLike);
-  if (scope && jsonContentTypePattern.test(scope.getText())) return;
+function directRequestValue(value: Expression, response: ParameterDeclaration, checker: CheckerAdapter): boolean {
+  const request = response.parent.parameters[0];
+  if (!request || !ts.isIdentifier(request.name)) return false;
+  let current = unwrap(value);
+  const seen = new Set<Expression>();
+  while (!seen.has(current)) {
+    seen.add(current);
+    if (ts.isPropertyAccessExpression(current)) current = unwrap(current.expression);
+    else if (ts.isElementAccessExpression(current) && ts.isStringLiteralLike(current.argumentExpression)) {
+      current = unwrap(current.expression);
+    } else if (ts.isIdentifier(current)) {
+      if (checker.getSymbolAtLocation(current)?.valueDeclaration === request) return true;
+      const initializer = constInitializer(current, checker);
+      if (!initializer) return false;
+      current = unwrap(initializer);
+    } else return false;
+  }
+  return false;
+}
+
+function checkBody(
+  body: Expression,
+  context: SecurityRuleContext,
+  htmlResponse?: ParameterDeclaration,
+  allowContextual = true,
+) {
   const parts = stringParts(body, context.checker);
   if (!parts.hasMarkup) return;
+  let contextual;
   for (const value of parts.values) {
     const traced = context.taint.trace(value, 'html');
-    if (traced)
-      return reportTraced(context, value, ruleId, message.replace('<source>', traced.label), traced, contextualReason);
+    if (!traced) continue;
+    if (htmlResponse && traced.hops === 0 && directRequestValue(value, htmlResponse, context.checker))
+      return reportTraced(context, value, ruleId, message.replace('<source>', traced.label), traced);
+    if (allowContextual) contextual ??= { value, traced };
   }
+  if (contextual)
+    reportTraced(
+      context,
+      contextual.value,
+      ruleId,
+      message.replace('<source>', contextual.traced.label),
+      contextual.traced,
+      contextualReason,
+    );
 }
 
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
-  const rootName = chainRootName(call.expression);
-  if (methodName(call) !== 'send' || !rootName || !responseNames.has(rootName)) return;
-  if (call.arguments[0]) checkBody(call.arguments[0], context);
+  const method = methodName(call);
+  const body = call.arguments[0];
+  if (!body || (method !== 'send' && method !== 'end')) return;
+  const response = expressResponseType(call, context);
+  if (response?.type === 'non-html' || (method === 'end' && response?.type !== 'html')) return;
+  if (!response && !responseNames.has(chainRootName(call.expression) ?? '')) return;
+  checkBody(body, context, response?.type === 'html' ? response.parameter : undefined, method === 'send');
 }
 
 // `ctx.body = '<p>' + ctx.query.name`
