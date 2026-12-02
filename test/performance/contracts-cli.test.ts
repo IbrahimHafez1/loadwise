@@ -9,6 +9,7 @@ import type { FileMap } from '../types/project-files.js';
 import { compareOpenApi } from '../../lib/performance/contracts/openapi.js';
 
 interface ContractsReport {
+  scannedFiles: number;
   findings: Finding[];
   incomplete?: true;
 }
@@ -72,6 +73,263 @@ function contracts(root: string, ...args: string[]) {
 
 const ruleLines = ({ report }: { report: ContractsReport }) =>
   report.findings.map(({ ruleId, file }) => `${ruleId} ${file}`).sort();
+
+test('tRPC contracts compare composed routes and only proven validator changes', (context) => {
+  const entry = `
+    import { initTRPC } from '@trpc/server';
+    import { z } from 'zod';
+    const t = initTRPC.create();
+    const orders = t.router({
+      get: t.procedure.input(z.literal('public')).query(() => null),
+      old: t.procedure.query(() => null),
+      uncertain: t.procedure.input(customValidator()).query(() => null),
+    });
+    export const appRouter = t.mergeRouters(t.router({ orders }), t.router({ ping: t.procedure.query(() => 'ok') }));
+  `;
+  const before = entry.replace("z.literal('public')", 'z.string()');
+  const after = entry.replace('old: t.procedure', 'added: t.procedure');
+  const root = repository(context, { 'router.ts': before }, { 'router.ts': after });
+  const result = contracts(root);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(result.report.findings.map(({ ruleId }) => ruleId).sort(), [
+    'api-removed-operation',
+    'api-type-changed',
+  ]);
+  assert.match(result.report.findings[0].message + result.report.findings[1].message, /orders\.old/);
+  assert.match(result.stderr, /orders\.uncertain.*unknown/);
+});
+
+test('tRPC and Protobuf report removed operations before and after staging file deletions', (context) => {
+  const root = repository(
+    context,
+    {
+      'router.ts':
+        "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); " +
+        'export const appRouter = t.router({ get: t.procedure.query(() => null) });',
+      'service.proto': 'syntax = "proto3"; service Orders { rpc Get (Order) returns (Order); }',
+    },
+    {},
+  );
+  fs.unlinkSync(path.join(root, 'router.ts'));
+  fs.unlinkSync(path.join(root, 'service.proto'));
+  const beforeStaging = contracts(root);
+  assert.equal(beforeStaging.code, 1, beforeStaging.stderr);
+  assert.equal(beforeStaging.report.scannedFiles, 2);
+  assert.deepEqual(ruleLines(beforeStaging), [
+    'api-removed-operation router.ts',
+    'api-removed-operation service.proto',
+  ]);
+  git(root, 'add', '-u');
+  assert.deepEqual(contracts(root), beforeStaging);
+});
+
+test('malformed tRPC and Protobuf files report unavailable evidence without claiming missing operations', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); " +
+    'export const appRouter = t.router({ get: t.procedure.query(() => null) });';
+  const proto = 'syntax = "proto3"; service Orders { rpc Get (Order) returns (Order); }';
+  const root = repository(
+    context,
+    { 'router.ts': router, 'service.proto': proto },
+    {
+      'router.ts': router.replace('{ get: t.procedure.query(() => null) });', '{'),
+      'service.proto': proto.replace('rpc Get (Order) returns (Order); }', ''),
+    },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(result.report.incomplete, true);
+  assert.deepEqual(result.report.findings, []);
+  assert.match(result.stderr, /router\.ts:.*tRPC.*invalid syntax/);
+  assert.match(result.stderr, /Skipped service\.proto: Unclosed block/);
+});
+
+test('Protobuf contracts compare field numbers and RPCs using revision-local imports', (context) => {
+  const service = `syntax = "proto3"; package example; import "types.proto";
+    service Orders { rpc Get (Order) returns (Order); rpc Delete (Order) returns (Order); }`;
+  const before = 'syntax = "proto3"; package example; message Order { string id = 1; string old = 2; }';
+  const after = 'syntax = "proto3"; package example; message Order { int32 id = 1; reserved 2; string added = 3; }';
+  const root = repository(
+    context,
+    { 'service.proto': service, 'types.proto': before },
+    { 'service.proto': service.replace('rpc Delete (Order) returns (Order);', ''), 'types.proto': after },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(ruleLines(result), ['api-removed-operation service.proto', 'api-type-changed types.proto']);
+  fs.unlinkSync(path.join(root, 'types.proto'));
+  const missing = contracts(root);
+  assert.equal(missing.code, 2, missing.stderr);
+  assert.equal(missing.report.incomplete, true);
+  assert.match(missing.stderr, /types\.proto.*unavailable/);
+  assert.deepEqual(ruleLines(missing), ['api-removed-operation service.proto']);
+});
+
+test('malformed Protobuf service members mark incomplete without inventing RPC removals', (context) => {
+  const proto =
+    'syntax = "proto3"; service Orders { ; option deprecated = true; rpc Get (Order) returns (Order) { option deprecated = true; } }';
+  const unaffected = 'syntax = "proto3"; service Health { rpc Check (Status) returns (Status); }';
+  const root = repository(
+    context,
+    { 'service.proto': proto, 'health.proto': unaffected },
+    {
+      'service.proto': proto.replace('rpc Get', 'rpcx Get'),
+      'health.proto': unaffected.replace('rpc Check (Status) returns (Status);', ''),
+    },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(result.report.incomplete, true);
+  assert.match(result.stderr, /service\.proto.*service member/i);
+  assert.deepEqual(ruleLines(result), ['api-removed-operation health.proto']);
+});
+
+test('Protobuf preserves an RPC with the same qualified name moved to a new file', (context) => {
+  const declaration = 'rpc Get (Order) returns (Order);';
+  const root = repository(
+    context,
+    {
+      'old.proto': `syntax = "proto3"; package shop; service Orders { ${declaration} rpc Delete (Order) returns (Order); }`,
+    },
+    {
+      'moved.proto': `syntax = "proto3"; package shop; service Orders { ${declaration} }`,
+      'other.proto': 'syntax = "proto3"; package other; service Orders { rpc Delete (Order) returns (Order); }',
+    },
+  );
+  fs.unlinkSync(path.join(root, 'old.proto'));
+  const result = contracts(root);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(ruleLines(result), ['api-removed-operation old.proto']);
+  assert.match(result.report.findings[0].message, /shop\.Orders\.Delete/);
+  git(root, 'add', '.');
+  assert.deepEqual(contracts(root), result);
+});
+
+test('tRPC distinguishes unavailable router imports from unsupported input validators', (context) => {
+  const t = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const entry =
+    "import { t } from './factory'; import { orders } from './orders'; export const appRouter = t.router({ orders, old: t.procedure.query(() => null), uncertain: t.procedure.input(custom()).query(() => null) });";
+  const orders =
+    "import { t } from './factory'; export const orders = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'factory.ts': t, 'app.ts': entry, 'orders.ts': orders },
+    { 'orders.ts': 'export const orders = {' },
+  );
+  const malformed = contracts(root);
+  assert.equal(malformed.code, 2, malformed.stderr);
+  assert.equal(malformed.report.incomplete, true);
+  assert.match(malformed.stderr, /app\.ts:.*orders\.ts.*invalid syntax/);
+  fs.unlinkSync(path.join(root, 'orders.ts'));
+  write(root, 'app.ts', entry.replace('old: t.procedure.query(() => null), ', ''));
+  const missing = contracts(root);
+  assert.equal(missing.code, 2, missing.stderr);
+  assert.equal(missing.report.incomplete, true);
+  assert.match(missing.stderr, /app\.ts:.*orders.*unavailable/);
+  assert.ok(
+    missing.report.findings.some(({ file, message }) => file === 'app.ts' && message.includes('appRouter.old')),
+  );
+});
+
+test('tRPC withholds uncertain runtime wildcard removals but recognizes type-only forwarding', (context) => {
+  const route =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const appRouter = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'router.ts': route },
+    { 'router.ts': "export * from './routes';", 'routes.ts': route },
+  );
+  const wildcard = contracts(root);
+  assert.equal(wildcard.code, 0, wildcard.stderr);
+  assert.equal(wildcard.report.incomplete, undefined);
+  assert.deepEqual(wildcard.report.findings, []);
+  assert.match(wildcard.stderr, /appRouter router composition is unknown/);
+  write(root, 'router.ts', "export type * from './routes';");
+  const typeOnly = contracts(root);
+  assert.equal(typeOnly.code, 1, typeOnly.stderr);
+  assert.deepEqual(ruleLines(typeOnly), ['api-removed-operation router.ts']);
+});
+
+test('tRPC ignores unrelated TypeScript parse errors and missing non-router bindings', (context) => {
+  const route =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const appRouter = t.router({ get: t.procedure.query(() => null) });";
+  const withUnrelatedBinding = "import { config } from './missing-config'; export const settings = config;" + route;
+  const root = repository(
+    context,
+    { 'router.ts': withUnrelatedBinding, 'other.ts': 'export const unrelatedRouter = {};' },
+    {
+      'router.ts': withUnrelatedBinding.replace('() => null', "() => 'ok'"),
+      'other.ts': 'export const unrelatedRouter = {',
+    },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.report.incomplete, undefined);
+  assert.deepEqual(result.report.findings, []);
+});
+
+test('tRPC reads changed router imports and suppresses uncertain removals in dynamic composition', (context) => {
+  const setup = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const entry =
+    "import { t } from './trpc'; import { orders } from './orders'; export const appRouter = t.router({ orders });";
+  const oldChild =
+    "import { t } from './trpc'; export const orders = t.router({ old: t.procedure.query(() => null) });";
+  const newChild = oldChild.replace('old:', 'replacement:');
+  const root = repository(
+    context,
+    { 'trpc.ts': setup, 'app.ts': entry, 'orders.ts': oldChild },
+    { 'orders.ts': newChild },
+  );
+  assert.ok(
+    contracts(root).report.findings.some(({ file, message }) => file === 'app.ts' && message.includes('orders.old')),
+  );
+  write(root, 'app.ts', entry.replace('t.router({ orders })', 't.router({ ...dynamicRoutes })'));
+  const uncertain = contracts(root);
+  assert.equal(
+    uncertain.report.findings.some(({ file }) => file === 'app.ts'),
+    false,
+  );
+  assert.match(uncertain.stderr, /appRouter router composition is unknown/);
+});
+
+test('tRPC identifies newly required Zod object fields and allows additive optional fields', (context) => {
+  const entry = `
+    import { initTRPC } from '@trpc/server';
+    import { z } from 'zod';
+    const t = initTRPC.create();
+    export const appRouter = t.router({
+      before: t.procedure.input(z.object({ name: z.string() })).query(() => null),
+      optional: t.procedure.input(z.object({ name: z.string() })).query(() => null),
+    });
+  `;
+  const after = entry
+    .replace('{ name: z.string() }', '{ name: z.string(), age: z.number() }')
+    .replace(
+      'optional: t.procedure.input(z.object({ name: z.string() }))',
+      'optional: t.procedure.input(z.object({ name: z.string(), age: z.number().optional() }))',
+    );
+  const repo = repository(context, { 'trpc.ts': entry }, { 'trpc.ts': after });
+  const result = contracts(repo);
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(result.report.findings.length, 1);
+  assert.match(result.report.findings[0].message, /appRouter\.before/);
+});
+
+test('Protobuf uses imported wire types on both sides of an unchanged message', (context) => {
+  const contract = 'syntax = "proto3"; package example; import "detail.proto"; message Envelope { Detail detail = 1; }';
+  const oldDetail = 'syntax = "proto3"; package example; enum Detail { UNKNOWN = 0; }';
+  const newDetail = 'syntax = "proto3"; package example; message Detail { string value = 1; }';
+  const root = repository(
+    context,
+    { 'envelope.proto': contract, 'detail.proto': oldDetail },
+    { 'detail.proto': newDetail },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(ruleLines(result), ['api-type-changed envelope.proto']);
+  assert.equal(result.report.scannedFiles, 2);
+  assert.match(result.report.findings[0].message, /varint.*length-delimited/);
+});
 
 function openApi(overrides = {}) {
   return JSON.stringify(

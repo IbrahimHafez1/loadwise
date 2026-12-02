@@ -15,6 +15,8 @@ import {
   readOpenApiAtBase,
 } from './git-files.js';
 import { compareOpenApi } from './openapi.js';
+import { compareProtobuf, protobufRpcNames } from './protobuf.js';
+import { compareTrpc } from './trpc.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
 import { findProjectRoot } from '../schema/context.js';
@@ -70,7 +72,7 @@ const usage = `Usage:
   loadwise rel contracts [--changed-since <git-ref>] [--json] [--min-impact <level>] [--ignore <rule-id>] [--workspace <name|path>] [--loadwise-config <file>]
 
 Compares the working tree with the merge base of <git-ref> (default HEAD) and flags changes that break API clients:
-  OpenAPI/Swagger JSON documents, GraphQL SDL files, and NestJS controller @Body and return classes.
+  OpenAPI/Swagger JSON, GraphQL SDL, Protobuf, statically composed tRPC routers, and NestJS controller @Body and return classes.
 Removed or required-now inputs behind a version bump (a new /v2 next to a kept /v1) are not flagged.
 Reads files and git history only; never uses the network.
 Exit codes: 0 no breaking changes, 1 breaking changes found, 2 incomplete comparison or invalid input/configuration.`;
@@ -139,7 +141,7 @@ function readProjectDocument(root: string, file: string) {
 }
 
 // Cache small dependency snapshots across entry comparisons without retaining the entire project.
-function cacheOpenApiReads(read: (side: ContractSide, file: string) => string | null) {
+function cacheContractReads(read: (side: ContractSide, file: string) => string | null) {
   const documents = { old: new Map<string, string | null>(), new: new Map<string, string | null>() };
   const maxCachedCharacters = 4 * 1024 * 1024;
   const maxFilesPerSide = 256;
@@ -160,7 +162,7 @@ function cacheOpenApiReads(read: (side: ContractSide, file: string) => string | 
 
 function openApiFindings(context: ContractContext, projectFiles: Set<string>, inScope: (file: string) => boolean) {
   const root = fs.realpathSync.native(context.cwd);
-  const readDependency = cacheOpenApiReads((side, file) =>
+  const readDependency = cacheContractReads((side, file) =>
     side === 'old'
       ? readOpenApiAtBase(context.base, file, context.cwd)
       : projectFiles.has(file)
@@ -307,6 +309,128 @@ function controllerFindings(context: ContractContext, controllerFiles: string[])
   );
 }
 
+function readProjectFile(context: ContractContext, side: ContractSide, file: string): string | null {
+  const segments = file.toLowerCase().split('/');
+  if (path.win32.isAbsolute(file) || file.includes('\\') || segments[0] === '..' || segments.includes('.git'))
+    return null;
+  if (insideNodeModules(file)) return null;
+  if (side === 'old') return readAtBase(context.base, file, context.cwd);
+  try {
+    const absolute = fs.realpathSync(path.join(context.cwd, file));
+    const relative = path.relative(fs.realpathSync(context.cwd), absolute);
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+      return null;
+    return fs.statSync(absolute).isFile() ? fs.readFileSync(absolute, 'utf8') : null;
+  } catch {
+    return null;
+  }
+}
+
+function changedContractFile(context: ContractContext, file: string): boolean {
+  return context.changed.has(file) || context.deleted.has(file);
+}
+
+function movedProtobufRpcs(
+  context: ContractContext,
+  files: readonly string[],
+  read: ReturnType<typeof cacheContractReads>,
+  unavailable: (file: string, error: unknown) => void,
+) {
+  const names = new Set<string>();
+  if (!files.some((file) => context.deleted.has(file))) return names;
+  for (const file of files) {
+    if (!context.changed.has(file) || read('old', file) !== null) continue;
+    const source = read('new', file);
+    if (source === null) continue;
+    try {
+      for (const name of protobufRpcNames(source)) names.add(name);
+    } catch (error) {
+      unavailable(file, error);
+    }
+  }
+  return names;
+}
+
+function protobufFindings(context: ContractContext, files: string[], scanned: Set<string>) {
+  const read = cacheContractReads((side, file) => readProjectFile(context, side, file));
+  let incomplete = false;
+  const unavailable = (file: string, error: unknown) => {
+    incomplete = true;
+    console.error(terminalSafe(`Skipped ${file}: ${error instanceof Error ? error.message : String(error)}`));
+  };
+  const movedRpcs = movedProtobufRpcs(context, files, read, unavailable);
+  const findings = files.flatMap((file) => {
+    const oldText = read('old', file);
+    if (oldText === null) return [];
+    const newText = context.deleted.has(file) ? '' : read('new', file);
+    if (newText === null) {
+      if (context.changed.has(file)) unavailable(file, 'Protobuf source is unavailable.');
+      return [];
+    }
+    let affected = changedContractFile(context, file);
+    try {
+      const compared = compareProtobuf(
+        oldText,
+        newText,
+        file,
+        (side, dependency) => {
+          affected ||= changedContractFile(context, dependency);
+          return read(side, dependency);
+        },
+        context.deleted.has(file) ? movedRpcs : undefined,
+      );
+      if (!affected) return [];
+      scanned.add(file);
+      incomplete ||= compared.unavailable.length > 0;
+      for (const missing of compared.unavailable)
+        console.error(terminalSafe(`Protobuf import ${missing} is unavailable for comparison in ${file}.`));
+      return compared.findings.map((finding) => ({ ...finding, file }));
+    } catch (error) {
+      if (affected) unavailable(file, error);
+      return [];
+    }
+  });
+  return { findings, incomplete };
+}
+
+function trpcFindings(context: ContractContext, files: string[], scanned: Set<string>) {
+  // A shared router factory can be read from Git for multiple entry files.
+  const read = cacheContractReads((side, file) => readProjectFile(context, side, file));
+  let incomplete = false;
+  const findings = files.flatMap((file) => {
+    const deleted = context.deleted.has(file);
+    const newText = deleted ? '' : read('new', file);
+    if (newText !== null && !deleted && !context.changed.has(file) && !/router/i.test(newText)) return [];
+    const oldText = read('old', file);
+    if (oldText === null || !/router/i.test(oldText)) return [];
+    if (newText === null) {
+      if (context.changed.has(file)) {
+        incomplete = true;
+        console.error(terminalSafe(`${file}: tRPC router source is unavailable.`));
+      }
+      return [];
+    }
+    const dependencies = new Set([file]);
+    const compared = compareTrpc(oldText, newText, file, (side, fromFile, specifier) => {
+      const joined = path.posix.join(path.posix.dirname(fromFile), specifier).replace(/\.[cm]?[jt]s$/, '');
+      const candidates = [`${joined}.ts`, `${joined}/index.ts`];
+      for (const candidate of candidates) {
+        dependencies.add(candidate);
+        const text = read(side, candidate);
+        if (text !== null) return { text, file: candidate };
+      }
+      return null;
+    });
+    if (![...dependencies].some((candidate) => changedContractFile(context, candidate))) return [];
+    scanned.add(file);
+    incomplete ||= compared.incomplete.length > 0;
+    for (const reason of [...compared.incomplete, ...compared.unknown])
+      console.error(terminalSafe(`${file}: ${reason}`));
+    return compared.findings.map((finding) => ({ ...finding, file }));
+  });
+  return { findings, incomplete };
+}
+
 // `side` says which version the finding's line belongs to; removals point at the base version.
 function describe({ side, ...finding }: ContractFinding & { file: string }, ref: string) {
   const where = side === 'old' ? ` (removed; line ${finding.line} is in the version at ${ref})` : '';
@@ -329,11 +453,22 @@ function checkContracts({
     ? [...projectFiles].filter((file) => file.endsWith('.ts') && inScope(file) && fs.existsSync(path.join(cwd, file)))
     : [];
   const controllers = files.filter((file) => file.endsWith('.controller.ts'));
+  const selected = [...documents, ...[...deleted].filter(inScope)];
+  const formatFiles = new Set([...projectFiles, ...deleted]);
+  const byFormat = (extension: string) =>
+    selected.some((file) => file.endsWith(extension))
+      ? [...formatFiles].filter((file) => file.endsWith(extension) && inScope(file))
+      : [];
+  const comparedFormats = new Set<string>();
   context.forbidsUnknownInput = controllers.length > 0 && projectForbidsUnknownInput(context, files);
+  const trpc = trpcFindings(context, byFormat('.ts'), comparedFormats);
+  const protobuf = protobufFindings(context, byFormat('.proto'), comparedFormats);
   const findings = [
     ...openApi.findings,
     ...documents.flatMap((file) => documentFindings(context, file)),
     ...controllerFindings(context, controllers),
+    ...trpc.findings,
+    ...protobuf.findings,
   ];
   const root = findProjectRoot(cwd);
   const located = findings.map((finding) => describe({ ...finding, file: path.join(cwd, finding.file) }, ref));
@@ -344,10 +479,11 @@ function checkContracts({
       .split(path.sep)
       .join('/'),
   }));
+  for (const file of [...documents, ...controllers]) comparedFormats.delete(file);
   return {
-    scannedFiles: documents.length + openApi.compared + controllers.length,
+    scannedFiles: documents.length + openApi.compared + controllers.length + comparedFormats.size,
     findings: result,
-    ...(openApi.incomplete && { incomplete: true }),
+    ...((openApi.incomplete || trpc.incomplete || protobuf.incomplete) && { incomplete: true }),
   };
 }
 

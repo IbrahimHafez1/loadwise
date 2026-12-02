@@ -1,0 +1,326 @@
+import ts from 'typescript';
+import type { ContractFinding, ContractSide, ModuleReader } from '../types/contract-findings.js';
+
+type ObjectField = { value: Validator; optional: boolean };
+type Validator = { type: string; literal?: string; minimum?: number; fields?: Map<string, ObjectField> };
+type Procedure = { node: ts.Node; kind: string; input: Validator | null | undefined };
+type Inventory = { procedures: Map<string, Procedure>; unknown: string[] };
+type NamedExpression = { expression: ts.Expression; scope: Scope };
+type Binding = { module: string; name: string };
+
+interface Scope {
+  source: ts.SourceFile;
+  values: Map<string, ts.Expression>;
+  exported: Map<string, string | null>;
+  imports: Map<string, Binding>;
+  runtimeWildcard: boolean;
+}
+
+function location(node: ts.Node) {
+  const { line, character } = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
+  return { line: line + 1, column: character + 1 };
+}
+
+function collectExports(statement: ts.ExportDeclaration, exported: Scope['exported']): boolean {
+  if (statement.isTypeOnly) return false;
+  if (!statement.exportClause) return !!statement.moduleSpecifier;
+  if (ts.isNamedExports(statement.exportClause)) {
+    for (const item of statement.exportClause.elements) {
+      if (item.isTypeOnly) continue;
+      exported.set(item.name.text, statement.moduleSpecifier ? null : (item.propertyName ?? item.name).text);
+    }
+  }
+  return false;
+}
+
+function parseScope(file: string, text: string): Scope {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const values = new Map<string, ts.Expression>();
+  const exported = new Map<string, string | null>();
+  const imports = new Map<string, Binding>();
+  let runtimeWildcard = false;
+  for (const statement of source.statements) {
+    if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const) !== 0) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
+        values.set(declaration.name.text, declaration.initializer);
+        if (statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword))
+          exported.set(declaration.name.text, declaration.name.text);
+      }
+    }
+    if (ts.isExportDeclaration(statement) && collectExports(statement, exported)) runtimeWildcard = true;
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    const clause = statement.importClause;
+    if (clause?.isTypeOnly || !clause?.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
+    for (const item of clause.namedBindings.elements) {
+      if (!item.isTypeOnly)
+        imports.set(item.name.text, {
+          module: statement.moduleSpecifier.text,
+          name: (item.propertyName ?? item.name).text,
+        });
+    }
+  }
+  return { source, values, exported, imports, runtimeWildcard };
+}
+
+function method(
+  expression: ts.Expression,
+): { name: string; receiver: ts.Expression; args: readonly ts.Expression[] } | undefined {
+  if (!ts.isCallExpression(expression) || !ts.isPropertyAccessExpression(expression.expression)) return;
+  const { name, expression: receiver } = expression.expression;
+  return { name: name.text, receiver, args: expression.arguments };
+}
+
+function imported(scope: Scope, expression: ts.Expression, module: string, name: string): boolean {
+  if (!ts.isIdentifier(expression)) return false;
+  const binding = scope.imports.get(expression.text);
+  return binding?.module === module && binding.name === name;
+}
+
+function initialized(value: NamedExpression, lookup: Lookup): boolean {
+  const resolved = resolve(value, lookup);
+  if (!resolved) return false;
+  const call = method(resolved.expression);
+  if (call?.name !== 'create') return false;
+  const chain = method(call.receiver);
+  const init = chain?.name === 'context' ? chain.receiver : call.receiver;
+  return imported(resolved.scope, init, '@trpc/server', 'initTRPC');
+}
+
+function objectValidator(scope: Scope, expression: ts.Expression): Validator | undefined {
+  if (!ts.isObjectLiteralExpression(expression)) return;
+  const fields = new Map<string, ObjectField>();
+  for (const property of expression.properties) {
+    if (
+      !ts.isPropertyAssignment(property) ||
+      !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ||
+      fields.has(property.name.text)
+    )
+      return;
+    const call = method(property.initializer);
+    const optional = call?.name === 'optional' && call.args.length === 0;
+    const value = validator(scope, optional ? call.receiver : property.initializer);
+    if (!value) return;
+    fields.set(property.name.text, { value, optional });
+  }
+  return { type: 'object', fields };
+}
+
+function validator(scope: Scope, expression: ts.Expression): Validator | undefined {
+  const call = method(expression);
+  if (!call) return;
+  const { name, receiver, args } = call;
+  if (imported(scope, receiver, 'zod', 'z')) {
+    if (['string', 'number', 'boolean'].includes(name) && args.length === 0) return { type: name };
+    if (name === 'object' && args.length === 1) return objectValidator(scope, args[0]);
+    const literal = args[0];
+    if (name === 'literal' && args.length === 1) {
+      if (ts.isStringLiteral(literal)) return { type: 'string', literal: literal.text };
+      if (ts.isNumericLiteral(literal)) return { type: 'number', literal: literal.text };
+      if (literal.kind === ts.SyntaxKind.TrueKeyword || literal.kind === ts.SyntaxKind.FalseKeyword)
+        return { type: 'boolean', literal: literal.getText() };
+    }
+  }
+  if (name === 'min' && args.length === 1 && ts.isNumericLiteral(args[0])) {
+    const base = validator(scope, receiver);
+    const minimum = Math.ceil(Number(args[0].text));
+    if (base?.type === 'string' && base.literal === undefined && Number.isSafeInteger(minimum))
+      return { ...base, minimum: Math.max(base.minimum ?? 0, minimum) };
+  }
+}
+
+function sourceModules(side: ContractSide, read: ModuleReader, incomplete: Set<string>) {
+  const modules = new Map<string, Scope>();
+  return (scope: Scope, identifier: string): NamedExpression | undefined => {
+    const expression = scope.values.get(identifier);
+    if (expression) return { scope, expression };
+    const binding = scope.imports.get(identifier);
+    if (!binding?.module.startsWith('.')) return;
+    const module = read(side, scope.source.fileName, binding.module);
+    if (!module) {
+      incomplete.add(`tRPC module ${binding.module} from ${scope.source.fileName} is unavailable.`);
+      return;
+    }
+    const importedScope = modules.get(module.file) ?? parseScope(module.file, module.text);
+    modules.set(module.file, importedScope);
+    if (importedScope.source.parseDiagnostics?.length) {
+      incomplete.add(`tRPC module ${module.file} has invalid syntax.`);
+      return;
+    }
+    const localName = importedScope.exported.get(binding.name);
+    const exported = localName && importedScope.values.get(localName);
+    if (exported) return { scope: importedScope, expression: exported };
+  };
+}
+
+type Lookup = ReturnType<typeof sourceModules>;
+
+function resolve(value: NamedExpression, lookup: Lookup): NamedExpression | undefined {
+  const seen = new Set<string>();
+  while (ts.isIdentifier(value.expression)) {
+    const name = value.expression.text;
+    const key = value.scope.source.fileName + '\0' + name;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const binding = lookup(value.scope, name);
+    if (!binding) return;
+    value = binding;
+  }
+  return value;
+}
+
+function factory(value: NamedExpression, lookup: Lookup): string | undefined {
+  const resolved = resolve(value, lookup);
+  if (!resolved || !ts.isPropertyAccessExpression(resolved.expression)) return;
+  if (initialized({ ...resolved, expression: resolved.expression.expression }, lookup))
+    return resolved.expression.name.text;
+}
+
+function procedure(value: NamedExpression, lookup: Lookup): Procedure | undefined {
+  const end = method(value.expression);
+  if (!end || !['query', 'mutation', 'subscription'].includes(end.name)) return;
+  const input = method(end.receiver);
+  if (input?.name === 'input' && factory({ ...value, expression: input.receiver }, lookup) === 'procedure')
+    return {
+      node: value.expression,
+      kind: end.name,
+      input: input.args.length === 1 ? validator(value.scope, input.args[0]) : undefined,
+    };
+  if (factory({ ...value, expression: end.receiver }, lookup) === 'procedure')
+    return { node: value.expression, kind: end.name, input: null };
+}
+
+function inventory(root: NamedExpression, lookup: Lookup): Inventory | undefined {
+  const procedures = new Map<string, Procedure>();
+  const unknown: string[] = [];
+  const active = new Set<ts.Expression>();
+  function walk(value: NamedExpression, prefix: string): boolean {
+    const resolved = resolve(value, lookup);
+    if (!resolved || active.has(resolved.expression)) return false;
+    const { expression } = resolved;
+    const call = ts.isCallExpression(expression) && expression;
+    const maker = call && factory({ ...resolved, expression: call.expression }, lookup);
+    if (call && (maker === 'router' || maker === 'mergeRouters')) {
+      active.add(expression);
+      if (maker === 'mergeRouters') {
+        for (const argument of call.arguments) {
+          if (!walk({ ...resolved, expression: argument }, prefix)) unknown.push(prefix);
+        }
+      } else {
+        const members = call.arguments[0];
+        if (!members || call.arguments.length !== 1 || !ts.isObjectLiteralExpression(members)) unknown.push(prefix);
+        else {
+          for (const member of members.properties) {
+            if (
+              !(ts.isPropertyAssignment(member) || ts.isShorthandPropertyAssignment(member)) ||
+              !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
+            ) {
+              unknown.push(prefix);
+              continue;
+            }
+            const name = prefix ? prefix + '.' + member.name.text : member.name.text;
+            const child = ts.isPropertyAssignment(member) ? member.initializer : member.name;
+            if (!walk({ ...resolved, expression: child }, name)) unknown.push(name);
+          }
+        }
+      }
+      active.delete(expression);
+      return true;
+    }
+    const leaf = prefix && procedure(resolved, lookup);
+    if (!leaf) return false;
+    if (procedures.has(prefix)) unknown.push(prefix);
+    procedures.set(prefix, leaf);
+    return true;
+  }
+  if (walk(root, '')) return { procedures, unknown };
+}
+
+function narrows(previous: Validator, replacement: Validator): boolean {
+  if (previous.type !== replacement.type) return true;
+  if (previous.fields && replacement.fields) {
+    for (const [name, field] of replacement.fields) {
+      const existing = previous.fields.get(name);
+      if (!field.optional && (!existing || existing.optional)) return true;
+      if (existing && narrows(existing.value, field.value)) return true;
+    }
+  }
+  if (replacement.literal !== undefined) return previous.literal !== replacement.literal;
+  if (previous.literal !== undefined) return previous.literal.length < (replacement.minimum ?? 0);
+  return (replacement.minimum ?? 0) > (previous.minimum ?? 0);
+}
+
+function hasRouterEvidence(scope: Scope, lookup: Lookup): boolean {
+  if ([...scope.imports.values()].some(({ module, name }) => module === '@trpc/server' && name === 'initTRPC'))
+    return true;
+  if (scope.source.parseDiagnostics?.length) return false;
+  for (const name of scope.exported.values()) {
+    const expression = name && scope.values.get(name);
+    if (expression && inventory({ scope, expression }, lookup)) return true;
+  }
+  return false;
+}
+
+export function compareTrpc(oldText: string, newText: string, file: string, read: ModuleReader) {
+  const before = parseScope(file, oldText);
+  const after = parseScope(file, newText);
+  const incomplete = new Set<string>();
+  const unavailable = new Set<string>();
+  const oldLookup = sourceModules('old', read, unavailable);
+  const newLookup = sourceModules('new', read, unavailable);
+  if (before.source.parseDiagnostics?.length || after.source.parseDiagnostics?.length) {
+    const isRouter = hasRouterEvidence(before, oldLookup) || hasRouterEvidence(after, newLookup);
+    return { findings: [], unknown: [], incomplete: isRouter ? ['tRPC router source has invalid syntax.'] : [] };
+  }
+  const findings: ContractFinding[] = [];
+  const unknown: string[] = [];
+  for (const [name, oldName] of before.exported) {
+    const oldRoot = oldName && before.values.get(oldName);
+    if (!oldRoot) continue;
+    unavailable.clear();
+    const previous = inventory({ scope: before, expression: oldRoot }, oldLookup);
+    if (!previous && !unavailable.size) continue;
+    const newName = after.exported.get(name);
+    const newRoot = newName && after.values.get(newName);
+    const next = newRoot ? inventory({ scope: after, expression: newRoot }, newLookup) : undefined;
+    if (previous || next) unavailable.forEach((reason) => incomplete.add(reason));
+    if (!previous) continue;
+    if (!next && (after.exported.has(name) || after.runtimeWildcard)) {
+      unknown.push(`${name} router composition is unknown.`);
+      continue;
+    }
+    const unknownPaths = [...new Set([...previous.unknown, ...(next?.unknown ?? [])])];
+    for (const route of unknownPaths) unknown.push(`${name}${route ? '.' + route : ''} router composition is unknown.`);
+    for (const [route, oldProcedure] of previous.procedures) {
+      if (unknownPaths.some((prefix) => !prefix || route === prefix || route.startsWith(prefix + '.'))) continue;
+      const replacement = next?.procedures.get(route);
+      if (!replacement) {
+        findings.push({
+          ...location(oldProcedure.node.getSourceFile() === before.source ? oldProcedure.node : oldRoot),
+          ruleId: 'api-removed-operation',
+          side: 'old',
+          message: `tRPC procedure ${name}.${route} was removed.`,
+        });
+        continue;
+      }
+      if (oldProcedure.kind !== replacement.kind) {
+        findings.push({
+          ...location(replacement.node.getSourceFile() === after.source ? replacement.node : newRoot || oldRoot),
+          ruleId: 'api-type-changed',
+          side: 'new',
+          message: `tRPC procedure ${name}.${route} changed from ${oldProcedure.kind} to ${replacement.kind}.`,
+        });
+      } else if (oldProcedure.input === undefined || replacement.input === undefined) {
+        unknown.push(`${name}.${route} input validator is unknown.`);
+      } else if (replacement.input && (!oldProcedure.input || narrows(oldProcedure.input, replacement.input))) {
+        findings.push({
+          ...location(replacement.node.getSourceFile() === after.source ? replacement.node : newRoot || oldRoot),
+          ruleId: oldProcedure.input ? 'api-type-changed' : 'api-required-input',
+          side: 'new',
+          message: `tRPC procedure ${name}.${route} accepts a narrower input.`,
+        });
+      }
+    }
+  }
+  return { findings, unknown, incomplete: [...incomplete] };
+}
