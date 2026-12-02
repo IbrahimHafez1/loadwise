@@ -30,7 +30,15 @@ const launcher = [
 
 function scanFixture(
   context: TestContext,
-  { main = launcher, tool = generator, extra = {}, privatePackage = true, explicit = false, engine = 'js' } = {},
+  {
+    main = launcher,
+    tool = generator,
+    extra = {},
+    privatePackage = true,
+    explicit = false,
+    discover = false,
+    engine = 'js',
+  } = {},
 ) {
   const root = tempDirectory(context, 'loadwise-fs-tooling-test-');
   const manifest = { private: privatePackage, scripts: { schema: 'cross-env GENERATE_GQL_SCHEMA=true node main.js' } };
@@ -45,7 +53,7 @@ function scanFixture(
     ...extra,
   };
   for (const [name, contents] of Object.entries(files)) fs.writeFileSync(path.join(root, name), contents);
-  const input = explicit ? ['main.ts', 'schema.ts'] : ['-p', 'tsconfig.json'];
+  const input = explicit ? ['main.ts', 'schema.ts'] : discover ? [] : ['-p', 'tsconfig.json'];
   const run = spawnSync(
     process.execPath,
     [bin, 'perf', '--engine', engine, ...input, '--json', '--include-contextual'],
@@ -75,6 +83,17 @@ test('the native engine classifies the same full-project schema fixture', (conte
   const findings = scanFixture(context, { engine: 'native' });
   assert.equal(findings.length, 1);
   assert.match(reasonOf(findings[0]), /schema-generation branch/);
+  const extra = {
+    'companion.js': 'export const marker = true;',
+    'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
+  };
+  for (const engine of ['native', 'js']) {
+    const findings = scanFixture(context, { engine, extra, discover: true });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].file, 'schema.ts');
+    assert.equal(findings[0].line, 4);
+    assert.match(reasonOf(findings[0]), /schema-generation branch/);
+  }
 });
 
 test('partial input and public packages retain visible filesystem findings', (context) => {

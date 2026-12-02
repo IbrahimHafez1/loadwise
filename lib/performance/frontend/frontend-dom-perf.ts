@@ -379,10 +379,15 @@ function heavyBarrelOf(moduleName: string, clause: ImportClause): HeavyBarrel | 
     return isNamespace ? { advice: FONTAWESOME_NAMESPACE_ADVICE } : undefined;
   }
   if (moduleName === MUI_ICONS_ROOT) {
-    return isNamedOnly ? { advice: MUI_ICONS_ADVICE, reason: MUI_ICONS_NAMED_REASON } : undefined;
+    if (isNamedOnly) return { advice: MUI_ICONS_ADVICE, reason: MUI_ICONS_NAMED_REASON };
+    return clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)
+      ? { advice: MUI_ICONS_ADVICE }
+      : undefined;
   }
   const advice = HEAVY_CLIENT_BARRELS.get(moduleName);
-  return advice === undefined ? undefined : { advice, reason: isNamedOnly ? LODASH_NAMED_REASON : undefined };
+  return advice === undefined
+    ? undefined
+    : { advice, reason: moduleName === 'lodash' && isNamedOnly ? LODASH_NAMED_REASON : undefined };
 }
 
 function checkHeavyBarrelImport(node: ImportDeclaration, context: PerformanceRuleContext): void {

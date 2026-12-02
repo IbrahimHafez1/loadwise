@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-A locking statement with no `lock_timeout`.
+The first locking statement in a migration without a known positive `lock_timeout`. A session setting can survive a commit. A transaction-local setting expires at the end of its transaction. Zero disables the timeout, and a reset restores the configured default.
 
 ## Configuration
 

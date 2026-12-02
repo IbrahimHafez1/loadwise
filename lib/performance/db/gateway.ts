@@ -113,7 +113,9 @@ function createGateway(adapter: RelationalAdapter, options: GatewayOptions = {})
       interrupted = true;
       rollbackOrDestroy(rollbackStatement)
         .then(() => destroy())
-        .catch(() => {})
+        .catch(() => {
+          // The session is being torn down on interrupt, so a failed destroy has nowhere to be reported.
+        })
         .finally(() => exit(interruptExitCode));
     };
     signals.on('SIGINT', onInterrupt);

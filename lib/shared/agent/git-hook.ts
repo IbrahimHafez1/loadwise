@@ -43,6 +43,10 @@ function shellDoubleQuote(text: string) {
   return '"' + text.replaceAll(/[\\"$`]/g, '\\$&') + '"';
 }
 
+function shellDirectoryTarget(projectPath: string): string {
+  return projectPath.startsWith('-') ? './' + projectPath : projectPath;
+}
+
 // The hook runs under sh, which needs forward slashes even on Windows.
 function projectPathFromGitRoot(gitRoot: string, projectRoot: string): string {
   return path.relative(gitRoot, projectRoot).split(path.sep).join('/') || '.';
@@ -51,10 +55,18 @@ function projectPathFromGitRoot(gitRoot: string, projectRoot: string): string {
 // The block never calls `exit 0`: other tools' blocks may follow it in the same hook.
 function hookBlock(mode: HookMode, projectPath: string): string {
   const onFindings = mode === 'block' ? '|| exit 1' : '|| true';
+  const rootBinary =
+    projectPath === '.'
+      ? undefined
+      : `${projectPath
+          .split('/')
+          .map(() => '..')
+          .join('/')}/${binary}`;
   return [
     blockStart,
-    `( cd ${shellDoubleQuote(projectPath)} && if [ -x ${binary} ]; then`,
+    `( cd ${shellDoubleQuote(shellDirectoryTarget(projectPath))} && if [ -x ${binary} ]; then`,
     `    ${checkCommand} ${onFindings}`,
+    ...(rootBinary ? [`  elif [ -x ${rootBinary} ]; then`, `    ${rootBinary} check --staged ${onFindings}`] : []),
     `  else echo "${toolName}: not installed here, skipped"; fi )` + (mode === 'block' ? ' || exit 1' : ''),
     blockEnd,
   ].join('\n');
@@ -111,7 +123,8 @@ function lefthookInstructions(configName: string, mode: HookMode, projectPath: s
   return [
     `${configName} found, so it was not edited. Add this under pre-commit.commands:`,
     `  ${toolName}:`,
-    `    run: cd ${shellDoubleQuote(projectPath)} && ${checkCommand}` + (mode === 'block' ? '' : ' || true'),
+    `    run: cd ${shellDoubleQuote(shellDirectoryTarget(projectPath))} && ${checkCommand}` +
+      (mode === 'block' ? '' : ' || true'),
   ].join('\n');
 }
 
@@ -149,14 +162,14 @@ function isHookMode(mode: string): mode is HookMode {
 
 function installHook(projectRoot: string, mode: string): HookInstallResult {
   if (!isHookMode(mode)) throw new Error('--hook must be block, warn or off.');
-  const gitRoot = path.resolve(gitOutput(projectRoot, ['rev-parse', '--show-toplevel']));
-  const projectPath = projectPathFromGitRoot(gitRoot, projectRoot);
+  const resolvedProject = realTarget(path.resolve(projectRoot));
+  const gitRoot = realTarget(gitOutput(resolvedProject, ['rev-parse', '--show-toplevel']));
+  const projectPath = projectPathFromGitRoot(gitRoot, resolvedProject);
   const lefthookName = lefthookFiles.find((name) => fs.existsSync(path.join(gitRoot, name)));
   if (mode !== 'off' && lefthookName) return { message: lefthookInstructions(lefthookName, mode, projectPath) };
   const filename = hookFilename(gitRoot);
-  const resolvedRoot = realTarget(gitRoot);
   const resolvedHook = realTarget(filename);
-  const relHook = path.relative(resolvedRoot, resolvedHook);
+  const relHook = path.relative(gitRoot, resolvedHook);
   if (!relHook || relHook === '..' || relHook.startsWith('..' + path.sep) || path.isAbsolute(relHook)) {
     throw new Error(`Refusing to write git hook outside repository root: ${filename}`);
   }
