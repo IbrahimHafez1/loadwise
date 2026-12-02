@@ -237,6 +237,30 @@ test('editing a gitignored loadwise.config.json misses the cache', async (contex
   assert.deepEqual(delta(before), { hits: 0, misses: 1, bypasses: 0 });
 });
 
+test('changing an external inherited policy invalidates implicit and explicit config cache entries', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const policyRoot = createTempDirectory('loadwise-parent-policy-', path.dirname(root));
+  context.after(() => removeTempDirectory(policyRoot));
+  const parent = path.join(policyRoot, 'shared.json');
+  const child = JSON.stringify({ extends: path.relative(root, parent) });
+  fs.writeFileSync(path.join(root, 'loadwise.config.json'), child);
+  fs.writeFileSync(path.join(root, 'selected.json'), child);
+  fs.writeFileSync(parent, '{"checkers":["perf"]}');
+  let executions = 0;
+  const implicit = ['perf', '--json'];
+  const explicit = ['perf', '--json', '--loadwise-config', 'selected.json'];
+  const run = (args: string[]) =>
+    cachedRun(args, root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run(implicit)).stdout, '1');
+  assert.equal((await run(explicit)).stdout, '2');
+  assert.equal((await run(implicit)).stdout, '1');
+  assert.equal((await run(explicit)).stdout, '2');
+  fs.writeFileSync(parent, '{"checkers":["rel"]}');
+  assert.equal((await run(implicit)).stdout, '3');
+  assert.equal((await run(explicit)).stdout, '4');
+});
+
 test('an explicitly named config outside the repository still invalidates the scan', async (context) => {
   isolateCache(context);
   const root = project(context);

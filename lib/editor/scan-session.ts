@@ -45,6 +45,7 @@ export interface ScanSessionOptions {
   settings(): LoadwiseSettings;
   log(text: string): void;
   logError(text: string): void;
+  onPolicyFiles?(files: readonly string[]): void;
   /** The reports changed: republish the folder's diagnostics. */
   onReports(): void;
   /** A scan started or finished. */
@@ -274,6 +275,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   let running: Promise<boolean> | undefined;
   let timer: NodeJS.Timeout | undefined;
   let activeScan: AbortController | undefined;
+  let policyObserver: AbortController | undefined;
   let scanning = false;
   let restartRequested = false;
   let perfWatch: ActivePerfWatch | undefined;
@@ -400,7 +402,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   async function selectedCheckers(settings: LoadwiseSettings, scanSignal: AbortSignal): Promise<string[] | undefined> {
     if (!settings.useProjectCheckers) return undefined;
     try {
-      return await readProjectCheckers(scanSignal);
+      return await readProjectCheckers(scanSignal, options.onPolicyFiles);
     } catch (error) {
       if (scanSignal.aborted || disposed.signal.aborted) return;
       clearScan();
@@ -412,7 +414,16 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     restartRequested = false;
     if (restart) watchUnavailable = false;
     const settings = options.settings();
-    if (!settings.enabled) return clearScan();
+    if (!settings.enabled) {
+      options.onPolicyFiles?.([]);
+      return clearScan();
+    }
+    if (!settings.useProjectCheckers && options.onPolicyFiles && (restart || !policyObserver)) {
+      // Default scans keep their original checker selection and never wait for policy discovery.
+      policyObserver?.abort();
+      policyObserver = new AbortController();
+      void readProjectCheckers(policyObserver.signal, options.onPolicyFiles).catch(() => {});
+    }
     const selected = await selectedCheckers(settings, scanSignal);
     if (scanSignal.aborted || disposed.signal.aborted) return;
     const target = await sourceTarget(settings.project);
@@ -499,6 +510,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     // A config change makes the running watcher stale too; the debounced follow-up starts a fresh
     // one.
     if (restart) stopWatch();
+    if (restart) policyObserver?.abort();
     timer = setTimeout(start, debounceMs);
   }
   return {
@@ -514,6 +526,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       clearTimeout(timer);
       disposed.abort();
       activeScan?.abort();
+      policyObserver?.abort();
       invalidateInputs();
       stopWatch();
       refreshListener.close();

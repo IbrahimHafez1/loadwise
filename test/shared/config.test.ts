@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { loadSettings } from '../../lib/shared/config.js';
+import { loadConfig, loadSettings } from '../../lib/shared/config.js';
+import { createProjectCheckerReader } from '../../lib/editor/project-policy.js';
 import { pillarNames, registeredRuleIds } from '../../lib/shared/reporting/pillars.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
@@ -32,6 +33,82 @@ function loadwise(root: string, ...args: string[]) {
   const run = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
+
+test('explicit config inheritance preserves each policy base and selects the nearest settings', async (context) => {
+  const root = project(context, {
+    '.git/HEAD': 'ref: refs/heads/main\n',
+    'policy/shared.jsonc': `{ // Shared by packages
+      "checkers": ["maint"],
+      "ignore": ["../apps/web/ignored/**"],
+      "rules": { "large-class": { "level": "warn", "options": { "maxMethods": 3 } } },
+      "overrides": [{ "files": ["../apps/web/src/**"], "rules": { "array-repeated-find": "off" } }],
+      "rulePacks": ["team.loadwise-rules.json"]
+    }`,
+    'policy/team.loadwise-rules.json': {
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    },
+    'apps/web/loadwise.config.json': {
+      extends: '../../policy/shared.jsonc',
+      ignore: ['private/**'],
+      rules: {
+        'large-class': { level: 'error', options: { maxLines: 50 } },
+        'array-repeated-find': 'warn',
+        [localRuleId]: 'error',
+      },
+      overrides: [{ files: ['legacy/**'], rules: { [localRuleId]: 'off' } }],
+    },
+  });
+  const web = path.join(root, 'apps', 'web');
+  const settings = loadSettings({ directory: web });
+  assert.deepEqual(settings.checkers, ['maint']);
+  assert.deepEqual(settings.ruleOptions('large-class'), { maxMethods: 3, maxLines: 50 });
+  assert.equal(settings.isIgnored?.(web, 'ignored/generated.ts'), true);
+  assert.equal(settings.isIgnored?.(web, 'private/generated.ts'), true);
+  assert.equal(settings.isIgnored?.(web, 'src/generated.ts'), false);
+  assert.equal(settings.isRuleEnabled('array-repeated-find', web, 'src/index.ts'), true);
+  assert.equal(settings.isRuleEnabled(localRuleId, web, 'legacy/index.ts'), false);
+  assert.equal(settings.declarativeRules?.[0].ruleId, localRuleId);
+  assert.deepEqual(await createProjectCheckerReader(web)(new AbortController().signal), ['maint']);
+
+  fs.copyFileSync(path.join(root, 'policy/team.loadwise-rules.json'), path.join(web, 'duplicate.loadwise-rules.json'));
+  fs.writeFileSync(
+    path.join(web, 'loadwise.config.json'),
+    JSON.stringify({
+      extends: '../../policy/shared.jsonc',
+      rulePacks: ['duplicate.loadwise-rules.json'],
+    }),
+  );
+  assert.throws(() => loadSettings({ directory: web }), /duplicate inherited rule ID/);
+});
+
+test('explicit config inheritance refuses destinations it cannot safely resolve', async (context) => {
+  const root = project(context, {
+    'policy/one.json': { extends: 'two.json' },
+    'policy/two.json': { extends: './one.json' },
+    'policy/remote.json': { extends: 'https://example.invalid/policy.json' },
+    'policy/missing.json': { extends: './not-present.json' },
+    'app/loadwise.config.json': { extends: '../policy/simple.json' },
+    'policy/simple.json': { checkers: ['sec'] },
+  });
+  const settings = (filename: string) =>
+    loadSettings({ directory: root, explicit: path.join(root, 'policy', filename) });
+  assert.throws(() => settings('one.json'), /Circular config inheritance/);
+  assert.throws(() => settings('remote.json'), /relative local configuration file/);
+  assert.throws(() => settings('missing.json'), /Cannot find config file .*not-present/);
+  const workspace = path.join(root, 'app');
+  const read = createProjectCheckerReader(workspace);
+  assert.deepEqual(loadConfig({ directory: workspace })?.config.checkers, ['sec']);
+  assert.throws(() => loadConfig({ directory: workspace, editorDirectory: workspace }), /outside the editor project/);
+  await assert.rejects(read(new AbortController().signal), /outside the editor project/);
+  fs.mkdirSync(path.join(root, '.git'));
+  assert.deepEqual(loadConfig({ directory: workspace, editorDirectory: workspace })?.config.checkers, ['sec']);
+  const parent = path.join(root, 'policy', 'simple.json');
+  fs.writeFileSync(parent, ' '.repeat(256 * 1024) + '{"checkers":["sec"]}');
+  assert.throws(() => loadConfig({ directory: workspace, editorDirectory: workspace }), /exceeds the limit of 256 KiB/);
+  await assert.rejects(read(new AbortController().signal), /exceeds the limit of 256 KiB/);
+});
 
 test('project rule packs produce stable unified, SARIF and baseline findings', (context) => {
   const root = project(context, {
@@ -443,6 +520,7 @@ test('the shipped schema lists exactly the registered rule ids and config keys',
   assert.deepEqual(Object.keys(schema.properties).sort(), [
     '$schema',
     'checkers',
+    'extends',
     'ignore',
     'maintainability',
     'overrides',

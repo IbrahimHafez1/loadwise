@@ -24,6 +24,12 @@
     "$schema": {
       "type": "string"
     },
+    "extends": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![\\w+.-]+:|[/\\\\]|\\s)(?!.*\\u0000).*[^\\s]$",
+      "description": "Path to a local parent configuration, relative to the declaring file."
+    },
     "checkers": {
       "type": "array",
       "items": {

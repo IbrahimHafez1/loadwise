@@ -15,6 +15,46 @@ const pack = JSON.stringify({
   rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the supported package.' }],
 });
 
+test('a cancelled inherited editor policy read closes its file and fresh checks see the new parent', async (context) => {
+  const root = tempProject(context, {
+    'loadwise.config.json': '{"extends":"shared.json"}',
+    'shared.json': '{"checkers":["sec"]}',
+  });
+  const inherited = await fs.realpath(path.join(root, 'shared.json'));
+  const originalOpen = fs.open;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  let first = true;
+  const opens = context.mock.method(fs, 'open', async (...args: Parameters<typeof originalOpen>) => {
+    const file = await originalOpen(...args);
+    if (args[0] !== inherited || !first) return file;
+    first = false;
+    const close = file.close.bind(file);
+    context.mock.method(file, 'close', async () => {
+      await close();
+      closed.resolve();
+    });
+    entered.resolve();
+    await release.promise;
+    return file;
+  });
+  const read = createProjectCheckerReader(root);
+  const controller = new AbortController();
+  const cancelled = assert.rejects(read(controller.signal), { name: 'AbortError' });
+  try {
+    await entered.promise;
+    controller.abort();
+    await cancelled;
+    await fs.writeFile(inherited, '{"checkers":["maint"]}');
+  } finally {
+    release.resolve();
+  }
+  await closed.promise;
+  assert.deepEqual(await read(new AbortController().signal), ['maint']);
+  assert.equal(opens.mock.calls.filter(({ arguments: [name] }) => name === inherited).length, 2);
+});
+
 test('a cancelled policy read does not delay a scan with project checkers disabled', async (context) => {
   const root = tempProject(context, { 'loadwise.config.json': '{"checkers":["sec"]}' });
   const filename = path.join(root, 'loadwise.config.json');

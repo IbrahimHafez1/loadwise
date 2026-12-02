@@ -18,6 +18,7 @@ export interface ConfigOverride {
 /** The contents of loadwise.config.json once validated. */
 export interface LoadwiseConfig {
   $schema?: string;
+  extends?: string;
   checkers?: string[];
   ignore?: string[];
   rules?: Record<string, RuleSetting>;
@@ -44,6 +45,7 @@ export interface LoadedConfig {
   filename: string;
   directory: string;
   config: LoadwiseConfig;
+  parent?: LoadedConfig;
   declarativeRules?: readonly DeclarativeImportRule[];
 }
 

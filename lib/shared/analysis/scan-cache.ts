@@ -10,7 +10,7 @@ import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
-import { loadConfig } from '../config.js';
+import { configFileName, loadConfig } from '../config.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
 
@@ -234,7 +234,9 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
     }
   }
   for (const filename of [...unindexedConfigs].sort()) {
-    hash.update(`\0config\0${filename}\0${fileHash(filename)}`);
+    const entry = configFileEntry(filename);
+    if (entry.unfingerprintable) return undefined;
+    if (entry.entry) hash.update(`\0config\0${entry.entry}`);
   }
   return { fingerprint: hash.digest('hex'), coversWorkspaces: workspaceCoverage(topLevel, names) };
 }
@@ -285,7 +287,7 @@ function fileHash(absolute: string, existingStat?: fs.Stats, namedConfig = false
 
 type ConfigEntry = { entry?: string; unfingerprintable?: true };
 
-function configFileEntry(candidate: string): ConfigEntry {
+function configFileEntry(candidate: string, loadwiseConfig = path.basename(candidate) === configFileName): ConfigEntry {
   let stat: fs.Stats | undefined;
   try {
     stat = fs.statSync(candidate, { throwIfNoEntry: false });
@@ -295,7 +297,16 @@ function configFileEntry(candidate: string): ConfigEntry {
   }
   if (!stat?.isFile()) return {};
   // Pass the statSync result (which follows symlinks) so symlinked configs hash target contents.
-  const hash = fileHash(candidate, stat);
+  let hash: string | undefined;
+  if (loadwiseConfig) {
+    try {
+      hash = sha1(JSON.stringify(loadConfig({ directory: path.dirname(candidate), explicit: candidate })));
+    } catch {
+      return { unfingerprintable: true };
+    }
+  } else {
+    hash = fileHash(candidate, stat);
+  }
   if (!hash || hash === 'missing') return { unfingerprintable: true };
   return { entry: `${candidate} ${hash}` };
 }
@@ -345,7 +356,10 @@ function namedArgumentEntries(
   const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
   const namedProject = flag === '-p' || flag === '--project';
   if (!stat?.isFile() && !(namedProject && stat?.isSymbolicLink())) return [''];
-  const entries = [fileHash(absolute, stat, namedProject) ?? ''];
+  const namedLoadwiseConfig = flag === '--loadwise-config' || (flag === '--config' && args[0] === 'check');
+  const config = namedLoadwiseConfig ? configFileEntry(absolute, true) : undefined;
+  if (config?.unfingerprintable) return undefined;
+  const entries = [config?.entry ?? fileHash(absolute, stat, namedProject) ?? ''];
   // A selected subproject may read an ignored config or baseline beside its tsconfig.
   const projectDirectory = path.dirname(absolute);
   if (!stat?.isFile() || projectDirectory === directory) return entries;
