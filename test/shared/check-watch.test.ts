@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { watchPrunedDirectory } from '../../lib/shared/check-watch-inputs.js';
+import { stopProcessGroup } from '../../lib/shared/check-watch-process.js';
 import { tempDirectory, tempProject } from './temp-project.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -154,3 +157,124 @@ test(
     lines.close();
   },
 );
+
+test('watch ignores its redirected stdout while still reporting source saves', { timeout: 60000 }, async (context) => {
+  const cleanups: (() => void)[] = [];
+  const root = tempProject({ after: (cleanup) => cleanups.push(cleanup) }, { 'page.html': '<img src="photo.png">' });
+  const output = path.join(root, 'watch.ndjson');
+  const outputFd = fs.openSync(output, 'w');
+  const child = spawn(process.execPath, [cli, 'check', '--watch', '--json', '--only', 'a11y'], {
+    cwd: root,
+    env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    stdio: ['ignore', outputFd, 'ignore', 'ipc'],
+    windowsHide: true,
+  });
+  fs.closeSync(outputFd);
+  const exited = once(child, 'exit');
+  context.after(async () => {
+    if (child.connected) child.disconnect();
+    await exited;
+    for (const cleanup of cleanups) cleanup();
+  });
+  const lines = () => fs.readFileSync(output, 'utf8').split('\n').slice(0, -1);
+  async function waitForReports(count: number) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const reports = lines();
+      if (reports.length >= count) return reports.map((line) => JSON.parse(line));
+      await delay(100);
+    }
+    assert.fail(`No snapshot ${count} received`);
+  }
+
+  const started = Date.now();
+  assert.equal((await waitForReports(1))[0].accessibility.findings.length, 1);
+  await delay(Math.max(2000, Date.now() - started + 1000));
+  assert.equal(lines().length, 1, 'Writing stdout must not refresh the report');
+  fs.writeFileSync(path.join(root, 'page.html'), '<img src="photo.png" alt="A photo">');
+  assert.deepEqual((await waitForReports(2))[1].accessibility.findings, []);
+});
+
+test('watch notices in-place writes through a directory symlink', { timeout: 30000 }, async (context) => {
+  const cleanups: (() => void)[] = [];
+  const temp = { after: (cleanup: () => void) => cleanups.push(cleanup) };
+  const root = tempProject(temp, { 'page.html': '<img src="photo.png">' });
+  const external = tempProject(temp, { 'nested/config.json': '{"checkers":["a11y"]}' });
+  const config = 'shared/nested/config.json';
+  fs.symlinkSync(external, path.join(root, 'shared'), process.platform === 'win32' ? 'junction' : 'dir');
+  const child = spawn(process.execPath, [cli, 'check', '--watch', '--json', '--config', config], {
+    cwd: root,
+    env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    windowsHide: true,
+  });
+  const exited = once(child, 'exit');
+  context.after(async () => {
+    if (child.connected) child.disconnect();
+    await exited;
+    for (const cleanup of cleanups) cleanup();
+  });
+  assert.ok(child.stdout && child.stderr);
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const lines = readline.createInterface({ input: child.stdout });
+  const snapshots = lines[Symbol.asyncIterator]();
+  const initial = await snapshots.next();
+  assert.equal(initial.done, false, stderr);
+  assert.equal(JSON.parse(initial.value).accessibility.findings.length, 1);
+  fs.writeFileSync(path.join(external, 'nested/config.json'), '{"checkers":');
+  const updated = await snapshots.next();
+  assert.equal(updated.done, false, stderr);
+  assert.match(JSON.parse(updated.value).watchError, /without a JSON report/);
+  lines.close();
+});
+
+test(
+  'pruned watcher registers ordinary directories including newly created ones',
+  { timeout: 10000 },
+  async (context) => {
+    const root = tempProject(context, {
+      'src/page.html': '<p>Page</p>',
+      'src/node_modules/package/index.js': '',
+      '.git/refs/head': '',
+    });
+    const watch = context.mock.method(fs, 'watch');
+    const changed = new Set<string | null>();
+    const watcher = watchPrunedDirectory(root, (file) => changed.add(file), assert.ifError);
+    context.after(() => watcher.close());
+    const watched = () => watch.mock.calls.map(({ arguments: [directory] }) => directory);
+    assert.deepEqual(watched(), [root, path.join(root, 'src')]);
+    const added = path.join(root, 'added');
+    fs.mkdirSync(added);
+    async function waitFor(predicate: () => boolean) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (predicate()) return;
+        await delay(25);
+      }
+      assert.fail('Expected directory watch event');
+    }
+    await waitFor(() => watched().includes(added));
+    const page = path.join(added, 'page.html');
+    fs.writeFileSync(page, '<p>Added page</p>');
+    await waitFor(() => changed.has(page));
+    assert.deepEqual(watched(), [root, path.join(root, 'src'), added]);
+  },
+);
+
+test('process-group shutdown escalates while a descendant remains', { timeout: 10000 }, async (context) => {
+  const processGroup = 4321;
+  const signals: (NodeJS.Signals | number | undefined)[] = [];
+  let groupAlive = true;
+  context.mock.method(process, 'kill', (pid: number, signal?: NodeJS.Signals | number) => {
+    assert.equal(pid, -processGroup);
+    signals.push(signal);
+    if (!groupAlive) throw Object.assign(new Error('Process group gone'), { code: 'ESRCH' });
+    if (signal === 'SIGKILL') groupAlive = false;
+    return true;
+  });
+  assert.equal(await stopProcessGroup(processGroup), true);
+  assert.equal(signals[0], 'SIGTERM');
+  assert.equal(signals.at(-2), 'SIGKILL');
+  assert.equal(signals.at(-1), 0);
+});
