@@ -559,22 +559,35 @@ function aliasCandidateNames(sourceFile: SourceFile): ReadonlySet<string> {
   const cached = aliasNamesByFile.get(sourceFile);
   if (cached) return cached;
   const names = new Set<string>();
-  const constants: { name: string; initializer: Expression }[] = [];
+  const queue: string[] = [];
+  const dependents = new Map<string, string[]>();
+  const seed = (name: string) => {
+    if (names.has(name)) return;
+    names.add(name);
+    queue.push(name);
+  };
   walkNodes(sourceFile, (node: Node) => {
-    if (ts.isParameter(node) && ts.isIdentifier(node.name) && hasRequestDecorator(node)) names.add(node.name.text);
+    if (ts.isParameter(node) && ts.isIdentifier(node.name) && hasRequestDecorator(node)) seed(node.name.text);
     const initializer = constInitializerOf(node);
-    if (initializer && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name))
-      constants.push({ name: node.name.text, initializer });
-  });
-  const isAliasName = (name: string) => names.has(name);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const { name, initializer } of constants) {
-      if (names.has(name)) continue;
-      if (!isLookupCallSyntax(initializer) && !mayReadUntypedInput(initializer, Infinity, isAliasName)) continue;
-      names.add(name);
-      grew = true;
+    if (!initializer || !ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name)) return;
+    const name = node.name.text;
+    let rootIdentifier: string | undefined;
+    const capturesRoot = mayReadUntypedInput(initializer, Infinity, (root) => {
+      rootIdentifier = root;
+      return false;
+    });
+    if (isLookupCallSyntax(initializer) || capturesRoot) {
+      seed(name);
+      return;
     }
+    if (rootIdentifier !== undefined) {
+      const list = dependents.get(rootIdentifier);
+      if (list) list.push(name);
+      else dependents.set(rootIdentifier, [name]);
+    }
+  });
+  for (let index = 0; index < queue.length; index++) {
+    for (const dependent of dependents.get(queue[index]) ?? []) seed(dependent);
   }
   aliasNamesByFile.set(sourceFile, names);
   return names;

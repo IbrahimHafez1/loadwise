@@ -201,7 +201,9 @@ test('agent verify accepts fix runs that omit notApplied', (context) => {
   const root = tempRoot(context);
   const reportPath = path.join(root, 'fix-without-not-applied.json');
   fs.writeFileSync(reportPath, JSON.stringify({ applied: [], manual: [], pendingReview: [] }));
-  const verifyResult = spawnSync(process.execPath, [bin, 'agent', 'verify', reportPath], {
+  const outcomesPath = path.join(root, 'outcomes.json');
+  fs.writeFileSync(outcomesPath, JSON.stringify({ outcomes: [] }));
+  const verifyResult = spawnSync(process.execPath, [bin, 'agent', 'verify', '--outcomes', outcomesPath, reportPath], {
     cwd: root,
     encoding: 'utf8',
     windowsHide: true,

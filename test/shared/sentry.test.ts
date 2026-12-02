@@ -43,6 +43,14 @@ test('isExpectedCliError filters user CLI usage and validation errors', () => {
   );
   assert.equal(isExpectedCliError(new Error('Expected an existing JS or TS source file: foo')), true);
   assert.equal(isExpectedCliError(new Error('--fail-on must be all or contract.')), true);
+  assert.equal(
+    isExpectedCliError(
+      new Error(
+        'The Sublime package link at /pkg/Loadwise has a missing target. Remove the stale link and rerun setup.',
+      ),
+    ),
+    true,
+  );
   assert.equal(isExpectedCliError(new TypeError("Cannot read properties of undefined (reading 'foo')")), false);
   assert.equal(
     isExpectedCliError(new Error("Cannot find module './missing.js' imported from /app/bin/loadwise.js")),
