@@ -103,6 +103,8 @@ Run `npx loadwise editor setup --editor zed`. Setup prepares a user-level Loadwi
 
 In Sublime Text 4, install **LSP** using Package Control. Run `npx loadwise editor setup --editor sublime`. Setup registers a separate `LSP-loadwise` helper in the standard Packages folder and prints its location. For a portable or custom profile, use **Preferences → Browse Packages** and copy the generated `LSP-loadwise` folder there. Open a project folder and a supported source file. If you previously added a manual `loadwise` client in LSP settings, remove that one entry to avoid duplicate diagnostics. [Sublime LSP documentation](https://lsp.sublimetext.io/)
 
+To verify diagnostics, open the [quickstart example](/quickstart#try-a-finding-and-a-fix) in a TypeScript project and look for `array-repeated-membership` from `loadwise perf` in the LSP diagnostics. This passed on Windows 11 with portable Sublime Text 4 build 4215, Package Control 4.2.7, and LSP 2.16.0. [Tested Loadwise revision](https://github.com/IbrahimHafez1/loadwise/commit/f3a3342d008c2eb09e96a96edc37a0f9d5af1b0a)
+
 ### Emacs
 
 With Eglot, Loadwise takes the place of another server for these modes because Eglot runs one server per buffer.
