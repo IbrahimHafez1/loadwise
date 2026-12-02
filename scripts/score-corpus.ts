@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { MAX_OUTPUT_BYTES, createBoundedCapture, spawnCaptured, spawnWithBoundedOutput } from './bounded-spawn.js';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
 import {
   PILLARS,
@@ -31,8 +32,6 @@ const SCORECARD_PATH = path.join(CORPUS_DIR, 'scorecard.md');
 const FLOOR_EXCEPTIONS_PATH = path.join(CORPUS_DIR, 'precision-floor-exceptions.json');
 const PRECISION_FLOOR = 0.8;
 const MINIMUM_LABELS_FOR_FLOOR = 10;
-const RUN_TIMEOUT_MS = 20 * 60 * 1000;
-const MAX_OUTPUT_BYTES = 1024 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const CORPUS_PATH_MARKER = 'loadwise-corpus/';
 const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'concurrency', 'min-precision']);
@@ -324,35 +323,22 @@ function gitHead(repoDir: string): string | null {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-function runLoadwiseAsync(loadwiseDir: string, repoDir: string, pillar: string): Promise<ParsedScan | null> {
+async function runLoadwiseAsync(
+  loadwiseDir: string,
+  repoDir: string,
+  pillar: string,
+  maxOutputBytes = MAX_OUTPUT_BYTES,
+): Promise<ParsedScan | null> {
   const cliPath = path.join(loadwiseDir, 'dist', 'bin', 'loadwise.js');
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [cliPath, 'check', repoDir, '--only', pillar, '--json', '--include-contextual'],
-      { cwd: loadwiseDir, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
-    );
-    let stdout = '';
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      reject(new Error(`loadwise ${pillar} on ${repoDir}: timed out`));
-    }, RUN_TIMEOUT_MS);
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      if (stdout.length + chunk.length <= MAX_OUTPUT_BYTES) stdout += chunk;
-    });
-    child.on('error', (error: Error) => {
-      clearTimeout(timer);
-      reject(new Error(`loadwise ${pillar} on ${repoDir}: ${error.message}`));
-    });
-    child.on('close', (status) => {
-      clearTimeout(timer);
-      try {
-        resolve(parseScan(stdout, pillar, status));
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
+  const label = `loadwise ${pillar} on ${repoDir}`;
+  const { stdout, status } = await spawnCaptured(
+    process.execPath,
+    [cliPath, 'check', repoDir, '--only', pillar, '--json', '--include-contextual'],
+    loadwiseDir,
+    label,
+    maxOutputBytes,
+  );
+  return parseScan(stdout, pillar, status);
 }
 
 async function runPool<Result>(tasks: readonly (() => Promise<Result>)[], concurrency: number): Promise<Result[]> {
@@ -610,6 +596,8 @@ export {
   formatScorecard,
   findBelowFloor,
   parseArgs,
+  createBoundedCapture,
+  spawnWithBoundedOutput,
   parseMinPrecision,
   parseScan,
   overallPrecision,

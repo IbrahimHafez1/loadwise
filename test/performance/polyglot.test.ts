@@ -236,7 +236,16 @@ test('polyglot counts an empty supported file once and surfaces native input fai
     skippedFiles: 0,
     findings: [],
   });
-  await assert.rejects(checkPolyglot([directory]), /invalidUtf8/);
+  assert.deepEqual(await checkPolyglot([directory]), {
+    scannedFiles: 1,
+    skippedFiles: [
+      {
+        file: path.relative(process.cwd(), path.join(directory, 'bad.py')).split(path.sep).join('/'),
+        reason: 'skipped=invalidUtf8',
+      },
+    ],
+    findings: [],
+  });
 });
 
 test('explicit and directory inputs scan all supported mixed-case extensions', nativeOnly, async (context) => {
@@ -377,6 +386,90 @@ test('explicit polyglot scans report unavailable coverage when the optional scan
     assert.match(run.stderr, /npm install --include=optional/);
   }
 });
+
+test(
+  'polyglot preserves valid findings alongside undecodable files and handles skipped-only directories',
+  nativeOnly,
+  (context) => {
+    const directory = fixture(context, {});
+    fs.writeFileSync(
+      path.join(directory, 'good.py'),
+      'import requests\nasync def fetch(url):\n    requests.get(url)\n',
+    );
+    fs.writeFileSync(
+      path.join(directory, 'legacy.py'),
+      Buffer.concat([Buffer.from("# coding: latin-1\nname = 'caf"), Buffer.from([0xe9]), Buffer.from("'\n")]),
+    );
+    const mixed = spawnSync(
+      process.execPath,
+      [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', directory, '--json'],
+      { cwd: directory, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(mixed.status, 2, mixed.stderr);
+    const mixedReport = JSON.parse(mixed.stdout);
+    assert.equal(mixedReport.scannedFiles, 1);
+    assert.equal(mixedReport.findings.length, 1);
+    assert.equal(mixedReport.findings[0].ruleId, 'python-sync-requests-in-async');
+    assert.equal(mixedReport.skippedFiles.length, 1);
+    assert.equal(mixedReport.skippedFiles[0].file, 'legacy.py');
+
+    const overlapping = spawnSync(
+      process.execPath,
+      [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', directory, path.join(directory, 'legacy.py'), '--json'],
+      { cwd: directory, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(overlapping.status, 2, overlapping.stderr);
+    assert.equal(JSON.parse(overlapping.stdout).skippedFiles.length, 1);
+
+    const text = spawnSync(process.execPath, [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', directory], {
+      cwd: directory,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.match(text.stderr, /Note: legacy\.py was skipped \(skipped=invalidUtf8\)\./);
+
+    const skippedOnlyDir = fixture(context, {});
+    fs.writeFileSync(
+      path.join(skippedOnlyDir, 'legacy.py'),
+      Buffer.concat([Buffer.from("# coding: latin-1\nname = 'caf"), Buffer.from([0xe9]), Buffer.from("'\n")]),
+    );
+    const skippedOnly = spawnSync(
+      process.execPath,
+      [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', skippedOnlyDir, '--json'],
+      { cwd: skippedOnlyDir, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(skippedOnly.status, 2, skippedOnly.stderr);
+    const skippedReport = JSON.parse(skippedOnly.stdout);
+    assert.equal(skippedReport.scannedFiles, 0);
+    assert.deepEqual(skippedReport.findings, []);
+    assert.equal(skippedReport.skippedFiles.length, 1);
+    assert.equal(skippedReport.skippedFiles[0].file, 'legacy.py');
+  },
+);
+
+test(
+  'polyglot text output strips terminal control characters from skipped-file notes',
+  {
+    skip:
+      nativeAvailable && process.platform !== 'win32'
+        ? false
+        : 'needs the native binary and a filesystem allowing control characters in names',
+  },
+  (context) => {
+    const directory = fixture(context, {});
+    fs.writeFileSync(
+      path.join(directory, 'bad\u001b[2Jname.py'),
+      Buffer.concat([Buffer.from("# coding: latin-1\nname = 'caf"), Buffer.from([0xe9]), Buffer.from("'\n")]),
+    );
+    const run = spawnSync(process.execPath, [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', directory], {
+      cwd: directory,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.match(run.stderr, /Note: bad�\[2Jname\.py was skipped/);
+    assert.equal(run.stderr.includes('\u001b'), false);
+  },
+);
 
 test(
   'regression: Java and C# fixed-regex-in-loop catch constant options and ignore dynamic options',
