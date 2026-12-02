@@ -20,6 +20,7 @@ interface ManifestCase {
   line: number;
   source?: string;
   controlFile?: string;
+  mode?: 'polyglot';
 }
 
 interface RecallManifest {
@@ -129,6 +130,16 @@ const selectedCase: ManifestCase = {
 };
 
 function recallFixture(context: test.TestContext, cases: ManifestCase[]) {
+  const polyglotFiles = Object.fromEntries(
+    cases
+      .filter(({ mode }) => mode === 'polyglot')
+      .flatMap(({ project, file, controlFile }) =>
+        (controlFile ? [file, controlFile] : [file]).map((filename) => [
+          `bench/recall/cases/${project}/${filename}`,
+          'package fixture\n',
+        ]),
+      ),
+  );
   const root = fs.realpathSync(
     tempProject(context, {
       'package.json': JSON.stringify({ type: 'module' }),
@@ -138,6 +149,7 @@ function recallFixture(context: test.TestContext, cases: ManifestCase[]) {
       'dist/bench/recall/runner.js': fs.readFileSync(runnerPath, 'utf8'),
       'dist/lib/shared/package-root.js': fs.readFileSync(packagePath('dist/lib/shared/package-root.js'), 'utf8'),
       'dist/bin/loadwise.js': '',
+      ...polyglotFiles,
     }),
   );
 
@@ -145,8 +157,11 @@ function recallFixture(context: test.TestContext, cases: ManifestCase[]) {
     setChecker(report: unknown, status: number) {
       fs.writeFileSync(
         path.join(root, 'dist/bin/loadwise.js'),
-        `import { realpathSync } from 'node:fs';
-if (realpathSync(process.cwd()) !== realpathSync(process.argv[3])) throw new Error('Expected fixture working directory');
+        `import { realpathSync, statSync } from 'node:fs';
+import { dirname } from 'node:path';
+const input = process.argv[3] === 'polyglot' ? process.argv[4] : process.argv[3];
+const project = statSync(input).isFile() ? dirname(input) : input;
+if (realpathSync(process.cwd()) !== realpathSync(project)) throw new Error('Expected fixture working directory');
 console.log(${JSON.stringify(JSON.stringify(report))});
 process.exitCode = ${status};`,
       );
@@ -215,6 +230,28 @@ test('recall refuses partial checker output even when the target finding is pres
   const miss = fixture.run('--case', selectedCase.id);
   assert.equal(miss.status, 1, miss.stderr);
   assert.equal(JSON.parse(miss.stdout).missed, 1);
+});
+
+test('polyglot recall requires scan coverage for an explicitly paired clean control', (context) => {
+  const entry: ManifestCase = {
+    ...selectedCase,
+    mode: 'polyglot',
+    file: 'server.go',
+    controlFile: 'server-fixed.go',
+  };
+  const fixture = recallFixture(context, [entry]);
+  const finding = { ruleId: entry.ruleId, line: entry.line, file: entry.file, message: '' };
+  fixture.setChecker({ scannedFiles: 1, skippedFiles: 0, findings: [finding] }, 1);
+  const incomplete = fixture.run('--case', entry.id);
+  assert.equal(incomplete.status, 2, incomplete.stderr || incomplete.stdout);
+  assert.match(incomplete.stderr, /incomplete scan.*expected 2 polyglot source files; scanned 1/i);
+
+  fixture.setChecker({ scannedFiles: 2, skippedFiles: 0, findings: [finding] }, 1);
+  const complete = fixture.run('--case', entry.id);
+  assert.equal(complete.status, 0, complete.stderr);
+  const report = JSON.parse(complete.stdout);
+  assert.equal(report.hits, 1);
+  assert.equal(report.controlFailures, 0);
 });
 
 test('recall fails a corrected control independently of a positive finding', (context) => {

@@ -14,12 +14,12 @@
         "reason": "One listener is attached to the response and removed by its close callback."
       },
       {
-        "rule": "node-event-listener-leak",
+        "rule": "swallowed-error",
         "checker": "rel",
-        "line": 33,
-        "anchor": "res.on('drain', onDrain)",
+        "line": 100,
+        "anchor": "} catch (err) {",
         "expected": 0,
-        "reason": "One listener is attached to the response and removed by its close callback."
+        "reason": "The catch closes the response and rethrows the write failure with its original cause."
       }
     ]
   },

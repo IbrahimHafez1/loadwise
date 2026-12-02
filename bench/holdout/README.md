@@ -4,7 +4,7 @@ The manifest records the full Git commit, source file, SHA-256 digest and expect
 
 | Repository   | Reviewed example                                                 |
 | ------------ | ---------------------------------------------------------------- |
-| Next.js      | Response drain listener removed when the response closes         |
+| Next.js      | Response drain cleanup and a write failure propagated by a catch |
 | Playwright   | Event waiter cleanup paired with the promise lifetime            |
 | ESLint       | Instance-owned listener registry in a standalone JavaScript file |
 | Node.js      | Close listener on a new socket in each stdio iteration           |

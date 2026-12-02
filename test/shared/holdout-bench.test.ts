@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { pillarOfRule } from '../../lib/shared/rule-registry.js';
 import { tempProject } from './temp-project.js';
 
 function runHoldout(context: test.TestContext, incompleteNative = false) {
@@ -46,6 +47,19 @@ if (incomplete) process.exitCode = 2;
     encoding: 'utf8',
   });
 }
+
+test('the pinned holdout selects rules reported by each check’s selected checker', () => {
+  const manifest: {
+    file: string;
+    checks?: { rule: string; checker?: 'perf' | 'rel' }[];
+  }[] = JSON.parse(fs.readFileSync(packagePath('bench/holdout/manifest.json'), 'utf8'));
+  for (const entry of manifest) {
+    for (const { rule, checker = 'perf' } of entry.checks ?? []) {
+      const pillar = checker === 'rel' ? 'reliability' : 'performance';
+      assert.equal(pillarOfRule(rule), pillar, `${entry.file}: ${checker} does not report ${rule}`);
+    }
+  }
+});
 
 test('holdout scans each reviewed checker and engine combination', (context) => {
   const run = runHoldout(context);

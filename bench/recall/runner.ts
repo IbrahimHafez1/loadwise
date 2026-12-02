@@ -65,17 +65,18 @@ function parseArgs(argv: readonly string[]): RecallOptions {
 
 interface CheckerReport {
   findings?: Finding[];
+  scannedFiles?: number;
+  skippedFiles?: 0 | unknown[];
 }
 
 type CombinedReport = Partial<Record<(typeof PILLAR_KEYS)[Pillar], CheckerReport | null>>;
 
-function scanProject(projectDir: string, { pillar, mode }: RecallCase): Finding[] {
-  if (mode === 'polyglot' && pillar !== 'perf' && pillar !== 'rel')
+function scanProject(projectDir: string, pillar: Pillar, polyglotFiles?: readonly string[]): Finding[] {
+  if (polyglotFiles && pillar !== 'perf' && pillar !== 'rel')
     throw new Error(`Unsupported polyglot recall checker: ${pillar}.`);
-  const args =
-    mode === 'polyglot'
-      ? [pillar, 'polyglot', projectDir, '--json']
-      : ['check', projectDir, '--only', pillar, '--json', '--include-contextual'];
+  const args = polyglotFiles
+    ? [pillar, 'polyglot', ...polyglotFiles, '--json']
+    : ['check', projectDir, '--only', pillar, '--json', '--include-contextual'];
   const result = spawnSync(
     process.execPath,
     [CLI_PATH, ...args],
@@ -91,13 +92,34 @@ function scanProject(projectDir: string, { pillar, mode }: RecallCase): Finding[
     throw new Error(`${incomplete}: ${reason}${details ? `\n${details}` : ''}`);
   }
   const parsed: (CheckerReport & CombinedReport) | null = result.stdout.trim() ? JSON.parse(result.stdout) : null;
-  const findings = mode === 'polyglot' ? parsed?.findings : parsed?.[PILLAR_KEYS[pillar]]?.findings;
+  const findings = polyglotFiles ? parsed?.findings : parsed?.[PILLAR_KEYS[pillar]]?.findings;
   if (!Array.isArray(findings)) throw new Error(`${incomplete}: missing checker findings.`);
+  if (polyglotFiles && parsed?.scannedFiles !== polyglotFiles.length) {
+    throw new Error(
+      `${incomplete}: expected ${polyglotFiles.length} polyglot source files; scanned ${parsed?.scannedFiles ?? 'unknown'}.`,
+    );
+  }
+  if (polyglotFiles && parsed?.skippedFiles && parsed.skippedFiles.length) {
+    throw new Error(`${incomplete}: checker reported skipped polyglot files.`);
+  }
   return findings;
 }
 
 function caseProjectDir(entry: RecallCase): string {
   return path.join(RECALL_DIR, 'cases', entry.project);
+}
+
+function polyglotTargets(projectDir: string, entry: RecallCase): string[] | undefined {
+  if (entry.mode !== 'polyglot') return;
+  // With no other fixture inputs, the reported total proves that both files were scanned.
+  const files = entry.controlFile ? [entry.file, entry.controlFile] : [entry.file];
+  return files.map((file) => {
+    const target = path.resolve(projectDir, file.replaceAll('\\', '/'));
+    if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`Missing polyglot recall file ${entry.project}/${file}.`);
+    }
+    return target;
+  });
 }
 
 function findingsAtFile(entry: RecallCase, file: string, findings: Finding[]): Finding[] {
@@ -146,8 +168,9 @@ function main(argv: readonly string[]): number {
 
   for (const entry of cases) {
     const projectDir = caseProjectDir(entry);
-    const cacheKey = `${projectDir}::${entry.pillar}::${entry.mode ?? 'source'}`;
-    const findings = findingsCache.get(cacheKey) ?? scanProject(projectDir, entry);
+    const polyglotFiles = polyglotTargets(projectDir, entry);
+    const cacheKey = JSON.stringify([projectDir, entry.pillar, polyglotFiles]);
+    const findings = findingsCache.get(cacheKey) ?? scanProject(projectDir, entry.pillar, polyglotFiles);
     findingsCache.set(cacheKey, findings);
     results.push(evaluateCase(entry, findings));
     if (entry.controlFile) controls.push(evaluateControl(entry, entry.controlFile, findings));
