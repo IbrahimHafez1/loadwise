@@ -1,10 +1,11 @@
 // Runtime validation that narrows request data: class-validator DTOs behind NestJS's
-// ValidationPipe, and zod, joi, yup and valibot schemas. Everything is read from project syntax and
+// ValidationPipe, and schemas bound to known validation packages. Everything is read from project syntax and
 // import bindings, never from package types, so a project without node_modules gets the same
 // sanitizers.
 import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
+import { fileMentions } from '../auth-crypto/shared.js';
 import { isClosedAnchoredRegex } from '../pg-identifier-guards.js';
 import type {
   CallExpression,
@@ -392,6 +393,32 @@ function objectFields(literal: Node | undefined, checker: CheckerAdapter): Map<s
   return fields;
 }
 
+const superstructModule = 'superstruct';
+
+function superstructExport(callee: Expression, checker: CheckerAdapter): string | undefined {
+  if (!fileMentions(callee.getSourceFile(), [superstructModule])) return;
+  if (ts.isIdentifier(callee)) {
+    const binding = importedFrom(callee, checker);
+    return binding?.module === superstructModule ? binding.exported : undefined;
+  }
+  if (!ts.isPropertyAccessExpression(callee)) return;
+  const receiver = ts.skipOuterExpressions(callee.expression);
+  const binding = importedFrom(receiver, checker);
+  if (binding?.module === superstructModule && binding.exported === '*') return callee.name.text;
+}
+
+function superstructShape(name: string, call: CallExpression, checker: CheckerAdapter): SchemaShape | undefined {
+  if (['number', 'integer'].includes(name) && call.arguments.length === 0) return { kind: 'closed' };
+  if (name === 'enums' && call.arguments.length === 1) {
+    const values = ts.skipOuterExpressions(call.arguments[0]);
+    if (ts.isArrayLiteralExpression(values) && literalArguments(call)) return { kind: 'closed' };
+  }
+  if (name === 'object' || name === 'type') {
+    const fields = objectFields(call.arguments[0], checker);
+    if (fields) return { kind: 'object', fields, keepsUnknownFields: name === 'type' };
+  }
+}
+
 function closedRefinement(name: string, call: CallExpression, checker: CheckerAdapter) {
   if (patternRefinements.has(name)) return call.arguments[0] && isClosedAnchoredRegex(call.arguments[0], checker);
   if (name === 'valid' || name === 'oneOf' || name === 'equals') return literalArguments(call);
@@ -481,6 +508,8 @@ function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): S
   const expression = schemaExpression(node, checker);
   if (!expression || !ts.isCallExpression(expression)) return;
   const callee = ts.skipOuterExpressions(expression.expression);
+  const structFactory = superstructExport(callee, checker);
+  if (structFactory) return superstructShape(structFactory, expression, checker);
   if (!ts.isPropertyAccessExpression(callee)) return;
   const name = callee.name.text;
   const receiver = ts.skipOuterExpressions(callee.expression);
@@ -520,6 +549,9 @@ function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): S
 // `safeParse(...).output`).
 function schemaCall(call: CallExpression, checker: CheckerAdapter): SchemaCall | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
+  const structMethod = superstructExport(callee, checker);
+  if (structMethod === 'create' || structMethod === 'mask')
+    return { input: call.arguments[0], schema: call.arguments[1] };
   if (!ts.isPropertyAccessExpression(callee)) return;
   const method = callee.name.text;
   const receiver = ts.skipOuterExpressions(callee.expression);

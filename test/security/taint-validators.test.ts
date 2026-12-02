@@ -116,6 +116,30 @@ function expressRoute(preamble: string, body: string) {
 }
 
 const schemaFiles = { ...stubs.express, ...stubs.schemas };
+
+test('Superstruct preserves request provenance unless a verified output schema closes it', () => {
+  const preamble = [
+    "import { create as checkShape, integer, enums } from 'superstruct';",
+    "import * as structs from 'superstruct';",
+    'declare const dynamicChoices: string[];',
+    'const shape = structs.object({ page: integer(), query: structs.string(), order: enums(["latest", "oldest"]) });',
+    'const openShape = structs.type({ page: integer() });',
+  ].join('\n');
+  const trace = (argument: string, sinkKind: SinkKind = 'sql') =>
+    tracedLabel(expressRoute(preamble, `sink(${argument});`), schemaFiles, sinkKind);
+  assert.equal(trace('checkShape(req.query.q, structs.string())'), 'req.query.q');
+  assert.equal(trace('checkShape(req.query.q, enums(dynamicChoices))'), 'req.query.q');
+  assert.equal(trace('checkShape(req.query.q, structs.refine(structs.string(), "custom", () => true))'), 'req.query.q');
+  assert.equal(trace('checkShape(req.query.q, integer())'), null);
+  assert.equal(trace('checkShape(req.query.order, enums(["latest", "oldest"]))'), null);
+  assert.equal(trace('structs.mask(req.query, shape).page'), null);
+  assert.equal(trace('structs.mask(req.query, shape).query', 'url'), 'req.query');
+  assert.equal(trace('structs.mask(req.query, shape).order'), null);
+  assert.equal(trace('structs.mask(req.query, openShape).unknown'), 'req.query');
+  const shadowed = expressRoute(preamble, 'const integer = structs.string; sink(checkShape(req.query.q, integer()));');
+  assert.equal(tracedLabel(shadowed, schemaFiles), 'req.query.q');
+});
+
 const zodQuery = [
   'const Query = z.object({',
   '  id: z.string().uuid(), page: z.coerce.number(), sort: z.enum(["asc", "desc"]),',
