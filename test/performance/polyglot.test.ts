@@ -502,6 +502,7 @@ class Flags {
       new Regex("abc", RegexOptions.IgnoreCase);
       new Regex("abc", RegexOptions.IgnoreCase | RegexOptions.Multiline);
       new Regex("abc", dynamicOptions);
+      new Regex($"^{value}$", RegexOptions.IgnoreCase);
     }
   }
 }

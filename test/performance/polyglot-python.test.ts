@@ -152,7 +152,7 @@ test(
   'regression: python-fixed-regex-in-loop catches constant flags and ignores dynamic options',
   nativeOnly,
   async (context) => {
-    const found = await findingsFor(context, {
+    const directory = fixture(context, {
       'flags.py': `import re
 
 def scan(values, dynamic_flags):
@@ -165,13 +165,20 @@ def scan(values, dynamic_flags):
         re.compile("abc", flags=dynamic_flags)
         re.compile(f"^{value}$", re.IGNORECASE)
         re.compile(f"^{value}$")
+        re.compile("abc", re.I)
 `,
     });
-    assert.deepEqual(found, [
-      ['python-fixed-regex-in-loop', 5],
-      ['python-fixed-regex-in-loop', 6],
-      ['python-fixed-regex-in-loop', 7],
-      ['python-fixed-regex-in-loop', 8],
-    ]);
+    const { findings } = await checkPolyglot([directory]);
+    assert.deepEqual(
+      findings.map(({ ruleId, line }) => [ruleId, line]),
+      [
+        ['python-fixed-regex-in-loop', 5],
+        ['python-fixed-regex-in-loop', 6],
+        ['python-fixed-regex-in-loop', 7],
+        ['python-fixed-regex-in-loop', 8],
+        ['python-fixed-regex-in-loop', 13],
+      ],
+    );
+    assert.match(findings[0].message, /Python caches recently compiled patterns/);
   },
 );
