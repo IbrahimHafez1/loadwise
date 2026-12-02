@@ -248,25 +248,21 @@ constraints:
     has:
       kind: interpolation
       has: { field: expression, kind: identifier }
-      any:
+      all:
         - follows:
             stopBy: neighbor
             kind: string_content
-            regex: '(?is)^\s*select\b[^{};]*\bwhere\b[^{};]*=\s*["\x27]?\s*$'
-        - all:
-            - follows:
+            regex: >-
+              (?ix)^\s*(?:
+                select\b[^{};]*\bwhere\b[^{};]*=
+                | update\s+[a-z_]\w*\s+set\s+(?:[a-z_]\w*\s*=|[^{}\x22\x27;]*\bwhere\s+[a-z_]\w*\s*=)
+                | delete\s+from\s+[a-z_]\w*\s+where\s+[a-z_]\w*\s*=
+                | insert\s+into\s+[a-z_]\w*(?:\s*\(\s*[a-z_]\w*(?:\s*,\s*[a-z_]\w*)*\s*\))?\s+values\s*\(
+              )\s*[\x22\x27]?\s*$
+            not: { regex: '--|/\*' }
+        - any:
+            - precedes: { stopBy: neighbor, kind: string_end }
+            - precedes:
                 stopBy: neighbor
                 kind: string_content
-                regex: >-
-                  (?ix)^\s*(?:
-                    update\s+[a-z_]\w*\s+set\s+(?:[a-z_]\w*\s*=|[^{}\x22\x27;]*\bwhere\s+[a-z_]\w*\s*=)
-                    | delete\s+from\s+[a-z_]\w*\s+where\s+[a-z_]\w*\s*=
-                    | insert\s+into\s+[a-z_]\w*(?:\s*\(\s*[a-z_]\w*(?:\s*,\s*[a-z_]\w*)*\s*\))?\s+values\s*\(
-                  )\s*[\x22\x27]?\s*$
-                not: { regex: '--|/\*' }
-            - any:
-                - precedes: { stopBy: neighbor, kind: string_end }
-                - precedes:
-                    stopBy: neighbor
-                    kind: string_content
-                    regex: '(?i)^[\x22\x27]?\s*(?:[,;)]|where\b|returning\b|$)'
+                regex: '(?i)^[\x22\x27]?\s*(?:[,;)]|(?:and|or|where|returning|having|limit|offset)\b|(?:order|group)\s+by\b|$)'

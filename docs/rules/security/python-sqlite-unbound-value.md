@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A Python f-string inserts a variable into a direct SQL value position passed to a locally identified `sqlite3` connection or cursor. The rule covers simple WHERE equalities, UPDATE assignments, and the first value of an INSERT row when the surrounding template makes the position clear. This finding identifies query composition for review. It does not establish where the value originated.
+A call inside a Python function body passes an f-string with a variable in a direct SQL value position to a locally identified `sqlite3` connection or cursor. The rule covers simple WHERE equalities, UPDATE assignments, and the first value of an INSERT row when the surrounding template makes the position clear. This finding identifies query composition for review. It does not establish where the value originated.
 
 ## How to review or fix
 

@@ -461,6 +461,33 @@ def record(label, field, table, transform):
 );
 
 test(
+  'Python SQLite review requires a function body and distinguishes SELECT values from function names',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'selects.py': `import sqlite3
+connection = sqlite3.connect(":memory:")
+label = "draft"
+connection.execute(f"SELECT id FROM catalogue WHERE label = {label}")
+
+def lookup(mode, label):
+    connection = sqlite3.connect(":memory:")
+    transform = {"lower": "lower", "upper": "upper"}[mode]
+    connection.execute(f"SELECT id FROM catalogue WHERE label = {transform}(?)", (label,))
+    connection.execute(f"SELECT id FROM catalogue WHERE label = {label} ORDER BY id")
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings
+        .filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value')
+        .map(({ line, ruleId }) => [line, ruleId]),
+      [[10, 'python-sqlite-unbound-value']],
+    );
+  },
+);
+
+test(
   'regression: go-sql-sprintf-injection inspects only the SQL text argument across standard and context methods',
   nativeOnly,
   async (context) => {
