@@ -109,16 +109,17 @@ function proveBarrelSubpaths(
           continue;
         const equivalent = reexports.some((entry) => {
           if (!entry.moduleSpecifier || !bundled.isStringLiteral(entry.moduleSpecifier)) return false;
+          const exportClause = entry.exportClause;
+          const matchesExport = exportClause
+            ? bundled.isNamedExports(exportClause) &&
+              exportClause.elements.some(
+                (element) =>
+                  element.name.text === imported.text && (element.propertyName ?? element.name).text === expectedExport,
+              )
+            : expectedExport === imported.text;
+          if (!matchesExport) return false;
           const target = resolve(entry.moduleSpecifier.text, barrel.fileName, true);
-          if (!target || realTarget(target) !== realTarget(runtimePath)) return false;
-          if (!entry.exportClause) return expectedExport === imported.text;
-          return (
-            bundled.isNamedExports(entry.exportClause) &&
-            entry.exportClause.elements.some(
-              (element) =>
-                element.name.text === imported.text && (element.propertyName ?? element.name).text === expectedExport,
-            )
-          );
+          return target !== undefined && realTarget(target) === realTarget(runtimePath);
         });
         // Only a direct named re-export proves that the public declarations share a binding.
         const sameDeclaration =

@@ -3,8 +3,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../../lib/shared/types.js';
+import { proveBarrelSubpaths } from '../../../lib/performance/frontend/barrel-subpaths.js';
 import { tempProject } from '../../shared/temp-project.js';
 
 const cli = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
@@ -132,4 +134,24 @@ test('barrel previews defer when identical runtime exports expose different decl
   const finding = performanceFindings(root).find(({ ruleId }) => ruleId === barrel);
   assert.ok(finding);
   assert.equal(finding.fix, undefined);
+});
+
+test('barrel preview skips resolution for runtime re-exports of unrelated names', (context) => {
+  const { root, file, source } = barrelProject(context);
+  const barrelFile = path.join(root, 'node_modules', 'lodash', 'index.js');
+  fs.writeFileSync(
+    barrelFile,
+    'export { default as otherName } from "./unrelated-runtime.js";\n' + fs.readFileSync(barrelFile, 'utf8'),
+  );
+  const runtimeProbe = context.mock.method(ts.sys, 'fileExists');
+  const [declaration] = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true).statements;
+  assert.ok(ts.isImportDeclaration(declaration));
+  assert.deepEqual(proveBarrelSubpaths(declaration, { module: ts.ModuleKind.NodeNext }), {
+    debounce: 'lodash/debounce',
+    throttle: 'lodash/throttle',
+  });
+  assert.equal(
+    runtimeProbe.mock.calls.some(({ arguments: args }) => path.basename(args[0]).startsWith('unrelated-runtime.')),
+    false,
+  );
 });
