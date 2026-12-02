@@ -125,7 +125,10 @@ test('shell token proof requires a stable primitive, a dominant exact guard and 
     [declaration, guard, "exec('other-tool ' + choice);"],
     [declaration, guard, "exec('echo ' + choice, { shell: 'custom-shell' });"],
   ];
-  for (const body of cases) assert.equal(commandFindings(route(...body)).length, 1, body.join('\n'));
+  for (const body of cases) {
+    const commandLine = 8 + body.length; // The last line follows the eight-line route prelude.
+    assert.deepEqual(commandFindings(route(...body)), [[commandLine, 'D']], body.join('\n'));
+  }
 });
 
 test('an interpolated wrapper parameter with no traced caller is contextual; a bare one is silent', () => {

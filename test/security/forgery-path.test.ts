@@ -212,6 +212,8 @@ test('an immutable local copy keeps a proven containment check', () => {
     "if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) return;",
   ].join(' ');
   assert.deepEqual(findings(expressRoute([resolve, prefix, copy, read].join(' '))), []);
+  const literalPrefix = "if (!full.startsWith('/srv/files/')) return;";
+  assert.deepEqual(findings(expressRoute([resolve, literalPrefix, copy, read].join(' '))), []);
   assert.deepEqual(findings(expressRoute([resolve, copy, relative, read].join(' '))), []);
 });
 
@@ -223,6 +225,7 @@ test('unproven copies and guards stay reportable', () => {
     [resolve, prefix, 'let filename = full;', read],
     [resolve, prefix, 'const filename = full;', 'filename = req.params.name;', read],
     [resolve, "if (!full.startsWith('/srv/other' + path.sep)) return;", 'const filename = full;', read],
+    [resolve, String.raw`if (!full.startsWith('/srv/files\\')) return;`, 'const filename = full;', read],
     [resolve, prefix, 'const filename = full + req.params.name;', read],
     [resolve, 'async function open() {', prefix, 'const filename = full;', read, '} await open();'],
   ]) {
