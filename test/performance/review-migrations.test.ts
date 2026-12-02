@@ -77,8 +77,10 @@ describe('migration review regressions', () => {
     });
   }
 
-  test("`SET LOCAL lock_timeout = '5s'` still counts", () => {
-    const findings = checkPostgresSql("SET LOCAL lock_timeout = '5s';\nALTER TABLE users DROP CONSTRAINT users_old;");
+  test("`SET LOCAL lock_timeout = '5s'` counts inside its transaction", () => {
+    const findings = checkPostgresSql(
+      "BEGIN;\nSET LOCAL lock_timeout = '5s';\nALTER TABLE users DROP CONSTRAINT users_old;\nCOMMIT;",
+    );
     assert.ok(!summary(findings).some(([ruleId]) => ruleId === 'migration-missing-lock-timeout'));
   });
 });

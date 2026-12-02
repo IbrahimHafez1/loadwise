@@ -165,12 +165,21 @@ function isValidatedIdentifier(identifier: Identifier, call: CallExpression, che
   return false;
 }
 
-// True when every runtime part of the SQL text is an identifier validated before the query runs.
-function allRuntimePartsValidated(query: Expression, call: CallExpression, checker: CheckerAdapter) {
+// True when every runtime part of the SQL text is an identifier validated before the query runs
+// or satisfies an optional caller-provided exemption (such as a bound placeholder list).
+function allRuntimePartsValidated(
+  query: Expression,
+  call: CallExpression,
+  checker: CheckerAdapter,
+  isExtraSafe?: (operand: Expression) => boolean,
+) {
   const unknown = operandsOf(query).filter((operand) => analyzeFragment(operand, checker) === undefined);
   return (
     unknown.length > 0 &&
-    unknown.every((operand) => ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker))
+    unknown.every(
+      (operand) =>
+        isExtraSafe?.(operand) || (ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker)),
+    )
   );
 }
 

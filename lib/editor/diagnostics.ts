@@ -646,9 +646,7 @@ function hoverMarkdown(
   const note = comparison ? comparison.note : example?.note;
   if (note) parts.push(paragraphs(note));
   const docsHref = diagnostic.codeDescription?.href;
-  if (!comparison && !example && docsHref) {
-    parts.push(`[${escapeMarkdown(anchor.ruleId)}](${docsHref})`);
-  }
+  if (!comparison && !example && docsHref) parts.push(`[${escapeMarkdown(anchor.ruleId)}](${docsHref})`);
   return parts.join('\n\n');
 }
 

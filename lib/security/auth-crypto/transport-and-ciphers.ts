@@ -21,6 +21,7 @@ import type {
   Identifier,
   Node,
   ObjectLiteralElementLike,
+  ObjectLiteralExpression,
   PropertyAssignment,
   ShorthandPropertyAssignment,
   SourceFile,
@@ -34,6 +35,8 @@ const brokenCipher = /^(?:des|des-ede|rc4|rc2|bf)|-ecb$/i;
 const cipherFunctions = new Set(['createCipher', 'createDecipher', 'createCipheriv', 'createDecipheriv']);
 const tlsMessage =
   'TLS certificate verification is turned off. Enable verification, connect using a host name covered by the server certificate, and configure the trusted CA if it is private.';
+const tlsServerMessage =
+  'TLS client certificate verification is turned off on a server requesting client certificates. Enable verification unless unauthenticated or self-signed client certificates are intentionally accepted.';
 
 // An operator opt-in such as `process.env.PG_SSL_ALLOW_SELF_SIGNED === 'true'` or
 // `config.get('ALLOW_SELF_SIGNED')`.
@@ -335,12 +338,59 @@ function isOverriddenAtEveryUse(
   return references.length > 0 && references.every((reference) => overridesSpread(reference, key));
 }
 
+function isTlsServerCall(call: CallExpression, context: SecurityRuleContext): boolean {
+  if (libraryFunction(call, context, ['node:tls', 'tls', 'node:https', 'https']) === 'createServer') return true;
+  return libraryFunction(call, context, ['node:http2', 'http2']) === 'createSecureServer';
+}
+
+function isServerOptionsArgument(node: Node, context: SecurityRuleContext): boolean {
+  let current: Node = node;
+  while (ts.isOuterExpression(current.parent)) current = current.parent;
+  const parent = current.parent;
+  return Boolean(ts.isCallExpression(parent) && parent.arguments[0] === current && isTlsServerCall(parent, context));
+}
+
+function tlsServerRole(
+  object: ObjectLiteralExpression,
+  context: SecurityRuleContext,
+): 'no-client-cert' | 'client-cert' | undefined {
+  let isServer = isServerOptionsArgument(object, context);
+  if (!isServer) {
+    let value: Node = object;
+    while (ts.isOuterExpression(value.parent)) value = value.parent;
+    const declaration = value.parent;
+    if (
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer === value &&
+      ts.isIdentifier(declaration.name) &&
+      Boolean(declaration.parent.flags & ts.NodeFlags.Const) &&
+      !isExported(declaration)
+    ) {
+      const references = referencesOf(declaration.name, context.sourceFile, context.checker);
+      isServer = references.length > 0 && references.every((reference) => isServerOptionsArgument(reference, context));
+    }
+  }
+  if (!isServer) return;
+  const requestCert = effectiveProperty(object, 'requestCert');
+  if (requestCert === 'unknown') return;
+  if (requestCert === undefined) return 'no-client-cert';
+  if (!ts.isPropertyAssignment(requestCert) && !ts.isShorthandPropertyAssignment(requestCert)) return;
+  const value = settingValue(requestCert, context.checker);
+  if (value === false) return 'no-client-cert';
+  if (value === true) return 'client-cert';
+}
+
 function checkTlsProperty(property: PropertyAssignment | ShorthandPropertyAssignment, context: SecurityRuleContext) {
   const key = propertyKeyName(property.name);
   if (key === undefined || !verificationOptions.has(key)) return;
   if (settingValue(property, context.checker) !== false || isSetTrueLater(property, key, context.checker)) return;
   if (isReplacedByEnclosingObject(property, key, context.checker) || isOverriddenAtEveryUse(property, key, context))
     return;
+  if (key === 'rejectUnauthorized') {
+    const role = tlsServerRole(property.parent, context);
+    if (role === 'no-client-cert') return;
+    if (role === 'client-cert') return reportTlsOverride(property, context, tlsServerMessage);
+  }
   reportTlsOverride(property, context);
 }
 
