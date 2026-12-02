@@ -234,16 +234,15 @@ function isNameDeclaration(node: Node, name: string): boolean {
   return false;
 }
 
+function containsIdentifierNamed(node: Node, name: string): boolean {
+  if (ts.isIdentifier(node)) return node.text === name;
+  return ts.forEachChild(node, (child) => containsIdentifierNamed(child, name) || undefined) ?? false;
+}
+
 // A destructuring target such as `[app] = [...]` or `({ app } = ...)` rebinds the name too.
 function destructuresName(target: Node, name: string): boolean {
   if (!ts.isArrayLiteralExpression(target) && !ts.isObjectLiteralExpression(target)) return false;
-  let found = false;
-  (function visit(node: Node): void {
-    if (found) return;
-    if (ts.isIdentifier(node) && node.text === name) found = true;
-    else ts.forEachChild(node, visit);
-  })(target);
-  return found;
+  return containsIdentifierNamed(target, name);
 }
 
 function findUnambiguousAppCreation(
