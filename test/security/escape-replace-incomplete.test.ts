@@ -88,6 +88,38 @@ export const own = new Doc().replace('<', '&lt;');`,
   ]);
 });
 
+test('escape-replace-incomplete stays quiet for comparison operands and final JSON encoding', () => {
+  assertQuiet([
+    String.raw`export const contains = (outer: string, inner: string) => outer.includes(inner.replace(/"/g, '\\"'));`,
+    String.raw`export const equal = (outer: string, inner: string) => inner.replace(/"/g, '\\"') === outer;`,
+    String.raw`export const encode = (value: string) => JSON.stringify(value.replaceAll("'", "\\'"));`,
+    String.raw`function replaceValue(_key: string, value: unknown) {
+      if (typeof value === 'string') return value.replaceAll("'", "\\'");
+      return value;
+    }
+    export const encode = (value: unknown) => JSON.stringify(value, replaceValue);`,
+  ]);
+  assertReported(
+    [
+      String.raw`class Sink { includes(value: string) { return value; } }
+        export const encode = (input: string) => new Sink().includes(input.replaceAll("'", "\\'"));`,
+      String.raw`function replaceValue(_key: string, value: string) { return value.replaceAll("'", "\\'"); }
+        export const encode = (value: string) => JSON.stringify(value, replaceValue);
+        export const raw = (value: string) => replaceValue('', value);`,
+      String.raw`export const encode = (value: string, JSON: { stringify(input: string): string }) => JSON.stringify(value.replaceAll("'", "\\'"));`,
+      String.raw`export const encode = (value: string) => JSON.stringify(value.replaceAll("'", "\\'"), (_key, item) => item);`,
+      String.raw`function replaceValue(_key: string, value: string) { return value.replaceAll("'", "\\'"); }
+        export const encode = (value: string) => JSON.stringify(value, replaceValue);
+        export { replaceValue as exportedReplacer };`,
+    ],
+    'leaves backslashes unescaped',
+  );
+  assertReported(
+    [String.raw`export const contains = (outer: string, inner: string) => outer.includes(inner.replace('"', '\\"'));`],
+    'first match',
+  );
+});
+
 test('escape-replace-incomplete sees through receiver syntax variants', () => {
   assertReported(
     [

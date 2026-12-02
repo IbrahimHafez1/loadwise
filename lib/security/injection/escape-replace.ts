@@ -1,5 +1,7 @@
 // Detect incomplete literal string replacements used for escaping.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
+import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
+import { referencesOf } from '../auth-crypto/shared.js';
 import { declarationsOf, declaredInDefaultLibrary, unwrap } from '../exposure/frontend-security.js';
 import { isReassigned } from '../taint/guards.js';
 import type { Block, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
@@ -7,6 +9,7 @@ import type { SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
 
 const ruleId = 'escape-replace-incomplete';
 const REPLACE_METHODS = new Set(['replace', 'replaceAll']);
+const STRING_COMPARISONS = new Set(['includes', 'indexOf', 'lastIndexOf', 'startsWith', 'endsWith']);
 const BACKSLASH = '\\';
 // Characters that markup, string literals, shells, Markdown tables and URLs give a meaning.
 const ESCAPE_RELEVANT = new Set(['<', '>', '&', '"', "'", '`', BACKSLASH, '|', '%', '\n']);
@@ -140,6 +143,69 @@ function isStringMethod(nameNode: Node, context: SecurityRuleContext) {
         declaration.parent.name.text === 'String',
     )
   );
+}
+
+function outerExpression(node: Node): Node {
+  let expression = node;
+  while (ts.isOuterExpression(expression.parent)) expression = expression.parent;
+  return expression;
+}
+
+function isJsonStringify(call: CallExpression, context: SecurityRuleContext) {
+  const method = methodName(call);
+  return (
+    method?.name === 'stringify' &&
+    isUnshadowedGlobal(unwrap(method.receiver), 'JSON', context.checker) &&
+    declaredInDefaultLibrary(method.nameNode, context)
+  );
+}
+
+function isLocalJsonReplacer(call: CallExpression, context: SecurityRuleContext): boolean {
+  const owner = ts.findAncestor(call, ts.isFunctionLike);
+  if (!owner || !ts.isFunctionDeclaration(owner) || !owner.name) return false;
+  const name = owner.name;
+  if (ts.isSourceFile(owner.parent) && !ts.isExternalModule(owner.parent)) return false;
+  if (ts.getModifiers(owner)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) return false;
+  // Export specifiers have their own alias symbols, so a symbol-based reference walk may miss them.
+  if (
+    context.sourceFile.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        !statement.moduleSpecifier &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some((entry) => (entry.propertyName ?? entry.name).text === name.text),
+    )
+  )
+    return false;
+  const uses = referencesOf(name, context.sourceFile, context.checker);
+  return (
+    uses.length > 0 &&
+    uses.every((use) => {
+      const argument = outerExpression(use);
+      const consumer = argument.parent;
+      return ts.isCallExpression(consumer) && consumer.arguments[1] === argument && isJsonStringify(consumer, context);
+    })
+  );
+}
+
+function consumedByComparisonOrJson(call: CallExpression, context: SecurityRuleContext): boolean {
+  const expression = outerExpression(call);
+  const consumer = expression.parent;
+  if (ts.isBinaryExpression(consumer)) {
+    const operator = consumer.operatorToken.kind;
+    return (
+      operator === ts.SyntaxKind.EqualsEqualsToken ||
+      operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      operator === ts.SyntaxKind.ExclamationEqualsToken ||
+      operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
+    );
+  }
+  if (ts.isReturnStatement(consumer)) return isLocalJsonReplacer(call, context);
+  if (!ts.isCallExpression(consumer) || consumer.arguments[0] !== expression) return false;
+  if (consumer.arguments.length === 1 && isJsonStringify(consumer, context)) return true;
+  const method = methodName(consumer);
+  return !!method && STRING_COMPARISONS.has(method.name) && isStringMethod(method.nameNode, context);
 }
 
 // A pattern that is not a literal may match backslashes.
@@ -345,6 +411,7 @@ function checkEscapeReplace(call: CallExpression, context: SecurityRuleContext) 
   }
   const character = backslashEscapedCharacter(pattern, replacement);
   if (character === undefined || !ESCAPE_RELEVANT.has(character)) return;
+  if (consumedByComparisonOrJson(call, context)) return;
   const walk: ChainWalk = { context, seen: new Set() };
   if (escapedInChain(method.receiver, walk, 0) !== false) return;
   context.report(method.nameNode, ruleId, unescapedBackslashMessage(character));
