@@ -1,12 +1,12 @@
 // Generic fix examples for security rules. Each group keeps its own [code, note] entries in
 // lib/security/examples.
-import movedModule from '../security/examples/moved.cjs';
-import injectionModule from '../security/examples/injection.cjs';
-import requestForgeryModule from '../security/examples/request-forgery.cjs';
-import authCryptoModule from '../security/examples/auth-crypto.cjs';
-import exposureModule from '../security/examples/exposure.cjs';
-import depsModule from '../security/examples/deps.cjs';
-import filesModule from '../security/examples/files.cjs';
+import movedExamples from '../security/examples/moved.js';
+import injectionExamples from '../security/examples/injection.js';
+import requestForgeryExamples from '../security/examples/request-forgery.js';
+import authCryptoExamples from '../security/examples/auth-crypto.js';
+import exposureExamples from '../security/examples/exposure.js';
+import depsExamples from '../security/examples/deps.js';
+import fileExamples from '../security/examples/files.js';
 import type { FixExample } from './types/fix-example.js';
 
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
@@ -38,13 +38,13 @@ const phase5Examples: Record<string, readonly string[]> = {
 };
 
 const examples: Record<string, readonly string[]> = {
-  ...movedModule.default,
-  ...injectionModule.default,
-  ...requestForgeryModule.default,
-  ...authCryptoModule.default,
-  ...exposureModule.default,
-  ...depsModule.default,
-  ...filesModule.default,
+  ...movedExamples,
+  ...injectionExamples,
+  ...requestForgeryExamples,
+  ...authCryptoExamples,
+  ...exposureExamples,
+  ...depsExamples,
+  ...fileExamples,
   ...phase5Examples,
 };
 

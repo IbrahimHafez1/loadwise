@@ -58,7 +58,7 @@ Source scan options
 
 With no arguments, check tsconfig.json or jsconfig.json in the current directory. File checks can run without either.
 Security checks read prismaScopes and drizzleScopes from the "performance" section of loadwise.config.json, or from the file named by --policy.
-Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --native) uses the TypeScript 7 native compiler, which is faster but finds less: cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed; rules that recognise libraries by their imports work without node_modules.
+Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --native) uses the TypeScript 7 native compiler, which can differ in coverage. Rules that need a package's types stay silent until it is installed; rules that recognise libraries by their imports work without node_modules.
 --fix shows each available code fix and asks before applying it; --fix --yes skips the ValidationPipe whitelist change.
 --fix --only id1,id2 applies exactly those findings' fixes without asking; with --json it prints { applied, alreadyApplied, failed }.
 --fix adds a "// Loadwise <rule-id>: <why>" comment above each fixed statement and formats the changed lines with the project's Prettier; --no-comments and --no-format turn these off.
@@ -267,9 +267,9 @@ async function scanProjectSources(
 }
 
 const nativeCoverageNote =
-  'Note: the TypeScript 7 native engine finds less than the JS engine: cross-file taint through JavaScript constructor functions (for example NodeGoat nosql-operator-injection) and rate-limit detection are reduced.';
+  'Note: TypeScript 7 native engine coverage can differ from the JS engine. Rerun with --engine js to compare findings.';
 
-// auto and js use TypeScript 6, which finds more; native runs only when asked for. Loading the JS
+// auto and js use TypeScript 6; native runs only when asked for. Loading the JS
 // engine binds the shared rules to TypeScript 6, so it is required only when native is not chosen.
 async function analyzeWithEngine(options: SourceScanOptions, engine: SourceEngine): Promise<ScanResult> {
   if (engine !== 'native') {
