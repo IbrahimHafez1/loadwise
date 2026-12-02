@@ -16,6 +16,28 @@ function contract(request: unknown, response: unknown) {
   });
 }
 
+test('reports new required fields in existing array items', () => {
+  const previous = { type: 'array', items: { type: 'object' } };
+  const updated = {
+    type: 'array',
+    items: { type: 'object', required: ['name'], properties: { name: { type: 'string' } } },
+  };
+  const named = (items: unknown) => ({ type: 'object', properties: { items } });
+  for (const [oldSchema, newSchema, label] of [
+    [previous, updated, '[].name'],
+    [named(previous), named(updated), 'items[].name'],
+  ] as const) {
+    const newDocument = contract(newSchema, {});
+    const findings = compareOpenApi(contract(oldSchema, {}), newDocument);
+    assert.deepEqual(
+      findings.map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [['api-required-input', 1, newDocument.indexOf('"name":{') + '"name":'.length + 1]],
+    );
+    assert.ok(findings[0].message.includes(`"${label}"`));
+  }
+  assert.deepEqual(compareOpenApi(contract({ type: 'object' }, {}), contract(named(updated), {})), []);
+});
+
 test('invalid entry shapes do not masquerade as an empty contract', () => {
   const valid = contract({}, {});
   for (const invalid of [

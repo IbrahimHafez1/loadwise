@@ -173,6 +173,7 @@ function openApiFindings(context: ContractContext, projectFiles: Set<string>, in
   for (const file of projectFiles) {
     if (!openApiNames.has(path.posix.basename(file)) || !inScope(file) || context.deleted.has(file)) continue;
     let affected = context.changed.has(file);
+    let dependencyCoverageUnknown = false;
     const unresolved = new Set<string>();
     try {
       const oldText = readOpenApiAtBase(context.base, file, context.cwd);
@@ -191,14 +192,15 @@ function openApiFindings(context: ContractContext, projectFiles: Set<string>, in
             throw error;
           }
         },
-        onUnresolved(side, fromFile, reference, reason) {
+        onUnresolved(side, fromFile, reference, reason, dependencyCoverage) {
+          dependencyCoverageUnknown ||= dependencyCoverage === 'unknown';
           const version = side === 'old' ? 'comparison base' : 'working tree';
           const referenceLocation = `${fromFile} refers to ${JSON.stringify(reference)} in the ${version}`;
           unresolved.add(reason ? `${referenceLocation} (${reason})` : referenceLocation);
         },
         reportFindings: () => affected && !unresolved.size,
       });
-      if (!affected) continue;
+      if (!affected && !dependencyCoverageUnknown) continue;
       compared++;
       if (unresolved.size) {
         incomplete = true;

@@ -35,6 +35,7 @@ interface FlattenState {
 interface FlattenedFields {
   fields: Map<string, FlatField>;
   excludedBranches: Set<string>;
+  itemObjects: Set<string>;
 }
 
 interface SchemaSource {
@@ -193,7 +194,7 @@ function displayFieldPath(path: FieldPath): string {
 function flattenSchema(
   { document, rawSchema, segments }: SchemaSource,
   {
-    flattened = { fields: new Map<string, FlatField>(), excludedBranches: new Set<string>() },
+    flattened = { fields: new Map(), excludedBranches: new Set(), itemObjects: new Set() },
     prefix = [],
     depth = 0,
     seen = new Set<OpenApiNode>(),
@@ -231,6 +232,7 @@ function flattenSchema(
     );
   }
   if (typeSet && !typeSet.includes('object')) return flattened;
+  if (prefix.at(-1) === null) flattened.itemObjects.add(prefixKey);
   const objectBranches = [...branches, objectBranch];
   const visited = new Set(seen);
   const parts = compositeParts(document, schema, schemaSegments, visited);
@@ -487,13 +489,13 @@ function compareRequestBody(context: ComparisonContext, oldPart: OperationPart, 
     segments: newPart.body.segments,
   };
   compareBodyType(context, 'Request body', requestTypeBreaks, oldBody, newBody);
-  const { fields: oldFields, excludedBranches } = flattenSchema(oldBody);
+  const { fields: oldFields, excludedBranches, itemObjects } = flattenSchema(oldBody);
   const { fields: newFields } = flattenSchema(newBody);
   for (const [fieldKey, newField] of newFields) {
     if (newField.branches.some((branch) => excludedBranches.has(branch))) continue;
     const oldField = oldFields.get(fieldKey);
     const oldParent = newField.parentKey === undefined ? undefined : oldFields.get(newField.parentKey);
-    if (!oldField && newField.parentKey !== undefined && !oldParent) continue;
+    if (!oldField && newField.parentKey !== undefined && !oldParent && !itemObjects.has(newField.parentKey)) continue;
     // A descendant of an optional read-only object only inherits writability; the object itself decides whether it is sent.
     if (oldField?.readOnly && oldParent?.readOnly) continue;
     if (newField.required && !newField.readOnly && !(oldField?.required && !oldField.readOnly)) {

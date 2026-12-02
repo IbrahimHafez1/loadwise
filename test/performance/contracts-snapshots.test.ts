@@ -49,6 +49,50 @@ test('a malformed existing entry leaves dependency-only coverage incomplete', (c
   assert.deepEqual(report.findings, []);
 });
 
+test('an unsupported schema base leaves dependency-only coverage incomplete', (context) => {
+  const contract = JSON.stringify({
+    ...document,
+    paths: {
+      '/orders': {
+        get: {
+          responses: {
+            200: { content: { 'application/json': { schema: { $id: 'models/base.json', $ref: 'order.json' } } } },
+          },
+        },
+      },
+    },
+  });
+  const root = repository(context, { 'openapi.json': contract, 'models/order.json': '{"type":"integer"}' });
+  git(root, 'commit', '-qm', 'base');
+  fs.writeFileSync(path.join(root, 'models/order.json'), '{"type":"string"}');
+
+  const report = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(report.incomplete, true);
+  assert.deepEqual(report.findings, []);
+});
+
+test('an unchanged external reference keeps unrelated local changes covered', (context) => {
+  const contract = JSON.stringify({
+    ...document,
+    paths: {
+      '/orders': {
+        get: {
+          responses: {
+            200: { content: { 'application/json': { schema: { $ref: 'https://example.invalid/model' } } } },
+          },
+        },
+      },
+    },
+  });
+  const root = repository(context, { 'openapi.json': contract, 'shared.json': '{}' });
+  git(root, 'commit', '-qm', 'base');
+  fs.writeFileSync(path.join(root, 'shared.json'), '{"type":"string"}');
+
+  const report = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(report.incomplete, undefined);
+  assert.deepEqual(report.findings, []);
+});
+
 test('a base entry with an unavailable blob leaves coverage incomplete', (context) => {
   const root = repository(context, { 'openapi.json': JSON.stringify(document), 'shared.json': '{}' });
   git(root, '-c', 'gc.auto=0', 'commit', '-qm', 'base');

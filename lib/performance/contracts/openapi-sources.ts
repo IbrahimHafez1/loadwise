@@ -46,11 +46,12 @@ interface ResolvedNode {
 
 type Locator = (segments: readonly string[]) => SourcePosition;
 type OpenApiReport = (ruleId: string, side: ContractSide, segments: readonly string[], message: string) => void;
+type UnresolvedReference = [fromFile: string, reference: string, reason?: string, dependencyCoverage?: 'unknown'];
 
 interface OpenApiReferenceOptions {
   entryFile: string;
   readDocument: (side: ContractSide, file: string) => string | null;
-  onUnresolved: (side: ContractSide, fromFile: string, reference: string, reason?: string) => void;
+  onUnresolved: (side: ContractSide, ...reference: UnresolvedReference) => void;
   /** Invoked after traversing both documents, before locating the findings. */
   reportFindings?: () => boolean;
 }
@@ -65,7 +66,7 @@ interface OpenApiSources {
   entry: OpenApiSource & { value: OpenApiDocument };
   jsonSchema31: boolean;
   read: (file: string) => OpenApiSource | undefined;
-  unresolved: (file: string, reference: string, reason?: string) => void;
+  unresolved: (...reference: UnresolvedReference) => void;
 }
 
 function lineStarts(text: string) {
@@ -171,7 +172,7 @@ function createSources(text: string, side: ContractSide, options: OpenApiReferen
       }
       return sources.get(file);
     },
-    unresolved: (fromFile, reference, reason) => options?.onUnresolved(side, fromFile, reference, reason),
+    unresolved: (...reference) => options?.onUnresolved(side, ...reference),
   };
 }
 
@@ -295,7 +296,7 @@ function resolveDocumentNode(
   while (typeof schema?.$ref === 'string') {
     const { $ref: reference, ...siblingSchema } = schema;
     if (allowBoolean && hasIdBase(document, segments)) {
-      document.unresolved(segments[0], reference, 'schema base URI declared by $id is unsupported');
+      document.unresolved(segments[0], reference, 'schema base URI declared by $id is unsupported', 'unknown');
       return { schema: unknownSchema, segments };
     }
     const target = resolveReference(document, segments[0], reference);
