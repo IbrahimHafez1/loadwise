@@ -28,6 +28,56 @@ test('reports a JSON round-trip clone inside an array callback', () => {
   assert.equal(findings.length, 1);
 });
 
+test('distinguishes typed JSON wire conversion from repeated plain-data cloning', () => {
+  const findings = check(`
+    interface Row { toJSON(): string }
+    export function wire(rows: Row[]) {
+      return rows.map(row => JSON.parse(JSON.stringify(row)));
+    }
+    export function clone(items: object[]) {
+      return items.map(() => JSON.parse(JSON.stringify({ tags: ['old'], enabled: true })));
+    }
+  `);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [7],
+  );
+});
+
+test('reports a plain-data clone when toJSON is a data property', () => {
+  const findings = check(`
+    export function copy(rows: Array<{ toJSON: string | boolean; id: number }>) {
+      return rows.map(row => JSON.parse(JSON.stringify(row)));
+    }
+  `);
+  assert.equal(findings.length, 1);
+});
+
+test('keeps BSON group conversion quiet and reports cloning a plain record made from that ID', () => {
+  const findings = lint(
+    `
+    import { ObjectId } from 'bson';
+    declare const collection: { aggregate(): Promise<Array<{ _id: ObjectId }>> };
+    function makePlainRecord(id: ObjectId) { return { id: id.toHexString() }; }
+    export function copy() {
+      return collection.aggregate().then(rows => rows.map(row => {
+        JSON.parse(JSON.stringify(row._id));
+        JSON.parse(JSON.stringify(new ObjectId(row._id)));
+        return JSON.parse(JSON.stringify(makePlainRecord(row._id)));
+      }));
+    }
+    `,
+    {
+      'node_modules/bson/index.d.ts':
+        'export declare class ObjectId { constructor(value: ObjectId); toHexString(): string; toJSON(): string; }',
+    },
+  ).filter(({ ruleId }) => ruleId === 'json-roundtrip-clone');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [9],
+  );
+});
+
 test('reports bracket members and a stringified const parsed once', () => {
   const findings = check(
     [
@@ -83,6 +133,15 @@ test('ignores a one-off clone, a reviver parse and a plain parse in a loop', () 
     ].join('\n'),
   );
   assert.equal(findings.length, 0);
+});
+
+test('ignores repeated cloning during module initialization', () => {
+  const findings = check(`
+    const raw = [{ name: 'first' }, { name: 'second' }];
+    export const descriptions: object[] = [];
+    for (const item of raw) descriptions.push(JSON.parse(JSON.stringify(item)));
+  `);
+  assert.deepEqual(findings, []);
 });
 
 test('ignores a stringified value hoisted outside the parse loop', () => {
