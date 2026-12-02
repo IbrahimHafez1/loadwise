@@ -117,7 +117,7 @@ npx loadwise rel migrations                    # new migrations fail; baselined 
 
 ## API contract safety
 
-For Protobuf, Loadwise compares removed RPCs and field numbers reused with a proven incompatible wire type. Imports are read from the directory of the importing file or the checked project root for each revision. Malformed affected sources and unavailable required imports mark the comparison incomplete. Repeated fields, RPC signatures, and broader source compatibility are outside this comparison.
+For Protobuf, Loadwise compares removed RPCs and field numbers reused with a proven incompatible wire type. It recognizes a moved RPC when its qualified name uniquely moves between files in the same directory. Imports are read from the directory of the importing file or the checked project root for each revision. Malformed affected sources and unavailable required imports mark the comparison incomplete. Repeated fields, RPC signatures, and broader source compatibility are outside this comparison.
 
 For tRPC, Loadwise compares named exported routers built with literal `router` calls, `mergeRouters`, and resolvable local bindings. It checks removed procedures, procedure kinds, and proven narrowing for supported Zod primitive, literal, object, and string-minimum inputs. Dynamic router members, wildcard re-exports, and unsupported validators are reported as unknown. Malformed affected sources and unreadable required local modules mark the comparison incomplete.
 

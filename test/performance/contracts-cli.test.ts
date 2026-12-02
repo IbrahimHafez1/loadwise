@@ -261,6 +261,19 @@ test('an existing Protobuf identity in another edited tree does not prove a move
   assert.deepEqual(ruleLines({ report }), ['api-removed-operation one/orders.proto']);
 });
 
+test('Protobuf requires a unique move within the source directory', (context) => {
+  const text = 'package shop; service Orders { rpc Get (Order) returns (Order); }';
+  const empty = 'package shop; service Orders {}';
+  const root = repository(context, { 'one/old.proto': text }, { 'one/old.proto': empty, 'two/new.proto': text });
+  const report = () => checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.deepEqual(ruleLines({ report: report() }), ['api-removed-operation one/old.proto']);
+
+  write(root, 'one/new.proto', text);
+  assert.deepEqual(ruleLines({ report: report() }), []);
+  write(root, 'one/another.proto', text);
+  assert.deepEqual(ruleLines({ report: report() }), ['api-removed-operation one/old.proto']);
+});
+
 test('tRPC recognizes a uniquely matched moved router with revision-local imports', (context) => {
   const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
   const router =
@@ -276,6 +289,28 @@ test('tRPC recognizes a uniquely matched moved router with revision-local import
   const ambiguous = contracts(root);
   assert.equal(ambiguous.code, 1, ambiguous.stderr);
   assert.deepEqual(ruleLines(ambiguous), ['api-removed-operation router.ts']);
+});
+
+test('tRPC recognizes a new router export in an existing destination but not a pre-existing export', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const api = t.router({ get: t.procedure.query(() => null) });";
+  const destination = 'export const other = 1;';
+  const moved = repository(
+    context,
+    { 'old.ts': router, 'existing.ts': destination },
+    { 'existing.ts': destination + '\n' + router },
+  );
+  fs.unlinkSync(path.join(moved, 'old.ts'));
+  assert.deepEqual(checkContracts({ cwd: moved, ref: 'HEAD' }).findings, []);
+
+  const unrelated = repository(
+    context,
+    { 'old.ts': router, 'existing.ts': router },
+    { 'existing.ts': router + '\n' + destination },
+  );
+  fs.unlinkSync(path.join(unrelated, 'old.ts'));
+  const report = checkContracts({ cwd: unrelated, ref: 'HEAD' });
+  assert.deepEqual(ruleLines({ report }), ['api-removed-operation old.ts']);
 });
 
 test('tRPC only treats a same-file export rename as unchanged when the full route contract matches', (context) => {
@@ -327,6 +362,7 @@ test('tRPC reports missing modules discovered only through a renamed export', (c
   const stderr = context.mock.method(console, 'error', () => {});
   const result = checkContracts({ cwd: root, ref: 'HEAD' });
   assert.equal(result.incomplete, true);
+  assert.deepEqual(result.findings, []);
   assert.match(String(stderr.mock.calls[0].arguments[0]), /api\.ts:.*\.\/missing.*unavailable/);
 });
 
@@ -407,6 +443,42 @@ test('an unreadable tRPC factory produces incomplete coverage even when neither 
       stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*factory.*unavailable/i.test(String(message))),
     );
   });
+});
+
+test('an unreadable unchanged worktree router marks its changed dependency comparison incomplete', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const api = "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'factory.ts': factory, 'api.ts': api },
+    { 'factory.ts': factory + '\n// changed' },
+  );
+  const file = path.join(root, 'api.ts');
+  const readFile = fs.readFileSync;
+  context.mock.method(fs, 'readFileSync', (...call: Parameters<typeof readFile>) => {
+    if (call[0] === file) throw new Error('worktree fixture unavailable');
+    return readFile(...call);
+  });
+  const stderr = context.mock.method(console, 'error', () => {});
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+  assert.ok(
+    stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*source.*unavailable/i.test(String(message))),
+  );
+});
+
+test('a malformed tRPC factory is reported even when neither router inventory can be built', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = ;";
+  const api = "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'factory.ts': factory, 'api.ts': api },
+    { 'factory.ts': factory + '\n// changed' },
+  );
+  const stderr = context.mock.method(console, 'error', () => {});
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+  assert.ok(
+    stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*factory\.ts.*invalid syntax/i.test(String(message))),
+  );
 });
 
 test('unreadable changed baseline roots are incomplete while newly added files have no baseline', (context) => {

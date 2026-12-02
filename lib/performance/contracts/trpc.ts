@@ -129,7 +129,7 @@ function validator(scope: Scope, expression: ts.Expression): Validator | undefin
   }
 }
 
-function sourceModules(side: ContractSide, read: ModuleReader, incomplete: Set<string>) {
+function sourceModules(side: ContractSide, read: ModuleReader, incomplete: Set<string>, malformed?: Set<string>) {
   const modules = new Map<string, Scope>();
   return (scope: Scope, identifier: string): NamedExpression | undefined => {
     const expression = scope.values.get(identifier);
@@ -144,7 +144,9 @@ function sourceModules(side: ContractSide, read: ModuleReader, incomplete: Set<s
     const importedScope = modules.get(module.file) ?? parseScope(module.file, module.text);
     modules.set(module.file, importedScope);
     if (importedScope.source.parseDiagnostics?.length) {
-      incomplete.add(`tRPC module ${module.file} has invalid syntax.`);
+      const reason = `tRPC module ${module.file} has invalid syntax.`;
+      incomplete.add(reason);
+      malformed?.add(reason);
       return;
     }
     const localName = importedScope.exported.get(binding.name);
@@ -255,7 +257,7 @@ function hasTrpcInitializer(scope: Scope): boolean {
 }
 
 export function hasTrpcInitializerImport(text: string, file: string): boolean {
-  return hasTrpcInitializer(parseScope(file, text));
+  return text.includes('import') && hasTrpcInitializer(parseScope(file, text));
 }
 
 function hasRouterEvidence(scope: Scope, lookup: Lookup): boolean {
@@ -277,6 +279,28 @@ function routerSignature(router: Inventory | undefined): string | undefined {
   const procedures = orderedEntries(router.procedures).map(([route, { kind, input }]) => [route, kind, input]);
   if (procedures.some(([, , input]) => input === undefined)) return undefined;
   return JSON.stringify(procedures, (_key, value: unknown) => (value instanceof Map ? orderedEntries(value) : value));
+}
+
+export function trpcExportNames(text: string, file: string): ReadonlySet<string> | undefined {
+  const scope = parseScope(file, text);
+  if (!scope.source.parseDiagnostics?.length && !scope.runtimeWildcard) return new Set(scope.exported.keys());
+}
+
+export function traceBaselineTrpcModules(text: string, file: string, read: ModuleReader): void {
+  const scope = parseScope(file, text);
+  const lookup = sourceModules('old', read, new Set());
+  for (const name of scope.exported.values()) {
+    const expression = name && scope.values.get(name);
+    if (expression) inventory({ scope, expression }, lookup);
+  }
+}
+
+function hasLocalCall(scope: Scope, expression: ts.Expression): boolean {
+  const root = resolve({ scope, expression }, (local, name) => {
+    const value = local.values.get(name);
+    if (value) return { scope: local, expression: value };
+  });
+  return root !== undefined && ts.isCallExpression(root.expression);
 }
 
 export function trpcRouterSignatures(text: string, file: string, side: ContractSide, read: ModuleReader) {
@@ -316,8 +340,9 @@ export function compareTrpc(
   const after = parseScope(file, newText);
   const incomplete = new Set<string>();
   const unavailable = new Set<string>();
-  const oldLookup = sourceModules('old', read, unavailable);
-  const newLookup = sourceModules('new', read, unavailable);
+  const malformed = new Set<string>();
+  const oldLookup = sourceModules('old', read, unavailable, malformed);
+  const newLookup = sourceModules('new', read, unavailable, malformed);
   if (before.source.parseDiagnostics?.length || after.source.parseDiagnostics?.length) {
     const isRouter = hasRouterEvidence(before, oldLookup) || hasRouterEvidence(after, newLookup);
     return { findings: [], unknown: [], incomplete: isRouter ? ['tRPC router source has invalid syntax.'] : [] };
@@ -329,12 +354,15 @@ export function compareTrpc(
     const oldRoot = oldName && before.values.get(oldName);
     if (!oldRoot) continue;
     unavailable.clear();
+    malformed.clear();
     const previous = inventory({ scope: before, expression: oldRoot }, oldLookup);
     if (!previous && !unavailable.size) continue;
     const newName = after.exported.get(name);
     const newRoot = newName && after.values.get(newName);
     const next = newRoot ? inventory({ scope: after, expression: newRoot }, newLookup) : undefined;
     if (previous || next) unavailable.forEach((reason) => incomplete.add(reason));
+    else if (malformed.size && (hasLocalCall(before, oldRoot) || (newRoot && hasLocalCall(after, newRoot))))
+      malformed.forEach((reason) => incomplete.add(reason));
     if (!previous) continue;
     if (!next && (after.exported.has(name) || after.runtimeWildcard)) {
       unknown.push(`${name} router composition is unknown.`);
@@ -343,9 +371,14 @@ export function compareTrpc(
     if (!next && movedExports?.has(name)) continue;
     if (!next && rename?.[0] === name) {
       const previousSignature = routerSignature(previous);
+      unavailable.clear();
       const replacement = inventory({ scope: after, expression: rename[1] }, newLookup);
       unavailable.forEach((reason) => incomplete.add(reason));
-      if (previousSignature && previousSignature === routerSignature(replacement) && !unavailable.size) continue;
+      if (!replacement || replacement.unknown.length || unavailable.size) {
+        unknown.push(`${name} router composition is unknown after export rename.`);
+        continue;
+      }
+      if (previousSignature && previousSignature === routerSignature(replacement)) continue;
     }
     const unknownPaths = [...new Set([...previous.unknown, ...(next?.unknown ?? [])])];
     for (const route of unknownPaths) unknown.push(`${name}${route ? '.' + route : ''} router composition is unknown.`);

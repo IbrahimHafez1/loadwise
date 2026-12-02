@@ -1,4 +1,4 @@
-import { trpcRouterSignatures } from './trpc.js';
+import { trpcExportNames, trpcRouterSignatures } from './trpc.js';
 import type { ContractSide, ModuleReader } from '../types/contract-findings.js';
 
 type ReadSource = (side: ContractSide, file: string) => string | null;
@@ -6,7 +6,8 @@ type RouterExport = { file: string; name: string };
 
 export function movedTrpcExports(
   deleted: readonly string[],
-  added: readonly string[],
+  changed: readonly string[],
+  baseline: ReadonlySet<string>,
   read: ReadSource,
   readModule: ModuleReader,
 ) {
@@ -22,12 +23,16 @@ export function movedTrpcExports(
   const moved = new Map<string, Set<string>>();
   if (!removed.size) return moved;
 
-  // Existing routers or duplicate destinations cannot prove a move to a new file.
+  // Only newly introduced exports and unique destinations can prove a move.
   const destinations = new Map<string, number>();
-  for (const file of added) {
+  for (const file of changed) {
     const text = read('new', file);
     if (!text?.includes('export')) continue;
+    const oldText = baseline.has(file) ? read('old', file) : '';
+    const oldExports = oldText === null ? undefined : trpcExportNames(oldText, file);
+    if (!oldExports) continue;
     for (const [name, signature] of trpcRouterSignatures(text, file, 'new', readModule)) {
+      if (oldExports.has(name)) continue;
       const identity = JSON.stringify([name, signature]);
       if (removed.get(identity)) destinations.set(identity, (destinations.get(identity) ?? 0) + 1);
     }
