@@ -11,7 +11,7 @@ import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } fro
 import type { FormContext } from './form-context.js';
 import { buttonMissingName, nestedInteractive } from './native-interactive.js';
 import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
-import type { DocumentIds } from './document-reference-rules.js';
+import type { DocumentReferenceContext } from './document-reference-rules.js';
 import {
   contentSettingAttributes,
   finding,
@@ -24,11 +24,9 @@ import {
   maySupplyName,
 } from './rule-utilities.js';
 
-interface RuleContext extends FormContext {
-  document: MarkupDocument;
+interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
-  documentIds?: DocumentIds;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -649,6 +647,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     ancestors: stack,
     ...formAndLabelTargets(document),
     includesOtherTemplates: hasIncludedTemplates,
+    svgVisibility: new WeakMap(),
     documentIds: plainHtmlFile.test(document.file)
       ? indexCompleteDocumentIds(document, hasIncludedTemplates)
       : undefined,

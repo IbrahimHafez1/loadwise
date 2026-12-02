@@ -5,6 +5,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { scanMarkupFiles } from '../../lib/accessibility/markup-files.js';
 import { checkCode } from '../../lib/performance/cli/cli-scan.js';
+import { accessibilityCommand } from '../../lib/performance/analysis/source-pillars.js';
+import { scanVueTracking } from '../../lib/performance/frontend/template-tracking.js';
+import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 import { tempProject } from '../shared/temp-project.js';
 
 test('Vue inventory failure keeps the shared security report available', async (context) => {
@@ -63,4 +66,54 @@ test('Vue reads both ordinary files and files at the size limit, and skips large
   assert.equal(report.skippedFiles?.length, 1);
   assert.match(report.skippedFiles?.[0].file ?? '', /Oversized\.VUE$/);
   assert.match(report.skippedFiles?.[0].reason ?? '', /Vue source exceeds the 1 MiB size limit/);
+});
+
+test('explicit markup limits Accessibility without dropping the configured shared Security scan', async (context) => {
+  const root = tempProject(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, types: [] }, files: ['index.ts'] }),
+    'index.ts': 'export const generateInviteCode = () => Math.random().toString(16).substring(2, 10);\n',
+    Dockerfile: 'FROM node:latest\nUSER node\n',
+    'Page.vue': '<template><p>Example</p></template>',
+    'Other.vue': '<template><img src="preview.png" /></template>',
+  });
+  const print = context.mock.method(console, 'log', () => undefined);
+  context.mock.method(console, 'error', () => undefined);
+  const cwd = process.cwd();
+  try {
+    process.chdir(root);
+    assert.equal(await checkCode(['Page.vue', '--with', 'sec', '--json'], undefined, {}, accessibilityCommand), 1);
+    assert.equal(await checkCode(['Page.vue', '--with', 'sec', '--json']), 0);
+  } finally {
+    process.chdir(cwd);
+  }
+  const a11yReport = JSON.parse(String(print.mock.calls.at(-2)?.arguments[0]));
+  const { accessibility, security } = a11yReport;
+  assert.equal(accessibility.code, 0);
+  assert.deepEqual(JSON.parse(accessibility.stdout).findings, []);
+  assert.equal(security.code, 1);
+  assert.deepEqual(
+    JSON.parse(security.stdout)
+      .findings.map(({ ruleId }: { ruleId: string }) => ruleId)
+      .sort(),
+    ['dockerfile-unpinned-base-image', 'insecure-random-for-secret'],
+  );
+  const perfReport = JSON.parse(String(print.mock.calls.at(-1)?.arguments[0]));
+  assert.equal(perfReport.security.code, 0);
+  assert.deepEqual(JSON.parse(perfReport.security.stdout).findings, []);
+});
+
+test('Vue fix previews omit a file that has grown past the scan limit', async (context) => {
+  const source = '<template><div v-for="row in rows" :id="row.id"></div></template>';
+  const root = tempProject(context, { 'Page.vue': source });
+  const file = path.join(root, 'Page.vue');
+  const { findings } = scanVueTracking(file, source);
+  assert.equal(findings.length, 1);
+  const unchanged = { ...findings[0] };
+  const oversized = { ...findings[0] };
+  await loadBuilders();
+  attachSiteFixes([unchanged]);
+  assert.ok(unchanged.fix);
+  fs.truncateSync(file, (1 << 20) + 1);
+  attachSiteFixes([oversized]);
+  assert.equal(Boolean(oversized.fix), false);
 });

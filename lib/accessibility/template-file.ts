@@ -178,22 +178,43 @@ function markupDocument(file: string, text: string): MarkupDocument | undefined 
   return undefined;
 }
 
-/** The reason of a `<!-- loadwise-reviewed <rule-id> -- reason -->` comment on the finding's line or the line above. */
-function reviewedMarkupReason(lines: readonly string[], finding: Finding): string | undefined {
-  const lineIndex = (finding.line ?? 1) - 1;
-  const sameLine = reviewCommentPattern.exec(lines[lineIndex] ?? '');
-  const lineAbove = lines[lineIndex - 1]?.trim() ?? '';
-  const above = lineAbove.startsWith('<!--') ? reviewCommentPattern.exec(lineAbove) : null;
-  const match = [sameLine, above].find((candidate) => candidate?.[1] === finding.ruleId);
-  return match ? `Reviewed in source: ${match[2]}` : undefined;
+interface MarkupReview {
+  line: number;
+  ruleId: string;
+  reason: string;
+  standalone: boolean;
 }
 
 function withReviewedReasons(text: string, findings: Finding[]): Finding[] {
   if (!findings.length || !reviewMarkers.some((marker) => text.includes(marker))) return findings;
   const lines = text.split(/\r?\n/);
+  const comments = new Map<number, MarkupReview | null>();
+  const reportedIdRefReviews = new Set<number>();
+
+  function reviewAt(line: number): MarkupReview | null {
+    const cached = comments.get(line);
+    if (cached !== undefined) return cached;
+    const source = lines[line - 1] ?? '';
+    const match = reviewCommentPattern.exec(source);
+    const review = match
+      ? { line, ruleId: match[1], reason: match[2], standalone: source.trimStart().startsWith('<!--') }
+      : null;
+    comments.set(line, review);
+    return review;
+  }
+
   return findings.map((finding) => {
-    const reason = reviewedMarkupReason(lines, finding);
-    return reason ? { ...finding, contextualReason: reason } : finding;
+    const line = finding.line ?? 1;
+    const above = reviewAt(line - 1);
+    const review = [reviewAt(line), above?.standalone ? above : null].find((entry) => entry?.ruleId === finding.ruleId);
+    if (!review) return finding;
+    const isIdRef = finding.ruleId === 'a11y-invalid-id-reference';
+    const repeated = isIdRef && reportedIdRefReviews.has(review.line);
+    if (isIdRef) reportedIdRefReviews.add(review.line);
+    const contextualReason = repeated
+      ? `Reviewed in source at line ${review.line}.`
+      : `Reviewed in source: ${review.reason}`;
+    return { ...finding, contextualReason };
   });
 }
 

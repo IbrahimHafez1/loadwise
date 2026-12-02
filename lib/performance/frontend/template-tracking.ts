@@ -68,6 +68,7 @@ function* vueLoops(
       const identity =
         element.isIntrinsic &&
         element.tagName !== 'template' &&
+        element.tagName !== 'component' &&
         !element.hasSpreadAttributes &&
         match &&
         explicitIdentity(attributes, vueIdBindings, match[1] ?? match[2]);
