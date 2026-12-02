@@ -11,6 +11,7 @@
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { hasDomPurifyAt, isJsonScript } from './react-html.js';
+import { messageEffectAdvisory } from './message-effects.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
 import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
@@ -533,6 +534,18 @@ function messageHandler(expression: Expression, context: SecurityRuleContext): S
   return handler && ts.isFunctionLike(handler) ? handler : undefined;
 }
 
+function hasStableMessageHandler(expression: Expression, context: SecurityRuleContext): boolean {
+  const value = ts.skipOuterExpressions(expression);
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return true;
+  if (!ts.isIdentifier(value)) return false;
+  const declaration = context.checker.getSymbolAtLocation(value)?.valueDeclaration;
+  return (
+    declaration !== undefined &&
+    ts.isVariableDeclaration(declaration) &&
+    Boolean(declaration.parent.flags & ts.NodeFlags.Const)
+  );
+}
+
 // Members read from the event at one use, or undefined when the event itself escapes (passed on or
 // aliased).
 function membersUsed(use: Node): string[] | undefined {
@@ -596,6 +609,7 @@ function checkMessageListener(call: CallExpression, member: StaticMemberRead, co
     call,
     'postmessage-missing-origin-check',
     'This `message` listener reads `event.data` without checking `event.origin` or `event.source`, so any window or iframe can send it spoofed messages. Compare `event.origin` with the expected origin before using the data.',
+    hasStableMessageHandler(call.arguments[1], context) ? messageEffectAdvisory(handler, context.checker) : undefined,
   );
 }
 
