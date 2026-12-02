@@ -87,6 +87,23 @@ test('crlf-unsafe-line-split excludes normalized and absent destructured lines',
   ]);
 });
 
+test('crlf-unsafe-line-split preserves overwrite order across if branches', () => {
+  const read = "import { readFileSync } from 'node:fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\n";
+  assertQuiet([
+    `${read}lines.fill('END');\nif (process.env.CHECK) {\n  const [first] = lines;\n  const matched = first === 'END';\n}`,
+    `${read}if (process.env.CHECK) {\n  lines.fill('END');\n  { const [first] = lines; const matched = first === 'END'; }\n}`,
+  ]);
+  for (const source of [
+    `${read}if (process.env.CHECK) { lines.fill('END'); }\nelse { const [first] = lines; const matched = first === 'END'; }`,
+    `${read}if (process.env.CHECK) lines.fill('END');\nelse lines[0] === 'END';`,
+    `${read}if (process.env.NORMALIZE) { lines.fill('END'); }\nif (process.env.CHECK) { const [first] = lines; const matched = first === 'END'; }`,
+    `${read}if (process.env.CHECK) { const [first] = lines; lines.fill('END'); const matched = first === 'END'; }`,
+  ]) {
+    const { line, column } = reportedFinding(source);
+    assert.deepEqual([line, column], [2, 15], source);
+  }
+});
+
 test('crlf-unsafe-line-split reads quoting, parentheses, trims before the split and nested callbacks', () => {
   assertReported([
     "import { readFileSync } from 'fs';\nexport const has = readFileSync('a.txt', 'utf8').split(\"\\n\").includes('x');",

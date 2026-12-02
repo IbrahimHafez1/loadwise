@@ -24,6 +24,7 @@ import type {
   Identifier,
   Node,
   SourceFile,
+  Statement,
   VariableDeclaration,
 } from 'typescript';
 
@@ -413,13 +414,20 @@ function replacementPrecedesUse(replacement: Node, use: Node): boolean {
   const first = ts.findAncestor(replacement, ts.isStatement);
   let capture = ts.findAncestor(use, ts.isStatement);
   while (first && capture) {
-    if (first.parent === capture.parent) return first.end <= capture.getStart();
-    const block = capture.parent;
-    // A plain statement block can be entered only after its preceding siblings.
-    if (!ts.isBlock(block) || (!ts.isBlock(block.parent) && !ts.isSourceFile(block.parent))) return false;
-    capture = block;
+    if (first.parent === capture.parent && !ts.isIfStatement(capture.parent)) return first.end <= capture.getStart();
+    capture = enclosingCaptureStatement(capture);
   }
   return false;
+}
+
+function enclosingCaptureStatement(capture: Statement): Statement | undefined {
+  const parent = capture.parent;
+  // An earlier sibling of an if runs before either branch. Keep the replacement in its own scope.
+  if (ts.isIfStatement(parent)) return parent;
+  if (!ts.isBlock(parent)) return;
+  const container = parent.parent;
+  if (ts.isIfStatement(container)) return container;
+  if (ts.isBlock(container) || ts.isSourceFile(container)) return parent;
 }
 
 interface LineSources {
