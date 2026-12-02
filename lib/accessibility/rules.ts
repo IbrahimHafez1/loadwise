@@ -5,7 +5,7 @@ import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
 import { jinjaHtmlFile } from './jinja-template.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
+import { attributeNamed, isOpaqueWrapper, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
@@ -328,7 +328,9 @@ function hasLabelFromContext(element: MarkupElement, context: RuleContext): bool
   const { ancestors, labelledIds } = context;
   // A control in a `<slot>`'s fallback content is labelled by whichever parent fills or wraps the slot.
   if (
-    ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.tagName === 'label' || ancestor.tagName === 'slot')
+    ancestors.some(
+      (ancestor) => isOpaqueWrapper(ancestor) || ancestor.tagName === 'label' || ancestor.tagName === 'slot',
+    )
   )
     return true;
   const id = attributeNamed(element, 'id');
@@ -637,7 +639,7 @@ function trackHeading(
 // A certainly hidden element and everything in it are outside the outline, so they are skipped altogether.
 function walkHeadings(walk: HeadingWalk, element: MarkupElement, isUncertain: boolean): void {
   // Components decide whether to render their children. A spread can change an element's role or hide its subtree.
-  if (!element.isIntrinsic || element.hasSpreadAttributes) {
+  if (isOpaqueWrapper(element) || element.hasSpreadAttributes) {
     walk.previousLevel = undefined;
     return;
   }
