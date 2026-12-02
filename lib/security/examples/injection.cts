@@ -47,6 +47,10 @@ const examples: RuleExamples = {
     "const escaped = term.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\nconst pattern = new RegExp(escaped, 'i');",
     'Escape the input so it matches literally, or compare strings without a pattern.',
   ],
+  'request-selected-executable': [
+    "const programs = new Map([['summary', '/opt/tools/report-summary'], ['status', '/opt/tools/report-status']]);\nconst executable = programs.get(req.query.report);\nif (!executable) throw new Error('Unknown report');\nspawn(executable, [], { shell: false });",
+    'Map request choices to approved executable paths and reject unknown choices before launching a process.',
+  ],
   'sequelize-dynamic-query-text': [
     "const rows = await sequelize.query('SELECT id FROM users WHERE email = :email', {\n  replacements: { email },\n  type: QueryTypes.SELECT,\n});",
     'Pass values as `replacements` or `bind`; keep the SQL text constant.',

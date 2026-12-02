@@ -436,7 +436,19 @@ function constraintNotValid(operation: MigrationOperation, unit: MigrationUnit):
 }
 
 function constraintWithoutIndex(operation: MigrationOperation): MigrationFinding | null {
-  if (operation.kind !== 'add-constraint' || operation.usingIndex || !holdsRows(operation)) return null;
+  if (!holdsRows(operation)) return null;
+  if (operation.kind === 'add-column') {
+    if (!operation.inlineConstraints?.some((constraint) => constraint.constraintType === 'unique')) return null;
+    const table = displayTable(operation);
+    const suggestion =
+      'Add the column without UNIQUE. In a separate migration outside a transaction, use CREATE UNIQUE INDEX CONCURRENTLY with the same uniqueness options, then attach it with ADD CONSTRAINT ... UNIQUE USING INDEX where supported.';
+    return createFinding(operation, 'migration-constraint-without-index', {
+      message: `\`ADD COLUMN ... UNIQUE\` on existing table \`${table}\` builds an index and blocks reads and writes for the whole build.`,
+      suggestion,
+      example: { before: displaySql(operation.sql), after: `-- ${suggestion}` },
+    });
+  }
+  if (operation.kind !== 'add-constraint' || operation.usingIndex) return null;
   if (!operation.constraintType || !['unique', 'primary'].includes(operation.constraintType)) return null;
   const table = displayTable(operation);
   const kind = operation.constraintType === 'primary' ? 'PRIMARY KEY' : 'UNIQUE';
