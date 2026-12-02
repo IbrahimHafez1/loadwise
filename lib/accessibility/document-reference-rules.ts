@@ -1,0 +1,119 @@
+import type { Finding } from '../shared/types.js';
+import { attributeNamed, walkElements } from './markup.js';
+import type { MarkupDocument, MarkupElement } from './markup.js';
+import { finding, isPossiblyHidden, isStaticValue, maySupplyName } from './rule-utilities.js';
+
+type DocumentIds = ReadonlyMap<string, readonly MarkupElement[]>;
+
+interface DocumentReferenceContext {
+  document: MarkupDocument;
+  ancestors: readonly MarkupElement[];
+  documentIds?: DocumentIds;
+}
+
+function isUncertainMarkup(element: MarkupElement): boolean {
+  return (
+    !element.isIntrinsic ||
+    element.hasSpreadAttributes ||
+    element.isConditional === true ||
+    element.tagName === 'template'
+  );
+}
+
+// The tokenizer keeps attribute source text, including numeric and named HTML references.
+const possibleCharacterReference = /&(?:#(?:x[\da-f]|\d)|[a-z])/i;
+
+function svgImageMissingName(
+  element: MarkupElement,
+  { document, ancestors, documentIds }: DocumentReferenceContext,
+): Finding[] {
+  if (element.tagName !== 'svg' || isUncertainMarkup(element) || !isStaticValue(element, 'role', 'img')) return [];
+  if (
+    isPossiblyHidden(element) ||
+    ancestors.some((ancestor) => isUncertainMarkup(ancestor) || isPossiblyHidden(ancestor))
+  )
+    return [];
+  if (maySupplyName(element, 'aria-label')) return [];
+  const reference = attributeNamed(element, 'aria-labelledby');
+  if (
+    reference?.value.kind === 'dynamic' ||
+    (reference &&
+      idRefTokens(reference.value.text).some(
+        (token) => !documentIds || possibleCharacterReference.test(token) || documentIds.get(token)?.length === 1,
+      )) ||
+    element.children.some(
+      (child) => child.tagName === 'title' && (child.staticText === undefined || !!child.staticText.trim()),
+    )
+  )
+    return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-svg-image-missing-name',
+      'This SVG is exposed as an image but has no accessible name. Add a meaningful title or ARIA label.',
+    ),
+  ];
+}
+
+function idRefTokens(value: string): string[] {
+  // HTML space-separated tokens recognize only ASCII whitespace.
+  return [...new Set(value.split(/[\t\n\f\r ]+/).filter(Boolean))];
+}
+
+function invalidIdReference(element: MarkupElement, { document, documentIds }: DocumentReferenceContext): Finding[] {
+  if (!documentIds) return [];
+  const names =
+    element.tagName === 'label'
+      ? ['for', 'aria-labelledby', 'aria-describedby']
+      : ['aria-labelledby', 'aria-describedby'];
+  return names.flatMap((name) => {
+    const attribute = attributeNamed(element, name);
+    if (attribute?.value.kind !== 'static' || possibleCharacterReference.test(attribute.value.text)) return [];
+    const tokens = name === 'for' ? [attribute.value.text].filter(Boolean) : idRefTokens(attribute.value.text);
+    return tokens.flatMap((token) => {
+      const targets = documentIds.get(token) ?? [];
+      if (targets.length === 1 || (name === 'for' && targets.length === 0)) return [];
+      const description = targets.length ? 'matches multiple IDs' : 'has no matching ID';
+      return [
+        {
+          ...finding(
+            document,
+            attribute,
+            'a11y-invalid-id-reference',
+            `${name} refers to "${token}", which ${description} in this document.`,
+          ),
+          ...(targets.length > 0 && {
+            related: targets.map(({ line, column }) => ({ file: document.file, line, column })),
+          }),
+        },
+      ];
+    });
+  });
+}
+
+function indexCompleteDocumentIds(document: MarkupDocument, includesOtherTemplates: boolean): DocumentIds | undefined {
+  const [html] = document.roots;
+  if (
+    includesOtherTemplates ||
+    document.roots.length !== 1 ||
+    html.tagName !== 'html' ||
+    !html.children.some((child) => child.tagName === 'body')
+  )
+    return;
+  const ids = new Map<string, MarkupElement[]>();
+  for (const element of walkElements(document.roots)) {
+    const attribute = attributeNamed(element, 'id');
+    if (isUncertainMarkup(element) || element.tagName === 'script' || attribute?.value.kind === 'dynamic') return;
+    const id = attribute?.value.text;
+    if (!id) continue;
+    if (possibleCharacterReference.test(id)) return;
+    const targets = ids.get(id);
+    if (targets) targets.push(element);
+    else ids.set(id, [element]);
+  }
+  return ids;
+}
+
+export { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName };
+export type { DocumentIds };
