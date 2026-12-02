@@ -233,14 +233,12 @@ function closureRegistration(closure: Node): Registration | undefined {
 
 function usesJest(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
   let found = false;
-  function visit(node: Node): void {
+  walkNodes(sourceFile, (node) => {
     if (found) return;
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier))
       found ||= node.moduleSpecifier.text === '@jest/globals';
     if (ts.isPropertyAccessExpression(node)) found ||= isUnshadowedGlobal(node.expression, 'jest', checker);
-    if (!found) ts.forEachChild(node, visit);
-  }
-  visit(sourceFile);
+  });
   return found;
 }
 

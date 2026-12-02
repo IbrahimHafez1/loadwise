@@ -244,3 +244,9 @@ test('computes Jest runner presence once per file while preserving runner, shado
     "const suite = { afterEach(fn: () => void) { return fn; } };\ntest('x', async () => { const child = spawn('node'); suite.afterEach(() => child.kill()); await ready(); child.kill(); });";
   assert.deepEqual(findings(localRegistrar), []);
 });
+
+test('scans a deeply chained file for Jest usage without overflowing the call stack', () => {
+  const chain = Array.from({ length: 5000 }, () => '1').join(' + ');
+  const source = `${withAfterEach('')}\nconst total = ${chain};`;
+  assert.deepEqual(findings(source), []);
+});
