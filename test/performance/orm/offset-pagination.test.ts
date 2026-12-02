@@ -100,3 +100,84 @@ test('reports a service method one hop away as contextual', () => {
   assert.ok(finding);
   assert.ok(finding.contextualReason);
 });
+
+test('uses configured maxOffset from ruleOptions including boundary and per-file overrides', async () => {
+  const { loadSettings } = await import('../../../lib/shared/config.js');
+  const { withProgram } = await import('../helpers.js');
+  const { analyzeFile } = await import('../../../lib/performance/analyze.js');
+  const { findSourceFile } = await import('../../types/source-files.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-offset-'));
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'loadwise.config.json'),
+      JSON.stringify({
+        rules: { 'orm-deep-offset': { level: 'error', options: { maxOffset: 500 } } },
+        overrides: [
+          { files: ['src/admin.ts'], rules: { 'orm-deep-offset': { level: 'error', options: { maxOffset: 20000 } } } },
+        ],
+      }),
+    );
+    const settings = loadSettings({ directory: dir });
+    const runWith = (fileName: string, offset: number) => {
+      const code = `${header}export function load() { return prisma.user.findMany({ skip: ${offset} }); }`;
+      return withProgram('export {};', { ...files, [fileName]: code }, (program) => {
+        const sf = findSourceFile(program, (f) => f.fileName.endsWith(fileName));
+        return analyzeFile(program, sf, {
+          ruleOptions: settings.ruleOptions,
+          projectDirectory: path.dirname(sf.fileName).replace(/[/\\]src$/, ''),
+        }).filter((f) => f.ruleId === RULE_ID);
+      });
+    };
+    assert.deepEqual(runWith('src/user.ts', 500), []);
+    const hit = runWith('src/user.ts', 501);
+    assert.equal(hit.length, 1);
+    assert.match(hit[0].message, /above 500/);
+    assert.deepEqual(runWith('src/admin.ts', 15000), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('per-file maxOffset override matches against the config folder when the config sits above the project', async () => {
+  const { loadSettings } = await import('../../../lib/shared/config.js');
+  const { withProgram } = await import('../helpers.js');
+  const { analyzeFile } = await import('../../../lib/performance/analyze.js');
+  const { findSourceFile } = await import('../../types/source-files.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-offset-'));
+  try {
+    const configPath = path.join(dir, 'loadwise.config.json');
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        rules: { 'orm-deep-offset': { level: 'error', options: { maxOffset: 500 } } },
+        overrides: [
+          {
+            files: ['packages/app/src/admin.ts'],
+            rules: { 'orm-deep-offset': { level: 'error', options: { maxOffset: 20000 } } },
+          },
+        ],
+      }),
+    );
+    const settings = loadSettings({ directory: path.join(dir, 'packages', 'app'), explicit: configPath });
+    assert.equal(settings.directory, dir);
+    const code = `${header}export function load() { return prisma.user.findMany({ skip: 15000 }); }`;
+    const findings = withProgram('export {};', { ...files, 'packages/app/src/admin.ts': code }, (program) => {
+      const sf = findSourceFile(program, (f) => f.fileName.endsWith('packages/app/src/admin.ts'));
+      return analyzeFile(program, sf, {
+        ruleOptions: settings.ruleOptions,
+        projectDirectory: path.resolve(sf.fileName, '..', '..', '..', '..'),
+      }).filter((f) => f.ruleId === RULE_ID);
+    });
+    assert.deepEqual(findings, []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

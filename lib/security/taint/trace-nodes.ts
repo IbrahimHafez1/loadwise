@@ -11,6 +11,13 @@ export function oneLine(text: string, limit: number) {
   return line.length > limit ? line.slice(0, limit - 3) + '...' : line;
 }
 
+// The value read through a member access: a container yields nothing, and a non-parameter result
+// loses its object shape unless `keepWhole`.
+export function partOf(result: TaintResult | undefined, keepWhole?: boolean): TaintResult | undefined {
+  if (!result || result.container) return result?.container ? undefined : result;
+  return keepWhole || result.parameter !== undefined ? result : { ...result, taint: 'scalar', objectFields: undefined };
+}
+
 // The taint of a field that holds either its earlier value or the written one.
 export function eitherField(earlier: TaintResult | undefined, written: TaintResult): TaintResult {
   if (!earlier?.objectFields) return earlier ?? written;

@@ -136,7 +136,13 @@ labels:
 message: This loop compiles a fixed regex for each iteration. Compile it once outside the loop and reuse the pattern.
 rule:
   all:
-    - pattern: re.compile($PAT)
+    - any:
+        - pattern: re.compile($PAT)
+        - pattern: re.compile($PAT, flags=$FLAGS)
+        - all:
+            - pattern: re.compile($PAT, $FLAGS)
+            - not:
+                pattern: re.compile($PAT, $K=$V)
     - inside:
         kind: module
         stopBy: end
@@ -159,6 +165,26 @@ rule:
 constraints:
   PAT:
     kind: string
+    not:
+      has: { kind: interpolation, stopBy: end }
+  FLAGS:
+    not:
+      any:
+        - has: { kind: call, stopBy: end }
+        - has: { kind: conditional_expression, stopBy: end }
+        - all:
+            - kind: identifier
+            - not: { regex: '^re$' }
+        - has:
+            stopBy: end
+            kind: identifier
+            not:
+              any:
+                - regex: '^re$'
+                - inside:
+                    kind: attribute
+                    field: attribute
+                    has: { field: object, kind: identifier, regex: '^re$' }
 
 ---
 id: python-n-plus-one-orm-loop

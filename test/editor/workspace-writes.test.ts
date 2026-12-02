@@ -92,6 +92,20 @@ test('retained diagnostics withhold ambiguous duplicate lines on insertion and d
   }
 });
 
+test('a hover follows the flagged token after an unsaved indentation change', (context) => {
+  const root = tempDirectory(context, 'loadwise-indent-');
+  const filename = path.join(root, 'orders.ts');
+  const before = 'values.includes(item);';
+  fs.writeFileSync(filename, before);
+  const saved = createEditorDocument(filename, before, { version: 1 });
+  const report = [{ file: 'orders.ts', line: 1, column: 8, ruleId: 'array-repeated-membership', message: 'Repeated.' }];
+  const entries = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => saved });
+  const dirty = createEditorDocument(filename, '    ' + before, { version: 2, isDirty: true });
+  const hover = hoverFor(dirty, entries, { line: 0, character: 12 }, root);
+  assert.equal(hover?.range.start.character, 11);
+  assert.equal(hoverFor(dirty, entries, { line: 0, character: 5 }, root), undefined);
+});
+
 test('an alternate dependency directory spelling is ignored only on an equivalent filesystem path', (context) => {
   const root = tempDirectory(context, 'loadwise-writes-');
   fs.mkdirSync(path.join(root, 'node_modules'));
