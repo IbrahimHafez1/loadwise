@@ -3,14 +3,24 @@ import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
 import { findingLevel, positivePosition, repositoryPathFor } from './finding-location.js';
+import { conflictingFixes, proposeFixes } from './sarif-fixes.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
+import type { VerifiedChange, VerifiedFix } from './sarif-fixes.js';
 import { rulesByPillar } from '../rule-registry.js';
 import { repositoryUrl, ruleDocUrl } from '../reporting/rule-docs.js';
+import { isRecord } from '../system/is-record.js';
 
 const sarifSchema = 'https://json.schemastore.org/sarif-2.1.0.json';
 const fingerprintKey = 'loadwise/findingId/v1';
 const sourceRootId = '%SRCROOT%';
+
+// MITRE CWE definitions: https://cwe.mitre.org/data/definitions/{79,89,918}.html
+const securityCwe: ReadonlyMap<string, string> = new Map([
+  ['dom-xss-sink', '079'],
+  ['pg-dynamic-query-text', '089'],
+  ['ssrf-request-url', '918'],
+]);
 
 // Messages carry per-site detail, so a rule without a registered description is summarized by its
 // first sentence.
@@ -22,23 +32,114 @@ interface SarifRule {
   id: string;
   shortDescription: { text: string };
   helpUri: string;
+  defaultConfiguration?: { level: string };
+  properties?: { impact: string; tags?: string[] };
 }
 
 function rulesFor(pillar: FormatPillar, findings: Finding[]): SarifRule[] {
   const rules = new Map<string, SarifRule>();
   for (const { ruleId, message } of findings) {
     if (rules.has(ruleId)) continue;
+    const registry = rulesByPillar[pillar].impactByRule;
+    const impact = Object.hasOwn(registry, ruleId) ? registry[ruleId] : undefined;
+    const cwe = pillar === 'security' ? securityCwe.get(ruleId) : undefined;
     rules.set(ruleId, {
       id: ruleId,
       shortDescription: { text: shortDescription(pillar, ruleId, message) },
       helpUri: ruleDocUrl(ruleId) ?? repositoryUrl,
+      ...(impact && {
+        defaultConfiguration: { level: findingLevel(pillar, { ruleId, message }) },
+        properties: { impact, ...(cwe && { tags: ['security', `external/cwe/cwe-${cwe}`] }) },
+      }),
     });
   }
   return [...rules.values()];
 }
 
-function resultFor(pillar: FormatPillar, repositoryPath: RepositoryPath, finding: Finding) {
-  const uri = repositoryPath(finding.file).split('/').map(encodeURIComponent).join('/');
+function artifactLocation(uriPath: string) {
+  return { uri: uriPath.split('/').map(encodeURIComponent).join('/'), uriBaseId: sourceRootId };
+}
+
+function knownPosition(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : undefined;
+}
+
+function sourceRange(startLine: number | undefined, startColumn: number | undefined, source: Record<string, unknown>) {
+  if (startLine === undefined) return {};
+  const endLine = knownPosition(source.endLine);
+  const endColumn = knownPosition(source.endColumn);
+  if (endLine !== undefined && endLine < startLine) return {};
+  const orderedEndColumn =
+    (endLine !== undefined && endLine > startLine) ||
+    (startColumn !== undefined && endColumn !== undefined && endColumn >= startColumn);
+  return {
+    ...(endLine !== undefined && { endLine }),
+    ...(endColumn !== undefined && orderedEndColumn && { endColumn }),
+  };
+}
+
+function evidenceLocation(repositoryPath: RepositoryPath, evidence: Record<string, unknown>, message: unknown) {
+  if (typeof evidence.file !== 'string' || !evidence.file || evidence.file.includes('\0')) return;
+  const startLine = knownPosition(evidence.line);
+  const startColumn = knownPosition(evidence.column);
+  return {
+    physicalLocation: {
+      artifactLocation: artifactLocation(repositoryPath(evidence.file)),
+      ...(startLine !== undefined && {
+        region: {
+          startLine,
+          ...(startColumn !== undefined && { startColumn }),
+          ...sourceRange(startLine, startColumn, evidence),
+        },
+      }),
+    },
+    ...(typeof message === 'string' && message && { message: { text: message } }),
+  };
+}
+
+function evidenceFor(repositoryPath: RepositoryPath, finding: Finding) {
+  const steps = Array.isArray(finding.trace)
+    ? finding.trace.flatMap((step: unknown) =>
+        isRecord(step) ? (evidenceLocation(repositoryPath, step, step.text) ?? []) : [],
+      )
+    : [];
+  const related = Array.isArray(finding.related)
+    ? finding.related.flatMap((site: unknown) =>
+        isRecord(site) ? (evidenceLocation(repositoryPath, site, site.message) ?? []) : [],
+      )
+    : [];
+  return {
+    ...(steps.length && {
+      codeFlows: [
+        { threadFlows: [{ locations: steps.map((location, executionOrder) => ({ location, executionOrder })) }] },
+      ],
+    }),
+    ...(related.length && { relatedLocations: related.map((location, index) => ({ ...location, id: index + 1 })) }),
+  };
+}
+
+function replacementFix({ description, changes }: VerifiedFix) {
+  const files = new Map<string, Omit<VerifiedChange, 'source'>[]>();
+  for (const { source, ...replacement } of changes) {
+    const replacements = files.get(source.uriPath) ?? [];
+    replacements.push(replacement);
+    files.set(source.uriPath, replacements);
+  }
+  return {
+    description,
+    artifactChanges: Array.from(files, ([uri, replacements]) => ({
+      artifactLocation: artifactLocation(uri),
+      replacements: replacements.sort((left, right) => right.deletedRegion.startLine - left.deletedRegion.startLine),
+    })),
+  };
+}
+
+function resultFor(
+  pillar: FormatPillar,
+  repositoryPath: RepositoryPath,
+  finding: Finding,
+  fix: VerifiedFix | undefined,
+) {
   return {
     ruleId: finding.ruleId,
     level: findingLevel(pillar, finding),
@@ -46,13 +147,19 @@ function resultFor(pillar: FormatPillar, repositoryPath: RepositoryPath, finding
     locations: [
       {
         physicalLocation: {
-          artifactLocation: { uri, uriBaseId: sourceRootId },
-          region: { startLine: positivePosition(finding.line), startColumn: positivePosition(finding.column) },
+          artifactLocation: artifactLocation(repositoryPath(finding.file)),
+          region: {
+            startLine: positivePosition(finding.line),
+            startColumn: positivePosition(finding.column),
+            ...sourceRange(knownPosition(finding.line), knownPosition(finding.column), finding),
+          },
         },
       },
     ],
     partialFingerprints: { [fingerprintKey]: finding.id },
     ...(finding.impactLevel ? { properties: { impact: finding.impactLevel } } : {}),
+    ...evidenceFor(repositoryPath, finding),
+    ...(fix && { fixes: [replacementFix(fix)] }),
   };
 }
 
@@ -65,10 +172,7 @@ function invocationsFor(repositoryPath: RepositoryPath, skippedFiles: readonly S
     locations: [
       {
         physicalLocation: {
-          artifactLocation: {
-            uri: repositoryPath(file).split('/').map(encodeURIComponent).join('/'),
-            uriBaseId: sourceRootId,
-          },
+          artifactLocation: artifactLocation(repositoryPath(file)),
         },
       },
     ],
@@ -76,15 +180,33 @@ function invocationsFor(repositoryPath: RepositoryPath, skippedFiles: readonly S
   return { invocations: [{ executionSuccessful: false, toolExecutionNotifications: notifications }] };
 }
 
-function runFor({ pillar, root, repositoryDirectory, report }: RanReportEntry) {
+function runFor(
+  { pillar, root, repositoryDirectory, report }: RanReportEntry,
+  repositoryPath: RepositoryPath,
+  fixes: readonly (VerifiedFix | undefined)[],
+) {
   const findings = report.findings;
-  const repositoryPath = repositoryPathFor(root, repositoryDirectory);
+  const artifacts = new Map<
+    string,
+    { location: ReturnType<typeof artifactLocation>; encoding: string; hashes: Record<string, string> }
+  >();
+  for (const fix of fixes) {
+    for (const { source } of fix?.changes ?? []) {
+      if (artifacts.has(source.uriPath)) continue;
+      artifacts.set(source.uriPath, {
+        location: artifactLocation(source.uriPath),
+        encoding: 'UTF-8',
+        hashes: { 'sha-256': source.sha256 },
+      });
+    }
+  }
   // Findings can be relative to the caller's cwd even when this scan only covers a package.
   const scope = repositoryPath(path.resolve(repositoryDirectory ?? root));
   const category = scope
     ? `loadwise/${pillar}/${scope.split('/').map(encodeURIComponent).join('/')}/`
     : `loadwise/${pillar}/`;
   return {
+    columnKind: 'utf16CodeUnits',
     tool: {
       driver: {
         name: 'loadwise',
@@ -95,7 +217,8 @@ function runFor({ pillar, root, repositoryDirectory, report }: RanReportEntry) {
     },
     automationDetails: { id: category },
     originalUriBaseIds: { [sourceRootId]: { description: { text: 'Root of the checked repository or project.' } } },
-    results: findings.map((finding: Finding) => resultFor(pillar, repositoryPath, finding)),
+    ...(artifacts.size && { artifacts: [...artifacts.values()] }),
+    results: findings.map((finding, index) => resultFor(pillar, repositoryPath, finding, fixes[index])),
     ...invocationsFor(repositoryPath, report.skippedFiles),
   };
 }
@@ -106,7 +229,18 @@ function hasReport(entry: ReportEntry): entry is RanReportEntry {
 }
 
 function formatSarif(entries: readonly ReportEntry[]): string {
-  const runs = entries.filter(hasReport).map(runFor);
+  const prepared = entries.filter(hasReport).map((entry) => {
+    const repositoryPath = repositoryPathFor(entry.root, entry.repositoryDirectory);
+    return { entry, repositoryPath, proposals: proposeFixes(entry, repositoryPath) };
+  });
+  const conflicts = conflictingFixes(prepared.flatMap(({ proposals }) => proposals));
+  const runs = prepared.map(({ entry, repositoryPath, proposals }) =>
+    runFor(
+      entry,
+      repositoryPath,
+      proposals.map(({ fix }) => (fix && !conflicts.has(fix) ? fix : undefined)),
+    ),
+  );
   return JSON.stringify({ version: '2.1.0', $schema: sarifSchema, runs }, null, 2);
 }
 

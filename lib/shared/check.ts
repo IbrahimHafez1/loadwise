@@ -13,7 +13,7 @@ import { resolveFormat, renderReports } from './formats/index.js';
 import type { Finding } from './types.js';
 import type { BaselineFlagOptions } from './types/baseline.js';
 import type { ChildRun, CheckerReport, PillarDefinition, PillarRunOptions } from './types/checker-run.js';
-import type { OutputFormat, ReportEntry } from './types/report-formats.js';
+import type { OutputFormat, ReportCoverage, ReportEntry } from './types/report-formats.js';
 import type { LoadwiseSettings } from './types/settings.js';
 import {
   projectConfig,
@@ -96,7 +96,7 @@ function parseCheckArgs(args: readonly string[]) {
   if (values.staged && values['changed-since'] !== undefined) {
     throw new Error('Choose either --staged or --changed-since.');
   }
-  const format = resolveFormat(values);
+  const format = resolveFormat(values, true);
   const directory = path.resolve(positionals[0] ?? '.');
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory())
     throw new Error('Expected a project directory.');
@@ -441,10 +441,7 @@ async function runCheck(
   const exitCode = combinedExitCode(runs);
   const parsedReports = format === 'text' ? [] : runs.map((run) => parsedReport(run));
   const reports: Record<string, ChildRun | CheckerReport | null> = {};
-  const coverage: Record<
-    string,
-    { status: 'not-applicable'; reason: string } | { status: 'incomplete'; exitCode: number }
-  > = {};
+  const coverage: Record<string, ReportCoverage> = {};
   selected.forEach(({ jsonKey }, index) => {
     const run = runs[index];
     if (run?.notApplicable) {
@@ -468,12 +465,17 @@ async function runCheck(
     if (format === 'json') {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      const entries = selected.map((pillar, index): ReportEntry => ({
-        pillar: pillar.jsonKey,
-        root: pillar.findingRoot(directory),
-        repositoryDirectory: directory,
-        report: parsedReports[index],
-      }));
+      const entries = selected.map((pillar, index): ReportEntry => {
+        const code = runs[index]?.code;
+        const failed = code !== undefined && code >= invalidInputCode;
+        return {
+          pillar: pillar.jsonKey,
+          root: pillar.findingRoot(directory),
+          repositoryDirectory: directory,
+          report: parsedReports[index],
+          coverage: coverage[pillar.jsonKey] ?? (failed ? { status: 'incomplete', exitCode: code } : undefined),
+        };
+      });
       const output = formatReports(format, entries);
       if (output) console.log(output);
     }

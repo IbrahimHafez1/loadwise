@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -206,6 +207,141 @@ test('sarif locations are relative to the repository root, not the scanned folde
   assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, 'services/api/a.ts');
 });
 
+test('SARIF preserves ordered evidence, sourced rule metadata and exact multi-file replacements', (context) => {
+  const source = "const label = '😀old';";
+  const helper = 'export const old = 1;';
+  const repository = project(context, {
+    'packages/app/source.ts': source + '\r\n',
+    'packages/app/help #.ts': helper + '\n',
+  });
+  fs.mkdirSync(path.join(repository, '.git'));
+  const report: FormatReport = {
+    findings: [
+      {
+        file: 'packages/app/source.ts',
+        line: 1,
+        column: 4,
+        endLine: 1,
+        endColumn: 8,
+        ruleId: 'dom-xss-sink',
+        message: 'Test finding.',
+        trace: [
+          { file: 'packages/app/help #.ts', line: 1, text: 'Value starts here.' },
+          { file: 'packages/app/source.ts', line: 1, text: 'Value reaches the reported site.' },
+        ],
+        related: [
+          { file: 'packages/app/help #.ts', line: 1, message: 'Definition.' },
+          { file: 'packages/app/source.ts', column: 10 },
+        ],
+        fix: {
+          note: 'Update both files.',
+          changes: [
+            { file: 'packages/app/source.ts', line: 1, before: source, after: source.replace('old', 'new') },
+            { file: 'packages/app/help #.ts', line: 1, before: helper, after: helper.replace('old', 'new') },
+          ],
+        },
+      },
+    ],
+  };
+  const [run] = JSON.parse(
+    formatSarif([
+      { pillar: 'security', root: repository, repositoryDirectory: path.join(repository, 'packages/app'), report },
+    ]),
+  ).runs;
+  assert.equal(run.columnKind, 'utf16CodeUnits');
+  assert.equal(run.tool.driver.rules[0].defaultConfiguration.level, 'warning');
+  assert.equal(run.tool.driver.rules[0].properties.impact, 'high');
+  assert.deepEqual(run.tool.driver.rules[0].properties.tags, ['security', 'external/cwe/cwe-079']);
+  assert.equal(run.tool.driver.rules[0].properties.precision, undefined);
+  assert.equal(run.tool.driver.rules[0].properties['security-severity'], undefined);
+  const [result] = run.results;
+  assert.deepEqual(result.locations[0].physicalLocation.region, {
+    startLine: 1,
+    startColumn: 4,
+    endLine: 1,
+    endColumn: 8,
+  });
+  const locations = result.codeFlows[0].threadFlows[0].locations;
+  assert.deepEqual(
+    locations.map(({ executionOrder }: { executionOrder: number }) => executionOrder),
+    [0, 1],
+  );
+  assert.equal(locations[0].location.message.text, 'Value starts here.');
+  assert.deepEqual(locations[0].location.physicalLocation.region, { startLine: 1 });
+  assert.equal(result.relatedLocations[0].id, 1);
+  assert.equal(result.relatedLocations[0].message.text, 'Definition.');
+  assert.equal(result.relatedLocations[0].physicalLocation.artifactLocation.uri, 'packages/app/help%20%23.ts');
+  assert.equal(result.relatedLocations[1].physicalLocation.region, undefined);
+  assert.equal(result.fixes[0].description.text, 'Update both files.');
+  const [first, second] = result.fixes[0].artifactChanges;
+  assert.equal(first.artifactLocation.uri, 'packages/app/source.ts');
+  assert.equal(second.artifactLocation.uri, 'packages/app/help%20%23.ts');
+  assert.equal(run.artifacts[0].encoding, 'UTF-8');
+  assert.equal(
+    run.artifacts[0].hashes['sha-256'],
+    createHash('sha256')
+      .update(source + '\r\n')
+      .digest('hex'),
+  );
+  assert.deepEqual(first.replacements, [
+    {
+      deletedRegion: {
+        startLine: 1,
+        startColumn: source.indexOf('old') + 1,
+        endColumn: source.indexOf('old') + 'old'.length + 1,
+      },
+      insertedContent: { text: 'new' },
+    },
+  ]);
+  assert.equal(fs.readFileSync(path.join(repository, 'packages/app/source.ts'), 'utf8'), source + '\r\n');
+});
+
+test('SARIF omits unsafe, stale and conflicting replacement proposals without losing findings', (context) => {
+  const directory = project(context, {
+    'first.ts': 'a + a;\n',
+    'second.ts': 'header;\nb;\ntail;\n',
+    'third.ts': 'c;\n',
+    'fourth.ts': 'd;\n',
+  });
+  const outside = project(context, { 'other.ts': 'd;\n' });
+  fs.symlinkSync(outside, path.join(directory, 'linked'), 'junction');
+  const first = { file: 'first.ts', line: 1, before: 'a + a;', after: 'b + a;' };
+  const second = { file: 'second.ts', line: 2, before: 'b;', after: 'x;' };
+  const third = { file: 'third.ts', line: 1, before: 'c;', after: 'y;' };
+  const fourth = { file: 'fourth.ts', line: 1, before: 'd;', after: 'z;' };
+  const fixes: NonNullable<Finding['fix']>[] = [
+    { changes: [{ ...first, before: 'a', after: 'b' }] },
+    { changes: [first], requiresReview: true },
+    { changes: [{ ...first, after: 'b;\nb;' }] },
+    { changes: [{ file: 'new.ts', line: 1, before: '', after: 'x;', create: true }] },
+    { changes: [{ file: 'linked/other.ts', line: 1, before: 'd;', after: 'x;' }] },
+    { changes: [{ file: path.join(outside, 'other.ts'), line: 1, before: 'd;', after: 'x;' }] },
+    { changes: [{ ...first, before: 'stale;', after: 'x;' }, third] },
+    { changes: [{ ...second, line: 1, before: 'header;\nb;', after: 'header;\ny;' }], requiresReview: true },
+    { changes: [second] },
+    { changes: [first] },
+    { changes: [{ ...first, after: 'c + a;' }] },
+    { changes: [third] },
+    { changes: [{ ...second, line: 3, before: 'tail;', after: 'done;' }] },
+    { changes: [fourth] },
+  ];
+  const findings: Finding[] = fixes.map((fix, index) => ({
+    file: 'first.ts',
+    line: 1,
+    column: 1,
+    message: 'Test finding.',
+    ruleId: 'test-rule',
+    id: String(index),
+    fix,
+  }));
+  const opened = context.mock.method(fs, 'openSync');
+  const [run] = JSON.parse(formatSarif([{ pillar: 'performance', root: directory, report: { findings } }])).runs;
+  assert.ok(opened.mock.calls.every(({ arguments: [file] }) => file !== path.join(outside, 'other.ts')));
+  assert.equal(run.results.length, fixes.length);
+  for (const result of run.results.slice(0, -2)) assert.equal(result.fixes, undefined);
+  for (const result of run.results.slice(-2)) assert.equal(result.fixes.length, 1);
+});
+
 test('scanning another checkout locates source findings in the checked repository', (context) => {
   const caller = project(context, {});
   const repository = project(context, {});
@@ -317,4 +453,116 @@ test('sarif and github formats clamp zero, negative, or missing positions to pos
   assert.match(githubLines[1], /line=1,col=1,/);
   assert.match(githubLines[2], /line=1,col=1,/);
   assert.match(githubLines[3], /line=4,col=7,/);
+});
+
+test('combined CI consumer formats preserve scoped paths, fingerprint identity, and escaping', () => {
+  const fixture: ReportEntry[] = [
+    {
+      pillar: 'security',
+      root,
+      report: {
+        findings: [
+          {
+            file: 'src/a&b.ts',
+            line: 3,
+            column: 6,
+            id: 'abcdef',
+            ruleId: 'sample-rule',
+            message: 'Review <node> & "string".\nSecond line.',
+            impactLevel: 'high',
+          },
+        ],
+        skippedFiles: [{ file: 'src/skipped.ts', reason: 'Unknown <syntax>' }],
+      },
+    },
+    {
+      pillar: 'maintainability',
+      root,
+      report: { findings: [{ file: 'src/m.ts', ruleId: 'second-rule', message: 'Other' }] },
+    },
+  ];
+  const gitlab = JSON.parse(renderReports('gitlab', fixture));
+  assert.deepEqual(gitlab[0], {
+    description: 'Review <node> & "string".\nSecond line.',
+    check_name: 'sample-rule',
+    fingerprint: 'abcdef',
+    severity: 'critical',
+    location: { path: 'src/a&b.ts', lines: { begin: 3 } },
+  });
+  assert.match(gitlab[1].fingerprint, /^[a-f0-9]{64}$/);
+  assert.deepEqual(JSON.parse(renderReports('gitlab', [])), []);
+
+  const junit = renderReports('junit', fixture);
+  assert.match(junit, /testsuites tests="3" failures="2"/);
+  assert.match(junit, /name="security" tests="2" failures="1"/);
+  assert.match(junit, /file="src\/a&amp;b.ts"/);
+  assert.match(junit, /<skipped message="Unknown &lt;syntax&gt;"\/>/);
+  assert.match(junit, /Review &lt;node&gt; &amp; &quot;string&quot;./);
+  assert.match(renderReports('junit', []), /tests="0" failures="0"/);
+
+  const checkstyle = renderReports('checkstyle', fixture);
+  assert.match(checkstyle, /<file name="src\/a&amp;b.ts">/);
+  assert.match(checkstyle, /line="3" column="6" severity="warning"/);
+  assert.match(checkstyle, /source="loadwise.security.sample-rule"/);
+  assert.match(checkstyle, /source="loadwise.coverage"/);
+  assert.match(renderReports('checkstyle', []), /<checkstyle version="\d/);
+});
+
+test('combined shareable formats contain coverage and safely render markup, pipes and newlines', () => {
+  const fixture: ReportEntry[] = [
+    {
+      pillar: 'performance',
+      root,
+      report: {
+        findings: [
+          {
+            file: 'a|demo.ts',
+            line: 2,
+            ruleId: 'format-test',
+            message: 'First | line\nSecond <img src="https://example.test">',
+          },
+        ],
+      },
+    },
+    { pillar: 'security', root, report: null },
+  ];
+  const markdown = renderReports('markdown', fixture);
+  assert.match(markdown, /1 finding/);
+  assert.match(markdown, /security.*unavailable/i);
+  assert.match(markdown, /a&#124;demo\.ts/);
+  assert.match(markdown, /First &#124; line Second &lt;img/);
+
+  const html = renderReports('html', fixture);
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /1 finding/);
+  assert.match(html, /security.*unavailable/i);
+  assert.match(html, /Second &lt;img/);
+  assert.doesNotMatch(html, /<img|<script|<link/);
+  assert.match(renderReports('html', []), /0 findings/);
+  assert.match(renderReports('markdown', []), /0 findings/);
+});
+
+test('check exposes the new formats while keeping its scan exit policy', (context) => {
+  const directory = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
+  for (const format of ['gitlab', 'junit', 'checkstyle', 'markdown', 'html']) {
+    const run = loadwise(directory, 'check', '--only', 'perf,a11y', '--format', format);
+    assert.equal(run.code, 1, run.stderr);
+    assert.match(run.stdout, /array-repeated-membership/);
+  }
+  assert.equal(loadwise(directory, 'perf', '--format', 'junit').code, 2);
+});
+
+test('CI and readable exporters keep an incomplete check visible', (context) => {
+  const directory = project(context, { 'tsconfig.json': '{"compilerOptions":' });
+  for (const format of ['gitlab', 'junit', 'checkstyle', 'markdown', 'html']) {
+    const run = loadwise(directory, 'check', '--only', 'maint,a11y', '--format', format);
+    assert.equal(run.code, 2, run.stderr);
+    assert.match(run.stderr, /Maintainability checker produced no result \(exit code 2\)/);
+    if (format === 'gitlab') assert.deepEqual(JSON.parse(run.stdout), []);
+    if (format === 'checkstyle') assert.match(run.stdout, /<checkstyle/);
+    if (format === 'junit' || format === 'markdown' || format === 'html') {
+      assert.match(run.stdout, /Incomplete checker run \(exit 2\)/);
+      assert.match(run.stdout, /Not applicable/);
+    }
+  }
 });

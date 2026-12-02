@@ -58,7 +58,7 @@ Scope and configuration
 
 Reports and thresholds
   --json                           Output JSON grouped by checker, with _coverage for skipped or partial checks
-  --format <text|json|sarif|github>  Choose a report format
+  --format <format>                text, json, sarif, github, gitlab, junit, checkstyle, markdown, or html
   --include-contextual             Show contextual findings and their reasons
   --ignore <rule-id>                Hide findings for a rule (repeatable)
   --min-impact <level>              Select low, medium, high, or critical and above
