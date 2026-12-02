@@ -16,6 +16,7 @@ export const checks: SecurityCheckModule['checks'] = {
     nosql.check,
     ldap.check,
     command.check,
+    command.checkExecutable,
     checkCode,
     checkTemplate,
     checkRegex,

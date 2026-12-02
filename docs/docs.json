@@ -411,6 +411,7 @@
                   "rules/security/reflected-xss-response",
                   "rules/security/regex-catastrophic-backtracking",
                   "rules/security/regex-from-input",
+                  "rules/security/request-selected-executable",
                   "rules/security/secret-compared-non-constant-time",
                   "rules/security/secret-in-log",
                   "rules/security/secret-in-url-query",
@@ -1614,6 +1615,10 @@
     {
       "source": "/rules/request-number-unvalidated",
       "destination": "/rules/reliability/request-number-unvalidated"
+    },
+    {
+      "source": "/rules/request-selected-executable",
+      "destination": "/rules/security/request-selected-executable"
     },
     {
       "source": "/rules/retry-without-backoff",
