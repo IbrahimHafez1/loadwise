@@ -93,6 +93,34 @@ function angularOnPushFix({ node }: SiteFixInput): FixResult | undefined {
   };
 }
 
+// A return inside a try or catch block still runs the `finally` block, which can start the target.
+function returnEntersFinallyAfter(node: Node, root: Node, targetStart: number): boolean {
+  for (let child = node, parent = node.parent; child !== root && parent; child = parent, parent = parent.parent) {
+    if (
+      ts.isTryStatement(parent) &&
+      child !== parent.finallyBlock &&
+      parent.finallyBlock &&
+      parent.finallyBlock.end >= targetStart
+    )
+      return true;
+  }
+  return false;
+}
+
+function hasEffectExitSince(root: Node, targetStart: number): boolean {
+  let exits = false;
+  function visit(node: Node): void {
+    if (exits || (node !== root && ts.isFunctionLike(node))) return;
+    if (ts.isReturnStatement(node) && (node.end >= targetStart || returnEntersFinallyAfter(node, root, targetStart))) {
+      exits = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(root);
+  return exits;
+}
+
 function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile || text === undefined) return;
   const fetchCall = calleeCall(node);
@@ -107,8 +135,10 @@ function reactFetchAbortFix({ node, sourceFile, text }: SiteFixInput): FixResult
   const callback = effectCall?.arguments[0];
   if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body))
     return;
+  // A fetch inside a nested function may run at any point, so any effect-level return can precede it.
+  const fetchInNestedFunction = ts.findAncestor(fetchCall, ts.isFunctionLike) !== callback;
   if (
-    callback.body.statements.some(ts.isReturnStatement) ||
+    hasEffectExitSince(callback.body, fetchInNestedFunction ? 0 : fetchCall.getStart(sourceFile)) ||
     /\bAbortController\b/.test(callback.body.getText(sourceFile))
   )
     return;
