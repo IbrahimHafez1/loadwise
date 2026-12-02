@@ -91,13 +91,19 @@ utils:
             matches: rebinds-loader
             stopBy:
               matches: loader-binding-scope
+  root-import-binding:
+    kind: identifier
+    pattern: $BINDING
+    not:
+      follows: { kind: identifier, stopBy: end }
   pyyaml-module-import:
     kind: import_statement
     has:
       any:
         - kind: dotted_name
-          regex: '^yaml$'
-          has: { pattern: $BINDING }
+          has:
+            matches: root-import-binding
+            regex: '^yaml$'
         - kind: aliased_import
           all:
             - has: { field: name, regex: '^yaml$' }
@@ -112,11 +118,7 @@ utils:
                 - kind: aliased_import
                   has: { field: alias, pattern: $BINDING }
                 - kind: dotted_name
-                  has:
-                    kind: identifier
-                    pattern: $BINDING
-                    not:
-                      follows: { kind: identifier, stopBy: end }
+                  has: { matches: root-import-binding }
       - kind: import_from_statement
         has: { kind: wildcard_import }
   imported-pyyaml-module:

@@ -230,6 +230,20 @@ test('Python YAML loader evidence follows the exact attribute and binding scope'
       '        return yaml.load(doc, Loader=yaml.SafeLoader)',
       '    return parse',
     ].join('\n'),
+    'submodule.py': [
+      'def outer(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        import yaml.tokens',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+      'def alias_submodule(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        import yaml.tokens as yaml',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+    ].join('\n'),
   });
   const result = await checkSecurityPolyglot([directory]);
   assert.deepEqual(
@@ -247,6 +261,7 @@ test('Python YAML loader evidence follows the exact attribute and binding scope'
       ['parameters.py', 10, 'python-unsafe-yaml-load'],
       ['parameters.py', 12, 'python-unsafe-yaml-load'],
       ['replaced.py', 3, 'python-unsafe-yaml-load'],
+      ['submodule.py', 11, 'python-unsafe-yaml-load'],
     ],
   );
 });
