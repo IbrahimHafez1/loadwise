@@ -272,6 +272,141 @@ test('fix-imports: preserves shebang and directive prologues and merges single-c
   );
   assert.equal(result.applied.length, 1);
   assert.equal(fs.readFileSync(file, 'utf8'), "import { a, b } from 'node:fs';\nexport const v = a;\n");
+
+  const multiRoot = fixture(context, {
+    'coalesce.ts': "'use strict';\nimport { x } from 'node:path';\nimport { a } from 'node:fs';\nexport const v = a;\n",
+  });
+  const multiFile = path.join(multiRoot, 'coalesce.ts');
+  const coalesced = applyBulkFixes(
+    [
+      {
+        id: 'c1',
+        ruleId: 'r1',
+        checker: 'perf',
+        file: 'coalesce.ts',
+        line: 1,
+        message: 'add b',
+        fix: { changes: [{ file: multiFile, line: 1, before: '', after: "import { b } from 'node:fs';" }] },
+      },
+      {
+        id: 'c2',
+        ruleId: 'r2',
+        checker: 'perf',
+        file: 'coalesce.ts',
+        line: 2,
+        message: 'rename x',
+        fix: {
+          changes: [
+            {
+              file: multiFile,
+              line: 2,
+              before: "import { x } from 'node:path';",
+              after: "import { join } from 'node:path';",
+            },
+          ],
+        },
+      },
+    ],
+    multiRoot,
+    { verifyTypes: false },
+  );
+  assert.equal(coalesced.applied.length, 2);
+  assert.equal(coalesced.refused.length, 0);
+  assert.equal(
+    fs.readFileSync(multiFile, 'utf8'),
+    "'use strict';\nimport { join } from 'node:path';\nimport { a, b } from 'node:fs';\nexport const v = a;\n",
+  );
+
+  // Conflicting same-range edit is refused.
+  assert.throws(
+    () =>
+      applyBulkFixes(
+        [
+          {
+            id: 'cf1',
+            ruleId: 'r1',
+            checker: 'perf',
+            file: 'coalesce.ts',
+            line: 1,
+            message: 'add c',
+            fix: { changes: [{ file: multiFile, line: 1, before: '', after: "import { c } from 'node:fs';" }] },
+          },
+          {
+            id: 'cf2',
+            ruleId: 'r2',
+            checker: 'perf',
+            file: 'coalesce.ts',
+            line: 3,
+            message: 'replace fs',
+            fix: {
+              changes: [
+                {
+                  file: multiFile,
+                  line: 3,
+                  before: "import { a, b } from 'node:fs';",
+                  after: "import { d } from 'node:fs';",
+                },
+              ],
+            },
+          },
+        ],
+        multiRoot,
+        { verifyTypes: false },
+      ),
+    /overlapping changes/,
+  );
+
+  // Appending an import after a directive without a trailing newline or before an edited statement succeeds.
+  const noNewlineRoot = fixture(context, {
+    'no-newline.ts': "'use strict';",
+    'with-stmt.ts': "'use strict';\nconst value = 1;\n",
+  });
+  const noNewlineFile = path.join(noNewlineRoot, 'no-newline.ts');
+  const noNewlineRes = applyBulkFixes(
+    [
+      {
+        id: 'nn1',
+        ruleId: 'r1',
+        checker: 'perf',
+        file: 'no-newline.ts',
+        line: 1,
+        message: 'add a',
+        fix: { changes: [{ file: noNewlineFile, line: 1, before: '', after: "import { a } from 'node:fs';" }] },
+      },
+    ],
+    noNewlineRoot,
+    { verifyTypes: false },
+  );
+  assert.equal(noNewlineRes.applied.length, 1);
+  assert.equal(fs.readFileSync(noNewlineFile, 'utf8'), "'use strict';\nimport { a } from 'node:fs';");
+
+  const stmtFile = path.join(noNewlineRoot, 'with-stmt.ts');
+  const stmtRes = applyBulkFixes(
+    [
+      {
+        id: 'st1',
+        ruleId: 'r1',
+        checker: 'perf',
+        file: 'with-stmt.ts',
+        line: 1,
+        message: 'add a',
+        fix: { changes: [{ file: stmtFile, line: 1, before: '', after: "import { a } from 'node:fs';" }] },
+      },
+      {
+        id: 'st2',
+        ruleId: 'r2',
+        checker: 'perf',
+        file: 'with-stmt.ts',
+        line: 2,
+        message: 'update value',
+        fix: { changes: [{ file: stmtFile, line: 2, before: 'const value = 1;', after: 'const value = 2;' }] },
+      },
+    ],
+    noNewlineRoot,
+    { verifyTypes: false },
+  );
+  assert.equal(stmtRes.applied.length, 2);
+  assert.equal(fs.readFileSync(stmtFile, 'utf8'), "'use strict';\nimport { a } from 'node:fs';\nconst value = 2;\n");
 });
 
 test('fix-typecheck: resolves per-package tsconfig.json in monorepos without a root tsconfig', (context) => {
