@@ -210,21 +210,24 @@ function hasCancellationAwareHandler(fetchCall: CallExpression, effectCallback: 
       current = chainCall;
       continue;
     }
-    if (ts.isAwaitExpression(parent)) {
-      let child: Node = parent;
-      for (
-        let ancestorNode: Node | undefined = parent.parent;
-        ancestorNode && ancestorNode !== effectCallback;
-        child = ancestorNode, ancestorNode = ancestorNode.parent
-      ) {
-        if (ts.isFunctionLike(ancestorNode)) break;
-        if (ts.isTryStatement(ancestorNode) && ancestorNode.tryBlock === child && ancestorNode.catchClause) {
-          // An intervening catch may rewrap the error, so the outer catch no longer sees AbortError.
-          return isCancellationSafeBody(ancestorNode.catchClause, sourceFile);
-        }
-      }
-    }
+    if (ts.isAwaitExpression(parent)) return isAwaitCaughtByCancellationSafeCatch(parent, effectCallback, sourceFile);
     break;
+  }
+  return false;
+}
+
+function isAwaitCaughtByCancellationSafeCatch(awaitNode: Node, effectCallback: Node, sourceFile: SourceFile): boolean {
+  let child: Node = awaitNode;
+  for (
+    let ancestorNode: Node | undefined = awaitNode.parent;
+    ancestorNode && ancestorNode !== effectCallback;
+    child = ancestorNode, ancestorNode = ancestorNode.parent
+  ) {
+    if (ts.isFunctionLike(ancestorNode)) return false;
+    if (ts.isTryStatement(ancestorNode) && ancestorNode.tryBlock === child && ancestorNode.catchClause) {
+      // An intervening catch may rewrap the error, so the outer catch no longer sees AbortError.
+      return isCancellationSafeBody(ancestorNode.catchClause, sourceFile);
+    }
   }
   return false;
 }

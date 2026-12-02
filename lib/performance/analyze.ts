@@ -161,12 +161,16 @@ function scanFile(
   const compilerOptions = program.getCompilerOptions();
   const repeatedCache = new WeakMap<Node, boolean>();
   let hasReviewComments: boolean | undefined;
+  const relativeFile = policy?.projectDirectory
+    ? path.relative(policy.projectDirectory, sourceFile.fileName).replaceAll('\\', '/')
+    : sourceFile.fileName.replaceAll('\\', '/');
   const context: PerformanceRuleContext = {
     checker,
     program,
     strictNullChecks: Boolean(compilerOptions?.strictNullChecks ?? compilerOptions?.strict),
     verbatimModuleSyntax: Boolean(compilerOptions?.verbatimModuleSyntax),
     fireAndForgetNames: new Set(policy?.fireAndForget),
+    ruleOptions: (ruleId: string) => policy?.ruleOptions?.(ruleId, relativeFile),
     isRepeated(node: Node) {
       let repeated = repeatedCache.get(node);
       if (repeated === undefined) {
