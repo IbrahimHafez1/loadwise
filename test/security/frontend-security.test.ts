@@ -465,6 +465,31 @@ test('postmessage-missing-origin-check: unknown operations remain in the default
   assert.deepEqual(findingsOf(rule, guarded), []);
 });
 
+test('postmessage-missing-origin-check: growing log state and layout with another effect stay default', () => {
+  const rule = 'postmessage-missing-origin-check';
+  const sources = [
+    [
+      'declare function updateLog(update: (previous: string[]) => string[]): void;',
+      "window.addEventListener('message', (event) => {",
+      '  updateLog((previous) => [...previous, String(event.data.summary)]);',
+      '});',
+    ].join('\n'),
+    [
+      'declare const frame: HTMLIFrameElement;',
+      'declare function notifyReady(): void;',
+      "window.addEventListener('message', (event) => {",
+      '  frame.style.height = `${Math.min(512, Math.max(0, Number(event.data.height)))}px`;',
+      '  if (event.data.ready === true) notifyReady();',
+      '});',
+    ].join('\n'),
+  ];
+  for (const source of sources) {
+    assert.equal(defaultFindingsOf(rule, source).length, 1, source);
+    const guarded = source.replace('(event) => {', '(event) => {\n  if (event.origin !== location.origin) return;');
+    assert.deepEqual(findingsOf(rule, guarded), []);
+  }
+});
+
 test('postmessage-missing-origin-check: listeners that check origin or source, or are not window listeners, are clean', () => {
   const clean = [
     "window.addEventListener('message', (event) => { if (event.origin !== 'https://a.example') return; console.log(event.data); });",
