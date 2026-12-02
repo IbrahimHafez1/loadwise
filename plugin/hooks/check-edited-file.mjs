@@ -73,8 +73,14 @@ function findingsFor(report, relativeFile, checkerCommand) {
     .map((finding) => ({ ...finding, checkerCommand }));
 }
 
+function quoteTarget(relativeFile, platform = process.platform) {
+  const normalized = './' + relativeFile.split(path.sep).join('/');
+  if (platform === 'win32') return "'" + normalized.replaceAll("'", "''") + "'";
+  return "'" + normalized.replaceAll("'", "'\\''") + "'";
+}
+
 function formatFeedback(projectRoot, relativeFile, findings) {
-  const sourceArgument = "'./" + relativeFile.split(path.sep).join('/').replaceAll("'", "'\\''") + "'";
+  const sourceArgument = quoteTarget(relativeFile);
   const lines = findings.map((finding) => {
     const target = finding.checkerCommand === 'maint' ? '.' : sourceArgument;
     const action = finding.fixable
