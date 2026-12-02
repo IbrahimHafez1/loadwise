@@ -4,7 +4,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
-import { forEachExecutedNode, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { forEachExecutedNode, staticPropertyName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type {
   ArrowFunction,
   FunctionExpression,
@@ -20,6 +20,7 @@ import type {
   SourceFile,
   SwitchStatement,
   TryStatement,
+  VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, Finding, TypeAdapter } from '../shared/types.js';
 
@@ -424,6 +425,172 @@ function leavesVariableUnset(statement: SwitchStatement, checker: CheckerAdapter
   return false;
 }
 
+function directArgumentValue(call: Node, index: number, property: string | undefined): Expression | undefined {
+  if (!ts.isCallExpression(call) || call.arguments.some(ts.isSpreadElement)) return;
+  const argument = call.arguments[index] && unwrapExpression(call.arguments[index]);
+  if (!argument || !property) return argument;
+  if (!ts.isObjectLiteralExpression(argument)) return;
+  if (!argument.properties.every((entry) => ts.isPropertyAssignment(entry) || ts.isShorthandPropertyAssignment(entry)))
+    return;
+  for (const entry of [...argument.properties].reverse()) {
+    if (!ts.isPropertyAssignment(entry) && !ts.isShorthandPropertyAssignment(entry)) return;
+    const name = staticPropertyName(entry.name);
+    if (name === undefined) return;
+    if (name === property) return ts.isPropertyAssignment(entry) ? entry.initializer : entry.name;
+  }
+}
+
+function isUnescapedCollection(
+  reference: Identifier,
+  declaration: VariableDeclaration,
+  checker: CheckerAdapter,
+): boolean {
+  const source = reference.getSourceFile();
+  if (declaration.getSourceFile() !== source) return false;
+  const statement = declaration.parent.parent;
+  if (
+    ts.isVariableStatement(statement) &&
+    statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  )
+    return false;
+  let escaped = false;
+  walkNodes(source, (node) => {
+    if (escaped || !ts.isIdentifier(node) || node === reference || node.text !== reference.text) return;
+    const parent = node.parent;
+    if (ts.isExportSpecifier(parent) && (parent.propertyName ?? parent.name) === node) {
+      escaped = true;
+      return;
+    }
+    escaped = readDeclaration(node, checker) === declaration;
+  });
+  return !escaped;
+}
+
+function iterationArgumentValues(value: Expression, checker: CheckerAdapter): readonly Expression[] | undefined {
+  const identifier = unwrapExpression(value);
+  if (!ts.isIdentifier(identifier)) return;
+  const declaration = readDeclaration(identifier, checker);
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isVariableDeclarationList(declaration.parent))
+    return;
+  const bindings = declaration.parent;
+  if (
+    !(bindings.flags & ts.NodeFlags.Const) ||
+    !ts.isForOfStatement(bindings.parent) ||
+    bindings.parent.initializer !== bindings
+  )
+    return;
+  let collection = unwrapExpression(bindings.parent.expression);
+  if (ts.isIdentifier(collection)) {
+    const declared = readDeclaration(collection, checker);
+    if (
+      !declared ||
+      !ts.isVariableDeclaration(declared) ||
+      !declared.initializer ||
+      !ts.isVariableDeclarationList(declared.parent) ||
+      !(declared.parent.flags & ts.NodeFlags.Const) ||
+      !declared.type ||
+      !ts.isTypeOperatorNode(declared.type) ||
+      declared.type.operator !== ts.SyntaxKind.ReadonlyKeyword ||
+      !isUnescapedCollection(collection, declared, checker)
+    )
+      return;
+    collection = unwrapExpression(declared.initializer);
+  }
+  if (
+    ts.isArrayLiteralExpression(collection) &&
+    collection.elements.length > 0 &&
+    collection.elements.every((element) => ts.isStringLiteralLike(element) || ts.isNumericLiteral(element))
+  )
+    return collection.elements;
+}
+
+function reachableMembers(
+  statement: SwitchStatement,
+  sourceFile: SourceFile,
+  checker: CheckerAdapter,
+): ReadonlySet<string> | undefined {
+  const owner = ts.findAncestor(statement, ts.isFunctionLike);
+  if (!owner || !ts.isFunctionDeclaration(owner) || !owner.name || !owner.body) return;
+  if (
+    !ts.isSourceFile(owner.parent) ||
+    (owner.modifiers?.length &&
+      owner.modifiers.some(
+        (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword || modifier.kind === ts.SyntaxKind.DefaultKeyword,
+      ))
+  )
+    return;
+  const name = owner.name;
+  const body = owner.body;
+  // File-local declarations in a script may have callers elsewhere. A named re-export also exposes the function.
+  if (
+    !sourceFile.statements.some(
+      (node) =>
+        ts.isImportDeclaration(node) ||
+        ts.isExportDeclaration(node) ||
+        (ts.canHaveModifiers(node) &&
+          ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)),
+    )
+  )
+    return;
+  if (
+    sourceFile.statements.some(
+      (node) =>
+        ts.isExportDeclaration(node) &&
+        !node.moduleSpecifier &&
+        node.exportClause &&
+        ts.isNamedExports(node.exportClause) &&
+        node.exportClause.elements.some((element) => (element.propertyName ?? element.name).text === name.text),
+    )
+  )
+    return;
+
+  const expression = unwrapExpression(statement.expression);
+  const property = ts.isPropertyAccessExpression(expression) ? expression.name.text : undefined;
+  const receiver = ts.isPropertyAccessExpression(expression) ? unwrapExpression(expression.expression) : expression;
+  if (!ts.isIdentifier(receiver)) return;
+  const parameter = readDeclaration(receiver, checker);
+  const firstParameter = owner.parameters[0]?.name;
+  const runtimeStart = firstParameter && ts.isIdentifier(firstParameter) && firstParameter.text === 'this' ? 1 : 0;
+  const declarationIndex = owner.parameters.findIndex(
+    (candidate) => candidate === parameter && !candidate.dotDotDotToken,
+  );
+  if (declarationIndex < runtimeStart) return;
+  const index = declarationIndex - runtimeStart;
+  const keys = new Set<string>();
+  let unproven = false;
+  walkNodes(sourceFile, (node) => {
+    if (unproven || !ts.isIdentifier(node) || node === name || node === receiver) return;
+    if (node.text === receiver.text && isWithin(node, body) && readDeclaration(node, checker) === parameter) {
+      const accessed =
+        ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node ? node.parent : undefined;
+      if (
+        ts.isAssignmentTarget(node) ||
+        (property && (!accessed || ts.isAssignmentTarget(accessed) || ts.isDeleteExpression(accessed.parent)))
+      ) {
+        unproven = true;
+      }
+    }
+    if (node.text !== name.text || readDeclaration(node, checker) !== owner) return;
+    const call = node.parent;
+    const value = ts.isCallExpression(call) && call.expression === node && directArgumentValue(call, index, property);
+    if (!value) {
+      unproven = true;
+      return;
+    }
+    for (const actual of iterationArgumentValues(value, checker) ?? [value]) {
+      const type = checker.getTypeAtLocation(actual);
+      const single = literalMember(type);
+      const members = single ? [single] : literalMembers(type);
+      if (!members || (type.isUnion() && type.types?.length !== members.length)) {
+        unproven = true;
+        return;
+      }
+      for (const { key } of members) keys.add(key);
+    }
+  });
+  return !unproven && keys.size ? keys : undefined;
+}
+
 function checkSwitch(
   statement: SwitchStatement,
   sourceFile: SourceFile,
@@ -434,9 +601,12 @@ function checkSwitch(
   const members = literalMembers(checker.getTypeAtLocation(statement.expression));
   const covered = members && coveredKeys(statement, checker);
   if (!members || !covered || statementsOf(statement.caseBlock.clauses).length === 0) return;
-  const missing = members.filter((member) => !covered.has(member.key));
-  if (missing.length === 0) return;
+  const uncovered = members.filter((member) => !covered.has(member.key));
+  if (!uncovered.length) return;
   if (!fallsOffFunctionEnd(statement, checker) && !leavesVariableUnset(statement, checker)) return;
+  const reachable = reachableMembers(statement, sourceFile, checker);
+  const missing = reachable ? uncovered.filter(({ key }) => reachable.has(key)) : uncovered;
+  if (!missing.length) return;
   const position = sourceFile.getLineAndCharacterOfPosition(statement.getStart(sourceFile));
   return {
     file,
