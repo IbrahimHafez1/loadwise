@@ -3,7 +3,7 @@ import { walkNodes } from '../analysis/walk.js';
 import { generatedSource } from './duplicates.js';
 import { isVendoredMinified } from '../../shared/analysis/execution-context.js';
 import { effectiveProperty, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import type { CallExpression, Node, SourceFile } from 'typescript';
+import type { CallExpression, Expression, Node, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
 
 // A Node module member that is deprecated, and what to use instead.
@@ -168,7 +168,7 @@ function requiredBindings(
   if (!ts.isObjectBindingPattern(name)) return;
   for (const element of name.elements) {
     const source = element.propertyName ?? element.name;
-    if (!element.dotDotDotToken && ts.isIdentifier(element.name) && ts.isIdentifier(source))
+    if (!element.dotDotDotToken && !element.initializer && ts.isIdentifier(element.name) && ts.isIdentifier(source))
       addMemberBinding(source.text, element.name.text, module, deprecated, bindings);
   }
 }
@@ -183,16 +183,20 @@ interface FileBindings {
   memberBindings: MemberBindings[];
   declarationCounts: Map<string, number>;
   writtenNames: Set<string>;
+  namespaceWrites: Expression[];
 }
 
-function writtenBindingName(node: Node): string | undefined {
+function recordWrite(node: Node, writtenNames: Set<string>, namespaceWrites: Expression[]): void {
   if (!(ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) return;
-  if (!ts.isAssignmentTarget(node) && !ts.isDeleteExpression(node.parent)) return;
+  let target: Node = node;
+  while (ts.isParenthesizedExpression(target.parent)) target = target.parent;
+  if (!ts.isAssignmentTarget(target) && !ts.isDeleteExpression(target.parent)) return;
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) namespaceWrites.push(node.expression);
   let receiver: Node = node;
   while (ts.isPropertyAccessExpression(receiver) || ts.isElementAccessExpression(receiver)) {
     receiver = unwrapExpression(receiver.expression);
   }
-  if (ts.isIdentifier(receiver)) return receiver.text;
+  if (ts.isIdentifier(receiver)) writtenNames.add(receiver.text);
 }
 
 function usesNodeRequire({ declarationCounts, writtenNames }: FileBindings): boolean {
@@ -206,12 +210,12 @@ function collectFileBindings(sourceFile: SourceFile): FileBindings {
   }));
   const declarationCounts = new Map<string, number>();
   const writtenNames = new Set<string>();
+  const namespaceWrites: Expression[] = [];
   const requires: { module: string; binding: ts.BindingName }[] = [];
   walkNodes(sourceFile, (node: Node) => {
     const declared = declaredIdentifier(node);
     if (declared) declarationCounts.set(declared.text, (declarationCounts.get(declared.text) ?? 0) + 1);
-    const written = writtenBindingName(node);
-    if (written) writtenNames.add(written);
+    recordWrite(node, writtenNames, namespaceWrites);
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       for (const { deprecated, bindings } of memberBindings) {
         const module = node.moduleSpecifier.text;
@@ -222,7 +226,7 @@ function collectFileBindings(sourceFile: SourceFile): FileBindings {
       if (moduleName !== undefined) requires.push({ module: moduleName, binding: node.name });
     }
   });
-  const fileBindings = { memberBindings, declarationCounts, writtenNames };
+  const fileBindings = { memberBindings, declarationCounts, writtenNames, namespaceWrites };
   const unshadowedRequire = usesNodeRequire(fileBindings);
   for (const { module, binding } of requires)
     for (const { deprecated, bindings } of memberBindings) {
@@ -248,17 +252,60 @@ function withoutUnprovenBindings({ memberBindings, declarationCounts, writtenNam
   });
 }
 
+function canonicalModule(module: string): string {
+  return module.startsWith('node:') ? module.slice('node:'.length) : module;
+}
+
+function changedBuiltinModules(file: FileBindings, allowRequire: boolean): ReadonlySet<string> {
+  if (!file.namespaceWrites.length) return new Set();
+  const namespaces = new Map<string, string>();
+  for (const { deprecated, bindings } of file.memberBindings) {
+    if (!deprecated.requiresStableBinding) continue;
+    for (const [name, module] of bindings.namespaces) {
+      if (file.declarationCounts.get(name) === 1) namespaces.set(name, module);
+    }
+  }
+  function moduleOf(expression: Expression): string | undefined {
+    const receiver = unwrapExpression(expression);
+    if (ts.isIdentifier(receiver)) return namespaces.get(receiver.text);
+    if (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'promises') {
+      const base = unwrapExpression(receiver.expression);
+      const module = ts.isIdentifier(base)
+        ? namespaces.get(base.text)
+        : allowRequire
+          ? requiredModule(base)
+          : undefined;
+      return module && fsModules.includes(module) ? importedFsPromises : undefined;
+    }
+    return allowRequire ? requiredModule(receiver) : undefined;
+  }
+  // A write through a trusted alias changes what a later require of either spelling can see.
+  const changed = new Set<string>();
+  for (const receiver of file.namespaceWrites) {
+    const module = moduleOf(receiver);
+    if (module) changed.add(canonicalModule(module));
+  }
+  return changed;
+}
+
+interface CallBindingContext {
+  unshadowedRequire: boolean;
+  changedModules: ReadonlySet<string>;
+}
+
 function callsMember(
   call: CallExpression,
   deprecated: DeprecatedMember,
   bindings: ModuleBindings,
-  unshadowedRequire: boolean,
+  { unshadowedRequire, changedModules }: CallBindingContext,
 ): boolean {
+  const provenModule = (module: string | undefined): module is string =>
+    module !== undefined && (!deprecated.requiresStableBinding || !changedModules.has(canonicalModule(module)));
   const callee = call.expression;
   if (ts.isIdentifier(callee)) return bindings.members.has(callee.text);
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== deprecated.member) return false;
   const receiver = callee.expression;
-  if (ts.isIdentifier(receiver)) return bindings.namespaces.has(receiver.text);
+  if (ts.isIdentifier(receiver)) return provenModule(bindings.namespaces.get(receiver.text));
   if (deprecated.onFsPromises && ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'promises') {
     const base = receiver.expression;
     const module = ts.isIdentifier(base)
@@ -266,10 +313,10 @@ function callsMember(
       : unshadowedRequire
         ? requiredModule(base)
         : undefined;
-    return module !== undefined && fsModules.includes(module);
+    return provenModule(module) && fsModules.includes(module) && provenModule(importedFsPromises);
   }
   const moduleName = unshadowedRequire || !deprecated.requiresStableBinding ? requiredModule(receiver) : undefined;
-  return moduleName !== undefined && deprecated.modules.includes(moduleName);
+  return provenModule(moduleName) && deprecated.modules.includes(moduleName);
 }
 
 function declaredIdentifier(node: Node): ts.Identifier | undefined {
@@ -282,6 +329,7 @@ function declaredIdentifier(node: Node): ts.Identifier | undefined {
     ts.isParameter(node) ||
     ts.isBindingElement(node) ||
     ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
     ts.isClassDeclaration(node);
   return named && node.name && ts.isIdentifier(node.name) ? node.name : undefined;
 }
@@ -349,6 +397,7 @@ function checkDeprecatedApis(sourceFile: SourceFile, file: string): Finding[] {
   const bindings = collectFileBindings(sourceFile);
   const memberBindings = withoutUnprovenBindings(bindings);
   const unshadowedRequire = usesNodeRequire(bindings);
+  const context = { unshadowedRequire, changedModules: changedBuiltinModules(bindings, unshadowedRequire) };
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (!bufferShadowed && isBufferConstruction(node)) findings.push(findingAt(sourceFile, file, node, bufferMessage));
@@ -357,7 +406,7 @@ function checkDeprecatedApis(sourceFile: SourceFile, file: string): Finding[] {
     if (moduleMessage) findings.push(findingAt(sourceFile, file, node, moduleMessage));
     if (!ts.isCallExpression(node)) return;
     for (const { deprecated, bindings } of memberBindings) {
-      if (callsMember(node, deprecated, bindings, unshadowedRequire) && (!deprecated.when || deprecated.when(node)))
+      if (callsMember(node, deprecated, bindings, context) && (!deprecated.when || deprecated.when(node)))
         findings.push(findingAt(sourceFile, file, node, deprecated.message));
     }
   });
