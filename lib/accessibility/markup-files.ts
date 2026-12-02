@@ -4,13 +4,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
+import { readComponentSource } from '../shared/system/component-source.js';
 import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
 import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
 import { analyzeTemplateFile } from './template-file.js';
 
 const markupFilePattern = /\.(?:html?|vue|svelte|astro)$/i;
-const maxComponentSourceBytes = 1 << 20;
 
 function isMarkupFile(filename: string): boolean {
   return markupFilePattern.test(filename);
@@ -46,28 +46,6 @@ function listedMarkupFiles(
     .filter((file) => acceptsFile(file) && !isVendoredMinified(file))
     .map((file) => path.resolve(root, file))
     .filter((absolute) => isScanned?.(absolute) ?? true);
-}
-
-function readComponentSource(file: string, framework: 'Astro' | 'Vue'): string {
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
-  try {
-    const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile()) throw new Error(`${framework} source is not a regular file`);
-    if (stat.size > maxComponentSourceBytes) throw new RangeError(`${framework} source exceeds the 1 MiB size limit`);
-
-    // Read at most one byte past the observed size to detect growth without reading an unbounded file.
-    const bytes = Buffer.alloc(stat.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const read = fs.readSync(descriptor, bytes, length, bytes.length - length, null);
-      if (read === 0) break;
-      length += read;
-    }
-    if (length !== stat.size) throw new Error(`${framework} source changed size while being read`);
-    return bytes.toString('utf8', 0, length);
-  } finally {
-    fs.closeSync(descriptor);
-  }
 }
 
 /** The findings of one markup file; a file that cannot be read or analyzed is recorded as skipped instead. */

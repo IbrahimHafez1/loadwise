@@ -506,13 +506,18 @@ async function checkWithPillars({
   const markupOnly = commands.includes('perf')
     ? skipsProgram({ command: 'perf', values, workspace, sourceFiles: positionals, markupFiles, inferredFiles })
     : markupFiles.length > 0 && positionals.length === 0;
-  const preRead = markupOnly
+  const withSecurity = commands.includes('sec');
+  // Accessibility's explicit markup input does not narrow a configured Security project's scan.
+  const securityProjectScope =
+    markupOnly && withSecurity && commands[0] === 'a11y' && !isConfiglessDirectory(values.project);
+  const skipProgram = markupOnly && !securityProjectScope;
+  const preRead = skipProgram
     ? undefined
     : await preReadSources({
         project: workspace?.configs ?? values.project,
         files: inferredFiles ?? positionals,
       });
-  const result: PerformanceScanResult = markupOnly
+  const result: PerformanceScanResult = skipProgram
     ? { scannedFiles: 0, findings: [] }
     : analyzeSources({
         project: inferredFiles ? [] : (workspace?.configs ?? values.project),
@@ -529,9 +534,8 @@ async function checkWithPillars({
   if (!namedFiles.length && commands.some((command) => command !== 'a11y'))
     appendPrismaSchemaFindings(result, workspace?.configs ?? [project ?? '.'], scope);
   if (workspace) result.packages = workspace.packages;
-  const withSecurity = commands.includes('sec');
   const securityFiles = withSecurity
-    ? security.scanFiles(values, namedFiles, workspace, scope?.isChangedFile)
+    ? security.scanFiles(values, securityProjectScope ? positionals : namedFiles, workspace, scope?.isChangedFile)
     : undefined;
   let dependencies: Awaited<ReturnType<typeof scanDependencies>> | undefined;
   let dependencyError: unknown;
