@@ -102,6 +102,58 @@ test('native candidate walk visits the same syntax nodes in compiler order', { s
   }
 });
 
+test('native frontend and phase 5 dispatch visits only the selected syntax in compiler order', { skip }, () => {
+  const { API } = requireNative('typescript/sync');
+  const { SyntaxKind } = requireNative('typescript/ast');
+  const frontendAndPhase5Kinds = new Set([
+    SyntaxKind.ImportDeclaration,
+    SyntaxKind.CallExpression,
+    SyntaxKind.JsxOpeningElement,
+    SyntaxKind.JsxSelfClosingElement,
+    SyntaxKind.ClassDeclaration,
+    SyntaxKind.FunctionDeclaration,
+    SyntaxKind.ArrowFunction,
+    SyntaxKind.FunctionExpression,
+    SyntaxKind.MethodDeclaration,
+    SyntaxKind.ForStatement,
+    SyntaxKind.ForOfStatement,
+    SyntaxKind.ForInStatement,
+    SyntaxKind.WhileStatement,
+  ]);
+  const sources = {
+    'view.tsx': 'import { Cafe } from "./cafe"; export function Page() { return <Cafe data={{now: getTime()}} />; }',
+    'worker.ts': 'export async function run(rows: string[]) { for (const row of rows) send(JSON.stringify(row)); }',
+  };
+  const api = new API({ tsserverPath: executable() });
+  try {
+    for (const [file, text] of Object.entries(sources)) {
+      const retained = api.createSourceFile(file, text);
+      try {
+        const expected: number[] = [];
+        let recursiveVisits = 0;
+        function visit(node: Node): void {
+          recursiveVisits++;
+          if (frontendAndPhase5Kinds.has(node.kind)) expected.push(nativeIndexOf(node));
+          node.forEachChild(visit);
+        }
+        visit(retained.sourceFile);
+        const dispatched: number[] = [];
+        forEachSourceCandidate(
+          retained.sourceFile,
+          () => {},
+          (node) => dispatched.push(nativeIndexOf(node)),
+        );
+        assert.ok(dispatched.length < recursiveVisits, file);
+        assert.deepEqual(dispatched, expected, file);
+      } finally {
+        retained.dispose();
+      }
+    }
+  } finally {
+    api.close();
+  }
+});
+
 test(
   'native compiler passes the shared filesystem, pooling, PostgreSQL, Prisma and collection rule fixtures',
   { skip },

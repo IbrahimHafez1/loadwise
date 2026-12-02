@@ -190,7 +190,11 @@ export interface ProgramAdapter {
    * Native only: visits the calls, returns and expressions rules inspect without building other
    * nodes.
    */
-  forEachSourceCandidate?(sourceFile: ts.SourceFile, visit: (node: ts.Node) => void): void;
+  forEachSourceCandidate?(
+    sourceFile: ts.SourceFile,
+    visit: (node: ts.Node) => void,
+    visitFullFileCandidate?: (node: ts.Node) => void,
+  ): void;
   /** Native only: project sources outside node_modules. */
   getToolingSourceFiles?(): readonly ts.SourceFile[];
 }

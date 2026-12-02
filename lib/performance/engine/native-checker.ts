@@ -35,8 +35,35 @@ const candidateKinds = new Set([
 ]);
 const callKinds = new Set([SyntaxKind.CallExpression, SyntaxKind.NewExpression]);
 
-function forEachSourceCandidate(sourceFile: NativeSourceFile, visit: (node: Node) => void): void {
-  forEachNodeOfKinds(sourceFile, candidateKinds, visit);
+// Frontend and phase 5 entry points inspect these node kinds. Keep the visitor in compiler order.
+const fullFileCandidateKinds = new Set([
+  SyntaxKind.CallExpression,
+  SyntaxKind.ImportDeclaration,
+  SyntaxKind.JsxOpeningElement,
+  SyntaxKind.JsxSelfClosingElement,
+  SyntaxKind.ClassDeclaration,
+  SyntaxKind.FunctionDeclaration,
+  SyntaxKind.ArrowFunction,
+  SyntaxKind.FunctionExpression,
+  SyntaxKind.MethodDeclaration,
+  SyntaxKind.ForStatement,
+  SyntaxKind.ForOfStatement,
+  SyntaxKind.ForInStatement,
+  SyntaxKind.WhileStatement,
+]);
+const allCandidateKinds = new Set([...candidateKinds, ...fullFileCandidateKinds]);
+
+function forEachSourceCandidate(
+  sourceFile: NativeSourceFile,
+  visit: (node: Node) => void,
+  visitFullFileCandidate?: (node: Node) => void,
+): void {
+  if (!visitFullFileCandidate) return forEachNodeOfKinds(sourceFile, candidateKinds, visit);
+
+  forEachNodeOfKinds(sourceFile, allCandidateKinds, (node) => {
+    if (candidateKinds.has(node.kind)) visit(node);
+    if (fullFileCandidateKinds.has(node.kind)) visitFullFileCandidate(node);
+  });
 }
 
 function forEachNodeOfKinds(
@@ -255,13 +282,12 @@ function adaptProgram(program: NativeProgram, options: CompilerOptions = {}): Pr
     getTypeAtLocation: cachedByNode((node: Node) => adaptType(native.getTypeAtLocation(node))),
     getReturnTypeOfSignature: (signature) => adaptType(native.getReturnTypeOfSignature(signature)),
     getAwaitedTypeAtLocation(node: Node) {
-      const type = native.getAwaitedType(native.getTypeAtLocation(node));
-      return type && adaptType(type);
+      return checker.getAwaitedType(checker.getTypeAtLocation(node));
     },
-    getContextualType(node: Node) {
+    getContextualType: cachedByNode((node) => {
       const type = native.getContextualType(node);
       return type && adaptType(type);
-    },
+    }),
     getSymbolAtLocation: cachedByNode((node: Node) => adaptSymbol(native.getSymbolAtLocation(node))),
     resolveName: (name, node, meaning, excludeGlobals) =>
       adaptSymbol(native.resolveName(name, meaning, node, excludeGlobals)),

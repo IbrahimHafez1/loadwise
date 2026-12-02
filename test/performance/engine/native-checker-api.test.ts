@@ -2,9 +2,56 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
+import { adaptProgram } from '../../../lib/performance/engine/native-checker.js';
+import type { ProgramAdapter } from '../../../lib/shared/types.js';
 
 const libraryFolder = path.join(import.meta.dirname, '..', '..', '..', 'lib', 'performance');
 const adapterText = fs.readFileSync(path.join(libraryFolder, 'engine', 'native-checker.js'), 'utf8');
+
+test('native type lookups reuse awaited and contextual answers within one program', () => {
+  const first = ts.factory.createIdentifier('first');
+  const second = ts.factory.createIdentifier('second');
+  const missing = ts.factory.createIdentifier('missing');
+  const promisedType = { flags: ts.TypeFlags.Object };
+  const unknownType = { flags: ts.TypeFlags.Unknown };
+  const resultType = { flags: ts.TypeFlags.String };
+  const calls = { location: 0, awaited: 0, contextual: 0 };
+  const native = {
+    getTypeAtLocation(node: ts.Node) {
+      calls.location++;
+      return node === missing ? unknownType : promisedType;
+    },
+    getAwaitedType(type: object) {
+      calls.awaited++;
+      return type === unknownType ? undefined : resultType;
+    },
+    getContextualType(node: ts.Node) {
+      calls.contextual++;
+      return node === missing ? undefined : resultType;
+    },
+  };
+  const program = { getProject: () => ({ checker: native }) };
+  const open = (): ProgramAdapter => Reflect.apply(adaptProgram, undefined, [program]);
+  const checker = open().getTypeChecker();
+  const type = checker.getTypeAtLocation(first);
+  const resolved = checker.getAwaitedType(type);
+  assert.equal(resolved?.flags, ts.TypeFlags.String);
+  for (const node of [first, first, second, second]) {
+    assert.equal(checker.getAwaitedTypeAtLocation?.(node), resolved);
+    assert.equal(checker.getContextualType?.(node), resolved);
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(checker.getAwaitedTypeAtLocation?.(missing), undefined);
+    assert.equal(checker.getContextualType?.(missing), undefined);
+  }
+  assert.deepEqual(calls, { location: 3, awaited: 2, contextual: 3 });
+
+  const nextChecker = open().getTypeChecker();
+  assert.equal(nextChecker.getAwaitedTypeAtLocation?.(first)?.flags, ts.TypeFlags.String);
+  assert.equal(nextChecker.getContextualType?.(first)?.flags, ts.TypeFlags.String);
+  assert.deepEqual(calls, { location: 4, awaited: 3, contextual: 4 });
+});
 
 test('every type checker method a rule calls exists on the native checker adapter', () => {
   const missing = new Set();
