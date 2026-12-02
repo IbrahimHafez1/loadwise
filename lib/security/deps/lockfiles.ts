@@ -78,8 +78,7 @@ const legacyLockfileKinds: { file: string; manager: string; parse: LockfileParse
   { file: 'pnpm-lock.yaml', manager: 'pnpm', parse: parsePnpmLock },
   { file: 'yarn.lock', manager: 'yarn', parse: parseYarnLock },
 ];
-const lockfileKinds = [
-  ...legacyLockfileKinds,
+const newerLockfileKinds = [
   { file: 'Cargo.lock', manager: 'cargo', parse: parseCargoLock },
   { file: 'deno.lock', manager: 'deno', parse: parseDenoLock },
   { file: 'bun.lock', manager: 'bun', parse: parseBunLock },
@@ -94,10 +93,14 @@ const manifestDependencyFields: readonly DependencyField[] = [
 // Versions that are not registry releases cannot be looked up in the advisory database.
 const nonRegistryVersion = /^(?:link|file|workspace|portal|patch|git|github|https?):/;
 
-// The nearest folder at or above `directory` that holds a lockfile, so a package inside a monorepo
-// finds the root one. The search stops below the home folder, where a stray lockfile would belong
-// to no project.
-function findLockfile(directory: string, kinds = lockfileKinds): LockfileLocation | undefined {
+function lockfileAt(root: string, kinds: typeof legacyLockfileKinds): LockfileLocation | undefined {
+  const kind = kinds.find(({ file }) => safeExists(path.join(root, file)));
+  if (kind) return { ...kind, filename: path.join(root, kind.file), root };
+}
+
+// Keep the original workspace lookup for npm, pnpm and Yarn. Use the nearest newer inventory
+// only when none of those exists inside the same ancestor search boundary.
+function findLockfile(directory: string): LockfileLocation | undefined {
   // Real paths, because Windows may name the same folder with a short 8.3 name.
   let home: string;
   try {
@@ -105,10 +108,12 @@ function findLockfile(directory: string, kinds = lockfileKinds): LockfileLocatio
   } catch {
     home = path.resolve(os.homedir());
   }
+  let newer: LockfileLocation | undefined;
   for (let current = path.resolve(directory); ; current = path.dirname(current)) {
-    if (isTempRoot(current)) return undefined;
-    const kind = kinds.find(({ file }) => safeExists(path.join(current, file)));
-    if (kind) return { ...kind, filename: path.join(current, kind.file), root: current };
+    if (isTempRoot(current)) return newer;
+    const legacy = lockfileAt(current, legacyLockfileKinds);
+    if (legacy) return legacy;
+    newer ??= lockfileAt(current, newerLockfileKinds);
     const parent = path.dirname(current);
     let realParent: string | undefined;
     try {
@@ -116,7 +121,7 @@ function findLockfile(directory: string, kinds = lockfileKinds): LockfileLocatio
     } catch {
       realParent = undefined;
     }
-    if (parent === current || realParent === home || isTempRoot(parent)) return undefined;
+    if (parent === current || realParent === home || isTempRoot(parent)) return newer;
   }
 }
 
@@ -418,7 +423,17 @@ function pinnedNpmPackage(key: string, line: number, allowPeerSuffix = false): L
   return { name, version, line, direct: false, dev: false, declarations: [], productionReachability: 'unknown' };
 }
 
-function parseDenoLock(text: string, { filename, onSkipped }: ParseContext): LockfilePackage[] {
+function denoUsesDefaultRegistry(root: string): boolean {
+  // A lock without an explicit tarball does not establish the registry when either npmrc can override it.
+  return (
+    !process.env.NPM_CONFIG_REGISTRY &&
+    !process.env.npm_config_registry &&
+    !npmrcOverridesRegistry(path.join(root, '.npmrc')) &&
+    !npmrcOverridesRegistry(path.join(os.homedir(), '.npmrc'))
+  );
+}
+
+function parseDenoLock(text: string, { root, filename, onSkipped }: ParseContext): LockfilePackage[] {
   const lock: unknown = JSON.parse(text);
   if (!isRecord(lock) || lock.version !== '5') {
     const version = isRecord(lock) && typeof lock.version === 'string' ? lock.version : 'unknown';
@@ -429,12 +444,15 @@ function parseDenoLock(text: string, { filename, onSkipped }: ParseContext): Loc
   const jsrCount = isRecord(lock.jsr) ? Object.keys(lock.jsr).length : 0;
   const urlCount = new Set([lock.remote, lock.redirects].filter(isRecord).flatMap((map) => Object.keys(map))).size;
   const lines = lineIndex(text, /^\s*"([^"]+)":\s*\{/);
+  const defaultRegistry = denoUsesDefaultRegistry(root);
   const packages = new Map<string, LockfilePackage>();
   let unsupportedNpmCount = 0;
   for (const [key, entry] of Object.entries(npm)) {
     const pin =
       isRecord(entry) &&
-      (entry.tarball === undefined || (typeof entry.tarball === 'string' && publicNpmRegistry.test(entry.tarball))) &&
+      (entry.tarball === undefined
+        ? defaultRegistry
+        : typeof entry.tarball === 'string' && publicNpmRegistry.test(entry.tarball)) &&
       pinnedNpmPackage(key, lines.get(key) ?? 1, true);
     if (pin) addPackage(packages, pin);
     else unsupportedNpmCount++;
@@ -539,9 +557,4 @@ function manifestLocation(declarations: readonly ManifestDeclaration[]): { file:
   return undefined;
 }
 
-function legacyLockfileShadowedBy(directory: string, lockfile: LockfileLocation): Lockfile | undefined {
-  if (legacyLockfileKinds.some(({ file }) => file === lockfile.file)) return;
-  return findLockfile(directory, legacyLockfileKinds);
-}
-
-export { findLockfile, readLockfilePackages, manifestLocation, legacyLockfileShadowedBy };
+export { findLockfile, readLockfilePackages, manifestLocation };

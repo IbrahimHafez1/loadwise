@@ -11,7 +11,6 @@ export interface DependencyCoverage {
   lockfile: string;
   manager: string;
   skippedIdentities: number;
-  shadowedLockfile?: string;
 }
 
 export interface ManifestDeclaration {

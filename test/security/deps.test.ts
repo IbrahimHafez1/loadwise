@@ -440,6 +440,51 @@ test('Deno lock v5 queries public npm pins and reports skipped identities', asyn
   await assert.rejects(scanDependencies(root), /deno\.lock version 9 is not supported/);
 });
 
+test('Deno skips tarball-less npm pins under a configured registry and retains public tarballs', async (context) => {
+  const environment = { ...process.env };
+  delete environment.NPM_CONFIG_REGISTRY;
+  delete environment.npm_config_registry;
+  context.mock.property(process, 'env', environment);
+  const lock = JSON.stringify({
+    version: '5',
+    npm: {
+      '@example/internal@1.0.0': { integrity: 'sha512-benign-value' },
+      'is-number@7.0.0': {
+        integrity: 'sha512-benign-value',
+        tarball: 'https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz',
+      },
+    },
+  });
+  const scope = project(context, {
+    '.npmrc': '@example:registry=https://packages.example.test/\n',
+    'deno.lock': lock,
+  });
+  const environmentFixture = project(context, { 'deno.lock': lock });
+  for (const root of [scope, environmentFixture]) {
+    if (root === environmentFixture) environment.NPM_CONFIG_REGISTRY = 'https://packages.example.test/';
+    const { fetchImpl, calls } = fakeOsv({});
+    const report = await scanDependencies(root, { fetchImpl, cacheDirectory: cacheDirectory(context) });
+    assert.equal(report.dependencyCoverage.skippedIdentities, 1);
+    assert.deepEqual(calls[0].body?.queries, [{ package: { name: 'is-number', ecosystem: 'npm' }, version: '7.0.0' }]);
+  }
+});
+
+test('nearer new lockfiles keep the ancestor npm advisory inventory', async (context) => {
+  const root = project(context, {
+    'package-lock.json': npmLock,
+    'packages/deno/deno.lock': '{ "version": "5", "npm": { "unrelated@1.0.0": {} } }',
+    'packages/bun/bun.lockb': 'unsupported fixture',
+    'packages/cargo/Cargo.lock': 'version = 4\n',
+  });
+  for (const name of ['deno', 'bun', 'cargo']) {
+    const directory = path.join(root, 'packages', name);
+    const { fetchImpl } = fakeOsv({ 'alpha@1.0.0': [vulnerability('LOCAL-PARENT')] });
+    const report = await scanDependencies(directory, { fetchImpl, cacheDirectory: cacheDirectory(context) });
+    assert.equal(report.dependencyCoverage.lockfile, path.join(root, 'package-lock.json'));
+    assert.match(findingOfPackage(report.findings, 'alpha').message, /LOCAL-PARENT/);
+  }
+});
+
 for (const version of [1, 2, 3]) {
   test(`Bun text lock version ${version} retains public registry identity for npm aliases`, async (context) => {
     const lock = `{
@@ -477,11 +522,8 @@ for (const version of [1, 2, 3]) {
 
 test('Bun skips empty registry entries when the project configures a scoped registry', async (context) => {
   const root = project(context, {
-    'package-lock.json': npmLock,
-    'packages/fixture/bunfig.toml': '[install.scopes]\nexample = "https://registry.example.test/"\n',
-    'packages/fixture/tsconfig.json': JSON.stringify({ compilerOptions: { types: [] }, include: ['*.ts'] }),
-    'packages/fixture/a.ts': 'export const one = 1;\n',
-    'packages/fixture/bun.lock': JSON.stringify({
+    'bunfig.toml': '[install.scopes]\nexample = "https://registry.example.test/"\n',
+    'bun.lock': JSON.stringify({
       lockfileVersion: 3,
       packages: {
         '@example/library': ['@example/library@1.0.0', '', {}, 'sha512-benign-value'],
@@ -489,43 +531,19 @@ test('Bun skips empty registry entries when the project configures a scoped regi
       },
     }),
   });
-  const directory = path.join(root, 'packages', 'fixture');
-  const { fetchImpl, calls } = fakeOsv({ 'alpha@1.0.0': [vulnerability('LOCAL-PARENT')] });
-  const options = { fetchImpl, cacheDirectory: cacheDirectory(context) };
-  const result = await captured(() => depsMain(['--online', '--json', directory], options));
-  assert.equal(result.code, 2);
+  const { fetchImpl, calls } = fakeOsv({});
+  const result = await captured(() =>
+    depsMain(['--online', '--json', root], { fetchImpl, cacheDirectory: cacheDirectory(context) }),
+  );
+  assert.equal(result.code, 0);
   const report = JSON.parse(result.lines[0]);
   assert.equal(report.scannedPackages, 1);
   assert.deepEqual(report.dependencyCoverage, {
     manager: 'bun',
-    lockfile: path.join(directory, 'bun.lock'),
+    lockfile: path.join(root, 'bun.lock'),
     skippedIdentities: 1,
-    shadowedLockfile: path.join(root, 'package-lock.json'),
   });
-  const combined = await captured(() => securityMain(['--online', '--json', '-p', directory], options));
-  assert.equal(combined.code, 2);
-  assert.deepEqual(JSON.parse(combined.lines[0]).dependencyCoverage, report.dependencyCoverage);
   assert.deepEqual(calls[0].body?.queries, [{ package: { name: 'is-number', ecosystem: 'npm' }, version: '7.0.0' }]);
-
-  const baseline = path.join(root, 'accepted.json');
-  const write = ['--online', '--json', '--write-baseline', baseline];
-  assert.equal((await captured(() => depsMain([...write, root], options))).code, 0);
-  const recorded = fs.readFileSync(baseline, 'utf8');
-  assert.match(recorded, /dependency-known-vulnerability/);
-  const warnings = context.mock.method(console, 'error', () => {});
-  for (const run of [
-    () => depsMain([...write, directory], options),
-    () => securityMain([...write, '-p', directory], options),
-  ]) {
-    const incomplete = await captured(run);
-    assert.equal(incomplete.code, 2);
-    assert.equal(fs.readFileSync(baseline, 'utf8'), recorded);
-  }
-  assert.equal(
-    warnings.mock.calls.filter(({ arguments: args }) => String(args[0]).includes('Cannot write the security baseline'))
-      .length,
-    2,
-  );
 });
 
 test('a wholly unchecked advisory inventory exits 2 without querying OSV', async (context) => {
