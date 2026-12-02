@@ -175,11 +175,14 @@ rule:
                       has:
                         stopBy: end
                         any:
-                          - kind: class_declaration
-                          - kind: interface_declaration
-                          - kind: record_declaration
+                          - any:
+                              - kind: class_declaration
+                              - kind: interface_declaration
+                              - kind: record_declaration
+                              - kind: enum_declaration
+                            has: { field: name, pattern: $TYPE }
                           - kind: type_parameter
-                        has: { field: name, pattern: $TYPE }
+                            has: { kind: type_identifier, pattern: $TYPE }
 constraints:
   STMT: { kind: identifier }
   TYPE: { regex: '^(Statement|PreparedStatement|CallableStatement)$' }

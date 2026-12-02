@@ -69,6 +69,22 @@ class Queries {
     }
 }
 `,
+    'EnumShadow.java': `import java.sql.Statement;
+class EnumShadow {
+    enum Statement { INSTANCE; void execute(String text) {} }
+    void run(Statement statement, String[] items) {
+        for (String item : items) statement.execute(item);
+    }
+}
+`,
+    'GenericShadow.java': `import java.sql.Statement;
+class GenericShadow {
+    interface Client { void execute(String text); }
+    <Statement extends Client> void run(Statement statement, String[] items) {
+        for (String item : items) statement.execute(item);
+    }
+}
+`,
   });
   const { findings } = await checkPolyglot([directory]);
   assert.deepEqual(
