@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-Reviews Vue `v-html` and Svelte `{@html}` expressions through the component markup tokenizer. Escaped text interpolation, literal strings, and direct single-argument calls to the supported imported DOMPurify sanitizer stay quiet when the binding can be established. Unknown values are contextual. Vue template preprocessors outside the supported HTML dialect are reported as skipped coverage.
+Reviews Vue `v-html` and Svelte `{@html}` expressions through the component markup tokenizer. Escaped text interpolation, literal strings, and direct single-argument calls to the supported imported DOMPurify sanitizer stay quiet when the binding can be established. Unknown values are contextual. Components larger than 1 MiB and Vue templates using unsupported preprocessors are reported as skipped coverage.
 
 Review the source of rich content and use escaped interpolation for ordinary text. This check leaves rendering and sanitization behavior unchanged. [Vue security guide](https://vuejs.org/guide/best-practices/security#html-injection) · [Svelte raw HTML guide](https://svelte.dev/docs/svelte/@html)
 

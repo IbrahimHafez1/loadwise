@@ -163,6 +163,28 @@ test('tracked components without other file checks are admitted only when the te
   assert.equal(enabled.skippedFiles?.length, 1);
 });
 
+test('oversized components are reported only where raw HTML analysis is enabled', (context) => {
+  const oneMiB = 1 << 20;
+  const largeText = ' '.repeat(oneMiB + 1);
+  const root = tempProject(
+    context,
+    {
+      'Large.vue': largeText,
+      'Large.svelte': 'é'.repeat((oneMiB >> 1) + 1),
+      'Large.html': largeText,
+      'Small.vue': '<template><p>Preview</p></template>',
+    },
+    { isolate: false },
+  );
+  const enabled = scanProjectFiles([root, root]);
+  assert.equal(enabled.scannedFiles, 1);
+  assert.deepEqual(enabled.skippedFiles?.map(({ file }) => path.basename(file)).sort(), ['Large.svelte', 'Large.vue']);
+  assert.ok(enabled.skippedFiles?.every(({ reason }) => reason.includes('1 MiB')));
+
+  const disabled = scanProjectFiles([root], undefined, undefined, () => false);
+  assert.deepEqual(disabled.skippedFiles ?? [], []);
+});
+
 test('disabled raw HTML rule leaves unsupported template coverage out of direct and combined security reports', (context) => {
   const root = tempProject(context, {
     'tsconfig.json': JSON.stringify({ include: ['app.ts'] }),

@@ -31,13 +31,6 @@ const exampleLanguages: Record<string, string> = {
 };
 const componentFile = /\.(vue|svelte)$/i;
 
-function readText(absolute: string) {
-  const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.size > maxFileBytes) return undefined;
-  const buffer = fs.readFileSync(absolute);
-  return buffer.subarray(0, binarySniffBytes).includes(0) ? undefined : buffer.toString('utf8');
-}
-
 function findingsFor(file: string, text: string): FileFinding[] {
   return [
     ...checkSecrets(file, text),
@@ -112,7 +105,14 @@ function recordComponentSkip(skippedFiles: Map<string, SkippedFile>, file: strin
 
 function readScannedFile(absolute: string, markupFile: string | undefined, skippedFiles: Map<string, SkippedFile>) {
   try {
-    return readText(absolute);
+    const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return undefined;
+    if (stat.size > maxFileBytes) {
+      if (markupFile) recordComponentSkip(skippedFiles, markupFile, 'Component exceeds the 1 MiB analysis limit.');
+      return undefined;
+    }
+    const buffer = fs.readFileSync(absolute);
+    return buffer.subarray(0, binarySniffBytes).includes(0) ? undefined : buffer.toString('utf8');
   } catch (error) {
     if (!markupFile) throw error;
     const reason = 'Component could not be read during raw HTML template analysis.';
