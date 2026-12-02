@@ -5,9 +5,14 @@ rule:
     inside:
       stopBy: end
       inside:
-        kind: enhanced_for_statement
         field: body
-        has: { field: name, regex: '^Cipher$' }
+        any:
+          - kind: enhanced_for_statement
+            has: { field: name, regex: '^Cipher$' }
+          - kind: catch_clause
+            has:
+              kind: catch_formal_parameter
+              has: { field: name, regex: '^Cipher$' }
   inside:
     kind: program
     stopBy: end

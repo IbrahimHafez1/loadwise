@@ -88,6 +88,18 @@ test(
         '  void use() { Cipher.getInstance("DES"); }',
         '}',
       ].join('\n'),
+      'CatchShadow.java': [
+        'import javax.crypto.Cipher;',
+        'class CatchShadow {',
+        '  static class FactoryFailure extends RuntimeException { Object getInstance(String name) { return name; } }',
+        '  void use() throws Exception {',
+        '    try { throw new FactoryFailure(); }',
+        '    catch (FactoryFailure Cipher) { if (ready()) Cipher.getInstance("DES"); }',
+        '    catch (RuntimeException other) { Cipher.getInstance("DES"); }',
+        '  }',
+        '  void otherMethod() throws Exception { Cipher.getInstance("DES"); }',
+        '}',
+      ].join('\n'),
       'LoopShadow.java': [
         'import javax.crypto.Cipher;',
         'class LoopShadow {',
@@ -130,6 +142,8 @@ test(
     });
     const report = await checkSecurityPolyglot([root]);
     assert.deepEqual(report.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]).sort(), [
+      ['CatchShadow.java', 7, 'java-des-cipher'],
+      ['CatchShadow.java', 9, 'java-des-cipher'],
       ['LoopShadow.java', 5, 'java-des-cipher'],
       ['LoopShadow.java', 8, 'java-des-cipher'],
       ['ModeShadow.java', 4, 'java-des-cipher'],
