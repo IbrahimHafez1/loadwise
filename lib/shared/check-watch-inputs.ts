@@ -65,10 +65,10 @@ function watchPrunedDirectory(
   return { close: () => remove(root) };
 }
 
-function outputFileIdentity() {
+function outputFileIdentity(descriptor: number) {
   try {
-    const stdout = fs.fstatSync(1, { bigint: true });
-    if (stdout.isFile() && stdout.ino !== 0n) return stdout;
+    const output = fs.fstatSync(descriptor, { bigint: true });
+    if (output.isFile() && output.ino !== 0n) return output;
   } catch {
     // A terminal, pipe or unavailable FD has no output file to filter.
   }
@@ -82,12 +82,12 @@ function watchCheckInputs(
 ): { close(): void } {
   const key = (file: string) => (process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file));
   const dependencyPaths = new Map(dependencyFiles.map((file) => [key(file), file]));
-  const stdout = outputFileIdentity();
+  const outputs = [outputFileIdentity(1), outputFileIdentity(2)].filter((identity) => identity !== undefined);
   function isWatchOutput(file: string): boolean {
-    if (!stdout) return false;
+    if (!outputs.length) return false;
     try {
       const target = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
-      return target?.dev === stdout.dev && target.ino === stdout.ino;
+      return target !== undefined && outputs.some(({ dev, ino }) => target.dev === dev && target.ino === ino);
     } catch {
       return false;
     }

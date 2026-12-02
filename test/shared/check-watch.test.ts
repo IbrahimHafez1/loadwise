@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import childProcess, { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { syncBuiltinESMExports } from 'node:module';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { watchPrunedDirectory } from '../../lib/shared/check-watch-inputs.js';
-import { stopProcessGroup } from '../../lib/shared/check-watch-process.js';
+import { watchCheckInputs, watchPrunedDirectory } from '../../lib/shared/check-watch-inputs.js';
+import { stopProcessGroup, stopWatchWorker } from '../../lib/shared/check-watch-process.js';
+import { watchCheck } from '../../lib/shared/check-watch.js';
 import { tempDirectory, tempProject } from './temp-project.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -233,6 +236,110 @@ test('watch notices in-place writes through a directory symlink', { timeout: 300
   lines.close();
 });
 
+test('both redirected output files are excluded from tree and dependency refreshes', (context) => {
+  const root = tempProject(context, { 'out.ndjson': '', 'watch.log': '', 'source.ts': 'export const data = 1;' });
+  const stdout = path.join(root, 'out.ndjson');
+  const stderr = path.join(root, 'watch.log');
+  fs.linkSync(stderr, path.join(root, 'watch-link.log'));
+  const output = fs.openSync(stdout, 'r');
+  const errors = fs.openSync(stderr, 'r');
+  context.after(() => {
+    fs.closeSync(output);
+    fs.closeSync(errors);
+  });
+  const fstat = fs.fstatSync;
+  context.mock.method(fs, 'fstatSync', (descriptor: number) =>
+    fstat(descriptor === 1 ? output : descriptor === 2 ? errors : descriptor, { bigint: true }),
+  );
+
+  type Change = (event: string, file: string | null) => void;
+  const callbacks: { change?: Change; poll?: (current: fs.Stats, previous: fs.Stats) => void } = {};
+  context.mock.method(fs, 'watch', (_root: unknown, options: Change | fs.WatchOptions, listener?: Change) => {
+    callbacks.change = typeof options === 'function' ? options : listener;
+    return Object.assign(new EventEmitter(), { close() {} });
+  });
+  context.mock.method(fs, 'watchFile', (_file: string, _options: unknown, listener: typeof callbacks.poll) => {
+    callbacks.poll = listener;
+  });
+  context.mock.method(fs, 'unwatchFile', () => {});
+  let refreshes = 0;
+  const watched = watchCheckInputs(root, [stderr], () => refreshes++, assert.ifError);
+  context.after(() => watched.close());
+  assert.ok(callbacks.change && callbacks.poll);
+  callbacks.change('change', 'out.ndjson');
+  callbacks.change('change', 'watch-link.log');
+  const stats = fs.statSync(stderr);
+  callbacks.poll(stats, stats);
+  assert.equal(refreshes, 0);
+  callbacks.change('change', 'source.ts');
+  assert.equal(refreshes, 1);
+});
+
+test('watch keeps stop-signal handlers installed until its active worker closes', async (context) => {
+  const root = tempProject(context, { 'source.ts': 'export const data = 1;' });
+  const worker = Object.assign(new EventEmitter(), { stdout: new PassThrough() });
+  const providedSpawn = context.mock.method(childProcess, 'spawn', () => worker);
+  syncBuiltinESMExports();
+  const previous = new Set(process.rawListeners('SIGTERM'));
+  try {
+    const stopped = watchCheck({ args: [], directory: root, format: 'json', dependencyFiles: [] });
+    const handler = process.rawListeners('SIGTERM').find((listener) => !previous.has(listener));
+    try {
+      assert.ok(handler);
+      handler.call(process, 'SIGTERM');
+      assert.ok(process.rawListeners('SIGTERM').includes(handler));
+      handler.call(process, 'SIGTERM');
+      assert.equal(providedSpawn.mock.callCount(), 1);
+    } finally {
+      worker.emit('close', null);
+      assert.equal(await stopped, 2);
+    }
+    assert.ok(handler && !process.rawListeners('SIGTERM').includes(handler));
+  } finally {
+    providedSpawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test(
+  'watch reports an unconfirmed Windows tree stop without starting another scan',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (context) => {
+    const root = tempProject(context, {});
+    const worker = Object.assign(new EventEmitter(), {
+      pid: -1,
+      exitCode: null,
+      signalCode: null,
+      stdout: new PassThrough(),
+      kill() {
+        queueMicrotask(() => worker.emit('close', null));
+        return true;
+      },
+    });
+    const launch = context.mock.method(childProcess, 'spawn', () => worker);
+    const terminate = context.mock.method(childProcess, 'spawnSync', () => ({ status: 1 }));
+    const output = context.mock.method(console, 'log', () => {});
+    syncBuiltinESMExports();
+    const previous = new Set(process.rawListeners('SIGTERM'));
+    try {
+      const stopped = watchCheck({ args: [], directory: root, format: 'json', dependencyFiles: [] });
+      const handler = process.rawListeners('SIGTERM').find((listener) => !previous.has(listener));
+      assert.ok(handler);
+      handler.call(process, 'SIGTERM');
+      assert.equal(await stopped, 2);
+      assert.equal(launch.mock.callCount(), 1);
+      assert.equal(terminate.mock.callCount(), 1);
+      assert.match(String(output.mock.calls[0].arguments[0]), /could not confirm.*process tree stopped/);
+    } finally {
+      launch.mock.restore();
+      terminate.mock.restore();
+      syncBuiltinESMExports();
+    }
+  },
+);
+
 test(
   'pruned watcher registers ordinary directories including newly created ones',
   { timeout: 10000 },
@@ -281,6 +388,47 @@ test('process-group shutdown escalates while a descendant remains', { timeout: 1
   assert.equal(signals.at(-2), 'SIGKILL');
   assert.equal(signals.at(-1), 0);
 });
+
+test(
+  'Windows tree shutdown reaches a worker descendant with its own pipes',
+  {
+    skip: process.platform !== 'win32',
+    timeout: 15000,
+  },
+  async (context) => {
+    const script = [
+      "const { spawn } = require('node:child_process');",
+      'const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 6500)"], { stdio: "pipe", windowsHide: true });',
+      "process.stdout.write(String(child.pid) + '\\n');",
+      'setTimeout(() => {}, 7000);',
+    ].join('\n');
+    const worker = spawn(process.execPath, ['-e', script], {
+      env: { ...process.env, NODE_OPTIONS: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const exited = once(worker, 'close');
+    context.after(async () => {
+      await exited;
+    });
+    const [output] = await once(worker.stdout, 'data');
+    const descendant = Number(String(output).trim());
+    assert.ok(Number.isSafeInteger(descendant) && descendant > 0 && descendant !== worker.pid);
+    assert.equal(process.kill(descendant, 0), true);
+    assert.equal(await stopWatchWorker(worker), true);
+    await exited;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        process.kill(descendant, 0);
+      } catch (error) {
+        assert.ok(error instanceof Error && 'code' in error && error.code === 'ESRCH');
+        return;
+      }
+      await delay(50);
+    }
+    assert.fail('The separately piped descendant survived Windows tree shutdown.');
+  },
+);
 
 test('watch follows the implicit config linked after startup', { timeout: 30000 }, async (context) => {
   const cleanups: (() => void)[] = [];

@@ -118,7 +118,8 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
       printWatchError(error.message);
       close();
     });
-    for (const signal of stopSignals) process.once(signal, close);
+    // A repeated stop signal should not restore the default exit action while cleanup is still running.
+    for (const signal of stopSignals) process.on(signal, close);
     if (process.connected) process.once('disconnect', close);
     scan();
   });
