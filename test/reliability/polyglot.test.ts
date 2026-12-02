@@ -545,3 +545,103 @@ test(
     ]);
   },
 );
+
+test(
+  'Go Rows checks distinguish early successful returns from exhausted loops that drop Err',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'rows.go': `package demo
+import "database/sql"
+func early(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { return true, nil }
+  return false, rows.Err()
+}
+func deferred(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  defer rows.Close()
+  for rows.Next() { return true, nil }
+  return false, rows.Err()
+}
+func closed(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { rows.Close(); return true, nil }
+  return false, rows.Err()
+}
+func transfer(db *sql.DB) (*sql.Rows, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return nil, err }
+  for rows.Next() { return rows, nil }
+  return rows, nil
+}
+func dropsErr(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  defer rows.Close()
+  count := 0
+  for rows.Next() { count++ }
+  return count, nil
+}
+func propagatesErr(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  count := 0
+  for rows.Next() { count++ }
+  return count, rows.Err()
+}
+func stopsEarly(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  defer rows.Close()
+  count := 0
+  for rows.Next() { count++; break }
+  return count, nil
+}
+func custom(db *Other) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { return true, nil }
+  return false, nil
+}
+func shadowedEarly(db *sql.DB, customClient *Other) (bool, error) {
+  if db := customClient; db != nil {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return false, err }
+    for rows.Next() { return true, nil }
+    return false, rows.Err()
+  }
+  return false, nil
+}
+func shadowedErr(db *sql.DB, customClient *Other) (int, error) {
+  for db := customClient; db != nil; {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return 0, err }
+    defer rows.Close()
+    count := 0
+    for rows.Next() { count++ }
+    return count, nil
+  }
+  return 0, nil
+}
+func nested(db *sql.DB, enabled bool) (bool, error) {
+  if enabled {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return false, err }
+    for rows.Next() { return true, nil }
+    return false, rows.Err()
+  }
+  return false, nil
+}`,
+    });
+    const rowsFindings = (await reliabilityIds(directory)).filter((item) => item.includes(':go-sql-rows-'));
+    assert.deepEqual(rowsFindings, [
+      'rows.go:4:go-sql-rows-leaked',
+      'rows.go:29:go-sql-rows-unchecked-err',
+      'rows.go:79:go-sql-rows-leaked',
+    ]);
+  },
+);
