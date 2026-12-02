@@ -31,6 +31,11 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: 'const client = await pool.connect();\ntry {\n  await readOrders(client);\n} finally {\n  client.release();\n}',
     note: 'A failure before release can leave one of the pool connections checked out.',
   },
+  'discarded-file-write-count': {
+    before: 'for (const chunk of chunks) {\n  await handle.write(chunk);\n}',
+    code: "for (const chunk of chunks) {\n  const { bytesWritten } = await handle.write(chunk);\n  if (bytesWritten !== chunk.byteLength) throw new Error('Short write');\n}",
+    note: 'Report a short write when the caller expects one attempt. To finish the chunk, retry only the unwritten bytes and handle zero progress.',
+  },
   'error-logged-without-stack': {
     before: 'try {\n  await sync();\n} catch (error) {\n  logger.error(error.message);\n}',
     code: "try {\n  await sync();\n} catch (error) {\n  logger.error({ err: error }, 'sync failed');\n}",
@@ -116,6 +121,11 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     before: 'items.push(item);\nsetItems(items);',
     code: 'setItems([...items, item]);',
     note: 'React skips the render when the setter receives the same reference.',
+  },
+  'same-file-stream-truncation': {
+    before: 'await pipeline(createReadStream(filename), createWriteStream(filename));',
+    code: "await pipeline(createReadStream(filename), createWriteStream(tempPath, { flags: 'wx' }));\nawait rename(tempPath, filename);",
+    note: 'Choose a unique temporary path beside the source. Decide how to preserve metadata and clean up the temporary file if processing or replacement fails.',
   },
   'sql-insert-truncated-at-semicolon': {
     before:

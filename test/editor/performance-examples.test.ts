@@ -146,3 +146,16 @@ test('write diagnostics show a write and batch reads preserve an authorization f
     );
   }
 });
+
+test('Node file I/O rules have distinct before and after examples with review notes', () => {
+  for (const id of ['discarded-file-write-count', 'same-file-stream-truncation']) {
+    for (const language of ['javascript', 'typescript']) {
+      const example = reliabilityExampleFor(id, language);
+      assert.ok(example?.before && example.note, id);
+      assert.equal(example.language, language, id);
+      assert.notEqual(example.before, example.code, id);
+      assert.deepEqual(parseDiagnostics(example.before, language), [], id);
+      assert.deepEqual(parseDiagnostics(example.code, language), [], id);
+    }
+  }
+});
