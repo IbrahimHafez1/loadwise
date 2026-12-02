@@ -100,11 +100,13 @@ const polyglotRules = [
   'csharp-disposable-without-using',
   'go-defer-before-error-check',
   'go-error-discarded',
+  'go-http-response-body-not-closed',
   'go-sql-rows-leaked',
   'go-sql-rows-unchecked-err',
   'java-resource-without-try',
   'java-shared-date-format',
   'python-bare-except',
+  'python-file-not-closed',
   'python-swallowed-exception',
   'rust-unwrap-in-production',
 ];
@@ -142,6 +144,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'floating-promise': 'high',
   'go-defer-before-error-check': 'high',
   'go-error-discarded': 'high',
+  'go-http-response-body-not-closed': 'medium',
   'go-sql-rows-leaked': 'high',
   'go-sql-rows-unchecked-err': 'high',
   'http-call-without-timeout': 'high',
@@ -181,6 +184,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'prisma-transaction-client-escape': 'critical',
   'promise-return-escapes-catch': 'high',
   'python-bare-except': 'medium',
+  'python-file-not-closed': 'medium',
   'python-swallowed-exception': 'medium',
   'query-runner-not-released': 'critical',
   'react-async-effect-callback': 'medium',
@@ -251,6 +255,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'go-defer-before-error-check':
     'A Go defer closes a resource before its error is checked, so a failed open dereferences nil.',
   'go-error-discarded': 'A Go error result is assigned to the blank identifier and never checked.',
+  'go-http-response-body-not-closed':
+    'A Go function reads the contents of a locally owned HTTP response without closing its body.',
   'go-sql-rows-leaked': 'A Go database/sql Rows iterator exits successfully before exhaustion without closing.',
   'go-sql-rows-unchecked-err': 'A Go database/sql Rows loop returns success without checking an iteration error.',
   'http-call-without-timeout': 'A fetch or axios call has no timeout or abort signal.',
@@ -303,6 +309,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'promise-return-escapes-catch':
     'Returning a promise directly from a protected try block can bypass its catch on rejection.',
   'python-bare-except': 'A bare except also catches SystemExit and KeyboardInterrupt, hiding shutdowns and bugs.',
+  'python-file-not-closed':
+    'A Python function returns the contents of a locally opened file without closing its handle.',
   'python-swallowed-exception': 'A Python except block only passes, so the failure is dropped silently.',
   'query-runner-not-released':
     'A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.',

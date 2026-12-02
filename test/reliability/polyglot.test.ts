@@ -702,6 +702,104 @@ test('regression: Python re-raising bare except and only broad swallowed catches
   ]);
 });
 
+test(
+  'Python and Go report a locally owned file or response returned as contents without cleanup',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'resource.py': `def leak(path):
+    handle = open(path)
+    return handle.read()
+
+def context_managed(path):
+    with open(path) as handle:
+        return handle.read()
+
+def transfer(path):
+    handle = open(path)
+    return handle
+
+def shadowed(path, open):
+    handle = open(path)
+    return handle.read()
+`,
+      'resource.go': `package example
+import ("io"; "net/http")
+func leak(url string) ([]byte, error) {
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    return io.ReadAll(response.Body)
+}
+func closed(url string) ([]byte, error) {
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    defer response.Body.Close()
+    return io.ReadAll(response.Body)
+}
+func transfer(url string) (io.ReadCloser, error) {
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    return response.Body, nil
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'resource.go:4:go-http-response-body-not-closed',
+      'resource.py:2:python-file-not-closed',
+    ]);
+  },
+);
+
+test(
+  'native resource ownership requires a built-in acquisition and an unhandled success path',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'controls.py': `def local_wrapper(contents):
+    from io import StringIO as open
+    handle = open(contents)
+    return handle.read()
+
+def closed(path):
+    handle = open(path)
+    contents = handle.read()
+    handle.close()
+    return contents
+
+def attached(path, owner):
+    handle = open(path)
+    owner.handle = handle
+    return handle.read()
+
+def wrapper(path, read_and_close):
+    handle = open(path)
+    return read_and_close(handle)
+`,
+      'controls.go': `package example
+import ("io"; "net/http")
+func cleanupInSuccessBranch(url string) ([]byte, error) {
+    response, err := http.Get(url)
+    if err != nil { return nil, err } else { defer response.Body.Close() }
+    return io.ReadAll(response.Body)
+}
+func attached(url string, owner *http.Response) ([]byte, error) {
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    owner.Body = response.Body
+    return io.ReadAll(response.Body)
+}
+func shadowed(url string, client *http.Client) ([]byte, error) {
+    var http = client
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    return io.ReadAll(response.Body)
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), []);
+  },
+);
+
 test('regression: Rust test attributes and test-only files', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'lib.rs': `fn prod() { "1".parse::<i32>().unwrap(); }

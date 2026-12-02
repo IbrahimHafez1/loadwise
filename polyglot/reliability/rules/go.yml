@@ -156,6 +156,66 @@ constraints:
       regex: '^_$'
 
 ---
+id: go-http-response-body-not-closed
+language: Go
+severity: warning
+message: The successful HTTP call opens this response body, which is read before returning without a close. Close the body once the request has succeeded.
+ignores: ['**/*_test.go']
+rule:
+  all:
+    - any:
+        - pattern: $RESPONSE, $ERR := http.Get($$$ARGS)
+        - pattern: $RESPONSE, $ERR := http.Post($$$ARGS)
+    - inside:
+        kind: source_file
+        stopBy: end
+        all:
+          - has: { kind: import_spec, regex: '^"net/http"$', stopBy: end }
+          - has: { kind: import_spec, regex: '^"io"$', stopBy: end }
+    - precedes:
+        kind: if_statement
+        all:
+          - has:
+              field: condition
+              pattern:
+                context: 'func check() { if $ERR != nil {} }'
+                selector: binary_expression
+          - has:
+              field: consequence
+              has:
+                kind: statement_list
+                regex: '^return\b'
+          - not: { has: { field: alternative, regex: '\S' } }
+        precedes:
+          pattern: return io.ReadAll($RESPONSE.Body)
+    - not:
+        inside:
+          kind: function_declaration
+          stopBy: end
+          any:
+            - has:
+                field: parameters
+                has: { kind: parameter_declaration, has: { field: name, regex: '^(http|io)$' } }
+            - has:
+                field: body
+                has:
+                  stopBy: { kind: func_literal }
+                  any:
+                    - kind: var_spec
+                      has: { field: name, regex: '^(http|io)$' }
+                    - kind: type_switch_statement
+                      has:
+                        field: alias
+                        has: { kind: identifier, regex: '^(http|io)$' }
+                    - any: [{ kind: short_var_declaration }, { kind: range_clause }, { kind: receive_statement }]
+                      has:
+                        field: left
+                        has: { kind: identifier, regex: '^(http|io)$' }
+constraints:
+  RESPONSE: { kind: identifier }
+  ERR: { kind: identifier, not: { regex: '^_$' } }
+
+---
 id: go-sql-rows-leaked
 language: Go
 severity: warning
