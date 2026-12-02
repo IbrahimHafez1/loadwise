@@ -63,6 +63,101 @@ test('flags fs.exists but not existsSync, fs/promises or unrelated parse calls',
   assert.equal(scan('JSON.parse(text);\nconst parse = (v) => v;\nparse(1);\n').findings.length, 0);
 });
 
+test('reports removed crypto APIs, only recursive rmdir, and proven deprecated Node modules', () => {
+  const source = [
+    "import { createCipher as cipher } from 'node:crypto';",
+    "const crypto = require('crypto');",
+    "import fs from 'node:fs';",
+    "import { rmdir as remove } from 'node:fs/promises';",
+    "import punycode from 'node:punycode';",
+    "const domain = require('node:domain');",
+    "import userland from 'punycode/';",
+    "cipher('algorithm', password);",
+    "crypto.createDecipher('algorithm', password);",
+    'fs.rmdir(path, callback);',
+    'fs.rmdir(path, { recursive: false }, callback);',
+    'fs.rmdir(path, { recursive: true, ...unknown }, callback);',
+    'fs.rmdirSync(path, { recursive: true });',
+    'fs.promises.rmdir(path, { recursive: true });',
+    'remove(path, { ...unknown, recursive: true });',
+    'function local(createDecipher) { createDecipher(password); }',
+    "userland.encode('sample');",
+  ].join('\n');
+  const { findings } = scan(source);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5, 6, 8, 9, 13, 14, 15],
+  );
+  assert.match(findings[2].message, /Node.js 22/);
+  assert.match(findings[4].message, /Node.js 25/);
+  assert.ok(fixed(source).every((fix) => fix === undefined));
+  assert.deepEqual(
+    scan("function local(require) { require('node:domain'); require('crypto').createCipher('algorithm', password); }")
+      .findings,
+    [],
+  );
+});
+
+test('keeps reassigned, shadowed and userland Node API lookalikes quiet', () => {
+  for (const source of [
+    "let crypto = require('crypto'); crypto = alternate; crypto.createCipher('algorithm', password);",
+    "let { createCipher: cipher } = require('node:crypto'); cipher = replacement; cipher('algorithm', password);",
+    "require = replacement; require('node:domain'); require('node:crypto').createCipher('algorithm', password);",
+    "const fs = require('node:fs'); fs.promises.rmdir = replacement; fs.promises.rmdir(name, { recursive: true });",
+    "import { createCipher as cipher } from 'node:crypto'; function local(cipher) { cipher('algorithm', password); }",
+    "import domain from 'userland-domain'; import punycode from 'punycode/'; domain.create(); punycode.toASCII('example');",
+  ]) {
+    assert.deepEqual(scan(source).findings, [], source);
+  }
+});
+
+test('distinguishes proven fs and fs/promises namespaces and aliases', () => {
+  const source = [
+    "import { promises as fs } from 'node:fs';",
+    "const { promises: callbacks } = require('fs');",
+    "const asyncFs = require('node:fs').promises;",
+    "import standalone from 'node:fs/promises';",
+    'fs.rmdir(target, { recursive: true });',
+    'callbacks.rmdir(target, { recursive: true });',
+    'asyncFs.rmdir(target, { recursive: true });',
+    'standalone.rmdir(target, { recursive: true });',
+    'standalone.promises.rmdir(target, { recursive: true });',
+    'fs.promises.rmdir(target, { recursive: true });',
+    "require('fs').promises.rmdir(target, { recursive: true });",
+    "require('fs/promises').promises.rmdir(target, { recursive: true });",
+  ].join('\n');
+  assert.deepEqual(
+    scan(source).findings.map(({ line }) => line),
+    [5, 6, 7, 8, 11],
+  );
+  assert.ok(fixed(source).every((fix) => fix === undefined));
+});
+
+test('detects proven deprecated modules in runtime re-exports and literal loads', () => {
+  const source = [
+    "export * from 'node:domain';",
+    "export { default as codec } from 'node:punycode';",
+    "export type * from 'node:domain';",
+    "export { type Domain } from 'node:domain';",
+    "void import('node:punycode');",
+    "void import('node:domain', {});",
+    "const legacy = require('domain');",
+    "const encoder = require('punycode');",
+    "const userland = require('punycode/');",
+    "void import('punycode/');",
+    "export * from './domain';",
+    "import type { Domain as Type } from 'node:domain';",
+  ].join('\n');
+  assert.deepEqual(
+    scan(source).findings.map(({ line }) => line),
+    [1, 2, 5, 6, 7, 8],
+  );
+  assert.ok(fixed(source).every((fix) => fix === undefined));
+  assert.equal(scan("require('domain'); require('punycode');").findings.length, 2);
+  assert.deepEqual(scan("function use(require) { require('domain'); require('punycode'); }").findings, []);
+  assert.deepEqual(scan('const name = getModule(); void import(name); require(name);').findings, []);
+});
+
 test('names the replacement in the message', () => {
   const [buffer] = scan('new Buffer(1);\n').findings;
   assert.match(buffer.message, /Buffer\.alloc/);
