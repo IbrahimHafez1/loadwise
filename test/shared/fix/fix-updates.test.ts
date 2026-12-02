@@ -59,6 +59,37 @@ test('a later write failure restores a removed file from its staged postimage', 
   assert.deepEqual(fs.readdirSync(root).sort(), ['edited.txt', 'generated.txt']);
 });
 
+test('removal preserves edits made after its rollback copy is staged', (context) => {
+  const root = folder(context);
+  const generated = path.join(root, 'generated.txt');
+  fs.writeFileSync(generated, newText);
+  const chmod = fs.fchmodSync;
+  context.mock.method(fs, 'fchmodSync', (descriptor: number, mode: number) => {
+    chmod(descriptor, mode);
+    fs.writeFileSync(generated, 'concurrent edit');
+  });
+  assert.throws(() => writeFixUpdates([{ file: generated, before: newText, after: undefined }]), /File changed/);
+  assert.equal(fs.readFileSync(generated, 'utf8'), 'concurrent edit');
+  assert.deepEqual(fs.readdirSync(root), ['generated.txt']);
+});
+
+test(
+  'rollback copies of removed files have private permissions before writing',
+  { skip: process.platform === 'win32' },
+  (context) => {
+    const root = folder(context);
+    const generated = path.join(root, 'generated.txt');
+    fs.writeFileSync(generated, newText, { mode: 0o600 });
+    const writeFile = fs.writeFileSync;
+    context.mock.method(fs, 'writeFileSync', (descriptor: number, text: string) => {
+      assert.equal(fs.fstatSync(descriptor).mode & 0o077, 0);
+      writeFile(descriptor, text);
+    });
+    writeFixUpdates([{ file: generated, before: newText, after: undefined }]);
+    assert.deepEqual(fs.readdirSync(root), []);
+  },
+);
+
 test('failing to publish an opted-in receipt rolls back the complete edit', (context) => {
   const root = folder(context);
   const file = path.join(root, 'edited.txt');

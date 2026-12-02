@@ -23,6 +23,8 @@ function renderFixPatch(updates: readonly ProjectEdit[], directory: string): Buf
   try {
     fs.mkdirSync(before);
     fs.mkdirSync(after);
+    const attributes = path.join(scratch, 'attributes');
+    fs.writeFileSync(attributes, '');
     for (const update of updates) {
       const relative = path.relative(root, update.file);
       if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
@@ -37,9 +39,12 @@ function renderFixPatch(updates: readonly ProjectEdit[], directory: string): Buf
         '--no-pager',
         '-c',
         'core.autocrlf=false',
+        '-c',
+        `core.attributesFile=${attributes}`,
         'diff',
         '--no-index',
         '--no-prefix',
+        '--unified=3',
         '--binary',
         '--no-ext-diff',
         '--no-textconv',
@@ -48,7 +53,7 @@ function renderFixPatch(updates: readonly ProjectEdit[], directory: string): Buf
         'a',
         'b',
       ],
-      { cwd: scratch, windowsHide: true, maxBuffer: patchOutputLimit },
+      { cwd: scratch, env: { ...process.env, GIT_ATTR_NOSYSTEM: '1' }, windowsHide: true, maxBuffer: patchOutputLimit },
     );
     if (generated.error) throw new Error('Could not generate a Git patch: ' + generated.error.message);
     if (generated.status !== 0 && generated.status !== 1)

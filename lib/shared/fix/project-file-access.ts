@@ -102,8 +102,10 @@ function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpd
     if (before === undefined) {
       assertCurrentTarget(file, before);
       linked = publishNewFile(temporary, file);
-    } else if (after === undefined) unlinkWithRetry(file, () => assertRemovalTarget(file, before));
-    else renameWithRetry(temporary, file, () => assertCurrentTarget(file, before));
+    } else if (after === undefined) {
+      assertRemovalTarget(file, before);
+      unlinkWithRetry(file, () => assertRemovalTarget(file, before));
+    } else renameWithRetry(temporary, file, () => assertCurrentTarget(file, before));
     written.push(update);
     // Drop the staged name at once: later fixes refuse a file with two names. A failure here rolls the run back.
     if (linked) unlinkWithRetry(temporary);
@@ -121,7 +123,7 @@ function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void)
       if (before === undefined) fs.mkdirSync(path.dirname(file), { recursive: true });
       else fs.accessSync(file, fs.constants.W_OK);
       const temporary = path.join(path.dirname(file), '.loadwise-' + randomUUID() + '.tmp');
-      const descriptor = fs.openSync(temporary, 'wx');
+      const descriptor = fs.openSync(temporary, 'wx', before === undefined ? 0o666 : 0o600);
       staged.push({ ...update, temporary });
       try {
         fs.writeFileSync(descriptor, update.after ?? update.before);

@@ -13,7 +13,7 @@ import { labelledLines, previewDiff } from './fix/fix-terminal.js';
 import { groupByReason } from './reporting/reason-groups.js';
 import { formatHandoff, fixInstructions } from './fix/fix-handoff.js';
 import { attachRecipeFixes } from './fix/fix-recipes.js';
-import { recordBulk } from './fix/fix-history.js';
+import { readReversalReceipt, recordBulk } from './fix/fix-history.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
 import { hunkRange, writeFixes } from './fix/fix-convergence.js';
 import { stylePatchLine } from './system/terminal-style.js';
@@ -311,10 +311,17 @@ function applyBulkFixes(
     verifyTypes,
     dryRun,
     validateUpdates: guard?.validateUpdates,
-    onCommit: recordReversal
+    prepareCommit: recordReversal
       ? (applied, updates) => {
-          reversalId = recordBulk(directory, { applied, manual, pendingReview: includeReview ? [] : review }, updates);
+          reversalId = recordBulk(
+            directory,
+            { applied, manual, pendingReview: includeReview ? [] : review },
+            updates,
+            'applying',
+          );
           if (!reversalId) throw new Error('Could not save reversible fix history.');
+          const receipt = readReversalReceipt(directory, reversalId);
+          return () => receipt.setState('applied');
         }
       : undefined,
   });
@@ -388,42 +395,42 @@ async function prepareFixes(
   return findings;
 }
 
+async function reverseFix(parsed: ReturnType<typeof parseFixArgs>, runId: string): Promise<number> {
+  const allowed = new Set(['reverse', 'dry-run', 'apply', 'json']);
+  if (
+    parsed.tokens.some((token) => token.kind === 'option' && !allowed.has(token.name)) ||
+    parsed.positionals.length > 1
+  )
+    throw new Error('--reverse accepts only one project directory and the --dry-run, --apply, and --json options.');
+  if (parsed.values.apply && parsed.values['dry-run'])
+    throw new Error('Choose either --dry-run or --apply with --reverse.');
+  const { runReverse } = await import('./fix/fix-reverse.js');
+  return runReverse({
+    directory: path.resolve(parsed.positionals[0] ?? '.'),
+    runId,
+    apply: Boolean(parsed.values.apply),
+    json: Boolean(parsed.values.json),
+  });
+}
+
 async function runFix(args: string[]): Promise<number> {
   const parsed = parseFixArgs(args);
   if (parsed.values.help) {
     console.log(usage);
     return 0;
   }
-  if (parsed.values.reverse !== undefined) {
-    const allowed = new Set(['reverse', 'dry-run', 'apply', 'json']);
-    if (
-      parsed.tokens.some((token) => token.kind === 'option' && !allowed.has(token.name)) ||
-      parsed.positionals.length > 1
-    )
-      throw new Error('--reverse accepts only one project directory and the --dry-run, --apply, and --json options.');
-    if (parsed.values.apply && parsed.values['dry-run'])
-      throw new Error('Choose either --dry-run or --apply with --reverse.');
-    const { runReverse } = await import('./fix/fix-reverse.js');
-    return runReverse({
-      directory: path.resolve(parsed.positionals[0] ?? '.'),
-      runId: parsed.values.reverse,
-      apply: Boolean(parsed.values.apply),
-      json: Boolean(parsed.values.json),
-    });
-  }
+  if (parsed.values.reverse !== undefined) return reverseFix(parsed, parsed.values.reverse);
   const options = fixOptions(args, parsed);
   const {
     selected,
     includeReview,
     dryRun,
-    applyCommand,
     ids,
     rules,
     handoff,
     json,
     patch,
     recordReversal,
-    requestReview,
     format,
     verifyTypes,
     scope,
@@ -448,6 +455,28 @@ async function runFix(args: string[]): Promise<number> {
     dryRun,
     recordReversal,
   });
+  return outputFixResult(args, options, findings, result);
+}
+
+async function outputFixResult(
+  args: readonly string[],
+  options: ReturnType<typeof fixOptions>,
+  findings: Finding[],
+  result: ReturnType<typeof applyBulkFixes>,
+): Promise<number> {
+  const {
+    selected,
+    includeReview,
+    dryRun,
+    applyCommand,
+    rules,
+    json,
+    patch,
+    recordReversal,
+    requestReview,
+    scope,
+    scopeArgs,
+  } = options;
   const { applied, manual, review, refused, changedFiles, reversalId } = result;
   if (patch) {
     const { renderFixPatch } = await import('./fix/fix-patch.js');
@@ -497,7 +526,12 @@ async function runFix(args: string[]): Promise<number> {
     return 0;
   }
   printFixReport(result, includeReview, dryRun, scope.directory, instructions);
-  if (reversalId) console.log(`\nPreview reversal with loadwise fix --reverse ${reversalId}.`);
+  if (reversalId)
+    console.log(
+      terminalSafe(
+        `\nTo preview reversal, run:\nloadwise fix --reverse ${reversalId} ${quoteArgument(scope.directory)}`,
+      ),
+    );
   return 0;
 }
 

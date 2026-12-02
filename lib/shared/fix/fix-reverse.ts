@@ -15,12 +15,17 @@ interface ReverseFixOptions {
 
 function runReverse({ directory, runId, apply, json }: ReverseFixOptions): number {
   const root = realTarget(directory);
-  const updates = reverseTarget(root, readReversalReceipt(root, runId));
+  const receipt = readReversalReceipt(root, runId);
+  const recovering = receipt.state === 'applying' || receipt.state === 'reversing';
+  const updates = reverseTarget(root, receipt.proof, recovering);
   const files = updates.map(({ file, after }) => ({
     file: path.relative(root, file).split(path.sep).join('/'),
     action: after === undefined ? 'remove' : 'restore',
   }));
-  if (apply) writeFixUpdates(updates);
+  if (apply) {
+    receipt.setState('reversing');
+    writeFixUpdates(updates, () => receipt.setState('reversed'));
+  }
   const patch = apply ? undefined : renderFixPatch(updates, root).toString('utf8');
   if (json) console.log(JSON.stringify({ runId, dryRun: !apply, files, ...(patch !== undefined && { patch }) }));
   else if (apply) console.log(`Reversed fix run ${runId} in ${files.length} file(s).`);

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { enableHistory, saveReviewOutcomes, historyReport, recordBulk } from '../../../lib/shared/fix/fix-history.js';
+import { runReverse } from '../../../lib/shared/fix/fix-reverse.js';
+import { applyBulkFixes } from '../../../lib/shared/fix.js';
 import type { FixChange, Finding } from '../../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FixableFinding } from '../../types/findings.js';
@@ -127,6 +129,69 @@ test('reversal deletes only a verified generated file and rejects truncated, for
   assert.equal(fs.existsSync(generated), false);
   assert.equal(fs.readFileSync(existing, 'utf8'), original);
 });
+
+test('a recorded apply has private recovery evidence before the first project file changes', (context) => {
+  const root = tempDirectory(context, 'loadwise-before-write-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  const existing = path.join(root, 'existing.txt');
+  fs.writeFileSync(existing, 'original\n');
+  const directory = enableHistory(root);
+  const finding: FixableFinding = {
+    id: 'test',
+    ruleId: 'test-rule',
+    message: 'Update the file',
+    fix: { changes: [{ file: 'existing.txt', line: 1, before: 'original', after: 'updated' }] },
+  };
+  const rename = fs.renameSync;
+  context.mock.method(fs, 'renameSync', (source: string, destination: string) => {
+    if (destination === existing) {
+      const [receipt] = fs.readdirSync(directory).filter((name) => name.endsWith('.json'));
+      assert.ok(receipt, 'The recovery receipt must already be published');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(directory, receipt), 'utf8')).reversalState, 'applying');
+    }
+    rename(source, destination);
+  });
+  const result = applyBulkFixes([finding], root, { recordReversal: true, verifyTypes: false });
+  assert.equal(fs.readFileSync(existing, 'utf8'), 'updated\n');
+  assert.ok(result.reversalId);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(directory, result.reversalId + '.json'), 'utf8')).reversalState,
+    'applied',
+  );
+});
+
+for (const state of ['applying', 'reversing']) {
+  test(`reversal recovers an interrupted ${state} receipt without overwriting other edits`, (context) => {
+    const root = tempDirectory(context, 'loadwise-interrupted-reversal-');
+    fs.writeFileSync(path.join(root, 'package.json'), '{}');
+    const existing = path.join(root, 'existing.txt');
+    const generated = path.join(root, 'generated.txt');
+    fs.writeFileSync(existing, 'updated');
+    const directory = enableHistory(root);
+    const result = {
+      applied: [{ id: 'test', ruleId: 'test-rule', message: 'Captured edits' }],
+      manual: [],
+      pendingReview: [],
+    };
+    const reversalId = recordBulk(root, result, [
+      { file: generated, before: undefined, after: 'generated' },
+      { file: existing, before: 'original', after: 'updated' },
+    ]);
+    assert.ok(reversalId);
+    const receipt = path.join(directory, reversalId + '.json');
+    const evidence = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+    fs.writeFileSync(receipt, JSON.stringify({ ...evidence, reversalState: state }));
+    const reverse = () => runReverse({ directory: root, runId: reversalId, apply: true, json: true });
+    fs.writeFileSync(generated, 'owner edit');
+    assert.throws(reverse, /changed since/);
+    assert.equal(fs.readFileSync(existing, 'utf8'), 'updated');
+    fs.rmSync(generated);
+    assert.equal(reverse(), 0);
+    assert.equal(fs.readFileSync(existing, 'utf8'), 'original');
+    assert.equal(fs.existsSync(generated), false);
+    assert.throws(reverse, /already been reversed/i);
+  });
+}
 
 function fixture(context: TestContext) {
   const root = tempDirectory(context, 'loadwise-history-');

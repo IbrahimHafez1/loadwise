@@ -76,7 +76,24 @@ function reversalProof(directory: string, updates: readonly FileUpdate[]): Rever
   return { version: 1, files, manifestHash: digest(JSON.stringify(files)) };
 }
 
-function reverseTarget(directory: string, proof: unknown): ProjectEdit[] {
+function readInverse(edit: unknown): ReverseEdit {
+  if (
+    !isRecord(edit) ||
+    typeof edit.start !== 'number' ||
+    !Number.isSafeInteger(edit.start) ||
+    typeof edit.end !== 'number' ||
+    !Number.isSafeInteger(edit.end) ||
+    edit.start < 0 ||
+    edit.end < edit.start ||
+    typeof edit.original !== 'string' ||
+    typeof edit.beforeHash !== 'string' ||
+    !digestPattern.test(edit.beforeHash)
+  )
+    throw new Error('This receipt contains an invalid inverse edit.');
+  return { start: edit.start, end: edit.end, original: edit.original, beforeHash: edit.beforeHash };
+}
+
+function reverseTarget(directory: string, proof: unknown, recovering = false): ProjectEdit[] {
   if (
     !isRecord(proof) ||
     proof.version !== 1 ||
@@ -87,7 +104,7 @@ function reverseTarget(directory: string, proof: unknown): ProjectEdit[] {
     throw new Error('This receipt lacks supported reversal evidence.');
   const root = realTarget(directory);
   const visited = new Set<string>();
-  return proof.files.map((entry: unknown): ProjectEdit => {
+  const updates = proof.files.map((entry: unknown): ProjectEdit | undefined => {
     if (
       !isRecord(entry) ||
       typeof entry.file !== 'string' ||
@@ -99,34 +116,28 @@ function reverseTarget(directory: string, proof: unknown): ProjectEdit[] {
     const file = path.resolve(root, entry.file);
     const key = process.platform === 'win32' ? file.toLowerCase() : file;
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (visited.has(key) || realTarget(file) !== file || !stat?.isFile() || stat.nlink !== 1)
-      throw new Error('Reversal target is missing, duplicated or linked: ' + entry.file);
+    if (visited.has(key) || realTarget(file) !== file || (stat && (!stat.isFile() || stat.nlink !== 1)))
+      throw new Error('Reversal target is duplicated or linked: ' + entry.file);
     visited.add(key);
+    const created = entry.kind === 'created' && !Object.hasOwn(entry, 'edit');
+    if (!created && entry.kind !== 'updated') throw new Error('This receipt contains an invalid inverse edit.');
+    const edit = created ? undefined : readInverse(entry.edit);
     const before = currentText(file);
+    if (
+      recovering &&
+      (edit ? before !== undefined && digest(before) === edit.beforeHash : !stat && before === undefined)
+    )
+      return;
     if (before === undefined || digest(before) !== entry.afterHash)
       throw new Error('Reversal target changed since the recorded fix: ' + entry.file);
-    if (entry.kind === 'created' && !Object.hasOwn(entry, 'edit')) return { file, before, after: undefined };
-    const edit = entry.edit;
-    if (
-      entry.kind !== 'updated' ||
-      !isRecord(edit) ||
-      typeof edit.start !== 'number' ||
-      !Number.isSafeInteger(edit.start) ||
-      typeof edit.end !== 'number' ||
-      !Number.isSafeInteger(edit.end) ||
-      edit.start < 0 ||
-      edit.end < edit.start ||
-      edit.end > before.length ||
-      typeof edit.original !== 'string' ||
-      typeof edit.beforeHash !== 'string' ||
-      !digestPattern.test(edit.beforeHash)
-    )
-      throw new Error('This receipt contains an invalid inverse edit.');
+    if (!edit) return { file, before, after: undefined };
+    if (edit.end > before.length) throw new Error('This receipt contains an invalid inverse edit.');
     const after = before.slice(0, edit.start) + edit.original + before.slice(edit.end);
     if (after === before || digest(after) !== edit.beforeHash)
       throw new Error('The inverse edit does not reconstruct the recorded original: ' + entry.file);
     return { file, before, after };
   });
+  return updates.filter((update): update is ProjectEdit => update !== undefined);
 }
 
 export { reversalProof, reverseTarget };

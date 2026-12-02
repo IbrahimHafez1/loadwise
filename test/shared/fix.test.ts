@@ -11,6 +11,7 @@ import type { TestContext } from 'node:test';
 import type { FixableFinding } from '../types/findings.js';
 import type { FileMap } from '../types/project-files.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { quoteArgument } from '../../lib/shared/system/shell-argument.js';
 import { tempDirectory } from './temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -137,6 +138,57 @@ test('a patch can create a nested file with exact line endings and no final newl
     assert.equal(result.status, 0, result.stderr);
   }
   assert.deepEqual(fs.readFileSync(file), Buffer.from(after));
+});
+
+test('patch context and new-file bytes ignore Git display and global attributes settings', (context) => {
+  const directory = tempDirectory(context, 'loadwise-patch-git-config-');
+  const config = path.join(directory, '.gitconfig');
+  const attributes = path.join(directory, 'attributes');
+  fs.writeFileSync(attributes, '*.txt text eol=lf\n');
+  execFileSync('git', ['config', '--file', config, 'diff.context', '0']);
+  execFileSync('git', ['config', '--file', config, 'core.attributesFile', attributes]);
+  const previousConfig = process.env.GIT_CONFIG_GLOBAL;
+  context.after(() => {
+    if (previousConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previousConfig;
+  });
+  process.env.GIT_CONFIG_GLOBAL = config;
+  const existing = path.join(directory, 'existing.txt');
+  const generated = path.join(directory, 'generated.txt');
+  const before = 'first\nsecond\nthird\n';
+  const after = 'first\nchanged\nthird\n';
+  const created = 'one\r\ntwo';
+  fs.writeFileSync(existing, before);
+  const patch = renderFixPatch(
+    [
+      { file: existing, before, after },
+      { file: generated, before: undefined, after: created },
+    ],
+    directory,
+  );
+  for (const args of [['--check'], []]) {
+    const applied = spawnSync('git', ['apply', ...args], { cwd: directory, input: patch, encoding: 'utf8' });
+    assert.equal(applied.status, 0, applied.stderr);
+  }
+  assert.deepEqual(fs.readFileSync(existing), Buffer.from(after));
+  assert.deepEqual(fs.readFileSync(generated), Buffer.from(created));
+});
+
+test('a recorded apply prints an undo command for the selected project', (context) => {
+  const nested = 'nested project';
+  const file = nested + '/page.html';
+  const original = '<form><button onclick="save()">Save</button></form>';
+  const { directory, run, read } = project(context, { [nested + '/package.json']: '{}', [file]: original });
+  const result = run('fix', nested, '--all', '--only', 'a11y', '--no-comments', '--no-format', '--record-reversal');
+  assert.equal(result.status, 0, result.stderr);
+  assert.notEqual(read(file), original);
+  const hint = result.stdout.match(/^loadwise fix --reverse ([\da-f-]+) (.+)$/m);
+  assert.ok(hint, result.stdout);
+  const target = path.join(directory, nested);
+  assert.equal(hint[2].trimEnd(), quoteArgument(target));
+  const preview = run('fix', '--reverse', hint[1], target, '--json');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).dryRun, true);
 });
 
 test('bare fix previews automatic edits and --apply writes them while listing individual review sites', (context) => {
