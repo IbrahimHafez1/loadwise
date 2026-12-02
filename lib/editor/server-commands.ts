@@ -162,7 +162,7 @@ async function saveDismissals(context: ServerContext, save: () => Promise<void>)
 async function dismiss(context: ServerContext, value: unknown): Promise<void> {
   const target = dismissalArgument(context, value);
   if (!target) return;
-  if (await saveDismissals(context, () => target.folder.dismissals.add(target.entry))) context.republish(target.folder);
+  if (await saveDismissals(context, () => target.folder.dismissals.add(target.entry))) context.republishAll();
 }
 
 function allDismissed(context: ServerContext): FolderDismissal[] {
@@ -173,7 +173,7 @@ async function restore(context: ServerContext, restored: readonly FolderDismissa
   const byFolder = new Map<FolderState, DismissalEntry[]>();
   for (const { folder, entry } of restored) byFolder.set(folder, [...(byFolder.get(folder) ?? []), entry]);
   for (const [folder, entries] of byFolder) {
-    if (await saveDismissals(context, () => folder.dismissals.remove(entries))) context.republish(folder);
+    if (await saveDismissals(context, () => folder.dismissals.remove(entries))) context.republishAll();
   }
 }
 
@@ -232,7 +232,10 @@ async function restoreDismissed(context: ServerContext, value: unknown): Promise
 }
 
 async function scanAll(context: ServerContext): Promise<void> {
-  for (const folder of context.folders()) await folder.session.scanNow();
+  const folders = [...context.folders()];
+  for (const folder of folders) folder.dismissals.reload();
+  context.republishAll();
+  for (const folder of folders) await folder.session.scanNow();
 }
 
 function runCommand(context: ServerContext, command: string, commandArguments: readonly unknown[]): Promise<void> {
