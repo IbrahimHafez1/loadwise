@@ -2,6 +2,7 @@ import { testPathKindInProject } from '../../shared/analysis/execution-context.j
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { hasModifier } from './modifiers.js';
+import { toolingConsoleContext } from './console-tooling.js';
 import { generatedSource } from './duplicates.js';
 import { classifyExecutionContext, isVendoredMinified } from '../../shared/analysis/execution-context.js';
 import {
@@ -447,12 +448,13 @@ function checkStrayConsole(sourceFile: SourceFile, file: string, options: Compil
   if (!isServerCode(sourceFile, options) || definesLogger(sourceFile, file)) return [];
   if (hasNonServerBehaviour(sourceFile)) return [];
   const isDisabled = eslintDisabledLines(sourceFile, NO_CONSOLE_RULES);
+  const isTooling = toolingConsoleContext(sourceFile);
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
     const method = consoleMethodOf(node);
     if (!method || !isReportable(node, sourceFile)) return;
     const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-    if (isDisabled(position.line + 1)) return;
+    if (isDisabled(position.line + 1) || isTooling(node)) return;
     findings.push({
       file,
       line: position.line + 1,
