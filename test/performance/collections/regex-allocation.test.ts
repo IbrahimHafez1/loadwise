@@ -46,6 +46,29 @@ test('fixed RegExp allocation reports only immediate stateless use in repeated w
   assertContextualFindings(lint(source));
 });
 
+test('fixed RegExp allocation defers to the effective file rule selection', () => {
+  const selected: [string, string][] = [];
+  const findings = lint(
+    source,
+    {},
+    {
+      performanceRuleEnabled(rule: string, filename: string) {
+        selected.push([rule, filename]);
+        return false;
+      },
+    },
+  );
+  assert.equal(
+    findings.some((finding) => finding.ruleId === ruleId),
+    false,
+  );
+  assert.deepEqual(
+    selected.map(([rule]) => rule),
+    [ruleId],
+  );
+  assert.match(selected[0][1], /main[.]ts$/);
+});
+
 function assertQuietForGlobalChanges(scan: (input: string) => readonly Finding[]): void {
   for (const change of [
     'RegExp = custom;',

@@ -6,6 +6,7 @@ import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.
 import type { CallExpression, NewExpression, Node, SourceFile, Statement } from 'typescript';
 
 const overwritten = new WeakMap<CheckerAdapter, WeakMap<SourceFile, boolean>>();
+const fixedRegExpRuleId = 'js-fixed-regexp-in-loop';
 const matchMethods = new Set(['test', 'exec']);
 const maxPatternLength = 1_024;
 
@@ -138,10 +139,10 @@ function checkRebuiltRegExp(node: NewExpression, { checker, report }: Performanc
     return;
   report(
     node,
-    'js-fixed-regexp-in-loop',
+    fixedRegExpRuleId,
     'Repeated work allocates a RegExp with the same pattern and flags each time.',
     'Measure the allocation cost in this loop before reusing the RegExp. Engines can cache compiled patterns.',
   );
 }
 
-export { checkRebuiltRegExp };
+export { checkRebuiltRegExp, fixedRegExpRuleId };

@@ -6,4 +6,5 @@ export interface PerformancePolicy extends RulePolicy {
   parallelReads?: ParallelReadGroups;
   ruleOptions?: (ruleId: string, relativeFile?: string) => Record<string, number | string | boolean> | undefined;
   projectDirectory?: string;
+  performanceRuleEnabled?: (ruleId: string, filename: string) => boolean;
 }

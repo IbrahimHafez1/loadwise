@@ -48,6 +48,8 @@ export interface LoadwiseSettings {
   checkers: string[] | undefined;
   /** Returns the effective per-rule options for a rule and optional relative file path, if any. */
   ruleOptions(ruleId: string, relativeFile?: string): RuleOptions | undefined;
+  /** Reports whether the effective rule setting allows analysis for a file. */
+  isRuleEnabled(ruleId: string, fileBase: string, filename: string): boolean;
   /** Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level. */
   apply(findings: Finding[], fileBase: string): Finding[];
   /** "warn" never counts, "error" always counts, and the rest count when isContract allows them. */
