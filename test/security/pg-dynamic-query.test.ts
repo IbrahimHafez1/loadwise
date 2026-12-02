@@ -257,6 +257,8 @@ test('pg.escapeIdentifier fragments are allowed when bound to pg while lookalike
     let reassigned = pg.escapeIdentifier;
     reassigned = (name: string) => name;
     const quote = pg.escapeIdentifier;
+    declare const injected: Pick<typeof pg, 'escapeIdentifier'>;
+    const injectedQuote = injected.escapeIdentifier;
     function escapeIdentifier(name: string) { return name; }
     const quotedPrefix = "SELECT * FROM accounts WHERE name = '";
     const selectPrefix = "SELECT * FROM ";

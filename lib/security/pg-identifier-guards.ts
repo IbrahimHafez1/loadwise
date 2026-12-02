@@ -175,6 +175,13 @@ function isPgSourceDeclaration(node: Node): boolean {
   return /(?:^|\/)node_modules\/(?:@types\/)?pg(?:\/|$)/.test(file);
 }
 
+function isPgReceiver(expression: Expression, checker: CheckerAdapter): boolean {
+  const receiver = ts.skipOuterExpressions(expression);
+  if (!ts.isIdentifier(receiver)) return false;
+  const binding = importedFrom(receiver, checker);
+  return binding?.module === 'pg' && (!binding.exported || binding.exported === 'default');
+}
+
 function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, depth = 2): boolean {
   const value = ts.skipOuterExpressions(node);
   if (ts.isIdentifier(value)) {
@@ -192,12 +199,7 @@ function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, dep
   const callee = ts.skipOuterExpressions(value.expression);
   if (ts.isPropertyAccessExpression(callee)) {
     if (callee.name.text !== 'escapeIdentifier') return false;
-    const receiver = ts.skipOuterExpressions(callee.expression);
-    if (ts.isIdentifier(receiver)) {
-      const binding = importedFrom(receiver, checker);
-      if (binding?.module === 'pg' && (!binding.exported || binding.exported === 'default')) return true;
-    }
-    return false;
+    return isPgReceiver(callee.expression, checker);
   }
   if (!ts.isIdentifier(callee)) return false;
   const target = resolveAliasedSymbol(checker.getSymbolAtLocation(callee), checker);
@@ -212,6 +214,7 @@ function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, dep
     if (
       ts.isPropertyAccessExpression(init) &&
       init.name.text === 'escapeIdentifier' &&
+      isPgReceiver(init.expression, checker) &&
       resolveAliasedSymbol(checker.getSymbolAtLocation(init.name), checker)?.declarations?.some(isPgSourceDeclaration)
     ) {
       return true;
