@@ -262,7 +262,12 @@ const mongooseList: ListRecogniser = (call, access, context) => {
     if (step === 'limit') return;
     // Bounds supplied through chained modifiers: `.where({ _id })` and `.setOptions({ limit })`.
     if (step === 'where' && pinsDocumentId(stepArgument)) return;
-    if (step === 'where') chainedIdList ??= idListOf(stepArgument, undefined);
+    if (step === 'where') {
+      const stepIdList = idListOf(stepArgument, undefined);
+      // A repeated id-list predicate replaces the earlier one in Mongoose; the effective list is unclear, so stay silent.
+      if (stepIdList && (chainedIdList || idListOf(filter, undefined))) return;
+      chainedIdList ??= stepIdList;
+    }
     if (step === 'setOptions' && !lacksLimit(stepArgument, 'limit')) return;
     top = top.parent.parent;
   }

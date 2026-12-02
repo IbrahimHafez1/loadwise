@@ -239,6 +239,13 @@ declare const UserModel: Model<{ id: number }>;
     },
   ).filter((finding: Finding) => finding.ruleId === RULE_ID);
   assert.equal(uncappedList.length, 1);
+  assert.equal(lineOf(uncappedList[0]), mongooseHeader.split('\n').length + 2, 'the finding sits on the find() call');
+  assert.deepEqual(
+    findingsOf(
+      "UserModel.find().where({ _id: { $in: ids } }).where({ _id: { $in: ['507f1f77bcf86cd799439011'] } }).exec()",
+    ),
+    [],
+  );
   assert.equal(findingsOf('UserModel.find().where({ active: true }).exec()').length, 1);
   assert.equal(findingsOf('UserModel.find().setOptions({ lean: true }).exec()').length, 1);
 
