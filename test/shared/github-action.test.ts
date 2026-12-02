@@ -51,6 +51,7 @@ function fixture(context: TestContext) {
   fs.copyFileSync(path.join(repository, 'examples/slow.ts'), path.join(project, 'slow.ts'));
   fs.writeFileSync(path.join(project, 'tsconfig.json'), '{"include":["*.ts"]}');
   return {
+    directory,
     project,
     run(overrides: Record<string, string> = {}) {
       const result = runNode(runner, [], {
@@ -83,6 +84,52 @@ function fixture(context: TestContext) {
     },
   };
 }
+
+test('changed-only derives each event base and falls back on missing or unusable history', (context) => {
+  const fixtureRun = fixture(context);
+  function git(...args: string[]) {
+    const result = spawnSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args], {
+      cwd: fixtureRun.project,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  }
+  git('init', '-q');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(fixtureRun.project, 'later.ts'), 'export const version = 1;\n');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'head');
+  const filename = path.join(fixtureRun.directory, '.event.json');
+  function run(event: string, payload: unknown, override = '') {
+    fs.writeFileSync(filename, JSON.stringify(payload));
+    return fixtureRun.run({
+      GITHUB_EVENT_NAME: event,
+      GITHUB_EVENT_PATH: filename,
+      LOADWISE_CHANGED_ONLY: 'true',
+      LOADWISE_BASE_SHA: override,
+      LOADWISE_UPLOAD_SARIF: 'false',
+    });
+  }
+  for (const [event, payload] of [
+    ['pull_request', { pull_request: { base: { sha: base } } }],
+    ['push', { before: base }],
+    ['merge_group', { merge_group: { base_sha: base } }],
+  ] as const) {
+    const result = run(event, payload);
+    assert.equal(result.outputs['exit-code'], '0', event + ': ' + result.stderr);
+    assert.doesNotMatch(result.stderr, /running a full scan/);
+  }
+  assert.equal(run('workflow_dispatch', {}, base).outputs['exit-code'], '0');
+  for (const bad of ['', '0'.repeat(40), '1'.repeat(40), '--invalid']) {
+    const result = run('push', { before: bad });
+    assert.equal(result.outputs['exit-code'], '1', bad);
+    assert.match(result.stderr, /running a full scan/);
+    assert.doesNotMatch(result.stderr, /--invalid/);
+  }
+});
 
 test('the action installs locked dependencies for its own source in a fresh runner directory', (context) => {
   const temp = tempDirectory(context);
