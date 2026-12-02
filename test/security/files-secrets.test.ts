@@ -175,6 +175,20 @@ test('compose environment secrets are reported with a redacted prefix', () => {
     flowAt(`{ API_TOKEN: "\\x${realPassword.charCodeAt(0).toString(16)}${realPassword.slice(1)}" }`).length,
     1,
   );
+
+  const blockScalarText = [
+    'services:',
+    '  app:',
+    '    image: app',
+    '    labels:',
+    '      help: |',
+    '        environment: { API_TOKEN: documentation-only }',
+    `    environment: { API_TOKEN: "${realPassword}" }`,
+  ].join('\n');
+  assert.deepEqual(
+    checkCompose(blockScalarText).map((finding) => finding.line),
+    [7],
+  );
 });
 
 function git(root: string, ...args: string[]) {

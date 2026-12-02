@@ -11,6 +11,7 @@ const datastoreImage =
   /^\s*image:\s*["']?(?:[\w.-]+\/)*[\w.-]*(?:postgres|mysql|mariadb|mongo|redis|oracle|mssql|sqlserver|cockroach|minio|rustfs|localstack|rabbitmq|clickhouse|elasticsearch|opensearch)/i;
 const environmentHeader = /^(\s*)environment:\s*(?:#.*)?$/;
 const flowEnvironment = /^(\s*)environment:\s*\{(.*)$/;
+const blockScalarStart = /[:-]\s+[|>][+-]?\d?[+-]?\s*(?:#.*)?$/;
 const listEntry = /^\s*-\s*["']?([A-Za-z_][\w.]*)=(.*?)["']?\s*$/;
 const mapEntry = /^\s*["']?([A-Za-z_][\w.]*)["']?\s*:\s*(.+?)\s*$/;
 
@@ -116,9 +117,13 @@ function checkCompose(text: string, file?: string): FileFinding[] {
   const lines = text.split(/\r?\n/);
   let environmentIndent: number | undefined;
   let datastoreService = false;
+  let blockScalarIndent: number | undefined;
   lines.forEach((line, index) => {
     if (!line.trim() || line.trim().startsWith('#')) return;
     const indent = indentOf(line);
+    // Literal and folded block content is scalar text, never environment entries.
+    if (blockScalarIndent !== undefined && indent > blockScalarIndent) return;
+    blockScalarIndent = blockScalarStart.test(line) ? indent : undefined;
     if (environmentIndent !== undefined && indent <= environmentIndent) environmentIndent = undefined;
     const flow = flowEnvironment.exec(line);
     if (flow) {
