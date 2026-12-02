@@ -245,6 +245,16 @@ test('a hung loadwise is cut off by the timeout and the hook still exits 0', (co
   assert.equal(result.stderr, '');
 });
 
+for (const timeout of ['1500.5', '3000000000']) {
+  test(`the edit hook falls back to the default timeout for ${timeout} ms`, (context) => {
+    const result = runHook(makeProject(context, FAKE_WITH_FINDINGS), 'src/a.ts', {
+      LOADWISE_HOOK_TIMEOUT_MS: timeout,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /#abc123 array-repeated-find/);
+  });
+}
+
 test('a slow performance check leaves time for accessibility feedback', (context) => {
   const root = makeProject(
     context,

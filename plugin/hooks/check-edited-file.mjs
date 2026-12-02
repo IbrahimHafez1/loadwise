@@ -11,6 +11,8 @@ const POLYGLOT_EXTENSIONS = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const DOCKERFILE_NAME = /^(?:.+\.)?Dockerfile(?:\..+)?$/i;
 const NON_MIGRATION_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'coverage', 'fixtures', '__fixtures__']);
 const DEFAULT_TIMEOUT_MS = 20000;
+// Node timers above this limit fire after 1 ms.
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const CONCURRENT_CHECKERS = 2;
 
@@ -171,7 +173,10 @@ async function main() {
     return;
   const safeRelativeFile = relativeFile.startsWith('-') ? `./${relativeFile}` : relativeFile;
   const parsedTimeout = Number(process.env.LOADWISE_HOOK_TIMEOUT_MS);
-  const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : DEFAULT_TIMEOUT_MS;
+  const timeoutMs =
+    Number.isInteger(parsedTimeout) && parsedTimeout > 0 && parsedTimeout <= MAX_TIMEOUT_MS
+      ? parsedTimeout
+      : DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   // Match the accessibility analyzer's inline Angular template prefilter for script extensions.
   const checkAccessibility =
