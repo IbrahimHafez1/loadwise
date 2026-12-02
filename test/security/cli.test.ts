@@ -29,6 +29,51 @@ function sec(root: string, ...args: string[]) {
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
 
+const unresolvedPod = 'apiVersion: v1\nkind: Pod\nmetadata: {{ .Values.metadata }}\n';
+const emptySecurityBaseline = JSON.stringify({ version: 1, pillars: { security: { findings: [] } } });
+
+test('shared check reports incomplete Kubernetes coverage only for security', (context) => {
+  const root = project(context, {
+    'index.ts': 'export const count = 1;\n',
+    'pod.yaml': unresolvedPod,
+    'loadwise-baseline.json': emptySecurityBaseline,
+  });
+  const scan = spawnSync(process.execPath, [bin, 'check', '--only', 'perf,sec', '--baseline', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(scan.status, 2, scan.stderr);
+  const { performance, security } = JSON.parse(scan.stdout);
+  assert.equal(performance.skippedFiles, undefined);
+  assert.deepEqual(security.skippedFiles, JSON.parse(sec(root, '--json').stdout).skippedFiles);
+  assert.equal(security.skippedFiles[0].file, 'pod.yaml');
+  assert.equal(security.baselineStale, null);
+});
+
+test('incomplete Kubernetes coverage prevents first security baseline write and refresh', (context) => {
+  const root = project(context, { 'index.ts': 'export const count = 1;\n', 'pod.yaml': unresolvedPod });
+  const baseline = path.join(root, 'loadwise-baseline.json');
+  const firstWrite = sec(root, '--write-baseline');
+  assert.equal(firstWrite.code, 2, firstWrite.stderr);
+  assert.equal(fs.existsSync(baseline), false);
+
+  for (const previous of [
+    JSON.stringify({ version: 1, pillars: { performance: { findings: [] } } }),
+    emptySecurityBaseline,
+  ]) {
+    fs.writeFileSync(baseline, previous);
+    const blocked = sec(root, '--write-baseline');
+    assert.equal(blocked.code, 2, blocked.stderr);
+    assert.match(blocked.stderr, /Cannot write the security baseline.*pod\.yaml/);
+    assert.equal(fs.readFileSync(baseline, 'utf8'), previous);
+  }
+
+  fs.writeFileSync(path.join(root, 'pod.yaml'), 'apiVersion: v1\nkind: Pod\nmetadata: { name: example }\n');
+  const complete = sec(root, '--write-baseline');
+  assert.equal(complete.code, 0, complete.stderr);
+});
+
 test('a security finding exits 1 with an id, an example and a fix command for sec', (context) => {
   const root = project(context, { 'query.ts': dynamicQuery });
   const text = sec(root);
