@@ -6,6 +6,7 @@ export const checkOptions = {
   help: { type: 'boolean', short: 'h' },
   json: { type: 'boolean' },
   review: { type: 'boolean' },
+  watch: { type: 'boolean' },
   format: { type: 'string' },
   online: { type: 'boolean' },
   'include-contextual': { type: 'boolean' },
