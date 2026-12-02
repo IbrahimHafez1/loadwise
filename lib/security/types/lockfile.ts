@@ -18,6 +18,14 @@ export interface ManifestDeclaration {
   name: string;
 }
 
+/** One installed occurrence reached through a lockfile's resolved dependency edges. */
+export interface DependencyPathTrace {
+  project: string;
+  location: string;
+  identity: string;
+  previous?: DependencyPathTrace;
+}
+
 /** One package identity a lockfile pins. */
 export interface LockfilePackage extends PackageVersion {
   /** Declared by a project manifest rather than reached through another package. */
@@ -28,6 +36,7 @@ export interface LockfilePackage extends PackageVersion {
   productionReachability?: 'unknown';
   /** Every occurrence in the lockfile is wrapped by a Yarn `patch:` protocol locator. */
   patched?: boolean;
+  dependencyPathTraces?: DependencyPathTrace[];
   line: number;
   /** Each manifest key paired with the directory that declared it. */
   declarations: ManifestDeclaration[];

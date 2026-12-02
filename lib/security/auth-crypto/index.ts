@@ -2,12 +2,19 @@
 // context.report.
 import { checkJwtDecode, checkJwtVerify, checkJwtNone, checkJwtSign } from './jwt.js';
 import { checkSecretComparison } from './comparison.js';
+import { checkDiscardedSignatureVerification } from './signature-verification.js';
 import { checkMathRandom } from './random.js';
 import { checkWeakPasswordHash, checkBcryptCost } from './hashing.js';
 import { checkStringLiteral, checkTemplateText, checkSigningKey } from './secrets.js';
 import { checkPlaintextPassword } from './plaintext-password.js';
 import * as rateLimits from './rate-limits.js';
-import { checkTlsProperty, checkTlsAssignment, checkMysqlTls, checkCipher } from './transport-and-ciphers.js';
+import {
+  checkTlsProperty,
+  checkTlsAssignment,
+  checkTlsHostnameVerification,
+  checkMysqlTls,
+  checkCipher,
+} from './transport-and-ciphers.js';
 
 export const checks = {
   CallExpression: [
@@ -15,6 +22,7 @@ export const checks = {
     checkJwtVerify,
     checkJwtSign,
     checkSigningKey,
+    checkDiscardedSignatureVerification,
     checkWeakPasswordHash,
     checkBcryptCost,
     checkMathRandom,
@@ -23,6 +31,7 @@ export const checks = {
     checkPlaintextPassword,
     rateLimits.checkCall,
   ],
+  NewExpression: [checkTlsHostnameVerification],
   PropertyAssignment: [checkJwtNone, checkTlsProperty],
   ShorthandPropertyAssignment: [checkTlsProperty],
   BinaryExpression: [checkSecretComparison, checkTlsAssignment],

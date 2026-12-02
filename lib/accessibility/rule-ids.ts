@@ -8,6 +8,7 @@ const knownRules: ReadonlySet<string> = new Set([
   'a11y-button-missing-type',
   'a11y-clickable-non-interactive',
   'a11y-competing-autofocus',
+  'a11y-data-table-missing-headers',
   'a11y-heading-level-skipped',
   'a11y-html-missing-lang',
   'a11y-iframe-missing-title',
@@ -27,6 +28,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'a11y-button-missing-type': 'medium',
   'a11y-clickable-non-interactive': 'high',
   'a11y-competing-autofocus': 'low',
+  'a11y-data-table-missing-headers': 'medium',
   'a11y-heading-level-skipped': 'low',
   'a11y-html-missing-lang': 'medium',
   'a11y-iframe-missing-title': 'medium',
@@ -48,6 +50,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'a11y-clickable-non-interactive':
     'A click handler sits on a non-interactive element without a role and keyboard support, so keyboard users cannot activate it.',
   'a11y-competing-autofocus': 'More than one visible control requests autofocus in the same static document scope.',
+  'a11y-data-table-missing-headers': 'A named rectangular data table has no header cells.',
   'a11y-heading-level-skipped': 'A heading jumps more than one level down, which leaves a gap in the page outline.',
   'a11y-html-missing-lang': 'The html element has no lang attribute, so screen readers guess the pronunciation.',
   'a11y-iframe-missing-title': 'An iframe has no title, so screen readers cannot say what it contains.',

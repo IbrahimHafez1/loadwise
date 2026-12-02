@@ -41,8 +41,8 @@ export interface MarkupElement {
    */
   hasSpreadAttributes: boolean;
   /**
-   * The text of an `<a>` whose whole content is literal text, so a rule can read what a link says. Undefined for other
-   * elements and for a link that holds an element, an expression or an interpolation.
+   * Direct literal text recognized by the parser, such as link or caption text. Undefined when there is nested
+   * markup, an expression or an interpolation.
    */
   staticText?: string;
   /**
