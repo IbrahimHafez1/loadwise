@@ -1,0 +1,96 @@
+id: php-eloquent-query-in-loop
+language: Php
+severity: warning
+message: This Eloquent key lookup runs once per loop item. Batch independent keys only if ordering, visibility and missing rows keep their behavior.
+rule:
+  all:
+    - kind: scoped_call_expression
+    - has: { field: scope, kind: name, pattern: $MODEL }
+    - has: { field: name, regex: '^(find|findOrFail|findOr)$' }
+    - inside:
+        kind: foreach_statement
+        field: body
+        stopBy:
+          any: [{ kind: anonymous_function }, { kind: arrow_function }, { kind: function_definition }]
+        has: { kind: variable_name, nthChild: 2, pattern: $ITEM }
+    - has:
+        field: arguments
+        has:
+          kind: argument
+          nthChild: 1
+          has: { kind: variable_name, pattern: $ITEM }
+    - any:
+        - inside:
+            stopBy: { kind: namespace_definition }
+            all:
+              - any:
+                  - matches: global-program
+                  - matches: namespace-body
+              - any:
+                  - has: { matches: qualified-eloquent-model }
+                  - all:
+                      - has: { matches: named-base-model }
+                      - has: { matches: eloquent-import }
+        - inside:
+            stopBy: { kind: namespace_definition }
+            all:
+              - inside: { kind: program }
+              - follows:
+                  stopBy: { kind: namespace_definition }
+                  kind: namespace_definition
+                  not: { has: { field: body, kind: compound_statement } }
+              - any:
+                  - follows:
+                      stopBy: { kind: namespace_definition }
+                      matches: qualified-eloquent-model
+                  - all:
+                      - follows:
+                          stopBy: { kind: namespace_definition }
+                          matches: named-base-model
+                      - follows:
+                          stopBy: { kind: namespace_definition }
+                          matches: eloquent-import
+utils:
+  global-program:
+    kind: program
+    not: { has: { kind: namespace_definition } }
+  namespace-body:
+    kind: compound_statement
+    inside: { field: body, kind: namespace_definition }
+  qualified-eloquent-model:
+    kind: class_declaration
+    all:
+      - has: { field: name, pattern: $MODEL }
+      - any:
+          - has: { kind: base_clause, regex: '^extends\s+\\Illuminate\\Database\\Eloquent\\Model$' }
+          - all:
+              - has: { kind: base_clause, regex: '^extends\s+Illuminate\\Database\\Eloquent\\Model$' }
+              - inside:
+                  any:
+                    - matches: global-program
+                    - all:
+                        - kind: compound_statement
+                        - inside:
+                            field: body
+                            kind: namespace_definition
+                            not: { has: { field: name, kind: namespace_name } }
+  named-base-model:
+    kind: class_declaration
+    all:
+      - has: { field: name, pattern: $MODEL }
+      - has:
+          kind: base_clause
+          has: { kind: name, pattern: $BASE }
+  eloquent-import:
+    kind: namespace_use_declaration
+    has:
+      kind: namespace_use_clause
+      all:
+        - has: { kind: qualified_name, regex: '^\\?Illuminate\\Database\\Eloquent\\Model$' }
+        - any:
+            - has: { field: alias, pattern: $BASE }
+            - all:
+                - not: { has: { field: alias, kind: name } }
+                - has:
+                    kind: qualified_name
+                    has: { field: name, pattern: $BASE }

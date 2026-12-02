@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -276,3 +277,113 @@ class Order {}`,
     );
   },
 );
+
+test('Ruby and PHP ORM lookups require proof in their own namespace', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'namespaces.rb': `module Sales
+  class Order < ActiveRecord::Base; end
+  def load(ids)
+    ids.each { |id| Order.find(id) }
+  end
+end
+module Cache
+  class Order; end
+  def load(ids)
+    ids.each { |id| Order.find(id) }
+  end
+end`,
+    'bracketed.php': `<?php
+namespace Sales {
+  use Illuminate\\Database\\Eloquent\\Model as Record;
+  class Order extends Record {}
+  function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+}
+namespace Cache {
+  class Record {}
+  class Order extends Record {}
+  function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+}
+namespace Regional {
+  class Order extends \\Illuminate\\Database\\Eloquent\\Model {}
+  function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+}
+namespace Other {
+  class Order extends Illuminate\\Database\\Eloquent\\Model {}
+  function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+}`,
+    'semicolon.php': `<?php
+namespace Sales;
+use Illuminate\\Database\\Eloquent\\Model as Record;
+class Order extends Record {}
+function load($ids) { foreach ($ids as $id) { Order::find($id); } }
+namespace Cache;
+class Record {}
+class Order extends Record {}
+function load($ids) { foreach ($ids as $id) { Order::find($id); } }`,
+  });
+  const scan = await checkPolyglot([directory]);
+  assert.deepEqual(
+    scan.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['bracketed.php', 5, 'php-eloquent-query-in-loop'],
+      ['bracketed.php', 14, 'php-eloquent-query-in-loop'],
+      ['namespaces.rb', 4, 'ruby-active-record-query-in-loop'],
+      ['semicolon.php', 5, 'php-eloquent-query-in-loop'],
+    ],
+  );
+});
+
+test('standalone Ruby and PHP packs require a visible ORM model and a loop key', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'orders.rb': `class Order < ActiveRecord::Base
+end
+def load(ids, memory, fixed)
+  ids.each do |id|
+    Order.find(id)
+    Order.find_by(order_id: id)
+    Order.find(fixed)
+    memory.find { |row| row.id == id }
+  end
+  Order.find(ids.first)
+end`,
+    'orders.php': `<?php
+use Illuminate\\Database\\Eloquent\\Model as EloquentRecord;
+class Order extends EloquentRecord {}
+class Memory { public static function find($id) {} }
+function load($ids, $cache, $fixed) {
+  foreach ($ids as $id) {
+    Order::find($id);
+    Order::find($fixed);
+    Memory::find($id);
+    $cache->find($id);
+  }
+  Order::find($ids[0]);
+}`,
+  });
+  const scan = await checkPolyglot([directory]);
+  assert.equal(scan.scannedFiles, 2);
+  assert.deepEqual(
+    scan.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['orders.php', 7, 'php-eloquent-query-in-loop'],
+      ['orders.rb', 5, 'ruby-active-record-query-in-loop'],
+      ['orders.rb', 6, 'ruby-active-record-query-in-loop'],
+    ],
+  );
+  const cli = spawnSync(
+    process.execPath,
+    [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', 'orders.php', 'orders.rb', '--json'],
+    {
+      cwd: directory,
+      encoding: 'utf8',
+      env: { ...process.env, LOADWISE_AGENT: '0' },
+    },
+  );
+  assert.equal(cli.status, 1, cli.stderr);
+  const report: { scannedFiles: number; findings: { ruleId: string }[] } = JSON.parse(cli.stdout);
+  assert.equal(report.scannedFiles, 2);
+  assert.deepEqual(
+    report.findings.map(({ ruleId }) => ruleId),
+    scan.findings.map(({ ruleId }) => ruleId),
+  );
+});

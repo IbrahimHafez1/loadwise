@@ -1,0 +1,43 @@
+id: ruby-active-record-query-in-loop
+language: Ruby
+severity: warning
+message: This Active Record lookup runs once per loop item. Batch independent reads where their ordering, missing-record behavior and scopes can be preserved.
+rule:
+  all:
+    - kind: call
+    - has: { field: receiver, kind: constant, pattern: $MODEL }
+    - has: { field: method, regex: '^find(_by)?$' }
+    - inside:
+        any: [{ kind: do_block }, { kind: block }]
+        stopBy:
+          any: [{ kind: method }, { kind: singleton_method }, { kind: class }]
+        inside:
+          kind: call
+          has: { field: method, regex: '^each$' }
+        has:
+          field: parameters
+          has: { kind: identifier, pattern: $ITEM }
+    - has:
+        field: arguments
+        has:
+          any:
+            - kind: identifier
+              pattern: $ITEM
+            - kind: pair
+              has: { field: value, kind: identifier, pattern: $ITEM }
+    - inside:
+        stopBy:
+          any: [{ kind: module }, { kind: class }, { kind: singleton_class }]
+        any:
+          - kind: program
+            has: { matches: active-record-model }
+          - any: [{ kind: module }, { kind: class }]
+            has:
+              field: body
+              has: { matches: active-record-model }
+utils:
+  active-record-model:
+    kind: class
+    all:
+      - has: { field: name, pattern: $MODEL }
+      - has: { field: superclass, regex: '^<\s*(?:::)?ActiveRecord::Base$' }
