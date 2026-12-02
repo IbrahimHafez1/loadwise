@@ -11,3 +11,9 @@ For [issue #471](https://github.com/IbrahimHafez1/loadwise/issues/471), the secu
 | Directus LDAP 483, local 106, OAuth2 390 and OpenID 474; Juice Shop `lib/insecurity.ts:192`; n8n `n8n-browser-oauth2-flow.ts:163` | Six false positives | None         | None                              | All six retained zero default findings.                                                                                                                                          |
 
 The manifest pins Directus at `db8d476e87e74056c69d681671d875c2bc11e1a3`, Juice Shop at `c9f99228d9d56afb5f5ca7925376292f7fa44b13` and n8n at `bf31087be421ee4352ef87471546488d357aaa81`. These results are route-level comparisons. The two changed findings belong to one reviewed file and neither falls on its historical cookie-write line. Login CSRF requires a separate assessment.
+
+## Router factory follow-up
+
+A second replay used the directly mounted router change at `aece5c9d` as its baseline. The sole additional default finding was the Directus SAML logout handler at line 156. It passes an existing request cookie to the logout service. When SAML is selected by configuration, the factory returns that handler's router to a parent already mounted behind the application-wide cookie parser. The static source does not establish which providers a deployment enables.
+
+The response-cookie line 213 stayed quiet. The two earlier Directus authentication findings remained at default and the six false-positive examples stayed quiet. The Directus shares and Juice Shop application labels still lack default route-level proof. In a separate neutral fixture, both CLI engines identified the cookie consumer and the sign-in handler stayed quiet.

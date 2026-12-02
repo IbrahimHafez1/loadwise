@@ -1,13 +1,16 @@
 import { consumesCookieCredential } from './cookie-credentials.js';
+import { mountedFactories, returnedRouter } from './express-router-factories.js';
 import { importedFrom } from './bindings.js';
 import { isTestSource } from './file-context.js';
 import { ts } from '../performance/engine/compiler.js';
+import { walkNodes } from '../reliability/walk.js';
 import { effectiveProperty, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { constantDeclaration } from './request-forgery/shared.js';
 import { isProjectSource } from './taint/summaries.js';
 import type {
   CallExpression,
   Expression,
+  FunctionDeclaration,
   Identifier,
   Node,
   ObjectLiteralExpression,
@@ -182,6 +185,69 @@ function matchesPrefix(path: string, prefix: string): boolean {
   return prefix === '/' || path === prefix || path.startsWith(prefix + '/');
 }
 
+const factoryRouterScopes = new WeakMap<ProgramAdapter, Set<VariableDeclaration>>();
+
+function useOn(node: Node, router: VariableDeclaration, context: SecurityRuleContext): node is CallExpression {
+  return (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'use' &&
+    routerBinding(node, context) === router
+  );
+}
+
+function factoryCookieScope(childRouter: VariableDeclaration, context: SecurityRuleContext): boolean {
+  const cached = factoryRouterScopes.get(context.program);
+  if (cached) return cached.has(childRouter);
+  const factories = new Set<FunctionDeclaration>();
+  for (const [router, mounts] of parentMountIndex(context)) {
+    // A provider's path may vary. Only middleware that covers every path under the parent
+    // can establish cookie scope, and any overlapping protection keeps that scope uncertain.
+    const covered = mounts.some(({ prefix, application, preceding }) => {
+      if (application.unorderedProtection) return false;
+      const active = application.middleware.slice(0, preceding);
+      return (
+        active.some((entry) => entry.kind === 'cookie' && matchesPrefix(prefix, entry.prefix)) &&
+        !active.some(
+          (entry) =>
+            entry.kind !== 'cookie' &&
+            (!plainPath.test(entry.prefix) ||
+              matchesPrefix(prefix.toLowerCase(), entry.prefix.toLowerCase()) ||
+              matchesPrefix(entry.prefix.toLowerCase(), prefix.toLowerCase())),
+        )
+      );
+    });
+    if (!covered) continue;
+    const nested: FunctionDeclaration[] = [];
+    let protectedRouter = false;
+    walkNodes(router.getSourceFile(), (node) => {
+      if (!useOn(node, router, context)) return;
+      if (mountedMiddleware(node, 'use', router, context).some((entry) => entry.kind !== 'cookie'))
+        protectedRouter = true;
+      nested.push(...mountedFactories(node, context.checker));
+    });
+    if (!protectedRouter) for (const child of nested) factories.add(child);
+  }
+  const routers = new Set<VariableDeclaration>();
+  for (const factory of factories) {
+    const child = returnedRouter(factory, context.checker);
+    if (!child || !factory.body) continue;
+    let protectedRouter = false;
+    walkNodes(factory.body, (node) => {
+      if (
+        useOn(node, child, context) &&
+        mountedMiddleware(node, 'use', child, context).some((entry) => entry.kind !== 'cookie')
+      ) {
+        protectedRouter = true;
+        return true;
+      }
+    });
+    if (!protectedRouter) routers.add(child);
+  }
+  factoryRouterScopes.set(context.program, routers);
+  return routers.has(childRouter);
+}
+
 function parentCookieScope(router: VariableDeclaration, route: string, context: SecurityRuleContext): boolean {
   if (!plainPath.test(route)) return false;
   const exported = router
@@ -193,7 +259,10 @@ function parentCookieScope(router: VariableDeclaration, route: string, context: 
         ts.isIdentifier(statement.expression) &&
         constantDeclaration(statement.expression, context.checker) === router,
     );
-  if (!exported) return false;
+  if (!exported) {
+    const body = router.parent.parent.parent;
+    return ts.isBlock(body) && ts.isFunctionDeclaration(body.parent) && factoryCookieScope(router, context);
+  }
   return (parentMountIndex(context).get(router) ?? []).some(({ prefix, application, preceding }) => {
     if (application.unorderedProtection) return false;
     const fullPath = prefix.replace(/\/$/, '') + route;
