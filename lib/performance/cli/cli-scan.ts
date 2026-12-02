@@ -232,7 +232,11 @@ export async function checkCode(
     // Override globs are relative to the config file's folder, which can differ from the scan folder.
     projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
     performanceRuleEnabled: (ruleId: string, filename: string) =>
-      runsPerformance && !values.ignore.includes(ruleId) && settings.isRuleEnabled(ruleId, directory, filename),
+      runsPerformance &&
+      !values.ignore.includes(ruleId) &&
+      // One-shot scans already omit ignored roots before running any source analyzer.
+      (!values.watch || !settings.isIgnored?.(directory, filename)) &&
+      settings.isRuleEnabled(ruleId, directory, filename),
   });
   const policy = policyForSettings(values.settings);
   if (withCommands.length)
