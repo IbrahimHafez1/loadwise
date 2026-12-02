@@ -52,7 +52,7 @@ function importedMember(
   context: SecurityRuleContext,
 ): string | undefined {
   const value = stripExpression(expression);
-  if (!value) return;
+  if (!value || referenceWasWritten(value, context)) return;
   if (ts.isIdentifier(value)) {
     const binding = importedFrom(value, context.checker);
     return binding?.module === module ? binding.exported : undefined;
@@ -103,31 +103,33 @@ function bindingOf(identifier: Identifier, checker: CheckerAdapter): Node | unde
   return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
 }
 
-function mayPrecede(other: Node, call: CallExpression): boolean {
-  return (
-    other.end <= call.pos || ts.findAncestor(other, ts.isFunctionLike) !== ts.findAncestor(call, ts.isFunctionLike)
+function mayPrecede(other: Node, use: Node): boolean {
+  return other.end <= use.pos || ts.findAncestor(other, ts.isFunctionLike) !== ts.findAncestor(use, ts.isFunctionLike);
+}
+
+function bindingWasAssigned(declaration: Node, use: Node, context: SecurityRuleContext): boolean {
+  return assignmentsTo(declaration, context.sourceFile, context.checker).some((assignment) =>
+    mayPrecede(assignment, use),
   );
 }
 
-function reassignedLoader(call: CallExpression, name: string, context: SecurityRuleContext): boolean {
-  const callee = stripExpression(call.expression);
-  if (ts.isIdentifier(callee)) {
-    const declaration = bindingOf(callee, context.checker);
-    return Boolean(
-      declaration &&
-      assignmentsTo(declaration, context.sourceFile, context.checker).some((assignment) =>
-        mayPrecede(assignment, call),
-      ),
-    );
+function referenceWasWritten(reference: Expression, context: SecurityRuleContext): boolean {
+  if (ts.isIdentifier(reference)) {
+    const declaration = bindingOf(reference, context.checker);
+    return declaration !== undefined && bindingWasAssigned(declaration, reference, context);
   }
-  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
-  const receiver = stripExpression(callee.expression);
+  if (!ts.isPropertyAccessExpression(reference) && !ts.isElementAccessExpression(reference)) return false;
+  const receiver = stripExpression(reference.expression);
   if (!ts.isIdentifier(receiver)) return false;
   const declaration = bindingOf(receiver, context.checker);
   if (!declaration) return false;
-  return fieldWritesTo(declaration, context.sourceFile, context.checker).some(
-    ({ path: fields, assignment }) =>
-      fields.length === 1 && (fields[0] === name || fields[0] === undefined) && mayPrecede(assignment, call),
+  const member = staticMemberName(reference);
+  return (
+    bindingWasAssigned(declaration, reference, context) ||
+    fieldWritesTo(declaration, context.sourceFile, context.checker).some(
+      ({ path: fields, assignment }) =>
+        fields.length === 1 && (fields[0] === member || fields[0] === undefined) && mayPrecede(assignment, reference),
+    )
   );
 }
 
@@ -193,7 +195,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   const binding = context.libraryCall(call);
   const name = calledExport(binding);
   if (binding?.module !== 'js-yaml' || !name || !loaders.has(name)) return;
-  if (reassignedLoader(call, name, context)) return;
+  if (referenceWasWritten(callee, context)) return;
   const version = installedMajor(context);
   if (version !== 3 && version !== 4) return;
   if (version === 4 && name.startsWith('safe')) return;

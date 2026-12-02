@@ -37,7 +37,7 @@ utils:
                 field: attribute
                 pattern: $LOADER
   loader-binding-scope:
-    any: [{ kind: function_definition }, { kind: class_definition }]
+    any: [{ kind: function_definition }, { kind: class_definition }, { kind: lambda }]
   bare-loader-parameter:
     any:
       - all: [{ kind: identifier }, { pattern: $BINDING }]
@@ -91,31 +91,40 @@ utils:
             matches: rebinds-loader
             stopBy:
               matches: loader-binding-scope
+  pyyaml-module-import:
+    kind: import_statement
+    has:
+      any:
+        - kind: dotted_name
+          regex: '^yaml$'
+          has: { pattern: $BINDING }
+        - kind: aliased_import
+          all:
+            - has: { field: name, regex: '^yaml$' }
+            - has: { field: alias, pattern: $BINDING }
   imported-pyyaml-module:
     kind: identifier
-    all:
-      - pattern: $BINDING
+    pattern: $BINDING
+    any:
+      - all:
+          - inside:
+              stopBy: end
+              follows: { matches: pyyaml-module-import, stopBy: end }
+          - not: { matches: shadowed-loader }
       - inside:
-          stopBy: end
-          follows:
-            kind: import_statement
-            stopBy: end
-            has:
-              any:
-                - kind: dotted_name
-                  regex: '^yaml$'
+          stopBy: { matches: loader-binding-scope }
+          all:
+            - not: { matches: loader-binding-scope }
+            - follows:
+                matches: pyyaml-module-import
+                stopBy: { any: [{ kind: import_statement }, { kind: import_from_statement }] }
+            - inside:
+                kind: block
+                inside: { kind: function_definition, field: body }
+                not:
                   has:
-                    pattern: $BINDING
-                - kind: aliased_import
-                  all:
-                    - has:
-                        field: name
-                        regex: '^yaml$'
-                    - has:
-                        field: alias
-                        pattern: $BINDING
-      - not:
-          matches: shadowed-loader
+                    matches: rebinds-loader
+                    stopBy: { matches: loader-binding-scope }
   safe-loader-value:
     any:
       - kind: attribute
