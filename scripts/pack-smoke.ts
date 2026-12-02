@@ -113,17 +113,38 @@ function parseJson(text: string, label: string): unknown {
   }
 }
 
-function quoteForCmd(argument: string): string {
-  if (/["%]/.test(argument)) throw new Error(`Cannot pass ${argument} to cmd.exe`);
-  return /[\s&|<>^()]/.test(argument) ? `"${argument}"` : argument;
+function windowsNpmCli(): string {
+  const currentNpm = process.env.npm_execpath;
+  const directories = [
+    path.dirname(process.execPath),
+    ...(process.env.PATH || '').split(path.delimiter).filter(path.isAbsolute),
+  ];
+  const candidates = directories.map((directory) => path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+  if (currentNpm && path.isAbsolute(currentNpm) && path.basename(currentNpm) === 'npm-cli.js') {
+    candidates.unshift(currentNpm);
+  }
+  const npmCli = candidates.find((candidate) => {
+    try {
+      return fs.statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (!npmCli) throw new Error('Package smoke needs npm. Install npm alongside Node.js and rerun the smoke test.');
+  return npmCli;
 }
 
-function runNpm(args: readonly string[], cwd: string): SpawnSyncReturns<string> {
-  const options = { cwd, encoding: 'utf8', timeout: COMMAND_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES } as const;
-  if (process.platform !== 'win32') return spawnSync('npm', args, { ...options, shell: false });
-  // npm is npm.cmd on Windows, which only cmd.exe can start. One quoted command line keeps temp paths with spaces whole
-  // and avoids Node's warning about unescaped shell arguments.
-  return spawnSync(['npm', ...args.map(quoteForCmd)].join(' '), { ...options, shell: true });
+export function runNpm(args: readonly string[], cwd: string): SpawnSyncReturns<string> {
+  const options = {
+    cwd,
+    encoding: 'utf8',
+    timeout: COMMAND_TIMEOUT_MS,
+    maxBuffer: MAX_OUTPUT_BYTES,
+    shell: false,
+  } as const;
+  if (process.platform !== 'win32') return spawnSync('npm', args, options);
+  // Launch npm's JavaScript entry to preserve arguments without cmd.exe expansion.
+  return spawnSync(process.execPath, [windowsNpmCli(), ...args], options);
 }
 
 function runNode(args: readonly string[], cwd: string, input?: string): SpawnSyncReturns<string> {
