@@ -375,8 +375,8 @@ async function runPolyglot(args: readonly string[]): Promise<number> {
   resolveFormat(values);
   parseMinImpact(values['min-impact']);
   if (!positionals.length) throw new Error('Pass at least one file or directory to polyglot.');
-  const result = await (await import('./polyglot.js')).checkSecurityPolyglot(positionals);
   const settings = loadSettings({ directory: process.cwd(), explicit: values['loadwise-config'] });
+  const result = await (await import('./polyglot.js')).checkSecurityPolyglot(positionals, settings.isIgnored);
   const printable: SourceReportResult = {
     scannedFiles: result.scannedFiles,
     findings: result.findings,
