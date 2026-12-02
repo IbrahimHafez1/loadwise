@@ -215,6 +215,60 @@ test('an explicitly named config outside the repository still invalidates the sc
   assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
 });
 
+test('an explicitly selected linked config tracks its target contents and removal', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const external = project(context, { git: false });
+  const config = path.join(external, 'policy.json');
+  fs.writeFileSync(config, '{}');
+  const selected = path.join(root, 'selected.json');
+  try {
+    fs.symlinkSync(config, selected, 'file');
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EPERM' && process.platform === 'win32')) {
+      throw error;
+    }
+    return context.skip('Creating a file symlink needs Windows developer mode or symlink privileges.');
+  }
+  const scan = () => runChecker(['maint', '.', '--loadwise-config=selected.json', '--json'], root);
+  const initial = await scan();
+  assert.ok(JSON.parse(initial.stdout).findings.length > 0);
+  const before = counts();
+  assert.deepEqual(await scan(), initial);
+  fs.writeFileSync(config, '{"ignore":["math.ts"]}');
+  assert.equal(JSON.parse((await scan()).stdout).findings.length, 0);
+  fs.unlinkSync(config);
+  assert.equal((await scan()).code, 2);
+  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
+});
+
+test('parent invocations refresh a selected subproject when its ignored Loadwise config changes', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const nested = path.join(root, 'selected');
+  const sibling = path.join(root, 'other');
+  fs.mkdirSync(nested);
+  fs.mkdirSync(sibling);
+  fs.writeFileSync(path.join(nested, 'package.json'), '{}');
+  fs.writeFileSync(path.join(nested, 'math.ts'), duplicatedSource);
+  fs.writeFileSync(path.join(root, '.gitignore'), 'loadwise.config.json\n');
+  const config = path.join(nested, 'loadwise.config.json');
+  const scan = async () => JSON.parse((await runChecker(['maint', 'selected', '--json'], root)).stdout).findings.length;
+  const before = counts();
+  const original = await scan();
+  assert.ok(original > 0);
+  assert.equal(await scan(), original);
+  fs.writeFileSync(config, '{"ignore":["math.ts"]}');
+  assert.equal(await scan(), 0);
+  fs.writeFileSync(path.join(sibling, 'loadwise.config.json'), '{}');
+  assert.equal(await scan(), 0);
+  fs.writeFileSync(config, '{}');
+  assert.equal(await scan(), original);
+  fs.unlinkSync(config);
+  assert.equal(await scan(), original);
+  assert.deepEqual(delta(before), { hits: 3, misses: 3, bypasses: 0 });
+});
+
 test('an outer scan bypasses the cache when Git lists an embedded repository', async (context) => {
   isolateCache(context);
   const root = project(context);

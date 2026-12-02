@@ -118,6 +118,7 @@ const installMarkers = [
 
 // Checkers read these from disk to select sources, so their contents count even when Git ignores them.
 const projectConfigNames = ['tsconfig.json', 'jsconfig.json', 'pnpm-workspace.yaml', 'lerna.json'];
+const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
 const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
 
 function addConfigDirectories(directories: Set<string>, directory: string): void {
@@ -220,7 +221,7 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
   hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names);
   const unindexedConfigs = new Set<string>();
   for (const directory of new Set([topLevel, path.resolve(cwd)])) {
-    for (const configName of ['loadwise-baseline.json', 'loadwise.config.json']) {
+    for (const configName of loadwiseConfigNames) {
       const candidate = path.join(directory, configName);
       if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) unindexedConfigs.add(candidate);
     }
@@ -314,6 +315,41 @@ function directoryConfigFingerprint(directory: string, stopAt: string): string |
   return entries.join(' ');
 }
 
+// Returns the fingerprint entries for one argument, or undefined when the cache must be bypassed.
+function namedArgumentEntries(
+  args: readonly string[],
+  index: number,
+  cwd: string,
+  directory: string,
+  inputs: InputSnapshot,
+): string[] | undefined {
+  const arg = args[index];
+  const candidate = arg.startsWith('-') && arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
+  if (!candidate) return [''];
+  const absolute = path.resolve(cwd, candidate);
+  // The checker opens the named input and reads its target when it is a symlink.
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(absolute, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+  if (stat?.isDirectory() && !inputs.coversWorkspaces(absolute)) return undefined;
+  if (stat?.isDirectory()) {
+    const fingerprint = directoryConfigFingerprint(absolute, directory);
+    return fingerprint === undefined ? undefined : [fingerprint];
+  }
+  const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
+  const namedProject = flag === '-p' || flag === '--project';
+  if (!stat?.isFile() && !(namedProject && stat?.isSymbolicLink())) return [''];
+  const entries = [fileHash(absolute, stat, namedProject) ?? ''];
+  // A selected subproject may read an ignored config or baseline beside its tsconfig.
+  const projectDirectory = path.dirname(absolute);
+  if (!stat?.isFile() || projectDirectory === directory) return entries;
+  const fingerprint = directoryConfigFingerprint(projectDirectory, directory);
+  return fingerprint === undefined ? undefined : [...entries, fingerprint];
+}
+
 function cacheKey(args: readonly string[], cwd: string): string | undefined {
   const directory = path.resolve(cwd);
   if (launchFingerprints && !launchFingerprints.has(directory)) {
@@ -327,26 +363,10 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
     .map((name) => `${name}=${process.env[name]}`);
   // A config file named in the args may live outside the repository.
   const namedFiles: string[] = [];
-  for (const [index, arg] of args.entries()) {
-    const candidate = arg.startsWith('-') && arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
-    if (!candidate) {
-      namedFiles.push('');
-      continue;
-    }
-    const absolute = path.resolve(cwd, candidate);
-    const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
-    if (stat?.isDirectory() && !inputs.coversWorkspaces(absolute)) return undefined;
-    const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
-    const namedProject = flag === '-p' || flag === '--project';
-    if (stat?.isFile() || (namedProject && stat?.isSymbolicLink())) {
-      namedFiles.push(fileHash(absolute, stat, namedProject) ?? '');
-    } else if (stat?.isDirectory()) {
-      const fingerprint = directoryConfigFingerprint(absolute, directory);
-      if (fingerprint === undefined) return undefined;
-      namedFiles.push(fingerprint);
-    } else {
-      namedFiles.push('');
-    }
+  for (const index of args.keys()) {
+    const entries = namedArgumentEntries(args, index, cwd, directory, inputs);
+    if (!entries) return undefined;
+    namedFiles.push(...entries);
   }
   const parts = [formatVersion, loadwiseFingerprint(), directory, args, namedFiles, environment, inputs.fingerprint];
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
