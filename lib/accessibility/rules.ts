@@ -4,6 +4,7 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
+import { jinjaHtmlFile } from './jinja-template.js';
 import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
@@ -23,6 +24,7 @@ interface RuleContext extends FormContext {
   document: MarkupDocument;
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  isJinja: boolean;
   isStaticHtml: boolean;
 }
 
@@ -564,14 +566,21 @@ const elementRules: readonly ElementRule[] = [
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {
-  for (const rule of elementRules) findings.push(...rule(element, context));
+  if (
+    !context.isJinja ||
+    (!element.hasSpreadAttributes && !element.attributes.some(({ name }) => serverTemplateMarker.test(name)))
+  ) {
+    for (const rule of elementRules) findings.push(...rule(element, context));
+  }
   stack.push(element);
   for (const child of element.children) checkElement(child, context, stack, findings);
   stack.pop();
 }
 
 function includesOtherTemplates(document: MarkupDocument): boolean {
-  return plainHtmlFile.test(document.file) && serverTemplateMarker.test(document.text);
+  return (
+    (plainHtmlFile.test(document.file) || jinjaHtmlFile.test(document.file)) && serverTemplateMarker.test(document.text)
+  );
 }
 
 type HeadingLevel = number | 'unknown' | undefined;
@@ -653,6 +662,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     ancestors: stack,
     ...formAndLabelTargets(document),
     includesOtherTemplates: includesOtherTemplates(document),
+    isJinja: jinjaHtmlFile.test(document.file),
     isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
   };
   const findings: Finding[] = [];

@@ -7,13 +7,14 @@ import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
 import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
+import { jinjaHtmlFile } from './jinja-template.js';
 import { analyzeTemplateFile } from './template-file.js';
 
 const markupFilePattern = /\.(?:html?|vue|svelte|astro)$/i;
-const maxAstroSourceBytes = 1 << 20;
+const maxTemplateSourceBytes = 1 << 20;
 
 function isMarkupFile(filename: string): boolean {
-  return markupFilePattern.test(filename);
+  return markupFilePattern.test(filename) || jinjaHtmlFile.test(filename);
 }
 
 interface MarkupScanInput {
@@ -34,12 +35,12 @@ function listedMarkupFiles({ roots, isScanned }: Pick<MarkupScanInput, 'roots' |
   return files.filter((absolute) => isScanned?.(absolute) ?? true);
 }
 
-function readAstroSource(file: string): string {
+function readBoundedTemplateSource(file: string, dialect: 'Astro' | 'Jinja'): string {
   const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
   try {
     const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile()) throw new Error('Astro source is not a regular file');
-    if (stat.size > maxAstroSourceBytes) throw new RangeError('Astro source exceeds the 1 MiB size limit');
+    if (!stat.isFile()) throw new Error(`${dialect} source is not a regular file`);
+    if (stat.size > maxTemplateSourceBytes) throw new RangeError(`${dialect} source exceeds the 1 MiB size limit`);
 
     // Read at most one byte past the observed size to detect growth without reading an unbounded file.
     const bytes = Buffer.alloc(stat.size + 1);
@@ -49,7 +50,7 @@ function readAstroSource(file: string): string {
       if (read === 0) break;
       length += read;
     }
-    if (length !== stat.size) throw new Error('Astro source changed size while being read');
+    if (length !== stat.size) throw new Error(`${dialect} source changed size while being read`);
     return bytes.toString('utf8', 0, length);
   } finally {
     fs.closeSync(descriptor);
@@ -62,8 +63,9 @@ function findingsOfFile(absolute: string, skippedFiles: SkippedFile[]): Finding[
   try {
     // The absolute path lets Angular .html templates find their component's sibling .ts file; findings report the path
     // relative to the working directory, as program findings do.
-    const source =
-      path.extname(absolute).toLowerCase() === '.astro' ? readAstroSource(absolute) : fs.readFileSync(absolute, 'utf8');
+    const dialect =
+      path.extname(absolute).toLowerCase() === '.astro' ? 'Astro' : jinjaHtmlFile.test(absolute) ? 'Jinja' : undefined;
+    const source = dialect ? readBoundedTemplateSource(absolute, dialect) : fs.readFileSync(absolute, 'utf8');
     const result = analyzeTemplateFile(absolute, source);
     if (result.skipReason) {
       recordSkippedFile(
