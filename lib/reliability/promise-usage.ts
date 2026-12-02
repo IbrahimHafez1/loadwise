@@ -8,7 +8,7 @@ import {
 } from '../shared/analysis/ast-semantics.js';
 import { findingAt } from './source-helpers.js';
 import { walkNodes } from './walk.js';
-import type { CallExpression, Expression, FunctionDeclaration, NewExpression, SourceFile } from 'typescript';
+import type { CallExpression, Expression, FunctionDeclaration, NewExpression, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, Finding, SymbolAdapter, TypeAdapter } from '../shared/types.js';
 
 const predicates = new Set(['every', 'filter', 'find', 'findIndex', 'some']);
@@ -68,11 +68,12 @@ function isAsyncFunction(node: Expression | FunctionDeclaration): boolean {
 
 interface SourceWrites {
   bindings: Set<SymbolAdapter>;
-  arrayMembers: Map<Expression | SymbolAdapter, Set<string>>;
+  arrayMembers: Map<Node | SymbolAdapter, Set<string>>;
   globalPromiseProperty: boolean;
 }
 
 type GetSourceWrites = (sourceFile: SourceFile) => SourceWrites;
+const sourceWritesByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, SourceWrites>>();
 
 function constAliasTarget(expression: Expression, checker: CheckerAdapter): Expression {
   let target = unwrapExpression(expression);
@@ -87,6 +88,23 @@ function constAliasTarget(expression: Expression, checker: CheckerAdapter): Expr
   return target;
 }
 
+function thisReceiverIdentity(target: Node): { receiver: Node; classSide?: 'static' | 'instance' } {
+  let child = target;
+  for (let parent = target.parent; parent; child = parent, parent = parent.parent) {
+    if (ts.isClassLike(parent)) {
+      const staticMember =
+        ts.isClassStaticBlockDeclaration(child) ||
+        (ts.canHaveModifiers(child) &&
+          ts.getModifiers(child)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword));
+      return { receiver: parent, classSide: staticMember ? 'static' : 'instance' };
+    }
+    // Arrows inherit this. A non-class method or ordinary function binds its own this.
+    if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent) && !ts.isClassLike(parent.parent))
+      return { receiver: parent };
+  }
+  return { receiver: target.getSourceFile() };
+}
+
 function arrayMemberIdentity(expression: Expression, name: string, checker: CheckerAdapter) {
   let target = constAliasTarget(expression, checker);
   // Static paths distinguish unrelated members on the same object and normalize dot and bracket access.
@@ -99,12 +117,18 @@ function arrayMemberIdentity(expression: Expression, name: string, checker: Chec
     path.push(member);
     target = constAliasTarget(target.expression, checker);
   }
+  if (target.kind === ts.SyntaxKind.ThisKeyword) {
+    const { receiver, classSide } = thisReceiverIdentity(target);
+    if (classSide) path.push(classSide);
+    return { receiver, path: JSON.stringify(path) };
+  }
   const receiver = ts.isIdentifier(target) ? (checker.getSymbolAtLocation(target) ?? target) : target;
   return { receiver, path: JSON.stringify(path) };
 }
 
 function sourceWriteLookup(checker: CheckerAdapter): GetSourceWrites {
-  const writtenByFile = new WeakMap<SourceFile, SourceWrites>();
+  const writtenByFile = sourceWritesByChecker.get(checker) ?? new WeakMap<SourceFile, SourceWrites>();
+  sourceWritesByChecker.set(checker, writtenByFile);
   return (sourceFile) => {
     const cached = writtenByFile.get(sourceFile);
     if (cached) return cached;
