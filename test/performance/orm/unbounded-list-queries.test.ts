@@ -81,7 +81,13 @@ test('reports returned MikroORM collection reads with the correct overload optio
       background() { return repository.findAll(); }
     }`;
   const found = lint(source, owned).filter(({ ruleId }) => ruleId === RULE_ID);
-  assert.equal(found.length, 2);
+  assert.deepEqual(
+    found.map(({ line, ruleId }) => [line, ruleId]),
+    [
+      [13, RULE_ID],
+      [14, RULE_ID],
+    ],
+  );
   assert.match(found[0].message, /find\(\) has no row limit/);
   assert.match(found[1].message, /findAll\(\) has no row limit/);
 });

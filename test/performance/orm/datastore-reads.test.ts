@@ -86,11 +86,19 @@ test('Elasticsearch request windows identify the uncapped parameter only', () =>
     export async function cursor(req: any, res: any) {
       res.json(await elastic.search({ search_after: [req.query.cursor] }));
       res.json(memory.search({ from: Number(req.query.from) }));
+    }
+    export async function spreadPolicy(req: any, res: any) {
+      const policy: Record<string, number> = { size: 50 };
+      res.json(await elastic.search({ size: Number(req.query.size), ...policy }));
+      res.json(await elastic.search({ body: { from: Number(req.query.from), ...{ from: 5 } } }));
+      res.json(await elastic.search({ ...policy, size: Number(req.query.size) }));
+      res.json(await elastic.search({ size: 50, ...{ size: Number(req.query.size) } }));
+      res.json(await elastic.search({ body: { size: Number(req.query.size) }, ...policy }));
     }`;
   const findings = lint(source, searchClients).filter(({ ruleId }) => ruleId === 'unbounded-list-query');
   assert.deepEqual(
     findings.map(({ line }) => line),
-    [5, 11],
+    [5, 11, 21, 22],
   );
   assert.match(findings[0].message, /`from`/);
   assert.match(findings[1].message, /`size`/);
@@ -144,6 +152,16 @@ test('Supabase collection reads distinguish executed queries, bounds and single-
     }
     export async function unknownMethod(req: any, res: any) {
       res.json(await supabase.from('notes').select('*', { head: true, ...req.options }));
+    }
+    export async function aliasOptions(req: any, res: any) {
+      const countOnly = { count: 'exact', head: true } as const;
+      const rows = { count: 'exact', head: false } as const;
+      const changed: { head: boolean } = { head: true };
+      changed.head = false;
+      res.json(await supabase.from('notes').select('*', countOnly));
+      res.json(await supabase.from('notes').select('*', rows));
+      res.json(await supabase.from('notes').select('*', changed));
+      res.json(supabase.from('notes').select('id'));
     }`;
   const findings = lint(source, files).filter(({ ruleId }) =>
     ['unbounded-list-query', 'orm-query-in-loop'].includes(ruleId),
@@ -157,6 +175,8 @@ test('Supabase collection reads distinguish executed queries, bounds and single-
       [24, 'orm-query-in-loop'],
       [30, 'unbounded-list-query'],
       [33, 'unbounded-list-query'],
+      [41, 'unbounded-list-query'],
+      [42, 'unbounded-list-query'],
     ],
   );
   assert.match(findings[1].message, /server.*cap/);

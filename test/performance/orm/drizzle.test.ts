@@ -44,11 +44,31 @@ test('Drizzle raw SELECT execution uses existing repeated-query controls', () =>
       for (const id of ids) await unrelated.execute(sql\`select id from events where id = \${id}\`);
       for (const id of ids) { const read = sql\`select id from events where id = \${id}\`; }
       await database.execute(sql\`select id from events where id = any(\${ids})\`);
+      for (const id of ids) { const lazy = database.execute(sql\`select id from events where id = \${id}\`); }
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const batch = ids.slice(offset, offset + 100);
+        await database.execute(sql\`select id from events where id = any(\${batch})\`);
+        await database.execute(sql\`select \${batch} from events where id = \${ids[offset]}\`);
+      }
     }`;
   const findings = lint(source, fixtures('pg-core')).filter(({ ruleId }) => ruleId === 'drizzle-query-in-loop');
   assert.deepEqual(
     findings.map(({ line }) => line),
-    [6],
+    [6, 15],
+  );
+});
+
+test('Drizzle eager MySQL raw SELECT executes even when its result is ignored', () => {
+  const source = `import { Database } from 'drizzle-orm/mysql-core/db';
+    import { sql } from 'drizzle-orm/sql/sql';
+    declare const database: Database;
+    export function loop(ids: number[]) {
+      for (const id of ids) database.execute(sql\`select id from events where id = \${id}\`);
+    }`;
+  const findings = lint(source, fixtures('mysql-core')).filter(({ ruleId }) => ruleId === 'drizzle-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5],
   );
 });
 

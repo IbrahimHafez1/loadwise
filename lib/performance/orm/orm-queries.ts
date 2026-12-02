@@ -6,8 +6,8 @@ import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import { modelFallback } from '../models/index.js';
 import { declaredTypeormOwner, isTypeormPackage, methodOwner, symbolOwner, typeormImportOf } from './orm-owners.js';
 import { returnedRowMap, checkTypeormProjection, isWhereOnlyOptions } from './typeorm-projection.js';
-import { searchClientOwner } from '../datastores/search-clients.js';
-import { supabaseReadSteps, supabaseRead } from '../datastores/supabase.js';
+import { datastoreReadOwner, reusesAssignedDatastoreResult } from '../datastores/repeated-reads.js';
+import { supabaseReadSteps } from '../datastores/supabase.js';
 import type {
   AwaitExpression,
   Block,
@@ -91,10 +91,6 @@ const knexReads = new Set([
 const kyselyExecutors = new Set(['execute', 'executeTakeFirst', 'executeTakeFirstOrThrow']);
 const mikroOrmReads = new Set(['find', 'findOne', 'findOneOrFail', 'findAll', 'findAndCount', 'count']);
 const payloadReads = new Set(['find', 'findByID', 'findGlobal', 'findVersions', 'findVersionByID', 'count']);
-const dynamoPointReads = [
-  { packages: ['@aws-sdk/client-dynamodb'], client: 'DynamoDBClient', command: 'GetItemCommand' },
-  { packages: ['@aws-sdk/lib-dynamodb'], client: 'DynamoDBDocumentClient', command: 'GetCommand' },
-];
 // How each owner reads many keys in one call, for the read message.
 const batchReadExamples: Record<string, string> = {
   MikroORM: '`{ id: ids }`, which MikroORM reads as `$in`',
@@ -513,54 +509,6 @@ function reportLoopQuery(call: CallExpression, facts: LoopQueryFacts, context: P
       : `${operation} can run one database operation per item, ${cost ?? 'adding a round trip each time.'} For independent reads, fetch all keys at once (for example ${batchRead}) and index the rows in a Map; keep per-item filters, ordering and transaction.`,
     recognisedFromSource && write && !isObjectLiteralArgument(call) ? UNKNOWN_WRITE_SHAPE_REASON : undefined,
   );
-}
-
-function datastoreReadOwner(call: CallExpression, access: PropertyAccessExpression, context: PerformanceRuleContext) {
-  if (access.name.text === 'get' || access.name.text === 'search') return searchClientOwner(access, context);
-  if (supabaseReadSteps.has(access.name.text) && consumesLazyQuery(call, context.checker)) {
-    if (supabaseRead(call, context)) return 'Supabase';
-  }
-  const first = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
-  if (access.name.text !== 'send' || !first || !ts.isNewExpression(first)) return;
-  if (
-    dynamoPointReads.some(
-      ({ packages, client, command }) =>
-        context.isPackageType(access.expression, packages, [client]) &&
-        context.isPackageType(first, packages, [command]),
-    )
-  )
-    return 'DynamoDB';
-}
-
-function reusesAssignedDatastoreResult(call: CallExpression): boolean {
-  const awaited = awaitedResult(call);
-  if (!awaited) return false;
-  let result = outsideWrappers(awaited);
-  while (
-    (ts.isPropertyAccessExpression(result.parent) || ts.isElementAccessExpression(result.parent)) &&
-    result.parent.expression === result
-  )
-    result = outsideWrappers(result.parent);
-  const assignment = result.parent;
-  if (
-    !ts.isBinaryExpression(assignment) ||
-    assignment.right !== result ||
-    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !ts.isIdentifier(assignment.left)
-  )
-    return false;
-  const cursor = assignment.left.text;
-  const readsCursor = (node: Node): boolean => {
-    if (ts.isFunctionLike(node)) return false;
-    if (ts.isIdentifier(node) && node.text === cursor) {
-      return !(
-        (ts.isPropertyAssignment(node.parent) || ts.isPropertyAccessExpression(node.parent)) &&
-        node.parent.name === node
-      );
-    }
-    return Boolean(ts.forEachChild(node, (child) => readsCursor(child) || undefined));
-  };
-  return call.arguments.some(readsCursor);
 }
 
 interface QueryShape {

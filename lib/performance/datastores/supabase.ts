@@ -1,8 +1,9 @@
 import { ts } from '../engine/compiler.js';
 import { declaredInPackage } from '../schema/ts-helpers.js';
-import { effectiveProperty, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { constInitializer, effectiveProperty, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { mayWriteLimit } from '../request/http-options-writes.js';
 import type { CallExpression, Expression } from 'typescript';
-import type { PerformanceRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const packages = ['@supabase/supabase-js'];
 const supabaseReadSteps = new Set([
@@ -28,15 +29,22 @@ const supabaseReadSteps = new Set([
   'maybeSingle',
 ]);
 
-function selectsHeadOnly(options: Expression | undefined): boolean {
-  const value = unwrapExpression(options);
+const headKeys = ['head'];
+
+function selectsHeadOnly(options: Expression | undefined, checker: CheckerAdapter): boolean {
+  const argument = unwrapExpression(options);
+  if (!argument) return false;
+  const alias = ts.isIdentifier(argument) ? argument : undefined;
+  const value = alias ? constInitializer(alias, checker) : argument;
   if (!value || !ts.isObjectLiteralExpression(value)) return false;
   const head = effectiveProperty(value, 'head', { guardSpreadGetters: true });
   return (
     head !== undefined &&
     head !== 'unknown' &&
     ts.isPropertyAssignment(head) &&
-    unwrapExpression(head.initializer)?.kind === ts.SyntaxKind.TrueKeyword
+    unwrapExpression(head.initializer)?.kind === ts.SyntaxKind.TrueKeyword &&
+    (!alias ||
+      (value.getSourceFile() === alias.getSourceFile() && !mayWriteLimit(value, alias, headKeys, headKeys, checker)))
   );
 }
 
@@ -60,7 +68,7 @@ function supabaseRead(call: CallExpression, context: PerformanceRuleContext) {
     const receiver = ts.skipOuterExpressions(access.expression);
     if (!supabaseReadSteps.has(method) || !ts.isCallExpression(receiver)) return;
     steps.add(method);
-    if (method === 'select') headOnly = selectsHeadOnly(current.arguments[1]);
+    if (method === 'select') headOnly = selectsHeadOnly(current.arguments[1], context.checker);
     previous = method;
     current = receiver;
   }

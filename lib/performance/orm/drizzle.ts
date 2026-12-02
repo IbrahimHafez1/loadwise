@@ -1,9 +1,9 @@
 import { ts } from '../engine/compiler.js';
 import { modelFallback } from '../models/index.js';
-import { shouldReportLoopQuery } from '../query-loops/query-loops.js';
+import { isBatchCollection, shouldReportLoopQuery } from '../query-loops/query-loops.js';
 import { findRepeatOwner } from '../collections/repeated.js';
 import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
-import { awaitedResult, outsideWrappers } from '../query-loops/query-results.js';
+import { awaitedResult, consumesLazyQuery, outsideWrappers } from '../query-loops/query-results.js';
 import type {
   CallExpression,
   Expression,
@@ -13,9 +13,11 @@ import type {
   PropertyAccessExpression,
   PropertyAssignment,
   SignatureDeclaration,
+  TaggedTemplateExpression,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { DrizzleQuery, DrizzleRoot, DrizzleStep } from '../types/drizzle-query.js';
+import type { RepeatOwner } from '../types/repeat-owner.js';
 
 /**
  * Where a Drizzle method is declared: its d.ts path, dialect module, file within it, and owning
@@ -106,12 +108,61 @@ function isDrizzleSql(argument: Expression | undefined, checker: CheckerAdapter)
   );
 }
 
-function isRawRead(call: CallExpression, checker: CheckerAdapter): boolean {
-  const first = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
-  if (!first || !ts.isTaggedTemplateExpression(first) || !isDrizzleSql(first, checker)) return false;
-  const template = first.template;
+function rawRead(call: CallExpression, checker: CheckerAdapter): TaggedTemplateExpression | undefined {
+  const argument = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
+  if (!argument || !ts.isTaggedTemplateExpression(argument) || !isDrizzleSql(argument, checker)) return;
+  const template = argument.template;
   const leading = ts.isNoSubstitutionTemplateLiteral(template) ? template.text : template.head.text;
-  return /^\s*select\b/i.test(leading) && !template.getText().includes(';');
+  if (/^\s*select\b/i.test(leading) && !template.getText().includes(';')) return argument;
+}
+
+function isBatchedRawRead(
+  { template }: TaggedTemplateExpression,
+  owner: RepeatOwner,
+  checker: CheckerAdapter,
+): boolean {
+  if (!ts.isTemplateExpression(template)) return false;
+  return template.templateSpans.some(({ expression, literal }, index) => {
+    const prefix = index === 0 ? template.head.text : template.templateSpans[index - 1].literal.text;
+    return (
+      /(?:=\s*ANY|\bIN)\s*\(\s*$/i.test(prefix) &&
+      /^\s*\)/.test(literal.text) &&
+      isBatchCollection(expression, owner, checker)
+    );
+  });
+}
+
+function consumesRawRead(call: CallExpression, checker: CheckerAdapter): boolean {
+  const receiver = outsideWrappers(call);
+  const member = receiver.parent;
+  return (
+    consumesLazyQuery(call, checker) ||
+    (ts.isPropertyAccessExpression(member) &&
+      member.expression === receiver &&
+      ['then', 'catch', 'finally', 'execute'].includes(member.name.text) &&
+      ts.isCallExpression(member.parent) &&
+      member.parent.expression === member)
+  );
+}
+
+function checkRawRead(
+  call: CallExpression,
+  name: MemberName,
+  dialect: string,
+  raw: TaggedTemplateExpression,
+  context: PerformanceRuleContext,
+): void {
+  const { checker } = context;
+  if (dialect === 'pg-core' && !consumesRawRead(call, checker)) return;
+  const owner = findRepeatOwner(call, checker);
+  if (!owner || isSequentialByDesign(call, owner) || isBatchedRawRead(raw, owner, checker)) return;
+  if (shouldReportLoopQuery(call, checker, { owner })) {
+    context.report(
+      name,
+      'drizzle-query-in-loop',
+      'This Drizzle SELECT runs once per iteration. Batch independent reads, and keep the original ordering and missing-row behavior.',
+    );
+  }
 }
 
 const isBuilderRoot = (name: MemberName): name is DrizzleRoot =>
@@ -315,52 +366,39 @@ function executedQuery(call: CallExpression, checker: CheckerAdapter): DrizzleQu
   return isSupportedRoot(chain.query, chain.method, explicit, checker) ? chain.query : undefined;
 }
 
+function checkTerminalCall(call: CallExpression, chain: DrizzleChain, context: PerformanceRuleContext): void {
+  // An alias or prepared statement can prove execution without its earlier WHERE clauses.
+  const { access, method, possibleTerminal } = chain;
+  if (!possibleTerminal || !context.isRepeated(call)) return;
+  const origin = declarationFile(access.name, context.checker);
+  if (origin?.file === 'db' && method === 'execute' && dialects.has(origin.module)) {
+    const raw = rawRead(call, context.checker);
+    if (raw) checkRawRead(call, access.name, origin.module, raw, context);
+    return;
+  }
+  if (
+    !origin ||
+    !(origin.file.startsWith('query-builders/') || origin.file === 'session') ||
+    !/(?:PreparedQuery|SelectBase|InsertBase|DeleteBase|UpdateBase|RelationalQuery)$/.test(origin.owner ?? '')
+  )
+    return;
+  if (
+    !isSequentialByDesign(call, findRepeatOwner(call, context.checker)) &&
+    shouldReportLoopQuery(call, context.checker)
+  ) {
+    context.report(
+      access.name,
+      'drizzle-query-in-loop',
+      'This Drizzle statement runs once per iteration, adding a round trip per item. Batch independent work with `inArray(column, ids)` or a single `.values(rows)` insert; keep ordering and transaction semantics.',
+    );
+  }
+}
+
 function checkDrizzleCall(call: CallExpression, context: PerformanceRuleContext): void {
   const chain = chainCall(call, false);
   if (!chain) return;
-  const { access, method, possibleTerminal, awaited, asyncReturn, query } = chain;
-
-  if (!query) {
-    // An alias or prepared statement can still prove execution. Its earlier WHERE clauses are
-    // unknown.
-    if (!possibleTerminal || !context.isRepeated(call)) return;
-    const origin = declarationFile(access.name, context.checker);
-    if (
-      origin?.file === 'db' &&
-      method === 'execute' &&
-      dialects.has(origin.module) &&
-      isRawRead(call, context.checker)
-    ) {
-      if (
-        !isSequentialByDesign(call, findRepeatOwner(call, context.checker)) &&
-        shouldReportLoopQuery(call, context.checker)
-      ) {
-        context.report(
-          access.name,
-          'drizzle-query-in-loop',
-          'This Drizzle SELECT runs once per iteration. Batch independent reads, and keep the original ordering and missing-row behavior.',
-        );
-      }
-      return;
-    }
-    if (
-      !origin ||
-      !(origin.file.startsWith('query-builders/') || origin.file === 'session') ||
-      !/(?:PreparedQuery|SelectBase|InsertBase|DeleteBase|UpdateBase|RelationalQuery)$/.test(origin.owner ?? '')
-    )
-      return;
-    if (
-      !isSequentialByDesign(call, findRepeatOwner(call, context.checker)) &&
-      shouldReportLoopQuery(call, context.checker)
-    ) {
-      context.report(
-        access.name,
-        'drizzle-query-in-loop',
-        'This Drizzle statement runs once per iteration, adding a round trip per item. Batch independent work with `inArray(column, ids)` or a single `.values(rows)` insert; keep ordering and transaction semantics.',
-      );
-    }
-    return;
-  }
+  const { method, possibleTerminal, awaited, asyncReturn, query } = chain;
+  if (!query) return checkTerminalCall(call, chain, context);
 
   const explicit = isExplicitTerminal(query, method, possibleTerminal);
   if (!isExecutableChain(query, explicit, awaited || asyncReturn)) return;
