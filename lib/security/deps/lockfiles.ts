@@ -224,6 +224,13 @@ function npmDependencyTraces(
     traces.set(location, trace);
     pending.push(trace);
   };
+  const recordDependencies = (parent: DependencyPathTrace, directory: string, names: ReadonlySet<string>) => {
+    for (const name of names) {
+      if (!npmDependencyName.test(name) || relativePathSegment.test(name)) continue;
+      const location = npmDependencyLocation(entries, directory, name);
+      if (location) record(location, parent.project, parent);
+    }
+  };
   for (const [location, [directory]] of owners) {
     const project = path.relative(root, directory).split(path.sep).join('/') || '.';
     record(location, project);
@@ -233,16 +240,8 @@ function npmDependencyTraces(
     const parent = pending[index];
     const entry = entries[parent.location];
     const peerDirectory = parent.location.replace(npmInstalledPackage, '');
-    for (const [directory, names] of [
-      [parent.location, manifestNames(entry, ['dependencies', 'optionalDependencies'])],
-      [peerDirectory, manifestNames(entry, ['peerDependencies'])],
-    ] as const) {
-      for (const name of names) {
-        if (!npmDependencyName.test(name) || relativePathSegment.test(name)) continue;
-        const location = npmDependencyLocation(entries, directory, name);
-        if (location) record(location, parent.project, parent);
-      }
-    }
+    recordDependencies(parent, parent.location, manifestNames(entry, ['dependencies', 'optionalDependencies']));
+    recordDependencies(parent, peerDirectory, manifestNames(entry, ['peerDependencies']));
   }
   return traces;
 }
