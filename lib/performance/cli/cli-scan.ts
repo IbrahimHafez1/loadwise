@@ -215,6 +215,7 @@ export async function checkCode(
           ...base,
           ruleOptions: settings.ruleOptions,
           projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
+          security: settings.security,
         }
       : base;
   const policySource: PolicySource = {

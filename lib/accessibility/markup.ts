@@ -41,8 +41,8 @@ export interface MarkupElement {
    */
   hasSpreadAttributes: boolean;
   /**
-   * The text of an `<a>` whose whole content is literal text, so a rule can read what a link says. Undefined for other
-   * elements and for a link that holds an element, an expression or an interpolation.
+   * Direct literal text recognized by the parser, such as link or caption text. Undefined when there is nested
+   * markup, an expression or an interpolation.
    */
   staticText?: string;
   /**
@@ -50,6 +50,8 @@ export interface MarkupElement {
    * Rules that compare elements in order cannot compare two that may exclude each other.
    */
   isConditional?: boolean;
+  /** A local JSX wrapper proven to render its children once, unchanged, in a native container. */
+  passesChildrenThrough?: true;
   /** An enclosing Vue element or this element has v-pre, so Vue does not compile its directives. */
   vuePre?: boolean;
   /** The subtree can render a label whose target is not statically known. */
@@ -99,6 +101,10 @@ function staticAttributeText(element: MarkupElement, name: string): string | und
   return attribute?.value.kind === 'static' ? attribute.value.text : undefined;
 }
 
+function isOpaqueWrapper(element: MarkupElement): boolean {
+  return !element.isIntrinsic && !element.passesChildrenThrough;
+}
+
 /** Every element of the document, parents before their children. */
 function* walkElements(roots: readonly MarkupElement[]): Generator<MarkupElement> {
   for (const element of roots) {
@@ -111,6 +117,7 @@ export {
   attributeNamed,
   conditionalDirectiveNames,
   intrinsicTagPattern,
+  isOpaqueWrapper,
   serverTemplateMarker,
   staticAttributeText,
   walkElements,

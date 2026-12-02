@@ -63,7 +63,10 @@ test('Zed setup provides a development extension with absolute runtime paths', (
     binary,
   ]);
   assert.ok(result.stdout.includes(directory));
-  assert.match(fs.readFileSync(path.join(directory, 'extension.toml'), 'utf8'), /\[language_servers\.loadwise\]/);
+  const manifest = fs.readFileSync(path.join(directory, 'extension.toml'), 'utf8');
+  assert.match(manifest, /\[language_servers\.loadwise\]/);
+  const languages = JSON.parse(/^languages = (\[.*\])$/m.exec(manifest)?.[1] ?? '[]');
+  for (const language of ['TypeScript', 'Ruby', 'PHP', 'Kotlin', 'C', 'C++']) assert.ok(languages.includes(language));
   assert.equal(run('zed').status, 0);
 });
 
@@ -82,6 +85,17 @@ test('Sublime setup links a separate package and preserves existing registration
   assert.equal(fs.readFileSync(path.join(installed, '.python-version'), 'utf8').trim(), '3.8');
   const settings = JSON.parse(fs.readFileSync(path.join(installed, 'LSP-loadwise.sublime-settings'), 'utf8'));
   assert.deepEqual(settings.command, ['${loadwise_node}', '${loadwise_cli}', 'lsp', '--stdio']);
+  const selectors = settings.selector.split(', ');
+  for (const selector of [
+    'source.ts',
+    'source.ruby',
+    'embedding.php',
+    'source.kotlin',
+    'source.Kotlin',
+    'source.c',
+    'source.c++',
+  ])
+    assert.ok(selectors.includes(selector));
   assert.equal(run('sublime').status, 0);
   fs.unlinkSync(installed);
   fs.symlinkSync(path.join(data, 'missing-package'), installed, process.platform === 'win32' ? 'junction' : 'dir');
