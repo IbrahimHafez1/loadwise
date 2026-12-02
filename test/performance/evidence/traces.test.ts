@@ -72,6 +72,74 @@ const mongo = {
   'db.collection.name': 'private-collection',
 };
 
+test('Jaeger and Zipkin exports produce the same redacted evidence as OTLP', () => {
+  const serviceName = 'private-service';
+  const calls = [1, 2, 3, 4, 5];
+  const timestamps = { start: 1_717_000_000_000_000, duration: 1_500 };
+  const otlp = {
+    resourceSpans: [
+      resource(
+        calls.map((index) =>
+          span(index, postgres, {
+            startTimeUnixNano: String(BigInt(timestamps.start) * 1_000n),
+            endTimeUnixNano: String(BigInt(timestamps.start + timestamps.duration) * 1_000n),
+          }),
+        ),
+        { 'service.name': serviceName },
+      ),
+    ],
+  };
+  const jaeger = {
+    data: [
+      {
+        traceID: TRACE_ID,
+        processes: { application: { serviceName } },
+        spans: calls.map((index) => ({
+          traceID: TRACE_ID,
+          spanID: span(index, {}).spanId,
+          processID: 'application',
+          operationName: 'private-span-name',
+          startTime: timestamps.start,
+          duration: timestamps.duration,
+          tags: Object.entries({ ...postgres, 'span.kind': 'client' }).map(([key, value]) => ({
+            key,
+            type: 'string',
+            value,
+          })),
+          references: [{ refType: 'CHILD_OF', traceID: TRACE_ID, spanID: PARENT_ID }],
+        })),
+      },
+    ],
+  };
+  const zipkin = calls.map((index) => ({
+    traceId: TRACE_ID,
+    id: span(index, {}).spanId,
+    parentId: PARENT_ID,
+    kind: 'CLIENT',
+    name: 'private-span-name',
+    localEndpoint: { serviceName },
+    timestamp: timestamps.start,
+    duration: timestamps.duration,
+    tags: postgres,
+  }));
+  const expected = inspectTraces(otlp);
+  assert.equal(expected.findings.length, 1);
+  assert.deepEqual(inspectTraces(jaeger), expected);
+  assert.deepEqual(inspectTraces(zipkin), expected);
+  assert.doesNotMatch(JSON.stringify(expected), /private/);
+});
+
+test('legacy formats do not accept malformed tag or time values', () => {
+  assert.throws(
+    () => inspectTraces([{ traceId: TRACE_ID, id: PARENT_ID, tags: { 'db.system': false } }]),
+    /Zipkin.*tag/,
+  );
+  assert.throws(
+    () => inspectTraces({ data: [{ traceID: TRACE_ID, spans: [{ spanID: PARENT_ID, startTime: -5 }] }] }),
+    /Jaeger.*startTime/,
+  );
+});
+
 test('groups Python/Postgres and JS/MongoDB requests by observed sibling operation', () => {
   const python = resource(
     Array.from({ length: 5 }, (_, index) =>
@@ -265,6 +333,8 @@ test('supports a summary without statement text and redacts custom DB systems', 
 test('valid empty exports pass and malformed input returns a redacted error', () => {
   for (const emptyExport of [
     {},
+    [],
+    { data: [] },
     { resourceSpans: [] },
     { resourceSpans: [{}] },
     { resourceSpans: [{ scopeSpans: [] }] },
@@ -280,7 +350,7 @@ test('valid empty exports pass and malformed input returns a redacted error', ()
   });
   const illegal = [
     null,
-    [],
+    ['private'],
     { resourceSpans: {} },
     { resourceSpans: [{ scopeSpans: {} }] },
     { resourceSpans: [{ scopeSpans: [{ spans: {} }] }] },
@@ -620,6 +690,42 @@ test('writes, transactions, missing evidence and errors suppress caching across 
     ])
       assert.deepEqual(cacheFindings(spans), []);
   }
+});
+
+test('Zipkin status tags suppress duplicate-read advice on failed spans like OTLP', () => {
+  const reads = [1, 2, 3];
+  const otlp = (status: number) =>
+    cacheFindings(
+      reads.map((index) =>
+        span(index, redisKeyRead, {
+          startTimeUnixNano: String(index * 1_000),
+          endTimeUnixNano: String((index + 1) * 1_000),
+          ...(index === 2 ? { status: { code: status } } : {}),
+        }),
+      ),
+    );
+  const zipkin = (tags: Record<string, string>) =>
+    analyzeTraces(
+      reads.map((index) => ({
+        traceId: TRACE_ID,
+        id: span(index, {}).spanId,
+        parentId: PARENT_ID,
+        kind: 'CLIENT',
+        name: 'private-span-name',
+        timestamp: index,
+        duration: 1,
+        tags: { ...redisKeyRead, ...(index === 2 ? tags : {}) },
+      })),
+    );
+  const failed = otlp(2);
+  assert.deepEqual(failed, []);
+  assert.deepEqual(zipkin({ 'otel.status_code': 'ERROR', error: '' }), failed);
+  assert.deepEqual(zipkin({ 'otel.status_code': 'ERROR' }), failed);
+  assert.deepEqual(zipkin({ error: '' }), failed);
+  const succeeded = otlp(1);
+  assert.equal(succeeded[0]?.ruleId, 'duplicate-key-read');
+  assert.deepEqual(zipkin({ 'otel.status_code': 'OK' }), succeeded);
+  assert.deepEqual(zipkin({ error: 'false' }), succeeded);
 });
 
 test('redacted Redis keys and incomplete, volatile or more complex SQL produce no caching advice', () => {
