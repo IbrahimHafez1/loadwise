@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { testFiles } from '../../scripts/test-files.js';
-import { globExpression } from '../../lib/shared/system/glob.js';
+import { createGlobMatcher, globExpression } from '../../lib/shared/system/glob.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 // Opt-in suites that `npm test` deliberately leaves out.
@@ -133,4 +133,37 @@ test('CI shards run every suite exactly once from a compiled-only checkout', (co
   const invalid = runTests('--ci-shard=4/3');
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /Expected --ci-shard/);
+});
+
+test('glob matcher handles nested brace alternatives, flat braces, and unmatched braces', () => {
+  const nested = createGlobMatcher(['{src,{unit,integration}}/**']);
+  assert.equal(nested('src/a.ts'), true);
+  assert.equal(nested('unit/a.ts'), true);
+  assert.equal(nested('integration/a.ts'), true);
+  assert.equal(nested('other/a.ts'), false);
+
+  const flat = createGlobMatcher(['{src,tests}/**']);
+  assert.equal(flat('src/a.ts'), true);
+  assert.equal(flat('tests/a.ts'), true);
+  assert.equal(flat('docs/a.ts'), false);
+
+  const unmatched = globExpression('{src/a');
+  assert.equal(unmatched.test('{src/a'), true);
+  assert.equal(unmatched.test('src/a'), false);
+});
+
+test('glob matcher keeps braces beyond the depth limit literal and paired', () => {
+  const eightLevels = globExpression('{'.repeat(8) + 'a,b' + '}'.repeat(8));
+  assert.equal(eightLevels.test('a'), true);
+  assert.equal(eightLevels.test('b'), true);
+
+  const unmatchedOpenings = globExpression('{'.repeat(8) + '{a,b}');
+  assert.equal(unmatchedOpenings.test('{'.repeat(8) + 'a'), true);
+  assert.equal(unmatchedOpenings.test('{'.repeat(8) + 'b'), true);
+
+  const nineLevels = globExpression('{'.repeat(8) + 'a,{b,c}' + '}'.repeat(8));
+  assert.equal(nineLevels.test('a'), true);
+  assert.equal(nineLevels.test('{b,c}'), true);
+  assert.equal(nineLevels.test('a}'), false);
+  assert.equal(nineLevels.test('c}'), false);
 });

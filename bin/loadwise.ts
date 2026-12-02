@@ -87,7 +87,7 @@ async function main(args: readonly string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
-  if (command === 'check' && rest.length === 1 && (rest[0] === '--help' || rest[0] === '-h')) {
+  if (command === 'check' && (rest.includes('--help') || rest.includes('-h'))) {
     console.log(checkUsage);
     return 0;
   }

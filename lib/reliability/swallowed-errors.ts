@@ -12,6 +12,7 @@ import type {
   SignatureDeclaration,
   SourceFile,
   Statement,
+  TypeNode,
   TryStatement,
 } from 'typescript';
 import type { Finding } from '../shared/types.js';
@@ -23,6 +24,7 @@ const bundleVersion = /^\/\*+!?\s*\*?\s*(?:@license\s+)?[\w@][\w@./-]*[ \t]+v?\d
 // The whole comment webpack's minifier writes when it extracts licenses; the same words in prose are authored.
 const bundleLicenseNotice = /^\/\*! For license information please see \S+\.LICENSE\.txt(?:\?\S*)? \*\/$/;
 const loggerNames = new Set(['console', 'logger', 'log']);
+const loggingMethods = new Set(['log', 'info', 'warn', 'error', 'debug', 'trace', 'fatal', 'dir', 'table']);
 const cleanupMethods = new Set([
   'close',
   'destroy',
@@ -73,7 +75,10 @@ function calleeNames(call: CallExpression): string[] {
 function isLoggingCall(statement: Statement) {
   const call = callOf(statement);
   if (!call) return false;
-  const [base, owner] = calleeNames(call);
+  const names = calleeNames(call);
+  const [base, owner] = names;
+  const method = names.at(-1) ?? '';
+  if (!loggingMethods.has(method)) return false;
   return loggerNames.has(base) || (base === 'this' && /^_?(?:logger|log)$/i.test(owner ?? ''));
 }
 
@@ -321,12 +326,20 @@ function onlySerializesTelemetry(tryBlock: Block): boolean {
   return hasStringify && !hasOtherCall;
 }
 
+const explanatoryComment =
+  /\b(?:error|errors|exception|exceptions|fails?|failed|failing|failure|failures|throw|throws|thrown|reject|rejects|rejected|safe|ignore|ignored|ignoring|fall back|fallback|optional|best[- ]effort|non[- ]blocking|retry|retries|swallow|swallowed|expected|benign|harmless|no[- ]?op|will recover|defaults?|missing|continu\w*|skipp\w*|lint|eslint|loadwise)\b/i;
+
+function hasExplanatoryLeadingComment(sourceFile: SourceFile, pos: number): boolean {
+  const ranges = ts.getLeadingCommentRanges(sourceFile.text, pos);
+  return Boolean(ranges?.some((range) => explanatoryComment.test(sourceFile.text.slice(range.pos, range.end))));
+}
+
 function swallowKind(sourceFile: SourceFile, clause: CatchClause): 'empty' | 'logs' | undefined {
   const tryStatement = clause.parent;
   const statements = clause.block.statements;
   if (hasComment(sourceFile, clause.block)) return;
-  // A comment directly above the try, such as "non-blocking", explains the catch just as well.
-  if (ts.getLeadingCommentRanges(sourceFile.text, tryStatement.pos)?.length) return;
+  // A comment directly above the try, such as "non-blocking", explains the catch only when it mentions error/fallback handling.
+  if (hasExplanatoryLeadingComment(sourceFile, tryStatement.pos)) return;
   if (probesOptionalModule(tryStatement.tryBlock) || insideCleanupPath(tryStatement)) return;
   if (tryStatement.tryBlock.statements.length && tryStatement.tryBlock.statements.every(isCleanupCall)) return;
   if (assignsOverDefault(tryStatement) || throwsAfter(tryStatement) || returnsEmptyAfter(tryStatement)) return;
@@ -376,29 +389,115 @@ function swallowedErrorApplies(sourceFile: SourceFile, file: string, isGenerated
   );
 }
 
+function isPromiseTypeNode(type: TypeNode | undefined): boolean {
+  return (
+    type !== undefined &&
+    ts.isTypeReferenceNode(type) &&
+    ts.isIdentifier(type.typeName) &&
+    (type.typeName.text === 'Promise' || type.typeName.text === 'PromiseLike')
+  );
+}
+
+function declaresPromiseParameter(node: Node, name: string): boolean {
+  if (!ts.isFunctionLike(node)) return false;
+  return node.parameters.some(
+    (param) => ts.isIdentifier(param.name) && param.name.text === name && isPromiseTypeNode(param.type),
+  );
+}
+
+function declaresPromiseVariable(scope: Node, name: string): boolean {
+  if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return false;
+  return scope.statements.some(
+    (stmt) =>
+      ts.isVariableStatement(stmt) &&
+      stmt.declarationList.declarations.some(
+        (decl) =>
+          ts.isIdentifier(decl.name) &&
+          decl.name.text === name &&
+          (isPromiseTypeNode(decl.type) || (decl.initializer && isPromiseReceiver(decl.initializer, false))),
+      ),
+  );
+}
+
+function isPromiseTypedName(name: string, scopeNode: Node): boolean {
+  for (let current: Node | undefined = scopeNode; current; current = current.parent) {
+    if (declaresPromiseParameter(current, name) || declaresPromiseVariable(current, name)) return true;
+  }
+  return false;
+}
+
+function isPromiseReceiver(expression: Expression, allowLookup = true): boolean {
+  const receiver = withoutWrappers(expression);
+  if (ts.isNewExpression(receiver) && ts.isIdentifier(receiver.expression) && receiver.expression.text === 'Promise') {
+    return true;
+  }
+  if (ts.isCallExpression(receiver)) {
+    const callee = withoutWrappers(receiver.expression);
+    if (ts.isPropertyAccessExpression(callee)) {
+      const target = withoutWrappers(callee.expression);
+      if (ts.isIdentifier(target) && target.text === 'Promise') return true;
+      if (['then', 'catch', 'finally'].includes(callee.name.text)) return true;
+    }
+    if (ts.isIdentifier(callee) && callee.text === 'fetch') return true;
+  }
+  if (allowLookup && ts.isIdentifier(receiver)) {
+    return isPromiseTypedName(receiver.text, receiver);
+  }
+  return false;
+}
+
 function checkSwallowedErrors(sourceFile: SourceFile, file: string, isGenerated?: boolean): Finding[] {
   if (!swallowedErrorApplies(sourceFile, file, isGenerated)) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
-    if (!ts.isCatchClause(node)) return;
-    const kind = swallowKind(sourceFile, node);
-    if (!kind) return;
-    const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-    findings.push({
-      file,
-      line: position.line + 1,
-      column: position.character + 1,
-      ruleId: 'swallowed-error',
-      message:
-        (kind === 'empty'
-          ? 'This catch block is empty.'
-          : 'This catch block only logs the error and the code after it continues.') + advice,
-      ...(kind === 'logs' &&
-        parsesInput(node.parent.tryBlock) && {
-          contextualReason:
-            'The try block parses input, so the logged failure may just mean no valid value was supplied.',
-        }),
-    });
+    if (ts.isCatchClause(node)) {
+      const kind = swallowKind(sourceFile, node);
+      if (!kind) return;
+      const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+      findings.push({
+        file,
+        line: position.line + 1,
+        column: position.character + 1,
+        ruleId: 'swallowed-error',
+        message:
+          (kind === 'empty'
+            ? 'This catch block is empty.'
+            : 'This catch block only logs the error and the code after it continues.') + advice,
+        ...(kind === 'logs' &&
+          parsesInput(node.parent.tryBlock) && {
+            contextualReason:
+              'The try block parses input, so the logged failure may just mean no valid value was supplied.',
+          }),
+      });
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'catch' &&
+      node.arguments.length >= 1 &&
+      isPromiseReceiver(node.expression.expression)
+    ) {
+      const callback = node.arguments[0];
+      if ((!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) || !ts.isBlock(callback.body)) return;
+      if (hasComment(sourceFile, callback.body)) return;
+      const statements = callback.body.statements;
+      const kind = !statements.length
+        ? 'empty'
+        : statements.every(isLoggingCall) && !logExplainsFallback(statements)
+          ? 'logs'
+          : undefined;
+      if (!kind) return;
+      const position = sourceFile.getLineAndCharacterOfPosition(callback.getStart(sourceFile));
+      findings.push({
+        file,
+        line: position.line + 1,
+        column: position.character + 1,
+        ruleId: 'swallowed-error',
+        message:
+          (kind === 'empty' ? 'This catch callback is empty.' : 'This catch callback only logs the error.') + advice,
+      });
+    }
   });
   return findings;
 }

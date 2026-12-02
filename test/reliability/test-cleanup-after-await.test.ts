@@ -203,3 +203,50 @@ test('runs only in test files, test directories and end-to-end sources', () => {
   assert.deepEqual(findings(source, 'test/test-helpers.ts'), []);
   assert.deepEqual(findings(source, 'test/__fixtures__/suite.test.ts'), []);
 });
+
+test('computes Jest runner presence once per file while preserving runner, shadowed, and local registrar behavior', () => {
+  const repeated = Array.from({ length: 200 }, (_, index) => [
+    `test('case ${index}', async () => {`,
+    `  const child${index} = spawn('node');`,
+    `  afterEach(() => child${index}.kill());`,
+    '  await ready();',
+    `  child${index}.kill();`,
+    '});',
+  ])
+    .map((lines) => lines.join('\n'))
+    .join('\n');
+  assert.deepEqual(findings(spawnImport + repeated), []);
+
+  const buggyControl = [
+    "test('buggy', async () => {",
+    "  const buggyChild = spawn('node');",
+    '  await ready();',
+    '  buggyChild.kill();',
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    findings(spawnImport + repeated + '\n' + buggyControl).map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [[ruleId, 1 + 200 * 6 + 4, 3]],
+  );
+
+  const jestGlobal =
+    spawnImport +
+    "jest.useFakeTimers();\ntest('x', async () => { const child = spawn('node'); afterEach(() => child.kill()); await ready(); child.kill(); });";
+  assert.equal(findings(jestGlobal).length, 1);
+
+  const shadowedJest =
+    spawnImport +
+    "const jest = { useFakeTimers() {} };\ntest('x', async () => { const child = spawn('node'); afterEach(() => child.kill()); await ready(); child.kill(); });";
+  assert.deepEqual(findings(shadowedJest), []);
+
+  const localRegistrar =
+    spawnImport +
+    "const suite = { afterEach(fn: () => void) { return fn; } };\ntest('x', async () => { const child = spawn('node'); suite.afterEach(() => child.kill()); await ready(); child.kill(); });";
+  assert.deepEqual(findings(localRegistrar), []);
+});
+
+test('scans a deeply chained file for Jest usage without overflowing the call stack', () => {
+  const chain = Array.from({ length: 5000 }, () => '1').join(' + ');
+  const source = `${withAfterEach('')}\nconst total = ${chain};`;
+  assert.deepEqual(findings(source), []);
+});
