@@ -36,6 +36,44 @@ function listProjectFiles(cwd: string) {
   return splitNul(git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd));
 }
 
+function listBaselineFiles(base: string, cwd: string): Set<string> {
+  return new Set(splitNul(git(['ls-tree', '-r', '--name-only', '-z', base, '--', '.'], cwd)));
+}
+
+function mightUseTrpcAtBase(base: string, cwd: string): boolean {
+  // A proven factory traces to initTRPC from @trpc/server. Include escaped identifier spellings.
+  try {
+    git(
+      [
+        'grep',
+        '-q',
+        '-F',
+        '-e',
+        '@trpc/server',
+        '-e',
+        'initTRPC',
+        '-e',
+        '\\u',
+        base,
+        '--',
+        '*.ts',
+        ':(exclude,glob,icase)**/node_modules/**',
+      ],
+      cwd,
+    );
+    return true;
+  } catch (error) {
+    // grep exits 1 for no matches. A Git failure must not be treated as proof of absence.
+    return !(
+      error instanceof Error &&
+      'status' in error &&
+      error.status === 1 &&
+      'stderr' in error &&
+      error.stderr === ''
+    );
+  }
+}
+
 // The file's text at the base commit, or null when it did not exist there.
 function readAtBase(base: string, file: string, cwd: string) {
   try {
@@ -62,4 +100,13 @@ function insideNodeModules(file: string) {
   return file.split('/').includes('node_modules');
 }
 
-export { OpenApiSymlinkError, changedSince, insideNodeModules, listProjectFiles, readAtBase, readOpenApiAtBase };
+export {
+  OpenApiSymlinkError,
+  changedSince,
+  insideNodeModules,
+  listBaselineFiles,
+  listProjectFiles,
+  mightUseTrpcAtBase,
+  readAtBase,
+  readOpenApiAtBase,
+};

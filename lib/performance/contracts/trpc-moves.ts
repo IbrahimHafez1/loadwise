@@ -6,14 +6,14 @@ type RouterExport = { file: string; name: string };
 
 export function movedTrpcExports(
   deleted: readonly string[],
-  changed: readonly string[],
+  added: readonly string[],
   read: ReadSource,
   readModule: ModuleReader,
 ) {
   const removed = new Map<string, RouterExport | null>();
   for (const file of deleted) {
     const text = read('old', file);
-    if (text === null || !/router/i.test(text)) continue;
+    if (!text?.includes('export')) continue;
     for (const [name, signature] of trpcRouterSignatures(text, file, 'old', readModule)) {
       const identity = JSON.stringify([name, signature]);
       removed.set(identity, removed.has(identity) ? null : { file, name });
@@ -24,9 +24,9 @@ export function movedTrpcExports(
 
   // Existing routers or duplicate destinations cannot prove a move to a new file.
   const destinations = new Map<string, number>();
-  for (const file of changed) {
+  for (const file of added) {
     const text = read('new', file);
-    if (text === null || !/router/i.test(text) || read('old', file) !== null) continue;
+    if (!text?.includes('export')) continue;
     for (const [name, signature] of trpcRouterSignatures(text, file, 'new', readModule)) {
       const identity = JSON.stringify([name, signature]);
       if (removed.get(identity)) destinations.set(identity, (destinations.get(identity) ?? 0) + 1);

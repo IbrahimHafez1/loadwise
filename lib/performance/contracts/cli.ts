@@ -10,7 +10,9 @@ import {
   OpenApiSymlinkError,
   changedSince,
   insideNodeModules,
+  listBaselineFiles,
   listProjectFiles,
+  mightUseTrpcAtBase,
   readAtBase,
   readOpenApiAtBase,
 } from './git-files.js';
@@ -311,17 +313,24 @@ function controllerFindings(context: ContractContext, controllerFiles: string[])
   );
 }
 
-function readProjectFile(context: ContractContext, side: ContractSide, file: string): string | null {
+function excludedContractPath(file: string): boolean {
   const segments = file.toLowerCase().split('/');
-  if (path.win32.isAbsolute(file) || file.includes('\\') || segments[0] === '..' || segments.includes('.git'))
-    return null;
-  if (insideNodeModules(file)) return null;
+  return (
+    path.win32.isAbsolute(file) ||
+    file.includes('\\') ||
+    segments.includes('..') ||
+    segments.includes('.git') ||
+    segments.includes('node_modules')
+  );
+}
+
+function readProjectFile(context: ContractContext, side: ContractSide, file: string): string | null {
+  if (excludedContractPath(file)) return null;
   if (side === 'old') return readAtBase(context.base, file, context.cwd);
   try {
     const absolute = fs.realpathSync(path.join(context.cwd, file));
     const relative = path.relative(fs.realpathSync(context.cwd), absolute);
-    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
-      return null;
+    if (!relative || excludedContractPath(relative.split(path.sep).join('/'))) return null;
     return fs.statSync(absolute).isFile() ? fs.readFileSync(absolute, 'utf8') : null;
   } catch {
     return null;
@@ -355,7 +364,7 @@ function changedProtobufRpcs(
   return names;
 }
 
-function protobufFindings(context: ContractContext, files: string[], scanned: Set<string>) {
+function protobufFindings(context: ContractContext, files: string[], scanned: Set<string>, baseline: Set<string>) {
   const read = cacheContractReads((side, file) => readProjectFile(context, side, file));
   let incomplete = false;
   const skipped = new Set<string>();
@@ -367,9 +376,12 @@ function protobufFindings(context: ContractContext, files: string[], scanned: Se
   };
   const movedRpcs = changedProtobufRpcs(context, files, read, unavailable);
   const findings = files.flatMap((file) => {
-    if (skipped.has(file)) return [];
+    if (skipped.has(file) || !baseline.has(file)) return [];
     const oldText = read('old', file);
-    if (oldText === null) return [];
+    if (oldText === null) {
+      if (changedContractFile(context, file)) unavailable(file, 'Protobuf baseline source is unavailable.');
+      return [];
+    }
     const newText = context.deleted.has(file) ? '' : read('new', file);
     if (newText === null) {
       if (context.changed.has(file)) unavailable(file, 'Protobuf source is unavailable.');
@@ -413,27 +425,31 @@ function trpcModuleReader(read: ReturnType<typeof cacheContractReads>, dependenc
   };
 }
 
-function trpcFindings(context: ContractContext, files: string[], scanned: Set<string>) {
+function trpcFindings(context: ContractContext, files: string[], scanned: Set<string>, baseline: Set<string>) {
   // A shared router factory can be read from Git for multiple entry files.
   const read = cacheContractReads((side, file) => readProjectFile(context, side, file));
   const moved = movedTrpcExports(
     files.filter((file) => context.deleted.has(file)),
-    files.filter((file) => context.changed.has(file) && !context.deleted.has(file)),
+    files.filter((file) => context.changed.has(file) && !context.deleted.has(file) && !baseline.has(file)),
     read,
     trpcModuleReader(read),
   );
   let incomplete = false;
+  const unavailable = (file: string, reason: string) => {
+    incomplete = true;
+    console.error(terminalSafe(`${file}: ${reason}`));
+  };
   const findings = files.flatMap((file) => {
-    const deleted = context.deleted.has(file);
-    const newText = deleted ? '' : read('new', file);
-    if (newText !== null && !deleted && !context.changed.has(file) && !/router/i.test(newText)) return [];
+    if (!baseline.has(file)) return [];
     const oldText = read('old', file);
-    if (oldText === null || !/router/i.test(oldText)) return [];
+    if (oldText === null) {
+      if (changedContractFile(context, file)) unavailable(file, 'tRPC baseline source is unavailable.');
+      return [];
+    }
+    if (!oldText.includes('export')) return [];
+    const newText = context.deleted.has(file) ? '' : read('new', file);
     if (newText === null) {
-      if (context.changed.has(file)) {
-        incomplete = true;
-        console.error(terminalSafe(`${file}: tRPC router source is unavailable.`));
-      }
+      if (context.changed.has(file)) unavailable(file, 'tRPC router source is unavailable.');
       return [];
     }
     const dependencies = new Set([file]);
@@ -462,7 +478,7 @@ function checkContracts({
 }: CheckContractsInput): ContractsResult {
   const { base, changed, deleted } = changedSince(ref, cwd);
   const context: ContractContext = { cwd, base, changed, deleted, includesFile, forbidsUnknownInput: false };
-  const inScope = (file: string) => !insideNodeModules(file) && includesFile(file);
+  const inScope = (file: string) => !excludedContractPath(file) && includesFile(file);
   const documents = [...changed].filter((file) => inScope(file) && !openApiNames.has(path.posix.basename(file)));
   const projectFiles = changed.size || deleted.size ? new Set(listProjectFiles(cwd)) : new Set<string>();
   const openApi = openApiFindings(context, projectFiles, inScope);
@@ -478,8 +494,12 @@ function checkContracts({
       : [];
   const comparedFormats = new Set<string>();
   context.forbidsUnknownInput = controllers.length > 0 && projectForbidsUnknownInput(context, files);
-  const trpc = trpcFindings(context, byFormat('.ts'), comparedFormats);
-  const protobuf = protobufFindings(context, byFormat('.proto'), comparedFormats);
+  const tsFiles = byFormat('.ts');
+  const trpcFiles = tsFiles.length && mightUseTrpcAtBase(base, cwd) ? tsFiles : [];
+  const protobufFiles = byFormat('.proto');
+  const baseline = trpcFiles.length || protobufFiles.length ? listBaselineFiles(base, cwd) : new Set<string>();
+  const trpc = trpcFindings(context, trpcFiles, comparedFormats, baseline);
+  const protobuf = protobufFindings(context, protobufFiles, comparedFormats, baseline);
   const findings = [
     ...openApi.findings,
     ...documents.flatMap((file) => documentFindings(context, file)),

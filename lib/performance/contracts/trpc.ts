@@ -337,6 +337,7 @@ export function compareTrpc(
     if (!next && rename?.[0] === name) {
       const previousSignature = routerSignature(previous);
       const replacement = inventory({ scope: after, expression: rename[1] }, newLookup);
+      unavailable.forEach((reason) => incomplete.add(reason));
       if (previousSignature && previousSignature === routerSignature(replacement) && !unavailable.size) continue;
     }
     const unknownPaths = [...new Set([...previous.unknown, ...(next?.unknown ?? [])])];
