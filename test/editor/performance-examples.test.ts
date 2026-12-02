@@ -146,3 +146,14 @@ test('write diagnostics show a write and batch reads preserve an authorization f
     );
   }
 });
+
+test('native array operations have valid examples and review notes', () => {
+  for (const id of ['array-shift-in-fifo-drain', 'numeric-array-default-sort']) {
+    for (const language of ['javascript', 'typescript']) {
+      const example = exampleOf(id, language);
+      assert.equal(example.language, language, id);
+      assert.ok(example.note, id);
+      assert.deepEqual(parseDiagnostics(example.code, language), [], id);
+    }
+  }
+});
