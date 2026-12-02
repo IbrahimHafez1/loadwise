@@ -540,6 +540,6 @@ test('parallel source failure preserves verified API contract findings in reliab
   assert.equal(bothFailed.code, 2);
   const bothFailedJson = JSON.parse(bothFailed.stdout);
   assert.equal(bothFailedJson.performance, null);
-  assert.deepEqual(bothFailedJson.reliability, { findings: [] });
+  assert.deepEqual(bothFailedJson.reliability, { findings: [], incomplete: true });
   assert.equal(bothFailedJson._coverage?.reliability?.status, 'incomplete');
 });

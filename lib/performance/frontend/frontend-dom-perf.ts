@@ -41,6 +41,7 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
+import { proveBarrelSubpaths } from './barrel-subpaths.js';
 
 type LoopStatement = ForStatement | ForOfStatement | ForInStatement | WhileStatement;
 
@@ -403,11 +404,13 @@ function checkHeavyBarrelImport(node: ImportDeclaration, context: PerformanceRul
     return;
   const barrel = heavyBarrelOf(node.moduleSpecifier.text, clause);
   if (!barrel || !isClientModule(node.getSourceFile())) return;
+  const subpaths = proveBarrelSubpaths(node, context.program.getCompilerOptions());
   context.report(
     node,
     'frontend-barrel-heavy-import',
     `Importing the root of \`${node.moduleSpecifier.text}\` pulls a large module graph into the client bundle and defeats tree-shaking. ${barrel.advice}`,
     barrel.reason,
+    subpaths && { barrelPreview: { before: node.getText(), subpaths } },
   );
 }
 

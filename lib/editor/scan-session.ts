@@ -13,6 +13,7 @@ import { hasFileWithSuffix, markupSuffixes, polyglotSuffixes, sourceSuffixes } f
 import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
+import { createProjectCheckerReader } from './project-policy.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -27,6 +28,7 @@ export interface LoadwiseSettings {
   cli: string;
   severity: string;
   codeLens: boolean;
+  useProjectCheckers: boolean;
 }
 
 /** The last findings of one checker run. */
@@ -49,8 +51,8 @@ export interface ScanSessionOptions {
 }
 
 export interface ScanSession {
-  schedule(options?: { restart?: boolean; filesAddedOrRemoved?: boolean }): void;
-  scanNow(): Promise<void>;
+  schedule(options?: { restart?: boolean; filesAddedOrRemoved?: boolean; savedSource?: string }): void;
+  scanNow(ready?: () => boolean): Promise<boolean>;
   reports(): Iterable<CheckerReport>;
   isScanning(): boolean;
   /** The process id of the running incremental watcher, if any. */
@@ -256,11 +258,12 @@ function scanTasks(
 
 function createScanSession(options: ScanSessionOptions): ScanSession {
   const { root, name } = options;
+  const readProjectCheckers = createProjectCheckerReader(root);
   const disposed = new AbortController();
   const reports = new Map<string, CheckerReport>();
   let revision = 0;
   let scannedRevision = -1;
-  let running: Promise<void> | undefined;
+  let running: Promise<boolean> | undefined;
   let timer: NodeJS.Timeout | undefined;
   let activeScan: AbortController | undefined;
   let scanning = false;
@@ -269,6 +272,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   // Set when the watcher dies; full rescans take over until a config change restarts it.
   let watchUnavailable = false;
   let inputs: Promise<FolderInputs> | undefined;
+  const savedKinds = new Set<string>();
   let configless: ConfiglessInputs | undefined;
   // Scans finished in a terminal ask the editor to refresh through the shared signal folder.
   const refreshListener = listenForEditorRefresh(root, () => schedule({ filesAddedOrRemoved: true }));
@@ -354,24 +358,46 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       task.markupOnly ? findings.filter(({ file }) => file !== undefined && isMarkupFile(file)) : findings,
     );
   }
+  function clearScan(): void {
+    stopWatch();
+    for (const id of reports.keys()) clear(id);
+  }
+  async function selectedCheckers(settings: LoadwiseSettings, scanSignal: AbortSignal): Promise<string[] | undefined> {
+    if (!settings.useProjectCheckers) return undefined;
+    try {
+      return await readProjectCheckers(scanSignal);
+    } catch (error) {
+      if (scanSignal.aborted || disposed.signal.aborted) return;
+      clearScan();
+      throw error;
+    }
+  }
   async function scan(version: number, scanSignal: AbortSignal): Promise<void> {
     const restart = restartRequested;
     restartRequested = false;
     if (restart) watchUnavailable = false;
     const settings = options.settings();
-    if (!settings.enabled) {
-      stopWatch();
-      for (const id of reports.keys()) clear(id);
-      return;
-    }
+    if (!settings.enabled) return clearScan();
+    const selected = await selectedCheckers(settings, scanSignal);
+    if (scanSignal.aborted || disposed.signal.aborted) return;
     const target = await sourceTarget(settings.project);
-    const watching = Boolean(target?.watchable) && !watchUnavailable;
+    if (scanSignal.aborted || disposed.signal.aborted) return;
+    // The incremental watcher always runs all three source checks together.
+    const watchCheckers = ['perf', 'rel', 'a11y'];
+    const watching =
+      Boolean(target?.watchable) &&
+      !watchUnavailable &&
+      (!selected || watchCheckers.every((checker) => selected.includes(checker)));
     if (!watching) stopWatch();
     inputs ??= probeInputs();
     const tasks = scanTasks(target, watching, await inputs, configless);
     const script = settings.cli || options.defaultCli;
     for (const task of tasks) {
       if (disposed.signal.aborted || version !== revision) return;
+      if (task.args && selected && !selected.includes(task.args[0])) {
+        clear(task.id);
+        continue;
+      }
       try {
         await runTask(task, script, restart, scanSignal);
       } catch (error) {
@@ -398,21 +424,35 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       options.onStatus();
     }
   }
-  function start(): Promise<void> {
+  function start(ready?: () => boolean): Promise<boolean> {
     clearTimeout(timer);
-    // A stale scan is aborted by schedule(); wait for it to wind down, then scan the newest state
-    // once.
-    const previous = running;
-    const current: Promise<void> = (previous ?? Promise.resolve()).then(runScan).finally(() => {
-      if (running === current) running = undefined;
-    });
+    // After the cancelled scan winds down, a newer settings request may still be pending.
+    const current = (running ?? Promise.resolve())
+      .then(async () => {
+        if (ready && !ready()) return false;
+        await runScan();
+        return true;
+      })
+      .finally(() => {
+        if (running === current) running = undefined;
+      });
     running = current;
     return current;
   }
-  function schedule({ restart = false, filesAddedOrRemoved = false } = {}): void {
+  // A client without filesystem watching may send only a save when a new input kind appears.
+  function firstSaveOfKind(filename: string | undefined): boolean {
+    if (!filename) return false;
+    const suffix = path.extname(filename).slice(1).toLowerCase();
+    const kind = sourceSuffixes.has(suffix) || markupSuffixes.has(suffix) ? suffix : 'infrastructure';
+    if (savedKinds.has(kind)) return false;
+    savedKinds.add(kind);
+    return true;
+  }
+  function schedule({ restart = false, filesAddedOrRemoved = false, savedSource = '' } = {}): void {
     if (disposed.signal.aborted) return;
     restartRequested ||= restart;
-    if (restart || filesAddedOrRemoved) {
+    if (restart || filesAddedOrRemoved) savedKinds.clear();
+    if (restart || filesAddedOrRemoved || firstSaveOfKind(savedSource)) {
       inputs = undefined;
       configless = undefined;
     }
@@ -426,9 +466,9 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   }
   return {
     schedule,
-    scanNow() {
+    scanNow(ready) {
       schedule({ restart: true });
-      return start();
+      return start(ready);
     },
     reports: () => reports.values(),
     isScanning: () => scanning || Boolean(perfWatch?.pending),
@@ -443,4 +483,4 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   };
 }
 
-export { createScanSession };
+export { createScanSession, explicitProject };

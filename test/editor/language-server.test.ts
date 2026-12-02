@@ -106,15 +106,20 @@ async function startServer(
     clientCapabilities = capabilities,
     legacyRoot = false,
     nodeArgs,
+    configuration = () => [null],
+    registerCapability,
   }: {
     initializationOptions?: unknown;
     clientCapabilities?: object;
     legacyRoot?: boolean;
     nodeArgs?: readonly string[];
+    configuration?: (params: unknown) => unknown;
+    registerCapability?: () => unknown;
   } = {},
 ): Promise<LspClient> {
   const client = startLspClient(workspace.root, undefined, nodeArgs);
-  client.onRequest('workspace/configuration', () => [null]);
+  client.onRequest('workspace/configuration', configuration);
+  if (registerCapability) client.onRequest('client/registerCapability', registerCapability);
   client.onRequest('workspace/applyEdit', () => ({ applied: true }));
   context.after(async () => {
     // The server must exit before its folder is removed, because Windows refuses to delete a folder in use.
@@ -238,6 +243,91 @@ test('a client supplying only rootPath receives diagnostics without workspace ca
   await until(() => client.diagnostics.get(fileUri(workspace, 'orders.ts'))?.length === 4, 'legacy diagnostics');
 });
 
+test('opt-in scan policy uses each editor folder configuration and clears disabled checker diagnostics', async (context) => {
+  const base = temporaryBase();
+  const files = { 'orders.ts': ordersText, 'tsconfig.json': '{}' };
+  const policy = 'loadwise.config.json';
+  const performance = createWorkspace(base, 'performance', { ...files, [policy]: '{"checkers":["perf"]}' });
+  const security = createWorkspace(base, 'security', { ...files, [policy]: '{"checkers":["sec"]}' });
+  for (const folder of [performance, security]) {
+    seedOrders(folder);
+    writeReport(folder, 'perf.json', [fixed(1, 'one();', 'ONE();')]);
+  }
+  const client = await startServer(context, performance, {
+    initializationOptions: { loadwise: { cli: performance.cli, useProjectCheckers: true } },
+  });
+  const diagnostics = (folder: Workspace) => codes(client.diagnostics.get(fileUri(folder, 'orders.ts')));
+  await until(() => diagnostics(performance).length > 0, 'first editor scan');
+  client.notify('workspace/didChangeWorkspaceFolders', {
+    event: { added: [{ uri: security.uri, name: 'security' }], removed: [] },
+  });
+  await until(() => diagnostics(security).includes('pg-dynamic-query-text'), 'second editor scan');
+  assert.deepEqual(diagnostics(performance), ['array-repeated-membership']);
+  assert.deepEqual(diagnostics(security), ['pg-dynamic-query-text']);
+  assert.doesNotMatch(runLog(performance), /(?:--watch|^sec |^rel |^a11y |^maint )/m);
+  assert.doesNotMatch(runLog(security), /^(?:perf|rel|a11y|maint) /m);
+
+  fs.writeFileSync(path.join(performance.root, policy), '{"checkers":["sec"]}');
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(performance, policy), type: 2 }],
+  });
+  await until(() => diagnostics(performance).join() === 'pg-dynamic-query-text', 'updated editor scan');
+  assert.deepEqual(diagnostics(security), ['pg-dynamic-query-text']);
+});
+
+test('an invalid opted-in project policy retires diagnostics and their watcher until the policy recovers', async (context) => {
+  const policy = 'loadwise.config.json';
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    [policy]: '{"checkers":["perf","rel","a11y"]}',
+  });
+  seedOrders(workspace);
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: workspace.cli, useProjectCheckers: true } },
+  });
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 3, 'initial watcher diagnostics');
+  const watcher = Number(fs.readFileSync(path.join(workspace.reports, 'watch.pid'), 'utf8'));
+  assert.ok(isRunning(watcher));
+
+  fs.writeFileSync(path.join(workspace.root, policy), '{');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, languageId: 'typescript', version: 1, text: ordersText },
+  });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  await until(() => !isRunning(watcher), 'the stale watcher to stop');
+  await until(() => client.diagnostics.get(uri)?.length === 0, 'the stale diagnostics to clear');
+  assert.ok(client.logs().some((line) => line.includes(policy)));
+
+  fs.writeFileSync(path.join(workspace.root, policy), '{"checkers":["sec"]}');
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, policy), type: 2 }] });
+  await until(() => codes(client.diagnostics.get(uri)).join() === 'pg-dynamic-query-text', 'the recovered policy');
+  assert.equal(runLog(workspace).match(/--watch/g)?.length, 1);
+});
+
+test('an oversized opted-in policy is reported and clears its folder diagnostics', async (context) => {
+  const policy = 'loadwise.config.json';
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    [policy]: '{"checkers":["sec"]}',
+  });
+  seedOrders(workspace);
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: workspace.cli, useProjectCheckers: true } },
+  });
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => codes(client.diagnostics.get(uri)).join() === 'pg-dynamic-query-text', 'the initial policy');
+  fs.appendFileSync(path.join(workspace.root, policy), ' '.repeat(256 * 1024));
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, policy), type: 2 }] });
+  await until(() => client.diagnostics.get(uri)?.length === 0, 'oversized policy diagnostics to clear');
+  await until(
+    () => client.logs().some((line) => line.includes(policy) && line.includes('256 KiB')),
+    'the size warning',
+  );
+});
+
 test('diagnostics carry the checker, rule link, severity and related locations, with progress and logs', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',
@@ -307,6 +397,98 @@ test('diagnostics carry the checker, rule link, severity and related locations, 
   assert.ok(client.notifications.some(({ params }) => /"begin"/.test(JSON.stringify(params))));
   assert.ok(client.logs().some((line) => /loadwise perf — watching tsconfig\.json incrementally/.test(line)));
   assert.ok(client.logs().some((line) => /loadwise sec — 1 finding\(s\)/.test(line)));
+});
+
+for (const relativePatternSupport of [false, true]) {
+  test(`custom project files track setting changes and folder removal (relative patterns: ${relativePatternSupport})`, async (context) => {
+    const workspace = createWorkspace(temporaryBase(), 'shop', {
+      'config/compiler.json': '{}',
+      'config/compiler[2].json': '{}',
+      'orders.ts': ordersText,
+    });
+    const client = await startServer(context, workspace, {
+      initializationOptions: { cli: workspace.cli, project: 'config/compiler.json' },
+      clientCapabilities: {
+        workspace: {
+          ...capabilities.workspace,
+          didChangeWatchedFiles: { dynamicRegistration: true, relativePatternSupport },
+        },
+      },
+    });
+    function subscription(pattern: string) {
+      const globPattern = relativePatternSupport ? { baseUri: workspace.uri, pattern } : '**/' + pattern;
+      return client.serverRequests
+        .filter(({ method }) => method === 'client/registerCapability')
+        .flatMap(({ params }) => list(record(params).registrations).map(record))
+        .findLast(
+          (entry) => JSON.stringify(record(entry.registerOptions).watchers) === JSON.stringify([{ globPattern }]),
+        );
+    }
+    const unregistered = (id: unknown) =>
+      client.serverRequests.some(
+        ({ method, params }) => method === 'client/unregisterCapability' && JSON.stringify(params).includes(String(id)),
+      );
+    const original = await until(() => subscription('config/compiler.json'), 'custom configuration registration');
+    client.notify('workspace/didChangeConfiguration', {
+      settings: { loadwise: { cli: workspace.cli, project: 'config/compiler[2].json' } },
+    });
+    const replacement = await until(() => subscription('config/compiler[[]2[]].json'), 'replacement registration');
+    await until(() => unregistered(original.id), 'old config unregistered');
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [], removed: [{ uri: workspace.uri, name: 'shop' }] },
+    });
+    await until(() => unregistered(replacement.id), 'removed folder unregistered');
+
+    const acknowledgement = Promise.withResolvers<null>();
+    if (relativePatternSupport) client.onRequest('client/registerCapability', () => acknowledgement.promise);
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [{ uri: workspace.uri, name: 'shop' }], removed: [] },
+    });
+    const renewed = await until(() => {
+      const entry = subscription('config/compiler[[]2[]].json');
+      return entry?.id !== replacement.id ? entry : undefined;
+    }, 're-added folder registration');
+    await client.request('shutdown');
+    acknowledgement.resolve(null);
+    await until(() => unregistered(renewed.id), 'shutdown unregistered custom watch');
+    client.notify('exit');
+    await client.exited;
+  });
+}
+
+test('acknowledging a replacement project watch recovers edits made before it was active', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'config/compiler.json': '{}',
+    'orders.ts': ordersText,
+  });
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'deep-nesting')]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => codes(client.diagnostics.get(uri)).includes('deep-nesting'), 'the initial report');
+  const acknowledgement = Promise.withResolvers<null>();
+  let requested = false;
+  client.onRequest('client/registerCapability', (params) => {
+    if (!JSON.stringify(params).includes('config/compiler.json')) return null;
+    requested = true;
+    return acknowledgement.promise;
+  });
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'deep-control-flow')]);
+  client.notify('workspace/didChangeConfiguration', {
+    settings: { loadwise: { cli: workspace.cli, project: 'config/compiler.json' } },
+  });
+  await until(() => requested, 'replacement project watch registration');
+  await until(
+    () => codes(client.diagnostics.get(uri)).includes('deep-control-flow'),
+    'the first report for the new setting',
+  );
+  fs.writeFileSync(path.join(workspace.root, 'config/compiler.json'), '{ "compilerOptions": { "strict": true } }');
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'long-parameter-list')]);
+  acknowledgement.resolve(null);
+  await until(
+    () => codes(client.diagnostics.get(uri)).includes('long-parameter-list'),
+    'the report after watch acknowledgement',
+  );
 });
 
 test('hover, code actions, fix-all, code lenses and the apply command edit only the original lines', async (context) => {
@@ -496,6 +678,41 @@ test('dismissing persists to .loadwise/dismissed.json, hides the diagnostic, and
   await client.request('workspace/executeCommand', { command: 'loadwise.restoreDismissed', arguments: [] });
   await until(() => client.diagnostics.get(uri)?.length === 4, 'restore all');
 });
+
+test(
+  'explicit rescan reloads external dismissals and rule settings in clients without file watchers',
+  { timeout: 120_000 },
+  async (context) => {
+    const base = temporaryBase();
+    const source = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
+    const folders = ['first', 'second'].map((name) =>
+      createWorkspace(base, name, { 'tsconfig.json': JSON.stringify({ files: ['slow.ts'] }), 'slow.ts': source }),
+    );
+    const client = await startServer(context, folders[0], {
+      initializationOptions: {},
+      clientCapabilities: { workspace: { workspaceFolders: true } },
+    });
+    const rule = 'array-repeated-membership';
+    const visible = (index: number) => codes(client.diagnostics.get(fileUri(folders[index], 'slow.ts'))).includes(rule);
+    await until(() => visible(0), 'first findings', 60_000);
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [{ name: 'second', uri: folders[1].uri }], removed: [] },
+    });
+    await until(() => visible(1), 'second findings', 60_000);
+    const dismissal = path.join(folders[0].root, '.loadwise/dismissed.json');
+    fs.mkdirSync(path.dirname(dismissal), { recursive: true });
+    fs.writeFileSync(dismissal, JSON.stringify([{ file: 'slow.ts', ruleId: rule }]));
+    const config = path.join(folders[1].root, 'loadwise.config.json');
+    fs.writeFileSync(config, JSON.stringify({ rules: { [rule]: 'off' } }));
+    const scan = () => client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    await scan();
+    await until(() => !visible(0) && !visible(1), 'external additions reflected', 60_000);
+    fs.unlinkSync(dismissal);
+    fs.unlinkSync(config);
+    await scan();
+    await until(() => visible(0) && visible(1), 'external removals reflected', 60_000);
+  },
+);
 
 test('showDismissed pages beyond ten entries so any individual dismissal can be restored', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
@@ -737,6 +954,59 @@ test('alternate configuration casing restarts the watcher on case-insensitive fi
   }
 });
 
+test('an exited performance watcher falls back to full scans and restarts after a config change', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  const signal = path.join(workspace.reports, 'watch-exit.txt');
+  fs.writeFileSync(signal, '');
+  // Poll the marker value so an early write cannot be missed during fixture startup.
+  fs.appendFileSync(
+    workspace.cli,
+    `if (rest.includes('--watch')) setInterval(() => {
+      if (fs.readFileSync(${JSON.stringify(signal)}, 'utf8') === 'exit') process.exit(7);
+    }, 50);`,
+  );
+  const finding = (ruleId: string) => ({ file: 'orders.ts', ruleId, line: 1, column: 1, message: ruleId });
+  writeReport(workspace, 'watch.json', [finding('array-repeated-membership')]);
+  writeReport(workspace, 'perf.json', [finding('array-repeated-find')]);
+  const client = await startServer(context, workspace);
+  const ordersUri = fileUri(workspace, 'orders.ts');
+  const diagnostic = () => codes(client.diagnostics.get(ordersUri)).join();
+  const watchRuns = () => runLog(workspace).match(/--watch/g)?.length ?? 0;
+  const watcherPid = () => Number(fs.readFileSync(path.join(workspace.reports, 'watch.pid'), 'utf8'));
+  await until(() => diagnostic() === 'array-repeated-membership', 'initial watcher diagnostics');
+  const failedPid = watcherPid();
+
+  fs.writeFileSync(signal, 'exit');
+  await until(() => diagnostic() === 'array-repeated-find', 'fallback diagnostics after the watcher exits');
+  assert.ok(client.logs().some((log) => log.includes('Falling back to full rescans')));
+  assert.equal(isRunning(failedPid), false);
+  assert.equal(watchRuns(), 1);
+
+  writeReport(workspace, 'perf.json', [finding('filter-for-existence')]);
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: ordersUri, type: 2 }] });
+  await until(() => diagnostic() === 'filter-for-existence', 'another full scan on a source change');
+  assert.equal(watchRuns(), 1);
+
+  fs.writeFileSync(signal, '');
+  writeReport(workspace, 'watch.json', [finding('offset-limit-pagination')]);
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(workspace, 'tsconfig.json'), type: 2 }],
+  });
+  await until(() => diagnostic() === 'offset-limit-pagination', 'fresh watcher diagnostics after the config change');
+  const healthyPid = watcherPid();
+  assert.notEqual(healthyPid, failedPid);
+  assert.equal(watchRuns(), 2);
+  assert.ok(isRunning(healthyPid));
+
+  const fallbacks = () => client.logs().filter((log) => log.includes('Falling back to full rescans')).length;
+  await client.request('shutdown');
+  client.notify('exit');
+  await client.exited;
+  await until(() => !isRunning(healthyPid), 'the intentionally stopped watcher to exit');
+  assert.equal(watchRuns(), 2);
+  assert.equal(fallbacks(), 1);
+});
+
 function runLog(workspace: Workspace): string {
   try {
     return fs.readFileSync(path.join(workspace.reports, 'runs.log'), 'utf8');
@@ -787,6 +1057,39 @@ test('a terminal scan refresh picks up a template the editor never reported', as
     () => codes(client.diagnostics.get(fileUri(workspace, 'index.html'))).join() === 'img-alt',
     'the template',
   );
+});
+
+test('saving the first Python file discovers its checker without a filesystem watch event', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'orders.ts': ordersText });
+  writeReport(workspace, 'maint.json', [finding('orders.ts', 'deep-nesting')]);
+  const walks = path.join(workspace.reports, 'walks.txt');
+  const probe = path.join(workspace.base, 'log-walks.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+    const fs = require('node:fs');
+    const readdir = fs.promises.readdir;
+    fs.promises.readdir = function(directory, ...args) {
+      if (directory === ${JSON.stringify(workspace.root)}) fs.appendFileSync(${JSON.stringify(walks)}, 'walk\\n');
+      return readdir.call(this, directory, ...args);
+    };`,
+  );
+  const client = await startServer(context, workspace, { clientCapabilities: {}, nodeArgs: ['--require', probe] });
+  await until(() => client.diagnostics.get(fileUri(workspace, 'orders.ts'))?.length === 1, 'cached TypeScript inputs');
+  assert.doesNotMatch(runLog(workspace), /polyglot/);
+  const uri = fileUri(workspace, 'orders.py');
+  const source = 'print(42)\n';
+  fs.writeFileSync(path.join(workspace.root, 'orders.py'), source);
+  writeReport(workspace, 'perf-polyglot.json', [finding('orders.py', 'python-fixed-regex-in-loop')]);
+  client.notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'python', text: source } });
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  await until(() => codes(client.diagnostics.get(uri)).includes('python-fixed-regex-in-loop'), 'Python report on save');
+  const walksBefore = fs.readFileSync(walks, 'utf8');
+  assert.ok(walksBefore.length > 0);
+  writeReport(workspace, 'perf-polyglot.json', []);
+  client.notify('textDocument/didSave', { textDocument: { uri } });
+  await until(() => client.diagnostics.get(uri)?.length === 0, 'subsequent save');
+  assert.equal(fs.readFileSync(walks, 'utf8'), walksBefore);
 });
 
 test('a folder without a config is scanned the way loadwise check scans it', async (context) => {
@@ -896,7 +1199,7 @@ test('adding or removing a nested folder applies or drops its dismissals on the 
 test('nested folder severity overrides parent-reported findings for its files and reverts on removal', async (context) => {
   const { client, nested, uri, otherUri } = await startNestedFolders(context);
   await until(() => firstSeverity(client.diagnostics.get(uri)) === 2, 'initial parent warning on nested file');
-  assert.equal(firstSeverity(client.diagnostics.get(otherUri)), 2);
+  await until(() => firstSeverity(client.diagnostics.get(otherUri)) === 2, 'initial warning on the parent-owned file');
   let childSeverity = 'hint';
   client.onRequest('workspace/configuration', (params) => {
     const [item] = list(record(params).items).map(record);
@@ -942,28 +1245,174 @@ test('a refused multi-file edit without a failure index warns that earlier chang
   assert.match(String(record(warning?.params).message), /may have kept changes/);
 });
 
+test('manual scans reach a ready folder while an earlier folder still awaits settings', async (context) => {
+  const base = temporaryBase();
+  const files = { 'tsconfig.json': '{}', 'orders.ts': ordersText };
+  const pending = createWorkspace(base, 'pending', files);
+  const ready = createWorkspace(base, 'ready', files);
+  seedOrders(ready);
+  const settings = Promise.withResolvers<unknown>();
+  const client = await startServer(context, pending, {
+    configuration: (params) => {
+      const [item] = list(record(params).items).map(record);
+      return item.scopeUri === pending.uri ? settings.promise : [null];
+    },
+  });
+  const uri = fileUri(ready, 'orders.ts');
+  let scan: Promise<unknown> | undefined;
+  try {
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [{ uri: ready.uri, name: 'ready' }], removed: [] },
+    });
+    await until(() => client.diagnostics.get(uri)?.length === 4, 'the ready folder to scan');
+    writeReport(ready, 'sec.json', []);
+    scan = client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    await until(() => client.diagnostics.get(uri)?.length === 3, 'manual rescan of the ready folder', 3_000);
+    assert.equal(runLog(pending), '');
+  } finally {
+    settings.resolve([{ enabled: false }]);
+    await scan;
+  }
+});
+
+test('palette commands reach initial folders before watcher registration returns', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    '.loadwise/dismissed.json': JSON.stringify([{ file: 'orders.ts', ruleId: 'pg-dynamic-query-text' }]),
+  });
+  seedOrders(workspace);
+  const registration = Promise.withResolvers<unknown>();
+  const client = await startServer(context, workspace, { registerCapability: () => registration.promise });
+  try {
+    await until(
+      () => client.serverRequests.some(({ method }) => method === 'client/registerCapability'),
+      'watcher registration',
+    );
+    await client.request('workspace/executeCommand', { command: 'loadwise.showDismissed', arguments: [] });
+    assert.ok(
+      client.serverRequests.some(
+        ({ method, params }) =>
+          method === 'window/showMessageRequest' && JSON.stringify(params).includes('pg-dynamic-query-text'),
+      ),
+    );
+    await client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    assert.match(runLog(workspace), /--watch/);
+  } finally {
+    registration.resolve(null);
+  }
+});
+
+test('manual scans wait for initial folder settings', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  const settings = Promise.withResolvers<unknown>();
+  const client = await startServer(context, workspace, { configuration: () => settings.promise });
+  try {
+    await until(
+      () => client.serverRequests.some(({ method }) => method === 'workspace/configuration'),
+      'folder settings',
+    );
+    const scan = client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    const finished = await within(
+      scan.then(() => true),
+      500,
+    );
+    settings.resolve([{ enabled: false }]);
+    await scan;
+    assert.equal(finished, undefined);
+    assert.equal(fs.existsSync(path.join(workspace.reports, 'runs.log')), false);
+  } finally {
+    settings.resolve([null]);
+  }
+});
+
+for (const obsoleteWhen of ['superseded', 'removed'] as const) {
+  test(`manual scans stop waiting when pending folder settings are ${obsoleteWhen}`, async (context) => {
+    const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+    const initialSettings = Promise.withResolvers<unknown>();
+    const latestSettings = [{ enabled: false }];
+    let settingsRequests = 0;
+    const client = await startServer(context, workspace, {
+      configuration: () => (++settingsRequests === 1 ? initialSettings.promise : latestSettings),
+    });
+    await until(() => settingsRequests === 1, 'initial folder settings');
+    const scan = client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    try {
+      await client.request('textDocument/codeLens', { textDocument: { uri: fileUri(workspace, 'orders.ts') } });
+      if (obsoleteWhen === 'superseded') {
+        client.notify('workspace/didChangeConfiguration', { settings: null });
+        await until(() => settingsRequests === 2, 'replacement folder settings');
+      } else {
+        client.notify('workspace/didChangeWorkspaceFolders', {
+          event: { added: [], removed: [{ uri: workspace.uri, name: 'shop' }] },
+        });
+      }
+      const finished = await within(
+        scan.then(() => true),
+        2_000,
+      );
+      assert.equal(finished, true, 'the scan finished while the obsolete settings response was still pending');
+      assert.equal(runLog(workspace), '');
+    } finally {
+      initialSettings.resolve(latestSettings);
+      await scan.catch(() => {});
+    }
+  });
+}
+
+test('a dismissal menu cannot restore entries in a removed folder', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  seedOrders(workspace);
+  const stored = path.join(workspace.root, '.loadwise', 'dismissed.json');
+  const dismissal = JSON.stringify([{ file: 'orders.ts', ruleId: 'pg-dynamic-query-text' }]);
+  fs.mkdirSync(path.dirname(stored), { recursive: true });
+  fs.writeFileSync(stored, dismissal);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 3, 'initial dismissal');
+  client.onRequest('window/showMessageRequest', async (params) => {
+    const actions = list(record(params).actions);
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [], removed: [{ uri: workspace.uri, name: 'shop' }] },
+    });
+    await until(() => client.diagnostics.get(uri)?.length === 0, 'diagnostics cleared on removal');
+    return actions[0];
+  });
+  await client.request('workspace/executeCommand', { command: 'loadwise.showDismissed', arguments: [] });
+  assert.equal(fs.readFileSync(stored, 'utf8'), dismissal);
+});
+
 test('a late answer to an older settings request does not overwrite newer settings', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   seedOrders(workspace);
   const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  const severities = () => (client.diagnostics.get(uri) ?? []).map((item) => record(item).severity);
+  await until(() => severities().length === 4, 'initial diagnostics');
+
+  const olderSettings = Promise.withResolvers<unknown>();
   let requests = 0;
-  client.onRequest('workspace/configuration', () => {
-    requests++;
-    if (requests === 1) {
-      client.notify('workspace/didChangeConfiguration', { settings: null });
-      return new Promise((resolve) => setTimeout(() => resolve([{ severity: 'error', cli: workspace.cli }]), 500));
-    }
-    return [{ severity: 'hint', cli: workspace.cli }];
-  });
-  client.notify('workspace/didChangeConfiguration', { settings: null });
-  const severities = () =>
-    (client.diagnostics.get(fileUri(workspace, 'orders.ts')) ?? []).map((item) => record(item).severity);
-  await until(() => requests === 2 && severities().length === 4 && severities().every((level) => level === 4), 'hint');
-  await new Promise((resolve) => setTimeout(resolve, 800));
-  assert.ok(
-    severities().every((level) => level === 4),
-    'the older answer arrived later and was dropped',
+  client.onRequest('workspace/configuration', () =>
+    ++requests === 1 ? olderSettings.promise : [{ severity: 'hint', cli: workspace.cli }],
   );
+  const refreshes = () => client.serverRequests.filter(({ method }) => method === 'workspace/codeLens/refresh').length;
+  try {
+    client.notify('workspace/didChangeConfiguration', { settings: null });
+    await until(() => requests === 1, 'older settings request');
+    const beforeNewer = refreshes();
+    client.notify('workspace/didChangeConfiguration', { settings: null });
+    await until(
+      () => requests === 2 && severities().join() === '4,4,4,4' && refreshes() > beforeNewer,
+      'newer hint settings',
+    );
+
+    const before = refreshes();
+    olderSettings.resolve([{ severity: 'error', cli: workspace.cli }]);
+    await until(() => refreshes() > before, 'the older settings response to be processed');
+    assert.deepEqual(severities(), [4, 4, 4, 4]);
+  } finally {
+    olderSettings.resolve([null]);
+  }
 });
 
 test('a severity change republishes without restarting the watcher; a project change restarts it', async (context) => {
@@ -988,6 +1437,98 @@ test('a severity change republishes without restarting the watcher; a project ch
     settings: { loadwise: { cli: workspace.cli, severity: 'hint', project: 'tsconfig.json' } },
   });
   await until(() => watchRuns() === 2, 'a new watcher for the new project setting');
+});
+
+test('opening and closing an unrelated tab skips the 100 files with findings', async (context) => {
+  const names = Array.from({ length: 100 }, (_, index) => 'tracked-' + index + '.ts');
+  const files = Object.fromEntries(names.map((name) => [name, ordersText]));
+  const workspace = createWorkspace(temporaryBase(), 'shop', { ...files, 'tsconfig.json': '{}', 'extra.ts': '' });
+  writeReport(
+    workspace,
+    'watch.json',
+    names.map((file) => ({ ...fixed(1, 'one();', 'ONE();'), file })),
+  );
+  const probe = path.join(workspace.base, 'count.cjs');
+  const reads = path.join(workspace.base, 'reads.log');
+  fs.writeFileSync(reads, '');
+  fs.writeFileSync(
+    probe,
+    `const fs = require('node:fs'),path=require('node:path'), read=fs.readFileSync;
+    fs.readFileSync = (name,...rest) => {
+      if (typeof name==='string' && path.basename(name).startsWith('tracked-')) fs.appendFileSync(${JSON.stringify(reads)},path.basename(name)+'\\n');
+      return read(name,...rest);
+    };`,
+  );
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probe] });
+  await until(
+    () =>
+      client.logs().some((line) => line.includes('loadwise sec')) &&
+      names.every((file) => client.diagnostics.get(fileUri(workspace, file))?.length === 1),
+    'initial scans',
+  );
+  fs.writeFileSync(reads, '');
+  const before = client.notifications.length;
+  const uri = fileUri(workspace, 'extra.ts');
+  client.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'typescript', version: 1, text: '' } });
+  client.notify('textDocument/didClose', { textDocument: { uri } });
+  await client.request('textDocument/hover', { textDocument: { uri }, position: { line: 0, character: 0 } });
+  assert.equal(fs.readFileSync(reads, 'utf8'), '');
+  assert.equal(
+    client.notifications.slice(before).filter((item) => item.method === 'textDocument/publishDiagnostics').length,
+    0,
+  );
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(workspace, 'tsconfig.json'), type: 2 }],
+  });
+  await until(
+    () => new Set(fs.readFileSync(reads, 'utf8').trim().split('\n')).size === names.length,
+    'a full folder refresh to read every finding',
+  );
+});
+
+test('an all-folder severity change sends one lens refresh for the final combined view', async (context) => {
+  const base = temporaryBase();
+  const folders = ['first', 'second', 'third'].map((name) =>
+    createWorkspace(base, name, { 'orders.ts': ordersText, 'tsconfig.json': '{}' }),
+  );
+  folders.forEach(seedOrders);
+  const client = await startServer(context, folders[0], {
+    initializationOptions: { cli: folders[0].cli },
+    clientCapabilities: { ...capabilities, workspace: { ...capabilities.workspace, configuration: false } },
+  });
+  await until(() => client.diagnostics.get(fileUri(folders[0], 'orders.ts'))?.length === 4, 'first scan');
+  client.notify('workspace/didChangeWorkspaceFolders', {
+    event: {
+      added: folders.slice(1).map((folder) => ({ uri: folder.uri, name: path.basename(folder.root) })),
+      removed: [],
+    },
+  });
+  await until(
+    () => folders.every((folder) => client.diagnostics.get(fileUri(folder, 'orders.ts'))?.length === 4),
+    'all scans',
+  );
+  const refreshes = () => client.serverRequests.filter((item) => item.method === 'workspace/codeLens/refresh').length;
+  const before = refreshes();
+  client.notify('workspace/didChangeConfiguration', {
+    settings: { loadwise: { cli: folders[0].cli, severity: 'hint' } },
+  });
+  await until(
+    () =>
+      folders.every((folder) =>
+        client.diagnostics.get(fileUri(folder, 'orders.ts'))?.every((item) => record(item).severity === 4),
+      ) && refreshes() > before,
+    'combined hint severities',
+  );
+  assert.equal(refreshes() - before, 1);
+  const beforeRemoval = refreshes();
+  client.notify('workspace/didChangeWorkspaceFolders', {
+    event: { added: [], removed: [{ uri: folders[2].uri, name: 'third' }] },
+  });
+  await until(
+    () => client.diagnostics.get(fileUri(folders[2], 'orders.ts'))?.length === 0 && refreshes() > beforeRemoval,
+    'removed diagnostics cleared',
+  );
+  assert.equal(refreshes() - beforeRemoval, 1);
 });
 
 test('only reads an opened text file from disk once a finding needs it', async (context) => {

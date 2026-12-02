@@ -70,6 +70,7 @@
           "cors-origin-regex-unanchored",
           "count-then-page-serial",
           "crlf-unsafe-line-split",
+          "csharp-binaryformatter-request-deserialization",
           "data-access-boundary",
           "database-error-in-response",
           "db-duplicate-index",
@@ -136,6 +137,7 @@
           "insecure-random-for-secret",
           "interval-not-cleared",
           "invalid-typeof-comparison",
+          "java-objectinputstream-request-deserialization",
           "json-parse-unguarded",
           "json-roundtrip-clone",
           "json-stringify-in-loop",
@@ -230,9 +232,11 @@
           "promise-combinator-serial-await",
           "promise-return-escapes-catch",
           "prototype-pollution",
+          "python-interactive-debugger",
           "query-mutates-state",
           "query-runner-not-released",
           "queue-add-in-loop",
+          "raw-content-disposition-filename",
           "react-async-effect-callback",
           "react-component-defined-in-component",
           "react-context-value-recreated",
@@ -254,6 +258,7 @@
           "regex-from-input",
           "repeated-workbook-decode",
           "request-number-unvalidated",
+          "request-selected-executable",
           "retry-without-backoff",
           "return-in-finally",
           "return-newline",
@@ -307,6 +312,7 @@
           "vue-v-html-unsanitized",
           "vue-watch-missing-cleanup",
           "weak-password-hash",
+          "webhook-body-without-verification",
           "webhook-missing-idempotency-check",
           "whole-payload-in-memory",
           "xml-external-entities",
@@ -486,7 +492,8 @@
                   "properties": {
                     "minCost": {
                       "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 31
                     }
                   },
                   "additionalProperties": false
@@ -497,7 +504,7 @@
             }
           ]
         },
-        "graphql-query-depth-unbounded": {
+        "duplicate-implementation": {
           "oneOf": [
             {
               "enum": ["off", "warn", "error"]
@@ -511,36 +518,10 @@
                 "options": {
                   "type": "object",
                   "properties": {
-                    "maxDepth": {
+                    "minNodes": {
                       "type": "integer",
-                      "minimum": 1
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "required": ["level"],
-              "additionalProperties": false
-            }
-          ]
-        },
-        "graphql-batching-unbounded": {
-          "oneOf": [
-            {
-              "enum": ["off", "warn", "error"]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "level": {
-                  "enum": ["off", "warn", "error"]
-                },
-                "options": {
-                  "type": "object",
-                  "properties": {
-                    "maxBatchSize": {
-                      "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 8192
                     }
                   },
                   "additionalProperties": false
@@ -668,6 +649,7 @@
                 "cors-origin-regex-unanchored",
                 "count-then-page-serial",
                 "crlf-unsafe-line-split",
+                "csharp-binaryformatter-request-deserialization",
                 "data-access-boundary",
                 "database-error-in-response",
                 "db-duplicate-index",
@@ -734,6 +716,7 @@
                 "insecure-random-for-secret",
                 "interval-not-cleared",
                 "invalid-typeof-comparison",
+                "java-objectinputstream-request-deserialization",
                 "json-parse-unguarded",
                 "json-roundtrip-clone",
                 "json-stringify-in-loop",
@@ -828,9 +811,11 @@
                 "promise-combinator-serial-await",
                 "promise-return-escapes-catch",
                 "prototype-pollution",
+                "python-interactive-debugger",
                 "query-mutates-state",
                 "query-runner-not-released",
                 "queue-add-in-loop",
+                "raw-content-disposition-filename",
                 "react-async-effect-callback",
                 "react-component-defined-in-component",
                 "react-context-value-recreated",
@@ -852,6 +837,7 @@
                 "regex-from-input",
                 "repeated-workbook-decode",
                 "request-number-unvalidated",
+                "request-selected-executable",
                 "retry-without-backoff",
                 "return-in-finally",
                 "return-newline",
@@ -905,6 +891,7 @@
                 "vue-v-html-unsanitized",
                 "vue-watch-missing-cleanup",
                 "weak-password-hash",
+                "webhook-body-without-verification",
                 "webhook-missing-idempotency-check",
                 "whole-payload-in-memory",
                 "xml-external-entities",
@@ -1084,7 +1071,8 @@
                         "properties": {
                           "minCost": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 31
                           }
                         },
                         "additionalProperties": false
@@ -1095,7 +1083,7 @@
                   }
                 ]
               },
-              "graphql-query-depth-unbounded": {
+              "duplicate-implementation": {
                 "oneOf": [
                   {
                     "enum": ["off", "warn", "error"]
@@ -1109,36 +1097,10 @@
                       "options": {
                         "type": "object",
                         "properties": {
-                          "maxDepth": {
+                          "minNodes": {
                             "type": "integer",
-                            "minimum": 1
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": ["level"],
-                    "additionalProperties": false
-                  }
-                ]
-              },
-              "graphql-batching-unbounded": {
-                "oneOf": [
-                  {
-                    "enum": ["off", "warn", "error"]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "level": {
-                        "enum": ["off", "warn", "error"]
-                      },
-                      "options": {
-                        "type": "object",
-                        "properties": {
-                          "maxBatchSize": {
-                            "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 8192
                           }
                         },
                         "additionalProperties": false

@@ -156,10 +156,12 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 ## Polyglot source checks
 
-`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs` and `.rs` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs the reliability patterns on the same files. Language-specific aliases and wrappers can fall outside a pattern.
+`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs`, `.rs`, `.rb` and `.php` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs its reliability patterns for Python, Go, Java, C# and Rust. Language-specific aliases and wrappers can fall outside a pattern.
 
 {/* loadwise:rules:start checker=performance group=polyglot-source-checks */}
 
+- [`csharp-ef-count-materialized`](/rules/performance/csharp-ef-count-materialized) (medium): An EF Core DbSet is materialized solely to count its rows.
+- [`csharp-ef-query-in-loop`](/rules/performance/csharp-ef-query-in-loop) (medium): An EF Core DbSet query executes for each loop key.
 - [`csharp-fixed-regex-in-loop`](/rules/performance/csharp-fixed-regex-in-loop) (medium): A C# Regex with a fixed pattern is constructed inside a loop.
 - [`csharp-string-concat-in-loop`](/rules/performance/csharp-string-concat-in-loop) (medium): String concatenation in a C# loop allocates repeatedly; use StringBuilder.
 - [`go-fixed-regexp-in-loop`](/rules/performance/go-fixed-regexp-in-loop) (medium): A Go regexp with a fixed pattern is compiled inside a loop.
@@ -168,12 +170,14 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 - [`java-fixed-regex-in-loop`](/rules/performance/java-fixed-regex-in-loop) (medium): A Java Pattern with a fixed pattern is compiled inside a loop.
 - [`java-jdbc-query-in-loop`](/rules/performance/java-jdbc-query-in-loop) (high): A JDBC query executes inside a Java loop instead of batching.
 - [`java-string-concat-in-loop`](/rules/performance/java-string-concat-in-loop) (medium): String concatenation in a Java loop allocates repeatedly; use StringBuilder.
+- [`php-eloquent-query-in-loop`](/rules/performance/php-eloquent-query-in-loop) (medium): An Eloquent key lookup runs for each PHP foreach item.
 - [`python-blocking-sleep-in-async`](/rules/performance/python-blocking-sleep-in-async) (high): A blocking time.sleep call runs inside a Python async def function.
 - [`python-copy-growing-list`](/rules/performance/python-copy-growing-list) (medium): A Python loop rebuilds a growing list with items = items + \[value\].
 - [`python-fixed-regex-in-loop`](/rules/performance/python-fixed-regex-in-loop) (low): A Python loop compiles a fixed pattern with re.compile on every iteration.
 - [`python-n-plus-one-orm-loop`](/rules/performance/python-n-plus-one-orm-loop) (high): An ORM query executes inside a Python loop instead of using eager loading or batching.
 - [`python-sync-requests-in-async`](/rules/performance/python-sync-requests-in-async) (high): A blocking requests HTTP call runs inside a Python async def function.
 - [`python-unbounded-comprehension`](/rules/performance/python-unbounded-comprehension) (medium): A Python list comprehension materializes an unbounded collection in memory.
+- [`ruby-active-record-query-in-loop`](/rules/performance/ruby-active-record-query-in-loop) (medium): A Ruby loop performs one Active Record lookup per item.
 - [`rust-clone-in-loop`](/rules/performance/rust-clone-in-loop) (low): Cloning values inside a Rust loop adds avoidable heap allocations.
 - [`rust-fixed-regex-in-loop`](/rules/performance/rust-fixed-regex-in-loop) (medium): A Rust Regex with a fixed pattern is compiled inside a loop.
 - [`rust-format-in-loop`](/rules/performance/rust-format-in-loop) (low): Calling format! inside a Rust loop allocates a new String on every iteration.

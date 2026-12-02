@@ -28,6 +28,8 @@ const unignorableRules = [
   'mongo-collection-scan',
   'mongo-disk-sort',
   'mongo-deep-skip',
+  'csharp-ef-count-materialized',
+  'csharp-ef-query-in-loop',
   'csharp-fixed-regex-in-loop',
   'go-fixed-regexp-in-loop',
   'java-fixed-regex-in-loop',
@@ -43,6 +45,8 @@ const unignorableRules = [
   'java-string-concat-in-loop',
   'java-jdbc-query-in-loop',
   'csharp-string-concat-in-loop',
+  'php-eloquent-query-in-loop',
+  'ruby-active-record-query-in-loop',
   'rust-clone-in-loop',
   'rust-format-in-loop',
 ];

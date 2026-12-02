@@ -227,7 +227,7 @@ test('independent dismissal writers preserve unrelated entries when add and remo
   await store.add(entry('original'));
   // The store reads the resolved path; on macOS the temp directory is a symlink (/var -> /private/var).
   const filename = fs.realpathSync(path.join(root, dismissalsPath));
-  const read = fs.readFileSync;
+  const open = fs.openSync;
   let competitor: 'add' | 'remove' | undefined;
   const concurrent = (operation: string) =>
     spawnSync(
@@ -248,15 +248,14 @@ test('independent dismissal writers preserve unrelated entries when add and remo
       ],
       { encoding: 'utf8', windowsHide: true },
     );
-  context.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
-    const content = read(...args);
+  context.mock.method(fs, 'openSync', (...args: Parameters<typeof open>) => {
     if (args[0] === filename && competitor) {
       const second = concurrent(competitor);
       competitor = undefined;
       assert.equal(second.status, 1, second.stderr);
       assert.match(second.stderr, /Retry after the other editor finishes/);
     }
-    return content;
+    return open(...args);
   });
   for (const operation of ['add', 'remove'] as const) {
     competitor = operation;
@@ -296,6 +295,23 @@ test('a reload of a broken dismissal file keeps the dismissals already shown', a
   fs.writeFileSync(path.join(root, dismissalsPath), '{');
   dismissals.reload();
   assert.equal(dismissals.has(entry), true);
+});
+
+test('a directory at the dismissal path is reported and leaves the shown dismissals unchanged', async (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const stored = path.join(root, dismissalsPath);
+  const messages: string[] = [];
+  const dismissals = createDismissals(root, { onProblem: (message) => messages.push(message) });
+  const entry = { file: path.join(root, 'a.ts'), ruleId: 'x' };
+  await dismissals.add(entry);
+  fs.unlinkSync(stored);
+  fs.mkdirSync(stored);
+
+  dismissals.reload();
+  assert.match(messages.join(), /dismissed\.json .* must be a regular file/);
+  assert.equal(dismissals.has(entry), true);
+  await assert.rejects(dismissals.remove([entry]), /must be a regular file.*left unchanged/);
+  assert.equal(fs.statSync(stored).isDirectory(), true);
 });
 
 test('a failed dismissal write leaves the shown dismissals unchanged', async (context) => {
@@ -369,6 +385,46 @@ test('a fix whose own changes touch the same lines is refused', (context) => {
   const fix: WorkspaceFix = { changes: [change('ONE();'), change('UNO();')], note: undefined, requiresReview: false };
   assert.match(String(fixEdit(fix, diskWorkspace()).error), /same lines twice/);
   assert.equal(fixAllEdit([fix], diskWorkspace()).applied, 0);
+});
+
+test('fix all combines only compatible import additions and keeps each statement fix atomic', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const filename = path.join(root, 'orders.ts');
+  const sourceImport = "import { x } from './pkg';";
+  const names = (bindings: string) => 'import { ' + bindings + " } from './pkg';";
+  fs.writeFileSync(filename, [sourceImport, 'one();', 'two();'].join('\n'));
+  const fix = (afterImport: string, line: number, before: string, after: string): WorkspaceFix => ({
+    changes: [
+      { filename, file: 'orders.ts', line: 1, before: sourceImport, after: afterImport },
+      { filename, file: 'orders.ts', line, before, after },
+    ],
+    note: undefined,
+    requiresReview: false,
+  });
+  const first = fix(names('x, a'), 2, 'one();', 'a();');
+  const second = fix(names('x, b'), 3, 'two();', 'b();');
+  const combined = fixAllEdit([first, second], diskWorkspace());
+  assert.equal(combined.applied, 2);
+  const changes = combined.edit.documentChanges ?? [];
+  assert.equal(changes.length, 1);
+  assert.ok('edits' in changes[0]);
+  assert.deepEqual(
+    changes[0].edits.map((edit) => 'newText' in edit && edit.newText),
+    [names('x, a, b'), 'a();', 'b();'],
+  );
+  for (const conflict of [
+    fix(names('x, b as a'), 3, 'two();', 'other();'),
+    fix(names('b'), 3, 'two();', 'other();'),
+    fix("import { x, b } from './other';", 3, 'two();', 'other();'),
+    fix(names('x, b'), 2, 'one();', 'other();'),
+  ]) {
+    const result = fixAllEdit([first, conflict], diskWorkspace());
+    assert.equal(result.applied, 1);
+    assert.equal(result.skipped, 1);
+    assert.deepEqual(result.edit, fixEdit(first, diskWorkspace()).edit);
+  }
+  fs.writeFileSync(filename, [names('renamed'), 'one();', 'two();'].join('\n'));
+  assert.equal(fixAllEdit([first, second], diskWorkspace()).applied, 0);
 });
 
 test('new files come before the edits of existing ones, and their missing folders are listed', (context) => {

@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A raw pointer is dereferenced in an `unsafe` block.
+A raw pointer is dereferenced in an `unsafe` block. The rule recognizes explicit raw-pointer casts and simple local or parameter bindings with known raw-pointer types. Ordinary Rust references stay quiet.
 
 ## How to review or fix
 

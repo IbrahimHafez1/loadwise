@@ -24,7 +24,7 @@ export const checkOptions = {
 
 export const crashReportOption = '--report-crashes';
 
-const recognizedCommands = new Set([
+export const recognizedCommands = new Set([
   'check',
   'perf',
   'rel',
@@ -37,6 +37,7 @@ const recognizedCommands = new Set([
   'lsp',
   'editor',
   'agent',
+  'completion',
   '--version',
   '-v',
   '--help',

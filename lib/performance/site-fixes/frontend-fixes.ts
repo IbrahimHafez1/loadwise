@@ -10,6 +10,8 @@ import {
   addProperty,
 } from './helpers.js';
 import { listenerCapture } from '../frontend/effect-cleanup.js';
+import { defaultSubpathPackages } from '../frontend/barrel-subpaths.js';
+import { isRecord } from '../../shared/system/is-record.js';
 import type {
   CallExpression,
   ConstructorDeclaration,
@@ -532,28 +534,53 @@ function angularSubscribeCleanupFix({ node, sourceFile }: SiteFixInput): FixResu
   };
 }
 
-const SUBPATH_BARREL_PACKAGES = new Set(['lodash', 'lodash-es', 'date-fns']);
-
-function barrelHeavyImportFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
+function barrelHeavyImportFix({ node, sourceFile, finding }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile) return;
   const decl = ancestor(node, ts.isImportDeclaration);
   if (!decl || !ts.isStringLiteral(decl.moduleSpecifier)) return;
   const pkg = decl.moduleSpecifier.text;
-  if (!SUBPATH_BARREL_PACKAGES.has(pkg)) return;
   const named = decl.importClause?.namedBindings;
-  if (!named || !ts.isNamedImports(named) || named.elements.length !== 1 || decl.importClause?.name) return;
-  const [spec] = named.elements;
-  if (decl.importClause?.isTypeOnly || spec.isTypeOnly) return;
-  const imported = (spec.propertyName ?? spec.name).text;
-  const local = spec.name.text;
-  const dateFnsSpecifier = imported === local ? local : `${imported} as ${local}`;
-  const replacement =
-    pkg === 'date-fns'
-      ? `import { ${dateFnsSpecifier} } from '${pkg}/${imported}';`
-      : `import ${local} from '${pkg}/${imported}';`;
+  if (
+    !named ||
+    !ts.isNamedImports(named) ||
+    decl.importClause?.name ||
+    decl.importClause?.isTypeOnly ||
+    decl.attributes
+  )
+    return;
+  const evidence = finding.barrelPreview;
+  const original = decl.getText(sourceFile);
+  if (!isRecord(evidence) || evidence.before !== original || !isRecord(evidence.subpaths)) return;
+  const comments: string[] = [];
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, original);
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+    if (token !== ts.SyntaxKind.SingleLineCommentTrivia && token !== ts.SyntaxKind.MultiLineCommentTrivia) continue;
+    const comment = scanner.getTokenText();
+    if (/@ts-|eslint|prettier-ignore|biome-ignore|webpack|vite-ignore/.test(comment)) return;
+    comments.push(comment);
+  }
+  const quote = decl.moduleSpecifier.getText(sourceFile)[0];
+  const imports: string[] = [];
+  for (const spec of named.elements) {
+    const imported = (spec.propertyName ?? spec.name).text;
+    const local = spec.name.getText(sourceFile);
+    const namedImport = spec.propertyName ? `${spec.propertyName.getText(sourceFile)} as ${local}` : local;
+    if (spec.isTypeOnly) {
+      imports.push(`import type { ${namedImport} } from ${quote}${pkg}${quote};`);
+      continue;
+    }
+    const destination = evidence.subpaths[imported];
+    if (destination !== `${pkg}/${imported}` && destination !== `${pkg}/${imported}.js`) return;
+    const binding = defaultSubpathPackages.has(pkg) ? local : `{ ${namedImport} }`;
+    imports.push(`import ${binding} from ${quote}${destination}${quote};`);
+  }
+  const offset = decl.getStart(sourceFile);
+  const prefix = sourceFile.text.slice(sourceFile.text.lastIndexOf('\n', offset - 1) + 1, offset);
+  const indent = /^\s*$/.test(prefix) ? prefix : '';
   return {
-    edits: [replaceNode(decl, replacement)],
-    note: `Rewrites barrel import from \`${pkg}\` to subpath \`${pkg}/${imported}\`.`,
+    edits: [replaceNode(decl, [...comments, ...imports].join('\n' + indent))],
+    note: 'The project resolves every subpath to the same export. Review the import change in the client build.',
+    requiresReview: true,
   };
 }
 

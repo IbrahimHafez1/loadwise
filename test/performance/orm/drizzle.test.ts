@@ -10,6 +10,7 @@ function fixtures(dialect: string): Record<string, string> {
 import {Relations} from './query-builders/query';
 export class Database {
   readonly query: { users: Relations };
+  execute(statement: unknown): Promise<unknown[]>;
   select(): {from(table: string): Query};
   update(table: string): {set(fields: object): Query};
   insert(table: string): {values(fields: object): Query};
@@ -27,8 +28,70 @@ export class Database {
 export class PreparedQuery { execute(): Promise<unknown[]> }`,
     [root + '/query-builders/query.d.ts']: `import {Query} from './select';
 export class Relations {findFirst(options: object): Query; findMany(options: object): Query;}`,
+    'node_modules/drizzle-orm/sql/sql.d.ts':
+      'export declare function sql(parts: TemplateStringsArray, ...values: unknown[]): unknown;',
   };
 }
+
+test('Drizzle raw SELECT execution uses existing repeated-query controls', () => {
+  const source = `import { Database } from 'drizzle-orm/pg-core/db';
+    import { sql } from 'drizzle-orm/sql/sql';
+    declare const database: Database;
+    declare const unrelated: { execute(statement: unknown): Promise<unknown[]> };
+    export async function loop(ids: number[]) {
+      for (const id of ids) await database.execute(sql\`select id from events where id = \${id}\`);
+      for (const id of ids) await database.execute(sql\`update events set done = true where id = \${id}\`);
+      for (const id of ids) await unrelated.execute(sql\`select id from events where id = \${id}\`);
+      for (const id of ids) { const read = sql\`select id from events where id = \${id}\`; }
+      await database.execute(sql\`select id from events where id = any(\${ids})\`);
+      for (const id of ids) { const lazy = database.execute(sql\`select id from events where id = \${id}\`); }
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const batch = ids.slice(offset, offset + 100);
+        await database.execute(sql\`select id from events where id = any(\${batch})\`);
+        await database.execute(sql\`select \${batch} from events where id = \${ids[offset]}\`);
+      }
+    }`;
+  const findings = lint(source, fixtures('pg-core')).filter(({ ruleId }) => ruleId === 'drizzle-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [6, 15],
+  );
+});
+
+test('Drizzle eager MySQL raw SELECT executes even when its result is ignored', () => {
+  const source = `import { Database } from 'drizzle-orm/mysql-core/db';
+    import { sql } from 'drizzle-orm/sql/sql';
+    declare const database: Database;
+    export function loop(ids: number[]) {
+      for (const id of ids) database.execute(sql\`select id from events where id = \${id}\`);
+    }`;
+  const findings = lint(source, fixtures('mysql-core')).filter(({ ruleId }) => ruleId === 'drizzle-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5],
+  );
+});
+
+test('unbounded Drizzle relational lists are reported only for a returned findMany', () => {
+  const files = {
+    ...fixtures('pg-core'),
+    'node_modules/@nestjs/common/index.d.ts': 'export declare function Get(path?: string): MethodDecorator;',
+  };
+  const source = `import { Get } from '@nestjs/common';
+    import { Database } from 'drizzle-orm/pg-core/db';
+    declare const database: Database;
+    export class Routes {
+      @Get('all') all() { return database.query.users.findMany({}); }
+      @Get('page') page() { return database.query.users.findMany({ limit: 20 }); }
+      @Get('one') one() { return database.query.users.findFirst({}); }
+      background() { return database.query.users.findMany({}); }
+    }`;
+  const findings = lint(source, files).filter(({ ruleId }) => ruleId === 'unbounded-list-query');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5],
+  );
+});
 
 test('a new program at the same path can introduce Drizzle through a re-export', () => {
   const source =
