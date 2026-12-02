@@ -60,10 +60,11 @@ function afterColumns(tokens: Token[], start: number): number | undefined {
   }
 }
 
-function sqliteCreate(tokens: Token[], index: number): StatementFields | undefined {
+function sqliteCreate(tokens: Token[], index: number, temporary = false): StatementFields | undefined {
   const createIfAbsent = keyword(tokens, index, 'IF', 'NOT', 'EXISTS');
   const target = relation(tokens, index + (createIfAbsent ? 3 : 0));
   if (!target) return;
+  if (temporary && target.tableSchema && target.tableSchema.toLowerCase() !== 'temp') return;
   const end = afterColumns(tokens, target.next);
   if (end === undefined || end === target.next + 2) return;
   const tail = tokens
@@ -78,7 +79,7 @@ function sqliteCreate(tokens: Token[], index: number): StatementFields | undefin
   return {
     kind: 'create-table',
     table: target.table,
-    tableSchema: target.tableSchema,
+    tableSchema: temporary ? 'temp' : target.tableSchema,
     createIfAbsent,
     sqliteMayDiscardRows,
   };
@@ -151,6 +152,9 @@ function sqliteIndex(tokens: Token[], index: number): StatementFields | undefine
 
 function statement(tokens: Token[]): StatementFields | undefined {
   if (keyword(tokens, 0, 'CREATE', 'TABLE')) return sqliteCreate(tokens, 2);
+  if (keyword(tokens, 0, 'CREATE', 'TEMP', 'TABLE') || keyword(tokens, 0, 'CREATE', 'TEMPORARY', 'TABLE')) {
+    return sqliteCreate(tokens, 3, true);
+  }
   if (keyword(tokens, 0, 'DROP', 'TABLE')) {
     const target = relation(tokens, keyword(tokens, 2, 'IF', 'EXISTS') ? 4 : 2);
     return target?.next === tokens.length

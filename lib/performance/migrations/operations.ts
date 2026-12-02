@@ -114,6 +114,36 @@ function compactSql(text: string | null | undefined): string {
   return singleLine.length > COMPACT_SQL_LENGTH ? singleLine.slice(0, COMPACT_SQL_LENGTH - 3) + '...' : singleLine;
 }
 
+function tableSchemaForOperation(
+  operation: MigrationOperation,
+  dialect: MigrationDialect,
+  temporaryTables: ReadonlySet<string | null>,
+): string | undefined {
+  if (dialect !== 'sqlite' || operation.tableSchema !== undefined) return operation.tableSchema;
+  // SQLite looks in temp first for unqualified references. An unqualified CREATE targets main.
+  if (operation.kind === 'create-table') return 'main';
+  return temporaryTables.has(tableKey(operation.table, dialect, 'temp')) ? 'temp' : 'main';
+}
+
+function trackSqliteTable(
+  dialect: MigrationDialect,
+  operation: MigrationOperation,
+  key: string | null,
+  renamedKey: string | null,
+  { createdTables, temporaryTables }: { createdTables: Set<string | null>; temporaryTables: Set<string | null> },
+): void {
+  if (dialect !== 'sqlite') return;
+  if (operation.kind === 'drop-table') {
+    createdTables.delete(key);
+    temporaryTables.delete(key);
+  }
+  // IF NOT EXISTS establishes that a temporary table is present, but it might predate this unit.
+  if (operation.kind === 'create-table' && key && key === tableKey(operation.table, 'sqlite', 'temp')) {
+    temporaryTables.add(key);
+  }
+  if (renamedKey && temporaryTables.delete(key)) temporaryTables.add(renamedKey);
+}
+
 // Fills the per-unit context the rules rely on: transaction state and tables created or emptied
 // earlier in the unit.
 function annotateUnit(
@@ -123,19 +153,26 @@ function annotateUnit(
   let createdTables = new Set<string | null>();
   const emptiedTables = new Set<string | null>();
   let renamedIntoTables = new Set<string | null>();
-  let sqliteTransactionStart: { created: Set<string | null>; renamed: Set<string | null> } | undefined;
+  let temporaryTables = new Set<string | null>();
+  let sqliteTransactionStart:
+    { created: Set<string | null>; renamed: Set<string | null>; temporary: Set<string | null> } | undefined;
   const savepoints: Savepoint[] = [];
   let explicitTransaction = false;
   for (const operation of operations) {
     if (operation.kind === 'transaction-begin') {
       if (dialect === 'sqlite' && !explicitTransaction) {
-        sqliteTransactionStart = { created: new Set(createdTables), renamed: new Set(renamedIntoTables) };
+        sqliteTransactionStart = {
+          created: new Set(createdTables),
+          renamed: new Set(renamedIntoTables),
+          temporary: new Set(temporaryTables),
+        };
       }
       explicitTransaction = true;
     } else if (operation.kind === 'transaction-end') {
       if (operation.transactionRollback && sqliteTransactionStart) {
         createdTables = sqliteTransactionStart.created;
         renamedIntoTables = sqliteTransactionStart.renamed;
+        temporaryTables = sqliteTransactionStart.temporary;
       }
       sqliteTransactionStart = undefined;
       explicitTransaction = Boolean(operation.transactionChain);
@@ -145,40 +182,23 @@ function annotateUnit(
     applySavepoint(operation, savepoints, emptiedTables);
     operation.inTransaction = Boolean(inTransaction || explicitTransaction || operation.explicitTransaction);
     if (operation.changesSearchPath) forgetUnqualifiedTables(createdTables, emptiedTables, renamedIntoTables);
-    // SQLite looks in temp first for unqualified references. An unqualified CREATE targets main.
-    const schema =
-      dialect === 'sqlite' &&
-      operation.tableSchema === undefined &&
-      operation.kind !== 'create-table' &&
-      createdTables.has(tableKey(operation.table, dialect, 'temp'))
-        ? 'temp'
-        : operation.tableSchema;
+    const schema = tableSchemaForOperation(operation, dialect, temporaryTables);
     const key = tableKey(operation.table, dialect, schema);
-    const implicitMainKey =
-      dialect === 'sqlite' && schema && key === tableKey(operation.table, dialect, 'main')
-        ? tableKey(operation.table, dialect)
-        : null;
     const renamedKey = operation.kind === 'rename-table' ? tableKey(operation.newName, dialect, schema) : null;
     if (operation.kind === 'create-table' && key && !operation.createIfAbsent) createdTables.add(key);
-    operation.createdInSameUnit =
-      key !== null && (createdTables.has(key) || (implicitMainKey !== null && createdTables.has(implicitMainKey)));
+    operation.createdInSameUnit = createdTables.has(key);
     operation.emptiedInSameUnit = key !== null && emptiedTables.has(key);
     if (operation.kind === 'drop-index') operation.emptiedTables = new Set(emptiedTables);
     // A name that only exists because this unit renamed a table into it is unknown to running app
     // versions.
     operation.renamedInSameUnit = key !== null && renamedIntoTables.has(key);
     if (renamedKey) {
-      createdTables.delete(key);
-      if (operation.createdInSameUnit) createdTables.add(renamedKey);
+      if (createdTables.delete(key)) createdTables.add(renamedKey);
       if (emptiedTables.delete(key)) emptiedTables.add(renamedKey);
       renamedIntoTables.add(renamedKey);
       renamedIntoTables.delete(key);
     }
-    if (dialect === 'sqlite' && (operation.kind === 'drop-table' || operation.kind === 'rename-table')) {
-      if (operation.kind === 'drop-table') createdTables.delete(key);
-      if (implicitMainKey !== null) createdTables.delete(implicitMainKey);
-      if (schema === undefined) createdTables.delete(tableKey(operation.table, dialect, 'main'));
-    }
+    trackSqliteTable(dialect, operation, key, renamedKey, { createdTables, temporaryTables });
     // Inside a transaction the TRUNCATE lock is held, so the table stays empty for the rest of the
     // unit.
     if (operation.kind === 'truncate' && key && operation.inTransaction) emptiedTables.add(key);

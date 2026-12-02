@@ -176,6 +176,8 @@ describe('loadwise rel migrations', () => {
         'DROP TABLE temp.scoped;',
         'DROP TABLE attached.scoped;',
         'DROP TABLE main.scoped;',
+        'CREATE TABLE main.reverse (id INTEGER);',
+        'DROP TABLE reverse;',
       ].join('\n'),
     );
     const result = migrations(root, '--dialect', 'sqlite', '--json', 'schemas.sql');
@@ -207,6 +209,32 @@ describe('loadwise rel migrations', () => {
     const result = migrations(root, '--dialect', 'sqlite', '--json', 'shadow.sql');
     assert.equal(result.code, 0, result.stdout || result.stderr);
     assert.deepEqual(JSON.parse(result.stdout).findings, []);
+  });
+
+  test('SQLite tracks temp shadows without treating conditional creates as new tables', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-conditional-temp-');
+    write(
+      root,
+      'conditional.sql',
+      [
+        'CREATE TABLE main.scratch (id INTEGER);',
+        'CREATE TEMP TABLE IF NOT EXISTS scratch (id INTEGER);',
+        'BEGIN;',
+        'DROP TABLE scratch;',
+        'ROLLBACK;',
+        'DROP TABLE scratch;',
+        'DROP TABLE scratch;',
+        'CREATE TEMPORARY TABLE temporary (id INTEGER);',
+        'DROP TABLE temporary;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'conditional.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, ruleId }) => [line, ruleId]),
+      [[6, 'migration-breaking-drop']],
+    );
   });
 
   test('SQLite restores table identities on rollback and keeps changes after commit', (context) => {
