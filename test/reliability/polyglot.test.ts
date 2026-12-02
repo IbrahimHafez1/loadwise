@@ -258,10 +258,19 @@ import java.util.Date;
 class DedicatedDates {
   private static final Object LOCK = new Object();
   private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  static final String LABEL = SHARED.format(new Date(0));
   String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
   java.util.Date parse(String text) throws Exception {
     synchronized (LOCK) { return SHARED.parse(text); }
   }
+}`,
+    'DeferredDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class DeferredDates {
+  private static final Object LOCK = new Object();
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  @Deprecated static final java.util.function.Supplier<String> LATER = () -> SHARED.format(new Date(0));
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
 }`,
     'MixedDates.java': `import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -295,6 +304,8 @@ class ShadowedLock {
   const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
   assert.deepEqual(findings, [
     'AliasDates.java:7:java-shared-date-format',
+    'DeferredDates.java:6:java-shared-date-format',
+    'DeferredDates.java:7:java-shared-date-format',
     'MixedDates.java:7:java-shared-date-format',
     'MixedDates.java:8:java-shared-date-format',
     'MixedDates.java:9:java-shared-date-format',
@@ -310,19 +321,22 @@ test('Java distinguishes direct date formatter initialization from deferred exec
 import java.util.Date;
 class InitialDates {
   private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
-  static final String LABEL = SHARED.format(new Date(0));
+  @Deprecated static final String LABEL = SHARED.format(new Date(0));
   static final String BLOCK_LABEL;
   static { BLOCK_LABEL = SHARED.format(new Date(0)); }
-  static final java.util.function.Supplier<String> LATER = () -> SHARED.format(new Date(0));
+  @Deprecated static final java.util.function.Supplier<String> LATER = () -> SHARED.format(new Date(0));
   static final java.util.function.Supplier<String> LATER_ANONYMOUS = new java.util.function.Supplier<String>() {
     public String get() { return SHARED.format(new Date(0)); }
   };
+  @Label("static") final String instanceLabel = SHARED.format(new Date(0));
+  @interface Label { String value(); }
 }`,
   });
   const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
   assert.deepEqual(findings, [
     'InitialDates.java:8:java-shared-date-format',
     'InitialDates.java:10:java-shared-date-format',
+    'InitialDates.java:12:java-shared-date-format',
   ]);
 });
 

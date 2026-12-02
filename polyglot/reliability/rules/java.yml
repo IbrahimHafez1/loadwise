@@ -8,6 +8,18 @@ utils:
     any:
       - kind: class_body
       - kind: lambda_expression
+  static-field:
+    kind: field_declaration
+    has:
+      kind: modifiers
+      # The modifier token is a direct child, while annotation arguments are nested.
+      has: { regex: '^static$' }
+  during-static-initialization:
+    inside:
+      stopBy: { matches: synchronous-scope-boundary }
+      any:
+        - kind: static_initializer
+        - matches: static-field
   private-static-final-field:
     kind: field_declaration
     has:
@@ -99,7 +111,9 @@ utils:
                           - matches: dedicated-field-name
                           - all:
                               - matches: formatter-receiver
-                              - matches: under-dedicated-monitor
+                              - any:
+                                  - matches: under-dedicated-monitor
+                                  - matches: during-static-initialization
 rule:
   all:
     - any:
@@ -113,9 +127,8 @@ rule:
           - has:
               kind: class_body
               has:
-                kind: field_declaration
                 all:
-                  - has: { kind: modifiers, regex: '\bstatic\b' }
+                  - matches: static-field
                   - has: { field: type, regex: '^SimpleDateFormat$' }
                   - has:
                       kind: variable_declarator
@@ -141,15 +154,7 @@ rule:
                 - kind: class_literal
                   has: { kind: type_identifier, pattern: $OWNER }
     - not: { matches: exclusively-guarded }
-    - not:
-        inside:
-          stopBy: { matches: synchronous-scope-boundary }
-          any:
-            - kind: static_initializer
-            - kind: field_declaration
-              has:
-                kind: modifiers
-                regex: '^(?:(?:public|protected|private|final|transient|volatile)\s+)*static(?:\s+(?:public|protected|private|final|transient|volatile))*$'
+    - not: { matches: during-static-initialization }
     - not:
         inside:
           kind: enhanced_for_statement
