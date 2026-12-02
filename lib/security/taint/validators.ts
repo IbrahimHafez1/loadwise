@@ -7,6 +7,7 @@ import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { fileMentions } from '../auth-crypto/shared.js';
 import { isClosedAnchoredRegex } from '../pg-identifier-guards.js';
+import { isProjectSource } from './summaries.js';
 import type {
   CallExpression,
   ClassLikeDeclaration,
@@ -395,16 +396,16 @@ function objectFields(literal: Node | undefined, checker: CheckerAdapter): Map<s
 
 const superstructModule = 'superstruct';
 
-function superstructExport(callee: Expression, checker: CheckerAdapter): string | undefined {
+function superstructExport(call: CallExpression, callee: Expression, checker: CheckerAdapter): string | undefined {
   if (!fileMentions(callee.getSourceFile(), [superstructModule])) return;
-  if (ts.isIdentifier(callee)) {
-    const binding = importedFrom(callee, checker);
-    return binding?.module === superstructModule ? binding.exported : undefined;
-  }
-  if (!ts.isPropertyAccessExpression(callee)) return;
-  const receiver = ts.skipOuterExpressions(callee.expression);
+  const member = ts.isPropertyAccessExpression(callee) ? callee : undefined;
+  const receiver = member ? ts.skipOuterExpressions(member.expression) : callee;
   const binding = importedFrom(receiver, checker);
-  if (binding?.module === superstructModule && binding.exported === '*') return callee.name.text;
+  if (binding?.module !== superstructModule || (member && binding.exported !== '*')) return;
+  // A project alias can resolve this specifier to a local helper. Let its actual return flow decide.
+  const declaration = checker.getResolvedSignature(call)?.declaration;
+  if (declaration && isProjectSource(declaration.getSourceFile())) return;
+  return member?.name.text ?? binding.exported;
 }
 
 function superstructShape(name: string, call: CallExpression, checker: CheckerAdapter): SchemaShape | undefined {
@@ -508,7 +509,7 @@ function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): S
   const expression = schemaExpression(node, checker);
   if (!expression || !ts.isCallExpression(expression)) return;
   const callee = ts.skipOuterExpressions(expression.expression);
-  const structFactory = superstructExport(callee, checker);
+  const structFactory = superstructExport(expression, callee, checker);
   if (structFactory) return superstructShape(structFactory, expression, checker);
   if (!ts.isPropertyAccessExpression(callee)) return;
   const name = callee.name.text;
@@ -549,7 +550,7 @@ function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): S
 // `safeParse(...).output`).
 function schemaCall(call: CallExpression, checker: CheckerAdapter): SchemaCall | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
-  const structMethod = superstructExport(callee, checker);
+  const structMethod = superstructExport(call, callee, checker);
   if (structMethod === 'create' || structMethod === 'mask')
     return { input: call.arguments[0], schema: call.arguments[1] };
   if (!ts.isPropertyAccessExpression(callee)) return;

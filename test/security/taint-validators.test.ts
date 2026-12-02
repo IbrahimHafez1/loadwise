@@ -4,6 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lintBothWays, withContext, sinkArgument, localFiles, stubs } from './helpers.js';
+import { analyzeFile } from '../../lib/security/analyze.js';
+import { packagePath } from '../../lib/shared/package-root.js';
+import { withProgram } from '../performance/helpers.js';
 import type { SourceFile } from 'typescript';
 import type { SecurityRuleContext, SinkKind } from '../../lib/shared/types.js';
 
@@ -116,6 +119,62 @@ function expressRoute(preamble: string, body: string) {
 }
 
 const schemaFiles = { ...stubs.express, ...stubs.schemas };
+
+function redirectLocation(source: string) {
+  const lines = source.split('\n');
+  const route = lines.at(-1);
+  assert.ok(route);
+  return { ruleId: 'open-redirect', line: lines.length, column: route.indexOf('res.redirect') + 1 };
+}
+
+test('Superstruct string and finite enum controls produce different redirect findings', () => {
+  const imports = "import { create, enums, string } from 'superstruct';";
+  const files = {
+    ...schemaFiles,
+    'node_modules/superstruct/index.d.ts': [
+      'export declare function create(value: string, schema: unknown): string;',
+      'export declare function enums(values: readonly string[]): unknown;',
+      'export declare function string(): unknown;',
+    ].join('\n'),
+  };
+  const open = expressRoute(imports, 'res.redirect(create(req.query.next, string()));');
+  const closed = expressRoute(imports, 'res.redirect(create(req.query.next, enums(["/catalog", "/account"])));');
+  const openReports = lintBothWays(open, files);
+  const closedReports = lintBothWays(closed, files);
+  for (const mode of ['typed', 'untyped'] as const) {
+    assert.deepEqual(
+      openReports[mode]
+        .filter(({ ruleId }) => ruleId === 'open-redirect')
+        .map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+      [redirectLocation(open)],
+    );
+    assert.ok(!closedReports[mode].some(({ ruleId }) => ruleId === 'open-redirect'));
+  }
+});
+
+test('a project implementation resolved for Superstruct keeps its own return flow', () => {
+  const fixtures = {
+    ...schemaFiles,
+    'local-superstruct.ts': [
+      'export function create(value: string, _shape: unknown): string { return value; }',
+      'export function enums(_values: readonly string[]): unknown { return {}; }',
+    ].join('\n'),
+  };
+  const options = { paths: { superstruct: [packagePath('test/performance/virtual-project/local-superstruct.ts')] } };
+  for (const [imports, expression] of [
+    ["import { create, enums } from 'superstruct';", 'create(req.query.next, enums(["/catalog"]))'],
+    ["import * as structs from 'superstruct';", 'structs.create(req.query.next, structs.enums(["/catalog"]))'],
+  ]) {
+    const source = expressRoute(imports, `res.redirect(${expression});`);
+    const findings = withProgram(source, fixtures, analyzeFile, options);
+    assert.deepEqual(
+      findings
+        .filter(({ ruleId }) => ruleId === 'open-redirect')
+        .map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+      [redirectLocation(source)],
+    );
+  }
+});
 
 test('Superstruct preserves request provenance unless a verified output schema closes it', () => {
   const preamble = [
