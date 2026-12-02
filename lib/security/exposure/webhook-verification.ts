@@ -1,0 +1,208 @@
+import { ts } from '../../performance/engine/compiler.js';
+import { staticMemberName, staticPropertyName } from '../../shared/analysis/ast-semantics.js';
+import { stripExpression } from '../bindings.js';
+import { expressRouterFactory } from '../express-registration.js';
+import { calledExport, createdBy, initializerOf, reportTraced } from '../injection/shared.js';
+import type { CallExpression, Expression, Node, ParameterDeclaration } from 'typescript';
+import type { SecurityRuleContext, Trace } from '../../shared/types.js';
+
+const header = 'stripe-signature';
+const parserMethods = new Set(['json', 'raw', 'text', 'urlencoded']);
+const storeWrites = new Set(['create', 'createMany', 'delete', 'deleteMany', 'update', 'updateMany', 'upsert']);
+const stripeConstructors = new Set(['*', 'default', 'Stripe']);
+const stripeVerifiers = new Set(['constructEvent', 'constructEventAsync']);
+
+function requestReference(node: Expression, request: ParameterDeclaration, context: SecurityRuleContext): boolean {
+  const value = stripExpression(node);
+  return ts.isIdentifier(value) && context.checker.getSymbolAtLocation(value)?.valueDeclaration === request;
+}
+
+function signatureRead(node: Node, request: ParameterDeclaration, context: SecurityRuleContext): boolean {
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+    const [name] = node.arguments;
+    return (
+      ['get', 'header'].includes(node.expression.name.text) &&
+      requestReference(node.expression.expression, request, context) &&
+      !!name &&
+      ts.isStringLiteralLike(name) &&
+      name.text.toLowerCase() === header
+    );
+  }
+  if (!(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) return false;
+  const receiver = stripExpression(node.expression);
+  return (
+    staticMemberName(node)?.toLowerCase() === header &&
+    ts.isPropertyAccessExpression(receiver) &&
+    receiver.name.text === 'headers' &&
+    requestReference(receiver.expression, request, context)
+  );
+}
+
+function contains(node: Node, accepts: (current: Node) => boolean): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  return accepts(node) || Boolean(ts.forEachChild(node, (child) => contains(child, accepts) || undefined));
+}
+
+function parsingMiddleware(node: Expression, context: SecurityRuleContext): boolean {
+  const value = stripExpression(node);
+  if (ts.isArrayLiteralExpression(value)) return value.elements.every((item) => parsingMiddleware(item, context));
+  return createdBy(
+    value,
+    (factory) => {
+      if (!ts.isCallExpression(factory)) return false;
+      const binding = context.libraryCall(factory);
+      if (
+        (binding?.module !== 'express' && binding?.module !== 'body-parser') ||
+        !parserMethods.has(calledExport(binding) ?? '')
+      )
+        return false;
+      const options = stripExpression(factory.arguments[0]);
+      return (
+        !options ||
+        (ts.isObjectLiteralExpression(options) &&
+          options.properties.every((property) => {
+            if (ts.isSpreadAssignment(property)) return false;
+            const name = staticPropertyName(property.name);
+            return name !== undefined && name !== 'verify' && name !== '__proto__';
+          }))
+      );
+    },
+    context.checker,
+  );
+}
+
+function mountedMiddlewareKnown(route: CallExpression, path: string, context: SecurityRuleContext): boolean {
+  if (!ts.isPropertyAccessExpression(route.expression) || !ts.isExpressionStatement(route.parent)) return false;
+  const scope = route.parent.parent;
+  if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return false;
+  const router = expressRouterFactory(route.expression.expression, context);
+  if (!router) return false;
+  const routePath = path.toLowerCase();
+  for (const statement of scope.statements) {
+    if (statement === route.parent) break;
+    if (!ts.isExpressionStatement(statement)) continue;
+    const call = stripExpression(statement.expression);
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) continue;
+    if (call.expression.name.text !== 'use' || expressRouterFactory(call.expression.expression, context) !== router)
+      continue;
+    const [first] = call.arguments;
+    const mount = first && ts.isStringLiteralLike(first) ? first.text.replace(/\/$/, '').toLowerCase() : undefined;
+    // Only disjoint literal mounts can be ignored.
+    if (mount && !/[:*?()+{}[\]]/.test(mount) && routePath !== mount && !routePath.startsWith(mount + '/')) continue;
+    if (!call.arguments.slice(mount === undefined ? 0 : 1).every((candidate) => parsingMiddleware(candidate, context)))
+      return false;
+  }
+  return true;
+}
+
+function prismaWrite(call: CallExpression, context: SecurityRuleContext): boolean {
+  const callee = stripExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !storeWrites.has(callee.name.text)) return false;
+  const model = stripExpression(callee.expression);
+  return (
+    ts.isPropertyAccessExpression(model) &&
+    createdBy(
+      model.expression,
+      (factory) => {
+        const binding = context.libraryCall(factory);
+        return (
+          ts.isNewExpression(factory) &&
+          binding?.module === '@prisma/client' &&
+          calledExport(binding) === 'PrismaClient'
+        );
+      },
+      context.checker,
+    )
+  );
+}
+
+function bodyTrace(
+  expression: Expression,
+  request: ParameterDeclaration,
+  context: SecurityRuleContext,
+): Trace | undefined {
+  const trace = context.taint.trace(expression, 'mass-assignment');
+  const prefix = `${request.name.getText()}.body`;
+  if (trace && (trace.label === prefix || trace.label.startsWith(prefix + '.') || trace.label.startsWith(prefix + '[')))
+    return trace;
+}
+
+function stripeVerificationCall(call: CallExpression, context: SecurityRuleContext): boolean {
+  const callee = stripExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !stripeVerifiers.has(callee.name.text)) return false;
+  const receiver = stripExpression(callee.expression);
+  return (
+    ts.isPropertyAccessExpression(receiver) &&
+    receiver.name.text === 'webhooks' &&
+    createdBy(
+      receiver.expression,
+      (factory) => {
+        const binding = context.libraryCall(factory);
+        return (
+          ts.isNewExpression(factory) &&
+          binding?.module === 'stripe' &&
+          stripeConstructors.has(calledExport(binding) ?? '')
+        );
+      },
+      context.checker,
+    )
+  );
+}
+
+function verifiesOrUsesRequest(
+  call: CallExpression,
+  request: ParameterDeclaration,
+  context: SecurityRuleContext,
+): boolean {
+  if (signatureRead(call, request, context)) return false;
+  // A genuine SDK call on a separate static sample cannot verify this request.
+  const payload = stripExpression(call.arguments[0]);
+  if (payload && ts.isStringLiteralLike(payload) && stripeVerificationCall(call, context)) return false;
+  return call.arguments.some((argument) => {
+    if (requestReference(argument, request, context) || bodyTrace(argument, request, context)) return true;
+    const value = stripExpression(argument);
+    const initializer = ts.isIdentifier(value) ? initializerOf(value, context.checker) : undefined;
+    return signatureRead(value, request, context) || (!!initializer && signatureRead(initializer, request, context));
+  });
+}
+
+function check(route: CallExpression, context: SecurityRuleContext) {
+  const callee = stripExpression(route.expression);
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'post') return;
+  const [path, ...handlers] = route.arguments;
+  const last = stripExpression(handlers.at(-1));
+  if (!path || !ts.isStringLiteralLike(path) || !last || !(ts.isArrowFunction(last) || ts.isFunctionExpression(last)))
+    return;
+  const [request] = last.parameters;
+  if (!request || !ts.isIdentifier(request.name) || !ts.isBlock(last.body)) return;
+  if (!contains(last.body, (node) => signatureRead(node, request, context))) return;
+  if (
+    !handlers.slice(0, -1).every((candidate) => parsingMiddleware(candidate, context)) ||
+    !mountedMiddlewareKnown(route, path.text, context)
+  )
+    return;
+
+  for (const statement of last.body.statements) {
+    const expression = ts.isExpressionStatement(statement) ? stripExpression(statement.expression) : undefined;
+    if (expression && ts.isCallExpression(expression) && prismaWrite(expression, context)) {
+      const trace = expression.arguments.map((argument) => bodyTrace(argument, request, context)).find(Boolean);
+      if (trace) {
+        reportTraced(
+          context,
+          expression,
+          'webhook-body-without-verification',
+          'This Stripe webhook writes request-body data to a database before a visible signature check. Verify the event before applying writes.',
+          trace,
+          'Confirm whether a parent router or upstream gateway verifies the signature before this handler.',
+        );
+        return;
+      }
+    }
+    // A verifier may be the Stripe SDK or project code. A prior call receiving the
+    // request, body, or signature leaves verification unclassified.
+    if (contains(statement, (node) => ts.isCallExpression(node) && verifiesOrUsesRequest(node, request, context)))
+      return;
+  }
+}
+
+export { check };

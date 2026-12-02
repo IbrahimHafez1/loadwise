@@ -398,6 +398,7 @@
                   "rules/security/prisma-raw-unsafe-dynamic",
                   "rules/security/prisma-scope-unverified",
                   "rules/security/prototype-pollution",
+                  "rules/security/raw-content-disposition-filename",
                   "rules/security/react-dangerously-set-inner-html",
                   "rules/security/reflected-xss-response",
                   "rules/security/regex-catastrophic-backtracking",
@@ -418,6 +419,7 @@
                   "rules/security/vm-sandbox-escape",
                   "rules/security/vue-v-html-unsanitized",
                   "rules/security/weak-password-hash",
+                  "rules/security/webhook-body-without-verification",
                   "rules/security/xml-external-entities",
                   "rules/security/zip-slip-extraction"
                 ]
@@ -1468,6 +1470,10 @@
       "destination": "/rules/performance/queue-add-in-loop"
     },
     {
+      "source": "/rules/raw-content-disposition-filename",
+      "destination": "/rules/security/raw-content-disposition-filename"
+    },
+    {
       "source": "/rules/react-async-effect-callback",
       "destination": "/rules/reliability/react-async-effect-callback"
     },
@@ -1802,6 +1808,10 @@
     {
       "source": "/rules/weak-password-hash",
       "destination": "/rules/security/weak-password-hash"
+    },
+    {
+      "source": "/rules/webhook-body-without-verification",
+      "destination": "/rules/security/webhook-body-without-verification"
     },
     {
       "source": "/rules/webhook-missing-idempotency-check",

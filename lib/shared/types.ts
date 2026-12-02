@@ -308,6 +308,7 @@ export type SinkKind =
   | 'path'
   | 'archive-path'
   | 'html'
+  | 'header'
   | 'proto-key'
   | 'mass-assignment'
   | 'template';
