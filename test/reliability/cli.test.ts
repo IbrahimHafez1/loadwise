@@ -130,6 +130,7 @@ test('pg acquisition timeout fixes use an explicit project budget and require re
   const fixes = previews.flatMap(({ fix }) => (fix ? [fix] : []));
   for (const fix of fixes) {
     assert.equal(fix.requiresReview, true);
+    assert.match(fix.note ?? '', /connectionTimeoutMillis to 3200 ms/);
     assert.ok(fix.changes.some(({ after }) => after.includes('connectionTimeoutMillis: 3200')));
   }
   assert.ok(fixes.some(({ changes }) => changes.some(({ after }) => after.includes('3200 /* fixture comment */'))));

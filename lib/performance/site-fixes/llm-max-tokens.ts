@@ -43,7 +43,7 @@ function tokenBudget({ finding, node, sourceFile, text }: SiteFixInput): FixResu
   if (hasCommentBetween(text, trailingTrivia, options.end)) return;
   return {
     edits: [addProperty(options, `${preview.key}: ${preview.budget}`, text)],
-    note: 'Uses the project’s explicit token budget. Review the feature’s truncation behavior before applying it.',
+    note: `Sets ${preview.key} to ${preview.budget} tokens. Review the feature’s truncation behavior before applying it.`,
     requiresExplicitSelection: true,
   };
 }

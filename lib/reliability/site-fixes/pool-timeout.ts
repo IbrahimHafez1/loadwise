@@ -46,7 +46,7 @@ function poolTimeoutFix({ finding, node, text }: SiteFixInput): FixResult | unde
   }
   return {
     edits: [edit],
-    note: 'Uses the project-configured connection acquisition budget. Review the caller’s timeout and error handling.',
+    note: `Sets ${timeoutOption} to ${timeout} ms. Review the caller’s timeout and error handling.`,
     requiresExplicitSelection: true,
   };
 }

@@ -56,6 +56,8 @@ export interface Finding {
   hotPath?: HotPath;
   /** The analyzer that produced the finding, set when several analyzers ran in one pass. */
   pillar?: PillarName;
+  /** Configured edit input that must match when selecting the finding by ID. */
+  fixSelectionKey?: string;
   id?: string;
   [detail: string]: unknown;
 }

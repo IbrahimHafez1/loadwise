@@ -16,7 +16,7 @@ An OpenAI `chat.completions.create` or `responses.create` call passes an options
 
 Set `maxOutputTokens` to your feature's output budget in tokens to enable a review-only edit. The option accepts positive safe integers from 1 to 9,007,199,254,740,991 and has no default. The edit uses the parameter supported by the installed OpenAI SDK. Review how the feature handles truncated output before applying it.
 
-Preview the individual edit with `loadwise fix perf --id <id> --dry-run`. Apply it with `loadwise fix perf --id <id>` after review. In the editor, choose **Review fix** to see the review note and confirm the edit.
+Preview the individual edit with `loadwise fix perf --id <id> --dry-run`. Apply it with `loadwise fix perf --id <id>` after review. If the configured budget changes, scan again for the new ID. In the editor, choose **Review fix** to see the exact token budget and confirm the edit.
 
 ```json
 {

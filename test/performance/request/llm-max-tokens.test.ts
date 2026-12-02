@@ -65,6 +65,7 @@ test('configured output-cap edits require review and use the installed SDK decla
     [3, 4],
   );
   assert.ok(fixes.every(({ fix }) => fix?.requiresReview));
+  assert.match(fixes[0].fix?.note ?? '', /max_completion_tokens to 123 tokens/);
   assert.match(fixes[0].fix?.changes[0].after ?? '', /max_completion_tokens: 123/);
   assert.match(fixes[1].fix?.changes[0].after ?? '', /max_output_tokens: 123/);
   assert.match(fixes[1].fix?.changes[0].after ?? '', /\/\* feature model \*\//);

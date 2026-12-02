@@ -91,7 +91,9 @@ function check(call: CallExpression, context: PerformanceRuleContext): void {
     RULE_ID,
     'This OpenAI call sets no output token limit, so a long or runaway completion is billed in full and holds the request open. Set `max_completion_tokens` (chat completions) or `max_output_tokens` (responses) to a limit the feature can justify.',
     undefined,
-    canReview ? { configuredOutputBudget: budget, outputCapKey } : undefined,
+    canReview
+      ? { configuredOutputBudget: budget, outputCapKey, fixSelectionKey: `${outputCapKey}=${budget}` }
+      : undefined,
   );
 }
 

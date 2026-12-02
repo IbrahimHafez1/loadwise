@@ -69,7 +69,7 @@ test('configured resource budgets require selecting each fix by ID', (context) =
       '',
     ].join('\n'),
   };
-  const { run, read } = project(context, files);
+  const { directory, run, read } = project(context, files);
   const args = [
     'fix',
     '--only',
@@ -114,6 +114,19 @@ test('configured resource budgets require selecting each fix by ID', (context) =
     );
     assert.equal(selected.read('service.ts'), after);
   }
+
+  const reviewedIds = pendingReview.map(({ id }) => {
+    assert.ok(id);
+    return id;
+  });
+  fs.writeFileSync(
+    path.join(directory, 'loadwise.config.json'),
+    files['loadwise.config.json'].replace('123', '127').replace('2500', '2800'),
+  );
+  const stale = run(...args, '--id', reviewedIds.join(','), '--json');
+  assert.equal(stale.status, 2, stale.stderr + stale.stdout);
+  assert.match(stale.stderr, /absent from the selected scan/);
+  assert.equal(read('service.ts'), files['service.ts']);
 });
 
 test('patch export requires stdout to be redirected away from a terminal', async (context) => {

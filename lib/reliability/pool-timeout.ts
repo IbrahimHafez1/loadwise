@@ -74,7 +74,7 @@ function checkPoolTimeout(
       ruleId: 'pool-without-connection-timeout',
       message:
         'This pg connection is created without connectionTimeoutMillis, whose default of 0 waits forever. Choose a timeout that fits the caller’s connection acquisition budget.',
-      ...(canPreview && { configuredTimeout }),
+      ...(canPreview && { configuredTimeout, fixSelectionKey: `${timeoutOption}=${configuredTimeout}` }),
     });
   });
   return findings;
