@@ -4,7 +4,7 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
+import { attributeNamed, serverTemplateMarker, staticAttributeText, walkElements } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete } from './form-context.js';
@@ -14,6 +14,7 @@ interface RuleContext extends FormContext {
   document: MarkupDocument;
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  documentIds?: ReadonlyMap<string, readonly MarkupElement[]>;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -564,11 +565,117 @@ const inputMissingAutocomplete: ElementRule = (element, context) => {
   ];
 };
 
+function isUncertainMarkup(element: MarkupElement): boolean {
+  return (
+    !element.isIntrinsic ||
+    element.hasSpreadAttributes ||
+    element.isConditional === true ||
+    element.tagName === 'template'
+  );
+}
+
+// The tokenizer keeps attribute source text, including numeric and named HTML references.
+const possibleCharacterReference = /&(?:#(?:x[\da-f]|\d)|[a-z])/i;
+
+const svgImageMissingName: ElementRule = (element, { document, ancestors, documentIds }) => {
+  if (element.tagName !== 'svg' || isUncertainMarkup(element) || !isStaticValue(element, 'role', 'img')) return [];
+  if (
+    isPossiblyHidden(element) ||
+    ancestors.some((ancestor) => isUncertainMarkup(ancestor) || isPossiblyHidden(ancestor))
+  )
+    return [];
+  if (maySupplyName(element, 'aria-label')) return [];
+  const reference = attributeNamed(element, 'aria-labelledby');
+  if (
+    reference?.value.kind === 'dynamic' ||
+    (reference &&
+      idRefTokens(reference.value.text).some(
+        (token) => !documentIds || possibleCharacterReference.test(token) || documentIds.get(token)?.length === 1,
+      )) ||
+    element.children.some(
+      (child) => child.tagName === 'title' && (child.staticText === undefined || !!child.staticText.trim()),
+    )
+  )
+    return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-svg-image-missing-name',
+      'This SVG is exposed as an image but has no accessible name. Add a meaningful title or ARIA label.',
+    ),
+  ];
+};
+
+function idRefTokens(value: string): string[] {
+  // HTML space-separated tokens recognize only ASCII whitespace.
+  return [...new Set(value.split(/[\t\n\f\r ]+/).filter(Boolean))];
+}
+
+const invalidIdReference: ElementRule = (element, { document, documentIds }) => {
+  if (!documentIds) return [];
+  const names =
+    element.tagName === 'label'
+      ? ['for', 'aria-labelledby', 'aria-describedby']
+      : ['aria-labelledby', 'aria-describedby'];
+  return names.flatMap((name) => {
+    const attribute = attributeNamed(element, name);
+    if (attribute?.value.kind !== 'static' || possibleCharacterReference.test(attribute.value.text)) return [];
+    const tokens = name === 'for' ? [attribute.value.text].filter(Boolean) : idRefTokens(attribute.value.text);
+    return tokens.flatMap((token) => {
+      const targets = documentIds.get(token) ?? [];
+      if (targets.length === 1 || (name === 'for' && targets.length === 0)) return [];
+      const description = targets.length ? 'matches multiple IDs' : 'has no matching ID';
+      return [
+        {
+          ...finding(
+            document,
+            attribute,
+            'a11y-invalid-id-reference',
+            `${name} refers to "${token}", which ${description} in this document.`,
+          ),
+          ...(targets.length > 0 && {
+            related: targets.map(({ line, column }) => ({ file: document.file, line, column })),
+          }),
+        },
+      ];
+    });
+  });
+};
+
+function indexCompleteDocumentIds(
+  document: MarkupDocument,
+  includesOtherTemplates: boolean,
+): ReadonlyMap<string, readonly MarkupElement[]> | undefined {
+  const [html] = document.roots;
+  if (
+    includesOtherTemplates ||
+    document.roots.length !== 1 ||
+    html.tagName !== 'html' ||
+    !html.children.some((child) => child.tagName === 'body')
+  )
+    return;
+  const ids = new Map<string, MarkupElement[]>();
+  for (const element of walkElements(document.roots)) {
+    const attribute = attributeNamed(element, 'id');
+    if (isUncertainMarkup(element) || element.tagName === 'script' || attribute?.value.kind === 'dynamic') return;
+    const id = attribute?.value.text;
+    if (!id) continue;
+    if (possibleCharacterReference.test(id)) return;
+    const targets = ids.get(id);
+    if (targets) targets.push(element);
+    else ids.set(id, [element]);
+  }
+  return ids;
+}
+
 const elementRules: readonly ElementRule[] = [
   imgMissingAlt,
   buttonMissingType,
   clickableNonInteractive,
   invalidAria,
+  invalidIdReference,
+  svgImageMissingName,
   missingFormLabel,
   htmlMissingLang,
   iframeMissingTitle,
@@ -666,11 +773,15 @@ function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): 
 
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
+  const hasIncludedTemplates = includesOtherTemplates(document);
   const context: RuleContext = {
     document,
     ancestors: stack,
     ...formAndLabelTargets(document),
-    includesOtherTemplates: includesOtherTemplates(document),
+    includesOtherTemplates: hasIncludedTemplates,
+    documentIds: plainHtmlFile.test(document.file)
+      ? indexCompleteDocumentIds(document, hasIncludedTemplates)
+      : undefined,
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);

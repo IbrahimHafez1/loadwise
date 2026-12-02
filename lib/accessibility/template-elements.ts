@@ -323,6 +323,7 @@ class TemplateParser {
     const isTooDeep = this.stack.length > maxOpenElements;
     if (parsed.isSelfClosing || isTooDeep || (isIntrinsicLower && voidElements.has(tagName))) {
       this.stack.push(frame);
+      if (tagName === 'title' && parsed.isSelfClosing) frame.staticText = '';
       this.closeTop();
       return parsed.next;
     }
@@ -353,6 +354,10 @@ class TemplateParser {
     const match = endTag.exec(this.text);
     const bodyEnd = match && match.index < this.end ? match.index : this.end;
     this.stack.push(frame);
+    if (frame.tagName === 'title') {
+      const text = this.text.slice(bodyStart, bodyEnd);
+      if (!/[<{]/.test(text)) frame.staticText = text;
+    }
     this.closeTop();
     const close = this.indexWithin('>', bodyEnd);
     return close === -1 ? this.end : close + 1;
