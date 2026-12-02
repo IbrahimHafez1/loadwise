@@ -126,8 +126,9 @@ function sqliteCopy(tokens: Token[]): StatementFields {
   if (!keyword(tokens, 0, 'INSERT', 'INTO')) return { kind: 'data' };
   const target = relation(tokens, 2);
   if (!target) return { kind: 'data' };
-  const select = tokens[target.next]?.text === '(' ? afterColumns(tokens, target.next) : target.next;
-  if (select === undefined || !keyword(tokens, select, 'SELECT')) return { kind: 'data' };
+  const select = target.next;
+  // An explicit destination list can reorder values or discard them through duplicate names.
+  if (!keyword(tokens, select, 'SELECT')) return { kind: 'data' };
   // A named projection cannot establish that every source column survives the rebuild.
   if (tokens[select + 1]?.text !== '*' || !keyword(tokens, select + 2, 'FROM')) return { kind: 'data' };
   const source = relation(tokens, select + 3);
