@@ -249,3 +249,40 @@ test('static Astro markup discovery ignores frontmatter, expressions and unknown
     );
   }
 });
+
+test('Astro preserves opaque heading boundaries and labels with replaced content', (context) => {
+  const directory = createProject(context, {
+    'src/Context.astro': [
+      '<main>',
+      '  <h1>Title</h1>',
+      '  {ready && <h2>Subtitle</h2>}',
+      '  <h3>After expression</h3>',
+      '</main>',
+      '<section>',
+      '  <h1>Component title</h1>',
+      '  <Heading><h2>Slot heading</h2></Heading>',
+      '  <h3>After component</h3>',
+      '</section>',
+      '<article>',
+      '  <h1>Static title</h1>',
+      '  <h3>Static gap</h3>',
+      '</article>',
+      '<form>',
+      '  <label for="one">One</label>',
+      '  <input id="one" />',
+      '  <label for="two" set:text="Two" />',
+      '  <input id="two" />',
+      '  <input id="three" />',
+      '</form>',
+    ].join('\n'),
+  });
+  const result = run(directory, ['a11y', 'src/Context.astro', '--json']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+    [
+      ['a11y-missing-form-label', 20, 3],
+      ['a11y-heading-level-skipped', 13, 3],
+    ],
+  );
+});
