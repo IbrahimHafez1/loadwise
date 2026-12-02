@@ -636,6 +636,44 @@ describe('loadwise rel migrations', () => {
     ]);
   });
 
+  test('SQL Server preserves bare BEGIN evidence and invalidates creation across database changes or rollback', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-context-');
+    write(
+      root,
+      'context.sql',
+      [
+        'BEGIN',
+        '  CREATE TABLE dbo.Fresh (id INT);',
+        '  CREATE INDEX exact_idx ON dbo.Fresh(id);',
+        '  CREATE INDEX folded_idx ON dbo.fresh(id);',
+        '  CREATE INDEX separate_idx ON other.fresh(id);',
+        'END;',
+        'USE OtherDatabase;',
+        'CREATE INDEX existing_idx ON dbo.Fresh(id);',
+        'BEGIN TRANSACTION;',
+        'DROP TABLE dbo.uncommitted;',
+        'CREATE TABLE dbo.uncommitted (id INT);',
+        'ROLLBACK TRANSACTION;',
+        'CREATE INDEX restored_idx ON dbo.uncommitted(id);',
+        'CREATE TABLE dbo.fresh_again (id INT);',
+        'CREATE INDEX after_idx ON dbo.fresh_again(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId, line, column, contextualReason }) => [ruleId, line, column, Boolean(contextualReason)]),
+      [
+        ['migration-sqlserver-offline-index', 4, 3, true],
+        ['migration-sqlserver-offline-index', 5, 3, false],
+        ['migration-sqlserver-offline-index', 8, 1, false],
+        ['migration-sqlserver-offline-index', 13, 1, false],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /collation/);
+  });
+
   test('migration text reports sanitize file names and JSON preserves them', (context) => {
     const root = temporaryProject(context);
     const file = 'prisma/migrations/20240102_\u007f/migration.sql';

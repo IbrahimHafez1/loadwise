@@ -49,6 +49,7 @@ export function localStatements(
   let batch = 0;
   let codeStart = -1;
   let codeParts: string[] = [];
+  let pendingBlockHeader = false;
   let sqliteEnds = batchSeparators ? undefined : sqliteStatementEnd();
   const finish = (end: number) => {
     if (start !== -1)
@@ -60,6 +61,7 @@ export function localStatements(
       });
     start = -1;
     codeParts = [];
+    pendingBlockHeader = false;
     if (sqliteEnds) sqliteEnds = sqliteStatementEnd();
   };
   while (cursor < text.length) {
@@ -79,6 +81,8 @@ export function localStatements(
       }
       cursor = end;
     } else {
+      if (pendingBlockHeader && /^(?:BEGIN|CREATE|DROP|ROLLBACK|USE)$/i.test(token)) finish(cursor);
+      pendingBlockHeader = batchSeparators && start === -1 && /^BEGIN$/i.test(token);
       const separator =
         batchSeparators &&
         /^go$/i.test(token) &&

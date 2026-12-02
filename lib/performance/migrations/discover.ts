@@ -245,8 +245,9 @@ function readJson(file: string): PackageJson | null {
 
 // Dialects declared by the nearest package.json that names a database driver.
 function packageDialects(startDirectory: string, allowDevSqlServer = true): MigrationDialect[] {
+  let devSqlServer = false;
   for (let directory = path.resolve(startDirectory); ; directory = path.dirname(directory)) {
-    if (isTempRoot(directory)) return [];
+    if (isTempRoot(directory)) break;
     const packageJson = readJson(path.join(directory, 'package.json'));
     if (packageJson) {
       const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
@@ -259,15 +260,13 @@ function packageDialects(startDirectory: string, allowDevSqlServer = true): Migr
       const hasProductionServer = hasProductionPgOrMysql || hasProductionSqlServer;
       const sqliteDrivers = hasProductionServer ? production : dependencies;
       if (SQLITE_PACKAGES.some((name) => name in sqliteDrivers)) dialects.add('sqlite');
-      if (
-        hasProductionSqlServer ||
-        (allowDevSqlServer && !dialects.size && SQL_SERVER_PACKAGES.some((name) => name in dependencies))
-      )
-        dialects.add('sqlserver');
+      if (hasProductionSqlServer) dialects.add('sqlserver');
       if (dialects.size > 0) return [...dialects];
+      devSqlServer ||= allowDevSqlServer && SQL_SERVER_PACKAGES.some((name) => name in dependencies);
     }
-    if (path.dirname(directory) === directory) return [];
+    if (path.dirname(directory) === directory) break;
   }
+  return devSqlServer ? ['sqlserver'] : [];
 }
 
 function resolveProjectDialect(root: string, groups: MigrationGroup[]): MigrationDialect {
@@ -275,7 +274,9 @@ function resolveProjectDialect(root: string, groups: MigrationGroup[]): Migratio
     groups.map((group) => group.dialect).filter((dialect): dialect is MigrationDialect => dialect !== null),
   );
   const fromPackages = packageDialects(root, fromConfigs.size === 0);
-  const candidates = fromPackages.length > 0 ? new Set(fromPackages) : fromConfigs;
+  const sqlServerOnly = fromPackages.length === 1 && fromPackages[0] === 'sqlserver';
+  const usePackageHints = fromPackages.length > 0 && (!sqlServerOnly || fromConfigs.size === 0);
+  const candidates = usePackageHints ? new Set(fromPackages) : fromConfigs;
   if (candidates.size === 1) return [...candidates][0];
   if (candidates.size > 1) {
     throw new Error(

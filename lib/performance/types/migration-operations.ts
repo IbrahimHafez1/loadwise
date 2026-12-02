@@ -72,6 +72,7 @@ export interface OperationInit extends OperationPosition {
   columnName?: string | null;
   concurrent?: boolean;
   online?: boolean;
+  sqlServerResetsCreation?: boolean;
   notValid?: boolean;
   usingIndex?: boolean;
   inTransaction?: boolean;

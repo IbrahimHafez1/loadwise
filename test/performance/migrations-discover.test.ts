@@ -179,6 +179,27 @@ describe('migration discovery', () => {
     ]);
   });
 
+  test('SQL Server package metadata preserves ancestor driver and configured dialect hints', (context) => {
+    const workspace = project(context, {
+      'package.json': '{"dependencies":{"pg":"8"}}',
+      'app/package.json': '{"devDependencies":{"mssql":"11"}}',
+      'app/migrations/1.sql': 'SELECT 1;',
+    });
+    const app = path.join(workspace, 'app');
+    assert.deepEqual(relative(app, discoverMigrations(app).files), [['migrations/1.sql', 'sql', 'postgres']]);
+
+    const configured = project(context, {
+      'package.json': '{"dependencies":{"mssql":"11"}}',
+      'drizzle.config.ts': "export default { dialect: 'postgresql', out: './drizzle' };",
+      'drizzle/1.sql': 'SELECT 1;',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.deepEqual(relative(configured, discoverMigrations(configured).files), [
+      ['drizzle/1.sql', 'drizzle', 'postgres'],
+      ['migrations/1.sql', 'sql', 'postgres'],
+    ]);
+  });
+
   test('explicit files and folders keep their framework', (context) => {
     const root = project(context, {
       'package.json': '{"dependencies":{"pg":"8"}}',
