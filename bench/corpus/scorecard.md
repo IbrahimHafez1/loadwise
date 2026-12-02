@@ -123,87 +123,88 @@ Manifest repositories: 17
 
 ## rel
 
-77 rules: 14 measured, 3 thin, 60 unmeasured
+78 rules: 14 measured, 3 thin, 61 unmeasured
 
-| Rule                                 | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
-| ------------------------------------ | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
-| api-enum-value-removed               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| api-removed-field                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| api-removed-operation                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| api-required-input                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| api-type-changed                     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| assignment-in-condition              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| async-route-unhandled-rejection      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| browser-not-closed                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| check-then-update-race               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| crlf-unsafe-line-split               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| db-pool-client-not-released          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| discarded-error-result               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| drizzle-unfiltered-write             | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| drizzle-write-preflight              | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| file-handle-not-closed               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| interval-not-cleared                 | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| invalid-typeof-comparison            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| loop-index-past-length               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-breaking-drop              | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-breaking-rename            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-column-type-rewrite        | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-concurrent-in-transaction  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-constraint-not-valid       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-constraint-without-index   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-index-not-concurrent       | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-missing-lock-timeout       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-mysql-lock-unspecified     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-mysql-table-copy           | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-not-null-without-default   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-set-not-null-scan          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-table-rewrite-command      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| migration-unparsed                   | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| migration-volatile-default           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| mongoose-aggregate-uncast-id         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| nan-comparison                       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| next-server-env-in-client            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| parse-failure-resets-file            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| payment-missing-idempotency-key      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| pg-advisory-lock-session             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| pg-listen-session                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| pg-transaction-on-pool               | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| pool-without-connection-timeout      | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| prisma-dependent-writes              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| prisma-read-modify-write             | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| prisma-transaction-client-escape     | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| query-runner-not-released            | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| react-async-effect-callback          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| react-effect-sets-state-every-render | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| react-state-mutated-in-place         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| redis-incr-then-expire               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| retry-without-backoff                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| return-in-finally                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| return-newline                       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| sql-insert-truncated-at-semicolon    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| test-cleanup-after-await             | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| typeorm-transaction-client-escape    | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| uncaught-exception-continues         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| unreachable-code                     | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| upload-without-size-limit            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| webhook-missing-idempotency-check    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| switch-not-exhaustive                | medium   |   2 |   8 |      0 |     10 |      20% (10) |                  4% |   100% (2) |              22% | no  | measured   |
-| throw-non-error                      | medium   |   5 |   3 |      0 |      8 |       63% (8) |                 29% |   100% (5) |              55% | no  | thin       |
-| unbounded-promise-all                | high     |   8 |   4 |      0 |     12 |      67% (12) |                 39% |   100% (8) |              69% | no  | measured   |
-| unguarded-boundary-access            | medium   |   8 |   4 |      0 |     12 |      67% (12) |                 39% |   100% (8) |              69% | yes | measured   |
-| async-callback-unhandled-rejection   | high     |   8 |   2 |      0 |     11 |      80% (10) |                 49% |   100% (8) |              69% | yes | measured   |
-| error-logged-without-stack           | low      |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
-| floating-promise                     | high     |  10 |   1 |      1 |     15 |      91% (11) |                 64% |   91% (11) |              64% | yes | measured   |
-| child-process-without-error-listener | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
-| error-rethrown-without-cause         | low      |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
-| find-then-create-race                | high     |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | no  | thin       |
-| http-call-without-timeout            | high     |   9 |   0 |      0 |     18 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
-| json-parse-unguarded                 | medium   |   4 |   0 |      0 |     10 |      100% (4) |                 47% |   100% (4) |              47% | yes | measured   |
-| promise-return-escapes-catch         | high     |   9 |   0 |      0 |     10 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
-| react-list-missing-key               | medium   |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
-| request-number-unvalidated           | medium   |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | yes | thin       |
-| stream-pipe-unhandled-error          | high     |   4 |   0 |      0 |     10 |      100% (4) |                 47% |   100% (4) |              47% | yes | measured   |
-| swallowed-error                      | medium   |   3 |   0 |      0 |     15 |      100% (3) |                 37% |   100% (3) |              37% | no  | measured   |
+| Rule                                  | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
+| ------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
+| api-enum-value-removed                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| api-removed-field                     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| api-removed-operation                 | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| api-required-input                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| api-type-changed                      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| assignment-in-condition               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| async-route-unhandled-rejection       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| browser-not-closed                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| check-then-update-race                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| crlf-unsafe-line-split                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| db-pool-client-not-released           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| discarded-error-result                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| drizzle-unfiltered-write              | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| drizzle-write-preflight               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| file-handle-not-closed                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| interval-not-cleared                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| invalid-typeof-comparison             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| loop-index-past-length                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-breaking-drop               | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-breaking-rename             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-column-type-rewrite         | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-concurrent-in-transaction   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-constraint-not-valid        | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-constraint-without-index    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-index-not-concurrent        | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-missing-lock-timeout        | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-mysql-lock-unspecified      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-mysql-table-copy            | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-not-null-without-default    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-set-not-null-scan           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-table-access-exclusive-lock | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| migration-table-rewrite-command       | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-unparsed                    | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| migration-volatile-default            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| mongoose-aggregate-uncast-id          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| nan-comparison                        | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| next-server-env-in-client             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| parse-failure-resets-file             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| payment-missing-idempotency-key       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| pg-advisory-lock-session              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| pg-listen-session                     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| pg-transaction-on-pool                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| pool-without-connection-timeout       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| prisma-dependent-writes               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| prisma-read-modify-write              | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| prisma-transaction-client-escape      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| query-runner-not-released             | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| react-async-effect-callback           | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| react-effect-sets-state-every-render  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| react-state-mutated-in-place          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| redis-incr-then-expire                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| retry-without-backoff                 | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| return-in-finally                     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| return-newline                        | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| sql-insert-truncated-at-semicolon     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| test-cleanup-after-await              | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| typeorm-transaction-client-escape     | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| uncaught-exception-continues          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| unreachable-code                      | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| upload-without-size-limit             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| webhook-missing-idempotency-check     | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| switch-not-exhaustive                 | medium   |   2 |   8 |      0 |     10 |      20% (10) |                  4% |   100% (2) |              22% | no  | measured   |
+| throw-non-error                       | medium   |   5 |   3 |      0 |      8 |       63% (8) |                 29% |   100% (5) |              55% | no  | thin       |
+| unbounded-promise-all                 | high     |   8 |   4 |      0 |     12 |      67% (12) |                 39% |   100% (8) |              69% | no  | measured   |
+| unguarded-boundary-access             | medium   |   8 |   4 |      0 |     12 |      67% (12) |                 39% |   100% (8) |              69% | yes | measured   |
+| async-callback-unhandled-rejection    | high     |   8 |   2 |      0 |     11 |      80% (10) |                 49% |   100% (8) |              69% | yes | measured   |
+| error-logged-without-stack            | low      |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
+| floating-promise                      | high     |  10 |   1 |      1 |     15 |      91% (11) |                 64% |   91% (11) |              64% | yes | measured   |
+| child-process-without-error-listener  | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
+| error-rethrown-without-cause          | low      |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
+| find-then-create-race                 | high     |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | no  | thin       |
+| http-call-without-timeout             | high     |   9 |   0 |      0 |     18 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
+| json-parse-unguarded                  | medium   |   4 |   0 |      0 |     10 |      100% (4) |                 47% |   100% (4) |              47% | yes | measured   |
+| promise-return-escapes-catch          | high     |   9 |   0 |      0 |     10 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
+| react-list-missing-key                | medium   |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
+| request-number-unvalidated            | medium   |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | yes | thin       |
+| stream-pipe-unhandled-error           | high     |   4 |   0 |      0 |     10 |      100% (4) |                 47% |   100% (4) |              47% | yes | measured   |
+| swallowed-error                       | medium   |   3 |   0 |      0 |     15 |      100% (3) |                 37% |   100% (3) |              37% | no  | measured   |
 
 ## maint
 

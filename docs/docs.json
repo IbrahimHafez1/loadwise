@@ -303,6 +303,7 @@
                   "rules/reliability/migration-mysql-table-copy",
                   "rules/reliability/migration-not-null-without-default",
                   "rules/reliability/migration-set-not-null-scan",
+                  "rules/reliability/migration-table-access-exclusive-lock",
                   "rules/reliability/migration-table-rewrite-command",
                   "rules/reliability/migration-unparsed",
                   "rules/reliability/migration-volatile-default"
@@ -1185,6 +1186,10 @@
     {
       "source": "/rules/migration-set-not-null-scan",
       "destination": "/rules/reliability/migration-set-not-null-scan"
+    },
+    {
+      "source": "/rules/migration-table-access-exclusive-lock",
+      "destination": "/rules/reliability/migration-table-access-exclusive-lock"
     },
     {
       "source": "/rules/migration-table-rewrite-command",
