@@ -13,6 +13,8 @@ test('request data inside an HTML string sent back is reported, as contextual on
     'res.send(`<h1>Hello ${req.query.name}</h1>`);',
     "res.send('<h1>Hello ' + req.query.name + '</h1>');",
     'const name = req.query.name; res.send(`<p>${name}</p>`);',
+    'const message = `<p>Hello ${req.query.name}</p>`; res.send(message);',
+    "const tag = '<p>'; const message = tag + req.query.name + '</p>'; res.send(message);",
   ];
   for (const body of bodies) {
     const findings = findingsOf(xssRule, route(body), stubs.express);
@@ -22,9 +24,26 @@ test('request data inside an HTML string sent back is reported, as contextual on
   }
 });
 
+test('immutable local HTML bindings are also traced for Koa response bodies', () => {
+  const source =
+    "declare const app: { use(fn: (ctx: { query: { name: string }; body: unknown }) => void): void };\napp.use((ctx) => {\n  const message = '<p>Hello ' + ctx.query.name + '</p>';\n  ctx.body = message;\n});";
+  const findings = findingsOf(xssRule, source);
+  assert.equal(findings.length, 1);
+  assert.ok(findings[0].contextualReason);
+  assert.equal(findings[0].line, 3);
+  assert.equal(findings[0].column, 33);
+  assert.match(findings[0].message, /^`ctx\.query\.name` is placed into an HTML response/);
+});
+
 test('escaped values, JSON, plain text and server data are clean', () => {
   const bodies = [
     'res.send(`<h1>Hello ${escapeHtml(req.query.name)}</h1>`);',
+    'const message = `<p>Hello ${escapeHtml(req.query.name)}</p>`; res.send(message);',
+    'const message = `<h1>${req.query.name}</h1>`; res.json({ html: message });',
+    "const message = `<${req.query.name}>`; res.type('json').send(message);",
+    'const message = `Hello ${req.query.name}`; res.send(message);',
+    'const message = `<h1>Hello ${req.user.name}</h1>`; res.send(message);',
+    'const message = "<h1>Hello</h1>"; res.send(message);',
     'res.json({ html: `<h1>${req.query.name}</h1>` });',
     "res.type('json').send(`<${req.query.name}>`);",
     'res.send(`Hello ${req.query.name}`);',
