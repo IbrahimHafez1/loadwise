@@ -9,7 +9,7 @@ import { realTarget } from './system/real-target.js';
 import type { Finding, FindingFix, FixChange } from './types.js';
 import type { FileUpdate, FixableFinding } from './types/fix-run.js';
 import { ruleWhy, withoutWhyComment } from './fix/fix-presentation.js';
-import { labelledLines, previewDiff } from './fix/fix-terminal.js';
+import { diffLines, labelledLines, openChoicePrompt, previewDiff } from './fix/fix-terminal.js';
 import { groupByReason } from './reporting/reason-groups.js';
 import { formatHandoff, fixInstructions } from './fix/fix-handoff.js';
 import { attachRecipeFixes } from './fix/fix-recipes.js';
@@ -41,9 +41,10 @@ function needsFixReview(fix: FindingFix): boolean {
   return Boolean(fix.requiresReview || fix.requiresExplicitSelection);
 }
 
-const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --handoff] [directory] [checkers...]
+const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --interactive | --handoff] [directory] [checkers...]
   With no edit mode, preview automatic fixes.
   --apply, --yes    Apply automatic fixes.
+  --interactive   Review and approve fixes one finding at a time in a terminal.
   --all    Apply generated fixes, including review-marked edits eligible for bulk application.
   --dry-run      Show generated edits before project formatting, without writing files.
   --id <id>      Apply exactly the named findings, including review-marked edits (repeatable or comma-separated).
@@ -88,6 +89,7 @@ function parseFixArgs(args: string[]) {
       yes: { type: 'boolean' },
       apply: { type: 'boolean' },
       all: { type: 'boolean' },
+      interactive: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
       rule: { type: 'string', multiple: true },
       id: { type: 'string', multiple: true },
@@ -192,13 +194,35 @@ function pythonPreviewHash(values: FixValues, ids: readonly string[] | undefined
   return sourceHash;
 }
 
+function validateInteractive(values: FixValues): void {
+  const incompatible = [
+    'apply',
+    'yes',
+    'all',
+    'id',
+    'dry-run',
+    'handoff',
+    'json',
+    'patch',
+    'reverse',
+    'record-reversal',
+    'polyglot-preview',
+  ] as const;
+  const conflict = incompatible.find((flag) => values[flag] !== undefined);
+  if (conflict) throw new Error(`--interactive cannot be combined with --${conflict}.`);
+  if (!process.stdin.isTTY) throw new Error('--interactive must be run in a terminal.');
+}
+
 function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<typeof parseFixArgs>) {
   const applyAutomatic = Boolean(values.apply || values.yes);
   validatePatchAndHandoff(values, applyAutomatic);
   const ids = values.id?.flatMap((entry) => entry.split(',').map((id) => id.trim()));
   const polyglotPreview = pythonPreviewHash(values, ids, applyAutomatic);
   const dryRun = Boolean(
-    values.patch || polyglotPreview || values['dry-run'] || (!applyAutomatic && !values.all && !ids && !values.handoff),
+    values.patch ||
+    polyglotPreview ||
+    values['dry-run'] ||
+    (!values.interactive && !applyAutomatic && !values.all && !ids && !values.handoff),
   );
   if (values['record-reversal'] && (dryRun || values.handoff))
     throw new Error('--record-reversal requires an applied run with --apply, --all, or --id.');
@@ -229,6 +253,7 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
     applyCommand: ['npx', 'loadwise', 'fix', ...applyArgs.map(quoteArgument)].join(' '),
     ids: ids ? new Set(ids) : undefined,
     includeReview: Boolean(values.all || ids),
+    interactive: Boolean(values.interactive),
     dryRun,
     recordReversal: Boolean(values['record-reversal']),
     rules: rules.length ? new Set(rules) : undefined,
@@ -292,20 +317,10 @@ function printOutstanding(title: string, findings: readonly Finding[]): void {
   for (const finding of findings) printTerminalLine('  ' + location(finding));
 }
 
-function applyBulkFixes(
+function classifyFixes(
   findings: Finding[],
   directory: string,
-  {
-    includeReview = false,
-    selectedById = false,
-    format = false,
-    verifyTypes = true,
-    dryRun = false,
-    requireAll = false,
-    recordReversal = false,
-    guard,
-    reviewReservations = findings,
-  }: BulkFixOptions = {},
+  { guard, reviewReservations = findings }: Pick<BulkFixOptions, 'guard' | 'reviewReservations'>,
 ) {
   const reviewedRanges = new Map<string, [number, number][]>();
   const target = (change: FixChange) => {
@@ -341,6 +356,25 @@ function applyBulkFixes(
     else if (needsFixReview(finding.fix) || finding.fix.changes.some(touchesReviewedLines)) review.push(finding);
     else automatic.push(finding);
   }
+  return { automatic, manual, review, outsideScope };
+}
+
+function applyBulkFixes(
+  findings: Finding[],
+  directory: string,
+  {
+    includeReview = false,
+    selectedById = false,
+    format = false,
+    verifyTypes = true,
+    dryRun = false,
+    requireAll = false,
+    recordReversal = false,
+    guard,
+    reviewReservations = findings,
+  }: BulkFixOptions = {},
+) {
+  const { automatic, manual, review, outsideScope } = classifyFixes(findings, directory, { guard, reviewReservations });
   if (requireAll && outsideScope.length)
     throw new Error(outsideScope.map(({ finding, reason }) => `#${finding.id}: ${reason}`).join('\n'));
   const canApplyReview = ({ fix }: FixableFinding) => includeReview && (selectedById || !fix.requiresExplicitSelection);
@@ -373,6 +407,60 @@ function applyBulkFixes(
   };
 }
 
+type FixRunResult = ReturnType<typeof applyBulkFixes>;
+
+async function applyInteractiveFixes(
+  findings: Finding[],
+  directory: string,
+  options: BulkFixOptions,
+): Promise<FixRunResult> {
+  const { automatic, manual, review, outsideScope } = classifyFixes(findings, directory, options);
+  const approved: FixableFinding[] = [];
+  if (automatic.length || review.length) {
+    const reviewed = new Set(review);
+    const prompt = openChoicePrompt();
+    let approveAutomatic = false;
+    try {
+      for (const finding of [...automatic, ...review]) {
+        const needsReview = reviewed.has(finding);
+        if (approveAutomatic && !needsReview) {
+          approved.push(finding);
+          continue;
+        }
+        printFixes([finding]);
+        for (const change of finding.fix.changes) {
+          printTerminalLine(`    ${change.file}:${change.line}`);
+          for (const line of diffLines(change.before, change.after)) printTerminalLine(line);
+        }
+        const answer = await prompt.ask(
+          needsReview ? 'Apply this review-marked fix? [y/N/q] ' : 'Apply this fix? [y/N/a/q] ',
+          !needsReview,
+        );
+        if (answer === 'q') break;
+        if (answer === 'a') approveAutomatic = true;
+        if (answer === 'a' || answer === 'y') approved.push(finding);
+      }
+    } finally {
+      prompt.close();
+    }
+  }
+  const written = writeFixes(approved, directory, {
+    format: options.format ?? false,
+    verifyTypes: options.verifyTypes ?? true,
+    validateUpdates: options.guard?.validateUpdates,
+  });
+  const approvedSet = new Set(approved);
+  return {
+    automatic,
+    manual,
+    review,
+    pendingReview: review.filter((finding) => !approvedSet.has(finding)),
+    ...written,
+    refused: [...outsideScope, ...written.refused],
+    reversalId: undefined,
+  };
+}
+
 async function attachRecipe(scanned: Finding[], recipe: string | undefined, directory: string): Promise<Finding[]> {
   if (recipe === 'verified-private-types') {
     const { attachVerifiedPrivateTypes } = await import('../maintainability/unused/verified-private-types.js');
@@ -397,7 +485,7 @@ function printDryRunDiff(updates: readonly FileUpdate[], directory: string): voi
 }
 
 function printFixReport(
-  result: ReturnType<typeof applyBulkFixes>,
+  result: FixRunResult,
   includeReview: boolean,
   dryRun: boolean,
   directory: string,
@@ -464,11 +552,13 @@ async function runFix(args: string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
+  if (parsed.values.interactive) validateInteractive(parsed.values);
   if (parsed.values.reverse !== undefined) return reverseFix(parsed, parsed.values.reverse);
   const options = fixOptions(args, parsed);
   const {
     selected,
     includeReview,
+    interactive,
     dryRun,
     ids,
     rules,
@@ -482,7 +572,7 @@ async function runFix(args: string[]): Promise<number> {
     scope,
     scopeArgs,
   } = options;
-  const action = dryRun ? 'Previewing fixes' : 'Applying fixes';
+  const action = dryRun ? 'Previewing fixes' : interactive ? 'Reviewing fixes' : 'Applying fixes';
   const scannedAll = await scanForFixes(
     polyglotPreview ? ['maint'] : selected,
     scopeArgs,
@@ -504,7 +594,7 @@ async function runFix(args: string[]): Promise<number> {
     return 0;
   }
   const findings = await prepareFixes(scanned, options);
-  const result = applyBulkFixes(findings, scope.directory, {
+  const bulkOptions: BulkFixOptions = {
     // Filtering the output to one rule must still reserve lines flagged for review by a different rule.
     reviewReservations: rules && !includeReview ? scannedAll : findings,
     guard: fixScopeGuard(scope),
@@ -515,7 +605,10 @@ async function runFix(args: string[]): Promise<number> {
     verifyTypes,
     dryRun,
     recordReversal,
-  });
+  };
+  const result = interactive
+    ? await applyInteractiveFixes(findings, scope.directory, bulkOptions)
+    : applyBulkFixes(findings, scope.directory, bulkOptions);
   return outputFixResult(args, options, findings, result);
 }
 
@@ -523,11 +616,12 @@ async function outputFixResult(
   args: readonly string[],
   options: ReturnType<typeof fixOptions>,
   findings: Finding[],
-  result: ReturnType<typeof applyBulkFixes>,
+  result: FixRunResult,
 ): Promise<number> {
   const {
     selected,
     includeReview,
+    interactive,
     dryRun,
     applyCommand,
     rules,
@@ -585,7 +679,7 @@ async function outputFixResult(
     console.log(JSON.stringify(report));
     return 0;
   }
-  printFixReport(result, includeReview, dryRun, scope.directory, instructions);
+  printFixReport(result, includeReview || interactive, dryRun, scope.directory, instructions);
   if (reversalId)
     console.log(
       terminalSafe(

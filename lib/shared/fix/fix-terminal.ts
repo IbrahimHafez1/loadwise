@@ -3,14 +3,30 @@ import * as readline from 'node:readline/promises';
 // A line of a diff: its marker and the line's text.
 type DiffRow = [marker: string, line: string];
 
-async function askChoice(prompt: string): Promise<string> {
+function openChoicePrompt() {
   const reader = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const lines = reader[Symbol.asyncIterator]();
+  return {
+    async ask(prompt: string, allowAll = true): Promise<string> {
+      for (;;) {
+        process.stdout.write(prompt);
+        const line = await lines.next();
+        if (line.done) return 'q';
+        const answer = line.value.trim().toLowerCase();
+        if (['y', 'n', 'q'].includes(answer) || (allowAll && answer === 'a')) return answer;
+        if (answer === '') return 'n';
+      }
+    },
+    close() {
+      reader.close();
+    },
+  };
+}
+
+async function askChoice(prompt: string): Promise<string> {
+  const reader = openChoicePrompt();
   try {
-    for (;;) {
-      const answer = (await reader.question(prompt)).trim().toLowerCase();
-      if (['y', 'n', 'a', 'q'].includes(answer)) return answer;
-      if (answer === '') return 'n';
-    }
+    return await reader.ask(prompt);
   } finally {
     reader.close();
   }
@@ -93,4 +109,4 @@ function* patchLines(marker: string, lines: readonly string[]): Generator<string
     if (!line.endsWith('\n')) yield '\\ No newline at end of file';
   }
 }
-export { previewDiff, askChoice, diffLines, labelledLines, wrapWords };
+export { previewDiff, askChoice, openChoicePrompt, diffLines, labelledLines, wrapWords };

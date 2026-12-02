@@ -338,6 +338,81 @@ test('numeric sort suggestions require review before the reduction can be select
   assert.match(selected.applied[0].fix.changes[0].after, /scores\.reduce/);
 });
 
+test('interactive unified fixes require a terminal and keep review approval separate from accept-all', (context) => {
+  const review = 'export function minimum(scores: number[]) { return [...scores].sort((a, b) => a - b)[0]; }';
+  const profile = '<form><input type="email" id="email" name="email" aria-label="Email"></form>\n';
+  const editedMeanwhile = 'export const changedDuringPrompt = true;';
+  const { directory, read, run } = project(context, {
+    'tsconfig.json': '{"compilerOptions":{"target":"ES2022","strict":true},"files":["slow.ts","reviews.ts"]}',
+    'slow.ts': example,
+    'reviews.ts': review,
+    'profile.html': profile,
+    '.loadwise-fixture/fixture-tty.cjs': `
+Object.defineProperty(process.stdin, 'isTTY', { value: true });
+if (process.env.LOADWISE_TEST_EDIT_DURING_PROMPT === '1') {
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk, ...options) => {
+    if (String(chunk).startsWith('Apply this fix?')) {
+      require('node:fs').writeFileSync('slow.ts', ${JSON.stringify(editedMeanwhile)});
+    }
+    return write(chunk, ...options);
+  };
+}
+`,
+  });
+  const args = ['fix', '--only', 'perf', '--interactive', '--no-format'];
+  const redirected = run(...args);
+  assert.equal(redirected.status, 2, redirected.stdout + redirected.stderr);
+  assert.match(redirected.stderr, /interactive.*terminal/i);
+  const terminal = (input: string, editDuringPrompt = false, modeArgs = args) =>
+    spawnSync(
+      process.execPath,
+      ['--require', path.join(directory, '.loadwise-fixture', 'fixture-tty.cjs'), bin, ...modeArgs],
+      {
+        cwd: directory,
+        input,
+        encoding: 'utf8',
+        env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_TEST_EDIT_DURING_PROMPT: editDuringPrompt ? '1' : '0' },
+      },
+    );
+  const incompatible = run(...args, '--reverse', 'example');
+  assert.equal(incompatible.status, 2, incompatible.stderr);
+  assert.match(incompatible.stderr, /interactive cannot be combined with --reverse/);
+  const eof = terminal('');
+  assert.equal(eof.status, 0, eof.stderr);
+  assert.equal(read('slow.ts'), example);
+  const refused = terminal('y\nq\n', true);
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.match(refused.stderr, /changed since the scan.*No fixes applied/);
+  assert.equal(read('slow.ts'), editedMeanwhile);
+  fs.writeFileSync(path.join(directory, 'slow.ts'), example);
+
+  const accepted = terminal('a\na\nq\n');
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /slow\.ts.*array-repeated-membership/);
+  assert.match(accepted.stdout, /reviews\.ts.*numeric-sort-for-extreme/);
+  assert.match(accepted.stdout, /Apply this review-marked fix/);
+  assert.notEqual(read('slow.ts'), example);
+  assert.equal(read('reviews.ts'), review);
+
+  const emailMode = [
+    'fix',
+    '--only',
+    'a11y',
+    '--rule',
+    'a11y-input-missing-autocomplete',
+    '--interactive',
+    '--no-format',
+  ];
+  const emailDeclined = terminal('a\nn\n', false, emailMode);
+  assert.equal(emailDeclined.status, 0, emailDeclined.stderr);
+  assert.match(emailDeclined.stdout, /Apply this review-marked fix/);
+  assert.equal(read('profile.html'), profile);
+  const emailApproved = terminal('y\n', false, emailMode);
+  assert.equal(emailApproved.status, 0, emailApproved.stderr);
+  assert.match(read('profile.html'), /autocomplete="email"/);
+});
+
 test('a skipped or failed checker stops the batch before any source edit', (context) => {
   const brokenConfigs: { files: FileMap; reason: RegExp }[] = [
     {
