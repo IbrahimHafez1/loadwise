@@ -208,6 +208,11 @@ test('react-effect-sets-state-every-render covers expression bodies, returns, un
   );
 });
 
+test('react-effect-sets-state-every-render ignores a shadowed updater parameter', () => {
+  const effect = 'useEffect(() => { setReady((previous) => { { const previous = true; return !previous; } }); });';
+  assert.deepEqual(ruleIds(stateView(effect)), []);
+});
+
 test('react-effect-sets-state-every-render ignores updaters that settle on the current value', () => {
   assert.deepEqual(ruleIds(stateView('useEffect(() => { setReady((previous) => previous || true); });')), []);
   assert.deepEqual(ruleIds(stateView('useEffect(() => { setCount((previous) => previous + 0); });')), []);
