@@ -331,6 +331,26 @@ test('checkTemplateFile reads markup files and skips others', () => {
   assert.deepEqual(checkTemplateFile('Page.vue', '<template lang="pug">\nimg(src="a")\n</template>'), []);
 });
 
+test('scanMarkupFiles records oversized Astro source as skipped coverage', async (context) => {
+  const { scanMarkupFiles } = await import('../../lib/accessibility/markup-files.js');
+  const directory = tempDirectory(context, 'loadwise-a11y-astro-size-');
+  const ordinary = path.join(directory, 'Ordinary.astro');
+  const oversized = path.join(directory, 'Oversized.ASTRO');
+  const html = path.join(directory, 'Large.html');
+  for (const file of [ordinary, oversized, html]) fs.writeFileSync(file, '<img src="picture.png">\n');
+  for (const file of [oversized, html]) fs.truncateSync(file, (1 << 20) + 1);
+
+  const result = scanMarkupFiles({ roots: [], explicitFiles: [ordinary, oversized, html] });
+  assert.equal(result.scannedFiles, 2);
+  assert.deepEqual(
+    result.findings.map(({ ruleId }) => ruleId),
+    ['a11y-img-missing-alt'],
+  );
+  assert.equal(result.skippedFiles?.length, 1);
+  assert.match(result.skippedFiles?.[0].file ?? '', /Oversized\.ASTRO$/);
+  assert.match(result.skippedFiles?.[0].reason ?? '', /Astro source exceeds the 1 MiB size limit/);
+});
+
 test('scanMarkupFiles reports unsupported Vue template preprocessors as skipped coverage while keeping script-only SFCs', async (context) => {
   const { scanMarkupFiles } = await import('../../lib/accessibility/markup-files.js');
   const os = await import('node:os');
