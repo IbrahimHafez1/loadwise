@@ -30,7 +30,7 @@ rule:
 id: csharp-binaryformatter-request-deserialization
 language: CSharp
 severity: warning
-message: A legacy BinaryFormatter is invoked on an ASP.NET Core request stream. Review whether the deployed runtime supplies the formatter and migrate the input format.
+message: A legacy BinaryFormatter is invoked on an ASP.NET Core request stream. The in-box implementation throws on .NET 9 and later. Check whether the deployed runtime or a compatibility package supplies a working formatter.
 utils:
   request-import:
     kind: using_directive
@@ -40,7 +40,9 @@ utils:
     regex: '^(?:global\s+)?using\s+System\s*\.\s*Runtime\s*\.\s*Serialization\s*\.\s*Formatters\s*\.\s*Binary\s*;$'
   local-type:
     any:
-      - kind: class_declaration
+      - any:
+          - kind: class_declaration
+          - kind: struct_declaration
         has: { field: name, regex: '^(BinaryFormatter|HttpRequest)$' }
       - kind: using_directive
         regex: '^(?:global\s+)?using\s+(BinaryFormatter|HttpRequest)\s*='

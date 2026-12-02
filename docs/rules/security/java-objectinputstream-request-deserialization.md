@@ -3,7 +3,7 @@ id: java-objectinputstream-request-deserialization
 title: java-objectinputstream-request-deserialization
 description: "Java ObjectInputStream.readObject consumes a servlet request body."
 checker: security
-group: "Rules"
+group: "Polyglot source checks"
 impact: high
 fixable: manual
 ---

@@ -365,7 +365,7 @@ async function runPolyglot(args: readonly string[]): Promise<number> {
       json: { type: 'boolean' },
       format: { type: 'string' },
       'min-impact': { type: 'string' },
-      'include-contextual': { type: 'boolean' },
+      'include-contextual': { type: 'boolean', default: false },
       'loadwise-config': { type: 'string' },
     },
   });

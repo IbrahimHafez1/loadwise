@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { main as securityMain } from '../../lib/security/cli.js';
 import { checkSecurityPolyglot } from '../../lib/security/polyglot.js';
 import { resolveAstGrepBinary } from '../../lib/performance/polyglot.js';
 import { tempProject } from '../shared/temp-project.js';
@@ -51,6 +52,44 @@ test('legacy deserializers are identified only at explicit server request stream
       ['csharp-binaryformatter-request-deserialization', 6],
       ['java-objectinputstream-request-deserialization', 7],
     ],
+  );
+  const logged = context.mock.method(console, 'log', () => {});
+  assert.equal(await securityMain(['polyglot', root, '--format', 'github']), 1);
+  const annotations = logged.mock.calls.flatMap(({ arguments: parts }) => parts).join('\n');
+  assert.match(annotations, /::warning [^\n]*csharp-binaryformatter-request-deserialization[^\n]*\.NET 9/);
+});
+
+test('local types with legacy formatter or request names are excluded', nativeOnly, async (context) => {
+  const root = tempProject(context, {
+    'TrustedFixture.cs': `using Microsoft.AspNetCore.Http;
+using System.Runtime.Serialization.Formatters.Binary;
+class TrustedFixture {
+  struct BinaryFormatter {
+    public object Deserialize(object sample) => sample;
+  }
+  object Read(HttpRequest request) {
+    var formatter = new BinaryFormatter();
+    return formatter.Deserialize(request.Body);
+  }
+}
+`,
+    'TrustedFixture.java': `import java.io.ObjectInputStream;
+import jakarta.servlet.http.HttpServletRequest;
+class TrustedFixture {
+  interface HttpServletRequest {
+    java.io.ByteArrayInputStream getInputStream();
+  }
+  Object read(HttpServletRequest fixture) throws Exception {
+    ObjectInputStream reader = new ObjectInputStream(fixture.getInputStream());
+    return reader.readObject();
+  }
+}
+`,
+  });
+  const report = await checkSecurityPolyglot([root]);
+  assert.deepEqual(
+    report.findings.filter(({ ruleId }) => ruleId.endsWith('request-deserialization')),
+    [],
   );
 });
 

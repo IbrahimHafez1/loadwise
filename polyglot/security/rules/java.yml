@@ -50,6 +50,8 @@ rule:
                 - pattern: 'import javax.servlet.http.HttpServletRequest;'
           - not:
               has:
-                kind: class_declaration
+                any:
+                  - kind: class_declaration
+                  - kind: interface_declaration
                 stopBy: end
                 has: { field: name, regex: '^(ObjectInputStream|HttpServletRequest)$' }

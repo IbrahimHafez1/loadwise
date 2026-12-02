@@ -31,7 +31,6 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`cookie-missing-security-flags`](/rules/security/cookie-missing-security-flags) (high): A sensitive cookie is set without the expected security attributes.
 - [`cors-credentials-any-origin`](/rules/security/cors-credentials-any-origin) (high): A credentialed CORS response allows arbitrary origins.
 - [`cors-origin-regex-unanchored`](/rules/security/cors-origin-regex-unanchored) (medium): A CORS origin regex also accepts look-alike hosts.
-- [`csharp-binaryformatter-request-deserialization`](/rules/security/csharp-binaryformatter-request-deserialization) (high): Legacy BinaryFormatter.Deserialize consumes an ASP.NET Core request stream.
 - [`database-error-in-response`](/rules/security/database-error-in-response) (medium): An HTTP response includes a raw database error message.
 - [`dockerfile-add-remote-url`](/rules/security/dockerfile-add-remote-url) (medium): A Dockerfile ADD instruction retrieves a resource from a remote URL.
 - [`dockerfile-runs-as-root`](/rules/security/dockerfile-runs-as-root) (medium): The final image selects root or inherits an unverified base-image user.
@@ -51,7 +50,6 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`hardcoded-secret`](/rules/security/hardcoded-secret) (critical): The source supplies a literal credential or cryptographic secret.
 - [`insecure-cipher`](/rules/security/insecure-cipher) (medium): A cryptographic operation selects an insecure cipher or mode.
 - [`insecure-random-for-secret`](/rules/security/insecure-random-for-secret) (high): A sensitive token or secret uses a non-cryptographic random source.
-- [`java-objectinputstream-request-deserialization`](/rules/security/java-objectinputstream-request-deserialization) (high): Java ObjectInputStream.readObject consumes a servlet request body.
 - [`jsx-javascript-url`](/rules/security/jsx-javascript-url) (high): In React 18 and older or Preact, a URL search parameter or location hash starts a JSX href, action or iframe src (javascript: XSS).
 - [`jwt-decode-for-auth`](/rules/security/jwt-decode-for-auth) (high): Authentication uses decoded JWT claims without verifying the token signature.
 - [`jwt-none-algorithm`](/rules/security/jwt-none-algorithm) (critical): JWT signing or verification allows an unsigned token.
@@ -107,11 +105,13 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 {/* loadwise:rules:start checker=security group=polyglot-source-checks */}
 
+- [`csharp-binaryformatter-request-deserialization`](/rules/security/csharp-binaryformatter-request-deserialization) (high): Legacy BinaryFormatter.Deserialize consumes an ASP.NET Core request stream.
 - [`csharp-ef-from-sql-raw`](/rules/security/csharp-ef-from-sql-raw) (high): FromSqlRaw or ExecuteSqlRaw receives a concatenated or interpolated string, risking SQL injection.
 - [`csharp-process-start`](/rules/security/csharp-process-start) (medium): Process.Start launches an external process and risks command injection with untrusted arguments.
 - [`go-exec-command-shell`](/rules/security/go-exec-command-shell) (high): exec.Command invokes a shell, which risks command injection.
 - [`go-sql-sprintf-injection`](/rules/security/go-sql-sprintf-injection) (high): SQL text formatted with fmt.Sprintf risks SQL injection.
 - [`go-tls-insecure-skip-verify`](/rules/security/go-tls-insecure-skip-verify) (high): Setting InsecureSkipVerify: true on tls.Config disables TLS certificate verification.
+- [`java-objectinputstream-request-deserialization`](/rules/security/java-objectinputstream-request-deserialization) (high): Java ObjectInputStream.readObject consumes a servlet request body.
 - [`java-runtime-exec`](/rules/security/java-runtime-exec) (medium): Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.
 - [`java-sql-string-concat`](/rules/security/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.
 - [`python-insecure-deserialization`](/rules/security/python-insecure-deserialization) (high): pickle or marshal deserialization of untrusted data can execute arbitrary code.

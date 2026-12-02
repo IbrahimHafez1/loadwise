@@ -9,20 +9,7 @@ async function checkSecurityPolyglot(
   paths: readonly string[],
   isIgnored?: (fileBase: string, file: string) => boolean,
 ): Promise<PolyglotScan> {
-  const report = await scanPolyglot(securityConfig, paths, isIgnored);
-  return {
-    ...report,
-    findings: report.findings.map((finding) => {
-      if (finding.ruleId === 'csharp-binaryformatter-request-deserialization') {
-        return {
-          ...finding,
-          contextualReason:
-            'The in-box implementation throws on .NET 9 and newer. A compatibility package may supply a working legacy formatter.',
-        };
-      }
-      return finding;
-    }),
-  };
+  return scanPolyglot(securityConfig, paths, isIgnored);
 }
 
 export { checkSecurityPolyglot };
