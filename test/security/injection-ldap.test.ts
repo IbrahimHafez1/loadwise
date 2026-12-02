@@ -117,3 +117,20 @@ test('uses a later literal spread filter', () => {
   );
   assert.equal(lint(overriding, ldaptsStub).filter((f) => f.ruleId === ruleId).length, 1);
 });
+
+test('resolves repeated spread layers without exponential traversal', () => {
+  const layers = Array.from({ length: 40 }, (_, index) => {
+    const previous = index === 0 ? 'base' : `layer${index}`;
+    return `const layer${index + 1} = { ...${previous}, ...${previous} };`;
+  });
+  const source = expressRoute(
+    'await client.search("dc=example,dc=com", { filter: `(uid=${req.query.user})`, ...layer40 });',
+    [
+      "import { Client } from 'ldapts';",
+      "const client = new Client({ url: 'ldap://localhost' });",
+      'const base = {};',
+      ...layers,
+    ].join('\n'),
+  );
+  assert.equal(lint(source, ldaptsStub).filter((f) => f.ruleId === ruleId).length, 1);
+});

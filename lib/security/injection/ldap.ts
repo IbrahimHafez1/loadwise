@@ -49,7 +49,12 @@ function objectLiteralOf(
 
 // A later spread whose literal defines `filter` overrides earlier values. A spread that cannot be
 // resolved to an object literal is skipped, so the earlier explicit filter is still reported.
-function filterInLiteral(options: ObjectLiteralExpression, context: SecurityRuleContext): Expression | undefined {
+// The memo keeps repeated spreads of the same layer from being re-walked exponentially.
+function filterInLiteral(
+  options: ObjectLiteralExpression,
+  context: SecurityRuleContext,
+  memo = new Map<ObjectLiteralExpression, Expression | undefined>(),
+): Expression | undefined {
   for (let index = options.properties.length - 1; index >= 0; index -= 1) {
     const property = options.properties[index];
     if (ts.isPropertyAssignment(property)) {
@@ -60,7 +65,8 @@ function filterInLiteral(options: ObjectLiteralExpression, context: SecurityRule
       return property.name;
     } else if (ts.isSpreadAssignment(property)) {
       const spread = objectLiteralOf(property.expression, context);
-      const spreadFilter = spread && filterInLiteral(spread, context);
+      if (spread && !memo.has(spread)) memo.set(spread, filterInLiteral(spread, context, memo));
+      const spreadFilter = spread && memo.get(spread);
       if (spreadFilter) return spreadFilter;
     }
   }
