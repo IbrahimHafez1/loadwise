@@ -569,6 +569,44 @@ test('withholds manifest proof after a conditional alias can escape', (context) 
   assert.deepEqual(fixture.findings(), [{ ruleId, line: 7 }]);
 });
 
+test('a logical-and can pass an object only through its right operand', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    'declare function consume(value: unknown): void;',
+    'declare const enabled: boolean;',
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'consume(manifest.scripts && manifest.scripts.build);',
+    'export const afterPrimitive = manifest.scripts.test;',
+    'consume(enabled && manifest.scripts);',
+    'export const afterObject = manifest.scripts.test;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(fixture.findings(), [{ ruleId, line: 8 }]);
+});
+
+test('a previous call may change a shared manifest but cannot change a fresh parse', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const shared = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export function sharedRead() {',
+    '  const command = shared.scripts.build;',
+    '  delete shared.scripts;',
+    '  return command;',
+    '}',
+    'export function freshRead() {',
+    '  const local = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    '  const command = local.scripts.build;',
+    '  delete local.scripts;',
+    '  return command;',
+    '}',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(fixture.findings(), [{ ruleId, line: 5 }]);
+});
+
 test('does not report a project config file', (context) => {
   const configBody = 'export function b(req: Req) { return req.body.user.email; }';
   assert.deepEqual(analyze(context, configBody, true, 'ts', 'rollup.config.js').findings, []);

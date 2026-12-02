@@ -176,6 +176,8 @@ function possibleOriginExpressions(value: Expression, checker: CheckerAdapter): 
   if (!ts.isBinaryExpression(value)) return [];
   switch (value.operatorToken.kind) {
     case ts.SyntaxKind.AmpersandAmpersandToken:
+      // Only the right result can be an object because the left result must be falsy.
+      return [value.right];
     case ts.SyntaxKind.BarBarToken:
     case ts.SyntaxKind.QuestionQuestionToken:
       return [value.left, value.right];
@@ -227,10 +229,12 @@ function possibleMutations(sourceFile: SourceFile, checker: CheckerAdapter): Map
   return mutations;
 }
 
-function couldPrecede(mutation: Node, access: Expression): boolean {
+function couldPrecede(mutation: Node, access: Expression, origin: CallExpression): boolean {
   if (mutation.end <= access.pos) return true;
+  const scope = ts.findAncestor(access, ts.isFunctionLike);
+  if (scope !== ts.findAncestor(mutation, ts.isFunctionLike)) return true;
+  if (scope && scope !== ts.findAncestor(origin, ts.isFunctionLike)) return true;
   return Boolean(
-    ts.findAncestor(mutation, ts.isFunctionLike) !== ts.findAncestor(access, ts.isFunctionLike) ||
     ts.findAncestor(
       access,
       (ancestor) =>
@@ -280,7 +284,11 @@ function createVerifiedManifestAccess(sourceFile: SourceFile, checker: CheckerAd
     const manifest = readManifest(filename);
     if (manifest === undefined) return false;
     mutations ??= possibleMutations(sourceFile, checker);
-    if (mutations.get(value.pos)?.some((use) => couldPrecede(use.node, finalAccess) && mutableEscape(manifest, use)))
+    if (
+      mutations
+        .get(value.pos)
+        ?.some((use) => couldPrecede(use.node, finalAccess, value) && mutableEscape(manifest, use))
+    )
       return false;
     const field = verifiedField(manifest, keys);
     if (writesLeaf) return !!field && typeof field === 'object';
