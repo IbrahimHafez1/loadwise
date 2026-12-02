@@ -51,3 +51,17 @@ npx loadwise agent init --hook off     # removes only this block
 ```
 
 The hook runs `loadwise check --staged` from the project folder, so every tool that commits through git sees findings from the selected checkers on the staged lines. It writes a marked block into the hooks folder (honouring `core.hooksPath`) or into `.husky/pre-commit` when `.husky/` exists, appends to a hook you already have, and rerunning it replaces only its own block, including blocks written by earlier releases. With lefthook it edits nothing and prints the command to add. `git commit --no-verify` skips the hook.
+
+### pre-commit framework
+
+For repositories using the Python [pre-commit framework](https://pre-commit.com/), add this entry to `.pre-commit-config.yaml`. Pin `rev` to a release tag or commit that contains the hook manifest.
+
+```yaml
+repos:
+  - repo: https://github.com/IbrahimHafez1/loadwise
+    rev: <loadwise-revision>
+    hooks:
+      - id: loadwise
+```
+
+Use pre-commit 3.2 or later and Node.js 22.13 or later on `PATH`. Install the published `loadwise` package as a dev dependency in the repository root's `node_modules`, then run `pre-commit install`. The hook invokes that installation directly. The framework temporarily shelves unstaged edits, and Loadwise checks staged lines using the Git index.
