@@ -1,22 +1,23 @@
-export const sqlServerIdentifier = String.raw`(?:\[(?:[^\]]|\]\])+\]|"(?:""|[^"])+"|[a-z_][a-z0-9_$]*)`;
-const identifierTokens = new RegExp(sqlServerIdentifier, 'gi');
-const transactionName = String.raw`(?:${sqlServerIdentifier}|@[a-z_][a-z0-9_$]*)`;
-const useDatabase = new RegExp(`^USE\\s+(${sqlServerIdentifier})$`, 'i');
+const regularIdentifier = String.raw`[\p{L}_][\p{L}\p{Nd}_@$#]*`;
+export const sqlServerIdentifier = String.raw`(?:\[(?:[^\]]|\]\])+\]|"(?:""|[^"])+"|${regularIdentifier})`;
+const identifierTokens = new RegExp(sqlServerIdentifier, 'giu');
+const transactionName = `(?:${sqlServerIdentifier}|@${regularIdentifier})`;
+const useDatabase = new RegExp(`^USE\\s+(${sqlServerIdentifier})$`, 'iu');
 const beginTransaction = new RegExp(
   `^BEGIN\\s+(?:DISTRIBUTED\\s+)?TRAN(?:SACTION)?(?:\\s+(${transactionName})(?:\\s+WITH\\s+MARK(?:\\s+'(?:[^']|'')*')?)?)?$`,
-  'i',
+  'iu',
 );
-const saveTransaction = new RegExp(`^SAVE\\s+TRAN(?:SACTION)?\\s+(${transactionName})$`, 'i');
-const rollbackTransaction = new RegExp(`^ROLLBACK(?:\\s+TRAN(?:SACTION)?(?:\\s+(${transactionName}))?)?$`, 'i');
+const saveTransaction = new RegExp(`^SAVE\\s+TRAN(?:SACTION)?\\s+(${transactionName})$`, 'iu');
+const rollbackTransaction = new RegExp(`^ROLLBACK(?:\\s+TRAN(?:SACTION)?(?:\\s+(${transactionName}))?)?$`, 'iu');
 const commitTransaction = new RegExp(
   `^COMMIT(?:\\s+TRAN(?:SACTION)?(?:\\s+${transactionName})?)?(?:\\s+WITH\\s*\\(\\s*DELAYED_DURABILITY\\s*=\\s*(?:ON|OFF)\\s*\\))?$`,
-  'i',
+  'iu',
 );
 
 export type SqlServerControl =
   | { action: 'use'; name: string }
   | { action: 'begin' | 'save' | 'rollback'; name?: string }
-  | { action: 'commit' | 'unknown-rollback' | 'unknown-use' };
+  | { action: 'commit' | 'unknown-rollback' | 'unknown-use' | 'branch-begin' | 'branch-end' };
 
 export function sqlServerNames(text: string): string[] {
   return [...text.matchAll(identifierTokens)].map(([name]) => {
@@ -31,6 +32,8 @@ function literalName(name: string | undefined): string | undefined {
 }
 
 export function sqlServerControl(code: string): SqlServerControl | undefined {
+  if (/^BEGIN\s+(?:TRY|CATCH)$/i.test(code)) return { action: 'branch-begin' };
+  if (/^END\s+(?:TRY|CATCH)$/i.test(code)) return { action: 'branch-end' };
   const database = useDatabase.exec(code)?.[1];
   if (database) return { action: 'use', name: sqlServerNames(database)[0] };
   const begin = beginTransaction.exec(code);

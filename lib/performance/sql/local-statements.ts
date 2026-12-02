@@ -41,9 +41,9 @@ function sqliteStatementEnd() {
   };
 }
 
-const sqlServerHeader = /^(?:BEGIN|COMMIT|ROLLBACK|SAVE|USE)$/i;
+const sqlServerHeader = /^(?:BEGIN|COMMIT|END|ROLLBACK|SAVE|USE)$/i;
 const sqlServerStatementStart =
-  /^(?:ALTER|BEGIN|COMMIT|CREATE|DECLARE|DELETE|DROP|END|EXEC(?:UTE)?|INSERT|ROLLBACK|SAVE|SELECT|SET|UPDATE|USE)$/i;
+  /^(?:ALTER|BEGIN|COMMIT|CREATE|DECLARE|DELETE|DROP|END|EXEC(?:UTE)?|INSERT|ROLLBACK|SAVE|SELECT|SET|THROW|UPDATE|USE)$/i;
 
 export function localStatements(
   text: string,
@@ -90,7 +90,7 @@ export function localStatements(
     }
     if (pendingHeader && sqlServerStatementStart.test(token)) {
       const header = [...codeParts, text.slice(codeStart, cursor)].join('').trimEnd();
-      if (/^BEGIN$/i.test(header) || sqlServerControl(header)) finish(cursor);
+      if (/^(?:BEGIN|END)$/i.test(header) || sqlServerControl(header)) finish(cursor);
     }
     const separator =
       batchSeparators &&

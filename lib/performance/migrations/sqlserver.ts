@@ -7,10 +7,10 @@ import type { MigrationUnit, OperationPosition } from '../types/migration-operat
 
 const tableName = `${identifier}(?:\\s*\\.\\s*${identifier}){0,2}`;
 const key = `${identifier}(?:\\s+(?:ASC|DESC))?`;
-const createTable = new RegExp(`^CREATE\\s+TABLE\\s+(${tableName})\\s*\\(`, 'i');
+const createTable = new RegExp(`^CREATE\\s+TABLE\\s+(${tableName})\\s*\\(`, 'iu');
 const createIndex = new RegExp(
   `^CREATE\\s+(?:UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(${identifier})\\s+ON\\s+(${tableName})\\s*\\(${key}(?:\\s*,\\s*${key})*\\s*\\)(?:\\s+WITH\\s*\\(\\s*ONLINE\\s*=\\s*(ON|OFF)\\s*\\))?$`,
-  'i',
+  'iu',
 );
 const moduleDefinition = /^(?:CREATE(?:\s+OR\s+ALTER)?|ALTER)\s+(?:PROC(?:EDURE)?|FUNCTION|TRIGGER|VIEW)\b/i;
 

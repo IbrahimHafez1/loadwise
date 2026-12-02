@@ -6,6 +6,7 @@ import { describe, test } from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
+import { localStatements } from '../../lib/performance/sql/local-statements.js';
 
 const CLI = path.join(import.meta.dirname, '..', '..', 'lib', 'performance', 'migrations', 'cli.js');
 const RUNNER = `import(require('node:url').pathToFileURL(${JSON.stringify(CLI)}).href).then((m) => m.run(process.argv.slice(1))).then((code) => { process.exitCode = code; });`;
@@ -764,7 +765,7 @@ describe('loadwise rel migrations', () => {
         'CREATE INDEX still_fresh_idx ON AppDb.dbo.fresh(id);',
         'CREATE INDEX other_db_idx ON dbo.fresh(id);',
         'USE Café;',
-        'CREATE INDEX uncertain_db_idx ON dbo.fresh(id);',
+        'CREATE INDEX unicode_db_idx ON dbo.fresh(id);',
       ].join('\n'),
     );
     const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'identity.sql');
@@ -777,10 +778,80 @@ describe('loadwise rel migrations', () => {
         [6, false],
         [9, false],
         [12, false],
-        [14, true],
+        [14, false],
       ],
     );
     assert.match(findings[0].contextualReason ?? '', /database/i);
+  });
+
+  test('SQL Server accepts Unicode identifiers and treats accent-only evidence as contextual', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-unicode-');
+    write(
+      root,
+      'names.sql',
+      [
+        'USE CaféDb;',
+        'CREATE TABLE CaféDb.Schéma.Café (id INT);',
+        'CREATE INDEX exact_idx ON [Schéma].[Café](id);',
+        'CREATE INDEX index_accent ON Schéma.Cafe(id);',
+        'CREATE INDEX schema_accent ON Schema.Café(id);',
+        'CREATE INDEX database_accent ON CafeDb.Schéma.Café(id);',
+        'CREATE INDEX different_idx ON dbo.Orders(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'names.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [4, true],
+        [5, true],
+        [6, true],
+        [7, false],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /collation/);
+  });
+
+  test('SQL Server separates TRY and END headers without splitting CASE expressions', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-blocks-');
+    write(
+      root,
+      'blocks.sql',
+      [
+        'BEGIN TRY',
+        '  CREATE TABLE dbo.fresh (id INT);',
+        '  CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        '  CREATE INDEX existing_idx ON dbo.orders(id);',
+        'END TRY',
+        'BEGIN CATCH',
+        '  CREATE INDEX recovered_idx ON dbo.fresh(id);',
+        '  THROW;',
+        'END CATCH',
+        'BEGIN',
+        '  SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END;',
+        'END',
+        'CREATE TABLE dbo.after_block (id INT);',
+        'CREATE INDEX after_idx ON dbo.after_block(id);',
+        'CREATE INDEX another_idx ON dbo.orders(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'blocks.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [4, false],
+        [7, true],
+        [15, false],
+      ],
+    );
+    assert.deepEqual(
+      localStatements('BEGIN SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END; END SELECT 2;', true).map(({ code }) => code),
+      ['BEGIN', 'SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END', 'END', 'SELECT 2'],
+    );
   });
 
   test('migration text reports sanitize file names and JSON preserves them', (context) => {

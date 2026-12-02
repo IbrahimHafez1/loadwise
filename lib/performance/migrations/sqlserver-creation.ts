@@ -1,6 +1,7 @@
 import type { SqlServerControl } from '../sql/sqlserver-control.js';
 
 interface TableIdentity {
+  branch?: number;
   database?: string;
   databaseContext: number;
   schema?: string;
@@ -17,13 +18,24 @@ interface Savepoint {
   name: string;
 }
 
+interface Branch {
+  id: number;
+  databaseContext: number;
+}
+
 const databaseUncertain = 'The current database determines whether this is the table created in this migration.';
 const schemaUncertain =
   'The session default schema and database collation determine whether this is the table created in this migration.';
-const collationUncertain = 'The database collation determines whether these case variants name the same table.';
+const collationUncertain =
+  'The SQL Server collation determines whether these case or accent variants name the same table.';
+const branchUncertain = 'A TRY or CATCH block may have created this table on a different execution path.';
+
+function collationKey(name: string): string {
+  return name.toLowerCase().normalize('NFD').replaceAll(/\p{M}/gu, '');
+}
 
 function knownDifferent(left: string | undefined, right: string | undefined): boolean {
-  return left !== undefined && right !== undefined && left.toLowerCase() !== right.toLowerCase();
+  return left !== undefined && right !== undefined && collationKey(left) !== collationKey(right);
 }
 
 function tableMatch(created: TableIdentity, target: TableIdentity): true | string | undefined {
@@ -44,6 +56,8 @@ export class SqlServerCreation {
   private transaction: TransactionStart | undefined;
   private depth = 0;
   private readonly savepoints: Savepoint[] = [];
+  private readonly branches: Branch[] = [];
+  private branchNumber = 0;
 
   private identity(value: string): TableIdentity {
     const parts: string[] = JSON.parse(value);
@@ -53,7 +67,8 @@ export class SqlServerCreation {
 
   add(value: string): void {
     const identity = this.identity(value);
-    const name = identity.table.toLowerCase();
+    identity.branch = this.branches.at(-1)?.id;
+    const name = collationKey(identity.table);
     const previous = this.byTable.get(name);
     if (previous) previous.push(identity);
     else this.byTable.set(name, [identity]);
@@ -63,18 +78,30 @@ export class SqlServerCreation {
   match(value: string): true | string | undefined {
     const target = this.identity(value);
     let possible: string | undefined;
-    for (const creation of this.byTable.get(target.table.toLowerCase()) ?? []) {
+    for (const creation of this.byTable.get(collationKey(target.table)) ?? []) {
       // Switching away from the unnamed starting database loses its implicit identities.
       if (creation.database === undefined && creation.databaseContext !== this.databaseContext) continue;
       const found = tableMatch(creation, target);
-      if (found === true) return true;
-      possible ??= found;
+      if (found === true && (creation.branch === undefined || this.branches.some(({ id }) => id === creation.branch)))
+        return true;
+      possible ??= found === true ? branchUncertain : found;
     }
     return possible;
   }
 
   control(event: SqlServerControl): void {
     switch (event.action) {
+      case 'branch-begin':
+        this.branches.push({ id: ++this.branchNumber, databaseContext: this.databaseContext });
+        break;
+      case 'branch-end': {
+        const branch = this.branches.pop();
+        if (branch && branch.databaseContext !== this.databaseContext) {
+          this.database = undefined;
+          this.databaseContext++;
+        }
+        break;
+      }
       case 'use':
         this.database = event.name;
         this.databaseContext++;
@@ -115,7 +142,7 @@ export class SqlServerCreation {
 
   private restore(offset: number): void {
     for (const identity of this.creations.splice(offset)) {
-      const name = identity.table.toLowerCase();
+      const name = collationKey(identity.table);
       const matches = this.byTable.get(name);
       matches?.pop();
       if (!matches?.length) this.byTable.delete(name);
