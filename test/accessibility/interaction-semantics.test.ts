@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import ts from 'typescript';
+import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
+import { checkMarkup } from '../../lib/accessibility/rules.js';
+import { checkTemplateFile } from './check-template-file.js';
+
+const missingChecked = 'a11y-aria-role-missing-checked';
+const placeholderLink = 'a11y-placeholder-link-action';
+
+function htmlFindings(source: string, rule: string) {
+  return checkTemplateFile('page.html', source).filter(({ ruleId }) => ruleId === rule);
+}
+
+function jsxFindings(source: string, rule: string) {
+  const file = 'App.tsx';
+  return checkMarkup(jsxDocument(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true), file)).filter(
+    ({ ruleId }) => ruleId === rule,
+  );
+}
+
+test('explicit checkbox and switch roles need a checked state on custom widgets', () => {
+  for (const role of ['checkbox', 'switch']) {
+    const [finding] = htmlFindings(`<div role="${role}" tabindex="0" aria-label="Select"></div>`, missingChecked);
+    assert.match(finding?.message ?? '', new RegExp(role));
+    for (const source of [
+      `<div role="${role}" aria-checked="false"></div>`,
+      `<input type="checkbox" role="${role}">`,
+      `<div role="button ${role}"></div>`,
+    ])
+      assert.deepEqual(htmlFindings(source, missingChecked), [], source);
+  }
+  assert.equal(htmlFindings('<div role="unrecognized switch"></div>', missingChecked).length, 1);
+
+  const jsx = `const view = <main>
+    <div role="checkbox" />
+    <div role="switch" aria-checked={checked} />
+    <div role="switch" aria-checked={false} />
+    <div role="checkbox" {...props} />
+    <input type={kind} role="checkbox" />
+    <Widget role="checkbox" />
+  </main>;`;
+  assert.deepEqual(
+    jsxFindings(jsx, missingChecked).map(({ line }) => line),
+    [2],
+  );
+});
+
+test('anchors with click actions and unusable destinations are reviewed as actions', () => {
+  for (const source of [
+    '<a onclick="show()">Open dialog</a>',
+    '<a href="" onclick="show()">Open dialog</a>',
+    '<a href="javascript:void(0)" onclick="show()">Open dialog</a>',
+    '<a href="#" role="button" onclick="show()">Open dialog</a>',
+  ])
+    assert.equal(htmlFindings(source, placeholderLink).length, 1, source);
+
+  for (const source of [
+    '<a href="#">Back to top</a>',
+    '<a href="#" onclick="track()">Back to top</a>',
+    '<a href="#details" onclick="track()">Details</a>',
+    '<a href="#/settings" onclick="track()">Settings</a>',
+    '<a href="" download onclick="save()">Save</a>',
+    '<a routerLink="/settings" onclick="track()">Settings</a>',
+    '<div hidden><a onclick="show()">Open dialog</a></div>',
+    '<iframe><a onclick="show()">Open dialog</a></iframe>',
+    '<a href="{{ destination }}" onclick="show()">Open dialog</a>',
+    '<button onclick="show()">Open dialog</button>',
+  ])
+    assert.deepEqual(htmlFindings(source, placeholderLink), [], source);
+
+  const jsx = `const view = <main>
+    <a onClick={show}>Open dialog</a>
+    <a href={destination} onClick={show}>Open dialog</a>
+    <a onClick={show} {...props}>Open dialog</a>
+    <a onClick={() => {}}>Open dialog</a>
+    <Link onClick={show}>Open dialog</Link>
+  </main>;`;
+  assert.deepEqual(
+    jsxFindings(jsx, placeholderLink).map(({ line }) => line),
+    [2],
+  );
+});

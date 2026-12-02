@@ -1,0 +1,57 @@
+import { validRoleNames } from './aria-tables.js';
+import { attributeNamed, staticAttributeText } from './markup.js';
+import { finding, hasAttribute, isPossiblyHidden, isStaticValue } from './rule-utilities.js';
+import type { ElementRule } from './rules.js';
+
+const noOpLinkDestination = /^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i;
+
+const placeholderLinkAction: ElementRule = (element, { document, ancestors, includesOtherTemplates }) => {
+  if (element.tagName !== 'a' || !element.isIntrinsic || element.hasSpreadAttributes || includesOtherTemplates)
+    return [];
+  const click = attributeNamed(element, 'onclick')?.value;
+  if (!click || (click.kind === 'static' && !click.text.trim())) return [];
+  if (['download', 'routerlink', 'to'].some((name) => hasAttribute(element, name)) || isPossiblyHidden(element))
+    return [];
+  if (
+    ancestors.some(
+      (ancestor) =>
+        !ancestor.isIntrinsic || ['iframe', 'template'].includes(ancestor.tagName) || isPossiblyHidden(ancestor),
+    )
+  )
+    return [];
+  const destination = attributeNamed(element, 'href')?.value;
+  if (destination?.kind === 'dynamic') return [];
+  const href = destination?.text.trim() ?? '';
+  if (href && !noOpLinkDestination.test(href) && !(href === '#' && isStaticValue(element, 'role', 'button'))) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-placeholder-link-action',
+      'This anchor has a click handler but no usable destination. Use a native button for an action or give the link a real destination for navigation.',
+    ),
+  ];
+};
+
+const roleMissingChecked: ElementRule = (element, { document }) => {
+  if (!element.isIntrinsic || element.hasSpreadAttributes || hasAttribute(element, 'aria-checked')) return [];
+  const role = staticAttributeText(element, 'role')
+    ?.trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .find((token) => validRoleNames.has(token));
+  if (role !== 'checkbox' && role !== 'switch') return [];
+  const type = attributeNamed(element, 'type')?.value;
+  if (element.tagName === 'input' && (type?.kind === 'dynamic' || isStaticValue(element, 'type', 'checkbox')))
+    return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-aria-role-missing-checked',
+      `The explicit ${role} role has no aria-checked state. Expose the control's actual checked state or use a native checkbox.`,
+    ),
+  ];
+};
+
+export { placeholderLinkAction, roleMissingChecked };
