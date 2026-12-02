@@ -628,6 +628,34 @@ describe('Postgres constraint rules', () => {
     assert.deepEqual(rules(typeorm), ['migration-constraint-not-valid']);
     assert.match(typeorm[0].message, /Add it with a raw query ending in `NOT VALID`/);
   });
+
+  test('inline foreign key and check constraints on ADD COLUMN distinguish cheap nullable FKs from validated constraints', () => {
+    const cheapNullableFk = checkSql(
+      withLockTimeout('ALTER TABLE orders ADD COLUMN customer_id integer REFERENCES customers(id);'),
+    );
+    assert.deepEqual(rules(cheapNullableFk), []);
+
+    const validatedDefaultFk = checkSql(
+      withLockTimeout('ALTER TABLE orders ADD COLUMN customer_id integer DEFAULT 1 REFERENCES customers(id);'),
+    );
+    assert.deepEqual(
+      validatedDefaultFk.map((finding) => [finding.ruleId, finding.line]),
+      [['migration-constraint-not-valid', 2]],
+    );
+    assert.match(validatedDefaultFk[0].message, /ACCESS EXCLUSIVE lock on it/);
+    assert.doesNotMatch(validatedDefaultFk[0].example?.after ?? '', /ADD COLUMN/);
+
+    const inlineCheck = checkSql(withLockTimeout('ALTER TABLE orders ADD COLUMN value integer CHECK (value > 0);'));
+    assert.deepEqual(
+      inlineCheck.map((finding) => [finding.ruleId, finding.line]),
+      [['migration-constraint-not-valid', 2]],
+    );
+
+    const notEnforcedCheck = checkSql(
+      withLockTimeout('ALTER TABLE orders ADD COLUMN value integer CHECK (value > 0) NOT ENFORCED;'),
+    );
+    assert.deepEqual(rules(notEnforcedCheck), []);
+  });
 });
 
 describe('Postgres compatibility rules', () => {

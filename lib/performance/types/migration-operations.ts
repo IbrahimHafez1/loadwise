@@ -55,6 +55,12 @@ export interface OperationPosition {
   column: number;
 }
 
+export interface InlineConstraint {
+  constraintType: ConstraintType;
+  constraintName: string | null;
+  notValid: boolean;
+}
+
 /** What an extractor supplies; `createOperation` fills the rest with defaults. */
 export interface OperationInit extends OperationPosition {
   kind: OperationKind;
@@ -84,6 +90,7 @@ export interface OperationInit extends OperationPosition {
   unique?: boolean;
   constraintName?: string | null;
   constraintType?: ConstraintType | null;
+  inlineConstraints?: InlineConstraint[];
   checkNotNullColumn?: string | null;
   type?: ColumnType | null;
   columns?: CreatedColumn[];

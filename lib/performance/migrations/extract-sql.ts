@@ -93,12 +93,33 @@ function notNullColumnOfCheck(expression: PgStatementNode | undefined) {
   return fields.length === 1 ? stringValue(fields[0]) : null;
 }
 
+// Attribute nodes such as NOT ENFORCED trail the constraint they modify, up to the next real constraint.
+function isNotEnforced(constraints: Constraint[], constraintIndex: number): boolean {
+  for (const attribute of constraints.slice(constraintIndex + 1)) {
+    if (attribute.contype === 'CONSTR_ATTR_NOT_ENFORCED') return true;
+    if (!attribute.contype?.startsWith('CONSTR_ATTR_')) return false;
+  }
+  return false;
+}
+
 function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 'kind'> {
   const constraints = (definition.constraints ?? []).flatMap((constraint: PgStatementNode) =>
     constraint.Constraint ? [constraint.Constraint] : [],
   );
   const defaultConstraint = constraints.find((constraint) => constraint.contype === 'CONSTR_DEFAULT');
   const type = describeType(definition.typeName);
+  const inlineConstraints = constraints.flatMap((constraint, index) => {
+    const constraintType = constraint.contype && CONSTRAINT_TYPES[constraint.contype];
+    if (constraintType !== 'foreign' && constraintType !== 'check') return [];
+    if (isNotEnforced(constraints, index)) return [];
+    return [
+      {
+        constraintType,
+        constraintName: constraint.conname ?? null,
+        notValid: Boolean(constraint.skip_validation),
+      },
+    ];
+  });
   return {
     columnName: definition.colname,
     type,
@@ -110,6 +131,7 @@ function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 
     identity: constraints.some((constraint) => constraint.contype === 'CONSTR_IDENTITY'),
     generatedStored: constraints.some((constraint) => constraint.contype === 'CONSTR_GENERATED'),
     serial: /^(?:small|big)?serial[248]?$/.test(type?.name ?? ''),
+    ...(inlineConstraints.length > 0 ? { inlineConstraints } : {}),
   };
 }
 
