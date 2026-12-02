@@ -405,7 +405,7 @@ function collectEdges(
       return;
     }
     if (ts.isExportDeclaration(node)) return;
-    collectDecoratorMetadataUses(compilerOptions, node, metadataUsed);
+    collectDecoratorMetadataUses(compilerOptions, node, deferred ? deferredUsed : metadataUsed);
     if (isClassBase(node)) {
       pushNode(node.expression, deferred);
       return;
@@ -446,14 +446,14 @@ function collectEdges(
     (deferred ? deferredUsed : used).add(node.text);
     if (!memberRead(node)) nonMemberReads.add(node.text);
   }
-  const read = (binding: string): boolean => used.has(binding) || deferredUsed.has(binding);
+  const read = (binding: string): boolean =>
+    used.has(binding) || deferredUsed.has(binding) || metadataUsed.has(binding);
   // A binding read only inside function bodies (for example a TypeORM entity callback) is not
   // evaluated while the module loads, so it cannot close a load-time cycle.
   for (const item of imports) {
     let kind: ImportKind;
-    if (item.bindings.some((binding) => used.has(binding))) kind = 'eager';
-    else if (item.bindings.some((binding) => deferredUsed.has(binding)))
-      kind = item.bindings.some((binding) => metadataUsed.has(binding)) ? 'eager' : 'deferred';
+    if (item.bindings.some((binding) => used.has(binding) || metadataUsed.has(binding))) kind = 'eager';
+    else if (item.bindings.some((binding) => deferredUsed.has(binding))) kind = 'deferred';
     else continue;
     const constEnumNames = constEnumCandidates(item, read, nonMemberReads, compilerOptions);
     references.push({ literal: item.literal, kind, ...(constEnumNames && { constEnumNames }) });

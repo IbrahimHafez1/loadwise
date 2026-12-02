@@ -377,3 +377,125 @@ test('explicit polyglot scans report unavailable coverage when the optional scan
     assert.match(run.stderr, /npm install --include=optional/);
   }
 });
+
+test(
+  'regression: Java and C# fixed-regex-in-loop catch constant options and ignore dynamic options',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Flags.java': `import java.util.regex.Pattern;
+class Flags {
+  void scan(String[] values, int dynamicFlags, int[] flagList) {
+    for (int regex : flagList) {
+      Pattern.compile("abc", regex);
+    }
+    for (String value : values) {
+      Pattern.compile("abc");
+      Pattern.compile("abc", Pattern.CASE_INSENSITIVE);
+      Pattern.compile("abc", Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
+      Pattern.compile("abc", dynamicFlags);
+    }
+  }
+}
+`,
+      'Flags.cs': `using System.Text.RegularExpressions;
+class Flags {
+  void Scan(string[] values, RegexOptions dynamicOptions, RegexOptions[] optionList) {
+    foreach (var RegexOptions in optionList) {
+      new Regex("abc", RegexOptions);
+    }
+    foreach (var value in values) {
+      new Regex("abc");
+      new Regex("abc", RegexOptions.IgnoreCase);
+      new Regex("abc", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+      new Regex("abc", dynamicOptions);
+    }
+  }
+}
+`,
+    });
+    const report = await checkPolyglot([directory]);
+    assert.deepEqual(
+      report.findings.map(({ ruleId, line }) => [ruleId, line]),
+      [
+        ['csharp-fixed-regex-in-loop', 8],
+        ['csharp-fixed-regex-in-loop', 9],
+        ['csharp-fixed-regex-in-loop', 10],
+        ['java-fixed-regex-in-loop', 8],
+        ['java-fixed-regex-in-loop', 9],
+        ['java-fixed-regex-in-loop', 10],
+      ],
+    );
+  },
+);
+
+test(
+  'polyglot keeps real sources in a subdirectory when an ignore glob matches only underscore names',
+  nativeOnly,
+  (context) => {
+    const root = fixture(context, {});
+    const project = path.join(root, 'project');
+    fs.mkdirSync(path.join(project, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(project, 'src', 'app.py'),
+      'def grow(items):\n    values = []\n    for item in items:\n        values = values + [item]\n    return values\n',
+    );
+    fs.writeFileSync(path.join(project, 'src', '_skip.py'), 'from (\n');
+    const config = path.join(project, 'loadwise.config.json');
+    fs.writeFileSync(config, JSON.stringify({ ignore: ['**/_*'] }));
+    const run = spawnSync(
+      process.execPath,
+      [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', '.', '--loadwise-config', config, '--json'],
+      { cwd: project, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(run.status, 1, run.stderr);
+    assert.equal(JSON.parse(run.stdout).scannedFiles, 1);
+  },
+);
+
+test('polyglot excludes configured ignore globs before parsing across perf, rel, and sec', nativeOnly, (context) => {
+  const root = fixture(context, {});
+  const project = path.join(root, 'project');
+  const externalConfigDir = path.join(root, 'shared-config');
+  fs.mkdirSync(path.join(project, 'generated', 'nested'), { recursive: true });
+  fs.mkdirSync(externalConfigDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(project, 'app.py'),
+    'def grow(items):\n    values = []\n    for item in items:\n        values = values + [item]\n    return values\n',
+  );
+  fs.writeFileSync(path.join(project, 'generated', 'nested', 'unfinished.py'), 'from (\n');
+  const localConfig = path.join(project, 'loadwise.config.json');
+  fs.writeFileSync(localConfig, JSON.stringify({ ignore: ['generated/**'] }));
+
+  for (const pillar of ['perf', 'rel', 'sec']) {
+    const run = spawnSync(
+      process.execPath,
+      [packagePath('dist/bin/loadwise.js'), pillar, 'polyglot', '.', '--loadwise-config', localConfig, '--json'],
+      { cwd: project, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(run.status, pillar === 'perf' ? 1 : 0, `${pillar}: ${run.stderr}`);
+    const report = JSON.parse(run.stdout);
+    assert.equal(report.scannedFiles, 1, pillar);
+    if (pillar === 'perf') {
+      assert.equal(report.findings[0].ruleId, 'python-copy-growing-list');
+    }
+  }
+
+  const externalConfig = path.join(externalConfigDir, 'loadwise.config.json');
+  fs.writeFileSync(externalConfig, JSON.stringify({ ignore: ['../project/generated/**'] }));
+  const externalRun = spawnSync(
+    process.execPath,
+    [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', '.', '--loadwise-config', externalConfig, '--json'],
+    { cwd: project, encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(externalRun.status, 1, externalRun.stderr);
+  assert.equal(JSON.parse(externalRun.stdout).scannedFiles, 1);
+
+  fs.rmSync(localConfig);
+  const unignored = spawnSync(
+    process.execPath,
+    [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', '.', '--json'],
+    { cwd: project, encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(unignored.status, 2);
+});

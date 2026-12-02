@@ -30,40 +30,41 @@ function bindingHasName(binding: BindingName, name: string): boolean {
   return binding.elements.some((element) => ts.isBindingElement(element) && bindingHasName(element.name, name));
 }
 
+function declaresName(statement: Statement, name: string): boolean {
+  if (ts.isVariableStatement(statement)) {
+    return statement.declarationList.declarations.some((decl) => bindingHasName(decl.name, name));
+  }
+  if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) return statement.name?.text === name;
+  if (ts.isImportDeclaration(statement) && statement.importClause) return stmtHasBinding(statement.importClause, name);
+  return false;
+}
+
+function scopeDeclaresName(scope: Node, name: string): boolean {
+  if (ts.isFunctionLike(scope)) {
+    if (scope.parameters.some((param) => bindingHasName(param.name, name))) return true;
+    return (ts.isFunctionDeclaration(scope) || ts.isFunctionExpression(scope)) && scope.name?.text === name;
+  }
+  if (ts.isCatchClause(scope)) {
+    return Boolean(scope.variableDeclaration && bindingHasName(scope.variableDeclaration.name, name));
+  }
+  if (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) {
+    const { initializer } = scope;
+    return Boolean(
+      initializer &&
+      ts.isVariableDeclarationList(initializer) &&
+      initializer.declarations.some((declaration) => bindingHasName(declaration.name, name)),
+    );
+  }
+  if (ts.isBlock(scope) || ts.isSourceFile(scope)) return scope.statements.some((st) => declaresName(st, name));
+  if (ts.isCaseBlock(scope)) {
+    return scope.clauses.some((clause) => clause.statements.some((st) => declaresName(st, name)));
+  }
+  return false;
+}
+
 function isIdentifierShadowed(node: Node, name: string): boolean {
   for (let current: Node | undefined = node.parent; current; current = current.parent) {
-    if (ts.isFunctionLike(current)) {
-      if (current.parameters.some((param) => bindingHasName(param.name, name))) return true;
-      if ((ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current)) && current.name?.text === name)
-        return true;
-    } else if (ts.isCatchClause(current)) {
-      const { variableDeclaration } = current;
-      if (variableDeclaration && bindingHasName(variableDeclaration.name, name)) return true;
-    } else if (ts.isForStatement(current) || ts.isForInStatement(current) || ts.isForOfStatement(current)) {
-      const { initializer } = current;
-      if (
-        initializer &&
-        ts.isVariableDeclarationList(initializer) &&
-        initializer.declarations.some((declaration) => bindingHasName(declaration.name, name))
-      )
-        return true;
-    } else if (ts.isBlock(current) || ts.isSourceFile(current) || ts.isCaseBlock(current)) {
-      const statements = ts.isCaseBlock(current)
-        ? current.clauses.flatMap((clause) => clause.statements)
-        : current.statements;
-      for (const statement of statements) {
-        if (
-          ts.isVariableStatement(statement) &&
-          statement.declarationList.declarations.some((decl) => bindingHasName(decl.name, name))
-        )
-          return true;
-        if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name)
-          return true;
-        if (ts.isImportDeclaration(statement) && statement.importClause) {
-          if (stmtHasBinding(statement.importClause, name)) return true;
-        }
-      }
-    }
+    if (scopeDeclaresName(current, name)) return true;
   }
   return false;
 }

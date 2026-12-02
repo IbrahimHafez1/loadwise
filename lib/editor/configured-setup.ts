@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { packagePath } from '../shared/package-root.js';
 import { writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
-import { editorDataDirectory, ensureEditorServer, type EditorServerCommand } from './setup-server.js';
+import { absoluteSetting, editorDataDirectory, ensureEditorServer, type EditorServerCommand } from './setup-server.js';
 
 function copyTemplate(relative: string, destination: string): void {
   const content = fs.readFileSync(packagePath('integrations', relative), 'utf8');
@@ -26,10 +26,18 @@ function prepareZed(directory: string, server: EditorServerCommand): string {
 function sublimePackages(): string {
   const home = os.homedir();
   if (process.platform === 'win32')
-    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Sublime Text', 'Packages');
+    return path.join(
+      absoluteSetting(process.env.APPDATA) || path.join(home, 'AppData', 'Roaming'),
+      'Sublime Text',
+      'Packages',
+    );
   if (process.platform === 'darwin')
     return path.join(home, 'Library', 'Application Support', 'Sublime Text', 'Packages');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'sublime-text', 'Packages');
+  return path.join(
+    absoluteSetting(process.env.XDG_CONFIG_HOME) || path.join(home, '.config'),
+    'sublime-text',
+    'Packages',
+  );
 }
 
 const sublimePackage = 'LSP-loadwise';
@@ -60,6 +68,10 @@ function prepareSublime(directory: string, server: EditorServerCommand, packages
   const target = path.join(packages, sublimePackage);
   const existing = fs.lstatSync(target, { throwIfNoEntry: false });
   if (!existing) fs.symlinkSync(directory, target, process.platform === 'win32' ? 'junction' : 'dir');
+  else if (existing.isSymbolicLink() && !fs.statSync(target, { throwIfNoEntry: false }))
+    throw new Error(
+      `The Sublime package link at ${target} has a missing target. Remove the stale link and rerun setup. The generated Loadwise package is at ${directory}.`,
+    );
   else if (!existing.isSymbolicLink() || fs.realpathSync(target) !== fs.realpathSync(directory))
     throw new Error(
       `Another Sublime package already exists at ${target}. The generated Loadwise package is at ${directory}.`,

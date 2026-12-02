@@ -179,6 +179,16 @@ test('PostgreSQL identifies deep OFFSET at the Limit boundary and ignores normal
   assert.deepEqual(inspectPlan(plan(100_000, 80_000)).findings, []);
   const init = plan(15_010, 10, 1, 'InitPlan');
   assert.deepEqual(inspectPlan(init).findings, []);
+  const withInitPlan = plan(15_010, 10, 1);
+  withInitPlan.Plan.Plans = [
+    ...(Array.isArray(withInitPlan.Plan.Plans) ? withInitPlan.Plan.Plans : []),
+    { 'Node Type': 'Seq Scan', 'Parent Relationship': 'InitPlan', 'Actual Rows': 1, 'Actual Loops': 1 },
+  ];
+  const [withInitFinding] = inspectPlan(withInitPlan).findings;
+  assert.deepEqual(
+    [withInitFinding.ruleId, withInitFinding.walked, withInitFinding.skipped, withInitFinding.returned],
+    ['pg-deep-offset', 15_010, 15_000, 10],
+  );
 });
 
 test('MongoDB counts physical SKIP input and return values at the same stage', () => {
