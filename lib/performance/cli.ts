@@ -82,10 +82,7 @@ async function runPolyglot(
   parseMinImpact(values['min-impact']);
   if (!positionals.length) throw new Error('Pass at least one file or directory to polyglot.');
   const settings = loadSettings({ directory: process.cwd(), explicit: values['loadwise-config'] });
-  const advisoryEnabled =
-    pillar === 'reliability' && !values['include-contextual']
-      ? (ruleId: string, file: string) => settings.isRuleEnabled(ruleId, process.cwd(), file)
-      : undefined;
+  const advisoryEnabled = (ruleId: string) => Boolean(values['include-contextual']) && settings.mayEnableRule(ruleId);
   const result = await (
     await import('./polyglot.js')
   ).checkPolyglot(positionals, pillar, settings.isIgnored, advisoryEnabled);

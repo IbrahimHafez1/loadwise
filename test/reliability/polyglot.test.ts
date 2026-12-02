@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
@@ -342,7 +343,7 @@ func unrelated(url string) {
     const defaultReport = spawnSync(process.execPath, args, { encoding: 'utf8' });
     assert.equal(defaultReport.status, 0, defaultReport.stderr);
     assert.deepEqual(JSON.parse(defaultReport.stdout).findings, []);
-    assert.equal(JSON.parse(defaultReport.stdout).contextualFindingCount, 2);
+    assert.equal(JSON.parse(defaultReport.stdout).contextualFindingCount, undefined);
 
     const contextualReport = spawnSync(process.execPath, [...args, '--include-contextual'], { encoding: 'utf8' });
     assert.equal(contextualReport.status, 1, contextualReport.stderr);
@@ -538,27 +539,39 @@ default_value = lambda requests=requests.get("https://example.test/"): (
   },
 );
 
-test('hidden request advisories count once without reopening the source for IDs', nativeOnly, async (context) => {
+test('request advisories are disabled in the native scanner until enabled', nativeOnly, async (context) => {
   const requestsPerLine = 24;
+  const pythonRule = 'python-requests-without-timeout';
+  const goRule = 'go-http-call-without-deadline';
   const directory = fixture(context, {
     'outbound.py': `import requests\n${'requests.get(url); '.repeat(requestsPerLine)}\n`,
     'suppressed.py': 'import requests\nrequests.get(url)\n',
     'disabled.py': 'import requests\nrequests.get(url)\n',
     'policy.json': JSON.stringify({
       ignore: ['suppressed.py'],
-      overrides: [{ files: ['disabled.py'], rules: { 'python-requests-without-timeout': 'off' } }],
+      overrides: [{ files: ['disabled.py'], rules: { [pythonRule]: 'off' } }],
     }),
   });
   const file = path.join(directory, 'outbound.py');
   const policy = path.join(directory, 'policy.json');
   const output = context.mock.method(console, 'log', () => {});
   const reads = context.mock.method(fs, 'readFileSync');
+  const spawn = context.mock.method(childProcess, 'spawn');
+  syncBuiltinESMExports();
+  context.after(() => {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const nativeOffFlags = (scan: number) =>
+    spawn.mock.calls[scan]?.arguments[1]?.filter((argument) => argument.startsWith('--off='));
   const args = [directory, file, '--json', '--loadwise-config', policy];
 
   assert.equal(await runPolyglot(args, 'reliability'), 0);
   const summary = JSON.parse(String(output.mock.calls[0]?.arguments[0]));
   assert.deepEqual(summary.findings, []);
-  assert.equal(summary.contextualFindingCount, requestsPerLine);
+  assert.equal(summary.scannedFiles, 2);
+  assert.equal(summary.contextualFindingCount, undefined);
+  assert.deepEqual(nativeOffFlags(0), [`--off=${goRule}`, `--off=${pythonRule}`]);
   assert.ok(!reads.mock.calls.some(({ arguments: [filename] }) => filename === file));
 
   assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 1);
@@ -566,11 +579,27 @@ test('hidden request advisories count once without reopening the source for IDs'
   assert.equal(report.contextualFindingCount, requestsPerLine);
   assert.equal(report.findings.length, requestsPerLine);
   assert.equal(new Set(report.findings.map(({ id }: { id: string }) => id)).size, requestsPerLine);
+  assert.deepEqual(nativeOffFlags(1), []);
 
-  fs.writeFileSync(policy, '{"rules":{"python-requests-without-timeout":"off"}}');
-  assert.equal(await runPolyglot(args, 'reliability'), 0);
+  fs.writeFileSync(policy, JSON.stringify({ rules: { [pythonRule]: 'off' } }));
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 0);
   const disabled = JSON.parse(String(output.mock.calls[2]?.arguments[0]));
-  assert.equal(disabled.contextualFindingCount ?? 0, 0);
+  assert.equal(disabled.contextualFindingCount, undefined);
+  assert.deepEqual(disabled.findings, []);
+  assert.deepEqual(nativeOffFlags(2), [`--off=${pythonRule}`]);
+
+  fs.writeFileSync(
+    policy,
+    JSON.stringify({
+      rules: { [pythonRule]: 'off' },
+      overrides: [{ files: ['outbound.py'], rules: { [pythonRule]: 'warn' } }],
+    }),
+  );
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 0);
+  const enabledByOverride = JSON.parse(String(output.mock.calls[3]?.arguments[0]));
+  assert.equal(enabledByOverride.contextualFindingCount, requestsPerLine);
+  assert.ok(enabledByOverride.findings.every((finding: { level: string }) => finding.level === 'warn'));
+  assert.deepEqual(nativeOffFlags(3), []);
 });
 
 test('Java rule flags resources outside try-with-resources only', nativeOnly, async (context) => {

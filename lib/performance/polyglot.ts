@@ -19,7 +19,6 @@ interface PolyglotScan {
   scannedFiles: number;
   skippedFiles: 0 | SkippedFile[];
   findings: PolyglotFinding[];
-  contextualFindingCount?: number;
 }
 
 // fs.promises.realpath is the JS implementation; only the native one keeps Windows casing.
@@ -279,7 +278,7 @@ async function scanPolyglot(
   paths: readonly string[],
   isIgnored?: IgnoreCheck,
   sourceExtensions: ReadonlySet<string> = extensions,
-  advisoryEnabled?: (ruleId: string, file: string) => boolean,
+  disabledRules: readonly string[] = [],
 ): Promise<PolyglotScan> {
   if (!paths.length) throw new Error('Pass at least one source file or directory to polyglot.');
   const resolved = await resolveInputs(paths, sourceExtensions);
@@ -310,14 +309,13 @@ async function scanPolyglot(
       '--inspect=entity',
       '--globs',
       excludedDirectories,
+      ...disabledRules.map((ruleId) => `--off=${ruleId}`),
       '--',
       ...inputs,
     ],
     { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );
   const findings: PolyglotFinding[] = [];
-  const advisoryLocations = new Set<string>();
-  const advisoryPolicy = new Map<string, boolean>();
   const evidence = new Map<string, AstGrepMatch[]>();
   const scanned = new Set<string>();
   const skippedFiles: SkippedFile[] = [];
@@ -328,15 +326,7 @@ async function scanPolyglot(
     for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
       const match: AstGrepMatch = JSON.parse(line);
       const file = relativeToCwd(match.file);
-      if (advisoryEnabled && requestBudgetReviewReasons.has(match.ruleId)) {
-        const key = `${file}\0${match.ruleId}`;
-        const enabled = advisoryPolicy.get(key) ?? advisoryEnabled(match.ruleId, file);
-        advisoryPolicy.set(key, enabled);
-        if (!enabled) continue;
-        const { line: row, column } = match.range.start;
-        // Show each occurrence once when an explicit file is also inside a scanned directory.
-        advisoryLocations.add(`${key}\0${row}:${column}`);
-      } else if (!compatibilityMatch(match)) findings.push(finding(file, match));
+      if (!compatibilityMatch(match)) findings.push(finding(file, match));
       else {
         if (!evidence.has(file)) evidence.set(file, []);
         evidence.get(file)?.push(match);
@@ -382,7 +372,6 @@ async function scanPolyglot(
     scannedFiles: scanned.size,
     skippedFiles: skippedFiles.length ? skippedFiles : 0,
     findings: unique,
-    ...(advisoryLocations.size && { contextualFindingCount: advisoryLocations.size }),
   };
 }
 
@@ -391,14 +380,18 @@ async function checkPolyglot(
   paths: readonly string[],
   pillar: keyof typeof configByPillar = 'performance',
   isIgnored?: IgnoreCheck,
-  advisoryEnabled?: (ruleId: string, file: string) => boolean,
+  advisoryEnabled?: (ruleId: string) => boolean,
 ): Promise<PolyglotScan> {
+  const disabledRules =
+    pillar === 'reliability' && advisoryEnabled
+      ? [...requestBudgetReviewReasons.keys()].filter((ruleId) => !advisoryEnabled(ruleId))
+      : [];
   return scanPolyglot(
     configByPillar[pillar],
     paths,
     isIgnored,
     pillar === 'performance' ? performanceExtensions : extensions,
-    advisoryEnabled,
+    disabledRules,
   );
 }
 

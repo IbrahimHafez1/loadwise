@@ -12,4 +12,4 @@ fixable: manual
 
 The requests package has no default timeout on direct calls. Review the caller's request and retry policy before choosing a timeout. Calls with explicit timeout or streaming options, dynamic keyword arguments, and customized session receivers stay outside this advisory.
 
-Run `loadwise rel polyglot <paths...> --include-contextual` to include this advisory.
+This rule runs only with `loadwise rel polyglot <paths...> --include-contextual`.
