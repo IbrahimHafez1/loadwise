@@ -1,5 +1,6 @@
 // `--fix`: shows each available site fix as a diff and applies the ones the user accepts.
 import path from 'node:path';
+import { isControlledAutoplayReview } from '../../accessibility/media-rules.js';
 import { askChoice, labelledLines } from '../../shared/fix/fix-terminal.js';
 import { applyFix } from '../../editor/apply-fix.js';
 import { diffLines, findingLabel } from './finding-text.js';
@@ -234,19 +235,13 @@ async function applyFixes(
   }: AllFixOptions = {},
 ): Promise<number> {
   const history = checkerHistoryFixHistory(project, process.cwd(), checker);
-  const deferredReview = new Set<Finding>();
-  if (findings.length || withheld.length) await loadBuilders();
-  attachSiteFixes(findings, {
-    // Unattended autoplay findings remain available for individual review without storing their diffs.
-    deferReview:
-      all && checker === 'a11y'
-        ? (finding) => {
-            if (finding.ruleId !== 'a11y-media-autoplay') return false;
-            deferredReview.add(finding);
-            return true;
-          }
-        : undefined,
-  });
+  // The scan already identified these contextual findings. An unattended run never applies their edits.
+  const deferredReview = new Set(
+    all && checker === 'a11y' ? findings.filter((finding) => !finding.fix && isControlledAutoplayReview(finding)) : [],
+  );
+  const candidates = deferredReview.size ? findings.filter((finding) => !deferredReview.has(finding)) : findings;
+  if (candidates.length || withheld.length) await loadBuilders();
+  attachSiteFixes(candidates);
   withoutComments(findings, comments);
   const tracker = createWriteTracker();
   const fixable = findings.filter(

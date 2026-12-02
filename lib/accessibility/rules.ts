@@ -623,5 +623,4 @@ function checkMarkup(document: MarkupDocument): Finding[] {
 }
 
 export { checkMarkup };
-export { controlledAutoplayReview } from './media-rules.js';
 export type { ElementRule, RuleContext };

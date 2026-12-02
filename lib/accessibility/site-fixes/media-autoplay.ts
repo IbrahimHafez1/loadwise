@@ -1,7 +1,8 @@
 import { lineStartsOf } from '../../shared/fix/fix-hunks.js';
 import type { FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 import { attributeNamed, walkElements } from '../markup.js';
-import { checkMarkup, controlledAutoplayReview } from '../rules.js';
+import { isControlledAutoplayReview } from '../media-rules.js';
+import { checkMarkup } from '../rules.js';
 import { markupDocument } from '../template-file.js';
 
 const htmlFile = /\.html?$/i;
@@ -28,10 +29,7 @@ function indexAutoplayOffsets(file: string, source: string): ReadonlyMap<string,
   if (!document) return offsets;
   const locations = new Set(
     checkMarkup(document)
-      .filter(
-        ({ ruleId, contextualReason }) =>
-          ruleId === 'a11y-media-autoplay' && contextualReason === controlledAutoplayReview,
-      )
+      .filter(isControlledAutoplayReview)
       .map(({ line, column }) => `${line}:${column}`),
   );
   if (!locations.size) return offsets;
@@ -62,7 +60,7 @@ function autoplayOffsets(
 }
 
 function autoplayFix({ finding, text, load }: SiteFixInput): FixResult | undefined {
-  if (finding.contextualReason !== controlledAutoplayReview) return;
+  if (!isControlledAutoplayReview(finding)) return;
   const { file, line, column } = finding;
   if (!file || line === undefined || column === undefined || !htmlFile.test(file)) return;
   const source = text ?? load(file)?.text;

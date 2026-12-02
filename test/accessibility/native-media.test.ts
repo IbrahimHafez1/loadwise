@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import autoplayBuilders from '../../lib/accessibility/site-fixes/media-autoplay.js';
-import { applyFixes } from '../../lib/performance/cli/fix-cli.js';
-import { attachSiteFixes } from '../../lib/performance/site-fix.js';
+import { applyChosenFixes, applyFixes } from '../../lib/performance/cli/fix-cli.js';
+import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 import { enableHistory, historyReport } from '../../lib/shared/fix/fix-history.js';
 import { isolateHistory } from '../shared/history-test-state.js';
 import { tempDirectory } from '../shared/temp-project.js';
@@ -19,6 +19,7 @@ test('unattended accessibility fixes skip rendering reviewed autoplay previews',
   const source = '<audio controls src=sound.ogg autoplay></audio>';
   const directory = tempDirectory(context, 'loadwise-media-fix-');
   const file = path.join(directory, 'page.html');
+  fs.writeFileSync(path.join(directory, 'package.json'), '{}');
   fs.writeFileSync(file, source);
   const [finding] = checkTemplateFile('page.html', source);
   finding.file = file;
@@ -33,12 +34,23 @@ test('unattended accessibility fixes skip rendering reviewed autoplay previews',
     /1 fix\(es\) require individual review/,
   );
 
+  await loadBuilders();
   attachSiteFixes([reported]);
   assert.equal(reported.fix?.requiresReview, true);
   assert.deepEqual(
     reported.fix?.changes.map(({ after }) => after),
     ['<audio controls src=sound.ogg></audio>'],
   );
+  assert.equal(
+    await applyChosenFixes([finding], [finding.id], {
+      checker: 'a11y',
+      project: null,
+      roots: [directory],
+      format: false,
+    }),
+    0,
+  );
+  assert.equal(fs.readFileSync(file, 'utf8'), '<audio controls src=sound.ogg></audio>');
 });
 
 test('unattended accessibility receipts keep pending autoplay findings without preview hunks', async (context) => {
@@ -69,6 +81,7 @@ test('unattended accessibility receipts keep pending autoplay findings without p
     fix: { changes: [{ file: separateFile, line: 1, before, after }] },
   };
   const output = context.mock.method(console, 'log', () => {});
+  const reads = context.mock.method(fs, 'readFileSync');
   assert.equal(
     await applyFixes([...findings, automatic], {
       all: true,
@@ -79,6 +92,7 @@ test('unattended accessibility receipts keep pending autoplay findings without p
     }),
     0,
   );
+  assert.ok(!reads.mock.calls.some(({ arguments: [readPath] }) => readPath === file));
   assert.equal(fs.readFileSync(file, 'utf8'), source);
   assert.equal(fs.readFileSync(separateFile, 'utf8'), after);
   assert.ok(findings.every(({ fix }) => fix === undefined));

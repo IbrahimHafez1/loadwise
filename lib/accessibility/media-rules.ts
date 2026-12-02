@@ -1,3 +1,4 @@
+import type { Finding } from '../shared/types.js';
 import { staticAttributeText, walkElements } from './markup.js';
 import type { MarkupDocument, MarkupElement } from './markup.js';
 import { finding, hasAttribute, isCertainlyHidden, isPossiblyHidden, mayPreventTabFocus } from './rule-utilities.js';
@@ -32,6 +33,10 @@ function isSwitchedOn(element: MarkupElement, name: string): boolean {
 }
 
 const controlledAutoplayReview = 'Playback controls are present. Review whether the media should start by itself.';
+
+function isControlledAutoplayReview({ ruleId, contextualReason }: Finding): boolean {
+  return ruleId === 'a11y-media-autoplay' && contextualReason === controlledAutoplayReview;
+}
 
 function uncertainMediaMarkup(element: MarkupElement): boolean {
   return (
@@ -108,4 +113,4 @@ const videoCaptionsReview: ElementRule = (element, context) => {
   ];
 };
 
-export { controlledAutoplayReview, hasPageScriptingOrStyles, mediaAutoplay, videoCaptionsReview };
+export { hasPageScriptingOrStyles, isControlledAutoplayReview, mediaAutoplay, videoCaptionsReview };
