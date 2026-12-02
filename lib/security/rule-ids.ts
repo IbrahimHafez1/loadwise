@@ -135,6 +135,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'storage-object-public-acl': 'high',
   'template-autoescape-disabled': 'medium',
   'template-injection': 'critical',
+  'template-raw-html-binding': 'medium',
   'tls-verification-disabled': 'high',
   'typeorm-dynamic-query-text': 'critical',
   'upload-client-filename': 'medium',
