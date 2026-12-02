@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { enableHistory, saveReviewOutcomes, historyReport } from '../../../lib/shared/fix/fix-history.js';
+import { enableHistory, saveReviewOutcomes, historyReport, recordBulk } from '../../../lib/shared/fix/fix-history.js';
+import { runReverse } from '../../../lib/shared/fix/fix-reverse.js';
+import { applyBulkFixes } from '../../../lib/shared/fix.js';
 import type { FixChange, Finding } from '../../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FixableFinding } from '../../types/findings.js';
@@ -20,6 +23,239 @@ isolateHistory();
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const untouched = '// existing unrelated change outside every edited hunk';
+
+test('a recorded inverse is read-only until confirmed and refuses an edited target as a batch', (context) => {
+  const root = tempDirectory(context, 'loadwise-reverse-');
+  const first = path.join(root, 'first file.html');
+  const second = path.join(root, 'second.html');
+  const unrelated = path.join(root, 'unrelated.txt');
+  const source = '<form>\r\n  <button onclick="save()">Save</button>\r\n</form>';
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  for (const file of [first, second]) fs.writeFileSync(file, source);
+  fs.writeFileSync(unrelated, 'committed contents\r\n');
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  git('init', '--quiet');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--quiet', '-m', 'original files');
+  fs.writeFileSync(unrelated, 'staged owner edits\r\n');
+  git('add', 'unrelated.txt');
+  fs.writeFileSync(unrelated, 'owner edits\r\n');
+  const index = git('diff', '--cached', '--binary');
+  const state = git('status', '--porcelain');
+  const run = (...args: string[]) => spawnSync(process.execPath, [bin, ...args], { cwd: root, encoding: 'utf8' });
+  const apply = run('fix', '--all', '--only', 'a11y', '--no-comments', '--no-format', '--record-reversal', '--json');
+  assert.equal(apply.status, 0, apply.stderr || apply.stdout);
+  const { reversalId } = JSON.parse(apply.stdout);
+  assert.match(reversalId, /^[\da-f-]+$/);
+  const changed = fs.readFileSync(first, 'utf8');
+  assert.notEqual(changed, source);
+  assert.equal(fs.readFileSync(second, 'utf8'), changed);
+
+  const preview = run('fix', '--reverse', reversalId, '--json');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).dryRun, true);
+  assert.equal(fs.readFileSync(first, 'utf8'), changed);
+
+  fs.writeFileSync(second, changed + '\r\n<!-- owner edit -->');
+  const refused = run('fix', '--reverse', reversalId, '--apply');
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /changed since/i);
+  assert.equal(fs.readFileSync(first, 'utf8'), changed);
+  assert.equal(fs.readFileSync(second, 'utf8'), changed + '\r\n<!-- owner edit -->');
+
+  fs.writeFileSync(second, changed);
+  const reversed = run('fix', '--reverse', reversalId, '--apply', '--json');
+  assert.equal(reversed.status, 0, reversed.stderr);
+  assert.equal(JSON.parse(reversed.stdout).dryRun, false);
+  for (const file of [first, second]) assert.equal(fs.readFileSync(file, 'utf8'), source);
+  assert.equal(fs.readFileSync(unrelated, 'utf8'), 'owner edits\r\n');
+  assert.equal(git('diff', '--cached', '--binary'), index);
+  assert.equal(git('status', '--porcelain'), state);
+  assert.equal(run('fix', '--reverse', reversalId, '--apply').status, 2);
+});
+
+test('reversal deletes only a verified generated file and rejects truncated, foreign and legacy receipts', (context) => {
+  const root = tempDirectory(context, 'loadwise-reverse-file-');
+  const elsewhere = tempDirectory(context, 'loadwise-foreign-reverse-');
+  const generated = path.join(root, 'generated file.txt');
+  const existing = path.join(root, 'existing.txt');
+  const text = 'generated\r\nwithout final newline';
+  const original = 'original prefix\r\n';
+  const changed = 'updated prefix\r\n';
+  for (const directory of [root, elsewhere]) fs.writeFileSync(path.join(directory, 'package.json'), '{}');
+  fs.writeFileSync(generated, text);
+  fs.writeFileSync(existing, changed);
+  const history = enableHistory(root);
+  const finding: Finding = {
+    id: 'test',
+    ruleId: 'test-rule',
+    message: 'Captured two changes',
+    fix: {
+      changes: [
+        { file: path.basename(generated), line: 1, before: '', after: text, create: true },
+        { file: path.basename(existing), line: 1, before: original, after: changed },
+      ],
+    },
+  };
+  const result = { applied: [finding], manual: [], pendingReview: [] };
+  const legacy = recordBulk(root, result);
+  const reversalId = recordBulk(root, result, [
+    { file: generated, before: undefined, after: text },
+    { file: existing, before: original, after: changed },
+  ]);
+  assert.ok(legacy && reversalId);
+  const run = (directory: string, id: string, ...args: string[]) =>
+    spawnSync(process.execPath, [bin, 'fix', '--reverse', id, ...args], { cwd: directory, encoding: 'utf8' });
+  assert.match(run(root, legacy, '--apply').stderr, /legacy receipt/);
+  assert.match(run(elsewhere, reversalId, '--apply').stderr, /No unique matching/);
+  const receipt = path.join(history, reversalId + '.json');
+  const evidence = fs.readFileSync(receipt, 'utf8');
+  const broken = JSON.parse(evidence);
+  broken.reversal.files.pop();
+  fs.writeFileSync(receipt, JSON.stringify(broken));
+  assert.equal(run(root, reversalId, '--apply').status, 2);
+  assert.equal(fs.readFileSync(generated, 'utf8'), text);
+  assert.equal(fs.readFileSync(existing, 'utf8'), changed);
+  fs.writeFileSync(receipt, evidence);
+  fs.writeFileSync(generated, text + '\r\nextra');
+  assert.equal(run(root, reversalId, '--apply').status, 2);
+  assert.equal(fs.readFileSync(existing, 'utf8'), changed);
+  fs.writeFileSync(generated, text);
+  const reversal = run(root, reversalId, '--apply');
+  assert.equal(reversal.status, 0, reversal.stderr);
+  assert.equal(fs.existsSync(generated), false);
+  assert.equal(fs.readFileSync(existing, 'utf8'), original);
+});
+
+test('a recorded apply has private recovery evidence before the first project file changes', (context) => {
+  const root = tempDirectory(context, 'loadwise-before-write-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  const existing = path.join(root, 'existing.txt');
+  fs.writeFileSync(existing, 'original\n');
+  const directory = enableHistory(root);
+  const finding: FixableFinding = {
+    id: 'test',
+    checker: 'perf',
+    ruleId: 'test-rule',
+    message: 'Update the file',
+    fix: { changes: [{ file: 'existing.txt', line: 1, before: 'original', after: 'updated' }] },
+  };
+  const rename = fs.renameSync;
+  context.mock.method(fs, 'renameSync', (source: string, destination: string) => {
+    if (destination === existing) {
+      const [receipt] = fs.readdirSync(directory).filter((name) => name.endsWith('.json'));
+      assert.ok(receipt, 'The recovery receipt must already be published');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(directory, receipt), 'utf8')).reversalState, 'applying');
+      for (const selection of [[], ['perf']]) {
+        const [run] = historyReport(root, selection).runs;
+        assert.equal(run.reversalState, 'applying');
+        assert.deepEqual(run.applied, []);
+        assert.deepEqual(
+          run.planned?.map(({ id }) => id),
+          [finding.id],
+        );
+        assert.equal(run.reversal, undefined);
+      }
+      assert.deepEqual(historyReport(root, ['maint']).runs, []);
+      if (fs.readFileSync(existing, 'utf8') === 'original\n') {
+        const runId = receipt.slice(0, -'.json'.length);
+        assert.throws(() => runReverse({ directory: root, runId, apply: true, json: true }), /already in progress/);
+      }
+    }
+    rename(source, destination);
+  });
+  const result = applyBulkFixes([finding], root, { recordReversal: true, verifyTypes: false });
+  assert.equal(fs.readFileSync(existing, 'utf8'), 'updated\n');
+  assert.ok(result.reversalId);
+  const [run] = historyReport(root, ['perf']).runs;
+  assert.equal(run.reversalState, 'applied');
+  assert.deepEqual(
+    run.applied?.map(({ id }) => id),
+    [finding.id],
+  );
+  assert.equal(run.planned, undefined);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(directory, result.reversalId + '.json'), 'utf8')).reversalState,
+    'applied',
+  );
+});
+
+test('a competing reversal must wait until the active run commits and releases its claim', (context) => {
+  const root = tempDirectory(context, 'loadwise-reversal-claim-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  const first = path.join(root, 'first.txt');
+  const second = path.join(root, 'second.txt');
+  for (const file of [first, second]) fs.writeFileSync(file, 'updated');
+  const directory = enableHistory(root);
+  const result = {
+    applied: [{ id: 'test', ruleId: 'test-rule', message: 'Captured edits' }],
+    manual: [],
+    pendingReview: [],
+  };
+  const reversalId = recordBulk(
+    root,
+    result,
+    [first, second].map((file) => ({ file, before: 'original', after: 'updated' })),
+  );
+  assert.ok(reversalId);
+  const exited = spawnSync(process.execPath, ['-e', '']);
+  assert.equal(exited.status, 0);
+  const stale = path.join(directory, `${reversalId}.reversal-${exited.pid}-${randomUUID()}.lock`);
+  fs.writeFileSync(stale, '');
+  const reverse = () => runReverse({ directory: root, runId: reversalId, apply: true, json: true });
+  const rename = fs.renameSync;
+  let competitorChecked = false;
+  context.mock.method(fs, 'renameSync', (source: string, destination: string) => {
+    rename(source, destination);
+    if (destination === first && !competitorChecked) {
+      competitorChecked = true;
+      assert.throws(reverse, /already in progress/);
+      assert.equal(fs.readFileSync(second, 'utf8'), 'updated');
+    }
+  });
+  assert.equal(reverse(), 0);
+  assert.equal(competitorChecked, true);
+  assert.deepEqual(fs.readdirSync(directory), [reversalId + '.json']);
+  for (const file of [first, second]) assert.equal(fs.readFileSync(file, 'utf8'), 'original');
+  assert.throws(reverse, /already been reversed/);
+});
+
+for (const state of ['applying', 'reversing']) {
+  test(`reversal recovers an interrupted ${state} receipt without overwriting other edits`, (context) => {
+    const root = tempDirectory(context, 'loadwise-interrupted-reversal-');
+    fs.writeFileSync(path.join(root, 'package.json'), '{}');
+    const existing = path.join(root, 'existing.txt');
+    const generated = path.join(root, 'generated.txt');
+    fs.writeFileSync(existing, 'updated');
+    const directory = enableHistory(root);
+    const result = {
+      applied: [{ id: 'test', ruleId: 'test-rule', message: 'Captured edits' }],
+      manual: [],
+      pendingReview: [],
+    };
+    const reversalId = recordBulk(root, result, [
+      { file: generated, before: undefined, after: 'generated' },
+      { file: existing, before: 'original', after: 'updated' },
+    ]);
+    assert.ok(reversalId);
+    const receipt = path.join(directory, reversalId + '.json');
+    const evidence = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+    fs.writeFileSync(receipt, JSON.stringify({ ...evidence, reversalState: state }));
+    const reverse = () => runReverse({ directory: root, runId: reversalId, apply: true, json: true });
+    fs.writeFileSync(generated, 'owner edit');
+    assert.throws(reverse, /changed since/);
+    assert.equal(fs.readFileSync(existing, 'utf8'), 'updated');
+    fs.rmSync(generated);
+    assert.equal(reverse(), 0);
+    assert.equal(fs.readFileSync(existing, 'utf8'), 'original');
+    assert.equal(fs.existsSync(generated), false);
+    assert.throws(reverse, /already been reversed/i);
+  });
+}
 
 function fixture(context: TestContext) {
   const root = tempDirectory(context, 'loadwise-history-');

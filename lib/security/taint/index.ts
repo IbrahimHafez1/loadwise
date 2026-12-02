@@ -88,6 +88,7 @@ const sinkKinds = new Set<string>([
   'path',
   'archive-path',
   'html',
+  'header',
   'proto-key',
   'mass-assignment',
   'template',

@@ -20,7 +20,6 @@ test('accepts valid per-rule options in rules and overrides and merges them in r
       'long-parameter-list': { level: 'warn', options: { maxParams: 4 } },
       'large-module': { level: 'warn', options: { maxLines: 500 } },
       'bcrypt-low-cost': { level: 'error', options: { minCost: 12 } },
-      'graphql-query-depth-unbounded': { level: 'error', options: { maxDepth: 8 } },
     },
     overrides: [
       {
@@ -75,6 +74,34 @@ test('rejects unknown option names on configurable and non-configurable rules', 
   assert.throws(
     () => loadConfig({ directory: emptyForPlainRule }),
     /rule "floating-promise" in overrides\[0\]\.rules does not accept options/,
+  );
+});
+
+test('GraphQL depth and batching rules validate levels and reject unused numeric options', (context) => {
+  const configured = writeConfig(context, {
+    rules: {
+      'graphql-query-depth-unbounded': { level: 'warn' },
+      'graphql-batching-unbounded': 'error',
+    },
+  });
+  assert.ok(loadConfig({ directory: configured }));
+
+  const unsupported = writeConfig(context, {
+    rules: {
+      'graphql-query-depth-unbounded': { level: 'warn', options: { maxDepth: 8 } },
+    },
+    overrides: [
+      {
+        files: ['src/legacy/**'],
+        rules: {
+          'graphql-batching-unbounded': { level: 'error', options: { maxBatchSize: 10 } },
+        },
+      },
+    ],
+  });
+  assert.throws(
+    () => loadConfig({ directory: unsupported }),
+    /graphql-query-depth-unbounded[\s\S]*graphql-batching-unbounded/,
   );
 });
 

@@ -114,6 +114,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'python-requests-tls-verify-disabled': 'high',
   'python-subprocess-shell-true': 'high',
   'python-unsafe-yaml-load': 'high',
+  'raw-content-disposition-filename': 'medium',
   'react-dangerously-set-inner-html': 'high',
   'reflected-xss-response': 'low',
   'regex-catastrophic-backtracking': 'high',
@@ -138,6 +139,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'vm-sandbox-escape': 'critical',
   'vue-v-html-unsanitized': 'high',
   'weak-password-hash': 'high',
+  'webhook-body-without-verification': 'high',
   'xml-external-entities': 'medium',
   'zip-slip-extraction': 'high',
 };

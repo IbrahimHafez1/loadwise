@@ -90,7 +90,11 @@ npx loadwise explain array-repeated-membership # understand a rule
 npx loadwise fix                              # preview automatic edits
 ```
 
+See the [companion lint setup](docs/quickstart.mdx#use-loadwise-alongside-a-linter) for a reproducible overlap check and a CI example.
+
 Run `npx loadwise fix --apply` to apply the automatic edits. To work on local changes only, use `npx loadwise check --uncommitted` and `npx loadwise fix --uncommitted`. Use `npx loadwise --version` to see the installed version.
+
+Use `npx loadwise fix --patch > preview.diff` to export edits without changing project files. Add `--record-reversal` to an applied fix to keep a private receipt, then use `npx loadwise fix --reverse <run-id>` to preview undoing that run.
 
 After your first scan, [share a useful finding or a false positive](https://github.com/IbrahimHafez1/loadwise/issues/203). One rule ID and a sentence about what you fixed or why the code was safe are enough. If Loadwise helped, [give it a star on GitHub](https://github.com/IbrahimHafez1/loadwise). To contribute code or docs, [pick a good first issue](https://github.com/IbrahimHafez1/loadwise/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22).
 
@@ -101,7 +105,7 @@ After your first scan, [share a useful finding or a false positive](https://gith
 From a project with `loadwise` installed, copy the bundled example to a disposable file and scan it:
 
 ```sh
-node -e "require('node:fs').copyFileSync('node_modules/loadwise/examples/slow.ts', 'loadwise-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
+node -e "require('node:fs').copyFileSync(require.resolve('loadwise/examples/slow.ts'), 'loadwise-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
 npx loadwise perf loadwise-demo.ts
 npx loadwise explain array-repeated-membership
 npx loadwise perf loadwise-demo.ts --fix --only FINDING_ID
@@ -111,6 +115,8 @@ npx loadwise perf loadwise-demo.ts
 Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `loadwise-demo.ts` when finished. In your own application, install dependencies and generate any ORM client (`npx prisma generate`) first, then check stderr coverage notes for any skipped inputs. Start with `--min-impact high` to triage large reports.
 
 ## Commands
+
+Generate shell completion with `loadwise completion bash` or `loadwise completion powershell`. Save and source the script for the current session to complete commands, options, checker names and project paths. See the [shell completion examples](https://loadwise.mintlify.app/commands#shell-completion).
 
 | Task                                  | Commands                                                                                                                                                                                                                            |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -430,6 +436,17 @@ Run in the directory containing `tsconfig.json` or `jsconfig.json`, pass `-p pat
 
 Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.com/microsoft/typescript-go) compiler on Node.js 22.13+ with the optional native package for your platform (same findings; 1.7–2.2 times faster on the 3,200-file benchmark in [PERFORMANCE.md](PERFORMANCE.md), and the gain depends on the project) and fall back to TypeScript 6.0.3 with a stderr note when TypeScript 7 rejects the configuration (for example `baseUrl` or `moduleResolution: "node10"`). `--engine native` (alias `--native`) requires TypeScript 7 and reports incompatible configuration as exit 2; `--engine js` always uses TypeScript 6.0.3. `perf --json` names the engine in `engine` (`"js"` or `"native"`). `--watch` uses TypeScript 6.0.3 on a single project; with `--watch --json` each completed scan writes one JSON line.
 
+If your npm registry omits the optional native TypeScript packages, install with those dependencies omitted and scan with the JavaScript compiler:
+
+```sh
+npm install --save-dev --omit=optional loadwise
+npx loadwise perf --engine js --json
+```
+
+Automatic engine selection also falls back to JavaScript when the optional binary is absent. The report sets `engine` to `"js"`. Explicit native mode (`--engine native` or `--native`) requires the matching TypeScript binary and exits 2 if it is missing.
+
+`--omit=optional` also removes `@ast-grep/cli`. JavaScript and TypeScript source checks still run, but polyglot checks skip Python, Go, Java, C#, and Rust until the optional scanner is installed.
+
 <!-- loadwise:rules:start checker=performance group=source-checks -->
 
 | Rule                                                                                                                                                      | Impact   | What it flags                                                                                                                            |
@@ -570,6 +587,8 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 | Rule                                                                                                                                    | Impact | What it flags                                                                          |
 | --------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------- |
+| <a id="csharp-ef-count-materialized"></a>[`csharp-ef-count-materialized`](docs/rules/performance/csharp-ef-count-materialized.md)       | medium | An EF Core DbSet is materialized solely to count its rows.                             |
+| <a id="csharp-ef-query-in-loop"></a>[`csharp-ef-query-in-loop`](docs/rules/performance/csharp-ef-query-in-loop.md)                      | medium | An EF Core DbSet query executes for each loop key.                                     |
 | <a id="csharp-fixed-regex-in-loop"></a>[`csharp-fixed-regex-in-loop`](docs/rules/performance/csharp-fixed-regex-in-loop.md)             | medium | A C# Regex with a fixed pattern is constructed inside a loop.                          |
 | <a id="csharp-string-concat-in-loop"></a>[`csharp-string-concat-in-loop`](docs/rules/performance/csharp-string-concat-in-loop.md)       | medium | String concatenation in a C# loop allocates repeatedly; use StringBuilder.             |
 | <a id="go-fixed-regexp-in-loop"></a>[`go-fixed-regexp-in-loop`](docs/rules/performance/go-fixed-regexp-in-loop.md)                      | medium | A Go regexp with a fixed pattern is compiled inside a loop.                            |
@@ -695,6 +714,8 @@ Some rules moved here from the performance and maintainability checkers and kept
 | <a id="floating-promise"></a>[`floating-promise`](docs/rules/reliability/floating-promise.md)                                                             | high     | A promise-returning call is neither awaited, returned nor handled, so its failure goes unseen.                                              |
 | <a id="go-defer-before-error-check"></a>[`go-defer-before-error-check`](docs/rules/reliability/go-defer-before-error-check.md)                            | high     | A Go defer closes a resource before its error is checked, so a failed open dereferences nil.                                                |
 | <a id="go-error-discarded"></a>[`go-error-discarded`](docs/rules/reliability/go-error-discarded.md)                                                       | high     | A Go error result is assigned to the blank identifier and never checked.                                                                    |
+| <a id="go-sql-rows-leaked"></a>[`go-sql-rows-leaked`](docs/rules/reliability/go-sql-rows-leaked.md)                                                       | high     | A Go database/sql Rows iterator exits successfully before exhaustion without closing.                                                       |
+| <a id="go-sql-rows-unchecked-err"></a>[`go-sql-rows-unchecked-err`](docs/rules/reliability/go-sql-rows-unchecked-err.md)                                  | high     | A Go database/sql Rows loop returns success without checking an iteration error.                                                            |
 | <a id="http-call-without-timeout"></a>[`http-call-without-timeout`](docs/rules/reliability/http-call-without-timeout.md)                                  | high     | A fetch or axios call has no timeout or abort signal.                                                                                       |
 | <a id="interval-not-cleared"></a>[`interval-not-cleared`](docs/rules/reliability/interval-not-cleared.md)                                                 | medium   | A setInterval handle is discarded or never cleared, so the timer outlives its owner.                                                        |
 | <a id="invalid-typeof-comparison"></a>[`invalid-typeof-comparison`](docs/rules/reliability/invalid-typeof-comparison.md)                                  | high     | A typeof result is compared to a string typeof never returns, so the check never matches.                                                   |
@@ -939,6 +960,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 | <a id="prisma-raw-unsafe-dynamic"></a>[`prisma-raw-unsafe-dynamic`](docs/rules/security/prisma-raw-unsafe-dynamic.md)                         | critical | Dynamic SQL text reaches an unsafe Prisma raw-query method.                                                                              |
 | <a id="prisma-scope-unverified"></a>[`prisma-scope-unverified`](docs/rules/security/prisma-scope-unverified.md)                               | high     | A Prisma operation lacks the row scope required by the declared policy.                                                                  |
 | <a id="prototype-pollution"></a>[`prototype-pollution`](docs/rules/security/prototype-pollution.md)                                           | high     | Request data can supply keys to a write or merge that can modify an object prototype.                                                    |
+| <a id="raw-content-disposition-filename"></a>[`raw-content-disposition-filename`](docs/rules/security/raw-content-disposition-filename.md)    | medium   | Request data is interpolated into a raw Content-Disposition filename parameter.                                                          |
 | <a id="react-dangerously-set-inner-html"></a>[`react-dangerously-set-inner-html`](docs/rules/security/react-dangerously-set-inner-html.md)    | high     | dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.                                                               |
 | <a id="reflected-xss-response"></a>[`reflected-xss-response`](docs/rules/security/reflected-xss-response.md)                                  | low      | An HTML response reflects request data without recognized escaping.                                                                      |
 | <a id="regex-catastrophic-backtracking"></a>[`regex-catastrophic-backtracking`](docs/rules/security/regex-catastrophic-backtracking.md)       | high     | A regular expression that can backtrack exponentially or in polynomial time runs on request input.                                       |
@@ -960,6 +982,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 | <a id="vm-sandbox-escape"></a>[`vm-sandbox-escape`](docs/rules/security/vm-sandbox-escape.md)                                                 | critical | Node `vm` or `vm2` executes dynamic code or an untrusted context, risking sandbox escape and host RCE.                                   |
 | <a id="vue-v-html-unsanitized"></a>[`vue-v-html-unsanitized`](docs/rules/security/vue-v-html-unsanitized.md)                                  | high     | A Vue render function binds unsanitized dynamic HTML to innerHTML.                                                                       |
 | <a id="weak-password-hash"></a>[`weak-password-hash`](docs/rules/security/weak-password-hash.md)                                              | high     | A password is hashed with an algorithm unsuitable for password storage.                                                                  |
+| <a id="webhook-body-without-verification"></a>[`webhook-body-without-verification`](docs/rules/security/webhook-body-without-verification.md) | high     | A Stripe webhook writes request-body data before visible signature verification.                                                         |
 | <a id="xml-external-entities"></a>[`xml-external-entities`](docs/rules/security/xml-external-entities.md)                                     | medium   | An XML parser allows processing of external entities.                                                                                    |
 | <a id="zip-slip-extraction"></a>[`zip-slip-extraction`](docs/rules/security/zip-slip-extraction.md)                                           | high     | An archive entry controls an extraction path without a recognized containment check.                                                     |
 

@@ -99,6 +99,8 @@ const polyglotRules = [
   'csharp-disposable-without-using',
   'go-defer-before-error-check',
   'go-error-discarded',
+  'go-sql-rows-leaked',
+  'go-sql-rows-unchecked-err',
   'java-resource-without-try',
   'python-bare-except',
   'python-swallowed-exception',
@@ -138,6 +140,8 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'floating-promise': 'high',
   'go-defer-before-error-check': 'high',
   'go-error-discarded': 'high',
+  'go-sql-rows-leaked': 'high',
+  'go-sql-rows-unchecked-err': 'high',
   'http-call-without-timeout': 'high',
   'interval-not-cleared': 'medium',
   'invalid-typeof-comparison': 'high',
@@ -243,6 +247,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'go-defer-before-error-check':
     'A Go defer closes a resource before its error is checked, so a failed open dereferences nil.',
   'go-error-discarded': 'A Go error result is assigned to the blank identifier and never checked.',
+  'go-sql-rows-leaked': 'A Go database/sql Rows iterator exits successfully before exhaustion without closing.',
+  'go-sql-rows-unchecked-err': 'A Go database/sql Rows loop returns success without checking an iteration error.',
   'http-call-without-timeout': 'A fetch or axios call has no timeout or abort signal.',
   'interval-not-cleared': 'A setInterval handle is discarded or never cleared, so the timer outlives its owner.',
   'invalid-typeof-comparison':

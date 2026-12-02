@@ -545,3 +545,148 @@ test(
     ]);
   },
 );
+
+test(
+  'Go Rows checks distinguish early successful returns from exhausted loops that drop Err',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'ownership.go': `package demo
+import "database/sql"
+type rowResult struct { Rows *sql.Rows }
+type options struct { rows string }
+func transferred(db *sql.DB) (*rowResult, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return nil, err }
+  result := &rowResult{Rows: rows}
+  for rows.Next() {}
+  return result, nil
+}
+func inspected(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  columns, _ := rows.Columns()
+  opts := options{rows: "ordinary field key"}
+  count := len(columns) + len(opts.rows)
+  for rows.Next() { count++ }
+  return count, nil
+}
+func typeSwitch(db *sql.DB, candidate any) (bool, error) {
+  switch db := candidate.(type) {
+  case *Other:
+    {
+      rows, err := db.Query("SELECT 1")
+      if err != nil { return false, err }
+      for rows.Next() { return true, nil }
+      return false, rows.Err()
+    }
+  }
+  return false, nil
+}
+func receive(db *sql.DB, changed <-chan *Other) (int, error) {
+  select {
+  case db := <-changed:
+    {
+      rows, err := db.Query("SELECT 1")
+      if err != nil { return 0, err }
+      count := 0
+      for rows.Next() { count++ }
+      return count, nil
+    }
+  }
+}`,
+      'rows.go': `package demo
+import "database/sql"
+func early(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { return true, nil }
+  return false, rows.Err()
+}
+func deferred(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  defer rows.Close()
+  for rows.Next() { return true, nil }
+  return false, rows.Err()
+}
+func closed(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { rows.Close(); return true, nil }
+  return false, rows.Err()
+}
+func transfer(db *sql.DB) (*sql.Rows, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return nil, err }
+  for rows.Next() { return rows, nil }
+  return rows, nil
+}
+func dropsErr(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  defer rows.Close()
+  count := 0
+  for rows.Next() { count++ }
+  return count, nil
+}
+func propagatesErr(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  count := 0
+  for rows.Next() { count++ }
+  return count, rows.Err()
+}
+func stopsEarly(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  defer rows.Close()
+  count := 0
+  for rows.Next() { count++; break }
+  return count, nil
+}
+func custom(db *Other) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { return true, nil }
+  return false, nil
+}
+func shadowedEarly(db *sql.DB, customClient *Other) (bool, error) {
+  if db := customClient; db != nil {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return false, err }
+    for rows.Next() { return true, nil }
+    return false, rows.Err()
+  }
+  return false, nil
+}
+func shadowedErr(db *sql.DB, customClient *Other) (int, error) {
+  for db := customClient; db != nil; {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return 0, err }
+    defer rows.Close()
+    count := 0
+    for rows.Next() { count++ }
+    return count, nil
+  }
+  return 0, nil
+}
+func nested(db *sql.DB, enabled bool) (bool, error) {
+  if enabled {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return false, err }
+    for rows.Next() { return true, nil }
+    return false, rows.Err()
+  }
+  return false, nil
+}`,
+    });
+    const rowsFindings = (await reliabilityIds(directory)).filter((item) => item.includes(':go-sql-rows-'));
+    assert.deepEqual(rowsFindings, [
+      'ownership.go:13:go-sql-rows-unchecked-err',
+      'rows.go:4:go-sql-rows-leaked',
+      'rows.go:29:go-sql-rows-unchecked-err',
+      'rows.go:79:go-sql-rows-leaked',
+    ]);
+  },
+);
