@@ -6,8 +6,10 @@ import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { run } from '../../lib/performance/db/cli.js';
 import { DbUsageError } from '../../lib/performance/db/drivers.js';
+import * as mysqlCatalog from '../../lib/performance/db/mysql-catalog.js';
 import type { connect as connectToDatabase } from '../../lib/performance/db/drivers.js';
 import type { DbDriver, PgClient } from '../../lib/performance/types/db-connection.js';
+import type { DbFinding } from '../../lib/performance/types/db-model.js';
 import type { RecordedResponse } from '../types/db-fake.js';
 import { loadSnapshot } from '../../lib/performance/schema/context.js';
 import {
@@ -175,7 +177,11 @@ async function runDb(
   const stdout: string[] = [];
   const stderr: string[] = [];
   const signals = createSignals();
-  const adapter = createRecordingAdapter({ engine: adapterEngine, responses });
+  const adapter = createRecordingAdapter({
+    engine: adapterEngine,
+    catalog: adapterEngine === 'mysql' ? mysqlCatalog : undefined,
+    responses,
+  });
   let connected = 0;
   const code = await run(argv, {
     env,
@@ -283,6 +289,70 @@ test('missing extensions become notes, and no millisecond impact is printed with
   assert.match(stdout, /^Note: HypoPG is not installed/m);
   assert.match(stdout, /^Note: pg_stat_statements is not installed/m);
   assert.ok(!/Impact:/.test(stdout));
+});
+
+test('MySQL reports expensive filesort and temporary-table findings at the query location', async (t) => {
+  const queries = path.join(temporaryDirectory(t), 'queries.sql');
+  const cases = [
+    {
+      sql: 'SELECT id FROM orders ORDER BY status',
+      operator: 'ordering_operation',
+      using_filesort: true,
+      rows: 50_000,
+    },
+    {
+      sql: 'SELECT DISTINCT status FROM orders',
+      operator: 'duplicates_removal',
+      using_temporary_table: true,
+      rows: 50_000,
+    },
+    {
+      sql: 'SELECT id FROM orders WHERE customer_id = 1 ORDER BY status',
+      operator: 'ordering_operation',
+      using_filesort: true,
+      rows: 12,
+    },
+    {
+      sql: 'SELECT id FROM orders ORDER BY id',
+      operator: 'ordering_operation',
+      using_filesort: false,
+      rows: 50_000,
+    },
+    { sql: 'SELECT status FROM orders ORDER BY status', operator: 'ordering_operation', using_filesort: true },
+  ];
+  fs.writeFileSync(queries, '\n' + cases.map(({ sql }) => `  ${sql};\n`).join(''));
+
+  const { code, stdout, stderr, adapter } = await runDb(['--json', '--queries', queries], {
+    env: { DATABASE_URL: 'mysql://user:password@localhost/shop' },
+    adapterEngine: 'mysql',
+    responses: {
+      serverInfo: [{ version: '8.4.0', database_name: 'shop' }],
+      explain: (_params, text) => {
+        const example = cases.find(({ sql }) => text === mysqlCatalog.explainPrefix + sql);
+        assert.ok(example);
+        const { operator, rows, using_filesort, using_temporary_table } = example;
+        const table = { table_name: 'orders', access_type: 'index', rows_produced_per_join: rows };
+        return [
+          {
+            EXPLAIN: JSON.stringify({ query_block: { [operator]: { table, using_filesort, using_temporary_table } } }),
+          },
+        ];
+      },
+    },
+  });
+  assert.equal(code, 1, stderr);
+  assert.equal(adapter.sent.filter(({ text }) => text.startsWith(mysqlCatalog.explainPrefix)).length, cases.length);
+  const { findings }: { findings: DbFinding[] } = JSON.parse(stdout);
+  const planFindings = findings.filter(({ ruleId }) => ruleId === 'db-slow-query-plan');
+  assert.deepEqual(
+    planFindings.map(({ file, line, column }) => ({ file, line, column })),
+    [
+      { file: queries, line: 2, column: 3 },
+      { file: queries, line: 3, column: 3 },
+    ],
+  );
+  assert.match(planFindings[0].message, /filesort.*50,000 rows/);
+  assert.match(planFindings[1].message, /temporary table.*50,000 rows/);
 });
 
 test('I5: connection failures never print the URL, user, password or host', async () => {

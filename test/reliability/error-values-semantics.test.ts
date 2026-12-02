@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { applyChangesToText } from '../../lib/editor/apply-fix.js';
+import { executable } from '../../lib/performance/engine/native-runtime.js';
+import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 import { checkErrorValues } from '../../lib/reliability/error-values.js';
 import { withProgram } from '../performance/helpers.js';
+import { tempDirectory } from '../shared/temp-project.js';
+import type { Finding } from '../../lib/shared/types.js';
 
 const noPackages = {};
 
@@ -15,6 +23,140 @@ function errorRules(source: string, useChecker = true): string[] {
 
 const rethrown = ['error-rethrown-without-cause'];
 const logged = ['error-logged-without-stack'];
+
+test('Error cause previews preserve messages and literal options only on supported targets', (context) => {
+  const root = tempDirectory(context, 'loadwise-error-cause-');
+  const source = [
+    'interface ErrorOptions { flag?: boolean; }',
+    'declare function load(): void;',
+    'declare const options: ErrorOptions;',
+    "function plain() { try { load(); } catch (err) { throw new Error('load failed'); } }",
+    "function configured() { try { load(); } catch (error) { throw new Error('load failed', { flag: true }); } }",
+    "function external() { try { load(); } catch (err) { throw new Error('load failed', options); } }",
+    "function spread() { try { load(); } catch (err) { throw new Error('load failed', { ...options }); } }",
+    "function shadow(Error: typeof globalThis.Error) { try { load(); } catch (err) { throw new Error('load failed'); } }",
+    "function original() { try { load(); } catch (err) { throw new Error('load failed', { cause: err }); } }",
+    "function destructured() { try { load(); } catch ({ message }) { throw new Error('load failed'); } }",
+    'class DomainError extends Error {}',
+    "function domain() { try { load(); } catch (err) { throw new DomainError('load failed'); } }",
+  ].join('\n');
+  fs.writeFileSync(path.join(root, 'main.ts'), source);
+  function scan(target?: string, lib?: string[], engine = 'auto') {
+    fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { target, lib, types: [] } }));
+    const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+    const result = spawnSync(process.execPath, [cli, 'rel', '-p', 'tsconfig.json', '--engine', engine, '--json'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, LOADWISE_AGENT: '0' },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    const output: { findings: Finding[] } = JSON.parse(result.stdout);
+    return output.findings.filter(({ ruleId }) => ruleId === 'error-rethrown-without-cause');
+  }
+  const findings = scan('ES2022');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [4, 5, 6, 7],
+  );
+  const [plain, configured, external, spread] = findings;
+  assert.equal(plain.fix?.requiresReview, true);
+  assert.equal(configured.fix?.requiresReview, true);
+  assert.match(plain.fix?.changes[0].after ?? '', /new Error\('load failed', \{ cause: err \}\)/);
+  assert.match(configured.fix?.changes[0].after ?? '', /new Error\('load failed', \{ cause: error, flag: true \}\)/);
+  assert.equal(external.fix, undefined);
+  assert.equal(spread.fix, undefined);
+  const defaultTargetEngines = ['js'];
+  try {
+    executable();
+    defaultTargetEngines.push('native');
+  } catch {
+    // The native compiler is optional.
+  }
+  for (const engine of defaultTargetEngines) {
+    assert.deepEqual(
+      scan(undefined, undefined, engine).map(({ fix }) => fix?.changes),
+      findings.map(({ fix }) => fix?.changes),
+      engine,
+    );
+  }
+  assert.ok(scan('ES2020').every(({ fix }) => fix === undefined));
+  assert.ok(scan('ES2022', ['ES2020']).every(({ fix }) => fix === undefined));
+  assert.equal(fs.readFileSync(path.join(root, 'main.ts'), 'utf8'), source);
+});
+
+test('a selected Error cause edit preserves the original error and is stable on a second fix', (context) => {
+  const root = tempDirectory(context, 'loadwise-error-cause-apply-');
+  const file = path.join(root, 'main.ts');
+  const source = [
+    "const original = new Error('underlying');",
+    'function wrap() {',
+    "  try { throw original; } catch (error) { throw new Error('wrapped', {}); }",
+    '}',
+    'try { wrap(); } catch (error) {',
+    '  if (!(error instanceof Error)) throw error;',
+    '  console.log(JSON.stringify([error.message, error.cause === original]));',
+    '}',
+  ].join('\n');
+  fs.writeFileSync(file, source);
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { target: 'ES2022' } }));
+  const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    });
+  const runtimeBefore = run(file);
+  assert.equal(runtimeBefore.status, 0, runtimeBefore.stderr);
+  assert.deepEqual(JSON.parse(runtimeBefore.stdout), ['wrapped', false]);
+  const review = run(cli, 'fix', '--only', 'rel', '--apply', '--json');
+  assert.equal(review.status, 0, review.stderr);
+  const { id } = JSON.parse(review.stdout).pendingReview.find(({ ruleId }: Finding) => ruleId === rethrown[0]);
+  assert.equal(fs.readFileSync(file, 'utf8'), source);
+  const apply = run(cli, 'fix', '--only', 'rel', '--id', id, '--json');
+  assert.equal(apply.status, 0, apply.stderr);
+  assert.deepEqual(
+    JSON.parse(apply.stdout).applied.map(({ id }: Finding) => id),
+    [id],
+  );
+  const runtimeAfter = run(file);
+  assert.equal(runtimeAfter.status, 0, runtimeAfter.stderr);
+  assert.deepEqual(JSON.parse(runtimeAfter.stdout), ['wrapped', true]);
+  const fixed = fs.readFileSync(file);
+  const rescan = run(cli, 'rel', '--json');
+  assert.equal(rescan.status, 0, rescan.stderr);
+  assert.equal(JSON.parse(rescan.stdout).findings.length, 0);
+  const second = run(cli, 'fix', '--only', 'rel', '--apply', '--json');
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(JSON.parse(second.stdout).applied.length, 0);
+  assert.deepEqual(fs.readFileSync(file), fixed);
+});
+
+test('a reviewed Error cause fix refuses a stale catch binding above the throw', async (context) => {
+  const file = path.join(tempDirectory(context, 'loadwise-error-cause-stale-'), 'main.ts');
+  const source = [
+    'declare function load(): void;',
+    'try {',
+    '  load();',
+    '} catch (error) {',
+    "  throw new Error('wrapped');",
+    '}',
+  ].join('\n');
+  fs.writeFileSync(file, source);
+  const findings = withProgram(source, noPackages, (program, sourceFile) =>
+    checkErrorValues(sourceFile, file, program.getTypeChecker(), true),
+  );
+  await loadBuilders();
+  attachSiteFixes(findings, { comments: false });
+  const fix = findings.find(({ ruleId }) => ruleId === rethrown[0])?.fix;
+  assert.ok(fix?.requiresReview);
+  const renamed = source.replace('catch (error)', 'catch (renamed)');
+  assert.match(applyChangesToText(renamed, fix.changes).error ?? '', /changed since the scan/);
+  assert.equal(
+    applyChangesToText(source, fix.changes).text,
+    source.replace("new Error('wrapped')", "new Error('wrapped', { cause: error })"),
+  );
+});
 
 test('the checker keeps every name-based result for code without shadowing', () => {
   const cases: [string, string[]][] = [

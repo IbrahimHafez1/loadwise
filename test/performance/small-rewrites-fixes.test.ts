@@ -20,14 +20,39 @@ test('json-roundtrip-clone becomes structuredClone and asks for review', (contex
     context,
     `export function run(items: object[]) {
   const copies: object[] = [];
-  for (const item of items) copies.push(JSON.parse(JSON.stringify(item)));
+  for (const item of items) copies.push(JSON.parse(JSON.stringify({ amount: 2, tags: ['a'] })));
   return copies;
 }`,
     'json-roundtrip-clone',
   );
-  assert.equal(fixedAfter(findings), 'for (const item of items) copies.push(structuredClone(item));');
+  assert.equal(
+    fixedAfter(findings),
+    "for (const item of items) copies.push(structuredClone({ amount: 2, tags: ['a'] }));",
+  );
   assert.equal(fixOf(findings[0]).requiresReview, true);
   assert.match(noteOf(findings[0]), /Dates.*Maps.*undefined/);
+});
+
+test('json-roundtrip-clone never proposes a replacement for an unproven value', (context) => {
+  const findings = fixesFor(
+    context,
+    `export function run(items: object[]) {
+      return items.map(item => JSON.parse(JSON.stringify(item)));
+    }`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].fix, undefined);
+});
+
+test('json-roundtrip-clone ignores a one-off migration loop', (context) => {
+  const report = scanWithFixes(context, {
+    'package.json': '{}',
+    'database/migration/20260119000000_backfill/migration.ts': `export function migrate(items: object[]) {
+      return items.map(item => JSON.parse(JSON.stringify(item)));
+    }`,
+  });
+  assert.equal(report.findings.filter(({ ruleId }) => ruleId === 'json-roundtrip-clone').length, 0);
 });
 
 test('json-roundtrip-clone with a replacer or indentation is reported without a fix', (context) => {
@@ -59,12 +84,12 @@ export function run(items: object[]) {
     context,
     `export function run(items: object[]) {
   const copies: object[] = [];
-  for (const item of items) copies.push(JSON['parse'](JSON['stringify'](item)));
+  for (const item of items) copies.push(JSON['parse'](JSON['stringify']({ active: true })));
   return copies;
 }`,
     'json-roundtrip-clone',
   );
-  assert.equal(fixedAfter(bracket), 'for (const item of items) copies.push(structuredClone(item));');
+  assert.equal(fixedAfter(bracket), 'for (const item of items) copies.push(structuredClone({ active: true }));');
 
   const destructuredShadow = fixesFor(
     context,

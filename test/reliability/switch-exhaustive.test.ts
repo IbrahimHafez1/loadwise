@@ -68,6 +68,69 @@ function lines(...rows: string[]): string {
   return rows.join('\n') + '\n';
 }
 
+test('switch-not-exhaustive uses argument bounds for private direct callers', () => {
+  const source = (invocation: string, visibility = '') =>
+    lines(
+      "type Action = 'env' | 'package' | 'wiring';",
+      `${visibility}function apply(opts: { action: Action }) {`,
+      "  switch (opts.action) { case 'env': return 1; case 'package': return 2; }",
+      '}',
+      invocation,
+    );
+  assert.deepEqual(scan(source("export const result = apply({ action: 'env' });")), []);
+  assert.deepEqual(
+    scan(
+      source(
+        "const actions: readonly Action[] = ['env', 'package']; export const run = () => { for (const action of actions) apply({ action }); };",
+      ),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    scan(source("export const run = () => { for (const action of ['env', 'package'] as const) apply({ action }); };")),
+    [],
+  );
+  for (const invocation of [
+    "const actions: readonly Action[] = ['env']; Object.assign(actions, { 0: 'wiring' });",
+    "export const actions: readonly Action[] = ['env'];",
+    "const actions: readonly Action[] = ['env']; export { actions };",
+  ]) {
+    const [finding] = scan(
+      source(invocation + ' export function run() { for (const action of actions) apply({ action }); }'),
+    );
+    assert.equal(finding?.ruleId, 'switch-not-exhaustive');
+    assert.match(finding.message, /"wiring"/);
+  }
+  assert.equal(scan(source("export const result = apply({ action: 'wiring' });")).length, 1);
+  assert.equal(scan(source("export const result = apply({ action: 'env' });", 'export ')).length, 1);
+  assert.equal(scan(source("export const run = apply; export const result = apply({ action: 'env' });")).length, 1);
+  assert.equal(scan(source("export { apply as run }; export const result = apply({ action: 'env' });")).length, 1);
+  assert.deepEqual(
+    scan(
+      lines(
+        "type Action = 'env' | 'package' | 'wiring';",
+        'export function apply(action: Action) {',
+        "  if (action === 'wiring') return 0;",
+        "  switch (action) { case 'env': return 1; case 'package': return 2; }",
+        '}',
+      ),
+    ),
+    [],
+  );
+});
+
+test('explicit this parameters do not occupy a runtime argument position', () => {
+  const source = (mode: string, label: string) =>
+    lines(
+      "function pick(this: void, mode: 'a' | 'b', label: string) {",
+      "  switch (mode) { case 'a': return label; }",
+      '}',
+      `export const value = pick('${mode}', '${label}');`,
+    );
+  assert.deepEqual(scan(source('a', 'b')), []);
+  assert.equal(scan(source('b', 'a')).length, 1);
+});
+
 test('switch-not-exhaustive reports a missing literal when the function ends without returning', () => {
   const [finding] = scan(
     lines(
