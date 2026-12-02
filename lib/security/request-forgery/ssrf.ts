@@ -159,7 +159,7 @@ function possibleTransports(expression: Expression, context: SecurityRuleContext
     const left = possibleTransports(value.left, context, depth + 1);
     if (left.size === 1) return left;
   }
-  if (ts.isNewExpression(value) && value.arguments?.length === 1) {
+  if (ts.isNewExpression(value) && (value.arguments?.length === 1 || value.arguments?.length === 2)) {
     return possibleTransports(value.arguments[0], context, depth + 1);
   }
   return new Set(allTransports);
@@ -220,8 +220,8 @@ function filteringAgentTransports(
     if (!binding || !filterModules.has(binding.module)) return;
     const exported = memberName ?? binding.exported;
     if (binding.module === 'request-filtering-agent') {
-      if (exported === 'HttpFilteringAgent') return new Set(['http']);
-      if (exported === 'HttpsFilteringAgent') return new Set(['https']);
+      if (exported === 'RequestFilteringHttpAgent') return new Set(['http']);
+      if (exported === 'RequestFilteringHttpsAgent') return new Set(['https']);
     }
     return new Set(allTransports);
   }
