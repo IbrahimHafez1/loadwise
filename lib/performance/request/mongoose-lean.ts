@@ -361,6 +361,13 @@ function isUnsafeArrayCallResult(call: CallExpression): boolean {
   );
 }
 
+function isMemberAccessOn(
+  node: Node,
+  expression: Expression,
+): node is PropertyAccessExpression | ElementAccessExpression {
+  return (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && node.expression === expression;
+}
+
 function isSafeMemberUse(
   memberAccess: PropertyAccessExpression | ElementAccessExpression,
   isArrayRead: boolean,
@@ -370,6 +377,10 @@ function isSafeMemberUse(
   const consumer = member.parent;
   const method = staticMemberName(memberAccess);
   if (ts.isAssignmentTarget(member) || ts.isDeleteExpression(consumer)) return false;
+  if (isArrayRead && ts.isElementAccessExpression(memberAccess) && isMemberAccessOn(consumer, member)) {
+    // An indexed element is a Document, so follow its member uses (e.g. users[0]?.validate()).
+    return isSafeMemberUse(consumer, false, checker);
+  }
   if (!ts.isCallExpression(consumer) || consumer.expression !== member) return true;
   if (!isArrayRead || method === undefined || !SAFE_ARRAY_METHODS.has(method)) return false;
   const [callback] = consumer.arguments;

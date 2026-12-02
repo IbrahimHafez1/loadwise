@@ -155,4 +155,18 @@ async function withArrayFindMethod() {
     ).filter(({ ruleId }) => ruleId === 'mongoose-missing-lean'),
     [],
   );
+
+  assert.deepEqual(
+    lint(
+      `import { model, Schema } from 'mongoose';
+const User = model('User', new Schema({ name: String }));
+async function withIndexedValidate() {
+  const users = await User.find({});
+  await users[0]?.validate();
+  return users;
+}`,
+      mongooseTypes,
+    ).filter(({ ruleId }) => ruleId === 'mongoose-missing-lean'),
+    [],
+  );
 });
