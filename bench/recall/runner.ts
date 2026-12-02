@@ -67,6 +67,7 @@ function parseArgs(argv: readonly string[]): RecallOptions {
 interface CheckerReport {
   findings?: Finding[];
   scannedFiles?: number;
+  sourceScannedFiles?: number;
   skippedFiles?: 0 | unknown[];
 }
 
@@ -102,9 +103,11 @@ function scanProject(
   if (!report || !Array.isArray(report.findings)) throw new Error(`${incomplete}: missing checker findings.`);
   const expectedFiles = polyglotFiles?.length ?? expectedProjectFiles;
   const mode = polyglotFiles ? 'polyglot' : 'project';
-  if (expectedFiles !== undefined && report.scannedFiles !== expectedFiles) {
+  const scannedFiles =
+    !polyglotFiles && pillar === 'sec' ? (report.sourceScannedFiles ?? report.scannedFiles) : report.scannedFiles;
+  if (expectedFiles !== undefined && scannedFiles !== expectedFiles) {
     throw new Error(
-      `${incomplete}: expected ${expectedFiles} ${mode} source files; scanned ${report.scannedFiles ?? 'unknown'}.`,
+      `${incomplete}: expected ${expectedFiles} ${mode} source files; scanned ${scannedFiles ?? 'unknown'}.`,
     );
   }
   if (expectedFiles !== undefined && report.skippedFiles && report.skippedFiles.length) {

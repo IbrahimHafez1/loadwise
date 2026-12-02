@@ -280,6 +280,21 @@ test('project recall rejects a missed inventory file or a skipped control despit
   assert.match(skipped.stderr, /incomplete scan.*skipped project files/i);
 });
 
+test('security project recall verifies the source count separately from the aggregate file count', (context) => {
+  const entry = { ...selectedCase, pillar: 'sec' as const, controlFile: 'server-fixed.ts' };
+  const fixture = recallFixture(context, [entry]);
+  const finding = { ruleId: entry.ruleId, line: entry.line, file: entry.file, message: '' };
+  fixture.setChecker({ security: { scannedFiles: 5, sourceScannedFiles: 2, findings: [finding] } }, 1);
+  const complete = fixture.run('--case', entry.id);
+  assert.equal(complete.status, 0, complete.stderr);
+  assert.equal(JSON.parse(complete.stdout).controlFailures, 0);
+
+  fixture.setChecker({ security: { scannedFiles: 2, sourceScannedFiles: 1, findings: [finding] } }, 1);
+  const incomplete = fixture.run('--case', entry.id);
+  assert.equal(incomplete.status, 2, incomplete.stderr || incomplete.stdout);
+  assert.match(incomplete.stderr, /incomplete scan.*expected 2 project source files; scanned 1/i);
+});
+
 test('project recall rejects a fixture with sources outside the declared inventory', (context) => {
   const entry = { ...selectedCase, controlFile: 'server-fixed.ts' };
   const fixture = recallFixture(context, [entry], { 'bench/recall/cases/app/extra.ts': '' });

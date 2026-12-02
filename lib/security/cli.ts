@@ -140,7 +140,7 @@ interface SourceScan {
   project: string | undefined;
   directory: string;
   filesOnly: boolean;
-  result: SourceReportResult & { scannedPackages?: number };
+  result: SourceReportResult & { scannedPackages?: number; sourceScannedFiles?: number };
 }
 
 const pillar: SourceReportPillar = { command: 'sec', contractRules };
@@ -409,9 +409,12 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
   const format = resolveFormat(values);
   if (printEmptyChangedScope(values, scope, format)) return 0;
   const { workspace, project, directory, filesOnly, result } = await scanProjectSources(values, positionals, scope);
+  const sourceScannedFiles = result.scannedFiles;
   await addDependencyFindings(result, values, scope, directory, dependencyScanOptions);
   const fileReport = scanFiles(values, positionals, workspace, scope?.isChangedFile);
   if (filesOnly) result.scannedFiles += fileReport.scannedFiles;
+  // Keep the aggregate count compatible while exposing the source count when auxiliary scans contribute.
+  if (result.scannedFiles !== sourceScannedFiles) result.sourceScannedFiles = sourceScannedFiles;
   result.findings.push(...fileReport.findings);
   if (values.fix)
     return exitCodeWithSkips(result, await runFixMode({ result, project, directory }, values, positionals, format));
