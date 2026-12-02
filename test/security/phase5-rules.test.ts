@@ -75,37 +75,40 @@ test('server-action-missing-auth: reports unauthenticated cache invalidation', (
   assert.equal(scan(cacheRevalidationOnly, 'server-action-missing-auth').length, 1);
 });
 
-test('ssrf-redirect-bypass: reports dynamic URL requests without redirect disabled', () => {
-  assert.equal(scan("app.get('/p', async (req, res) => fetch(req.query.url));", 'ssrf-redirect-bypass').length, 1);
-  assert.equal(scan("app.get('/p', async (req, res) => axios.get(req.query.url));", 'ssrf-redirect-bypass').length, 1);
-  assert.equal(scan("app.get('/p', async (req, res) => got(req.query.url));", 'ssrf-redirect-bypass').length, 1);
-  assert.equal(scan("app.get('/p', (req, res) => http.request(req.query.url));", 'ssrf-redirect-bypass').length, 1);
-});
-
-test('ssrf-redirect-bypass: allows literal URLs, redirect-disabled options, and validated URLs', () => {
+test('redirect checks use each bound HTTP client’s option slot and redirect policy', () => {
+  const source = [
+    "import axios from 'axios'; import got from 'got'; import http from 'node:http';",
+    "app.get('/p', (req,res) => {",
+    '  const url = req.query.url; const maxRedirects = 0;',
+    '  fetch(url); // allowlist for the initial host',
+    '  axios.post(url, {}, {maxRedirects});',
+    '  axios.post(url, {maxRedirects});',
+    "  fetch(url, {redirect:'manual'});",
+    '  fetch(url, {maxRedirects:0});',
+    '  got(url, {followRedirect:false});',
+    '  http.get(url);',
+    '  got(url);',
+    '  axios.get(url, {...{maxRedirects:0}, maxRedirects:3});',
+    "  fetch('https://example.com');",
+    '  if (isAllowedUrl(url)) fetch(url);',
+    '  got({url, followRedirect:false});',
+    '  got({url});',
+    '  got(url, {maxRedirects:0});',
+    '  got(url, {maxRedirects:1});',
+    '  got({url}, {followRedirect:false});',
+    '  got({url}, {followRedirect:true});',
+    '  got({url, followRedirect:false}, {followRedirect:true});',
+    '  got({url, followRedirect:false}, {followRedirect:void 0});',
+    '  got({url, followRedirect:false}, {followRedirect:undefined});',
+    '});',
+  ].join('\n');
   assert.deepEqual(
-    scan('async function go() { return fetch("https://api.example.com/v1/items"); }', 'ssrf-redirect-bypass'),
-    [],
-  );
-  assert.deepEqual(
-    scan('async function go(url: string) { return fetch(url, { redirect: "manual" }); }', 'ssrf-redirect-bypass'),
-    [],
-  );
-  assert.deepEqual(
-    scan('async function go(url: string) { return fetch(url, { redirect: "error" }); }', 'ssrf-redirect-bypass'),
-    [],
-  );
-  assert.deepEqual(
-    scan('async function go(url: string) { return axios.get(url, { maxRedirects: 0 }); }', 'ssrf-redirect-bypass'),
-    [],
-  );
-  assert.deepEqual(
-    scan('async function go(url: string) { return got(url, { followRedirect: false }); }', 'ssrf-redirect-bypass'),
-    [],
+    scan(source, 'ssrf-redirect-bypass').map(({ line }) => line),
+    [4, 6, 8, 11, 12, 14, 16, 18, 20, 21],
   );
   assert.deepEqual(
     scan(
-      'async function go(url: string) { if (!isAllowedUrl(url)) throw new Error("bad"); return fetch(url); }',
+      "function fetch(url: string){ return url }; app.get('/p',(req,res)=>fetch(req.query.url));",
       'ssrf-redirect-bypass',
     ),
     [],
