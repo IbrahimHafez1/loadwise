@@ -1,4 +1,7 @@
 import { pillarOrder, rulesByPillar } from '../rule-registry.js';
+import { polyglotRules as performancePolyglotRules } from '../../performance/rule-ids.js';
+import { polyglotRules as reliabilityPolyglotRules } from '../../reliability/rule-ids.js';
+import { polyglotRules as securityPolyglotRules } from '../../security/rule-ids.js';
 
 const pillarNames: readonly string[] = ['perf', 'rel', 'maint', 'sec', 'a11y'];
 
@@ -6,4 +9,14 @@ function registeredRuleIds(): Set<string> {
   return new Set(pillarOrder.flatMap((pillar) => [...rulesByPillar[pillar].knownRules]));
 }
 
-export { pillarNames, registeredRuleIds };
+// Standalone polyglot commands read the project policy even though their rule IDs are not source flags.
+function configuredRuleIds(): Set<string> {
+  return new Set([
+    ...registeredRuleIds(),
+    ...performancePolyglotRules,
+    ...reliabilityPolyglotRules,
+    ...securityPolyglotRules,
+  ]);
+}
+
+export { configuredRuleIds, pillarNames, registeredRuleIds };
