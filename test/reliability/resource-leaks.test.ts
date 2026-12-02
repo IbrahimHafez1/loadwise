@@ -400,3 +400,46 @@ test('interval-not-cleared sees a clearInterval in a function or method written 
   assert.deepEqual(ruleIds(closure), []);
   assert.deepEqual(ruleIds(hoisted), []);
 });
+
+test('interval-not-cleared stays active for type-only framework imports', () => {
+  const wholeTypeImport = lines(
+    "import type { ReactNode } from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start(): ReactNode { this.timer = setInterval(poll, 1000); return null; }',
+    '}',
+  );
+  const inlineTypeImport = lines(
+    "import { type ReactNode } from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start(): ReactNode { this.timer = setInterval(poll, 1000); return null; }',
+    '}',
+  );
+  const runtimeLifecycle = lines(
+    "import { Component } from 'react';",
+    'declare function poll(): void;',
+    'export class Widget extends Component {',
+    '  componentDidMount() { setInterval(poll, 1000); }',
+    '}',
+  );
+  const emptyImport = lines(
+    "import {} from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start() { this.timer = setInterval(poll, 1000); }',
+    '}',
+  );
+  for (const source of [wholeTypeImport, inlineTypeImport]) {
+    const [finding, ...rest] = scan(source);
+    assert.equal(rest.length, 0);
+    assert.equal(finding.ruleId, 'interval-not-cleared');
+    assert.equal(finding.line, 5);
+    assert.equal(finding.column, 37);
+  }
+  assert.deepEqual(ruleIds(runtimeLifecycle), []);
+  assert.deepEqual(ruleIds(emptyImport), []);
+});

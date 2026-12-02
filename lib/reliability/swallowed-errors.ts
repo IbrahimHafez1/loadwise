@@ -12,6 +12,7 @@ import type {
   SignatureDeclaration,
   SourceFile,
   Statement,
+  TypeNode,
   TryStatement,
 } from 'typescript';
 import type { Finding } from '../shared/types.js';
@@ -388,39 +389,39 @@ function swallowedErrorApplies(sourceFile: SourceFile, file: string, isGenerated
   );
 }
 
+function isPromiseTypeNode(type: TypeNode | undefined): boolean {
+  return (
+    type !== undefined &&
+    ts.isTypeReferenceNode(type) &&
+    ts.isIdentifier(type.typeName) &&
+    (type.typeName.text === 'Promise' || type.typeName.text === 'PromiseLike')
+  );
+}
+
+function declaresPromiseParameter(node: Node, name: string): boolean {
+  if (!ts.isFunctionLike(node)) return false;
+  return node.parameters.some(
+    (param) => ts.isIdentifier(param.name) && param.name.text === name && isPromiseTypeNode(param.type),
+  );
+}
+
+function declaresPromiseVariable(scope: Node, name: string): boolean {
+  if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return false;
+  return scope.statements.some(
+    (stmt) =>
+      ts.isVariableStatement(stmt) &&
+      stmt.declarationList.declarations.some(
+        (decl) =>
+          ts.isIdentifier(decl.name) &&
+          decl.name.text === name &&
+          (isPromiseTypeNode(decl.type) || (decl.initializer && isPromiseReceiver(decl.initializer, false))),
+      ),
+  );
+}
+
 function isPromiseTypedName(name: string, scopeNode: Node): boolean {
   for (let current: Node | undefined = scopeNode; current; current = current.parent) {
-    if (ts.isFunctionLike(current)) {
-      for (const param of current.parameters) {
-        if (
-          ts.isIdentifier(param.name) &&
-          param.name.text === name &&
-          param.type &&
-          ts.isTypeReferenceNode(param.type) &&
-          ts.isIdentifier(param.type.typeName) &&
-          (param.type.typeName.text === 'Promise' || param.type.typeName.text === 'PromiseLike')
-        ) {
-          return true;
-        }
-      }
-    }
-    if (ts.isBlock(current) || ts.isSourceFile(current)) {
-      for (const stmt of current.statements) {
-        if (!ts.isVariableStatement(stmt)) continue;
-        for (const decl of stmt.declarationList.declarations) {
-          if (!ts.isIdentifier(decl.name) || decl.name.text !== name) continue;
-          if (
-            decl.type &&
-            ts.isTypeReferenceNode(decl.type) &&
-            ts.isIdentifier(decl.type.typeName) &&
-            (decl.type.typeName.text === 'Promise' || decl.type.typeName.text === 'PromiseLike')
-          ) {
-            return true;
-          }
-          if (decl.initializer && isPromiseReceiver(decl.initializer, false)) return true;
-        }
-      }
-    }
+    if (declaresPromiseParameter(current, name) || declaresPromiseVariable(current, name)) return true;
   }
   return false;
 }
