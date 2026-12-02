@@ -32,10 +32,9 @@ const rulesDirectory = packagePath('polyglot/reliability/rules');
 test('every reliability polyglot rule id is registered and every registered id has a rule', () => {
   const declared = fs
     .readdirSync(rulesDirectory)
-    .filter((name) => name.endsWith('.yml'))
+    .filter((name) => name.endsWith('.yml') && name !== 'input.yml')
     .flatMap((name) => [...fs.readFileSync(path.join(rulesDirectory, name), 'utf8').matchAll(/^id: (\S+)$/gm)])
-    .map((match) => match[1])
-    .filter((id) => !id.startsWith('polyglot-parse-error-'));
+    .map((match) => match[1]);
   assert.deepEqual([...declared].sort(), [...polyglotRules].sort());
 });
 

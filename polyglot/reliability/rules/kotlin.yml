@@ -47,9 +47,3 @@ rule:
                     stopBy: end
                     any: [{ kind: function_declaration }, { kind: parameter }, { kind: variable_declaration }]
                     has: { kind: simple_identifier, pattern: $CALLEE }
----
-id: polyglot-parse-error-kotlin
-language: Kotlin
-severity: warning
-message: The parser encountered invalid or unsupported syntax.
-rule: { kind: ERROR }
