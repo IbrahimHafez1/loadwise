@@ -10,6 +10,7 @@ import type { PathPredicate, ProjectFiles } from '../types/project-files.js';
 const skippedDirectories = new Set(['.git', '.next', '.nuxt', '.turbo', '.venv', 'node_modules']);
 const gitListBuffer = 1 << 28;
 const gitTimeoutMs = 60_000;
+const maxGitExclusionBytes = 16 * 1024;
 
 function git(directory: string, args: readonly string[]) {
   return spawnSync('git', ['-C', directory, ...args], {
@@ -83,13 +84,20 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate): ProjectFiles
   const top = enclosingTopLevel(root);
   const topLevelFiles = top ? (trackedFiles(top, ':(glob)*') ?? []) : [];
   const exclusions = new Set<string>();
+  let remainingExclusionBytes = maxGitExclusionBytes;
   const selectedFiles = files.filter((file) => {
     if (!isIgnored?.(file)) return !isSkippedPath(root, file);
     // Coalesce ignored siblings when a whole directory is excluded, keeping Git's argument list
     // short.
     let excluded = file;
     while (excluded !== root && isIgnored(path.dirname(excluded), true)) excluded = path.dirname(excluded);
-    exclusions.add(':(exclude,literal)' + path.relative(root, excluded).split(path.sep).join('/'));
+    const exclusion = ':(exclude,literal)' + path.relative(root, excluded).split(path.sep).join('/');
+    // This prefilter is optional. Keep the command bounded and still read only selected files.
+    const bytes = Buffer.byteLength(exclusion) + 3;
+    if (!exclusions.has(exclusion) && bytes <= remainingExclusionBytes) {
+      exclusions.add(exclusion);
+      remainingExclusionBytes -= bytes;
+    }
     return false;
   });
   return {

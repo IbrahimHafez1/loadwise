@@ -17,10 +17,17 @@
     "ignore": {
       "type": "array",
       "items": {
-        "type": "string",
-        "minLength": 1
+        "oneOf": [
+          { "type": "string", "minLength": 1 },
+          {
+            "type": "object",
+            "properties": { "include": { "type": "string", "minLength": 1 } },
+            "required": ["include"],
+            "additionalProperties": false
+          }
+        ]
       },
-      "description": "Glob patterns, relative to this file, excluded from every checker."
+      "description": "Ordered path globs relative to this file. Strings exclude paths and include objects re-include them."
     },
     "rules": {
       "type": "object",

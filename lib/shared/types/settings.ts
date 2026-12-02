@@ -1,4 +1,5 @@
 import type { Finding, RulePolicy } from '../types.js';
+import type { IgnorePattern } from '../system/glob.js';
 
 export type RuleOptionValue = number | boolean | string;
 export type RuleOptions = Record<string, RuleOptionValue>;
@@ -18,7 +19,7 @@ export interface ConfigOverride {
 export interface LoadwiseConfig {
   $schema?: string;
   checkers?: string[];
-  ignore?: string[];
+  ignore?: IgnorePattern[];
   rules?: Record<string, RuleSetting>;
   overrides?: ConfigOverride[];
   performance?: RulePolicy;

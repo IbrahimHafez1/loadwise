@@ -80,6 +80,13 @@ function stringList(value: unknown, label: string, problems: string[]): value is
   return true;
 }
 
+function isIgnorePattern(value: unknown): boolean {
+  if (typeof value === 'string') return value.length > 0;
+  return (
+    isRecord(value) && Object.keys(value).length === 1 && typeof value.include === 'string' && value.include.length > 0
+  );
+}
+
 function isLevel(value: unknown): boolean {
   return levels.some((level) => level === value);
 }
@@ -178,7 +185,9 @@ function validateConfig(config: unknown, filename: string): asserts config is Lo
   if (Object.hasOwn(config, '$schema') && typeof config.$schema !== 'string')
     problems.push('$schema must be a string.');
   validateConfiguredCheckers(config, problems);
-  if (Object.hasOwn(config, 'ignore')) stringList(config.ignore, 'ignore', problems);
+  if (Object.hasOwn(config, 'ignore') && (!Array.isArray(config.ignore) || !config.ignore.every(isIgnorePattern))) {
+    problems.push('ignore must be an array of non-empty strings or objects with one non-empty include glob.');
+  }
   if (Object.hasOwn(config, 'rules')) checkRuleLevels(config.rules, 'rules', knownRules, problems);
   if (Object.hasOwn(config, 'overrides')) checkOverrides(config.overrides, knownRules, problems);
   for (const section of ['performance', 'maintainability']) {
