@@ -78,12 +78,23 @@ function visitReturns(body: Node, visit: (node: Node) => true | undefined): true
   return ts.forEachChild(body, (child) => visitReturns(child, visit));
 }
 
-function argumentsMayReadScopedTable(
-  call: CallExpression,
+type QueryChain = NonNullable<ReturnType<typeof readChain>>;
+
+function nestedReadMayReachScope(
+  chain: QueryChain,
   checker: CheckerAdapter,
   isScopeSource: PossibleScopeSource,
 ): boolean {
-  const visit = (node: Node): true | undefined => {
+  const visited = new Set<Node>();
+  function readArguments(call: CallExpression): boolean {
+    return call.arguments.some((argument) => visit(argument) === true);
+  }
+  function readNestedOperands(query: QueryChain): boolean {
+    return query.predicates.some(readArguments) || query.projections.some(readArguments);
+  }
+  function visit(node: Node): true | undefined {
+    if (visited.has(node)) return;
+    visited.add(node);
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
       return ts.isBlock(node.body) ? visitReturns(node.body, visit) : visit(node.body);
     if (ts.isCallExpression(node) || ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
@@ -91,11 +102,13 @@ function argumentsMayReadScopedTable(
       if (query) {
         const table = joinedTableName.exec(stringValue(query.root.arguments[0]) ?? '')?.[1];
         if (query.root.arguments.length !== 1 || isScopeSource(table) || query.sources.some(isScopeSource)) return true;
+        // Const aliases can move the builder's operands outside the current syntax tree.
+        if (readNestedOperands(query)) return true;
       } else if (isSelectBuilder(node, checker)) return true;
     }
     return ts.forEachChild(node, visit);
-  };
-  return call.arguments.some((argument) => visit(argument) === true);
+  }
+  return readNestedOperands(chain);
 }
 
 function check(call: CallExpression, context: SecurityRuleContext) {
@@ -119,10 +132,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     return;
   }
   const isScopeSource: PossibleScopeSource = (source) => source === undefined || Object.hasOwn(scopes, source);
-  const nestedRead = () =>
-    [...chain.predicates, ...chain.projections].some((call) =>
-      argumentsMayReadScopedTable(call, checker, isScopeSource),
-    );
+  const nestedRead = () => nestedReadMayReachScope(chain, checker, isScopeSource);
   if (!Object.hasOwn(scopes, table)) {
     if (chain.sources.some(isScopeSource) || nestedRead())
       context.report(access.name, ruleId, message, complexQueryReason);

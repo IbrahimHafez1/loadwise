@@ -160,6 +160,37 @@ db.selectFrom('publicData').select(() => { const unused = db.selectFrom('invoice
   assert.match(report().findings[0].contextualReason, /query composition/);
 });
 
+test('Kysely follows predicates and projections recovered from intermediate builders', () => {
+  const source = `import { Kysely } from 'kysely';
+type Tables = { invoice: object; publicData: object; audit: object };
+declare const db: Kysely<Tables>;
+const scoped = db.selectFrom('invoice').select('id');
+const viaPredicate = db.selectFrom('audit').where('id', 'in', scoped).select('id');
+const viaProjection = db.selectFrom('audit').select(() => [scoped.as('badge')]);
+const intermediate = db.selectFrom('audit').where('id', 'in', viaProjection).select('id');
+const unrelated = db.selectFrom('audit').where('id', 'in', db.selectFrom('publicData').select('id')).select('id');
+const discarded = db.selectFrom('audit').select(() => { const unused = scoped; return ['id']; });
+const cycle = db.selectFrom('audit').where(() => cycle);
+db.selectFrom('publicData').where('id', 'in', viaPredicate).execute();
+db.selectFrom('publicData').select(() => [viaProjection.as('label')]).execute();
+db.selectFrom('publicData').where('id', 'in', intermediate).execute();
+db.selectFrom('publicData').where('id', 'in', unrelated).execute();
+db.selectFrom('publicData').where('id', 'in', discarded).execute();
+db.selectFrom('publicData').where('id', 'in', cycle).execute();
+`;
+  const found = lint(source, files, validateQueryPolicy(policyInput)).filter(
+    ({ ruleId }) => ruleId === 'kysely-scope-unverified',
+  );
+  assert.deepEqual(
+    found.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [11, true],
+      [12, true],
+      [13, true],
+    ],
+  );
+});
+
 test('Kysely package-owned selects without a visible root are contextual', () => {
   const source = `import { Kysely, SelectQueryBuilder } from 'kysely';
 declare const db: Kysely<{invoice: object; publicData: object}>;
