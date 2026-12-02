@@ -13,6 +13,8 @@ This project follows the [Code of Conduct](CODE_OF_CONDUCT.md). By participating
 npm ci --include=optional
 ```
 
+On a primary Git checkout with no effective `core.hooksPath`, the install enables the pre-commit hook in `hooks/` to format and lint staged files. It preserves local and inherited hook settings and leaves linked worktree configuration alone. If you installed with scripts disabled, run `npm run prepare` from the primary checkout to enable the hook under the same conditions.
+
 ## Development Loop
 
 Build the TypeScript sources (`npm run build` emits `.js` / `.cjs` files into `dist/`, mirroring the source folders) and run targeted tests while iterating:
@@ -39,7 +41,7 @@ The CLI and checkers are TypeScript (`.ts`) compiled by `npm run build` to ES mo
 - Write ES `import`/`export`, with imports at the top of the file. Oxlint rejects `require()`. Where load order or startup cost forbids a top-level import (the compiler must be chosen before the rules load, and `maint --staged` must not load TypeScript), load lazily in an async function with `await import()`.
 - No `any` and no `as` assertions (`as const` is fine) in new code. Narrow with type guards, give a function a precise type, or use overloads. A deliberate exception needs a lint-disable comment that says why.
 - Types shared by two or more files live in the `types/` folder of their area (`lib/performance/types/`, `lib/security/types/`, `lib/maintainability/types/`, `lib/shared/types/`, `test/types/`), one topic per file. Cross-pillar types are in `lib/shared/types.ts`. A type used by one file stays in that file.
-- Comments wrap at 100 columns, and Prettier formats everything. The pre-commit hook in `hooks/` formats and lints staged files (`npm ci --include=optional` enables it).
+- Comments wrap at 100 columns, and Prettier formats everything.
 
 ## Where files belong
 
