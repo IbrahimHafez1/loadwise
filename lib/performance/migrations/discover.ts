@@ -253,11 +253,11 @@ function packageDialects(startDirectory: string): MigrationDialect[] {
       const dialects = new Set<MigrationDialect>();
       if (POSTGRES_PACKAGES.some((name) => name in dependencies)) dialects.add('postgres');
       if (MYSQL_PACKAGES.some((name) => name in dependencies)) dialects.add('mysql');
-      if (SQL_SERVER_PACKAGES.some((name) => name in dependencies)) dialects.add('sqlserver');
       const production = packageJson.dependencies ?? {};
-      const hasProductionServer = [...POSTGRES_PACKAGES, ...MYSQL_PACKAGES, ...SQL_SERVER_PACKAGES].some(
-        (name) => name in production,
-      );
+      const hasProductionPgOrMysql = [...POSTGRES_PACKAGES, ...MYSQL_PACKAGES].some((name) => name in production);
+      const sqlServerDrivers = hasProductionPgOrMysql ? production : dependencies;
+      if (SQL_SERVER_PACKAGES.some((name) => name in sqlServerDrivers)) dialects.add('sqlserver');
+      const hasProductionServer = hasProductionPgOrMysql || SQL_SERVER_PACKAGES.some((name) => name in production);
       const sqliteDrivers = hasProductionServer ? production : dependencies;
       if (SQLITE_PACKAGES.some((name) => name in sqliteDrivers)) dialects.add('sqlite');
       if (dialects.size > 0) return [...dialects];

@@ -539,6 +539,27 @@ describe('loadwise rel migrations', () => {
     assert.deepEqual(JSON.parse(migrations(root, '--json').stdout).findings, findings);
   });
 
+  test('inferred SQL Server migrations preserve selected-root containment', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-contained-root-');
+    const separate = tempDirectory(context, 'loadwise-sqlserver-separate-root-');
+    write(separate, '01-example.sql', 'CREATE INDEX example_idx ON dbo.example(id);');
+    fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
+    write(root, 'knexfile.js', "module.exports = { migrations: { directory: './linked-migrations' } };");
+    write(root, 'package.json', '{"dependencies":{"mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}');
+    const automatic = migrations(root, '--json');
+    assert.equal(automatic.code, 0, automatic.stderr);
+    assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 0, findings: [] });
+    assert.match(automatic.stderr, /Skipped 1 SQL Server migration.*inside the selected roots/);
+    const explicit = migrations(root, '--dialect', 'sqlserver', '--json', separate);
+    assert.equal(explicit.code, 1, explicit.stderr);
+    const report = JSON.parse(explicit.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(
+      report.findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+      [['migration-sqlserver-offline-index', 1, 1]],
+    );
+  });
+
   test('SQL Server checks TypeORM literal index statements without parsing them as PostgreSQL', (context) => {
     const root = tempDirectory(context, 'loadwise-typeorm-sqlserver-');
     write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');

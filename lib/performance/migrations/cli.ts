@@ -106,16 +106,17 @@ function findMigrations(positionals: string[], dialect: MigrationDialect | undef
       `Skipped ${skipped} migrations: only Postgres, MySQL, SQLite, and SQL Server migrations are checked.`,
     );
   }
-  const { migrations, skippedSqlite } = readMigrations(found.files, cwd, positionals);
-  if (skippedSqlite > 0) {
+  const { migrations, skippedExternal } = readMigrations(found.files, cwd, positionals);
+  for (const [dialect, count] of skippedExternal) {
+    const label = dialect === 'sqlite' ? 'SQLite' : 'SQL Server';
     console.error(
-      `Skipped ${skippedSqlite} SQLite migration file(s) that could not be resolved inside the selected roots. Name an external file or its directory explicitly to check it.`,
+      `Skipped ${count} ${label} migration file(s) that could not be resolved inside the selected roots. Name an external file or its directory explicitly to check it.`,
     );
   }
   return migrations;
 }
 
-function sqliteReadPath(file: string, allowedRoots: readonly string[]): string | undefined {
+function containedReadPath(file: string, allowedRoots: readonly string[]): string | undefined {
   let resolved: string;
   try {
     resolved = fs.realpathSync.native(file);
@@ -129,23 +130,27 @@ function sqliteReadPath(file: string, allowedRoots: readonly string[]): string |
   return allowed ? resolved : undefined;
 }
 
+function requiresContainedRead(dialect: MigrationDialect): boolean {
+  return dialect === 'sqlite' || dialect === 'sqlserver';
+}
+
 function readMigrations(files: readonly MigrationFile[], root: string, selectedPaths: readonly string[] = []) {
-  const allowedRoots = files.some((file) => file.dialect === 'sqlite')
+  const allowedRoots = files.some((file) => requiresContainedRead(file.dialect))
     ? (selectedPaths.length ? selectedPaths : [root]).map((file) => fs.realpathSync.native(path.resolve(root, file)))
     : [];
   const migrations: LoadedMigration[] = [];
-  let skippedSqlite = 0;
+  const skippedExternal = new Map<MigrationDialect, number>();
   for (const file of files) {
-    const readPath = file.dialect === 'sqlite' ? sqliteReadPath(file.path, allowedRoots) : file.path;
+    const readPath = requiresContainedRead(file.dialect) ? containedReadPath(file.path, allowedRoots) : file.path;
     if (!readPath) {
-      skippedSqlite++;
+      skippedExternal.set(file.dialect, (skippedExternal.get(file.dialect) ?? 0) + 1);
       continue;
     }
     const text = fs.readFileSync(readPath, 'utf8');
     if (file.framework === 'code' && !definesUpFunction(text, file.path)) continue;
     migrations.push({ ...file, text, displayPath: displayPath(file.path, root) });
   }
-  return { migrations, skippedSqlite };
+  return { migrations, skippedExternal };
 }
 
 function selectPolicy(values: MigrationOptions, cwd: string, fileCount: number): MigrationPolicy {

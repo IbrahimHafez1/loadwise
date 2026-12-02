@@ -139,6 +139,19 @@ describe('migration discovery', () => {
     }
   });
 
+  test('a development-only SQL Server driver does not mask production PostgreSQL or MySQL', (context) => {
+    for (const [driver, dialect] of [
+      ['pg', 'postgres'],
+      ['mysql2', 'mysql'],
+    ]) {
+      const root = project(context, {
+        'package.json': JSON.stringify({ dependencies: { [driver]: '1' }, devDependencies: { mssql: '11' } }),
+        'migrations/1.sql': 'SELECT 1;',
+      });
+      assert.deepEqual(relative(root, discoverMigrations(root).files), [['migrations/1.sql', 'sql', dialect]]);
+    }
+  });
+
   test('explicit files and folders keep their framework', (context) => {
     const root = project(context, {
       'package.json': '{"dependencies":{"pg":"8"}}',
