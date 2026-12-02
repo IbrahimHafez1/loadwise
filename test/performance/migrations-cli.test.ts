@@ -588,6 +588,33 @@ describe('loadwise rel migrations', () => {
     assert.match(findings[0].message, /orders_idx/);
   });
 
+  test('a SQL Server metadata fallback keeps the previous SQLite read boundary', (context) => {
+    const root = tempDirectory(context, 'loadwise-migration-fallback-root-');
+    const separate = tempDirectory(context, 'loadwise-migration-separate-root-');
+    write(separate, '01-example.sql', 'CREATE INDEX example_idx ON example(id);');
+    fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
+    write(root, 'knexfile.js', "module.exports = { migrations: { directory: './linked-migrations' } };");
+    write(root, 'package.json', '{"dependencies":{"mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}');
+    write(root, 'drizzle.config.ts', "export default { dialect: 'postgresql', out: './drizzle' };");
+    write(root, 'drizzle/01-local.sql', 'SELECT 1;');
+
+    const automatic = migrations(root, '--json');
+    assert.equal(automatic.code, 0, automatic.stderr);
+    assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 1, findings: [] });
+    assert.match(automatic.stderr, /Skipped 1 PostgreSQL migration.*inside the selected roots/);
+
+    const explicit = migrations(root, '--dialect', 'postgres', '--json', separate);
+    assert.equal(explicit.code, 1, explicit.stderr);
+    const report = JSON.parse(explicit.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.equal(report.findings[0].ruleId, 'migration-index-not-concurrent');
+
+    write(root, 'package.json', '{"dependencies":{"pg":"8"}}');
+    const postgres = migrations(root, '--json');
+    assert.equal(postgres.code, 1, postgres.stderr);
+    assert.equal(JSON.parse(postgres.stdout).scannedFiles, 2);
+  });
+
   test('SQL Server keeps default schema aliases contextual and module batches opaque', (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-batches-');
     write(
@@ -672,6 +699,88 @@ describe('loadwise rel migrations', () => {
       ],
     );
     assert.match(findings[0].contextualReason ?? '', /collation/);
+  });
+
+  test('SQL Server preserves creations before the active savepoint or outer transaction', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-savepoints-');
+    write(
+      root,
+      'context.sql',
+      [
+        'CREATE TABLE dbo.prior (id INT);',
+        'BEGIN TRANSACTION;',
+        'CREATE TABLE dbo.kept (id INT);',
+        'SAVE TRANSACTION keep_table;',
+        'CREATE TABLE dbo.latest (id INT);',
+        'SAVE TRAN keep_table;',
+        'CREATE TABLE dbo.undone (id INT);',
+        'ROLLBACK TRANSACTION keep_table;',
+        'CREATE INDEX kept_idx ON dbo.kept(id);',
+        'CREATE INDEX latest_idx ON dbo.latest(id);',
+        'CREATE INDEX missing_idx ON dbo.undone(id);',
+        'BEGIN TRAN inner_scope;',
+        'COMMIT TRAN inner_scope;',
+        'ROLLBACK TRANSACTION;',
+        'CREATE INDEX prior_idx ON dbo.prior(id);',
+        'CREATE INDEX restored_idx ON dbo.kept(id);',
+        'BEGIN /* header comment */ TRANSACTION',
+        'CREATE TABLE dbo.fresh (id INT);',
+        'COMMIT;',
+        'BEGIN',
+        '  CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        '  CREATE INDEX orders_idx ON dbo.orders(id);',
+        'END;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, contextualReason]),
+      [
+        [11, undefined],
+        [16, undefined],
+        [22, undefined],
+      ],
+    );
+  });
+
+  test('SQL Server resolves qualified creation against known and unknown database context', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-databases-');
+    write(
+      root,
+      'identity.sql',
+      [
+        'CREATE TABLE AppDb.dbo.unknown (id INT);',
+        'CREATE INDEX maybe_idx ON dbo.unknown(id);',
+        'USE AppDb;',
+        'CREATE TABLE [AppDb].[dbo].[fresh] (id INT);',
+        'CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        'CREATE INDEX other_idx ON OtherDb.dbo.fresh(id);',
+        'CREATE TABLE dbo.local_table (id INT);',
+        'CREATE INDEX exact_idx ON "AppDb".dbo.local_table(id);',
+        'CREATE INDEX schema_idx ON AppDb.other.local_table(id);',
+        'USE OtherDb;',
+        'CREATE INDEX still_fresh_idx ON AppDb.dbo.fresh(id);',
+        'CREATE INDEX other_db_idx ON dbo.fresh(id);',
+        'USE Café;',
+        'CREATE INDEX uncertain_db_idx ON dbo.fresh(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'identity.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [2, true],
+        [6, false],
+        [9, false],
+        [12, false],
+        [14, true],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /database/i);
   });
 
   test('migration text reports sanitize file names and JSON preserves them', (context) => {

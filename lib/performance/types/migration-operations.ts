@@ -2,6 +2,7 @@
 // reduced to.
 import type { Node as PgNode } from '@pgsql/types';
 import type { ParseErrorInfo } from './pg-statements.js';
+import type { SqlServerControl } from '../sql/sqlserver-control.js';
 
 export type MigrationDialect = 'postgres' | 'mysql' | 'sqlite' | 'sqlserver';
 
@@ -72,7 +73,7 @@ export interface OperationInit extends OperationPosition {
   columnName?: string | null;
   concurrent?: boolean;
   online?: boolean;
-  sqlServerResetsCreation?: boolean;
+  sqlServerControl?: SqlServerControl;
   notValid?: boolean;
   usingIndex?: boolean;
   inTransaction?: boolean;

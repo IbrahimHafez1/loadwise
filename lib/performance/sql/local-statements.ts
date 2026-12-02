@@ -1,3 +1,5 @@
+import { sqlServerControl } from './sqlserver-control.js';
+
 // Split plain SQLite/T-SQL statements without treating quoted semicolons as boundaries.
 const parts =
   /--[^\r\n]*|\/\*|'(?:(?:'')|[^'])*(?:'|$)|"(?:(?:"")|[^"])*(?:"|$)|\[(?:(?:\]\])|[^\]])*(?:\]|$)|`(?:(?:``)|[^`])*(?:`|$)|;|[^\s"'[`;/-]+|[^\s]/gy;
@@ -39,6 +41,10 @@ function sqliteStatementEnd() {
   };
 }
 
+const sqlServerHeader = /^(?:BEGIN|COMMIT|ROLLBACK|SAVE|USE)$/i;
+const sqlServerStatementStart =
+  /^(?:ALTER|BEGIN|COMMIT|CREATE|DECLARE|DELETE|DROP|END|EXEC(?:UTE)?|INSERT|ROLLBACK|SAVE|SELECT|SET|UPDATE|USE)$/i;
+
 export function localStatements(
   text: string,
   batchSeparators = false,
@@ -49,7 +55,7 @@ export function localStatements(
   let batch = 0;
   let codeStart = -1;
   let codeParts: string[] = [];
-  let pendingBlockHeader = false;
+  let pendingHeader = false;
   let sqliteEnds = batchSeparators ? undefined : sqliteStatementEnd();
   const finish = (end: number) => {
     if (start !== -1)
@@ -61,7 +67,7 @@ export function localStatements(
       });
     start = -1;
     codeParts = [];
-    pendingBlockHeader = false;
+    pendingHeader = false;
     if (sqliteEnds) sqliteEnds = sqliteStatementEnd();
   };
   while (cursor < text.length) {
@@ -80,20 +86,25 @@ export function localStatements(
         codeStart = end;
       }
       cursor = end;
-    } else {
-      if (pendingBlockHeader && /^(?:BEGIN|CREATE|DROP|ROLLBACK|USE)$/i.test(token)) finish(cursor);
-      pendingBlockHeader = batchSeparators && start === -1 && /^BEGIN$/i.test(token);
-      const separator =
-        batchSeparators &&
-        /^go$/i.test(token) &&
-        /^[\t ]*$/.test(text.slice(text.lastIndexOf('\n', cursor - 1) + 1, cursor)) &&
-        /^[\t ]*(?:[1-9]\d*[\t ]*)?(?:--[^\r\n]*)?(?:\r?\n|$)/.exec(text.slice(next));
-      const terminates = sqliteEnds?.(token) ?? token === ';';
-      if (terminates || separator) finish(cursor);
-      else if (start === -1) start = codeStart = cursor;
-      if (separator) batch++;
-      cursor = next + (separator ? separator[0].length : 0);
+      continue;
     }
+    if (pendingHeader && sqlServerStatementStart.test(token)) {
+      const header = [...codeParts, text.slice(codeStart, cursor)].join('').trimEnd();
+      if (/^BEGIN$/i.test(header) || sqlServerControl(header)) finish(cursor);
+    }
+    const separator =
+      batchSeparators &&
+      /^go$/i.test(token) &&
+      /^[\t ]*$/.test(text.slice(text.lastIndexOf('\n', cursor - 1) + 1, cursor)) &&
+      /^[\t ]*(?:[1-9]\d*[\t ]*)?(?:--[^\r\n]*)?(?:\r?\n|$)/.exec(text.slice(next));
+    const terminates = sqliteEnds?.(token) ?? token === ';';
+    if (terminates || separator) finish(cursor);
+    else if (start === -1) {
+      start = codeStart = cursor;
+      pendingHeader = batchSeparators && sqlServerHeader.test(token);
+    }
+    if (separator) batch++;
+    cursor = next + (separator ? separator[0].length : 0);
   }
   finish(text.length);
   return results;

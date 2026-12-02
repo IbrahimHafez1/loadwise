@@ -243,8 +243,13 @@ function readJson(file: string): PackageJson | null {
   }
 }
 
+interface PackageDialectHints {
+  dialects: MigrationDialect[];
+  replacesDevSqlite?: boolean;
+}
+
 // Dialects declared by the nearest package.json that names a database driver.
-function packageDialects(startDirectory: string, allowDevSqlServer = true): MigrationDialect[] {
+function packageDialectHints(startDirectory: string, allowDevSqlServer = true): PackageDialectHints {
   let devSqlServer = false;
   for (let directory = path.resolve(startDirectory); ; directory = path.dirname(directory)) {
     if (isTempRoot(directory)) break;
@@ -261,23 +266,40 @@ function packageDialects(startDirectory: string, allowDevSqlServer = true): Migr
       const sqliteDrivers = hasProductionServer ? production : dependencies;
       if (SQLITE_PACKAGES.some((name) => name in sqliteDrivers)) dialects.add('sqlite');
       if (hasProductionSqlServer) dialects.add('sqlserver');
-      if (dialects.size > 0) return [...dialects];
+      if (dialects.size > 0) {
+        const replacesDevSqlite =
+          hasProductionSqlServer &&
+          !hasProductionPgOrMysql &&
+          !dialects.has('sqlite') &&
+          SQLITE_PACKAGES.some((name) => name in dependencies);
+        return { dialects: [...dialects], replacesDevSqlite };
+      }
       devSqlServer ||= allowDevSqlServer && SQL_SERVER_PACKAGES.some((name) => name in dependencies);
     }
     if (path.dirname(directory) === directory) break;
   }
-  return devSqlServer ? ['sqlserver'] : [];
+  return { dialects: devSqlServer ? ['sqlserver'] : [] };
 }
 
-function resolveProjectDialect(root: string, groups: MigrationGroup[]): MigrationDialect {
+function packageDialects(startDirectory: string, allowDevSqlServer = true): MigrationDialect[] {
+  return packageDialectHints(startDirectory, allowDevSqlServer).dialects;
+}
+
+type DialectSelection = Pick<MigrationFile, 'dialect' | 'requireContainedRead'>;
+
+function resolveProjectDialect(root: string, groups: MigrationGroup[]): DialectSelection {
   const fromConfigs = new Set(
     groups.map((group) => group.dialect).filter((dialect): dialect is MigrationDialect => dialect !== null),
   );
-  const fromPackages = packageDialects(root, fromConfigs.size === 0);
+  const { dialects: fromPackages, replacesDevSqlite } = packageDialectHints(root, fromConfigs.size === 0);
   const sqlServerOnly = fromPackages.length === 1 && fromPackages[0] === 'sqlserver';
   const usePackageHints = fromPackages.length > 0 && (!sqlServerOnly || fromConfigs.size === 0);
   const candidates = usePackageHints ? new Set(fromPackages) : fromConfigs;
-  if (candidates.size === 1) return [...candidates][0];
+  if (candidates.size === 1) {
+    const [dialect] = candidates;
+    // A framework fallback can change the parser, but it does not authorize a wider file read.
+    return !usePackageHints && replacesDevSqlite ? { dialect, requireContainedRead: true } : { dialect };
+  }
   if (candidates.size > 1) {
     throw new Error(
       'This project uses multiple migration dialects. Pass --dialect postgres, mysql, sqlite, or sqlserver.',
@@ -316,13 +338,7 @@ function groupFiles(
   const drizzleDirectories = new Set(
     groups.filter((group) => group.framework === 'drizzle').map((group) => group.directory),
   );
-  let projectDialect: MigrationDialect | null = null;
-  const dialectFor = (group: MigrationGroup): MigrationDialect => {
-    if (explicitDialect) return explicitDialect;
-    if (group.dialect) return group.dialect;
-    projectDialect ??= resolveProjectDialect(root, hintGroups);
-    return projectDialect;
-  };
+  let projectDialect: DialectSelection | undefined;
   const files = new Map<string, MigrationFile>();
   for (const group of groups) {
     for (const file of sortedUnique(group.files)) {
@@ -330,7 +346,11 @@ function groupFiles(
       const framework = file.toLowerCase().endsWith('.sql') ? frameworkForSqlFile(file, drizzleDirectories) : 'code';
       const prismaDialect =
         framework === 'prisma' ? normalizeDialect(prismaProvider(path.dirname(path.dirname(file)))) : null;
-      files.set(file, { path: file, framework, dialect: explicitDialect ?? prismaDialect ?? dialectFor(group) });
+      const knownDialect = explicitDialect ?? prismaDialect ?? group.dialect;
+      const selection = knownDialect
+        ? { dialect: knownDialect }
+        : (projectDialect ??= resolveProjectDialect(root, hintGroups));
+      files.set(file, { path: file, framework, ...selection });
     }
   }
   return [...files.values()].sort((left, right) => left.path.localeCompare(right.path, 'en', { numeric: true }));

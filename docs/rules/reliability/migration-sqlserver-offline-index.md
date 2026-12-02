@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-Recognized rowstore `CREATE INDEX` statements against existing tables are reported when `ONLINE = OFF` is explicit or no `ONLINE` option is given. The checker recognizes a new table by an earlier literal `CREATE TABLE` of the same name in the same migration. Computed SQL, rebuilds, special index types, and other unsupported statement forms are skipped.
+Recognized rowstore `CREATE INDEX` statements against existing tables are reported when `ONLINE = OFF` is explicit or no `ONLINE` option is given. The checker uses an earlier literal `CREATE TABLE` in the same migration as evidence of a new table, accounting for recognized database context, transactions, and named savepoints. Uncertain database, schema, or collation matches are contextual. Computed SQL, rebuilds, special index types, and other unsupported statement forms are skipped.
 
 ## How to review
 

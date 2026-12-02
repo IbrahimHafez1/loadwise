@@ -108,7 +108,7 @@ function findMigrations(positionals: string[], dialect: MigrationDialect | undef
   }
   const { migrations, skippedExternal } = readMigrations(found.files, cwd, positionals);
   for (const [dialect, count] of skippedExternal) {
-    const label = dialect === 'sqlite' ? 'SQLite' : 'SQL Server';
+    const label = migrationDialectLabels[dialect];
     console.error(
       `Skipped ${count} ${label} migration file(s) that could not be resolved inside the selected roots. Name an external file or its directory explicitly to check it.`,
     );
@@ -130,18 +130,25 @@ function containedReadPath(file: string, allowedRoots: readonly string[]): strin
   return allowed ? resolved : undefined;
 }
 
-function requiresContainedRead(dialect: MigrationDialect): boolean {
-  return dialect === 'sqlite' || dialect === 'sqlserver';
+const migrationDialectLabels: Record<MigrationDialect, string> = {
+  postgres: 'PostgreSQL',
+  mysql: 'MySQL',
+  sqlite: 'SQLite',
+  sqlserver: 'SQL Server',
+};
+
+function requiresContainedRead({ dialect, requireContainedRead }: MigrationFile): boolean {
+  return requireContainedRead === true || dialect === 'sqlite' || dialect === 'sqlserver';
 }
 
 function readMigrations(files: readonly MigrationFile[], root: string, selectedPaths: readonly string[] = []) {
-  const allowedRoots = files.some((file) => requiresContainedRead(file.dialect))
+  const allowedRoots = files.some(requiresContainedRead)
     ? (selectedPaths.length ? selectedPaths : [root]).map((file) => fs.realpathSync.native(path.resolve(root, file)))
     : [];
   const migrations: LoadedMigration[] = [];
   const skippedExternal = new Map<MigrationDialect, number>();
   for (const file of files) {
-    const readPath = requiresContainedRead(file.dialect) ? containedReadPath(file.path, allowedRoots) : file.path;
+    const readPath = requiresContainedRead(file) ? containedReadPath(file.path, allowedRoots) : file.path;
     if (!readPath) {
       skippedExternal.set(file.dialect, (skippedExternal.get(file.dialect) ?? 0) + 1);
       continue;
