@@ -99,32 +99,31 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate): ProjectFiles
   const top = enclosingTopLevel(root);
   const topLevelFiles = top ? (trackedFiles(top, ':(glob)*') ?? []) : [];
   const exclusions = new Set<string>();
-  const trackedDirectories = new Map<string, string | undefined>();
+  const trackedDirectories = new Map<string, string | null | undefined>();
   const canonicalRoot = canonicalDirectory(root);
   if (canonicalRoot) trackedDirectories.set(path.resolve(root), canonicalRoot);
+  const unverifiedTrackedFiles: string[] = [];
   let unsafeTrackedDirectories = false;
-  function tracksContainedPath(file: string): boolean {
-    const parent = path.dirname(file);
-    if (!trackedDirectories.has(parent)) {
-      let canonical: string | undefined;
-      if (canonicalRoot && containsDirectory(root, parent)) {
-        try {
-          canonical = canonicalDirectory(parent);
-        } catch {
-          unsafeTrackedDirectories = true;
-        }
-        if (canonical && !containsDirectory(canonicalRoot, canonical)) {
-          unsafeTrackedDirectories = true;
-          canonical = undefined;
-        }
-      } else unsafeTrackedDirectories = true;
-      trackedDirectories.set(parent, canonical);
+  function resolveTrackedParent(parent: string): string | null | undefined {
+    if (!canonicalRoot || !containsDirectory(root, parent)) return null;
+    try {
+      const canonical = canonicalDirectory(parent);
+      return canonical && !containsDirectory(canonicalRoot, canonical) ? null : canonical;
+    } catch {
+      return null;
     }
-    return trackedDirectories.get(parent) !== undefined;
   }
   let remainingExclusionBytes = maxGitExclusionBytes;
   const selectedFiles = files.filter((file) => {
-    if (!tracksContainedPath(file)) return false;
+    const parent = path.dirname(file);
+    if (!trackedDirectories.has(parent)) trackedDirectories.set(parent, resolveTrackedParent(parent));
+    const canonical = trackedDirectories.get(parent);
+    if (canonical === null) {
+      // Grep can touch unselected index paths too, but coverage concerns only eligible files.
+      unsafeTrackedDirectories = true;
+      if (!isIgnored?.(file) && !isSkippedPath(root, file)) unverifiedTrackedFiles.push(file);
+    }
+    if (!canonical) return false;
     if (!isIgnored?.(file)) return !isSkippedPath(root, file);
     // Coalesce ignored siblings when a whole directory is excluded, keeping Git's argument list
     // short.
@@ -150,6 +149,7 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate): ProjectFiles
     tracked: true,
     topLevelFiles: sharedFiles,
     trackedDirectories,
+    unverifiedTrackedFiles,
     unsafeTrackedDirectories,
     exclusions,
   };

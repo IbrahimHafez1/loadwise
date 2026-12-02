@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { listFiles } from '../../lib/maintainability/cli/inputs.js';
 import { listProjectFiles, searchTrackedText } from '../../lib/security/files/project-files.js';
-import { scanProjectFiles } from '../../lib/security/files/index.js';
+import { hasInfrastructureFiles, scanProjectFiles } from '../../lib/security/files/index.js';
 import { loadSettings } from '../../lib/shared/config.js';
 import { createIgnoreMatcher } from '../../lib/shared/system/glob.js';
 import { tempDirectory } from './temp-project.js';
@@ -172,5 +172,44 @@ test('tracked security reads require contained canonical parents and retain shar
   const scan = scanProjectFiles([root], undefined, ignored);
   // The neutral text is read only when the native prefilter is bypassed.
   assert.equal(scan.scannedFiles, 3);
-  assert.deepEqual(scan.skippedFiles ?? [], []);
+  assert.equal(scan.skippedFiles?.length, 1);
+  assert.match(scan.skippedFiles[0].file, /generated\/reviewed\/Preview\.vue$/);
+  assert.match(scan.skippedFiles[0].reason, /parent could not be verified/);
+});
+
+test('unverified tracked infrastructure activates Security and reports only in-scope omissions', (context) => {
+  const directory = tempDirectory(context, 'loadwise-unverified-tracked-');
+  const parent = path.join(directory, 'configs');
+  const tracked = path.join(parent, 'Dockerfile');
+  fs.mkdirSync(parent);
+  fs.writeFileSync(tracked, 'FROM scratch\n');
+  for (const args of [
+    ['init', '-q'],
+    ['add', '.'],
+  ]) {
+    const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  const canonical = fs.realpathSync.native;
+  let code = 'EACCES';
+  context.mock.method(fs.realpathSync, 'native', (...args: Parameters<typeof canonical>) => {
+    if (args[0] === parent) throw Object.assign(new Error('fixture lookup denied'), { code });
+    return canonical(...args);
+  });
+  assert.equal(hasInfrastructureFiles(directory), true);
+  const scope = (file: string) => file === tracked;
+  const scan = scanProjectFiles([directory], scope);
+  assert.equal(scan.scannedFiles, 0);
+  assert.equal(scan.skippedFiles?.length, 1);
+  assert.match(scan.skippedFiles[0].file, /configs\/Dockerfile$/);
+  assert.match(scan.skippedFiles[0].reason, /parent could not be verified/);
+  assert.equal(scanProjectFiles([directory], () => false).skippedFiles, undefined);
+  assert.equal(scanProjectFiles([directory], undefined, scope).skippedFiles, undefined);
+
+  for (const missing of ['ENOENT', 'ENOTDIR']) {
+    code = missing;
+    assert.equal(hasInfrastructureFiles(directory), false);
+    assert.equal(scanProjectFiles([directory]).skippedFiles, undefined);
+  }
 });

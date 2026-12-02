@@ -15,8 +15,10 @@ export interface ProjectFiles {
    * configuration.
    */
   topLevelFiles: string[];
-  /** Canonical parents of the eligible tracked files, keyed by their checkout spelling. */
-  trackedDirectories?: ReadonlyMap<string, string | undefined>;
+  /** Canonical tracked parents by checkout path. Missing parents are undefined and unverified ones are null. */
+  trackedDirectories?: ReadonlyMap<string, string | null | undefined>;
+  /** Eligible tracked files whose parent could not be verified inside the workspace. */
+  unverifiedTrackedFiles?: readonly string[];
   /** A worktree grep must not open unknown or out-of-scope tracked paths. */
   unsafeTrackedDirectories?: boolean;
   /** Git pathspecs for ignored folders, so a repository-wide search can skip them. */

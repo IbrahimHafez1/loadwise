@@ -9,6 +9,7 @@ import { checkCompose, isComposeFile } from './compose.js';
 import { checkComponentMarkup } from './component-markup.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
+import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import examplesModule from '../examples/files.cjs';
 const examples: Record<string, readonly [string, string]> = examplesModule.default;
 import type { ScanResult, SkippedFile } from '../../shared/types.js';
@@ -76,11 +77,25 @@ function filesToRead(
   isChangedFile: PathPredicate | undefined,
   isIgnored: PathPredicate | undefined,
   shouldCheckMarkup: PathPredicate | undefined,
+  skippedFiles: Map<string, SkippedFile>,
 ) {
-  const { files, tracked, topLevelFiles, exclusions, trackedDirectories, unsafeTrackedDirectories } = listProjectFiles(
-    root,
-    isIgnored,
-  );
+  const {
+    files,
+    tracked,
+    topLevelFiles,
+    exclusions,
+    trackedDirectories,
+    unsafeTrackedDirectories,
+    unverifiedTrackedFiles,
+  } = listProjectFiles(root, isIgnored);
+  for (const file of unverifiedTrackedFiles ?? []) {
+    if (isSkippedFile(file) || isChangedFile?.(file) === false) continue;
+    recordFileSkip(
+      skippedFiles,
+      reportPath(file),
+      'Tracked file parent could not be verified inside the workspace. Check directory permissions and links.',
+    );
+  }
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
   function readable(selected: readonly string[]) {
     return selected
@@ -110,10 +125,14 @@ function filesToRead(
   return readable([...projectFiles, ...topLevelConfig]);
 }
 
-function recordComponentSkip(skippedFiles: Map<string, SkippedFile>, file: string, reason: string): void {
+function reportPath(absolute: string): string {
+  return path.relative(process.cwd(), absolute).split(path.sep).join('/');
+}
+
+function recordFileSkip(skippedFiles: Map<string, SkippedFile>, file: string, reason: string): void {
   if (skippedFiles.has(file)) return;
   skippedFiles.set(file, { file, reason });
-  console.error(`Note: ${file}: ${reason}`);
+  console.error(terminalSafe(`Note: ${file}: ${reason}`));
 }
 
 function readScannedFile(absolute: string, markupFile: string | undefined, skippedFiles: Map<string, SkippedFile>) {
@@ -121,7 +140,7 @@ function readScannedFile(absolute: string, markupFile: string | undefined, skipp
     const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
     if (!stat?.isFile()) return undefined;
     if (stat.size > maxFileBytes) {
-      if (markupFile) recordComponentSkip(skippedFiles, markupFile, 'Component exceeds the 1 MiB analysis limit.');
+      if (markupFile) recordFileSkip(skippedFiles, markupFile, 'Component exceeds the 1 MiB analysis limit.');
       return undefined;
     }
     const buffer = fs.readFileSync(absolute);
@@ -129,14 +148,14 @@ function readScannedFile(absolute: string, markupFile: string | undefined, skipp
   } catch (error) {
     if (!markupFile) throw error;
     const reason = 'Component could not be read during raw HTML template analysis.';
-    recordComponentSkip(skippedFiles, markupFile, reason);
+    recordFileSkip(skippedFiles, markupFile, reason);
     return undefined;
   }
 }
 
 function hasInfrastructureFiles(root: string) {
-  const { files, topLevelFiles } = listProjectFiles(root);
-  return [...files, ...topLevelFiles].some(
+  const { files, topLevelFiles, unverifiedTrackedFiles = [] } = listProjectFiles(root);
+  return [...files, ...topLevelFiles, ...unverifiedTrackedFiles].some(
     (file) => !isSkippedFile(file) && (isNamedConfigFile(file) || componentFile.test(file)),
   );
 }
@@ -151,9 +170,11 @@ function scanProjectFiles(
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles = new Map<string, SkippedFile>();
   let scannedFiles = 0;
-  const files = new Map(roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup)));
+  const files = new Map(
+    roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup, skippedFiles)),
+  );
   for (const [absolute, readPath] of files) {
-    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
+    const file = reportPath(absolute);
     const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
     const text = readScannedFile(readPath, checkMarkup ? file : undefined, skippedFiles);
     if (text === undefined) continue;
@@ -162,7 +183,7 @@ function scanProjectFiles(
     const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
     if (configuration) {
       fileFindings.push(...configuration.findings);
-      if (configuration.skipReason) recordComponentSkip(skippedFiles, file, configuration.skipReason);
+      if (configuration.skipReason) recordFileSkip(skippedFiles, file, configuration.skipReason);
     }
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);
