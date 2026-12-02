@@ -28,6 +28,10 @@ const examples: RuleExamples = {
     'FROM node:22.11-alpine',
     'Pin a version tag, or an image digest for fully reproducible builds.',
   ],
+  'kubernetes-privileged-container': [
+    'securityContext:\n  privileged: false',
+    'Review the capabilities the workload actually needs before changing its security context.',
+  ],
 };
 
 export default examples;

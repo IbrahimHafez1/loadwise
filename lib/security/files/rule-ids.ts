@@ -8,4 +8,5 @@ export default {
   'dockerfile-runs-as-root': { needs: 'syntax' },
   'dockerfile-secret-in-build': { needs: 'syntax' },
   'dockerfile-unpinned-base-image': { needs: 'syntax' },
+  'kubernetes-privileged-container': { needs: 'syntax' },
 };
