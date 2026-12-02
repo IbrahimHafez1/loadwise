@@ -41,6 +41,7 @@ test('strictness preview typechecks the one-token JSONC edit without writing pro
   ]);
   assert.match(fix.note ?? '', /0 before, 1 after/);
   assert.match(fix.note ?? '', /TS7006/);
+  assert.doesNotMatch(fix.note ?? '', /person/);
   assert.equal(fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf8'), config);
   assert.equal(fs.readFileSync(path.join(root, 'main.ts'), 'utf8'), source);
   assert.deepEqual(fs.readdirSync(root).sort(), ['main.ts', 'package.json', 'tsconfig.base.json', 'tsconfig.json']);
@@ -92,6 +93,28 @@ test('strictness preview skips a root config extended by a checked JavaScript pr
   });
   const [finding] = checkTsconfigStrictness(root, ['tsconfig.json']);
   assert.ok(finding);
+  attachSiteFixes([finding], root);
+  assert.equal(finding.fix, undefined);
+});
+
+test('strictness preview skips a root config extended using backslash separators', (context) => {
+  const inherited = '..\\tsconfig';
+  const root = tempProject(context, {
+    'tsconfig.json': '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"]}',
+    'main.ts': 'export const value = 1;',
+    'client/tsconfig.json': JSON.stringify({ extends: inherited, files: ['child.ts'] }),
+    'client/child.ts': 'export function greet(person) { return person.name; }',
+  });
+  const [finding] = checkTsconfigStrictness(root, ['tsconfig.json']);
+  assert.ok(finding);
+  if (path.sep === '\\') {
+    // Windows resolves backslashes itself. Model the POSIX lookup for this one extends entry.
+    const resolve = path.resolve;
+    const client = path.join(root, 'client');
+    context.mock.method(path, 'resolve', (...parts: string[]) =>
+      parts[1] === inherited ? resolve(client, inherited.replaceAll('\\', '%5C')) : resolve(...parts),
+    );
+  }
   attachSiteFixes([finding], root);
   assert.equal(finding.fix, undefined);
 });

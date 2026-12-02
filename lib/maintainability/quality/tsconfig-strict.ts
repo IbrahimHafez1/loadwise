@@ -115,8 +115,11 @@ function isSharedConfig(root: string, filename: string): boolean {
     const { config: contents } = ts.readConfigFile(config, ts.sys.readFile);
     const parents: unknown = contents?.extends;
     return (Array.isArray(parents) ? parents : [parents]).some((parent: unknown) => {
-      if (typeof parent !== 'string' || (!parent.startsWith('.') && !path.isAbsolute(parent))) return false;
-      const target = path.resolve(path.dirname(config), parent);
+      if (typeof parent !== 'string') return false;
+      // TypeScript normalizes separators in extends before resolving the config, including on POSIX.
+      const normalized = parent.replaceAll('\\', '/');
+      if (!normalized.startsWith('.') && !path.isAbsolute(normalized)) return false;
+      const target = path.resolve(path.dirname(config), normalized);
       return samePath(target, filename) || samePath(target + '.json', filename);
     });
   });
@@ -167,14 +170,13 @@ function strictnessPreview(finding: Finding, root: string, entry: LoadedFile): F
   if (!before) return;
   const after = typecheckConfig(absolute, text.slice(0, start) + 'true' + text.slice(end));
   if (!after) return;
-  const examples = after
-    .slice(0, 3)
-    .map((diagnostic) => `TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`);
+  // Compiler messages can include local paths or source values from outside the scan inventory.
+  const codes = after.slice(0, 3).map(({ code }) => `TS${code}`);
   const note = `Typecheck with TypeScript ${ts.version} (no files emitted): ${before.length} before, ${after.length} after.`;
   return {
     edits: [{ start, end, text: 'true' }],
     requiresReview: true,
-    note: [note, ...examples].join('\n'),
+    note: codes.length ? `${note}\nExample diagnostic codes include ${codes.join(', ')}.` : note,
   };
 }
 
