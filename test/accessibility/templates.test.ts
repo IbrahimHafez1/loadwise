@@ -348,6 +348,17 @@ test('scanMarkupFiles reports unsupported Vue template preprocessors as skipped 
   assert.equal(pugScan.skippedFiles?.length, 1);
   assert.match(pugScan.skippedFiles?.[0].reason ?? '', /lang="pug"/);
 
+  const longLineVue = path.join(root, 'LongPug.vue');
+  fs.writeFileSync(
+    longLineVue,
+    `<template lang="pug">
+${'p '.repeat(3000)}
+</template>
+`,
+  );
+  const longLineScan = scanMarkupFiles({ roots: [], explicitFiles: [longLineVue] });
+  assert.match(longLineScan.skippedFiles?.[0].reason ?? '', /lang="pug"/);
+
   const scriptScan = scanMarkupFiles({ roots: [], explicitFiles: [scriptOnlyVue] });
   assert.equal(scriptScan.scannedFiles, 1);
   assert.equal(scriptScan.skippedFiles, undefined);

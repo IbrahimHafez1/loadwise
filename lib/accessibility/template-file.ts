@@ -99,7 +99,7 @@ function skipBlock(text: string, name: string, from: number): number {
 
 class UnsupportedVuePreprocessorError extends Error {
   constructor(language: string) {
-    super(`Vue template uses unsupported preprocessor lang="${language}"`);
+    super(`Vue template uses unsupported preprocessor lang=${JSON.stringify(language)}`);
     this.name = 'UnsupportedVuePreprocessorError';
   }
 }
@@ -182,8 +182,10 @@ function withReviewedReasons(text: string, findings: Finding[]): Finding[] {
 }
 
 function analyzeTemplateFile(file: string, text: string): { findings: Finding[]; skipReason?: string } {
-  if (isSkippedMarkup(file, text)) return { findings: [] };
   try {
+    // Checked before the markup filter so an unsupported template is reported even in a file the filter would drop.
+    if (path.extname(file).toLowerCase() === '.vue') vueTemplateStart(text);
+    if (isSkippedMarkup(file, text)) return { findings: [] };
     const document = markupDocument(file, text);
     return { findings: document ? withReviewedReasons(text, checkMarkup(document)) : [] };
   } catch (error) {
