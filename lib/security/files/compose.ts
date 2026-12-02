@@ -10,37 +10,66 @@ const composeName = /^(?:docker-)?compose(?:[.-].+)?\.ya?ml$|\.compose\.ya?ml$/i
 const datastoreImage =
   /^\s*image:\s*["']?(?:[\w.-]+\/)*[\w.-]*(?:postgres|mysql|mariadb|mongo|redis|oracle|mssql|sqlserver|cockroach|minio|rustfs|localstack|rabbitmq|clickhouse|elasticsearch|opensearch)/i;
 const environmentHeader = /^(\s*)environment:\s*(?:#.*)?$/;
-const flowEnvironment = /^(\s*)environment:\s*\{(.*)\}\s*(?:#.*)?$/;
+const flowEnvironment = /^(\s*)environment:\s*\{(.*)$/;
 const listEntry = /^\s*-\s*["']?([A-Za-z_][\w.]*)=(.*?)["']?\s*$/;
 const mapEntry = /^\s*["']?([A-Za-z_][\w.]*)["']?\s*:\s*(.+?)\s*$/;
 
-function splitFlowEntries(content: string): string[] {
+// Splits the text after an inline `{` at top-level commas and stops at the closing brace outside
+// quotes. A quote only opens at a scalar boundary, so an apostrophe inside a plain scalar
+// (O'Reilly) is literal. Returns undefined when the brace never closes or more than a comment follows.
+function splitFlowEntries(rest: string): string[] | undefined {
   const parts: string[] = [];
   let start = 0;
   let quote: string | undefined;
-  for (let index = 0; index < content.length; index++) {
-    const ch = content[index];
+  let atBoundary = true;
+  for (let index = 0; index < rest.length; index++) {
+    const ch = rest[index];
     if (quote) {
-      if (ch === '\\') index++;
+      if (quote === '"' && ch === '\\') index++;
+      else if (quote === "'" && ch === "'" && rest[index + 1] === "'") index++;
       else if (ch === quote) quote = undefined;
       continue;
     }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === ',') {
-      parts.push(content.slice(start, index));
+    if (atBoundary && (ch === '"' || ch === "'")) quote = ch;
+    else if (ch === '}') {
+      parts.push(rest.slice(start, index));
+      return /^\s*(?:#.*)?$/.test(rest.slice(index + 1)) ? parts : undefined;
+    } else if (ch === ',') {
+      parts.push(rest.slice(start, index));
       start = index + 1;
     }
+    if (ch === ',' || ch === ':') atBoundary = true;
+    else if (!/\s/.test(ch)) atBoundary = false;
   }
-  parts.push(content.slice(start));
-  return parts;
+  return undefined;
 }
 
-function flowEntriesOf(content: string): Array<{ key: string; value: string }> {
+const doubleQuoteEscapes: Record<string, string> = {
+  n: '\n',
+  t: '\t',
+  r: '\r',
+  '0': '\0',
+  '"': '"',
+  '\\': '\\',
+  '/': '/',
+};
+
+// Decodes the quoted YAML scalar so classification sees the value the container receives.
+function unquoteScalar(value: string): string {
+  const match = /^(["'])(.*)\1$/.exec(value);
+  if (!match) return value;
+  if (match[1] === "'") return match[2].replaceAll("''", "'");
+  return match[2].replaceAll(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|(.))/g, (whole, hex2, hex4, simple) =>
+    hex2 || hex4 ? String.fromCodePoint(Number.parseInt(hex2 || hex4, 16)) : (doubleQuoteEscapes[simple] ?? whole),
+  );
+}
+
+function flowEntriesOf(rest: string): Array<{ key: string; value: string }> {
   const entries: Array<{ key: string; value: string }> = [];
-  for (const raw of splitFlowEntries(content)) {
+  for (const raw of splitFlowEntries(rest) ?? []) {
     const match = mapEntry.exec(raw.trim());
     if (!match) continue;
-    entries.push({ key: match[1], value: match[2].replace(/^(["'])(.*)\1$/, '$2') });
+    entries.push({ key: match[1], value: unquoteScalar(match[2]) });
   }
   return entries;
 }

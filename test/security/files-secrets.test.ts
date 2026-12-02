@@ -161,10 +161,20 @@ test('compose environment secrets are reported with a redacted prefix', () => {
   ].join('\n');
   const flowFindings = checkCompose(flowText);
   assert.deepEqual(
-    flowFindings.map((finding) => finding.line),
-    [4],
+    flowFindings.map((finding) => [finding.ruleId, finding.line]),
+    [['compose-hardcoded-secret', 4]],
   );
   assert.ok(!JSON.stringify(flowFindings).includes(realPassword));
+
+  const flowAt = (entries: string) =>
+    checkCompose(['services:', '  app:', '    image: app', `    environment: ${entries}`].join('\n'));
+  assert.equal(flowAt('{ API_TOKEN: null } # keep unset }').length, 0);
+  assert.equal(flowAt(`{ NAME: O'Reilly, NOTE: 'hello, API_TOKEN: ${realPassword}' }`).length, 0);
+  assert.equal(flowAt('{ API_TOKEN: "\\x24API_TOKEN_FILE" }').length, 0);
+  assert.equal(
+    flowAt(`{ API_TOKEN: "\\x${realPassword.charCodeAt(0).toString(16)}${realPassword.slice(1)}" }`).length,
+    1,
+  );
 });
 
 function git(root: string, ...args: string[]) {
