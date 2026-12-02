@@ -151,6 +151,24 @@ function isContractReference(identifier: Identifier): boolean {
   return Boolean(ts.findAncestor(identifier, ts.isHeritageClause));
 }
 
+function declarationSignatures(statement: Statement): { owner: string; parts: Node[] }[] {
+  if (
+    ts.isVariableStatement(statement) &&
+    hasModifier(statement, ts.SyntaxKind.ExportKeyword) &&
+    !hasModifier(statement, ts.SyntaxKind.DefaultKeyword)
+  ) {
+    return statement.declarationList.declarations.flatMap((declaration) => {
+      const initializer = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
+      const functionParts = initializer && ts.isFunctionLike(initializer) ? functionSignature(initializer) : [];
+      const parts = [...(declaration.type ? [declaration.type] : []), ...functionParts];
+      if (parts.length === 0) return [];
+      return bindingNames(declaration.name).map((name) => ({ owner: name.text, parts }));
+    });
+  }
+  const [outer] = declaredExports(statement);
+  return outer ? [{ owner: outer.name, parts: signatureParts(statement) }] : [];
+}
+
 // For each exported declaration, the other exports whose signature names it.
 function signatureExposure(statements: readonly Statement[]): Map<string, Set<string>> {
   const exportNameByLocal = new Map<string, string>();
@@ -160,17 +178,17 @@ function signatureExposure(statements: readonly Statement[]): Map<string, Set<st
   }
   const exposedBy = new Map<string, Set<string>>();
   for (const statement of statements) {
-    const [outer] = declaredExports(statement);
-    if (!outer) continue;
-    for (const part of signatureParts(statement)) {
-      walkNodes(part, (node: Node) => {
-        if (!ts.isIdentifier(node)) return;
-        const inner = exportNameByLocal.get(node.text);
-        if (!inner || inner === outer.name || !isContractReference(node)) return;
-        const owners = exposedBy.get(inner) ?? new Set<string>();
-        owners.add(outer.name);
-        exposedBy.set(inner, owners);
-      });
+    for (const { owner, parts } of declarationSignatures(statement)) {
+      for (const part of parts) {
+        walkNodes(part, (node: Node) => {
+          if (!ts.isIdentifier(node)) return;
+          const inner = exportNameByLocal.get(node.text);
+          if (!inner || inner === owner || !isContractReference(node)) return;
+          const owners = exposedBy.get(inner) ?? new Set<string>();
+          owners.add(owner);
+          exposedBy.set(inner, owners);
+        });
+      }
     }
   }
   return exposedBy;
@@ -283,19 +301,25 @@ function typeReexportRemoval(sourceFile: SourceFile, statement: ExportDeclaratio
   if (usedElsewhere || !marker) return;
   const lines = sourceFile.text.split(/\r?\n/);
   const rowOf = (offset: number) => sourceFile.getLineAndCharacterOfPosition(offset).line;
-  const first = rowOf(declaration.getStart(sourceFile));
+  let first = rowOf(declaration.getStart(sourceFile));
   const exportRow = rowOf(statement.getStart(sourceFile));
+  const exportEndRow = rowOf(statement.end);
   const removed = new Set<number>();
   for (let row = first; row <= rowOf(declaration.end); row++) removed.add(row);
-  removed.add(exportRow);
+  for (let row = exportRow; row <= exportEndRow; row++) removed.add(row);
   // Keep one blank line where the re-export sat between two.
-  if (!lines[exportRow - 1]?.trim() && !lines[exportRow + 1]?.trim() && exportRow + 1 < lines.length)
-    removed.add(exportRow + 1);
+  if (!lines[exportRow - 1]?.trim() && !lines[exportEndRow + 1]?.trim() && exportEndRow + 1 < lines.length)
+    removed.add(exportEndRow + 1);
   let last = Math.max(...removed);
-  // A line change needs at least one remaining line, so include the next one unchanged.
+  // A line change needs at least one remaining line, so include an adjacent line unchanged.
   if (last + 1 < lines.length) last++;
-  const span = lines.slice(first, last + 1);
-  const kept = span.filter((_line, index) => !removed.has(first + index));
+  let span = lines.slice(first, last + 1);
+  let kept = span.filter((_line, index) => !removed.has(first + index));
+  if (!kept.length && first > 0) {
+    first--;
+    span = lines.slice(first, last + 1);
+    kept = span.filter((_line, index) => !removed.has(first + index));
+  }
   if (!kept.length) return;
   return { name, change: { line: first + 1, before: span.join('\n'), after: kept.join('\n') } };
 }

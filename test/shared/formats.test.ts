@@ -291,3 +291,30 @@ test('an unknown format or a conflict with --json exits 2', (context) => {
   assert.equal(loadwise(directory, 'perf', '--json', '--format', 'sarif').code, 2);
   assert.equal(loadwise(directory, 'maint', '--json', '--format', 'github').code, 2);
 });
+
+test('sarif and github formats clamp zero, negative, or missing positions to positive integers', () => {
+  const findings: Finding[] = [
+    { id: 'f0', file: 'a.ts', line: 0, column: 0, ruleId: 'pg-query-in-loop', message: 'zero' },
+    { id: 'fneg', file: 'a.ts', line: -3, column: -2, ruleId: 'pg-query-in-loop', message: 'neg' },
+    { id: 'fmiss', file: 'a.ts', ruleId: 'pg-query-in-loop', message: 'missing' },
+    { id: 'fpos', file: 'a.ts', line: 4, column: 7, ruleId: 'pg-query-in-loop', message: 'valid' },
+  ];
+  const report = {
+    pillar: 'performance' as const,
+    root: process.cwd(),
+    report: { findings, summary: { total: 4 } },
+  };
+  const sarif = JSON.parse(renderReports('sarif', [report]));
+  const regions = sarif.runs[0].results.map((result: SarifResult) => result.locations[0].physicalLocation.region);
+  assert.deepEqual(regions, [
+    { startLine: 1, startColumn: 1 },
+    { startLine: 1, startColumn: 1 },
+    { startLine: 1, startColumn: 1 },
+    { startLine: 4, startColumn: 7 },
+  ]);
+  const githubLines = renderReports('github', [report]).split('\n');
+  assert.match(githubLines[0], /line=1,col=1,/);
+  assert.match(githubLines[1], /line=1,col=1,/);
+  assert.match(githubLines[2], /line=1,col=1,/);
+  assert.match(githubLines[3], /line=4,col=7,/);
+});
