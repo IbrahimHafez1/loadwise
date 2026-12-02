@@ -49,6 +49,7 @@ const descriptionByRule = {
   'hardcoded-secret': 'The source supplies a literal credential or cryptographic secret.',
   'insecure-cipher': 'A cryptographic operation selects an insecure cipher or mode.',
   'insecure-random-for-secret': 'A sensitive token or secret uses a non-cryptographic random source.',
+  'java-des-cipher': 'A JCA Cipher factory explicitly selects DES.',
   'java-objectinputstream-request-deserialization':
     'Java ObjectInputStream.readObject consumes a servlet request body.',
   'java-runtime-exec':

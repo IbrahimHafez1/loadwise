@@ -381,6 +381,7 @@
                   "rules/security/hardcoded-secret",
                   "rules/security/insecure-cipher",
                   "rules/security/insecure-random-for-secret",
+                  "rules/security/java-des-cipher",
                   "rules/security/jsx-javascript-url",
                   "rules/security/jwt-decode-for-auth",
                   "rules/security/jwt-none-algorithm",
@@ -1011,6 +1012,10 @@
     {
       "source": "/rules/invalid-typeof-comparison",
       "destination": "/rules/reliability/invalid-typeof-comparison"
+    },
+    {
+      "source": "/rules/java-des-cipher",
+      "destination": "/rules/security/java-des-cipher"
     },
     {
       "source": "/rules/java-fixed-regex-in-loop",
