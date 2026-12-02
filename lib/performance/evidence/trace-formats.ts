@@ -88,6 +88,10 @@ function zipkinTags(value: unknown): Tag[] {
   if (!isRecord(value)) throw new TypeError('Invalid Zipkin tags object.');
   return Object.entries(value).map(([key, tag]) => {
     if (!key || typeof tag !== 'string') throw new TypeError('Invalid Zipkin tag value.');
+    if (key === 'db.redis.database_index' && /^\d+$/.test(tag)) {
+      const databaseIndex = Number(tag);
+      if (Number.isSafeInteger(databaseIndex)) return { key, value: { intValue: databaseIndex } };
+    }
     return { key, value: { stringValue: tag } };
   });
 }
@@ -97,6 +101,11 @@ function jaegerParent(value: unknown, trace: string): string | undefined {
     if (reference.refType !== 'CHILD_OF' || traceId(reference.traceID, 'Jaeger') !== trace) continue;
     return spanId(reference.spanID, 'Jaeger');
   }
+}
+
+function legacyStatus(attributes: readonly Tag[], failed: boolean): { code: number } | undefined {
+  const statusCode = attributes.find(({ key }) => key === 'otel.status_code')?.value.stringValue;
+  return failed || statusCode === 'ERROR' ? { code: 2 } : statusCode === 'OK' ? { code: 1 } : undefined;
 }
 
 function* jaegerBatches(traces: OtlpRecord[]): Generator<LegacyBatch> {
@@ -133,10 +142,11 @@ function* jaegerBatches(traces: OtlpRecord[]): Generator<LegacyBatch> {
         parentSpanId: jaegerParent(span.references, normalizedTraceId),
         name: span.operationName,
         kind: kind(attributes.find(({ key }) => key === 'span.kind')?.value.stringValue, 'Jaeger'),
-        status: attributes.some(({ key, value }) => key === 'error' && value.boolValue === true)
-          ? { code: 2 }
-          : undefined,
-        attributes,
+        status: legacyStatus(
+          attributes,
+          attributes.some(({ key, value }) => key === 'error' && value.boolValue === true),
+        ),
+        attributes: attributes.filter(({ key }) => key !== 'otel.status_code'),
         ...clock,
       });
     }
@@ -159,16 +169,14 @@ function* zipkinBatches(document: unknown[]): Generator<LegacyBatch> {
         groups.set(serviceName, group);
       }
       const attributes = zipkinTags(span.tags);
-      const statusCode = attributes.find(({ key }) => key === 'otel.status_code')?.value.stringValue;
       const error = attributes.find(({ key }) => key === 'error')?.value.stringValue;
-      const failed = statusCode === 'ERROR' || (error !== undefined && error !== 'false');
       group.scopeSpans[0].spans.push({
         traceId: traceId(span.traceId, 'Zipkin'),
         spanId: spanId(span.id, 'Zipkin'),
         parentSpanId: span.parentId === undefined ? undefined : spanId(span.parentId, 'Zipkin'),
         name: span.name,
         kind: kind(span.kind, 'Zipkin'),
-        status: failed ? { code: 2 } : statusCode === 'OK' ? { code: 1 } : undefined,
+        status: legacyStatus(attributes, error !== undefined && error !== 'false'),
         attributes: attributes.filter(({ key }) => key !== 'otel.status_code' && key !== 'error'),
         ...timing(microseconds(span.timestamp, 'Zipkin timestamp'), microseconds(span.duration, 'Zipkin duration')),
       });

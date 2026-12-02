@@ -140,6 +140,44 @@ test('legacy formats do not accept malformed tag or time values', () => {
   );
 });
 
+test('Zipkin Redis database indexes group reads the same way as OTLP', () => {
+  const redis = { 'db.system': 'redis', 'net.peer.name': 'private-host' };
+  const zipkin = (indexes: number[], sameKey = false) =>
+    indexes.map((database, index) => ({
+      traceId: TRACE_ID,
+      id: span(index + 1, {}).spanId,
+      parentId: PARENT_ID,
+      kind: 'CLIENT',
+      name: 'private-span-name',
+      tags: {
+        ...redis,
+        'db.redis.database_index': String(database),
+        'db.statement': 'GET private:' + (sameKey ? 0 : index),
+      },
+    }));
+  const otlp = (indexes: number[], sameKey = false) => ({
+    resourceSpans: [
+      resource(
+        indexes.map((database, index) =>
+          span(index + 1, {
+            ...redis,
+            'db.redis.database_index': database,
+            'db.statement': 'GET private:' + (sameKey ? 0 : index),
+          }),
+        ),
+      ),
+    ],
+  });
+  const options = { threshold: 2 };
+  assert.deepEqual(analyzeTraces(zipkin([0, 1]), options), []);
+  const repeated = analyzeTraces(otlp([0, 0]), options);
+  assert.equal(repeated[0]?.ruleId, 'redis-repeated-read');
+  assert.deepEqual(analyzeTraces(zipkin([0, 0]), options), repeated);
+  const duplicate = analyzeTraces(otlp([0, 0], true), options);
+  assert.equal(duplicate[0]?.ruleId, 'duplicate-key-read');
+  assert.deepEqual(analyzeTraces(zipkin([0, 0], true), options), duplicate);
+});
+
 test('groups Python/Postgres and JS/MongoDB requests by observed sibling operation', () => {
   const python = resource(
     Array.from({ length: 5 }, (_, index) =>
@@ -692,7 +730,7 @@ test('writes, transactions, missing evidence and errors suppress caching across 
   }
 });
 
-test('Zipkin status tags suppress duplicate-read advice on failed spans like OTLP', () => {
+test('legacy status tags suppress duplicate-read advice on failed spans like OTLP', () => {
   const reads = [1, 2, 3];
   const otlp = (status: number) =>
     cacheFindings(
@@ -717,15 +755,36 @@ test('Zipkin status tags suppress duplicate-read advice on failed spans like OTL
         tags: { ...redisKeyRead, ...(index === 2 ? tags : {}) },
       })),
     );
+  const jaeger = (status: string) =>
+    analyzeTraces({
+      data: [
+        {
+          traceID: TRACE_ID,
+          spans: reads.map((index) => {
+            const tags = { ...redisKeyRead, ...(index === 2 ? { 'otel.status_code': status } : {}) };
+            return {
+              spanID: span(index, {}).spanId,
+              operationName: 'private-span-name',
+              startTime: index,
+              duration: 1,
+              references: [{ refType: 'CHILD_OF', traceID: TRACE_ID, spanID: PARENT_ID }],
+              tags: Object.entries(tags).map(([key, value]) => ({ key, type: 'string', value })),
+            };
+          }),
+        },
+      ],
+    });
   const failed = otlp(2);
   assert.deepEqual(failed, []);
   assert.deepEqual(zipkin({ 'otel.status_code': 'ERROR', error: '' }), failed);
   assert.deepEqual(zipkin({ 'otel.status_code': 'ERROR' }), failed);
   assert.deepEqual(zipkin({ error: '' }), failed);
+  assert.deepEqual(jaeger('ERROR'), failed);
   const succeeded = otlp(1);
   assert.equal(succeeded[0]?.ruleId, 'duplicate-key-read');
   assert.deepEqual(zipkin({ 'otel.status_code': 'OK' }), succeeded);
   assert.deepEqual(zipkin({ error: 'false' }), succeeded);
+  assert.deepEqual(jaeger('OK'), succeeded);
 });
 
 test('redacted Redis keys and incomplete, volatile or more complex SQL produce no caching advice', () => {
