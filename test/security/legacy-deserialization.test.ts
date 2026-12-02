@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 import { main as securityMain } from '../../lib/security/cli.js';
 import { checkSecurityPolyglot } from '../../lib/security/polyglot.js';
@@ -9,6 +10,12 @@ const nativeOnly = { skip: !(await resolveAstGrepBinary()) && 'optional ast-grep
 
 test('legacy deserializers are identified only at explicit server request stream uses', nativeOnly, async (context) => {
   const root = tempProject(context, {
+    'rules.json': JSON.stringify({
+      rules: {
+        'csharp-binaryformatter-request-deserialization': 'off',
+        'java-objectinputstream-request-deserialization': 'off',
+      },
+    }),
     'RequestHandler.java': [
       'import java.io.ObjectInputFilter;',
       'import java.io.ObjectInputStream;',
@@ -57,6 +64,13 @@ test('legacy deserializers are identified only at explicit server request stream
   assert.equal(await securityMain(['polyglot', root, '--format', 'github']), 1);
   const annotations = logged.mock.calls.flatMap(({ arguments: parts }) => parts).join('\n');
   assert.match(annotations, /::warning [^\n]*csharp-binaryformatter-request-deserialization[^\n]*\.NET 9/);
+  logged.mock.resetCalls();
+  assert.equal(
+    await securityMain(['polyglot', root, '--format', 'github', '--loadwise-config', path.join(root, 'rules.json')]),
+    0,
+  );
+  const suppressed = logged.mock.calls.flatMap(({ arguments: parts }) => parts).join('\n');
+  assert.doesNotMatch(suppressed, /(?:csharp-binaryformatter|java-objectinputstream)-request-deserialization/);
 });
 
 test('local types with legacy formatter or request names are excluded', nativeOnly, async (context) => {
