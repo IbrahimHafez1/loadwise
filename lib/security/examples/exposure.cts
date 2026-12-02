@@ -80,6 +80,10 @@ const examples: RuleExamples = {
     "const blocked = new Set(['__proto__', 'constructor', 'prototype']);\nif (blocked.has(key)) throw new Error('Invalid key');\ntarget[key] = value;",
     'Reject the keys that reach the prototype, or copy only fields you list.',
   ],
+  'raw-content-disposition-filename': [
+    'res.attachment(downloadName);',
+    'Use the response attachment API to construct the Content-Disposition header with the filename.',
+  ],
   'react-dangerously-set-inner-html': [
     "createElement('div', { dangerouslySetInnerHTML: { __html: DOMPurify.sanitize(html) } })",
     'Sanitize first, or render JSX.',
@@ -107,6 +111,10 @@ const examples: RuleExamples = {
   'vue-v-html-unsanitized': [
     "h('div', { innerHTML: DOMPurify.sanitize(html) })",
     'Sanitize first, or use text children.',
+  ],
+  'webhook-body-without-verification': [
+    "const event = stripe.webhooks.constructEvent(req.body, req.get('stripe-signature'), endpointSecret);\nawait store.receipt.create({ data: { reference: event.id } });",
+    'Pass the raw request body to Stripe and use the verified event for the database write.',
   ],
   'xml-external-entities': [
     'const document = parseXml(xml);',

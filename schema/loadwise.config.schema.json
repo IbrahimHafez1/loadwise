@@ -234,6 +234,7 @@
           "query-mutates-state",
           "query-runner-not-released",
           "queue-add-in-loop",
+          "raw-content-disposition-filename",
           "react-async-effect-callback",
           "react-component-defined-in-component",
           "react-context-value-recreated",
@@ -308,6 +309,7 @@
           "vue-v-html-unsanitized",
           "vue-watch-missing-cleanup",
           "weak-password-hash",
+          "webhook-body-without-verification",
           "webhook-missing-idempotency-check",
           "whole-payload-in-memory",
           "xml-external-entities",
@@ -487,61 +489,8 @@
                   "properties": {
                     "minCost": {
                       "type": "integer",
-                      "minimum": 1
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "required": ["level"],
-              "additionalProperties": false
-            }
-          ]
-        },
-        "graphql-query-depth-unbounded": {
-          "oneOf": [
-            {
-              "enum": ["off", "warn", "error"]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "level": {
-                  "enum": ["off", "warn", "error"]
-                },
-                "options": {
-                  "type": "object",
-                  "properties": {
-                    "maxDepth": {
-                      "type": "integer",
-                      "minimum": 1
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "required": ["level"],
-              "additionalProperties": false
-            }
-          ]
-        },
-        "graphql-batching-unbounded": {
-          "oneOf": [
-            {
-              "enum": ["off", "warn", "error"]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "level": {
-                  "enum": ["off", "warn", "error"]
-                },
-                "options": {
-                  "type": "object",
-                  "properties": {
-                    "maxBatchSize": {
-                      "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 31
                     }
                   },
                   "additionalProperties": false
@@ -833,6 +782,7 @@
                 "query-mutates-state",
                 "query-runner-not-released",
                 "queue-add-in-loop",
+                "raw-content-disposition-filename",
                 "react-async-effect-callback",
                 "react-component-defined-in-component",
                 "react-context-value-recreated",
@@ -907,6 +857,7 @@
                 "vue-v-html-unsanitized",
                 "vue-watch-missing-cleanup",
                 "weak-password-hash",
+                "webhook-body-without-verification",
                 "webhook-missing-idempotency-check",
                 "whole-payload-in-memory",
                 "xml-external-entities",
@@ -1086,61 +1037,8 @@
                         "properties": {
                           "minCost": {
                             "type": "integer",
-                            "minimum": 1
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": ["level"],
-                    "additionalProperties": false
-                  }
-                ]
-              },
-              "graphql-query-depth-unbounded": {
-                "oneOf": [
-                  {
-                    "enum": ["off", "warn", "error"]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "level": {
-                        "enum": ["off", "warn", "error"]
-                      },
-                      "options": {
-                        "type": "object",
-                        "properties": {
-                          "maxDepth": {
-                            "type": "integer",
-                            "minimum": 1
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": ["level"],
-                    "additionalProperties": false
-                  }
-                ]
-              },
-              "graphql-batching-unbounded": {
-                "oneOf": [
-                  {
-                    "enum": ["off", "warn", "error"]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "level": {
-                        "enum": ["off", "warn", "error"]
-                      },
-                      "options": {
-                        "type": "object",
-                        "properties": {
-                          "maxBatchSize": {
-                            "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 31
                           }
                         },
                         "additionalProperties": false
