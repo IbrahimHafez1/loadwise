@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`new Promise(async (resolve) => ...)` starts an async executor. The constructor ignores its returned promise, so a rejected awaited operation can leave the outer promise pending if the executor fails to call `reject`.
+`new Promise(async (resolve) => ...)` starts an async executor. The constructor discards the executor's returned promise. The caller's `.catch()` observes the outer promise. If the executor rejects without forwarding the error through `reject`, the outer promise can remain pending and the caller's handler never runs.
 
 ## How to review or fix
 

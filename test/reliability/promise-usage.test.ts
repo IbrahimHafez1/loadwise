@@ -28,6 +28,8 @@ test('native array predicates report definite asynchronous return types', () => 
     await Promise.all(rows.map(visible));
     const custom = { async filter(callback: (item: number) => Promise<boolean>) { return callback(1); } };
     await custom.filter(visible);
+    const customSome: { some: number[]['some'] } = { some: () => false };
+    customSome.some(async () => true);
   `).filter(({ ruleId }) => ruleId === 'async-array-predicate');
 
   assert.deepEqual(
@@ -92,4 +94,30 @@ test('named Promise executors look up each write once and distinguish shadowed b
     [5, 6, 7, 8, 9, 10, 11, 12],
   );
   assert.equal(lookedUpWrites, 2);
+});
+
+test('replacing the global Promise does not prove built-in executor semantics', () => {
+  for (const target of ['Promise', 'globalThis.Promise', 'globalThis["Promise"]']) {
+    const source = [
+      'declare const replacement: PromiseConstructor;',
+      target + ' = replacement;',
+      'new Promise(async () => {});',
+    ].join('\n');
+    assert.deepEqual(
+      scan(source).filter(({ ruleId }) => ruleId === 'async-promise-executor'),
+      [],
+      target,
+    );
+  }
+
+  const findings = scan(`
+    function customize(Promise: PromiseConstructor, replacement: PromiseConstructor) {
+      Promise = replacement;
+    }
+    new Promise(async () => {});
+  `).filter(({ ruleId }) => ruleId === 'async-promise-executor');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5],
+  );
 });
