@@ -219,7 +219,9 @@
                 "group": "Source rules",
                 "pages": [
                   "rules/reliability/assignment-in-condition",
+                  "rules/reliability/async-array-predicate",
                   "rules/reliability/async-callback-unhandled-rejection",
+                  "rules/reliability/async-promise-executor",
                   "rules/reliability/async-route-unhandled-rejection",
                   "rules/reliability/browser-not-closed",
                   "rules/reliability/check-then-update-race",
@@ -610,8 +612,16 @@
       "destination": "/rules/reliability/assignment-in-condition"
     },
     {
+      "source": "/rules/async-array-predicate",
+      "destination": "/rules/reliability/async-array-predicate"
+    },
+    {
       "source": "/rules/async-callback-unhandled-rejection",
       "destination": "/rules/reliability/async-callback-unhandled-rejection"
+    },
+    {
+      "source": "/rules/async-promise-executor",
+      "destination": "/rules/reliability/async-promise-executor"
     },
     {
       "source": "/rules/async-route-unhandled-rejection",
