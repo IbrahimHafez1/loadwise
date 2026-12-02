@@ -1,7 +1,7 @@
 ---
 id: python-unsafe-yaml-load
 title: python-unsafe-yaml-load
-description: "yaml.load without SafeLoader can construct arbitrary Python objects."
+description: "yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects."
 checker: security
 group: "Polyglot source checks"
 impact: high
@@ -10,11 +10,11 @@ fixable: manual
 
 ## What it flags
 
-`yaml.load` without `SafeLoader` can construct arbitrary objects.
+`yaml.load` or `yaml.load_all` without `SafeLoader` can construct arbitrary objects, and so can `yaml.unsafe_load` and `yaml.unsafe_load_all`. A `yaml.load` or `yaml.load_all` call that passes `SafeLoader` or `CSafeLoader` as its loader, by keyword or positionally, is not reported. `FullLoader` and `yaml.Loader` are still reported.
 
 ## How to review or fix
 
-Use `yaml.safe_load`.
+Use `yaml.safe_load`, or `yaml.safe_load_all` for multi-document streams. You can also pass `Loader=yaml.SafeLoader`.
 
 ## Configuration
 
