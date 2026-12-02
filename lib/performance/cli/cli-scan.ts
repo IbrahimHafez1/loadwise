@@ -151,6 +151,16 @@ interface MarkupScanInput {
 // files named on the command line are the only ones read; otherwise every one under the scanned folders is.
 const isVueFile = (file: string) => path.extname(file).toLowerCase() === '.vue';
 
+function partitionMarkupInputs(namedFiles: readonly string[], commands: readonly SourceCommand[]) {
+  const markupFilter = commands.includes('a11y') ? isMarkupFile : commands.includes('perf') ? isVueFile : undefined;
+  const markupFiles = markupFilter ? namedFiles.filter(markupFilter) : [];
+  return {
+    markupFiles,
+    positionals: namedFiles.filter((file) => !markupFiles.includes(file)),
+    supportsMarkup: markupFilter !== undefined,
+  };
+}
+
 function markupScan(
   { values, workspace, scope, markupFiles, hasNamedSources }: MarkupScanInput,
   mode: 'a11y' | 'perf',
@@ -205,17 +215,11 @@ export async function checkCode(
     baselineOptions,
     pillar.command,
   );
-  const markupMode =
-    pillar.command === 'a11y' || withCommands.includes('a11y')
-      ? isMarkupFile
-      : pillar.command === 'perf' || withCommands.includes('perf')
-        ? isVueFile
-        : undefined;
-  const markupFiles = markupMode ? namedFiles.filter(markupMode) : [];
-  const positionals = namedFiles.filter((file) => !markupFiles.includes(file));
-  const scope = readChangedScope(parsedValues, namedFiles, markupMode !== undefined);
+  const commands = [pillar.command, ...withCommands];
+  const { markupFiles, positionals, supportsMarkup } = partitionMarkupInputs(namedFiles, commands);
+  const scope = readChangedScope(parsedValues, namedFiles, supportsMarkup);
   if (scope && !scope.changedLines.size && !parsedValues.online) {
-    printEmptyChangedReport(parsedValues, [pillar.command, ...withCommands]);
+    printEmptyChangedReport(parsedValues, commands);
     return 0;
   }
   await loadSqlParser();
@@ -233,8 +237,7 @@ export async function checkCode(
     workspace,
     isConfiglessDirectory(parsedValues.project) &&
       (pillar.command === 'a11y' ||
-        (markupMode !== undefined &&
-          (markupFiles.length > 0 || hasVueTemplates(path.resolve(parsedValues.project ?? '.'))))),
+        (supportsMarkup && (markupFiles.length > 0 || hasVueTemplates(path.resolve(parsedValues.project ?? '.'))))),
   );
   const values: ScanValues = {
     ...parsedValues,
@@ -275,7 +278,7 @@ export async function checkCode(
       project,
       baselineOptions,
       inferredFiles,
-      commands: [pillar.command, ...withCommands],
+      commands,
       markupFiles,
     });
   if (values.watch) return watchSource(values, policySource);
