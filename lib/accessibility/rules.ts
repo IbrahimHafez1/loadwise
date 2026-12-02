@@ -9,11 +9,22 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
+import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
+import type { DocumentIds } from './document-reference-rules.js';
+import {
+  finding,
+  hasAttribute,
+  isHiddenFromAssistiveTechnology,
+  isPossiblyHidden,
+  isStaticValue,
+  maySupplyName,
+} from './rule-utilities.js';
 
 interface RuleContext extends FormContext {
   document: MarkupDocument;
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  documentIds?: DocumentIds;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -92,29 +103,6 @@ const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
 // model does not show, so headings in such a file are not compared.
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
 
-function finding(
-  document: MarkupDocument,
-  at: { line: number; column: number },
-  ruleId: string,
-  message: string,
-): Finding {
-  return { file: document.file, line: at.line, column: at.column, ruleId, message };
-}
-
-function hasAttribute(element: MarkupElement, name: string): boolean {
-  return attributeNamed(element, name) !== undefined;
-}
-
-function isStaticValue(element: MarkupElement, name: string, expected: string): boolean {
-  return staticAttributeText(element, name)?.trim().toLowerCase() === expected;
-}
-
-// aria-hidden, even a computed one, takes the element out of what assistive technology reads.
-function isHiddenFromAssistiveTechnology(element: MarkupElement): boolean {
-  const hidden = attributeNamed(element, 'aria-hidden');
-  return hidden !== undefined && (hidden.value.kind === 'dynamic' || hidden.value.text.trim().toLowerCase() === 'true');
-}
-
 // The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
 // so it does not count here; isPossiblyHidden is the cautious reading.
 function isCertainlyHidden(element: MarkupElement): boolean {
@@ -169,10 +157,6 @@ function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleCo
   ];
 }
 
-function isPossiblyHidden(element: MarkupElement): boolean {
-  return hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element);
-}
-
 function hasAccessibleNameAttribute(element: MarkupElement): boolean {
   return hasAttribute(element, 'aria-label') || hasAttribute(element, 'aria-labelledby');
 }
@@ -191,11 +175,6 @@ function isImageWithoutAlt(element: MarkupElement): boolean {
   }
   const isLinkedArea = element.tagName === 'area' && hasAttribute(element, 'href');
   return (element.tagName === 'img' || isLinkedArea) && !hasAttribute(element, 'alt');
-}
-
-function maySupplyName(element: MarkupElement, name: string): boolean {
-  const attribute = attributeNamed(element, name);
-  return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
 const imgMissingAlt: ElementRule = (element, context) => {
@@ -571,6 +550,8 @@ const elementRules: readonly ElementRule[] = [
   buttonMissingType,
   clickableNonInteractive,
   invalidAria,
+  invalidIdReference,
+  svgImageMissingName,
   missingFormLabel,
   htmlMissingLang,
   iframeMissingTitle,
@@ -668,11 +649,15 @@ function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): 
 
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
+  const hasIncludedTemplates = includesOtherTemplates(document);
   const context: RuleContext = {
     document,
     ancestors: stack,
     ...formAndLabelTargets(document),
-    includesOtherTemplates: includesOtherTemplates(document),
+    includesOtherTemplates: hasIncludedTemplates,
+    documentIds: plainHtmlFile.test(document.file)
+      ? indexCompleteDocumentIds(document, hasIncludedTemplates)
+      : undefined,
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
