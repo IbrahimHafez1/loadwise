@@ -151,10 +151,9 @@ function fixTarget(values: FixValues, positionals: readonly string[]) {
   };
 }
 
-function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<typeof parseFixArgs>) {
-  const applyAutomatic = values.apply || values.yes;
-  const polyglotPreview = values['polyglot-preview']?.toLowerCase();
-  if (polyglotPreview !== undefined && values.patch) throw new Error('Choose either --patch or --polyglot-preview.');
+function validatePatchAndHandoff(values: FixValues, applyAutomatic: boolean): void {
+  if (values['polyglot-preview'] !== undefined && values.patch)
+    throw new Error('Choose either --patch or --polyglot-preview.');
   if (values.patch && (applyAutomatic || values.json || values.handoff || values.review))
     throw new Error(
       '--patch is read-only and prints only a Git patch. Use it without --apply, --yes, --json, --handoff, or --review.',
@@ -167,22 +166,32 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
   if (values.handoff && values.review) throw new Error('--review cannot be combined with --handoff.');
   if (values.handoff && (values.comments || values['no-comments'] || values['no-format']))
     throw new Error('--handoff cannot be combined with --comments, --no-comments or --no-format.');
+}
+
+function pythonPreviewHash(values: FixValues, ids: readonly string[] | undefined, applyAutomatic: boolean) {
+  const sourceHash = values['polyglot-preview']?.toLowerCase();
+  if (sourceHash === undefined) return;
+  if (!/^[\da-f]{64}$/.test(sourceHash) || ids?.length !== 1 || !ids[0])
+    throw new Error(
+      '--polyglot-preview needs the saved SHA-256 source hash and one finding --id. Multiple edits may overlap.',
+    );
+  if (
+    applyAutomatic ||
+    values.all ||
+    values.handoff ||
+    values.review ||
+    values['record-reversal'] ||
+    values.recipe !== undefined
+  )
+    throw new Error('--polyglot-preview is read-only. It cannot use an apply or review-recording mode.');
+  return sourceHash;
+}
+
+function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<typeof parseFixArgs>) {
+  const applyAutomatic = Boolean(values.apply || values.yes);
+  validatePatchAndHandoff(values, applyAutomatic);
   const ids = values.id?.flatMap((entry) => entry.split(',').map((id) => id.trim()));
-  if (polyglotPreview !== undefined) {
-    if (!/^[\da-f]{64}$/.test(polyglotPreview) || ids?.length !== 1 || !ids[0])
-      throw new Error(
-        '--polyglot-preview needs the saved SHA-256 source hash and one finding --id. Multiple edits may overlap.',
-      );
-    if (
-      applyAutomatic ||
-      values.all ||
-      values.handoff ||
-      values.review ||
-      values['record-reversal'] ||
-      values.recipe !== undefined
-    )
-      throw new Error('--polyglot-preview is read-only. It cannot use an apply or review-recording mode.');
-  }
+  const polyglotPreview = pythonPreviewHash(values, ids, applyAutomatic);
   const dryRun = Boolean(
     values.patch || polyglotPreview || values['dry-run'] || (!applyAutomatic && !values.all && !ids && !values.handoff),
   );
