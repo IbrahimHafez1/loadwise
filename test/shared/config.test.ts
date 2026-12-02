@@ -293,6 +293,26 @@ test('the shipped schema lists exactly the registered rule ids and config keys',
   ]);
 });
 
+test('the config schema enforces per-rule option keys matching ruleOptionSchemas', async () => {
+  const { ruleOptionSchemas } = await import('../../lib/shared/config.js');
+  const schemaFile = packagePath('schema/loadwise.config.schema.json');
+  const schema = JSON.parse(fs.readFileSync(schemaFile, 'utf8'));
+
+  for (const target of [schema.properties.rules, schema.properties.overrides.items.properties.rules]) {
+    for (const [ruleId, spec] of Object.entries(ruleOptionSchemas)) {
+      const ruleSchema = target.properties?.[ruleId];
+      assert.ok(ruleSchema, `missing schema for ${ruleId}`);
+      const objBranch = ruleSchema.oneOf[1];
+      assert.deepEqual(Object.keys(objBranch.properties.options.properties).sort(), Object.keys(spec).sort());
+      assert.equal(objBranch.properties.options.additionalProperties, false);
+    }
+    // Optionless rules use additionalProperties, which must reject `options`.
+    const optionlessObj = target.additionalProperties.oneOf[1];
+    assert.equal('options' in optionlessObj.properties, false);
+    assert.equal(optionlessObj.additionalProperties, false);
+  }
+});
+
 const duplicatedBody = `{
   const cleaned = input.trim();
   if (!cleaned || cleaned.length > 20) return fallback;

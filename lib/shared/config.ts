@@ -327,4 +327,4 @@ function loadSettings({
   return createSettings(loaded, ignore);
 }
 
-export { loadConfig, loadSettings };
+export { loadConfig, loadSettings, ruleOptionSchemas };
