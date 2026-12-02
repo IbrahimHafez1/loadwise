@@ -5,11 +5,15 @@ import test from 'node:test';
 import autoplayBuilders from '../../lib/accessibility/site-fixes/media-autoplay.js';
 import { applyFixes } from '../../lib/performance/cli/fix-cli.js';
 import { attachSiteFixes } from '../../lib/performance/site-fix.js';
+import { enableHistory, historyReport } from '../../lib/shared/fix/fix-history.js';
+import { isolateHistory } from '../shared/history-test-state.js';
 import { tempDirectory } from '../shared/temp-project.js';
 import { checkTemplateFile } from './check-template-file.js';
 
 const captions = 'a11y-video-captions-review';
 const autoplay = 'a11y-media-autoplay';
+
+isolateHistory();
 
 test('unattended accessibility fixes skip rendering reviewed autoplay previews', async (context) => {
   const source = '<audio controls src=sound.ogg autoplay></audio>';
@@ -35,6 +39,63 @@ test('unattended accessibility fixes skip rendering reviewed autoplay previews',
     reported.fix?.changes.map(({ after }) => after),
     ['<audio controls src=sound.ogg></audio>'],
   );
+});
+
+test('unattended accessibility receipts keep pending autoplay findings without preview hunks', async (context) => {
+  const media = '<audio controls src=sound.ogg autoplay></audio>';
+  const source = Array.from({ length: 40 }, () => media).join('\n');
+  const directory = tempDirectory(context, 'loadwise-media-history-');
+  const file = path.join(directory, 'media.html');
+  const separateFile = path.join(directory, 'separate.html');
+  const before = '<p>Original</p>';
+  const after = '<p>Updated</p>';
+  fs.writeFileSync(path.join(directory, 'package.json'), '{}');
+  fs.writeFileSync(file, source);
+  fs.writeFileSync(separateFile, before);
+  enableHistory(directory);
+
+  const findings = checkTemplateFile('media.html', source).map((finding, index) => ({
+    ...finding,
+    file,
+    id: `review-${index + 1}`,
+  }));
+  const automatic = {
+    id: 'separate-edit',
+    ruleId: 'separate-rule',
+    message: 'Update separate paragraph',
+    file: separateFile,
+    line: 1,
+    column: 1,
+    fix: { changes: [{ file: separateFile, line: 1, before, after }] },
+  };
+  const output = context.mock.method(console, 'log', () => {});
+  assert.equal(
+    await applyFixes([...findings, automatic], {
+      all: true,
+      checker: 'a11y',
+      project: directory,
+      roots: [directory],
+      format: false,
+    }),
+    0,
+  );
+  assert.equal(fs.readFileSync(file, 'utf8'), source);
+  assert.equal(fs.readFileSync(separateFile, 'utf8'), after);
+  assert.ok(findings.every(({ fix }) => fix === undefined));
+  assert.match(
+    output.mock.calls.map(({ arguments: args }) => args.join(' ')).join('\n'),
+    /40 fix\(es\) require individual review/,
+  );
+  const [receipt] = historyReport(directory, []).runs;
+  assert.deepEqual(
+    receipt.applied?.map(({ id }) => id),
+    [automatic.id],
+  );
+  assert.deepEqual(
+    receipt.pendingReview?.map(({ id, fix }) => [id, fix]),
+    findings.map(({ id }) => [id, undefined]),
+  );
+  assert.deepEqual(receipt.manual, []);
 });
 
 test('static videos with a source and controls get only a contextual caption review', () => {

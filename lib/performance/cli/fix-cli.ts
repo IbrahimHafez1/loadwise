@@ -234,15 +234,15 @@ async function applyFixes(
   }: AllFixOptions = {},
 ): Promise<number> {
   const history = checkerHistoryFixHistory(project, process.cwd(), checker);
-  let deferredReview = 0;
+  const deferredReview = new Set<Finding>();
   if (findings.length || withheld.length) await loadBuilders();
   attachSiteFixes(findings, {
-    // Receipts keep the original edit preview. Unattended runs without receipts only need the review count.
+    // Unattended autoplay findings remain available for individual review without storing their diffs.
     deferReview:
-      all && checker === 'a11y' && !history
+      all && checker === 'a11y'
         ? (finding) => {
             if (finding.ruleId !== 'a11y-media-autoplay') return false;
-            deferredReview++;
+            deferredReview.add(finding);
             return true;
           }
         : undefined,
@@ -280,14 +280,14 @@ async function applyFixes(
     }
   }
   if (format !== false && applied.length) tracker.format(project ?? process.cwd());
-  history?.finish([], failed, findings.concat(withheld));
+  history?.finish([], failed, findings.concat(withheld), deferredReview);
   printAutomaticSummary({
     applied: applied.length,
     failed: failed.length,
     fixable: fixable.length,
     findings,
     all,
-    deferredReview,
+    deferredReview: deferredReview.size,
   });
   if (applied.length) console.log('Review the changes and run your tests; rerun the check to confirm.');
   if (failed.length) console.log('Rescan the project to review the remaining fixes.');
