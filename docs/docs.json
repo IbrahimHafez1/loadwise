@@ -357,6 +357,7 @@
                   "rules/security/cookie-missing-security-flags",
                   "rules/security/cors-credentials-any-origin",
                   "rules/security/cors-origin-regex-unanchored",
+                  "rules/security/csharp-binaryformatter-request-deserialization",
                   "rules/security/database-error-in-response",
                   "rules/security/dockerfile-add-remote-url",
                   "rules/security/dockerfile-runs-as-root",
@@ -376,6 +377,7 @@
                   "rules/security/hardcoded-secret",
                   "rules/security/insecure-cipher",
                   "rules/security/insecure-random-for-secret",
+                  "rules/security/java-objectinputstream-request-deserialization",
                   "rules/security/jsx-javascript-url",
                   "rules/security/jwt-decode-for-auth",
                   "rules/security/jwt-none-algorithm",
@@ -662,6 +664,10 @@
     {
       "source": "/rules/csharp-async-void",
       "destination": "/rules/reliability/csharp-async-void"
+    },
+    {
+      "source": "/rules/csharp-binaryformatter-request-deserialization",
+      "destination": "/rules/security/csharp-binaryformatter-request-deserialization"
     },
     {
       "source": "/rules/csharp-disposable-without-using",
@@ -990,6 +996,10 @@
     {
       "source": "/rules/java-jdbc-query-in-loop",
       "destination": "/rules/performance/java-jdbc-query-in-loop"
+    },
+    {
+      "source": "/rules/java-objectinputstream-request-deserialization",
+      "destination": "/rules/security/java-objectinputstream-request-deserialization"
     },
     {
       "source": "/rules/java-resource-without-try",
