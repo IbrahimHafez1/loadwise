@@ -236,6 +236,8 @@
                   "rules/reliability/floating-promise",
                   "rules/reliability/go-defer-before-error-check",
                   "rules/reliability/go-error-discarded",
+                  "rules/reliability/go-sql-rows-leaked",
+                  "rules/reliability/go-sql-rows-unchecked-err",
                   "rules/reliability/http-call-without-timeout",
                   "rules/reliability/interval-not-cleared",
                   "rules/reliability/invalid-typeof-comparison",
@@ -904,6 +906,14 @@
     {
       "source": "/rules/go-sql-query-in-loop",
       "destination": "/rules/performance/go-sql-query-in-loop"
+    },
+    {
+      "source": "/rules/go-sql-rows-leaked",
+      "destination": "/rules/reliability/go-sql-rows-leaked"
+    },
+    {
+      "source": "/rules/go-sql-rows-unchecked-err",
+      "destination": "/rules/reliability/go-sql-rows-unchecked-err"
     },
     {
       "source": "/rules/go-sql-sprintf-injection",

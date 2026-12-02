@@ -486,61 +486,8 @@
                   "properties": {
                     "minCost": {
                       "type": "integer",
-                      "minimum": 1
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "required": ["level"],
-              "additionalProperties": false
-            }
-          ]
-        },
-        "graphql-query-depth-unbounded": {
-          "oneOf": [
-            {
-              "enum": ["off", "warn", "error"]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "level": {
-                  "enum": ["off", "warn", "error"]
-                },
-                "options": {
-                  "type": "object",
-                  "properties": {
-                    "maxDepth": {
-                      "type": "integer",
-                      "minimum": 1
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "required": ["level"],
-              "additionalProperties": false
-            }
-          ]
-        },
-        "graphql-batching-unbounded": {
-          "oneOf": [
-            {
-              "enum": ["off", "warn", "error"]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "level": {
-                  "enum": ["off", "warn", "error"]
-                },
-                "options": {
-                  "type": "object",
-                  "properties": {
-                    "maxBatchSize": {
-                      "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 31
                     }
                   },
                   "additionalProperties": false
@@ -1084,61 +1031,8 @@
                         "properties": {
                           "minCost": {
                             "type": "integer",
-                            "minimum": 1
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": ["level"],
-                    "additionalProperties": false
-                  }
-                ]
-              },
-              "graphql-query-depth-unbounded": {
-                "oneOf": [
-                  {
-                    "enum": ["off", "warn", "error"]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "level": {
-                        "enum": ["off", "warn", "error"]
-                      },
-                      "options": {
-                        "type": "object",
-                        "properties": {
-                          "maxDepth": {
-                            "type": "integer",
-                            "minimum": 1
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": ["level"],
-                    "additionalProperties": false
-                  }
-                ]
-              },
-              "graphql-batching-unbounded": {
-                "oneOf": [
-                  {
-                    "enum": ["off", "warn", "error"]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "level": {
-                        "enum": ["off", "warn", "error"]
-                      },
-                      "options": {
-                        "type": "object",
-                        "properties": {
-                          "maxBatchSize": {
-                            "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 31
                           }
                         },
                         "additionalProperties": false
