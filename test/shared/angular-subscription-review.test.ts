@@ -89,7 +89,8 @@ test('reviewed Angular subscription edit retains values before unsubscribe and s
   assert.ok(candidate?.id, scan.stdout);
   assert.equal(candidate.fix?.requiresReview, true);
   assert.match(candidate.fix?.changes[0].after ?? '', /pipe\(takeUntilDestroyed\(\)\)/);
-  perf('--fix', '--yes');
+  const bulkFix = perf('--fix', '--yes');
+  assert.equal(bulkFix.status, 0, bulkFix.stderr);
   assert.equal(fs.readFileSync(filename, 'utf8'), original);
   const applied = perf('--fix', '--only', candidate.id, '--json');
   assert.equal(applied.status, 0, applied.stderr);

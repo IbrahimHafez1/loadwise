@@ -19,6 +19,11 @@ function unusedExports(directory: string): Finding[] {
   return report.findings.filter(({ ruleId }) => ruleId === 'unused-export');
 }
 
+function bulkFix(directory: string): void {
+  const result = run(directory, cli, 'maint', '.', '--include-contextual', '--fix', '--yes');
+  assert.equal(result.status, 0, result.stderr);
+}
+
 test('public export findings remain manual in the final CLI report', (context) => {
   const directory = tempProject(context, {
     'package.json': '{"name":"fixture-public-package","version":"1.0.0","type":"module","main":"src/index.ts"}',
@@ -62,13 +67,16 @@ test('an approved named export edit keeps the sibling and module runtime behavio
   assert.ok(finding?.id);
   assert.equal(finding.fix?.requiresReview, true);
   assert.match(finding.fix?.changes[0].after ?? '', /export \{ keep \}/);
-  run(directory, cli, 'maint', '.', '--include-contextual', '--fix', '--yes');
+  bulkFix(directory);
   assert.equal(fs.readFileSync(filename, 'utf8'), original);
   const applied = run(directory, cli, 'maint', '.', '--fix', '--only', finding.id, '--json');
   assert.equal(applied.status, 0, applied.stderr);
   assert.match(fs.readFileSync(filename, 'utf8'), /export \{ keep \}/);
   assert.equal(run(directory, 'src/index.mjs').stdout, output.stdout);
   assert.ok(!unusedExports(directory).some(({ exportName }) => exportName === 'hidden'));
+  const fixed = fs.readFileSync(filename);
+  bulkFix(directory);
+  assert.deepEqual(fs.readFileSync(filename), fixed);
 });
 
 test('named re-exports that keep a normal import alive stay manual', (context) => {
@@ -124,4 +132,7 @@ test('review of private type declarations preserves an adjacent runtime declarat
   assert.equal(after.status, 0, after.stderr);
   assert.equal(after.stdout, before.stdout);
   assert.ok(!unusedExports(directory).some(({ exportName }) => exportName === 'Payload' || exportName === 'Options'));
+  const fixed = fs.readFileSync(filename);
+  bulkFix(directory);
+  assert.deepEqual(fs.readFileSync(filename), fixed);
 });
