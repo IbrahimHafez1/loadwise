@@ -749,6 +749,10 @@ Some rules moved here from the performance and maintainability checkers and kept
 
 SQLite checks detect drops and renames on existing tables. A rebuild avoids the drop finding when it disables foreign keys before an explicit transaction, copies all rows and columns with an unfiltered `INSERT … SELECT *`, swaps the replacement into place, and runs a schema-wide `foreign_key_check` immediately before committing and re-enabling enforcement. Confirm the check results, column mapping, constraints and indexes separately. SQLite-specific syntax outside the supported subset is identified as `migration-unparsed`. Hosted Turso and libSQL are not inferred as SQLite.
 
+SQLite migration contents must resolve inside the project root by default. Pass an external file or directory explicitly to check it. Dialect discovery can still inspect configured directories and provider metadata before applying this content boundary.
+
+Prisma and Drizzle migrations with a known provider use their own dialect. For generic migrations in a project with multiple plausible dialects, pass `--dialect` explicitly.
+
 <!-- loadwise:rules:start checker=reliability group=migration-safety -->
 
 | Rule                                                                                                                                                   | Impact   | What it flags                                                                          |

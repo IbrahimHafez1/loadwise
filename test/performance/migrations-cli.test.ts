@@ -237,6 +237,62 @@ describe('loadwise rel migrations', () => {
     );
   });
 
+  test('SQLite treats a restored table as existing after a rebuild', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-rebuild-later-drop-');
+    const rebuild = (copy: string, destructive: string) =>
+      [
+        'PRAGMA foreign_keys = OFF;',
+        'BEGIN;',
+        'CREATE TABLE replacement (id INTEGER);',
+        copy,
+        'DROP TABLE original;',
+        'ALTER TABLE replacement RENAME TO original;',
+        'PRAGMA foreign_key_check;',
+        'COMMIT;',
+        'PRAGMA foreign_keys = ON;',
+        destructive,
+      ].join('\n');
+    write(root, 'drop.sql', rebuild('INSERT INTO replacement SELECT * FROM original;', 'DROP TABLE original;'));
+    write(
+      root,
+      'rename.sql',
+      rebuild('INSERT INTO replacement SELECT id FROM original;', 'ALTER TABLE original RENAME TO archived;'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'drop.sql', 'rename.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ file, line, ruleId }) => [file, line, ruleId]),
+      [
+        ['drop.sql', 10, 'migration-breaking-drop'],
+        ['rename.sql', 5, 'migration-breaking-drop'],
+        ['rename.sql', 10, 'migration-breaking-rename'],
+      ],
+    );
+  });
+
+  test('SQLite unsupported savepoint rollback cannot leave stale creation evidence', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-savepoint-boundary-');
+    write(
+      root,
+      'rollback.sql',
+      [
+        'BEGIN;',
+        'SAVEPOINT before_replacement;',
+        'DROP TABLE main.original;',
+        'CREATE TABLE main.original (id INTEGER);',
+        'ROLLBACK TO before_replacement;',
+        'DROP TABLE main.original;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.ok(findings.some(({ line, ruleId }) => line === 5 && ruleId === 'migration-unparsed'));
+    assert.ok(findings.some(({ line, ruleId }) => line === 6 && ruleId === 'migration-breaking-drop'));
+  });
+
   test('SQLite restores table identities on rollback and keeps changes after commit', (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-rollback-');
     const statements = [
@@ -285,6 +341,30 @@ describe('loadwise rel migrations', () => {
       report.findings.map(({ line, ruleId }: Finding) => [line, ruleId]),
       [[3, 'migration-breaking-drop']],
     );
+  });
+
+  test('configured SQLite migration bodies stay inside the selected roots after resolving links', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-contained-root-');
+    const separate = tempDirectory(context, 'loadwise-sqlite-separate-root-');
+    const fixture = path.join(separate, '01-example.sql');
+    write(separate, '01-example.sql', 'DROP TABLE example;');
+    fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
+    write(root, 'drizzle.config.ts', "export default { dialect: 'sqlite', out: './linked-migrations' };");
+    const automatic = migrations(root, '--json');
+    assert.equal(automatic.code, 0, automatic.stderr);
+    assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 0, findings: [] });
+    assert.match(automatic.stderr, /could not be resolved inside the selected roots/);
+
+    for (const input of [fixture, separate]) {
+      const explicit = migrations(root, '--dialect', 'sqlite', '--json', input);
+      assert.equal(explicit.code, 1, explicit.stderr);
+      const report = JSON.parse(explicit.stdout);
+      assert.equal(report.scannedFiles, 1);
+      assert.deepEqual(
+        report.findings.map(({ ruleId }: Finding) => ruleId),
+        ['migration-breaking-drop'],
+      );
+    }
   });
 
   test('SQLite rebuilds with a conflict policy that can skip rows still report the original drop', (context) => {

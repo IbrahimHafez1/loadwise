@@ -103,13 +103,46 @@ function findMigrations(positionals: string[], dialect: MigrationDialect | undef
   for (const skipped of found.skipped) {
     console.error(`Skipped ${skipped} migrations: only Postgres, MySQL, and SQLite migrations are checked.`);
   }
-  return readMigrations(found.files, cwd);
+  const { migrations, skippedSqlite } = readMigrations(found.files, cwd, positionals);
+  if (skippedSqlite > 0) {
+    console.error(
+      `Skipped ${skippedSqlite} SQLite migration file(s) that could not be resolved inside the selected roots. Name an external file or its directory explicitly to check it.`,
+    );
+  }
+  return migrations;
 }
 
-function readMigrations(files: readonly MigrationFile[], root: string): LoadedMigration[] {
-  return files
-    .map((file) => ({ ...file, text: fs.readFileSync(file.path, 'utf8'), displayPath: displayPath(file.path, root) }))
-    .filter((migration) => migration.framework !== 'code' || definesUpFunction(migration.text, migration.path));
+function sqliteReadPath(file: string, allowedRoots: readonly string[]): string | undefined {
+  let resolved: string;
+  try {
+    resolved = fs.realpathSync.native(file);
+  } catch {
+    return;
+  }
+  const allowed = allowedRoots.some((root) => {
+    const relative = path.relative(root, resolved);
+    return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  });
+  return allowed ? resolved : undefined;
+}
+
+function readMigrations(files: readonly MigrationFile[], root: string, selectedPaths: readonly string[] = []) {
+  const allowedRoots = files.some((file) => file.dialect === 'sqlite')
+    ? (selectedPaths.length ? selectedPaths : [root]).map((file) => fs.realpathSync.native(path.resolve(root, file)))
+    : [];
+  const migrations: LoadedMigration[] = [];
+  let skippedSqlite = 0;
+  for (const file of files) {
+    const readPath = file.dialect === 'sqlite' ? sqliteReadPath(file.path, allowedRoots) : file.path;
+    if (!readPath) {
+      skippedSqlite++;
+      continue;
+    }
+    const text = fs.readFileSync(readPath, 'utf8');
+    if (file.framework === 'code' && !definesUpFunction(text, file.path)) continue;
+    migrations.push({ ...file, text, displayPath: displayPath(file.path, root) });
+  }
+  return { migrations, skippedSqlite };
 }
 
 function selectPolicy(values: MigrationOptions, cwd: string, fileCount: number): MigrationPolicy {
@@ -241,7 +274,7 @@ async function checkProjectMigrations({
   baseline?: string;
 }): Promise<MigrationFinding[]> {
   const { files } = discoverMigrations(root, {});
-  const migrations = readMigrations(files, root);
+  const { migrations } = readMigrations(files, root);
   if (migrations.some((migration) => migration.dialect === 'postgres')) await prepareDialect('postgres');
   const baselineFile = path.resolve(root, baseline);
   const accepted = readBaseline(baselineFile);
