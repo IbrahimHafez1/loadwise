@@ -91,6 +91,10 @@ function containsPlaceholder(value: unknown): boolean {
 // setups.
 function tableKey(name: string | null | undefined, dialect: MigrationDialect, schema?: string): string | null {
   if (!name) return null;
+  if (dialect === 'sqlite') {
+    const fold = (value: string) => value.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
+    return JSON.stringify([schema === undefined ? null : fold(schema), fold(name)]);
+  }
   return dialect === 'mysql' ? name.toLowerCase() : JSON.stringify([schema ?? null, name]);
 }
 
@@ -116,14 +120,24 @@ function annotateUnit(
   operations: MigrationOperation[],
   { inTransaction, dialect }: { inTransaction?: boolean; dialect: MigrationDialect },
 ): MigrationOperation[] {
-  const createdTables = new Set<string | null>();
+  let createdTables = new Set<string | null>();
   const emptiedTables = new Set<string | null>();
-  const renamedIntoTables = new Set<string | null>();
+  let renamedIntoTables = new Set<string | null>();
+  let sqliteTransactionStart: { created: Set<string | null>; renamed: Set<string | null> } | undefined;
   const savepoints: Savepoint[] = [];
   let explicitTransaction = false;
   for (const operation of operations) {
-    if (operation.kind === 'transaction-begin') explicitTransaction = true;
-    else if (operation.kind === 'transaction-end') {
+    if (operation.kind === 'transaction-begin') {
+      if (dialect === 'sqlite' && !explicitTransaction) {
+        sqliteTransactionStart = { created: new Set(createdTables), renamed: new Set(renamedIntoTables) };
+      }
+      explicitTransaction = true;
+    } else if (operation.kind === 'transaction-end') {
+      if (operation.transactionRollback && sqliteTransactionStart) {
+        createdTables = sqliteTransactionStart.created;
+        renamedIntoTables = sqliteTransactionStart.renamed;
+      }
+      sqliteTransactionStart = undefined;
       explicitTransaction = Boolean(operation.transactionChain);
       emptiedTables.clear();
       savepoints.length = 0;

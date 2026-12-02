@@ -39,6 +39,181 @@ function migrations(cwd: string, ...args: string[]) {
 }
 
 describe('loadwise rel migrations', () => {
+  test('SQLite reports unprotected rebuilds and unsupported syntax without PostgreSQL lock findings', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-migration-');
+    const files = ['01-fresh.sql', '02-destructive.sql', '03-safe.sql', '04-filtered.sql', '05-unsupported.sql'];
+    write(
+      root,
+      files[0],
+      'CREATE TABLE "Seed table" (id INTEGER PRIMARY KEY);\nCREATE INDEX seed_id ON "Seed table"(id);\n',
+    );
+    write(root, files[1], 'CREATE TABLE new_old (id INTEGER);\nDROP TABLE old;\nALTER TABLE new_old RENAME TO old;\n');
+    write(
+      root,
+      files[2],
+      [
+        'PRAGMA foreign_keys = OFF;',
+        'BEGIN IMMEDIATE;',
+        'CREATE TABLE [new items] (id INTEGER PRIMARY KEY, value TEXT);',
+        'INSERT INTO [new items] (id, value) SELECT id, value FROM "items";',
+        'DROP TABLE "items";',
+        'ALTER TABLE [new items] RENAME TO "items";',
+        'PRAGMA foreign_key_check;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    write(
+      root,
+      files[3],
+      [
+        'PRAGMA foreign_keys = OFF;',
+        'BEGIN;',
+        'CREATE TABLE copy (id INTEGER);',
+        'INSERT INTO copy SELECT id FROM detail WHERE id > 0;',
+        'DROP TABLE detail;',
+        'ALTER TABLE copy RENAME TO detail;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    write(
+      root,
+      files[4],
+      'ALTER TABLE orders ALTER COLUMN amount SET NOT NULL;\nCREATE INDEX CONCURRENTLY index_name ON orders (amount);\n',
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', ...files);
+    assert.equal(result.code, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.scannedFiles, files.length);
+    assert.deepEqual(
+      report.findings.map(({ file, line, ruleId }: Finding) => [file, line, ruleId]),
+      [
+        ['02-destructive.sql', 2, 'migration-breaking-drop'],
+        ['04-filtered.sql', 5, 'migration-breaking-drop'],
+        ['05-unsupported.sql', 1, 'migration-unparsed'],
+        ['05-unsupported.sql', 2, 'migration-unparsed'],
+      ],
+    );
+  });
+
+  test('SQLite rebuilds need foreign keys disabled before the transaction and a direct column copy', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-rebuild-');
+    const cases = [
+      { name: 'enabled', before: ['PRAGMA foreign_keys = ON;'], inside: [], projection: 'value' },
+      { name: 'unknown', before: [], inside: [], projection: 'value' },
+      { name: 'inside', before: [], inside: ['PRAGMA foreign_keys = OFF;'], projection: 'value' },
+      {
+        name: 're-enabled',
+        before: ['PRAGMA foreign_keys = OFF;', 'PRAGMA foreign_keys = ON;'],
+        inside: [],
+        projection: 'value',
+      },
+      { name: 'literal', before: ['PRAGMA foreign_keys = OFF;'], inside: [], projection: 'NULL' },
+      { name: 'current-time', before: ['PRAGMA foreign_keys = OFF;'], inside: [], projection: 'CURRENT_TIMESTAMP' },
+      { name: 'disabled', before: ['PRAGMA foreign_keys = OFF;'], inside: [], projection: 'value' },
+      { name: 'quoted', before: ['PRAGMA foreign_keys(0);'], inside: [], projection: '"null"' },
+    ];
+    for (const { name, before, inside, projection } of cases) {
+      write(
+        root,
+        `${name}.sql`,
+        [
+          ...before,
+          'BEGIN;',
+          ...inside,
+          'CREATE TABLE replacement (value TEXT);',
+          `INSERT INTO replacement SELECT ${projection} FROM original;`,
+          'DROP TABLE original;',
+          'ALTER TABLE replacement RENAME TO original;',
+          'COMMIT;',
+        ].join('\n'),
+      );
+    }
+    const result = migrations(root, '--dialect', 'sqlite', '--json', ...cases.map(({ name }) => `${name}.sql`));
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ file, ruleId }) => [file, ruleId]).sort(),
+      ['current-time', 'enabled', 'inside', 'literal', 're-enabled', 'unknown'].map((name) => [
+        `${name}.sql`,
+        'migration-breaking-drop',
+      ]),
+    );
+  });
+
+  test('SQLite restores table identities on rollback and keeps changes after commit', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-rollback-');
+    const statements = [
+      'CREATE TABLE scratch (id INTEGER);',
+      'BEGIN;',
+      'ALTER TABLE scratch RENAME TO moved_scratch;',
+      'ALTER TABLE orders RENAME TO previous_orders;',
+      'CREATE TABLE orders (id INTEGER);',
+      'ROLLBACK;',
+      'DROP TABLE scratch;',
+      'DROP TABLE orders;',
+      'BEGIN;',
+      'CREATE TABLE pending (id INTEGER);',
+      'COMMIT;',
+      'DROP TABLE pending;',
+    ];
+    write(root, 'rollback.sql', statements.join('\n'));
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, ruleId }) => [line, ruleId]),
+      [[8, 'migration-breaking-drop']],
+    );
+  });
+
+  test('SQLite source migrations use driver hints and report their SQL location', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-code-migration-');
+    write(root, 'package.json', '{"dependencies":{"better-sqlite3":"12","typeorm":"0.3"}}');
+    write(
+      root,
+      'migrations/170001-DropOld.ts',
+      [
+        'export class DropOld170001 {',
+        '  async up(queryRunner) {',
+        "    await queryRunner.query('ALTER TABLE orders DROP COLUMN legacy;');",
+        '  }',
+        '}',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--json');
+    assert.equal(result.code, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(
+      report.findings.map(({ line, ruleId }: Finding) => [line, ruleId]),
+      [[3, 'migration-breaking-drop']],
+    );
+  });
+
+  test('SQLite rebuilds with a conflict policy that can skip rows still report the original drop', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-conflict-');
+    const file = 'rebuild.sql';
+    write(
+      root,
+      file,
+      [
+        'PRAGMA foreign_keys = OFF;',
+        'BEGIN;',
+        'CREATE TABLE backup (value TEXT UNIQUE ON /* keep migration readable */ CONFLICT IGNORE);',
+        'INSERT INTO backup SELECT value FROM original;',
+        'DROP TABLE original;',
+        'ALTER TABLE backup RENAME TO original;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', file);
+    assert.equal(result.code, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(
+      report.findings.map(({ line, ruleId }: Finding) => [line, ruleId]),
+      [[5, 'migration-breaking-drop']],
+    );
+  });
   test('migration text reports sanitize file names and JSON preserves them', (context) => {
     const root = temporaryProject(context);
     const file = 'prisma/migrations/20240102_\u007f/migration.sql';
@@ -130,7 +305,7 @@ describe('loadwise rel migrations', () => {
     const unknownRule = migrations(root, '--ignore', 'no-such-rule');
     assert.equal(unknownRule.code, 2);
     assert.match(unknownRule.stderr, /Unknown migration rule: no-such-rule/);
-    assert.equal(migrations(root, '--dialect', 'sqlite').code, 2);
+    assert.equal(migrations(root, '--dialect', 'turso').code, 2);
     assert.equal(migrations(root, '--baseline', 'missing.json').code, 2);
     assert.equal(migrations(root, '--write-baseline', '--changed-since', 'main').code, 2);
     assert.equal(migrations(root, '--unknown-flag').code, 2);

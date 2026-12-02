@@ -81,7 +81,9 @@ Some rules moved here from the performance and maintainability checkers and kept
 
 ## Migration safety
 
-`npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags statements that lock or rewrite a table. It reads files only. `--dialect postgres|mysql` selects the rule set, `--json` for structured output and `--ignore RULE` to skip a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
+`npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags potentially unsafe schema changes. It reads files only. `--dialect postgres|mysql|sqlite` selects the rule set, `--json` gives structured output, and `--ignore RULE` skips a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
+
+SQLite checks detect drops and renames on existing tables and recognize an explicit transaction that creates a replacement, copies rows with an unfiltered `INSERT … SELECT`, drops the original and restores the name before commit. Review constraints, indexes and referential integrity independently. SQLite-specific syntax outside the supported subset is identified as `migration-unparsed`. Hosted Turso and libSQL are not inferred as SQLite.
 
 {/* loadwise:rules:start checker=reliability group=migration-safety */}
 

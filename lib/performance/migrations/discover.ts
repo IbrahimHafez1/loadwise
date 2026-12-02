@@ -50,6 +50,7 @@ const MYSQL_PACKAGES = [
   '@mikro-orm/mysql',
   '@mikro-orm/mariadb',
 ];
+const SQLITE_PACKAGES = ['sqlite3', 'better-sqlite3', '@mikro-orm/sqlite', '@mikro-orm/better-sqlite'];
 const DIALECT_NAMES: Record<string, MigrationDialect> = {
   postgresql: 'postgres',
   postgres: 'postgres',
@@ -58,6 +59,9 @@ const DIALECT_NAMES: Record<string, MigrationDialect> = {
   mysql: 'mysql',
   mariadb: 'mysql',
   singlestore: 'mysql',
+  sqlite: 'sqlite',
+  sqlite3: 'sqlite',
+  'better-sqlite3': 'sqlite',
 };
 
 function isDirectory(target: string) {
@@ -246,6 +250,7 @@ function packageDialects(startDirectory: string): MigrationDialect[] {
       const dialects = new Set<MigrationDialect>();
       if (POSTGRES_PACKAGES.some((name) => name in dependencies)) dialects.add('postgres');
       if (MYSQL_PACKAGES.some((name) => name in dependencies)) dialects.add('mysql');
+      if (SQLITE_PACKAGES.some((name) => name in dependencies)) dialects.add('sqlite');
       if (dialects.size > 0) return [...dialects];
     }
     if (path.dirname(directory) === directory) return [];
@@ -260,9 +265,9 @@ function resolveProjectDialect(root: string, groups: MigrationGroup[]): Migratio
   const candidates = fromPackages.length > 0 ? new Set(fromPackages) : fromConfigs;
   if (candidates.size === 1) return [...candidates][0];
   if (candidates.size > 1) {
-    throw new Error('This project uses both Postgres and MySQL drivers. Pass --dialect postgres or --dialect mysql.');
+    throw new Error('This project uses multiple migration dialects. Pass --dialect postgres, mysql, or sqlite.');
   }
-  throw new Error('Cannot tell the database dialect of these migrations. Pass --dialect postgres or --dialect mysql.');
+  throw new Error('Cannot tell the database dialect of these migrations. Pass --dialect postgres, mysql, or sqlite.');
 }
 
 function sortedUnique(files: readonly string[]) {

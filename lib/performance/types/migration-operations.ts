@@ -3,7 +3,7 @@
 import type { Node as PgNode } from '@pgsql/types';
 import type { ParseErrorInfo } from './pg-statements.js';
 
-export type MigrationDialect = 'postgres' | 'mysql';
+export type MigrationDialect = 'postgres' | 'mysql' | 'sqlite';
 
 export type OperationKind =
   | 'create-table'
@@ -118,6 +118,12 @@ export interface OperationInit extends OperationPosition {
   /** Offset of the statement in its raw query string; MySQL statements only. */
   statementStart?: number;
   statementKind?: string;
+  /** Source table of a SQLite INSERT SELECT that copies direct columns from every row. */
+  sqliteCopyFrom?: { table: string; tableSchema?: string };
+  /** Requested SQLite foreign-key enforcement outside a transaction. */
+  sqliteForeignKeys?: 'enabled' | 'disabled' | 'unknown';
+  /** SQLite replacement table with a conflict algorithm that can skip or discard rows. */
+  sqliteMayDiscardRows?: boolean;
   algorithm?: string | null;
   lock?: string | null;
   parseError?: ParseErrorInfo;
