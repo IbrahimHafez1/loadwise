@@ -58,6 +58,7 @@ function fixture(context: TestContext) {
         cwd: directory,
         env: {
           ...process.env,
+          GITHUB_STEP_SUMMARY: '',
           NODE_OPTIONS: `--require "${observer.replaceAll('\\', '/')}"`,
           LOADWISE_TEST_INVOCATIONS: invocationLog,
           GITHUB_OUTPUT: outputFile,
