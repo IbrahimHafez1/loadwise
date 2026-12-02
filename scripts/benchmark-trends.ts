@@ -37,18 +37,19 @@ interface Snapshot {
 }
 
 const sampleCount = 3;
+const fixtureHelper = 'dist/test/performance/helpers.js';
 const workloads = [
-  ['scanner', ['scanner', 'large']],
-  ['security', ['security']],
-  ['traces', ['traces']],
-  ['patterns', ['patterns']],
+  ['scanner', ['dist/bench/scanner.js', 'dist/bench/large.js', fixtureHelper]],
+  ['security', ['dist/bench/security.js', fixtureHelper]],
+  ['traces', ['dist/bench/traces.js']],
+  ['patterns', ['dist/bench/patterns.js']],
 ] as const;
 
 function identifyWorkload(modules: readonly string[]): string {
   // Hash the code that generates and runs the fixtures, leaving the scanner implementation free to change.
   const moduleDigests = modules.map((module) =>
     createHash('sha256')
-      .update(fs.readFileSync(packagePath('dist/bench', `${module}.js`)))
+      .update(fs.readFileSync(packagePath(module)))
       .digest('hex'),
   );
   return createHash('sha256')
