@@ -41,7 +41,7 @@ test('explicit HTML on the Express response reports direct request fields by def
     ["res.set('Content-Type', 'text/html; charset=utf-8'); res.end('<p>' + req.query.name + '</p>');", 104],
     ["const name = req.query.name; res.type('text').type('html').end('<p>' + name + '</p>');", 106],
     ["const unrelated = 'application/json'; res.status(200).type('html').send('<p>' + req.query.name + '</p>');", 115],
-  ]) {
+  ] as const) {
     const findings = findingsOf(xssRule, route(body), stubs.express);
     assert.equal(findings.length, 1, body);
     assert.equal(findings[0].contextualReason, undefined, body);
@@ -80,7 +80,7 @@ test('the explicit Express response status keeps bodyless responses quiet', () =
     ["res.status(204); res.status(200).type('html').send('<p>' + req.query.name + '</p>');", 94],
     ["res.status(205).type('html').end('<p>' + req.query.name + '</p>');", 76],
     ["res.status(204).type('html').send('<p>' + req.query.name + '</p>', 200);", 77],
-  ]) {
+  ] as const) {
     const [finding] = findingsOf(xssRule, route(body), stubs.express);
     assert.ok(finding, body);
     assert.equal(finding.contextualReason, undefined, body);
