@@ -61,6 +61,11 @@ const OPERATION_KINDS = new Set<OperationKind>([
 const DYNAMIC_PLACEHOLDER_PREFIX = '__bpc_dynamic_';
 const COMPACT_SQL_LENGTH = 160;
 
+interface Savepoint {
+  name: string | undefined;
+  emptiedTables: ReadonlySet<string | null>;
+}
+
 function createOperation(fields: OperationInit): MigrationOperation {
   if (!OPERATION_KINDS.has(fields.kind)) throw new Error('Unknown migration operation kind: ' + fields.kind);
   return {
@@ -114,13 +119,16 @@ function annotateUnit(
   const createdTables = new Set<string | null>();
   const emptiedTables = new Set<string | null>();
   const renamedIntoTables = new Set<string | null>();
+  const savepoints: Savepoint[] = [];
   let explicitTransaction = false;
   for (const operation of operations) {
     if (operation.kind === 'transaction-begin') explicitTransaction = true;
     else if (operation.kind === 'transaction-end') {
       explicitTransaction = Boolean(operation.transactionChain);
       emptiedTables.clear();
+      savepoints.length = 0;
     }
+    applySavepoint(operation, savepoints, emptiedTables);
     operation.inTransaction = Boolean(inTransaction || explicitTransaction || operation.explicitTransaction);
     if (operation.changesSearchPath) forgetUnqualifiedTables(createdTables, emptiedTables, renamedIntoTables);
     const key = tableKey(operation.table, dialect, operation.tableSchema);
@@ -129,6 +137,7 @@ function annotateUnit(
     if (operation.kind === 'create-table' && key && !operation.createIfAbsent) createdTables.add(key);
     operation.createdInSameUnit = key !== null && createdTables.has(key);
     operation.emptiedInSameUnit = key !== null && emptiedTables.has(key);
+    if (operation.kind === 'drop-index') operation.emptiedTables = new Set(emptiedTables);
     // A name that only exists because this unit renamed a table into it is unknown to running app
     // versions.
     operation.renamedInSameUnit = key !== null && renamedIntoTables.has(key);
@@ -148,6 +157,26 @@ function annotateUnit(
     }
   });
   return operations;
+}
+
+// Rolling back to a savepoint brings back the rows of tables emptied after it. An unknown savepoint
+// proves nothing.
+function applySavepoint(
+  { savepointAction, savepointName }: MigrationOperation,
+  savepoints: Savepoint[],
+  emptiedTables: Set<string | null>,
+): void {
+  if (!savepointAction) return;
+  if (savepointAction === 'create') {
+    savepoints.push({ name: savepointName, emptiedTables: new Set(emptiedTables) });
+    return;
+  }
+  const position = savepoints.findLastIndex(({ name }) => name === savepointName);
+  if (savepointAction === 'rollback') {
+    emptiedTables.clear();
+    for (const key of savepoints[position]?.emptiedTables ?? []) emptiedTables.add(key);
+    savepoints.length = position + 1;
+  } else if (position !== -1) savepoints.length = position;
 }
 
 function forgetUnqualifiedTables(...tables: Set<string | null>[]): void {

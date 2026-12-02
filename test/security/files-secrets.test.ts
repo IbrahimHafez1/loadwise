@@ -149,6 +149,49 @@ test('compose environment secrets are reported with a redacted prefix', () => {
     [5, 10],
   );
   assert.ok(!JSON.stringify(findings).includes(realPassword));
+
+  const flowText = [
+    'services:',
+    '  app:',
+    '    image: app',
+    `    environment: { API_TOKEN: "${realPassword}", LOG_LEVEL: "info" }`,
+    '  passthrough:',
+    '    image: app',
+    '    environment: { API_TOKEN }',
+  ].join('\n');
+  const flowFindings = checkCompose(flowText);
+  assert.deepEqual(
+    flowFindings.map((finding) => [finding.ruleId, finding.line]),
+    [['compose-hardcoded-secret', 4]],
+  );
+  assert.ok(!JSON.stringify(flowFindings).includes(realPassword));
+
+  const flowAt = (entries: string) =>
+    checkCompose(['services:', '  app:', '    image: app', `    environment: ${entries}`].join('\n'));
+  assert.equal(flowAt('{ API_TOKEN: null } # keep unset }').length, 0);
+  assert.equal(flowAt(`{ NAME: O'Reilly, NOTE: 'hello, API_TOKEN: ${realPassword}' }`).length, 0);
+  assert.equal(flowAt('{ API_TOKEN: "\\x24API_TOKEN_FILE" }').length, 0);
+  assert.equal(flowAt(`{ NAME: service # note, API_TOKEN: ${realPassword} }`).length, 0);
+  assert.equal(flowAt('{ API_TOKEN: &ref $API_TOKEN }').length, 0);
+  assert.equal(flowAt(`{ API_TOKEN: &ref ${realPassword} }`).length, 1);
+  assert.equal(
+    flowAt(`{ API_TOKEN: "\\x${realPassword.charCodeAt(0).toString(16)}${realPassword.slice(1)}" }`).length,
+    1,
+  );
+
+  const blockScalarText = [
+    'services:',
+    '  app:',
+    '    image: app',
+    '    labels:',
+    '      help: |',
+    '        environment: { API_TOKEN: documentation-only }',
+    `    environment: { API_TOKEN: "${realPassword}" }`,
+  ].join('\n');
+  assert.deepEqual(
+    checkCompose(blockScalarText).map((finding) => finding.line),
+    [7],
+  );
 });
 
 function git(root: string, ...args: string[]) {

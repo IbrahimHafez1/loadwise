@@ -3,6 +3,7 @@
 // `execFile` and execa only with a `shell` option or an explicit `sh -c`. Argument injection into a
 // fixed executable is out of scope.
 import { ts } from '../../performance/engine/compiler.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
 import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf } from '../pg-identifier-guards.js';
@@ -69,26 +70,53 @@ function optionsOf(args: readonly Expression[], context: SecurityRuleContext) {
   return undefined;
 }
 
-function isShellValue(expression: Expression) {
-  const value = ts.skipOuterExpressions(expression);
-  return value.kind === ts.SyntaxKind.TrueKeyword || ts.isStringLiteralLike(value);
+function isShellValue(expression: Expression, context: SecurityRuleContext) {
+  let value = ts.skipOuterExpressions(expression);
+  const seen = new Set<Node>();
+  while (ts.isIdentifier(value)) {
+    const initializer = initializerOf(value, context.checker);
+    if (!initializer || seen.has(initializer)) return false;
+    seen.add(initializer);
+    value = initializer;
+  }
+  return value.kind === ts.SyntaxKind.TrueKeyword || (ts.isStringLiteralLike(value) && value.text.length > 0);
 }
 
 // The `shell` setting of an options value: true for `{ shell: true }` or `{ shell: '/bin/bash' }`,
 // false when set to anything else, undefined when the options do not set it. A later property,
-// spread or `options.shell = ...` write overrides an earlier one. `resolving` holds the values on
-// the current path, so a cycle stops without hiding a value spread twice.
-function shellSetting(expression: Expression, context: SecurityRuleContext, resolving: Set<Node>): boolean | undefined {
+// spread or `options.shell = ...` write overrides an earlier one. A write after `before` (the
+// analyzed call, or the spread that copies the value) is ignored when it runs in the same function,
+// and disables the setting when it sits in another function, since source order is not execution
+// order there. A write to an unresolved name may have set `shell`, so it disables the setting too. `resolving` holds the values on the current path, so a cycle stops without
+// hiding a value spread twice.
+function enclosingFunction(node: Node) {
+  return ts.findAncestor(node, (ancestor: Node) => ts.isFunctionLike(ancestor) || ts.isSourceFile(ancestor));
+}
+
+function shellSetting(
+  expression: Expression,
+  context: SecurityRuleContext,
+  resolving: Set<Node>,
+  before: Node,
+): boolean | undefined {
   const value = ts.skipOuterExpressions(expression);
-  if (resolving.has(value)) return;
+  if (resolving.has(value)) return false;
   resolving.add(value);
   try {
     if (ts.isObjectLiteralExpression(value)) return literalShellSetting(value, context, resolving);
-    if (!ts.isIdentifier(value)) return;
+    if (!ts.isIdentifier(value)) return false;
     const initializer = initializerOf(value, context.checker);
-    let setting = initializer ? shellSetting(initializer, context, resolving) : undefined;
-    for (const { name, assignment } of fieldWritesOf(value, context.checker))
-      if (name === 'shell') setting = isShellValue(assignment.right);
+    let setting = initializer ? shellSetting(initializer, context, resolving, before) : false;
+    for (const { name, assignment } of fieldWritesOf(value, context.checker)) {
+      if (assignment.getStart() >= before.getStart()) {
+        if (enclosingFunction(assignment) !== enclosingFunction(before)) setting = false;
+        continue;
+      }
+      if (name === 'shell')
+        setting =
+          assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken && isShellValue(assignment.right, context);
+      else if (name === undefined) setting = false;
+    }
     return setting;
   } finally {
     resolving.delete(value);
@@ -103,20 +131,25 @@ function literalShellSetting(
   let setting: boolean | undefined;
   for (const property of options.properties) {
     if (ts.isSpreadAssignment(property)) {
-      setting = shellSetting(property.expression, context, resolving) ?? setting;
+      setting = shellSetting(property.expression, context, resolving, property) ?? setting;
       continue;
     }
-    if (!ts.isPropertyAssignment(property)) continue;
-    if (!(ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) || property.name.text !== 'shell')
-      continue;
-    setting = isShellValue(property.initializer);
+    const name = staticPropertyName(property.name);
+    if (name === undefined || name === 'shell') {
+      const value = ts.isPropertyAssignment(property)
+        ? property.initializer
+        : ts.isShorthandPropertyAssignment(property)
+          ? property.name
+          : undefined;
+      setting = name === 'shell' && value !== undefined && isShellValue(value, context);
+    }
   }
   return setting;
 }
 
 function usesShell(args: readonly Expression[], context: SecurityRuleContext) {
   const options = optionsOf(args, context);
-  return options !== undefined && shellSetting(options, context, new Set()) === true;
+  return options !== undefined && shellSetting(options, context, new Set(), options) === true;
 }
 
 function argumentList(args: readonly Expression[]) {

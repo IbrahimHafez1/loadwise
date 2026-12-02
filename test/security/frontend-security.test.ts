@@ -352,7 +352,14 @@ test('frontend-storage-secret-token: credentials stored under a sensitive key in
     "declare const value: string;\nconst KEY = 'accessToken';\nlocalStorage.setItem(KEY, value);",
     'declare const value: string; declare const user: string;\nlocalStorage.setItem(`apiKey:${user}`, value);',
   ];
-  for (const source of sources) assert.equal(findingsOf('frontend-storage-secret-token', source).length, 1, source);
+  for (const source of sources) {
+    const lastLine = source.split('\n').length;
+    assert.deepEqual(
+      findingsOf('frontend-storage-secret-token', source).map((finding) => finding.line),
+      [lastLine],
+      source,
+    );
+  }
 });
 
 test('frontend-storage-secret-token: matches the key, not the value, and only on Storage', () => {
@@ -364,8 +371,18 @@ test('frontend-storage-secret-token: matches the key, not the value, and only on
     "declare const cache: Map<string, string> & { setItem(key: string, value: string): void };\ncache.setItem('token', 'x');",
     "declare const anything: any;\nanything.setItem('token', 'x');",
     'declare const key: string;\nlocalStorage.setItem(key, "x");',
+    "localStorage.setItem('access_token', '');\nsessionStorage.removeItem('access_token');",
+    "const EMPTY = '';\nlocalStorage.setItem('access_token', EMPTY);",
   ];
   for (const source of clean) assert.equal(findingsOf('frontend-storage-secret-token', source).length, 0, source);
+});
+
+test('frontend-storage-secret-token: awaited and mutable-property values are still reported', () => {
+  const sources = [
+    "declare const pending: Promise<''>;\nasync function save() { localStorage.setItem('access_token', await pending); }",
+    "const state = { value: '' };\nfunction load(token: string) { state.value = token; }\nload('x');\nif (state.value === '') localStorage.setItem('access_token', state.value);",
+  ];
+  for (const source of sources) assert.equal(findingsOf('frontend-storage-secret-token', source).length, 1, source);
 });
 
 test('postmessage-missing-origin-check: wildcard target origin', () => {

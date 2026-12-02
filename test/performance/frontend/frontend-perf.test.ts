@@ -779,6 +779,29 @@ export class X {}`;
   assert.deepEqual(only(tailSource, 'angular-ngfor-missing-trackby', 'x.ts'), []);
 });
 
+test('barrel import reasons are package-specific and type-only MUI imports stay quiet', () => {
+  const source =
+    "import { unix } from 'moment';\nimport * as icons from '@mui/icons-material';\nimport { type Icon } from '@mui/icons-material';\nexport const Panel = () => <div>{String(unix)}{String(icons)}</div>;";
+  const found = only(source, 'frontend-barrel-heavy-import');
+  assert.deepEqual(
+    found.map((finding) => [finding.node.getText(), finding.contextualReason]),
+    [
+      ["import { unix } from 'moment';", undefined],
+      ["import * as icons from '@mui/icons-material';", undefined],
+    ],
+  );
+  assert.deepEqual(
+    found.map(({ node }) => {
+      const { line, character } = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
+      return [line + 1, character + 1];
+    }),
+    [
+      [1, 1],
+      [2, 1],
+    ],
+  );
+});
+
 test('Angular field-presence guards, composite subscriptions and replaying notifiers have distinct lifetimes', () => {
   const source = (destroy: string) =>
     ANGULAR_HEAD +
