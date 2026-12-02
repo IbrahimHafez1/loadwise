@@ -38,6 +38,7 @@ import {
   within,
 } from './parse-failure-files.js';
 import { followsFailure } from './parse-failure-flow.js';
+import { changesWorkingDirectory } from './parse-failure-paths.js';
 import type { Scan, Site } from './types/parse-failure.js';
 
 // What a `catch` block or a `.catch()` handler does with the failure.
@@ -468,16 +469,6 @@ function pathTexts(path: Expression, scan: Scan): string[] {
 function hasTransientName(texts: readonly string[]): boolean {
   return texts.some((text) =>
     (text.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) ?? []).some((word) => transientWords.has(word.toLowerCase())),
-  );
-}
-
-function changesWorkingDirectory(node: Node, checker: CheckerAdapter): boolean {
-  if (!ts.isCallExpression(node)) return false;
-  const callee = unwrapExpression(node.expression);
-  return (
-    isAccess(callee) &&
-    staticMemberName(callee) === 'chdir' &&
-    isUnshadowedGlobal(unwrapExpression(callee.expression), 'process', checker)
   );
 }
 

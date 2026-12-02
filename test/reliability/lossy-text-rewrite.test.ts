@@ -35,6 +35,37 @@ test('a lossy text rewrite requires an external string path and a proven synchro
   assert.ok(results.every(({ contextualReason, fix }) => contextualReason?.includes('guarantee valid UTF-8') && !fix));
 });
 
+test('caller paths require stable working-directory evidence between the read and the write', () => {
+  const read = "const text = readFileSync(file, 'utf8');";
+  const write = "writeFileSync(file, text.replace('old', 'new'));";
+  const change = "process.chdir('elsewhere');";
+  const operations = [
+    [read, change, write],
+    [read, "move('elsewhere');", write],
+    [read, 'moveWorkspace();', write],
+    [change, read, write],
+    [read, write, change],
+    [read, "lookalike.chdir('elsewhere');", write],
+  ];
+  const source = [
+    "import { readFileSync, writeFileSync } from 'node:fs';",
+    "import { chdir as move } from 'node:process';",
+    "function moveWorkspace() { process.chdir('elsewhere'); }",
+    ...operations.map(
+      (parts, index) =>
+        `export function edit${index}(file: string, lookalike: { chdir(path: string): void }) { ${parts.join(' ')} }`,
+    ),
+  ].join('\n');
+  const findings = withProgram(source, {}, analyzeFile).filter(
+    ({ ruleId }) => ruleId === 'lossy-same-file-text-rewrite',
+  );
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [7, 8, 9],
+  );
+  assert.ok(findings.every(({ contextualReason, fix }) => contextualReason && !fix));
+});
+
 test('permissive UTF-8 replacement can change untouched bytes, while a fatal decoder rejects them', () => {
   const input = Buffer.from([0xe9, 0x20, 0x61]);
   assert.deepEqual([...Buffer.from(input.toString('utf8').replace('a', 'b'))], [0xef, 0xbf, 0xbd, 0x20, 0x62]);

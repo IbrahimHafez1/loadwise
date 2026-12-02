@@ -1,9 +1,18 @@
 import { ts } from '../performance/engine/compiler.js';
 import { constInitializer, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { exportOf, isFunctionNode, isPublic, maxDepth, stableParameter } from './parse-failure-paths.js';
+import {
+  callSites,
+  changesWorkingDirectory,
+  executedOwner,
+  exportOf,
+  isFunctionNode,
+  isPublic,
+  maxDepth,
+  stableParameter,
+} from './parse-failure-paths.js';
 import { findingAt, isAccess, isIgnoredSource } from './source-helpers.js';
 import { walkNodes } from './walk.js';
-import type { CallExpression, Expression, SourceFile } from 'typescript';
+import type { CallExpression, Expression, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 import type { Scan } from './types/parse-failure.js';
 
@@ -42,7 +51,31 @@ function readUtf8(expression: Expression | undefined, checker: CheckerAdapter) {
   return read?.arguments.length === 1 ? read : undefined;
 }
 
-function overwritesEditedText(call: CallExpression, scan: Scan): boolean {
+function stableDirectoryBetween(read: CallExpression, write: CallExpression, changeSites: readonly Node[]): boolean {
+  if (!changeSites.length) return true;
+  const readOwner = executedOwner(read);
+  const writeOwner = executedOwner(write);
+  const readStatement = ts.findAncestor(read, ts.isStatement);
+  const writeStatement = ts.findAncestor(write, ts.isStatement);
+  return !changeSites.some((change) => {
+    if (change.end > read.end && change.end < write.end) return true;
+    const owner = executedOwner(change);
+    if (owner !== readOwner && owner !== writeOwner && owner !== undefined) return false;
+    // A straight-line read and write can exclude sibling statements before or after the edit.
+    if (
+      readOwner === writeOwner &&
+      readStatement &&
+      readStatement.parent === writeStatement?.parent &&
+      ts.findAncestor(change, ts.isStatement)?.parent === readStatement.parent &&
+      read.end <= write.end
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function overwritesEditedText(call: CallExpression, scan: Scan, changeSites: readonly Node[]): boolean {
   const { checker } = scan;
   if (
     !fsCall(call, 'writeFileSync', checker) ||
@@ -57,7 +90,8 @@ function overwritesEditedText(call: CallExpression, scan: Scan): boolean {
   const method = unwrapExpression(edit.expression);
   if (!isAccess(method) || !['replace', 'replaceAll'].includes(staticMemberName(method) ?? '')) return false;
   const read = readUtf8(method.expression, checker);
-  const source = origin(read?.arguments[0], checker);
+  if (!read || !stableDirectoryBetween(read, call, changeSites)) return false;
+  const source = origin(read.arguments[0], checker);
   const destination = origin(call.arguments[0], checker);
   if (!source || !destination || !ts.isIdentifier(source) || !ts.isIdentifier(destination)) return false;
   const parameter = checker.getSymbolAtLocation(source)?.valueDeclaration;
@@ -87,9 +121,19 @@ export function checkLossyTextRewrite(sourceFile: SourceFile, file: string, chec
     callSites: new Map(),
     wrappers: new Map(),
   };
+  const changeSites = new Set<Node>();
+  if (sourceFile.text.includes('chdir')) {
+    walkNodes(sourceFile, (node) => {
+      if (!changesWorkingDirectory(node, checker)) return;
+      changeSites.add(node);
+      const owner = executedOwner(node);
+      if (owner) for (const call of callSites(owner, scan)) changeSites.add(call);
+    });
+  }
+  const directoryChanges = [...changeSites];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
-    if (!ts.isCallExpression(node) || !overwritesEditedText(node, scan)) return;
+    if (!ts.isCallExpression(node) || !overwritesEditedText(node, scan, directoryChanges)) return;
     const finding = findingAt(
       sourceFile,
       file,
