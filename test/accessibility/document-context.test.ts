@@ -3,7 +3,7 @@ import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
 import { analyzeFile } from '../../lib/accessibility/analyze.js';
-import { checkTemplateFile } from '../../lib/accessibility/template-file.js';
+import { checkTemplateFile } from './check-template-file.js';
 import { withProgram } from '../performance/helpers.js';
 
 test('HTML language notes recognize fixture evidence independently of a tooling-like folder', () => {

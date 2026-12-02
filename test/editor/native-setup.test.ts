@@ -52,3 +52,44 @@ test('native editor setup creates, repeats and upgrades generated files while pr
   assert.match(lisp, /eglot-current-server/);
   assert.match(lisp, /let \(\(eglot-server-programs/);
 });
+
+test('native editor setup ignores relative config-home env values and preserves absolute paths with spaces', (context) => {
+  const project = tempProject(context, {}, { prefix: 'loadwise-native-rel-' });
+  const home = tempProject(context, {}, { prefix: 'loadwise-native-home-' });
+  const spacedConfig = path.join(home, 'my config dir');
+  function runNvimSetup(extraEnv: Record<string, string | undefined>) {
+    return execFileSync(
+      process.execPath,
+      ['--input-type=module', '-e', configure, 'nvim', path.join(project, 'cli.js')],
+      {
+        cwd: project,
+        env: { ...process.env, HOME: home, USERPROFILE: home, ...extraEnv },
+        encoding: 'utf8',
+        windowsHide: true,
+      },
+    );
+  }
+  const relativeOut = runNvimSetup({
+    XDG_CONFIG_HOME: 'relative-editor-profile',
+    LOCALAPPDATA: 'relative-local',
+    NVIM_APPNAME: 'nvim-profile',
+  });
+  assert.match(relativeOut, /Configured/);
+  assert.equal(fs.existsSync(path.join(project, 'relative-editor-profile')), false);
+  assert.equal(fs.existsSync(path.join(project, 'relative-local')), false);
+
+  const unsetOut = runNvimSetup({
+    XDG_CONFIG_HOME: '',
+    LOCALAPPDATA: '',
+    NVIM_APPNAME: 'nvim-unset',
+  });
+  assert.match(unsetOut, /Configured/);
+  assert.ok(unsetOut.includes('nvim-unset'));
+
+  const spacedOut = runNvimSetup({
+    XDG_CONFIG_HOME: spacedConfig,
+    NVIM_APPNAME: 'nvim-spaced',
+  });
+  assert.match(spacedOut, /Configured/);
+  assert.ok(fs.existsSync(path.join(spacedConfig, 'nvim-spaced', 'plugin', 'loadwise.lua')));
+});
