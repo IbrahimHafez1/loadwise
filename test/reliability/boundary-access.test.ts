@@ -626,6 +626,48 @@ test('concise arrows can return mutable manifest objects without escaping primit
   assert.deepEqual(fixture.findings(), [{ ruleId, line: 11 }]);
 });
 
+test('only functions that can run before the read invalidate verified manifest proof', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const topLevel = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export const topLevelRead = topLevel.scripts.build;',
+    '(() => { delete topLevel.scripts; })();',
+    'export function freshRead() {',
+    '  const fresh = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    '  const beforeIife = fresh.scripts.build;',
+    '  (function () { delete fresh.scripts; })();',
+    '  return beforeIife;',
+    '}',
+    'const shared = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export function sharedRead() {',
+    '  const beforeIife = shared.scripts.build;',
+    '  (() => { delete shared.scripts; })();',
+    '  return beforeIife;',
+    '}',
+    'const hoisted = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'change();',
+    'export const afterHoisted = hoisted.scripts.build;',
+    'function change() { (() => { delete hoisted.scripts; })(); }',
+    'const repeated = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'for (const step of [1, 2]) {',
+    '  const duringLoop = repeated.scripts.build;',
+    '  (() => { delete repeated.scripts; })();',
+    '}',
+    'const switched = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'switch (2) {',
+    '  default: { const current = switched.scripts.build; break; }',
+    '  case (() => { delete switched.scripts; return 1; })(): break;',
+    '}',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(
+    fixture.findings(),
+    [14, 20, 24, 29].map((line) => ({ ruleId, line })),
+  );
+});
+
 test('does not report a project config file', (context) => {
   const configBody = 'export function b(req: Req) { return req.body.user.email; }';
   assert.deepEqual(analyze(context, configBody, true, 'ts', 'rollup.config.js').findings, []);

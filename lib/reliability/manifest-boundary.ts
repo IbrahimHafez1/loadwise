@@ -230,10 +230,40 @@ function possibleMutations(sourceFile: SourceFile, checker: CheckerAdapter): Map
   return mutations;
 }
 
+function inLaterStatement(access: Expression, functionNode: Node): boolean {
+  return Boolean(
+    ts.findAncestor(access, (node) => {
+      const block = node.parent;
+      return (
+        block &&
+        (ts.isBlock(block) || ts.isSourceFile(block) || ts.isModuleBlock(block)) &&
+        node.end <= functionNode.pos &&
+        functionNode.end <= block.end
+      );
+    }),
+  );
+}
+
 function couldPrecede(mutation: Node, access: Expression, origin: CallExpression): boolean {
   if (mutation.end <= access.pos) return true;
   const scope = ts.findAncestor(access, ts.isFunctionLike);
-  if (scope !== ts.findAncestor(mutation, ts.isFunctionLike)) return true;
+  let mutationScope = ts.findAncestor(mutation, ts.isFunctionLike);
+  if (scope !== mutationScope) {
+    // Only the outermost function inside the access's scope determines when the
+    // mutation could run. A hoisted declaration can create nested functions early.
+    while (mutationScope) {
+      const enclosing = ts.findAncestor(mutationScope.parent, ts.isFunctionLike);
+      if (enclosing === scope) break;
+      mutationScope = enclosing;
+    }
+    if (
+      !mutationScope ||
+      !(ts.isArrowFunction(mutationScope) || ts.isFunctionExpression(mutationScope)) ||
+      !inLaterStatement(access, mutationScope)
+    )
+      return true;
+  }
+  // A previous invocation or iteration may have reached a later mutation.
   if (scope && scope !== ts.findAncestor(origin, ts.isFunctionLike)) return true;
   return Boolean(
     ts.findAncestor(
