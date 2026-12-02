@@ -1,6 +1,7 @@
+import * as bundled from 'typescript';
 import { ts } from '../engine/compiler.js';
 import { initializerOf, propertyName } from '../schema/ts-helpers.js';
-import { ANGULAR_MODULES, importedName, walkSkippingFunctions } from './frontend-helpers.js';
+import { ANGULAR_MODULES, importedName, walkAll, walkSkippingFunctions } from './frontend-helpers.js';
 import { collectEdges, exportedConstEnums } from '../../maintainability/architecture/architecture.js';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
 import type { CallExpression, Expression, Node, SourceFile, StringLiteralLike } from 'typescript';
@@ -49,6 +50,31 @@ function isRuntimeExport(literal: StringLiteralLike, checker: CheckerAdapter): b
   });
 }
 
+function originalModuleLiterals(source: SourceFile): ReadonlyMap<number, StringLiteralLike> {
+  const literals = new Map<number, StringLiteralLike>();
+  walkAll(source, (node) => {
+    if (!ts.isStringLiteralLike(node)) return;
+    const parent = node.parent;
+    if (
+      ts.isImportDeclaration(parent) ||
+      ts.isExportDeclaration(parent) ||
+      ts.isExternalModuleReference(parent) ||
+      (ts.isCallExpression(parent) && parent.arguments[0] === node)
+    ) {
+      literals.set(node.getStart(source), node);
+    }
+  });
+  return literals;
+}
+
+function architectureInput(source: SourceFile): SourceFile {
+  // Architecture analysis walks bundled nodes. Resolve its specifiers with the active checker
+  // using the original, compiler-owned nodes instead of crossing the AST boundary.
+  return ts === bundled
+    ? source
+    : bundled.createSourceFile(source.fileName, source.text, bundled.ScriptTarget.Latest, true);
+}
+
 function runtimeDependencies({ program, checker }: PerformanceRuleContext) {
   const options = program.getCompilerOptions();
   const cached = new Map<SourceFile, readonly SourceFile[]>();
@@ -58,12 +84,16 @@ function runtimeDependencies({ program, checker }: PerformanceRuleContext) {
     if (existing) return existing;
     const targets = new Map<string, SourceFile>();
     const preserve = options.verbatimModuleSyntax || /\.[cm]?jsx?$/i.test(source.fileName);
+    const input = architectureInput(source);
+    const original = input === source ? undefined : originalModuleLiterals(source);
     const edges = collectEdges(
-      source,
+      input,
       source.fileName,
       (_specifier, _filename, literal) => {
-        if (!literal || (!preserve && !isRuntimeExport(literal, checker))) return;
-        const target = moduleSource(literal, checker);
+        if (!literal) return;
+        const active = original ? original.get(literal.getStart(input)) : literal;
+        if (!active || (!preserve && !isRuntimeExport(active, checker))) return;
+        const target = moduleSource(active, checker);
         if (target) targets.set(target.fileName, target);
         return target?.fileName;
       },
@@ -73,7 +103,7 @@ function runtimeDependencies({ program, checker }: PerformanceRuleContext) {
       const target = targets.get(to);
       if (!target) return [];
       if (constEnumNames?.length) {
-        const enums = constEnums.get(target) ?? exportedConstEnums(target);
+        const enums = constEnums.get(target) ?? exportedConstEnums(architectureInput(target));
         constEnums.set(target, enums);
         if (constEnumNames.every((name) => enums.includes(name))) return [];
       }
@@ -111,35 +141,21 @@ function walkInvokedCalls(source: SourceFile, checker: CheckerAdapter, visit: (c
   }
 }
 
-function importSource(node: Node, checker: CheckerAdapter): SourceFile | undefined {
-  let declaration: Node | undefined = checker.getSymbolAtLocation(node)?.declarations?.[0];
-  while (declaration && !ts.isSourceFile(declaration)) {
-    if (ts.isImportSpecifier(declaration) && declaration.isTypeOnly) return;
-    if (ts.isImportDeclaration(declaration)) {
-      if (!declaration.importClause?.isTypeOnly && ts.isStringLiteralLike(declaration.moduleSpecifier))
-        return moduleSource(declaration.moduleSpecifier, checker);
-      return;
-    }
-    declaration = declaration.parent;
-  }
-}
-
-// A single entry point can bootstrap several distinct applications using inline configs.
-// Follow the imports used by this configuration rather than the entire entry point.
-function inlineConfigSources(config: Node, checker: CheckerAdapter): SourceFile[] {
+// Shared config and routes modules can describe several apps. Follow only the value used by
+// this bootstrap, even when resolving an imported alias.
+function configSources(config: Node, checker: CheckerAdapter): SourceFile[] {
   const sources = new Set<SourceFile>();
   const visited = new Set<Node>();
   const pending = [config];
-  const file = config.getSourceFile();
   while (pending.length) {
     const node = pending.pop();
     if (!node || visited.has(node) || ts.isTypeNode(node)) continue;
     visited.add(node);
-    if (ts.isIdentifier(node)) {
-      const source = importSource(node, checker);
-      if (source) sources.add(source);
-      const value = source ? undefined : initializerOf(node, checker);
-      if (value?.getSourceFile() === file) pending.push(value);
+    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
+      const value = initializerOf(node, checker);
+      if (!value || value.getSourceFile().isDeclarationFile) continue;
+      if (ts.isClassDeclaration(value)) sources.add(value.getSourceFile());
+      else pending.push(value);
       continue;
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
@@ -182,11 +198,7 @@ function bootstrapModes(context: PerformanceRuleContext): ReadonlyMap<string, bo
       if (!root || !ts.isClassDeclaration(root)) return;
       const value = literalValue(config, checker);
       const roots = [root.getSourceFile()];
-      if (value) {
-        const configSource = value.getSourceFile();
-        if (configSource === source) roots.push(...inlineConfigSources(value, checker));
-        else roots.push(configSource);
-      }
+      if (value) roots.push(...configSources(value, checker));
       const zoneless = hasZonelessProvider(value, checker);
       for (const filename of reachableSources(roots, dependencies))
         modes.set(filename, zoneless && modes.get(filename) !== false);

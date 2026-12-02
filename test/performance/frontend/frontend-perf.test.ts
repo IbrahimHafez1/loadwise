@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import ts from 'typescript';
-import { createRuleContext, withProgram, requireContextualReason } from '../helpers.js';
+import { createRuleContext, lint, withProgram, requireContextualReason } from '../helpers.js';
 import { checkFrontendFile } from '../../../lib/performance/frontend/frontend-perf.js';
 import siteFixes from '../../../lib/performance/site-fixes/frontend-fixes.js';
 import type { Node } from 'typescript';
@@ -501,6 +501,73 @@ test('an inline Angular configuration does not acquire the other app’s imports
   assert.deepEqual(zonelessWarningLines(files, 'view.ts'), []);
   assert.deepEqual(zonelessWarningLines(files, 'zoneless-app.ts'), []);
   assert.deepEqual(zonelessWarningLines(files, 'zone-based-app.ts'), [2]);
+});
+
+test('shared Angular configuration and route modules belong to the selected bootstrap only', () => {
+  const files = {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'free-entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './free-app.js';
+      import { freeConfig } from './configs.js';
+      bootstrapApplication(App, freeConfig);
+    `,
+    'zone-entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideRouter } from '@angular/router';
+      import { App } from './zone-app.js';
+      import { zoneRoutes } from './routes.js';
+      bootstrapApplication(App, { providers: [provideRouter(zoneRoutes)] });
+    `,
+    'configs.ts': `
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { freeRoutes, zoneRoutes } from './routes.js';
+      export const freeConfig = { providers: [provideZonelessChangeDetection(), provideRouter(freeRoutes)] };
+      export const zoneConfig = { providers: [provideRouter(zoneRoutes)] };
+    `,
+    'routes.ts': `
+      export const freeRoutes = [{ path: 'free', loadComponent: () => import('./free-view.js') }];
+      export const zoneRoutes = [{ path: 'zone', loadComponent: () => import('./zone-view.js') }];
+    `,
+    'free-app.ts': angularComponentFile,
+    'zone-app.ts': angularComponentFile,
+    'free-view.ts': angularComponentFile,
+    'zone-view.ts': angularComponentFile,
+  };
+  assert.deepEqual(zonelessWarningLines(files, 'free-view.ts'), []);
+  assert.deepEqual(zonelessWarningLines(files, 'zone-view.ts'), [2]);
+  const imported = {
+    ...files,
+    'zone-entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './zone-app.js';
+      import { zoneConfig } from './configs.js';
+      bootstrapApplication(App, zoneConfig);
+    `,
+  };
+  assert.deepEqual(zonelessWarningLines(imported, 'free-view.ts'), []);
+  assert.deepEqual(zonelessWarningLines(imported, 'zone-view.ts'), [2]);
+});
+
+test('Angular runtime edges reach a component on the selected compiler engine', () => {
+  for (const zoneless of [false, true]) {
+    const result = lint(angularComponentFile, {
+      ...zonelessAngularPackages,
+      'entry.ts': `
+        import { bootstrapApplication } from '@angular/platform-browser';
+        import { provideZonelessChangeDetection } from '@angular/core';
+        import { App } from './app.js';
+        bootstrapApplication(App, { providers: [${zoneless ? 'provideZonelessChangeDetection()' : ''}] });
+      `,
+      'app.ts': `import './routes.js';\n${angularComponentFile}`,
+      'routes.ts': "export const routes = [{ path: 'view', loadComponent: () => import('./main.js') }];",
+    });
+    assert.deepEqual(
+      result.filter(({ ruleId }) => ruleId === zonelessRuleId).map(({ line }) => line),
+      zoneless ? [] : [2],
+    );
+  }
 });
 
 const ANGULAR_WITH_ENUM = {
