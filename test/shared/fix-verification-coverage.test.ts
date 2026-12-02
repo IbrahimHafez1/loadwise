@@ -43,7 +43,8 @@ const registered = [
   ...(await registeredRuleIds('maintainability/cli/site-fix.js')),
 ];
 // These runtime fixtures exercise the real CLI and explicit approval, beyond type-check and rescan.
-const cliVerified = ['unused-export', 'angular-subscribe-without-cleanup'];
+// Vue templates are verified through preview, explicit apply and markup rescan in the frontend CLI fixture.
+const cliVerified = ['unused-export', 'angular-subscribe-without-cleanup', 'vue-v-for-missing-key'];
 const verified = new Set([
   ...cliVerified,
   ...[

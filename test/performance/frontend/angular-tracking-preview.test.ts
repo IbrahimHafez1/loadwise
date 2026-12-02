@@ -68,3 +68,13 @@ test('Angular tracking avoids literal class member names and inline template ref
   assert.match(fix.edits[0].text, /trackBy: trackListItem4$/);
   assert.match(fix.edits[1].text, /trackListItem4\(_index: number, item: \{ readonly kind: string \}\)/);
 });
+
+test('Angular tracking defers list previews when encoded underscores can hide a local', () => {
+  const expression = 'let item of _items';
+  const loop = '<li *ngFor="let item of _items" [attr.id]="item.kind"></li>';
+  assert.ok(angularTrackingCandidate(loop, expression));
+  for (const entity of ['&lowbar;', '&UnderBar;']) {
+    const template = `<ng-container *ngIf="otherItems as ${entity}items">${loop}</ng-container>`;
+    assert.equal(angularTrackingCandidate(template, expression), undefined, template);
+  }
+});

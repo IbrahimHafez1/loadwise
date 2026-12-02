@@ -49,6 +49,8 @@ export interface MarkupElement {
    * Rules that compare elements in order cannot compare two that may exclude each other.
    */
   isConditional?: boolean;
+  /** An enclosing Vue element or this element has v-pre, so Vue does not compile its directives. */
+  vuePre?: boolean;
   /** The subtree can render a label whose target is not statically known. */
   mayContainLabels?: boolean;
   /** The direct and nested children, in source order. */
