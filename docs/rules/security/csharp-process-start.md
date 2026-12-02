@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`Process.Start` launches an external process.
+`Process.Start` launches an external process through a shell or with arguments or an executable that the checker cannot verify. The rule reviews both qualified and unqualified calls and skips a locally declared `Process` class in scope. An inline `ProcessStartInfo` with a literal non-shell executable, literal `ArgumentList` and `UseShellExecute = false` stays quiet.
 
 ## How to review or fix
 
