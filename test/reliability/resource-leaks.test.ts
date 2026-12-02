@@ -477,6 +477,90 @@ test('interval-not-cleared sees a clearInterval in a function or method written 
   assert.deepEqual(ruleIds(hoisted), []);
 });
 
+test('interval-not-cleared scopes this.timer clearance and unref to the owning class', () => {
+  const crossClass = lines(
+    'declare function poll(): void;',
+    'export class Poller {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start() { this.timer = setInterval(poll, 1000); }',
+    '}',
+    'export class Other {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  stop() { if (this.timer) clearInterval(this.timer); }',
+    '}',
+  );
+  const sameClass = lines(
+    'declare function poll(): void;',
+    'export class Poller {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start() { this.timer = setInterval(poll, 1000); }',
+    '  stop() { if (this.timer) clearInterval(this.timer); }',
+    '}',
+  );
+  const crossFindings = scan(crossClass);
+  assert.equal(crossFindings.length, 1);
+  assert.equal(crossFindings[0]?.ruleId, 'interval-not-cleared');
+  assert.equal(crossFindings[0]?.line, 4);
+  assert.equal(crossFindings[0]?.column, 26);
+  assert.deepEqual(ruleIds(sameClass), []);
+});
+
+test('interval-not-cleared resolves lexical this, inherited and static owners', () => {
+  const arrowInObject = lines(
+    'declare function poll(): void;',
+    'export class Poller {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  begin() { const actions = { run: () => { this.timer = setInterval(poll, 1000); } }; actions.run(); }',
+    '  stop() { if (this.timer) clearInterval(this.timer); }',
+    '}',
+  );
+  const inherited = lines(
+    'declare function poll(): void;',
+    'class Base {',
+    '  protected timer?: ReturnType<typeof setInterval>;',
+    '  stop() { if (this.timer) clearInterval(this.timer); }',
+    '}',
+    'export class Derived extends Base {',
+    '  begin() { this.timer = setInterval(poll, 1000); }',
+    '}',
+  );
+  const staticOwner = lines(
+    'declare function poll(): void;',
+    'export class Poller {',
+    '  static timer?: ReturnType<typeof setInterval>;',
+    '  static begin() { this.timer = setInterval(poll, 1000); }',
+    '  static stop() { if (Poller.timer) clearInterval(Poller.timer); }',
+    '}',
+  );
+  assert.deepEqual(ruleIds(arrowInObject), []);
+  assert.deepEqual(ruleIds(inherited), []);
+  assert.deepEqual(ruleIds(staticOwner), []);
+});
+
+test('interval-not-cleared matches object-method this with the object named receiver', () => {
+  const named = lines(
+    'declare function poll(): void;',
+    'const poller: { timer?: ReturnType<typeof setInterval>; begin(): void; stop(): void } = {',
+    '  begin() { this.timer = setInterval(poll, 1000); },',
+    '  stop() { if (poller.timer) clearInterval(poller.timer); },',
+    '};',
+  );
+  const separate = lines(
+    'declare function poll(): void;',
+    'const first: { timer?: ReturnType<typeof setInterval>; begin(): void } = {',
+    '  begin() { this.timer = setInterval(poll, 1000); },',
+    '};',
+    'const second: { timer?: ReturnType<typeof setInterval> } = {};',
+    'clearInterval(second.timer);',
+  );
+  assert.deepEqual(ruleIds(named), []);
+  const separateFindings = scan(separate);
+  assert.equal(separateFindings.length, 1);
+  assert.equal(separateFindings[0]?.ruleId, 'interval-not-cleared');
+  assert.equal(separateFindings[0]?.line, 3);
+  assert.equal(separateFindings[0]?.column, 26);
+});
+
 test('interval-not-cleared stays active for type-only framework imports', () => {
   const wholeTypeImport = lines(
     "import type { ReactNode } from 'react';",
