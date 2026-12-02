@@ -471,6 +471,10 @@ function optionRunnerImport(
 
 function nodeTestImportIdentity(binding: ts.Symbol, checker: ts.TypeChecker): 'node-test' | 'node-suite' | undefined {
   const declaration = binding.declarations?.[0];
+  if (declaration && (ts.isVariableDeclaration(declaration) || ts.isNamespaceImport(declaration))) {
+    const name = ts.getNameOfDeclaration(declaration);
+    if (name && namespaceRunnerModule(name, checker) === 'node:test') return 'node-test';
+  }
   const imported = declaration && optionRunnerImport(declaration, checker);
   if (imported?.moduleName !== 'node:test') return;
   const kind = optionRunnerExport(imported.moduleName, imported.exportName);

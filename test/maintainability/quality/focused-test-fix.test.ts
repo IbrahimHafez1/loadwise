@@ -77,29 +77,29 @@ test('only the direct modifier on a proven Vitest registration receives an edit'
   );
 });
 
-for (const mutation of [
-  "test.only = () => 'stub';",
-  "it.only = () => 'stub';",
-  "const alias = it; alias.only = () => 'stub';",
-  "test['only'] = () => 'stub';",
-  "test.describe = () => 'replacement';",
-  'delete test.only;',
-  "Object.defineProperty(test, 'only', { value: () => 'stub' });",
-  "const alias = test; alias.only = () => 'stub';",
-  "const alias = test; const copy = alias; copy['only'] = () => 'stub';",
-  "let alias = test; alias.only = () => 'stub';",
-  "function configure(runner) { runner.only = () => 'stub'; } configure(test);",
-  "const holder = { test }; holder.test.only = () => 'stub';",
-  "const holder = { runner: test }; holder.runner.only = () => 'stub';",
-  "const holder = {}; holder.runner = test; holder.runner.only = () => 'stub';",
-]) {
+for (const [mutation, suiteFixable] of [
+  ["test.only = () => 'stub';", true],
+  ["it.only = () => 'stub';", true],
+  ["const alias = it; alias.only = () => 'stub';", true],
+  ["test['only'] = () => 'stub';", true],
+  ["test.describe = () => 'replacement';", true],
+  ['delete test.only;', true],
+  ["Object.defineProperty(test, 'only', { value: () => 'stub' });", false],
+  ["const alias = test; alias.only = () => 'stub';", true],
+  ["const alias = test; const copy = alias; copy['only'] = () => 'stub';", true],
+  ["let alias = test; alias.only = () => 'stub';", false],
+  ["function configure(runner) { runner.only = () => 'stub'; } configure(test);", false],
+  ["const holder = { test }; holder.test.only = () => 'stub';", false],
+  ["const holder = { runner: test }; holder.runner.only = () => 'stub';", false],
+  ["const holder = {}; holder.runner = test; holder.runner.only = () => 'stub';", false],
+] as const) {
   test(`overwritten Node registration modifiers remain manual after ${mutation}`, (context) => {
     const name = 'custom-runner.test.cjs';
     const source = [
       "const { test, it, describe } = require('node:test');",
       mutation,
       "test.only('custom', () => {});",
-      "describe.only('unchanged runner', () => {});",
+      "describe.only('suite runner', () => {});",
     ].join('\n');
     const root = tempProject(context, { [name]: source });
     const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
@@ -109,7 +109,7 @@ for (const mutation of [
       findings.map(({ line, fix }) => [line, Boolean(fix)]),
       [
         [3, false],
-        [4, true],
+        [4, suiteFixable],
       ],
     );
     const customFinding = findings.filter(({ line }) => line === 3);
@@ -122,6 +122,7 @@ for (const mutation of [
   "test.describe.only = () => 'stub';",
   "test['suite']['only'] = () => 'stub';",
   "const alias = test.describe; alias.only = () => 'stub';",
+  "function configure(runner) { runner.only = () => 'stub'; } configure(test.describe);",
 ]) {
   test(`a selected Node suite runner keeps its finding manual after ${mutation}`, (context) => {
     const name = 'custom-suite-runner.test.cjs';
@@ -150,11 +151,14 @@ for (const mutation of [
 test('harmless aliases and writes to shadowed aliases preserve the focused-test edit', (context) => {
   const name = 'alias-control.test.cjs';
   const source = [
-    "const { test } = require('node:test');",
+    "const { test, describe } = require('node:test');",
     'const alias = test;',
+    'const selfAlias = alias.it;',
     "alias('ordinary', () => {});",
+    "selfAlias('ordinary alias', () => {});",
     '{ const alias = {}; alias.only = () => {}; }',
     "test.only('focused', () => {});",
+    "describe.only('focused suite', () => {});",
   ].join('\n');
   const root = tempProject(context, { [name]: source });
   const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
@@ -162,9 +166,54 @@ test('harmless aliases and writes to shadowed aliases preserve the focused-test 
   attachSiteFixes(findings, root, { comments: false });
   assert.deepEqual(
     findings.map(({ line, fix }) => [line, Boolean(fix)]),
-    [[5, true]],
+    [
+      [7, true],
+      [8, true],
+    ],
   );
 });
+
+for (const [description, name, imports, exposed] of [
+  ['named test export', 'escaped-runner.test.cjs', "const { test, describe, suite } = require('node:test');", 'test'],
+  [
+    'CommonJS module',
+    'escaped-runner.test.cjs',
+    "const runner = require('node:test'); const { test, describe, suite } = require('node:test');",
+    'runner',
+  ],
+  [
+    'ES module namespace',
+    'escaped-runner.test.mjs',
+    "import * as runner from 'node:test'; import { test, describe, suite } from 'node:test';",
+    'runner',
+  ],
+]) {
+  test(`passing the ${description} exposes both runners even after a direct test mutation`, (context) => {
+    const source = [
+      imports,
+      "test.only = () => 'stub';",
+      `const alias = ${exposed};`,
+      "function configure(runner) { runner.describe.only = () => 'stub'; }",
+      'configure(alias);',
+      "test.only('custom test', () => {});",
+      "describe.only('custom suite', () => {});",
+      "suite.only('same suite', () => {});",
+    ].join('\n');
+    const root = tempProject(context, { [name]: source });
+    const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
+    const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+    attachSiteFixes(findings, root, { comments: false });
+    assert.deepEqual(
+      findings.map(({ line, fix }) => [line, Boolean(fix)]),
+      [
+        [6, false],
+        [7, false],
+        [8, false],
+      ],
+    );
+    assert.equal(applyBulkFixes(findings, root, { verifyTypes: false }).changedFiles, 0);
+  });
+}
 
 for (const escape of ['export const runner = test;', 'const runner = test; export { runner as sharedRunner };']) {
   test(`a published Node alias keeps the focused-test finding manual after ${escape}`, (context) => {
@@ -173,7 +222,7 @@ for (const escape of ['export const runner = test;', 'const runner = test; expor
       "import { test, describe } from 'node:test';",
       escape,
       "test.only('shared runner', () => {});",
-      "describe.only('unshared runner', () => {});",
+      "describe.only('shared suite runner', () => {});",
     ].join('\n');
     const root = tempProject(context, { [name]: source });
     const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
@@ -183,7 +232,7 @@ for (const escape of ['export const runner = test;', 'const runner = test; expor
       findings.map(({ line, fix }) => [line, Boolean(fix)]),
       [
         [3, false],
-        [4, true],
+        [4, false],
       ],
     );
   });

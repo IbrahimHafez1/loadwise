@@ -5,6 +5,7 @@ import { originalProgram } from './isolated-program.js';
 import type { SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 
 type RunnerIdentity = ts.Symbol | 'node-test' | 'node-suite';
+type RunnerReference = RunnerIdentity | 'node-test-object';
 
 const escapedBindings = new WeakMap<ts.SourceFile, ReadonlySet<RunnerIdentity>>();
 const registrationMembers = new Set([
@@ -47,37 +48,53 @@ function memberName(node: ts.Node): string | undefined {
     return node.argumentExpression.text;
 }
 
-function runnerIdentity(node: ts.Node, checker: ts.TypeChecker): RunnerIdentity | undefined {
+function earlierConstInitializer(binding: ts.Symbol, checker: ts.TypeChecker): ts.Expression | undefined {
+  const declaration = binding.valueDeclaration;
+  if (
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    !declaration.initializer ||
+    !ts.isVariableDeclarationList(declaration.parent) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const origin = referenceBinding(declaration.initializer, checker)?.declarations?.[0];
+  // Earlier declarations keep this proof local, and each step in a chain moves backward.
+  if (origin && origin.getSourceFile() === declaration.getSourceFile() && origin.pos < declaration.pos)
+    return declaration.initializer;
+}
+
+function runnerReference(node: ts.Node, checker: ts.TypeChecker): RunnerReference | undefined {
   let reference = ts.skipOuterExpressions(node);
   let selectsSuite = false;
+  let wholeObject = true;
   while (true) {
     if (ts.isPropertyAccessExpression(reference) || ts.isElementAccessExpression(reference)) {
       const name = memberName(reference);
       // test.test and test.it are self-aliases. Otherwise the member closest to the runner determines its kind.
-      if (name !== 'test' && name !== 'it') selectsSuite = name === 'describe' || name === 'suite';
+      if (name !== 'test' && name !== 'it') {
+        selectsSuite = name === 'describe' || name === 'suite';
+        wholeObject = false;
+      }
       reference = ts.skipOuterExpressions(reference.expression);
       continue;
     }
     const binding = referenceBinding(reference, checker);
     if (!binding) return;
-    const declaration = binding.valueDeclaration;
-    if (
-      declaration &&
-      ts.isVariableDeclaration(declaration) &&
-      declaration.initializer &&
-      ts.isVariableDeclarationList(declaration.parent) &&
-      declaration.parent.flags & ts.NodeFlags.Const
-    ) {
-      const origin = referenceBinding(declaration.initializer, checker)?.declarations?.[0];
-      // Earlier declarations keep this proof local, and each step in a chain moves backward.
-      if (origin && origin.getSourceFile() === declaration.getSourceFile() && origin.pos < declaration.pos) {
-        reference = ts.skipOuterExpressions(declaration.initializer);
-        continue;
-      }
+    const initializer = earlierConstInitializer(binding, checker);
+    if (initializer) {
+      reference = ts.skipOuterExpressions(initializer);
+      continue;
     }
     const identity = nodeTestImportIdentity(binding, checker) ?? binding;
-    return identity === 'node-test' && selectsSuite ? 'node-suite' : identity;
+    if (identity !== 'node-test') return identity;
+    if (selectsSuite) return 'node-suite';
+    return wholeObject ? 'node-test-object' : identity;
   }
+}
+
+function runnerIdentity(reference: RunnerReference): RunnerIdentity {
+  return reference === 'node-test-object' ? 'node-test' : reference;
 }
 
 function isRegistrationMember(node: ts.Node): boolean {
@@ -93,7 +110,7 @@ function registrationReference(node: ts.Node): ts.Node {
   return node;
 }
 
-function isTrackedUse(node: ts.Identifier, use: ts.Node, identity: RunnerIdentity, checker: ts.TypeChecker): boolean {
+function isTrackedUse(node: ts.Identifier, use: ts.Node, runner: RunnerReference, checker: ts.TypeChecker): boolean {
   const declaration = checker.getSymbolAtLocation(node)?.declarations?.find((site) => site === node.parent);
   if (ts.isExportSpecifier(node.parent)) return false;
   if (!ts.isShorthandPropertyAssignment(node.parent) && ts.getNameOfDeclaration(declaration) === node)
@@ -105,15 +122,16 @@ function isTrackedUse(node: ts.Identifier, use: ts.Node, identity: RunnerIdentit
     ts.isVariableDeclaration(parent) &&
     !isDirectExport(parent) &&
     parent.initializer === use &&
-    ts.skipOuterExpressions(use) === node &&
-    runnerIdentity(parent.name, checker) === identity
+    (ts.skipOuterExpressions(use) === node || runner === 'node-test-object') &&
+    runnerReference(parent.name, checker) === runner
   );
 }
 
 function runnerEscapes(receiver: ts.Expression, sourceFile: ts.SourceFile): boolean {
   const checker = originalProgram(sourceFile).getTypeChecker();
-  const identity = runnerIdentity(receiver, checker);
-  if (!identity) return true;
+  const reference = runnerReference(receiver, checker);
+  if (!reference) return true;
+  const identity = runnerIdentity(reference);
   let escaped = escapedBindings.get(sourceFile);
   if (!escaped) {
     const escapes = new Set<RunnerIdentity>();
@@ -127,9 +145,11 @@ function runnerEscapes(receiver: ts.Expression, sourceFile: ts.SourceFile): bool
         changesMember && (ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member))
           ? member.expression
           : use;
-      const usedIdentity = runnerIdentity(target, checker);
-      if (usedIdentity && !escapes.has(usedIdentity) && !isTrackedUse(node, use, usedIdentity, checker))
-        escapes.add(usedIdentity);
+      const runner = runnerReference(target, checker);
+      if (!runner || isTrackedUse(node, use, runner, checker)) return;
+      escapes.add(runnerIdentity(runner));
+      // Passing the callable test object also exposes its shared describe and suite properties.
+      if (runner === 'node-test-object' && !changesMember) escapes.add('node-suite');
     });
     escapedBindings.set(sourceFile, escapes);
     escaped = escapes;
