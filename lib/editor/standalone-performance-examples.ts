@@ -343,6 +343,11 @@ const standaloneExamples: Record<string, FixExample> = {
     'ALTER TABLE users ADD CONSTRAINT users_email_nn CHECK (email IS NOT NULL) NOT VALID;\nALTER TABLE users VALIDATE CONSTRAINT users_email_nn;\nALTER TABLE users ALTER COLUMN email SET NOT NULL;',
     'On PostgreSQL 12 and later the validated CHECK lets SET NOT NULL skip its scan. Drop the CHECK afterwards.',
   ),
+  'migration-table-access-exclusive-lock': sqlExample(
+    'LOCK TABLE orders;',
+    'LOCK TABLE orders IN SHARE ROW EXCLUSIVE MODE;',
+    'Use SHARE ROW EXCLUSIVE when the migration needs to block concurrent writes while allowing ordinary reads.',
+  ),
   'migration-table-rewrite-command': sqlExample(
     'VACUUM FULL orders;',
     'VACUUM orders; -- or pg_repack for an online rewrite',

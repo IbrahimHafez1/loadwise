@@ -298,7 +298,10 @@ test('an invalid opted-in project policy retires diagnostics and their watcher u
   client.notify('textDocument/didSave', { textDocument: { uri } });
   await until(() => !isRunning(watcher), 'the stale watcher to stop');
   await until(() => client.diagnostics.get(uri)?.length === 0, 'the stale diagnostics to clear');
-  assert.ok(client.logs().some((line) => line.includes(policy)));
+  await until(
+    () => client.logs().some((line) => line.includes(policy) && line.includes('Invalid JSON')),
+    'the invalid policy warning',
+  );
 
   fs.writeFileSync(path.join(workspace.root, policy), '{"checkers":["sec"]}');
   client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, policy), type: 2 }] });

@@ -3,10 +3,74 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { packagePath } from '../../lib/shared/package-root.js';
+import type { Finding } from '../../lib/shared/types.js';
 
-const manifestUrl = new URL('manifest.json', import.meta.url);
-const cliPath = fileURLToPath(new URL('../../dist/bin/loadwise.js', import.meta.url));
+type Checker = 'perf' | 'rel';
+type Engine = 'js' | 'native';
+
+interface ReviewCheck {
+  rule: string;
+  line: number;
+  anchor: string;
+  expected: number;
+  baseline?: number;
+  purpose?: string;
+  reason: string;
+  checker?: Checker;
+  engines?: Engine[];
+}
+
+interface Entry {
+  repository: string;
+  commit: string;
+  path: string;
+  file: string;
+  sha256: string;
+  checks?: ReviewCheck[];
+  coverage?: 'packaging' | 'flow';
+}
+
+interface CheckerReport {
+  engine: Engine;
+  scannedFiles: number;
+  findings: Finding[];
+  skippedFiles?: { file: string; reason: string }[];
+}
+
+interface ScanResult {
+  data?: CheckerReport;
+  status: number;
+  stderr: string;
+}
+
+interface CheckGroup {
+  checker: Checker;
+  engine: Engine;
+  checks: { entry: Entry; check: ReviewCheck }[];
+}
+
+type Coverage =
+  | {
+      repository: string;
+      commit: string;
+      path: string;
+      coverage: 'flow-scanned' | 'flow-skipped' | 'packaging-verified';
+      checker?: Checker;
+      engine?: Engine;
+    }
+  | {
+      checker: Checker;
+      engine: Engine;
+      coverage: 'incomplete';
+      expectedFiles: string[];
+      scannedFiles: number;
+      skippedFiles: NonNullable<CheckerReport['skippedFiles']>;
+      reason: string;
+    };
+
+const manifestPath = packagePath('bench/holdout/manifest.json');
+const cliPath = packagePath('dist/bin/loadwise.js');
 const workRoot = join(tmpdir(), 'AI-Work');
 const cacheRoot = join(workRoot, 'loadwise-heldout-upstream');
 const allowedOptions = new Set(['--fetch', '--ci', '--strict', '--json']);
@@ -15,22 +79,23 @@ const fetchTimeoutMs = 10_000;
 const scanTimeoutMs = 30_000;
 const maxFetchAttempts = 3;
 
-function verifyHash(bytes, entry) {
+function verifyHash(bytes: Buffer, entry: Entry) {
   if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256) {
     throw new Error(`Digest mismatch for ${entry.repository}/${entry.path} at ${entry.commit}`);
   }
 }
 
-async function download(entry) {
+async function download(entry: Entry): Promise<Buffer> {
   const url = new URL(`/${entry.repository}/${entry.commit}/${entry.path}`, 'https://raw.githubusercontent.com');
-  let failure;
+  let failure: unknown;
   for (let attempt = 0; attempt < maxFetchAttempts; attempt++) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(fetchTimeoutMs), redirect: 'error' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       if (Number(response.headers.get('content-length')) > maxFileBytes)
         throw new Error('Source exceeds the byte limit');
-      const chunks = [];
+      if (!response.body) throw new Error('Source response body is missing');
+      const chunks: Uint8Array[] = [];
       let receivedBytes = 0;
       for await (const chunk of response.body) {
         receivedBytes += chunk.byteLength;
@@ -42,17 +107,18 @@ async function download(entry) {
       failure = error;
     }
   }
-  throw new Error(`Unable to fetch ${entry.repository}/${entry.path} at ${entry.commit}: ${failure.message}`);
+  const detail = failure instanceof Error ? failure.message : String(failure);
+  throw new Error(`Unable to fetch ${entry.repository}/${entry.path} at ${entry.commit}: ${detail}`);
 }
 
-async function loadEvidence(entry, useNetwork, cacheDirectory) {
+async function loadEvidence(entry: Entry, useNetwork: boolean, cacheDirectory: string) {
   if (!/^[\w][\w.-]*$/.test(entry.file)) throw new Error(`Invalid cache filename: ${entry.file}`);
   const filePath = join(cacheDirectory, entry.file);
   let bytes;
   try {
     bytes = await readFile(filePath);
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
     if (!useNetwork) {
       throw new Error(
         `Missing cached ${entry.file}. Run npm run bench:holdout -- --fetch to hydrate the pinned files.`,
@@ -75,8 +141,8 @@ async function loadEvidence(entry, useNetwork, cacheDirectory) {
   return { bytes, lines };
 }
 
-function scan(files, scanDirectory) {
-  const result = spawnSync(process.execPath, [cliPath, 'perf', ...files, '--engine', 'js', '--json'], {
+function scan(files: string[], scanDirectory: string, checker: Checker = 'perf', engine: Engine = 'js'): ScanResult {
+  const result = spawnSync(process.execPath, [cliPath, checker, ...files, '--engine', engine, '--json'], {
     cwd: scanDirectory,
     env: { ...process.env, LOADWISE_CRASH_REPORTS: '0', LOADWISE_SENTRY_DSN: '', LOADWISE_NO_CACHE: '1' },
     encoding: 'utf8',
@@ -84,25 +150,28 @@ function scan(files, scanDirectory) {
     timeout: scanTimeoutMs,
     windowsHide: true,
   });
-  if (result.error) throw result.error;
-  if (![0, 1, 2].includes(result.status)) throw new Error(`Scanner exited with status ${result.status}`);
-  let data;
+  if (result.error) return { status: 2, stderr: result.error.message };
+  if (result.status !== 0 && result.status !== 1 && result.status !== 2)
+    return { status: 2, stderr: `Scanner exited with status ${result.status}` };
+  let data: CheckerReport | null;
   try {
     data = JSON.parse(result.stdout);
   } catch {
-    throw new Error(
-      `Scanner could not produce JSON. Build Loadwise before running the holdout. ${result.stderr.trim()}`,
-    );
+    return {
+      status: 2,
+      stderr: `Scanner could not produce JSON. Build Loadwise before running the holdout. ${result.stderr.trim()}`,
+    };
   }
-  if (data.engine !== 'js' || !Array.isArray(data.findings)) {
-    throw new Error('Expected a JavaScript-engine performance report');
+  if (data?.engine !== engine || !Array.isArray(data.findings)) {
+    return { status: 2, stderr: result.stderr.trim() || `Expected a ${checker}/${engine} report` };
   }
   return { data, status: result.status, stderr: result.stderr };
 }
 
-function resultFor(entry, check, findings) {
+function resultFor(entry: Entry, check: ReviewCheck, { checker, engine }: CheckGroup, findings: Finding[]) {
   const matching = findings.filter(
     (finding) =>
+      typeof finding.file === 'string' &&
       basename(finding.file) === entry.file &&
       finding.ruleId === check.rule &&
       finding.line === check.line &&
@@ -114,6 +183,8 @@ function resultFor(entry, check, findings) {
     repository: entry.repository,
     commit: entry.commit,
     path: entry.path,
+    checker,
+    engine,
     rule: check.rule,
     purpose: check.purpose ?? 'holdout',
     line: check.line,
@@ -125,13 +196,13 @@ function resultFor(entry, check, findings) {
   };
 }
 
-function flowCoverage(entry, lines, scanDirectory) {
+function flowCoverage(entry: Entry, lines: string[], scanDirectory: string): Coverage {
   const { data, status, stderr } = scan([entry.file], scanDirectory);
   const isFlowSource = lines.some((line) => line.includes('@flow'));
-  const scanned = status !== 2 && data.scannedFiles === 1 && !data.skippedFiles?.length;
+  const scanned = status !== 2 && data?.scannedFiles === 1 && !data.skippedFiles?.length;
   const explicitlySkipped =
     status === 2 &&
-    data.scannedFiles === 0 &&
+    data?.scannedFiles === 0 &&
     data.skippedFiles?.length === 1 &&
     basename(data.skippedFiles[0].file) === entry.file &&
     stderr.includes('Flow syntax is not supported');
@@ -142,14 +213,41 @@ function flowCoverage(entry, lines, scanDirectory) {
     repository: entry.repository,
     commit: entry.commit,
     path: entry.path,
+    checker: 'perf',
+    engine: 'js',
     coverage: scanned ? 'flow-scanned' : 'flow-skipped',
   };
 }
 
-async function collectChecks(manifest, useNetwork, cacheDirectory, scanDirectory) {
+function groupChecks(entries: Entry[]) {
+  const groups = new Map<string, CheckGroup>();
+  for (const entry of entries) {
+    if (!entry.checks?.length) throw new Error(`Missing reviewed checks for ${entry.repository}/${entry.path}`);
+    for (const check of entry.checks) {
+      const checker = check.checker ?? 'perf';
+      const engines = check.engines ?? ['js' as const];
+      if (
+        !['perf', 'rel'].includes(checker) ||
+        !engines.length ||
+        engines.some((engine) => !['js', 'native'].includes(engine))
+      ) {
+        throw new Error(`Unsupported checker or engine for ${entry.repository}/${entry.path} ${check.rule}`);
+      }
+      for (const engine of new Set(engines)) {
+        const key = `${checker}/${engine}`;
+        const group = groups.get(key) ?? { checker, engine, checks: [] };
+        group.checks.push({ entry, check });
+        groups.set(key, group);
+      }
+    }
+  }
+  return groups.values();
+}
+
+async function collectChecks(manifest: Entry[], useNetwork: boolean, cacheDirectory: string, scanDirectory: string) {
   const diagnostics = [];
-  const coverage = [];
-  const sourceEntries = [];
+  const coverage: Coverage[] = [];
+  const sourceEntries: Entry[] = [];
   for (const entry of manifest) {
     const { bytes, lines } = await loadEvidence(entry, useNetwork, cacheDirectory);
     if (entry.coverage === 'packaging') {
@@ -173,26 +271,34 @@ async function collectChecks(manifest, useNetwork, cacheDirectory, scanDirectory
     }
   }
 
-  const { data, status } = scan(
-    sourceEntries.map((entry) => entry.file),
-    scanDirectory,
-  );
-  if (status === 2 || data.scannedFiles !== sourceEntries.length || data.skippedFiles?.length) {
-    throw new Error(`Expected ${sourceEntries.length} source files. Scanner checked ${data.scannedFiles ?? 0}.`);
-  }
-  for (const entry of sourceEntries) {
-    for (const check of entry.checks) diagnostics.push(resultFor(entry, check, data.findings));
+  for (const group of groupChecks(sourceEntries)) {
+    const { checker, engine, checks } = group;
+    const expectedFiles = new Set(checks.map(({ entry }) => entry.file));
+    const { data, status, stderr } = scan([...expectedFiles], scanDirectory, checker, engine);
+    if (status === 2 || data?.scannedFiles !== expectedFiles.size || data?.skippedFiles?.length) {
+      coverage.push({
+        checker,
+        engine,
+        coverage: 'incomplete',
+        expectedFiles: [...expectedFiles],
+        scannedFiles: data?.scannedFiles ?? 0,
+        skippedFiles: data?.skippedFiles ?? [],
+        reason: stderr.trim() || `Scanner checked ${data?.scannedFiles ?? 0}/${expectedFiles.size} source files.`,
+      });
+      continue;
+    }
+    for (const { entry, check } of checks) diagnostics.push(resultFor(entry, check, group, data.findings));
   }
 
   return { repositories: new Set(manifest.map((entry) => entry.repository)).size, diagnostics, coverage };
 }
 
-async function main(args) {
+async function main(args: string[]) {
   if (args.some((option) => !allowedOptions.has(option))) {
     throw new Error('Usage: npm run bench:holdout -- [--fetch] [--ci | --strict] [--json]');
   }
-  const manifestBytes = await readFile(manifestUrl);
-  const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  const manifestBytes = await readFile(manifestPath);
+  const manifest: Entry[] = JSON.parse(manifestBytes.toString('utf8'));
   const cacheDirectory = join(cacheRoot, createHash('sha256').update(manifestBytes).digest('hex'));
   const scanDirectory = await mkdtemp(join(tmpdir(), 'loadwise-holdout-scan-'));
   let json;
@@ -207,10 +313,13 @@ async function main(args) {
   } else {
     for (const entry of diagnostics) {
       console.log(
-        `${entry.verdict} ${entry.repository}/${entry.path}:${entry.line} ${entry.rule} (${entry.observed} observed, ${entry.expected} expected)`,
+        `${entry.verdict} [${entry.checker}/${entry.engine}] ${entry.repository}/${entry.path}:${entry.line} ${entry.rule} (${entry.observed} observed, ${entry.expected} expected)`,
       );
     }
-    for (const entry of coverage) console.log(`${entry.coverage} ${entry.repository}/${entry.path}`);
+    for (const entry of coverage) {
+      if (entry.coverage === 'incomplete') console.log(`incomplete [${entry.checker}/${entry.engine}] ${entry.reason}`);
+      else console.log(`${entry.coverage} ${entry.repository}/${entry.path}`);
+    }
     console.log(
       `${json.repositories} repositories, ${diagnostics.length} diagnostic checks, ${coverage.length} coverage controls`,
     );
@@ -218,10 +327,11 @@ async function main(args) {
 
   const mismatch = diagnostics.some((entry) => entry.verdict === 'new-mismatch');
   const strictGap = args.includes('--strict') && diagnostics.some((entry) => entry.verdict === 'known-gap');
-  if ((args.includes('--ci') || args.includes('--strict')) && (mismatch || strictGap)) process.exitCode = 1;
+  if (coverage.some((entry) => entry.coverage === 'incomplete')) process.exitCode = 2;
+  else if ((args.includes('--ci') || args.includes('--strict')) && (mismatch || strictGap)) process.exitCode = 1;
 }
 
 main(process.argv.slice(2)).catch((error) => {
-  console.error(error.message);
+  console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 2;
 });
