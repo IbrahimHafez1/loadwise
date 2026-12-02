@@ -320,6 +320,7 @@ function isSafeLiteralValue(expression: Expression): boolean {
 function isSafeLiteralHandler(argument: Expression | undefined): boolean {
   const fn = argument && unwrapExpression(argument);
   if (!fn || (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn))) return false;
+  if (fn.parameters.length > 0) return false;
   if (fn.asteriskToken || fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return false;
   if (!ts.isBlock(fn.body)) return isSafeLiteralValue(fn.body);
   return fn.body.statements.every(

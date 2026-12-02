@@ -216,7 +216,15 @@ test('skips Promise.allSettled on safe iterables and native two-arg then with li
     "test('allSettled call arg', async () => { const child = spawn('node'); await Promise.allSettled([ready()]); child.kill(); });",
     "test('shadowed Promise', async () => { const Promise = { allSettled: async (x: unknown[]) => x }; const child = spawn('node'); const p = ready(); await Promise.allSettled([p]); child.kill(); });",
     "test('custom thenable', async () => { const custom = { then(a: () => number, b: () => number) { return a() + b(); } }; const child = spawn('node'); await custom.then(() => 1, () => 0); child.kill(); });",
-    "test('throwing then handler', async () => { const child = spawn('node'); await ready().then(() => { throw new Error('boom'); }, () => 0); child.kill(); });",
+    "test('throwing then handler', async () => { const child = spawn('node'); await Promise.resolve().then(() => { throw new Error('boom'); }, () => 0); child.kill(); });",
+    "test('throwing parameter initializer', async () => { const child = spawn('node'); await Promise.resolve().then((value = fail()) => 1, () => 0); child.kill(); });",
   ];
-  for (const source of unsafe) assert.equal(findings(spawnImport + source).length, 1, source);
+  for (const source of unsafe) {
+    const full = spawnImport + source;
+    assert.deepEqual(
+      findings(full).map(({ line, column }) => [line, column]),
+      [[2, full.split('\n')[1].lastIndexOf('child.kill()') + 1]],
+      source,
+    );
+  }
 });
