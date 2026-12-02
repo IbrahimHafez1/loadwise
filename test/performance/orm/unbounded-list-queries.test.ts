@@ -220,6 +220,25 @@ declare const UserModel: Model<{ id: number }>;
   assert.deepEqual(findingsOf('UserModel.find().session(tx).collation({ locale: "en" }).limit(50).exec()'), []);
   assert.deepEqual(findingsOf("UserModel.find().where({ _id: '507f1f77bcf86cd799439011' }).exec()"), []);
   assert.deepEqual(findingsOf('UserModel.find().setOptions({ limit: 50 }).exec()'), []);
+  assert.deepEqual(
+    findingsOf(
+      "UserModel.find().where({ _id: { $in: ['507f1f77bcf86cd799439011', '507f1f77bcf86cd799439012'] } }).exec()",
+    ),
+    [],
+  );
+  const uncappedList = lint(
+    `${mongooseHeader}@Controller() export class Users {
+  @Get('all') all(@Body() body: { ids: string[] }) {
+    return UserModel.find().where({ _id: { $in: body.ids } }).exec();
+  }
+}`.replace('Controller, Get', 'Controller, Get, Body'),
+    {
+      ...mongooseFiles,
+      'node_modules/@nestjs/common/index.d.ts': `${files['node_modules/@nestjs/common/index.d.ts']}
+    export declare function Body(): ParameterDecorator;`,
+    },
+  ).filter((finding: Finding) => finding.ruleId === RULE_ID);
+  assert.equal(uncappedList.length, 1);
   assert.equal(findingsOf('UserModel.find().where({ active: true }).exec()').length, 1);
   assert.equal(findingsOf('UserModel.find().setOptions({ lean: true }).exec()').length, 1);
 

@@ -250,6 +250,7 @@ const mongooseList: ListRecogniser = (call, access, context) => {
   const [filter, , options] = call.arguments;
   if (!lacksLimit(options, 'limit') || pinsDocumentId(filter)) return;
   let top = call;
+  let chainedIdList: Expression | undefined;
   while (
     ts.isPropertyAccessExpression(top.parent) &&
     top.parent.expression === top &&
@@ -261,10 +262,11 @@ const mongooseList: ListRecogniser = (call, access, context) => {
     if (step === 'limit') return;
     // Bounds supplied through chained modifiers: `.where({ _id })` and `.setOptions({ limit })`.
     if (step === 'where' && pinsDocumentId(stepArgument)) return;
+    if (step === 'where') chainedIdList ??= idListOf(stepArgument, undefined);
     if (step === 'setOptions' && !lacksLimit(stepArgument, 'limit')) return;
     top = top.parent.parent;
   }
-  return { label: 'find()', top, reportNode: access.name, idList: idListOf(filter, undefined) };
+  return { label: 'find()', top, reportNode: access.name, idList: idListOf(filter, undefined) ?? chainedIdList };
 };
 
 function chainSteps(expression: Expression): BuilderChain {
