@@ -82,6 +82,7 @@ for (const mutation of [
   "it.only = () => 'stub';",
   "const alias = it; alias.only = () => 'stub';",
   "test['only'] = () => 'stub';",
+  "test.describe = () => 'replacement';",
   'delete test.only;',
   "Object.defineProperty(test, 'only', { value: () => 'stub' });",
   "const alias = test; alias.only = () => 'stub';",
@@ -114,6 +115,35 @@ for (const mutation of [
     const customFinding = findings.filter(({ line }) => line === 3);
     assert.equal(applyBulkFixes(customFinding, root, { verifyTypes: false }).changedFiles, 0);
     assert.equal(fs.readFileSync(path.join(root, name), 'utf8'), source);
+  });
+}
+
+for (const mutation of [
+  "test.describe.only = () => 'stub';",
+  "test['suite']['only'] = () => 'stub';",
+  "const alias = test.describe; alias.only = () => 'stub';",
+]) {
+  test(`a selected Node suite runner keeps its finding manual after ${mutation}`, (context) => {
+    const name = 'custom-suite-runner.test.cjs';
+    const source = [
+      "const { test, describe, suite } = require('node:test');",
+      mutation,
+      "describe.only('custom suite', () => {});",
+      "suite.only('same suite runner', () => {});",
+      "test.only('unchanged test runner', () => {});",
+    ].join('\n');
+    const root = tempProject(context, { [name]: source });
+    const parsed = ts.createSourceFile(path.join(root, name), source, ts.ScriptTarget.Latest, true);
+    const findings = checkTypeSafetyHygiene(parsed, name).filter(({ ruleId }) => ruleId === 'focused-test-committed');
+    attachSiteFixes(findings, root, { comments: false });
+    assert.deepEqual(
+      findings.map(({ line, fix }) => [line, Boolean(fix)]),
+      [
+        [3, false],
+        [4, false],
+        [5, true],
+      ],
+    );
   });
 }
 
