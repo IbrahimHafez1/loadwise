@@ -141,12 +141,16 @@ function isMongoGroupSerialization(node: Node, value: Expression): boolean {
 }
 
 function hasConversionComment(node: Node): boolean {
-  const statement = ts.findAncestor(node, ts.isStatement);
+  const statement = ts.findAncestor(node, (ancestor) =>
+    ts.isFunctionLike(ancestor) ? 'quit' : ts.isStatement(ancestor),
+  );
   if (!statement) return false;
-  const source = node.getSourceFile();
-  const leading = source.text.slice(statement.pos, statement.getStart(source));
-  return /\bJSON(?:\.parse)?\s+(?:is\s+)?(?:needed|required)\b|\b(?:serialize|normalize|convert)\b[^\n]*(?:BSON|ObjectId)\b/i.test(
-    leading,
+  const text = node.getSourceFile().text;
+  const conversion =
+    /^[ \t]*(?:\/\/|\/\*+|\*)[ \t]*(?:JSON(?:\.parse)?[ \t]+(?:is[ \t]+)?(?:needed|required)|(?:serialize|normalize|convert)[ \t]+(?:the[ \t]+)?(?:BSON|ObjectId))\b/im;
+  return (
+    ts.getLeadingCommentRanges(text, statement.pos)?.some(({ pos, end }) => conversion.test(text.slice(pos, end))) ??
+    false
   );
 }
 

@@ -44,6 +44,27 @@ test('distinguishes typed JSON wire conversion from repeated plain-data cloning'
   );
 });
 
+test('conversion comments apply only to local statements with explicit conversion intent', () => {
+  const findings = check(
+    [
+      'export function copy(rows: object[]) {',
+      '  // JSON is required for this outer statement',
+      '  rows.map(row => JSON.parse(JSON.stringify(row)));',
+      '  return rows.map(row => {',
+      '    // normalize rows, skip ObjectId lookups',
+      '    const copied = JSON.parse(JSON.stringify(row));',
+      '    // Convert the ObjectId to a JSON value.',
+      '    return [copied, JSON.parse(JSON.stringify(row))];',
+      '  });',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [3, 6],
+  );
+});
+
 test('reports a plain-data clone when toJSON is a data property', () => {
   const findings = check(`
     export function copy(rows: Array<{ toJSON: string | boolean; id: number }>) {
