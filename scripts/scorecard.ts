@@ -81,7 +81,8 @@ function registeredRules(): Record<string, RegisteredPillar> {
 }
 
 async function fixRuleIds(pillar: string): Promise<Set<string>> {
-  const ruleIds = new Set<string>();
+  // The usage inventory supplies verified review edits for this rule.
+  const ruleIds = new Set<string>(pillar === 'maint' ? ['unused-export'] : []);
   let moduleCount = 0;
   for (const baseDir of PILLAR_LIB_DIRS[pillar] ?? []) {
     const directory = path.join(baseDir, 'site-fixes');

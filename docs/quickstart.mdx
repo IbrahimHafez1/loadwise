@@ -31,7 +31,7 @@ Use `npx loadwise explain <rule-id>` to understand a finding and `npx loadwise f
 From a project where you ran `npm install --save-dev loadwise`, copy the bundled example to a disposable file and scan it. The copy command refuses to overwrite an existing file.
 
 ```sh
-node -e "require('node:fs').copyFileSync('node_modules/loadwise/examples/slow.ts', 'loadwise-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
+node -e "require('node:fs').copyFileSync(require.resolve('loadwise/examples/slow.ts'), 'loadwise-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
 npx loadwise perf loadwise-demo.ts
 npx loadwise explain array-repeated-membership
 ```
@@ -44,3 +44,49 @@ npx loadwise perf loadwise-demo.ts
 ```
 
 The second scan should report two findings. Remove the disposable copy when finished. In your own application, install its dependencies and generate any ORM client it uses, then run `npx loadwise check` from its root. Check the coverage notes for skipped inputs. Start with `--min-impact high` to triage a large report, then run without that filter to review the rest.
+
+## Use Loadwise alongside a linter
+
+Keep your existing linter for syntax-level rules and use Loadwise for checks that depend on how code behaves. In a local comparison with Oxlint 1.95.0 and Loadwise 0.7.0 at revision `f3a3342d`, Oxlint's `no-debugger` caught an added debugger statement. Loadwise's `array-repeated-membership` caught repeated array searches in the bundled example. Both reported a JSX image without alt text when the comparison enabled Oxlint's `jsx-a11y/alt-text` rule. Other projects may enable different rules and have different results. [Oxlint no-debugger](https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-debugger) · [Oxlint rule reference](https://oxc.rs/docs/guide/usage/linter/rules)
+
+Create a fresh companion file with this command.
+
+```sh
+node -e "require('node:fs').copyFileSync(require.resolve('loadwise/examples/slow.ts'), 'companion-demo.ts', require('node:fs').constants.COPYFILE_EXCL)"
+```
+
+Append a `debugger;` statement to `companion-demo.ts`. Add a separate file called `picture.tsx` containing this component.
+
+```tsx
+export const Picture = () => <img src="/placeholder.png" />;
+```
+
+```sh
+npm install --save-dev --save-exact oxlint@1.95.0
+npx oxlint -A all -D no-debugger -D jsx-a11y/alt-text --jsx-a11y-plugin companion-demo.ts picture.tsx
+npx loadwise perf companion-demo.ts
+npx loadwise a11y picture.tsx
+```
+
+Passing the paths explicitly includes these demo files even when your `tsconfig.json` only includes `src`.
+
+If Oxlint owns alt text in JSX, disable only the duplicate Loadwise rule for JSX and TSX files. The example keeps Loadwise's alt-text reports for standalone HTML. Alternatively, let Loadwise own the rule and turn off Oxlint's `jsx-a11y/alt-text` rule.
+
+```json
+{
+  "overrides": [
+    {
+      "files": ["**/*.jsx", "**/*.tsx"],
+      "rules": { "a11y-img-missing-alt": "off" }
+    }
+  ]
+}
+```
+
+Keep approved versions in the lockfile and both rule configurations in the repository. With the example Oxlint rules configured in `.oxlintrc.json`, use these as separate CI steps so each publishes its own result.
+
+```sh
+npm ci
+npx oxlint
+npx loadwise check --only perf,rel,a11y
+```

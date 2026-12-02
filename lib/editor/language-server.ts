@@ -4,14 +4,17 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { packageManifest, packagePath } from '../shared/package-root.js';
+import type { Finding } from '../shared/types.js';
 import {
   CodeActionKind,
   CodeLensRefreshRequest,
   DidChangeConfigurationNotification,
   DidChangeWatchedFilesNotification,
   FileChangeType,
+  RegistrationRequest,
   TextDocumentSyncKind,
   TextDocuments,
+  UnregistrationRequest,
   createConnection,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
@@ -29,7 +32,8 @@ import { codeActions, codeLenses, commands, fixAllKind } from './actions.js';
 import { buildDiagnostics, hoverFor } from './diagnostics.js';
 import { createDismissals } from './dismissals.js';
 import { createEditorDocument, readDiskDocument } from './editor-document.js';
-import { createScanSession } from './scan-session.js';
+import { createScanSession, explicitProject } from './scan-session.js';
+import { createProjectWatches } from './project-watches.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
 import { isInside, isRealPathInside } from './workspace-paths.js';
@@ -67,9 +71,16 @@ export interface ServerContext {
 const usage = 'Usage: loadwise lsp [--stdio]';
 const defaultCli = packagePath('dist/bin/loadwise.js');
 const severities = new Set(['default', 'error', 'warning', 'information', 'hint']);
-const defaultSettings: LoadwiseSettings = { enabled: true, project: '', cli: '', severity: 'default', codeLens: true };
+const defaultSettings: LoadwiseSettings = {
+  enabled: true,
+  project: '',
+  cli: '',
+  severity: 'default',
+  codeLens: true,
+  useProjectCheckers: false,
+};
 // Only these change what the checkers report; severity and code lenses only change how it is shown.
-const scanSettingNames = ['enabled', 'project', 'cli'] as const;
+const scanSettingNames = ['enabled', 'project', 'cli', 'useProjectCheckers'] as const;
 
 function settingsFrom(value: unknown): Partial<LoadwiseSettings> {
   const section = isRecord(value) && isRecord(value.loadwise) ? value.loadwise : value;
@@ -80,6 +91,7 @@ function settingsFrom(value: unknown): Partial<LoadwiseSettings> {
   if (typeof section.cli === 'string') settings.cli = section.cli;
   if (typeof section.severity === 'string' && severities.has(section.severity)) settings.severity = section.severity;
   if (typeof section.codeLens === 'boolean') settings.codeLens = section.codeLens;
+  if (typeof section.useProjectCheckers === 'boolean') settings.useProjectCheckers = section.useProjectCheckers;
   return settings;
 }
 
@@ -143,6 +155,16 @@ function startServer(connection: Connection): void {
   const folders = new Map<string, FolderState>();
   // The latest workspace/configuration request per folder; an older answer arriving later is dropped.
   const settingsRequests = new Map<FolderState, { promise: Promise<void>; resolve(): void }>();
+  const watchMethod = DidChangeWatchedFilesNotification.type.method;
+  const projectWatches = createProjectWatches({
+    register: (id, globPattern) =>
+      connection.sendRequest(RegistrationRequest.type, {
+        registrations: [{ id, method: watchMethod, registerOptions: { watchers: [{ globPattern }] } }],
+      }),
+    unregister: (id) =>
+      connection.sendRequest(UnregistrationRequest.type, { unregisterations: [{ id, method: watchMethod }] }),
+    logError: (message) => connection.console.error(message),
+  });
   const published = new Map<string, string>();
   let capabilities: ClientCapabilities = {};
   let initialSettings: Partial<LoadwiseSettings> = {};
@@ -247,7 +269,33 @@ function startServer(connection: Connection): void {
     refreshCodeLenses();
   }
   const maxDirtySnapshotBytes = 4 * 1024 * 1024;
-  function republish(folder: FolderState): void {
+  function rebuildEntries(folder: FolderState, changedFile?: string): boolean {
+    const sourceKey = (finding: Finding) =>
+      fileKey(path.resolve(folder.root, typeof finding.file === 'string' ? finding.file : 'package.json'));
+    let reports = [...folder.session.reports()];
+    let retained: PublishedFinding[] = [];
+    if (changedFile !== undefined) {
+      const changedKey = fileKey(changedFile);
+      const affected = new Set([changedKey]);
+      // Related diagnostic ranges also depend on the open buffer of the changed file.
+      const refersToChange = (finding: Finding) =>
+        Array.isArray(finding.related) &&
+        finding.related.some(
+          (item: unknown) =>
+            isRecord(item) &&
+            typeof item.file === 'string' &&
+            fileKey(path.resolve(folder.root, item.file)) === changedKey,
+        );
+      for (const { findings } of reports) {
+        for (const finding of findings.filter(refersToChange)) affected.add(sourceKey(finding));
+      }
+      reports = reports.map((report) => ({
+        ...report,
+        findings: report.findings.filter((finding) => affected.has(sourceKey(finding))),
+      }));
+      retained = folder.entries.filter((entry) => !affected.has(fileKey(entry.filename)));
+      if (retained.length === folder.entries.length && reports.every((report) => !report.findings.length)) return false;
+    }
     const settings = settingsFor(folder);
     // One read per file for the whole report, however many findings it has.
     const read = new Map<string, EditorDocument | undefined>();
@@ -262,7 +310,7 @@ function startServer(connection: Connection): void {
       if (!saved.has(key)) saved.set(key, readDiskDocument(filename, maxDirtySnapshotBytes));
       return saved.get(key);
     };
-    folder.entries = [...folder.session.reports()].flatMap(({ source, findings }) =>
+    const rebuilt = reports.flatMap(({ source, findings }) =>
       buildDiagnostics(folder.root, source, findings, {
         // A nested folder's own dismissal file decides for its files.
         isDismissed: (entry) => (folderFor(entry.file) ?? folder).dismissals.has(entry),
@@ -273,10 +321,23 @@ function startServer(connection: Connection): void {
         uriFor,
       }),
     );
+    folder.entries = retained.concat(rebuilt);
+    return true;
+  }
+  function republish(folder: FolderState): void {
+    rebuildEntries(folder);
     sendDiagnostics();
   }
   function republishAll(): void {
-    for (const folder of folders.values()) republish(folder);
+    for (const folder of folders.values()) rebuildEntries(folder);
+    sendDiagnostics();
+  }
+  function republishDocument(filename: string): void {
+    let changed = false;
+    for (const folder of foldersFor(filename)) {
+      if (rebuildEntries(folder, filename)) changed = true;
+    }
+    if (changed) sendDiagnostics();
   }
 
   function updateProgress(): void {
@@ -315,7 +376,6 @@ function startServer(connection: Connection): void {
       pending.resolve();
     }
   }
-
   function hasFolder(folder: FolderState): boolean {
     return folders.get(fileKey(folder.root)) === folder;
   }
@@ -325,6 +385,21 @@ function startServer(connection: Connection): void {
       await pending.promise;
     }
     if (hasFolder(folder)) await folder.session.scanNow();
+  }
+
+  function updateProjectWatch(folder: FolderState): void {
+    const watch = capabilities.workspace?.didChangeWatchedFiles;
+    if (!watch?.dynamicRegistration || !hasFolder(folder)) return;
+    const project = explicitProject(folder.root, settingsFor(folder).project);
+    const pattern = project
+      ?.split(path.sep)
+      .join('/')
+      .replaceAll(/[?*[\]{}]/g, '[$&]');
+    const choice =
+      project && pattern
+        ? { project, pattern: watch.relativePatternSupport ? { baseUri: folder.uri, pattern } : '**/' + pattern }
+        : undefined;
+    projectWatches.update(folder, choice, () => folder.session.schedule({ restart: true }));
   }
   async function addFolder({ uri, name }: WorkspaceFolder): Promise<void> {
     const root = filenameOf(uri);
@@ -353,6 +428,7 @@ function startServer(connection: Connection): void {
     folders.set(fileKey(root), folder);
     await pullSettings(folder);
     if (!hasFolder(folder)) return;
+    updateProjectWatch(folder);
     // A nested folder takes over the dismissals and the enabled setting of its files from the
     // folders around it.
     republishAll();
@@ -363,12 +439,12 @@ function startServer(connection: Connection): void {
     const folder = root === undefined ? undefined : folders.get(fileKey(root));
     if (!folder || root === undefined) return;
     folder.session.dispose();
+    projectWatches.remove(folder);
     folders.delete(fileKey(root));
     settingsRequests.get(folder)?.resolve();
     settingsRequests.delete(folder);
     // The enclosing folders own its files again, with their own dismissals and settings.
     republishAll();
-    sendDiagnostics();
     updateProgress();
   }
   function disposeAll(): void {
@@ -381,8 +457,8 @@ function startServer(connection: Connection): void {
 
   // Groups the changes of one notification, so each folder rescans once. A file inside nested
   // folders changes the scans of each of them.
-  function filesChanged(changes: readonly { filename: string; type: FileChangeType }[]): void {
-    const touched = new Map<FolderState, { restart: boolean; filesAddedOrRemoved: boolean }>();
+  function filesChanged(changes: readonly { filename: string; type: FileChangeType }[], saved = false): void {
+    const touched = new Map<FolderState, { restart: boolean; filesAddedOrRemoved: boolean; savedSource?: string }>();
     let dismissalsChanged = false;
     for (const { filename, type } of changes) {
       for (const folder of foldersFor(filename)) {
@@ -402,6 +478,7 @@ function startServer(connection: Connection): void {
         touched.set(folder, flags);
         flags.restart ||= kind === 'config';
         flags.filesAddedOrRemoved ||= type !== FileChangeType.Changed;
+        if (saved && kind === 'source') flags.savedSource = filename;
       }
     }
     // A nested folder's dismissals also hide its files' findings from the parent folder.
@@ -425,7 +502,7 @@ function startServer(connection: Connection): void {
     openUris.set(key, [...aliases.filter((uri) => uri !== document.uri), document.uri]);
     pendingDiskChecks.set(document.uri, document.version);
     savedVersions.delete(document.uri);
-    foldersFor(filename).forEach(republish);
+    republishDocument(filename);
   }
   function documentClosed(uri: string): void {
     const filename = filenameOf(uri);
@@ -437,7 +514,7 @@ function startServer(connection: Connection): void {
     else openUris.delete(key);
     pendingDiskChecks.delete(uri);
     savedVersions.delete(uri);
-    if (aliases.at(-1) === uri) foldersFor(filename).forEach(republish);
+    if (aliases.at(-1) === uri) republishDocument(filename);
   }
 
   const context: ServerContext = {
@@ -500,7 +577,7 @@ function startServer(connection: Connection): void {
     }
     pendingDiskChecks.delete(document.uri);
     savedVersions.set(document.uri, document.version);
-    filesChanged([{ filename, type: FileChangeType.Changed }]);
+    filesChanged([{ filename, type: FileChangeType.Changed }], true);
   });
   connection.onDidChangeWatchedFiles(({ changes }) => filesChanged(watchedFileEvents(changes)));
   connection.onDidChangeConfiguration(async ({ settings }) => {
@@ -509,6 +586,7 @@ function startServer(connection: Connection): void {
     await Promise.all([...folders.values()].map(pullSettings));
     republishAll();
     for (const folder of folders.values()) {
+      updateProjectWatch(folder);
       const previous = scanSettings.get(folder);
       // A folder added while the settings were read scans on its own.
       if (previous !== undefined && previous !== scanSettingsKey(settingsFor(folder))) {
@@ -539,10 +617,18 @@ function startServer(connection: Connection): void {
     runCommand(context, command, commandArguments ?? []),
   );
 
-  connection.onShutdown(disposeAll);
-  connection.onExit(disposeAll);
+  connection.onShutdown(() => {
+    // The protocol is still open here, so unregister watches before dropping their handles.
+    projectWatches.stop();
+    disposeAll();
+  });
+  function closeAll(): void {
+    projectWatches.close();
+    disposeAll();
+  }
+  connection.onExit(closeAll);
   // The protocol library exits the process when the editor goes away; the checkers must not outlive it.
-  process.on('exit', disposeAll);
+  process.on('exit', closeAll);
   documents.listen(connection);
   connection.listen();
 }
