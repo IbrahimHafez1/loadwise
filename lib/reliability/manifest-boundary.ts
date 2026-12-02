@@ -136,6 +136,7 @@ function storedExpressions(node: Node): readonly Expression[] {
   if (ts.isArrayLiteralExpression(node)) return node.elements;
   if (ts.isSpreadAssignment(node) || ts.isExportAssignment(node)) return [node.expression];
   if (ts.isReturnStatement(node) || ts.isYieldExpression(node)) return node.expression ? [node.expression] : [];
+  if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) return [node.body];
   if (!ts.isVariableDeclaration(node) || !node.initializer) return [];
   const parent = node.parent.parent;
   const exported =

@@ -607,6 +607,25 @@ test('a previous call may change a shared manifest but cannot change a fresh par
   assert.deepEqual(fixture.findings(), [{ ruleId, line: 5 }]);
 });
 
+test('concise arrows can return mutable manifest objects without escaping primitive fields', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const primitiveOnly = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'const getBuild = () => primitiveOnly.scripts.build;',
+    'getBuild();',
+    'export const beforeEscape = primitiveOnly.scripts.test;',
+    'const manifest = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'const getManifest = () => manifest;',
+    'const shared = getManifest();',
+    'delete shared.scripts;',
+    'export const afterEscape = manifest.scripts.test;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(fixture.findings(), [{ ruleId, line: 11 }]);
+});
+
 test('does not report a project config file', (context) => {
   const configBody = 'export function b(req: Req) { return req.body.user.email; }';
   assert.deepEqual(analyze(context, configBody, true, 'ts', 'rollup.config.js').findings, []);
