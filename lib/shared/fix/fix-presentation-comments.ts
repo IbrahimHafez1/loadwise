@@ -305,12 +305,13 @@ function createWhyCommentTools({
           break;
         }
       }
-      if (conflict) finding.fix = withoutWhyComment(fix, finding.ruleId);
-      else {
-        for (const anchor of anchors) {
-          const anchorKey = anchor.file + '\0' + anchor.row;
-          if (!commentedChanges.has(anchorKey)) commentedChanges.set(anchorKey, new Set(withComment));
-        }
+      if (conflict) {
+        finding.fix = withoutWhyComment(fix, finding.ruleId);
+        continue;
+      }
+      for (const anchor of anchors) {
+        const anchorKey = anchor.file + '\0' + anchor.row;
+        if (!commentedChanges.has(anchorKey)) commentedChanges.set(anchorKey, new Set(withComment));
       }
     }
   }
