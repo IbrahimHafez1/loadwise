@@ -1,7 +1,13 @@
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
 import { elementBinding, findRepeatOwner, promiseCombinatorOf } from '../collections/repeated.js';
-import { familyEntry, isProjectFunction, operationFamily, signatureDeclaration } from './service-call-resolution.js';
+import {
+  familyEntry,
+  isProjectFunction,
+  operationFamily,
+  serviceSignatureDeclaration,
+  signatureDeclaration,
+} from './service-call-resolution.js';
 import {
   hasLiteralDomain,
   isConstantCollection,
@@ -171,7 +177,7 @@ interface MemberCallSite {
 function summarizeMemberCall({ summary, file, node, access, chained, checker }: MemberCallSite): void {
   const method = access.name.text;
   const operationLabel = `${receiverLabel(access.expression)}.${method}`;
-  const target = signatureDeclaration(node, checker);
+  const target = serviceSignatureDeclaration(node, checker);
   const family = target && transactionMethods.has(method) && !isProjectFunction(target) && transactionFamily(target);
   // BEGIN and COMMIT add a round trip around the work inside the callback, which is counted
   // too.
@@ -219,7 +225,7 @@ function summarize(declaration: FunctionWithBody, checker: CheckerAdapter): Body
       if (access) {
         summarizeMemberCall({ summary, file, node, access, chained, checker });
       } else if (ts.isIdentifier(node.expression)) {
-        const local = signatureDeclaration(node, checker);
+        const local = serviceSignatureDeclaration(node, checker);
         if (isProjectFunction(local)) summary.callees.push(local);
       }
     }
@@ -445,7 +451,7 @@ function loopCallOf(node: CallExpression, checker: CheckerAdapter): LoopCall | u
   const owner = findRepeatOwner(node, checker);
   // Syntax first: on the native engine every checker request is a synchronous round trip.
   if (!owner || !iteratedCollection(owner) || insideCatch(node, owner)) return;
-  const declaration = signatureDeclaration(node, checker);
+  const declaration = serviceSignatureDeclaration(node, checker);
   if (!isProjectFunction(declaration) || contains(declaration, node)) return;
   return { owner, declaration };
 }
