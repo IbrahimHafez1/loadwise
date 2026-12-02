@@ -392,6 +392,27 @@ def preview_cursor(preview, label):
         pass
     cursor = connection.cursor()
     cursor.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_with_connection(manager, label):
+    connection = sqlite3.connect(":memory:")
+    with manager as connection:
+        pass
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_with_cursor(manager, label):
+    connection = sqlite3.connect(":memory:")
+    cursor = connection.cursor()
+    with manager as connection:
+        pass
+    cursor.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_with_module(manager, label):
+    with manager as sqlite3:
+        pass
+    connection = sqlite3.connect()
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def keep_connection(manager, label):
+    connection = sqlite3.connect(":memory:")
+    with manager as preview:
+        pass
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
 `,
     });
     const result = await checkSecurityPolyglot([directory]);
@@ -399,7 +420,10 @@ def preview_cursor(preview, label):
       result.findings
         .filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value')
         .map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
-      [['labels.py', 6, 'python-sqlite-unbound-value']],
+      [
+        ['labels.py', 6, 'python-sqlite-unbound-value'],
+        ['labels.py', 46, 'python-sqlite-unbound-value'],
+      ],
     );
   },
 );

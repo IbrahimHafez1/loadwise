@@ -67,7 +67,6 @@ const typeormJoinMethods = new Set([
   'innerJoinAndMapMany',
 ]);
 const knexRawMethods = new Set(['whereRaw', 'havingRaw', 'orderByRaw', 'groupByRaw', 'joinRaw', 'fromRaw']);
-const knexBuilderStarts = new Set(['where', 'select', 'insert', 'update', 'delete', 'join']);
 const sequelizeModules = new Set(['sequelize', 'sequelize-typescript']);
 const allSqlMethods = new Set([
   ...prismaUnsafeMethods,
@@ -521,48 +520,6 @@ function isKnexFactory(created: CallExpression | NewExpression, context: Securit
   return ts.isCallExpression(created) && context.libraryCall(created)?.module === 'knex';
 }
 
-// Dependency-injected JavaScript can lack an import or receiver type. The same private
-// member must also be called as a table factory and immediately used as a query builder.
-function isKnexClassMember(receiver: Expression | undefined, checker: CheckerAdapter): boolean {
-  if (!receiver || !ts.isPropertyAccessExpression(receiver) || receiver.name.text !== 'knex') return false;
-  if (!(checker.getTypeAtLocation(receiver).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) return false;
-  const owner = receiver.expression;
-  if (
-    !ts.isPropertyAccessExpression(owner) ||
-    !ts.isPrivateIdentifier(owner.name) ||
-    owner.expression.kind !== ts.SyntaxKind.ThisKeyword
-  )
-    return false;
-  const ownerClass = ts.findAncestor(receiver, ts.isClassLike);
-  if (!ownerClass) return false;
-  const privateName = owner.name.text;
-  return (
-    ts.forEachChild(ownerClass, function visit(node): true | undefined {
-      if (ts.isClassLike(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) return;
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const called = node.expression;
-        const member = called.expression;
-        const [table] = node.arguments;
-        const chain = node.parent;
-        if (
-          called.name.text === 'knex' &&
-          ts.isPropertyAccessExpression(member) &&
-          member.name.text === privateName &&
-          member.expression.kind === ts.SyntaxKind.ThisKeyword &&
-          table &&
-          ts.isStringLiteralLike(table) &&
-          ts.isPropertyAccessExpression(chain) &&
-          knexBuilderStarts.has(chain.name.text) &&
-          ts.isCallExpression(chain.parent) &&
-          chain.parent.expression === chain
-        )
-          return true;
-      }
-      return ts.forEachChild(node, visit);
-    }) === true
-  );
-}
-
 function knexText(
   call: CallExpression,
   method: string,
@@ -572,11 +529,7 @@ function knexText(
   if (knexRawMethods.has(method)) return call.arguments[0];
   if (method !== 'raw') return;
   const receiver = receiverOf(call);
-  if (
-    library?.module === 'knex' ||
-    createdBy(receiver, (created) => isKnexFactory(created, context), context.checker) ||
-    (!library && isKnexClassMember(receiver, context.checker))
-  )
+  if (library?.module === 'knex' || createdBy(receiver, (created) => isKnexFactory(created, context), context.checker))
     return call.arguments[0];
 }
 
