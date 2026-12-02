@@ -61,7 +61,7 @@ export interface ServerContext {
   connection: Connection;
   folders(): Iterable<FolderState>;
   hasFolder(folder: FolderState): boolean;
-  scanFolder(folder: FolderState): Promise<void>;
+  scanWorkspace(): Promise<void>;
   folderFor(filename: string): FolderState | undefined;
   entriesFor(uri: string): PublishedFinding[];
   fixWorkspace(): FixWorkspace;
@@ -380,11 +380,20 @@ function startServer(connection: Connection): void {
     return folders.get(fileKey(folder.root)) === folder;
   }
 
-  async function scanFolder(folder: FolderState): Promise<void> {
-    for (let pending = settingsRequests.get(folder); pending; pending = settingsRequests.get(folder)) {
-      await pending.promise;
+  async function scanWorkspace(): Promise<void> {
+    const remaining = new Set(folders.values());
+    while (remaining.size) {
+      for (const folder of remaining) {
+        if (!hasFolder(folder)) {
+          remaining.delete(folder);
+          continue;
+        }
+        const ready = () => !settingsRequests.has(folder);
+        if (ready() && (await folder.session.scanNow(ready))) remaining.delete(folder);
+      }
+      // Keep the scans serial, but only wait for settings after serving every ready folder.
+      if (remaining.size) await Promise.race([...remaining].map((folder) => settingsRequests.get(folder)?.promise));
     }
-    if (hasFolder(folder)) await folder.session.scanNow();
   }
 
   function updateProjectWatch(folder: FolderState): void {
@@ -521,7 +530,7 @@ function startServer(connection: Connection): void {
     connection,
     folders: () => folders.values(),
     hasFolder,
-    scanFolder,
+    scanWorkspace,
     folderFor,
     entriesFor,
     fixWorkspace,
@@ -540,14 +549,14 @@ function startServer(connection: Connection): void {
     connection.onInitialized(async () => {
       // A client that advertises dynamic registration can still refuse it; the folders are scanned either way.
       if (capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration) {
-        await connection.client
+        void connection.client
           .register(DidChangeWatchedFilesNotification.type, {
             watchers: watchedGlobs.map((globPattern) => ({ globPattern })),
           })
           .catch((error: unknown) => connection.console.error('Could not watch files: ' + String(error)));
       }
       if (capabilities.workspace?.didChangeConfiguration?.dynamicRegistration) {
-        await connection.client
+        void connection.client
           .register(DidChangeConfigurationNotification.type, { section: 'loadwise' })
           .catch((error: unknown) =>
             connection.console.error('Could not watch the loadwise settings: ' + String(error)),

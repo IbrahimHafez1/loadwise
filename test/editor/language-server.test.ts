@@ -107,16 +107,19 @@ async function startServer(
     legacyRoot = false,
     nodeArgs,
     configuration = () => [null],
+    registerCapability,
   }: {
     initializationOptions?: unknown;
     clientCapabilities?: object;
     legacyRoot?: boolean;
     nodeArgs?: readonly string[];
-    configuration?: () => unknown;
+    configuration?: (params: unknown) => unknown;
+    registerCapability?: () => unknown;
   } = {},
 ): Promise<LspClient> {
   const client = startLspClient(workspace.root, undefined, nodeArgs);
   client.onRequest('workspace/configuration', configuration);
+  if (registerCapability) client.onRequest('client/registerCapability', registerCapability);
   client.onRequest('workspace/applyEdit', () => ({ applied: true }));
   context.after(async () => {
     // The server must exit before its folder is removed, because Windows refuses to delete a folder in use.
@@ -1146,6 +1149,64 @@ test('a refused multi-file edit without a failure index warns that earlier chang
   assert.match(String(record(warning?.params).message), /may have kept changes/);
 });
 
+test('manual scans reach a ready folder while an earlier folder still awaits settings', async (context) => {
+  const base = temporaryBase();
+  const files = { 'tsconfig.json': '{}', 'orders.ts': ordersText };
+  const pending = createWorkspace(base, 'pending', files);
+  const ready = createWorkspace(base, 'ready', files);
+  seedOrders(ready);
+  const settings = Promise.withResolvers<unknown>();
+  const client = await startServer(context, pending, {
+    configuration: (params) => {
+      const [item] = list(record(params).items).map(record);
+      return item.scopeUri === pending.uri ? settings.promise : [null];
+    },
+  });
+  const uri = fileUri(ready, 'orders.ts');
+  let scan: Promise<unknown> | undefined;
+  try {
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [{ uri: ready.uri, name: 'ready' }], removed: [] },
+    });
+    await until(() => client.diagnostics.get(uri)?.length === 4, 'the ready folder to scan');
+    writeReport(ready, 'sec.json', []);
+    scan = client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    await until(() => client.diagnostics.get(uri)?.length === 3, 'manual rescan of the ready folder', 3_000);
+    assert.equal(runLog(pending), '');
+  } finally {
+    settings.resolve([{ enabled: false }]);
+    await scan;
+  }
+});
+
+test('palette commands reach initial folders before watcher registration returns', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    '.loadwise/dismissed.json': JSON.stringify([{ file: 'orders.ts', ruleId: 'pg-dynamic-query-text' }]),
+  });
+  seedOrders(workspace);
+  const registration = Promise.withResolvers<unknown>();
+  const client = await startServer(context, workspace, { registerCapability: () => registration.promise });
+  try {
+    await until(
+      () => client.serverRequests.some(({ method }) => method === 'client/registerCapability'),
+      'watcher registration',
+    );
+    await client.request('workspace/executeCommand', { command: 'loadwise.showDismissed', arguments: [] });
+    assert.ok(
+      client.serverRequests.some(
+        ({ method, params }) =>
+          method === 'window/showMessageRequest' && JSON.stringify(params).includes('pg-dynamic-query-text'),
+      ),
+    );
+    await client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    assert.match(runLog(workspace), /--watch/);
+  } finally {
+    registration.resolve(null);
+  }
+});
+
 test('manual scans wait for initial folder settings', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   const settings = Promise.withResolvers<unknown>();
@@ -1229,24 +1290,33 @@ test('a late answer to an older settings request does not overwrite newer settin
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   seedOrders(workspace);
   const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  const severities = () => (client.diagnostics.get(uri) ?? []).map((item) => record(item).severity);
+  await until(() => severities().length === 4, 'initial diagnostics');
+
+  const olderSettings = Promise.withResolvers<unknown>();
   let requests = 0;
-  client.onRequest('workspace/configuration', () => {
-    requests++;
-    if (requests === 1) {
-      client.notify('workspace/didChangeConfiguration', { settings: null });
-      return new Promise((resolve) => setTimeout(() => resolve([{ severity: 'error', cli: workspace.cli }]), 500));
-    }
-    return [{ severity: 'hint', cli: workspace.cli }];
-  });
-  client.notify('workspace/didChangeConfiguration', { settings: null });
-  const severities = () =>
-    (client.diagnostics.get(fileUri(workspace, 'orders.ts')) ?? []).map((item) => record(item).severity);
-  await until(() => requests === 2 && severities().length === 4 && severities().every((level) => level === 4), 'hint');
-  await new Promise((resolve) => setTimeout(resolve, 800));
-  assert.ok(
-    severities().every((level) => level === 4),
-    'the older answer arrived later and was dropped',
+  client.onRequest('workspace/configuration', () =>
+    ++requests === 1 ? olderSettings.promise : [{ severity: 'hint', cli: workspace.cli }],
   );
+  const refreshes = () => client.serverRequests.filter(({ method }) => method === 'workspace/codeLens/refresh').length;
+  try {
+    client.notify('workspace/didChangeConfiguration', { settings: null });
+    await until(() => requests === 1, 'older settings request');
+    const beforeNewer = refreshes();
+    client.notify('workspace/didChangeConfiguration', { settings: null });
+    await until(
+      () => requests === 2 && severities().join() === '4,4,4,4' && refreshes() > beforeNewer,
+      'newer hint settings',
+    );
+
+    const before = refreshes();
+    olderSettings.resolve([{ severity: 'error', cli: workspace.cli }]);
+    await until(() => refreshes() > before, 'the older settings response to be processed');
+    assert.deepEqual(severities(), [4, 4, 4, 4]);
+  } finally {
+    olderSettings.resolve([null]);
+  }
 });
 
 test('a severity change republishes without restarting the watcher; a project change restarts it', async (context) => {

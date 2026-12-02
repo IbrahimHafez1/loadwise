@@ -232,15 +232,11 @@ async function restoreDismissed(context: ServerContext, value: unknown): Promise
   if (target) await restore(context, [target]);
 }
 
-async function scanAll(context: ServerContext): Promise<void> {
-  for (const folder of context.folders()) await context.scanFolder(folder);
-}
-
 function runCommand(context: ServerContext, command: string, commandArguments: readonly unknown[]): Promise<void> {
   const [argument] = commandArguments;
   switch (command) {
     case commands.scan:
-      return scanAll(context);
+      return context.scanWorkspace();
     case commands.applyFix:
       return applyFix(context, argument);
     case commands.applyAllFixes:
