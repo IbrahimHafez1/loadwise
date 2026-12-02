@@ -15,6 +15,7 @@ import { readSourceFiles, analyzeSource } from './analysis/analyze-source.js';
 import { checkTsconfigStrictness } from './quality/tsconfig-strict.js';
 import { identifierIndexOf, isPrivateManifest } from './analysis/source-facts.js';
 import { noteFlowSkips, recordUnparsedFile } from '../shared/reporting/flow-skips.js';
+import { CliUsageError } from '../shared/system/sentry.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
 import type { ModuleEdge } from './types/module-graph.js';
 import type { ModuleUsage } from './types/module-usage.js';
@@ -107,9 +108,9 @@ function analyzeFiles(
   analysisOptions: ScanAnalysisOptions,
 ): Promise<SourceAnalysis[]> {
   const configuredLimit = process.env[WORKER_LIMIT_VARIABLE];
-  const workerLimit = configuredLimit === undefined ? MAXIMUM_WORKERS : Number(configuredLimit);
+  const workerLimit = configuredLimit ? Number(configuredLimit) : MAXIMUM_WORKERS;
   if (!Number.isSafeInteger(workerLimit) || workerLimit < 1) {
-    throw new Error(`${WORKER_LIMIT_VARIABLE} must be a positive integer.`);
+    throw new CliUsageError(`${WORKER_LIMIT_VARIABLE} must be a positive integer.`);
   }
   const workerCount = Math.min(workerLimit, MAXIMUM_WORKERS, os.availableParallelism() - 1);
   return jsFiles.length >= parallelFrom && workerCount > 1

@@ -77,6 +77,13 @@ test('a parallel scan keeps the heap limit the caller chose for later workers', 
   assert.ok(findings.some((finding: { ruleId: string }) => finding.ruleId === 'large-module'));
   assert.deepEqual(sequential.findings, findings);
 
+  const empty = runScan('');
+  assert.equal(empty.status, 0, empty.error?.message ?? empty.stderr);
+  const defaultFromEmpty = JSON.parse(empty.stdout);
+  assert.equal(defaultFromEmpty.scanThreads, scanThreads);
+  assert.equal(defaultFromEmpty.scannedFiles, scannedFiles);
+  assert.deepEqual(defaultFromEmpty.findings, findings);
+
   const rejected = runScan('0');
   assert.equal(rejected.status, 1);
   assert.match(rejected.stderr, /LOADWISE_MAINT_WORKERS must be a positive integer/);
