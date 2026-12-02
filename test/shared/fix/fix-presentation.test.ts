@@ -9,6 +9,7 @@ import ts from 'typescript';
 import { applyChangesToText } from '../../../lib/editor/apply-fix.js';
 import { applyEdits, hunksFor, lineStartsOf, normalize } from '../../../lib/shared/fix/fix-hunks.js';
 import { introducedSyntaxError } from '../../../lib/shared/fix/fix-safety.js';
+import { projectBiome } from '../../../lib/shared/fix/fix-presentation-biome.js';
 import { labelledLines } from '../../../lib/shared/fix/fix-terminal.js';
 import {
   createWriteTracker,
@@ -378,7 +379,33 @@ test('without Prettier in the project the applied text stays as written, with on
   assert.deepEqual(errors, [missingPrettierNote]);
 });
 
-test('Biome formatting respects package config, ignored files and unrelated rows', (context) => {
+test('formatter preference follows the closest installation independently of config depth', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-formatter-selection-');
+  const app = path.join(root, 'packages', 'app');
+  const source = path.join(app, 'src');
+  fs.mkdirSync(source, { recursive: true });
+  const installBiome = (directory: string) => {
+    const binary = path.join(directory, 'node_modules', '@biomejs', 'biome', 'bin', 'biome');
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(binary, '');
+    return binary;
+  };
+  const rootBinary = installBiome(root);
+  fs.writeFileSync(path.join(source, 'biome.jsonc'), '{}');
+  assert.deepEqual(projectBiome(source, root), { cwd: source, binary: rootBinary });
+  assert.equal(projectBiome(source, app), undefined);
+  installPrettier(root);
+  assert.equal(projectBiome(source, root), undefined);
+  fs.unlinkSync(path.join(source, 'biome.jsonc'));
+  fs.writeFileSync(path.join(root, 'biome.json'), '{}');
+  const appBinary = installBiome(app);
+  assert.deepEqual(projectBiome(source, root), { cwd: root, binary: appBinary });
+  assert.equal(projectBiome(source, app), undefined);
+  installPrettier(app);
+  assert.equal(projectBiome(source, root), undefined);
+});
+
+test('Biome formatting respects package config, ignored files, unrelated rows and syntax', (context) => {
   const root = temporaryDirectory(context, 'loadwise-formatters-');
   const biomeFolder = path.join(root, 'biome package');
   const prettierFolder = path.join(root, 'prettier');
@@ -397,12 +424,13 @@ test('Biome formatting respects package config, ignored files and unrelated rows
       '  console.log(JSON.stringify({ command: "format", summary: { changed: Number(!skipped), unchanged: 0, skipped: Number(skipped) }, diagnostics: [] }));',
       '} else {',
       '  const input = fs.readFileSync(0, "utf8");',
+      '  if (args.some(arg => arg.includes("invalid.ts"))) { process.stdout.write("export const changed = ;\\n"); return; }',
       '  process.stdout.write(input.replace("untouched=1", "untouched = 1").replace("changed=2", "changed = 2"));',
       '}',
     ].join('\n'),
   );
   const changed = 'export const changed = 1;\n';
-  const updates = ['eligible.ts', 'ignored.ts', 'unsafe.ts'].map((name) => {
+  const updates = ['eligible.ts', 'ignored.ts', 'unsafe.ts', 'invalid.ts'].map((name) => {
     const file = path.join(biomeFolder, name);
     const prefix = name === 'unsafe.ts' ? 'const untouched=1;\n' : '';
     const before = prefix + changed;
@@ -423,9 +451,17 @@ test('Biome formatting respects package config, ignored files and unrelated rows
   assert.equal(result.texts.get(updates[0].file), 'export const changed = 2;\n');
   assert.equal(result.texts.has(updates[1].file), false);
   assert.equal(result.texts.has(updates[2].file), false);
+  assert.equal(result.texts.has(updates[3].file), false);
   assert.equal(result.texts.get(prettierFile), 'export const changed = 2;\n');
   assert.equal(result.hunks.get('eligible.ts')?.after, 'export const changed = 2;');
   assert.equal(fs.readFileSync(updates[0].file, 'utf8'), changed);
+  const invalid = updates[3];
+  fs.writeFileSync(invalid.file, invalid.after);
+  const recorded = { file: invalid.file, line: 1, before: invalid.before.trimEnd(), after: invalid.after.trimEnd() };
+  const tracker = createWriteTracker();
+  tracker.recordWrites([{ ...recorded, owner: recorded }]);
+  tracker.format(root);
+  assert.equal(fs.readFileSync(invalid.file, 'utf8'), invalid.after);
 });
 
 test('a later fix from the same scan moves past the rows an earlier write added', () => {

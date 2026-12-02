@@ -187,7 +187,7 @@ async function formatInChild(
   let loaded = false;
   for (const input of files) {
     const { file, text, ranges } = input;
-    const biome = projectBiome(path.dirname(file));
+    const biome = projectBiome(path.dirname(file), root);
     if (biome) {
       loaded = true;
       results.push({ file, steps: [formatBiome(biome, input)] });
