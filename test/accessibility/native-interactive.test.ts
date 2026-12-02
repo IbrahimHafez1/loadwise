@@ -104,6 +104,53 @@ test('button names are checked inside open dialogs while statically closed dialo
   );
 });
 
+test('buttons hidden by an inline display declaration do not need a name', () => {
+  for (const source of [
+    '<button style="display:none"></button>',
+    '<main style="color: red; display: none !important"><button></button></main>',
+    '<main style="/* visibility */ display:none"><button></button></main>',
+  ])
+    assert.deepEqual(templateFindings('page.html', source, missingName), [], source);
+  assert.equal(
+    templateFindings('page.html', '<main style="display:block"><button></button></main>', missingName).length,
+    1,
+  );
+});
+
+test('the name check skips buttons in initially hidden popovers', () => {
+  assert.deepEqual(templateFindings('page.html', '<div popover="manual"><button></button></div>', missingName), []);
+  assert.deepEqual(templateFindings('page.html', '<button popover></button>', missingName), []);
+  assert.equal(templateFindings('page.html', '<button popovertarget="panel"></button>', missingName).length, 1);
+  assert.deepEqual(jsxFindings('const view = <div popover><button /></div>;', missingName), []);
+});
+
+test('collapsed details keep the first summary visible and hide the remaining content', () => {
+  const markup = `<details>
+  <summary><button></button></summary>
+  <summary><button></button></summary>
+  <div><button></button></div>
+</details>`;
+  assert.deepEqual(
+    templateFindings('page.html', markup, missingName).map(({ line }) => line),
+    [2],
+  );
+  const open = markup.replace('<details>', '<details open>');
+  assert.deepEqual(
+    templateFindings('page.html', open, missingName).map(({ line }) => line),
+    [2, 3, 4],
+  );
+
+  const jsx = `const view = <main>
+    <details><button /></details>
+    <details open={false}><button /></details>
+    <details open={isOpen}><button /></details>
+  </main>;`;
+  assert.deepEqual(
+    jsxFindings(jsx, missingName).map(({ line }) => line),
+    [4],
+  );
+});
+
 test('native anchor and button nesting reports the inner tag and relates the outer tag', () => {
   for (const [source, column] of [
     ['<a href="/details"><button>Buy</button></a>', 20],
