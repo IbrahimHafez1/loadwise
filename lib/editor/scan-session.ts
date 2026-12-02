@@ -13,7 +13,7 @@ import { markupSuffixes, probeWorkspaceFiles, sourceSuffixes, type FolderInputs 
 import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
-import { createProjectCheckerReader } from './project-policy.js';
+import { createProjectCheckerReader, whileActive } from './project-policy.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -268,7 +268,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   let perfWatch: ActivePerfWatch | undefined;
   // Set when the watcher dies; full rescans take over until a config change restarts it.
   let watchUnavailable = false;
-  let inputs: { includeKotlin: boolean; files: FolderInputs } | undefined;
+  let inputs: { includeKotlin: boolean; controller: AbortController; files: Promise<FolderInputs> } | undefined;
   const savedKinds = new Set<string>();
   let configless: ConfiglessInputs | undefined;
   // Scans finished in a terminal ask the editor to refresh through the shared signal folder.
@@ -351,6 +351,10 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     stopWatch();
     for (const id of reports.keys()) clear(id);
   }
+  function invalidateInputs(): void {
+    inputs?.controller.abort();
+    inputs = undefined;
+  }
   async function selectedCheckers(settings: LoadwiseSettings, scanSignal: AbortSignal): Promise<string[] | undefined> {
     if (!settings.useProjectCheckers) return undefined;
     try {
@@ -380,11 +384,14 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     if (!watching) stopWatch();
     const includeKotlin = !selected || selected.includes('rel');
     if (!inputs || (includeKotlin && !inputs.includeKotlin)) {
-      const files = await probeWorkspaceFiles(root, includeKotlin, scanSignal);
-      if (scanSignal.aborted || disposed.signal.aborted) return;
-      inputs = { includeKotlin, files };
+      invalidateInputs();
+      const controller = new AbortController();
+      inputs = { includeKotlin, controller, files: probeWorkspaceFiles(root, includeKotlin, controller.signal) };
     }
-    const tasks = scanTasks(target, watching, inputs.files, configless);
+    // A superseding save cancels this wait, while the next scan can reuse the same pending discovery.
+    const files = await whileActive(inputs.files, scanSignal);
+    if (scanSignal.aborted || disposed.signal.aborted) return;
+    const tasks = scanTasks(target, watching, files, configless);
     const script = settings.cli || options.defaultCli;
     for (const task of tasks) {
       if (disposed.signal.aborted || version !== revision) return;
@@ -443,7 +450,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     restartRequested ||= restart;
     if (restart || filesAddedOrRemoved) savedKinds.clear();
     if (restart || filesAddedOrRemoved || firstSaveOfKind(savedSource)) {
-      inputs = undefined;
+      invalidateInputs();
       configless = undefined;
     }
     revision++;
@@ -467,6 +474,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       clearTimeout(timer);
       disposed.abort();
       activeScan?.abort();
+      invalidateInputs();
       stopWatch();
       refreshListener.close();
     },
