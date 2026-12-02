@@ -24,6 +24,25 @@ function bulkFix(directory: string): void {
   assert.equal(result.status, 0, result.stderr);
 }
 
+function assertManualExports(directory: string, names: readonly string[]): void {
+  const findings = unusedExports(directory);
+  const ids = names.map((name) => {
+    const finding = findings.find(({ exportName }) => exportName === name);
+    assert.ok(finding?.id, name);
+    assert.equal(finding.fix, undefined, name);
+    return finding.id;
+  });
+  const result = run(directory, cli, 'maint', '.', '--include-contextual', '--fix', '--only', ids.join(','), '--json');
+  assert.equal(result.status, 2, result.stderr);
+  const report: { applied: string[]; failed: { id: string; reason: string }[] } = JSON.parse(result.stdout);
+  assert.deepEqual(report.applied, []);
+  assert.deepEqual(
+    report.failed.map(({ id }) => id),
+    ids,
+  );
+  for (const { reason } of report.failed) assert.match(reason, /needs a manual change/);
+}
+
 test('public export findings remain manual in the final CLI report', (context) => {
   const directory = tempProject(context, {
     'package.json': '{"name":"fixture-public-package","version":"1.0.0","type":"module","main":"src/index.ts"}',
@@ -32,18 +51,51 @@ test('public export findings remain manual in the final CLI report', (context) =
       'export interface Payload { count: number }',
       'export type Options = { extra: number };',
       'export default function hidden() { return 0; }',
+      'export const left = 2, right = 3;',
       'export function run() {',
-      '  const payload: Payload = { count: 2 };',
-      '  const options: Options = { extra: 3 };',
+      '  const payload: Payload = { count: left };',
+      '  const options: Options = { extra: right };',
       '  return payload.count + options.extra;',
       '}',
     ].join('\n'),
   });
-  const findings = unusedExports(directory);
-  for (const name of ['Payload', 'Options', 'default']) {
-    const finding = findings.find(({ exportName }) => exportName === name);
-    assert.ok(finding, name);
-    assert.equal(finding.fix, undefined, name);
+  const filename = path.join(directory, 'src', 'helpers.ts');
+  const original = fs.readFileSync(filename);
+  assertManualExports(directory, ['Payload', 'Options', 'default', 'left', 'right']);
+  assert.deepEqual(fs.readFileSync(filename), original);
+});
+
+test('named exports remain manual when removal affects module identity or consumers are unknown', async (context) => {
+  const namedExports = 'const hidden = 11; const keep = 31;\nexport { hidden, keep };\nconsole.log(hidden);';
+  const variants = [
+    {
+      name: 'sole named export is the last module marker',
+      main: "import './helpers.mjs';",
+      helpers: 'const hidden = 11;\nexport { hidden };\nconsole.log(hidden);',
+    },
+    {
+      name: 'dynamic import target is unknown',
+      main: "import { keep } from './helpers.mjs'; console.log(keep); export function load(name) { return import(name); }",
+      helpers: namedExports,
+    },
+    {
+      name: 'module reflects its exports',
+      main: "import { keep } from './helpers.mjs'; console.log(keep);",
+      helpers: namedExports + "\nif (typeof module !== 'undefined') Reflect.ownKeys(module.exports);",
+    },
+  ];
+  for (const { name, main, helpers } of variants) {
+    await context.test(name, (nested) => {
+      const directory = tempProject(nested, {
+        'package.json': '{"name":"fixture-private-app","private":true,"type":"module"}',
+        'src/index.mjs': main,
+        'src/helpers.mjs': helpers,
+      });
+      const filename = path.join(directory, 'src', 'helpers.mjs');
+      const original = fs.readFileSync(filename);
+      assertManualExports(directory, ['hidden']);
+      assert.deepEqual(fs.readFileSync(filename), original);
+    });
   }
 });
 
