@@ -10,13 +10,16 @@ function scan(source: string): Finding[] {
   );
 }
 
+function reportedFinding(source: string): Finding {
+  const findings = scan(source);
+  assert.equal(findings.length, 1, source);
+  assert.equal(findings[0].ruleId, 'crlf-unsafe-line-split', source);
+  assert.ok(findings[0].contextualReason, source);
+  return findings[0];
+}
+
 function assertReported(sources: readonly string[]): void {
-  for (const source of sources) {
-    const findings = scan(source);
-    assert.equal(findings.length, 1, source);
-    assert.equal(findings[0].ruleId, 'crlf-unsafe-line-split', source);
-    assert.ok(findings[0].contextualReason, source);
-  }
+  sources.forEach(reportedFinding);
 }
 
 function assertQuiet(sources: readonly string[]): void {
@@ -50,11 +53,26 @@ test('crlf-unsafe-line-split resolves fs through aliases, requires, namespaces a
 
 test('crlf-unsafe-line-split follows direct array bindings into exact comparisons', () => {
   const read = "import { readFileSync } from 'node:fs';\n";
-  assertReported([
+  const sources = [
     `${read}const [header] = readFileSync('a.csv', 'utf8').split('\\n');\nexport const matched = header === 'id,name';`,
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[0] = lines[0].trimEnd();\nconst [, second] = lines;\nexport const matched = second === 'END';`,
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nconst [first] = lines;\nlines.fill('END');\nexport const matched = first === 'END';`,
-  ]);
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\n{\n  const [first] = lines;\n  const matched = first === 'END';\n}\nlines.fill('END');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nif (process.env.NORMALIZE) { lines.fill('END'); }\n{\n  const [first] = lines;\n  const matched = first === 'END';\n}`,
+  ];
+  assert.deepEqual(
+    sources.map((source) => {
+      const { line, column } = reportedFinding(source);
+      return [line, column];
+    }),
+    [
+      [2, 18],
+      [2, 15],
+      [2, 15],
+      [2, 15],
+      [2, 15],
+    ],
+  );
 });
 
 test('crlf-unsafe-line-split excludes normalized and absent destructured lines', () => {
@@ -64,6 +82,8 @@ test('crlf-unsafe-line-split excludes normalized and absent destructured lines',
     `${read}const [first] = readFileSync('a.txt', 'utf8').split('\\n');\nexport const matched = first.trimEnd() === 'END';`,
     `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[1] = lines[1].trimEnd();\nconst [, second] = lines;\nexport const matched = second === 'END';`,
     `${read}const [, second] = readFileSync('a.txt', 'utf8').split('\\n', 1);\nexport const matched = second === 'END';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines.fill('END');\n{\n  const [first] = lines;\n  const matched = first === 'END';\n}`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n', 1);\nlines[0] = 'END';\n{\n  const [first] = lines;\n  const matched = first === 'END';\n}`,
   ]);
 });
 

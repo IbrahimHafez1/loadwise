@@ -409,6 +409,19 @@ function isEarlierStatement(before: Node, after: Node): boolean {
   return !!first && !!second && first.parent === second.parent && first.end <= second.getStart();
 }
 
+function replacementPrecedesUse(replacement: Node, use: Node): boolean {
+  const first = ts.findAncestor(replacement, ts.isStatement);
+  let capture = ts.findAncestor(use, ts.isStatement);
+  while (first && capture) {
+    if (first.parent === capture.parent) return first.end <= capture.getStart();
+    const block = capture.parent;
+    // A plain statement block can be entered only after its preceding siblings.
+    if (!ts.isBlock(block) || (!ts.isBlock(block.parent) && !ts.isSourceFile(block.parent))) return false;
+    capture = block;
+  }
+  return false;
+}
+
 interface LineSources {
   eachLine: { line: Identifier; use: Node }[];
   indexed: { line: Expression; index: string | undefined; use: Node }[];
@@ -529,13 +542,13 @@ function includesGuaranteedMatch(call: CallExpression, needle: string, sources: 
 }
 
 function allLinesOverwritten(use: Node, sources: LineSources): boolean {
-  if (sources.fills.some((fill) => isEarlierStatement(fill, use))) return true;
+  if (sources.fills.some((fill) => replacementPrecedesUse(fill, use))) return true;
   const { limit, writtenIndexes } = sources;
   if (limit === undefined || writtenIndexes.size < limit) return false;
   let covered = 0;
   for (const [index, writes] of writtenIndexes) {
     if (index === undefined || Number(index) >= limit) continue;
-    if (writes.some((write) => directLineAssignment(write) && isEarlierStatement(write, use))) covered++;
+    if (writes.some((write) => directLineAssignment(write) && replacementPrecedesUse(write, use))) covered++;
   }
   return covered === limit;
 }
