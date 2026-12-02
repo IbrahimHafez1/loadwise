@@ -27,6 +27,7 @@ export type OperationKind =
   | 'set-lock-timeout'
   | 'transaction-begin'
   | 'transaction-end'
+  | 'lock-table-access-exclusive'
   | 'table-rewrite-command'
   | 'unparsed'
   | 'data'

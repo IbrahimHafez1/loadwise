@@ -6,6 +6,7 @@ import { operationsWithoutLockTimeout } from './postgres-lock-timeout.js';
 import {
   createPostgresRegistry,
   hasValidatedNotNullCheck,
+  mayBeRolledBackToSavepoint,
   postgresTableIdentity,
   resolveDroppedIndexTable,
   recordOperation,
@@ -68,6 +69,7 @@ const LOCK_TAKING_KINDS = new Set([
   'rename-table',
   'alter-table-other',
   'table-rewrite-command',
+  'lock-table-access-exclusive',
   'truncate',
 ]);
 
@@ -382,19 +384,57 @@ function addedWithoutNotValid(operation: MigrationOperation): MigrationFinding {
   });
 }
 
+function* tableHistoryInCurrentTransaction(
+  operation: MigrationOperation,
+  unit: MigrationUnit,
+): Iterable<MigrationOperation> {
+  let tableIdentity = postgresTableIdentity(operation);
+  if (!operation.inTransaction || !tableIdentity) return;
+
+  const preceding = unit.operations.slice(0, unit.operations.indexOf(operation));
+  const boundary = preceding.findLastIndex(
+    (earlier) =>
+      !earlier.inTransaction ||
+      earlier.transactionScope !== operation.transactionScope ||
+      earlier.kind === 'transaction-begin' ||
+      earlier.kind === 'transaction-end',
+  );
+  const currentTransaction = preceding.slice(boundary + 1);
+  const hasSavepointRollback = currentTransaction.some((earlier) => earlier.savepointAction === 'rollback');
+  for (let index = currentTransaction.length - 1; index >= 0; index--) {
+    const earlier = currentTransaction[index];
+    if (earlier.changesSearchPath && !operation.tableSchema) return;
+    const earlierTable = postgresTableIdentity(earlier);
+    const renameTarget =
+      earlier.kind === 'rename-table'
+        ? postgresTableIdentity({ table: earlier.newName ?? null, tableSchema: earlier.tableSchema })
+        : null;
+    if (earlierTable !== tableIdentity && renameTarget !== tableIdentity) continue;
+    if (hasSavepointRollback && mayBeRolledBackToSavepoint(currentTransaction, index)) continue;
+    if (renameTarget === tableIdentity) {
+      if (!earlierTable || containsPlaceholder(earlier.table)) return;
+      tableIdentity = earlierTable;
+      continue;
+    }
+    if (earlier.kind === 'rename-table' || earlier.kind === 'drop-table') return;
+    yield earlier;
+    if (earlier.kind === 'create-table') return;
+  }
+}
+
+function wasAddedInCurrentTransaction(operation: MigrationOperation, unit: MigrationUnit): boolean {
+  if (containsPlaceholder(operation.table) || containsPlaceholder(operation.constraintName)) return false;
+  for (const earlier of tableHistoryInCurrentTransaction(operation, unit)) {
+    if (earlier.constraintName !== operation.constraintName) continue;
+    if (earlier.kind === 'add-constraint') return earlier.notValid;
+    if (earlier.kind === 'drop-constraint' || earlier.kind === 'rename-constraint') return false;
+  }
+  return false;
+}
+
 function validatedInSameTransaction(operation: MigrationOperation, unit: MigrationUnit): MigrationFinding | null {
-  if (!operation.inTransaction || !operation.constraintName) return null;
-  const position = unit.operations.indexOf(operation);
-  const added = unit.operations
-    .slice(0, position)
-    .some(
-      (earlier) =>
-        earlier.kind === 'add-constraint' &&
-        earlier.notValid &&
-        earlier.inTransaction &&
-        earlier.constraintName === operation.constraintName,
-    );
-  if (!added) return null;
+  if (!operation.inTransaction || !operation.constraintName || !wasAddedInCurrentTransaction(operation, unit))
+    return null;
   const name = display(operation.constraintName);
   return createFinding(operation, 'migration-constraint-not-valid', {
     message: `\`VALIDATE CONSTRAINT ${name}\` runs in the same transaction as its \`NOT VALID\` add, so the add's lock is held for the whole validation scan and \`NOT VALID\` gains nothing. Move \`VALIDATE CONSTRAINT ${name}\` to a later migration (or commit between the two). The constraint already applies to new rows after the add.`,
@@ -499,6 +539,19 @@ function breakingRename(operation: MigrationOperation, unit: MigrationUnit): Mig
   });
 }
 
+function accessExclusiveLock(operation: MigrationOperation, unit: MigrationUnit): MigrationFinding | null {
+  if (operation.kind !== 'lock-table-access-exclusive' || !isExistingTable(operation, false)) return null;
+  for (const earlier of tableHistoryInCurrentTransaction(operation, unit)) {
+    if (earlier.kind === 'create-table' && !earlier.createIfAbsent) return null;
+  }
+  const suggestion = 'Check whether a weaker lock protects the migration, or keep the locking transaction short.';
+  return createFinding(operation, 'migration-table-access-exclusive-lock', {
+    message: `Locking existing table \`${displayTable(operation)}\` in ACCESS EXCLUSIVE mode blocks reads and writes until the transaction releases the lock. ${suggestion}`,
+    suggestion,
+    example: { before: displaySql(operation.sql), after: 'Review the lock mode and the work performed before COMMIT.' },
+  });
+}
+
 function unparsedStatement(operation: MigrationOperation): MigrationFinding | null {
   if (operation.kind !== 'unparsed' || !operation.parseError) return null;
   const { message, line } = operation.parseError;
@@ -518,6 +571,7 @@ const OPERATION_RULES: OperationRule[] = [
   indexNotConcurrent,
   concurrentInTransaction,
   tableRewriteCommand,
+  accessExclusiveLock,
   notNullWithoutDefault,
   volatileDefault,
   columnTypeRewrite,
@@ -542,7 +596,11 @@ function operationFindings(
   unit: MigrationUnit,
   registry: PostgresRegistry,
 ): MigrationFinding[] {
-  if (!containsPlaceholder(operation.table) || operation.createdInSameUnit) return runRules(operation, unit, registry);
+  if (
+    !containsPlaceholder(operation.table) ||
+    (operation.createdInSameUnit && operation.kind !== 'lock-table-access-exclusive')
+  )
+    return runRules(operation, unit, registry);
   operation.assumeTableExists = true;
   const findings = runRules(operation, unit, registry);
   delete operation.assumeTableExists;

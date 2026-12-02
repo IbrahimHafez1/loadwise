@@ -78,6 +78,7 @@ const migrationRules = [
   'migration-mysql-table-copy',
   'migration-not-null-without-default',
   'migration-set-not-null-scan',
+  'migration-table-access-exclusive-lock',
   'migration-table-rewrite-command',
   'migration-unparsed',
   'migration-volatile-default',
@@ -156,6 +157,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'migration-mysql-table-copy': 'critical',
   'migration-not-null-without-default': 'high',
   'migration-set-not-null-scan': 'high',
+  'migration-table-access-exclusive-lock': 'high',
   'migration-table-rewrite-command': 'critical',
   'migration-unparsed': 'low',
   'migration-volatile-default': 'high',
@@ -265,6 +267,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'migration-mysql-table-copy': 'A MySQL ALTER copies the whole table.',
   'migration-not-null-without-default': 'A NOT NULL column is added without a default, which fails once rows exist.',
   'migration-set-not-null-scan': 'SET NOT NULL scans the whole table while holding a lock.',
+  'migration-table-access-exclusive-lock': 'LOCK TABLE takes an ACCESS EXCLUSIVE lock on an existing PostgreSQL table.',
   'migration-table-rewrite-command':
     'A migration runs VACUUM FULL, CLUSTER or REINDEX, which rewrites or locks the table.',
   'migration-unparsed': 'A migration statement could not be parsed and needs a manual review.',

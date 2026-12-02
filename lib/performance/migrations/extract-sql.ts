@@ -41,6 +41,9 @@ type OperationFields = Omit<UnplacedOperation, keyof OperationBase>;
 
 type MysqlOperationFields = OperationFields & { offset?: number };
 
+// PostgreSQL's parser emits AccessExclusiveLock (including the default LOCK mode) as lock ID 8.
+const pgAccessExclusiveLock = 8;
+
 interface MappedExtraction {
   file: string;
   mapOffset: OffsetMapper;
@@ -252,6 +255,15 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
     }
     case 'TransactionStmt':
       return [transactionOperation(node.TransactionStmt ?? {}, base)];
+    case 'LockStmt': {
+      const lock = node.LockStmt;
+      if (lock?.mode !== pgAccessExclusiveLock) return [{ ...base, kind: 'other' }];
+      return (lock.relations ?? []).map((relation: PgStatementNode) => ({
+        ...base,
+        kind: 'lock-table-access-exclusive',
+        ...relationFields(relation.RangeVar),
+      }));
+    }
     case 'VacuumStmt': {
       const body = node.VacuumStmt ?? {};
       return (body.options ?? []).some((option: PgStatementNode) => option.DefElem?.defname === 'full')
