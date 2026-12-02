@@ -53,26 +53,25 @@ function isTiming(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
+function isBenchmarkSample(value: unknown): value is BenchmarkSample {
+  return isRecord(value) && isTiming(value.milliseconds) && typeof value.workloadOutput === 'string';
+}
+
 function isBenchmarkResult(value: unknown, expectedSamples: number): value is BenchmarkResult {
   if (!isRecord(value)) return false;
   const { benchmark, workloadId, median, minimum, maximum, samples } = value;
-  return (
-    typeof benchmark === 'string' &&
-    benchmark.length > 0 &&
-    typeof workloadId === 'string' &&
-    workloadId.length > 0 &&
-    isTiming(median) &&
-    isTiming(minimum) &&
-    isTiming(maximum) &&
-    minimum <= median &&
-    median <= maximum &&
-    Array.isArray(samples) &&
-    samples.length === expectedSamples &&
-    samples.every(
-      (sample: unknown) =>
-        isRecord(sample) && isTiming(sample.milliseconds) && typeof sample.workloadOutput === 'string',
-    )
-  );
+  if (
+    typeof benchmark !== 'string' ||
+    !benchmark ||
+    typeof workloadId !== 'string' ||
+    !workloadId ||
+    !Array.isArray(samples) ||
+    samples.length !== expectedSamples ||
+    !samples.every(isBenchmarkSample)
+  )
+    return false;
+  const summary = summarizeTimings(samples.map(({ milliseconds }) => milliseconds));
+  return isTiming(median) && median === summary.median && minimum === summary.minimum && maximum === summary.maximum;
 }
 
 function isSnapshot(value: unknown): value is Snapshot {

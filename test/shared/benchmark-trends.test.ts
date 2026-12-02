@@ -59,7 +59,12 @@ test('an optional prior benchmark artifact with invalid data starts a new baseli
   assert.equal(readPriorSnapshot(filename), undefined);
   assert.match(String(warn.mock.calls[1].arguments[0]), /required fields.*new baseline/);
 
+  const inconsistent = { ...record, minimum: 1, median: 2, maximum: 3 };
+  fs.writeFileSync(filename, JSON.stringify({ ...snapshot, benchmarks: [inconsistent] }));
+  assert.equal(readPriorSnapshot(filename), undefined);
+  assert.match(String(warn.mock.calls[2].arguments[0]), /required fields.*new baseline/);
+
   fs.writeFileSync(filename, JSON.stringify(snapshot));
   assert.deepEqual(readPriorSnapshot(filename), snapshot);
-  assert.equal(warn.mock.callCount(), 2);
+  assert.equal(warn.mock.callCount(), 3);
 });
