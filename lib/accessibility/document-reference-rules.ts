@@ -10,6 +10,12 @@ interface DocumentReferenceContext {
   document: MarkupDocument;
   ancestors: readonly MarkupElement[];
   documentIds?: DocumentIds;
+  svgVisibility: WeakMap<MarkupElement, SvgVisibility>;
+}
+
+interface SvgVisibility {
+  mayHide: boolean;
+  hasDisplayNone: boolean;
 }
 
 function isUncertainMarkup(element: MarkupElement): boolean {
@@ -27,15 +33,33 @@ const inlineDisplayNone = /(?:^|;)\s*display\s*:\s*none\s*(?:!\s*important\s*)?(
 
 function styleMayHide(element: MarkupElement): boolean {
   const style = attributeNamed(element, 'style')?.value;
-  return style?.kind === 'dynamic' || (style?.kind === 'static' && inlineDisplayNone.test(style.text));
+  if (!style || style.kind === 'dynamic') return style?.kind === 'dynamic';
+  const text = style.text;
+  // Comments can separate CSS tokens. Defer styles whose visibility needs a CSS parser.
+  return text.includes('/*') || inlineDisplayNone.test(text);
 }
 
-function svgAncestorMayHide(ancestors: readonly MarkupElement[]): boolean {
+function elementVisibility(element: MarkupElement, cache: WeakMap<MarkupElement, SvgVisibility>): SvgVisibility {
+  const known = cache.get(element);
+  if (known) return known;
+  const visibility = {
+    mayHide: isUncertainMarkup(element) || isPossiblyHidden(element) || styleMayHide(element),
+    hasDisplayNone: isStaticValue(element, 'display', 'none'),
+  };
+  cache.set(element, visibility);
+  return visibility;
+}
+
+function svgAncestorMayHide(
+  ancestors: readonly MarkupElement[],
+  cache: WeakMap<MarkupElement, SvgVisibility>,
+): boolean {
   let inSvg = false;
   for (const ancestor of ancestors) {
-    if (isUncertainMarkup(ancestor) || isPossiblyHidden(ancestor) || styleMayHide(ancestor)) return true;
+    const visibility = elementVisibility(ancestor, cache);
+    if (visibility.mayHide) return true;
     inSvg ||= ancestor.tagName === 'svg';
-    if (inSvg && isStaticValue(ancestor, 'display', 'none')) return true;
+    if (inSvg && visibility.hasDisplayNone) return true;
     // The presentation attribute has no effect on HTML descendants of foreignObject.
     if (ancestor.tagName === 'foreignobject') inSvg = false;
   }
@@ -44,16 +68,11 @@ function svgAncestorMayHide(ancestors: readonly MarkupElement[]): boolean {
 
 function svgImageMissingName(
   element: MarkupElement,
-  { document, ancestors, documentIds }: DocumentReferenceContext,
+  { document, ancestors, documentIds, svgVisibility }: DocumentReferenceContext,
 ): Finding[] {
   if (element.tagName !== 'svg' || isUncertainMarkup(element) || !isStaticValue(element, 'role', 'img')) return [];
-  if (
-    isPossiblyHidden(element) ||
-    styleMayHide(element) ||
-    isStaticValue(element, 'display', 'none') ||
-    svgAncestorMayHide(ancestors)
-  )
-    return [];
+  const visibility = elementVisibility(element, svgVisibility);
+  if (visibility.mayHide || visibility.hasDisplayNone || svgAncestorMayHide(ancestors, svgVisibility)) return [];
   if (maySupplyName(element, 'aria-label')) return [];
   if (hasAttribute(element, 'v-html') || attributeNamed(element, 'dangerouslysetinnerhtml')?.value.kind === 'dynamic')
     return [];
@@ -140,4 +159,4 @@ function indexCompleteDocumentIds(document: MarkupDocument, includesOtherTemplat
 }
 
 export { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName };
-export type { DocumentIds };
+export type { DocumentIds, DocumentReferenceContext };
