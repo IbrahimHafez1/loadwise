@@ -269,7 +269,7 @@ test('diagnostics carry the checker, rule link, severity and related locations, 
   assert.equal(first.severity, 2);
   assert.match(
     String(record(first.codeDescription).href),
-    /\/docs\/rules\/performance\/array-repeated-membership\.md$/,
+    /^https:\/\/loadwise\.mintlify\.app\/rules\/performance\/array-repeated-membership$/,
   );
   assert.deepEqual(record(first.range).start, { line: 0, character: 0 });
   assert.deepEqual(
@@ -284,12 +284,15 @@ test('diagnostics carry the checker, rule link, severity and related locations, 
   assert.equal(contract.severity, 1, 'a declared contract is an error by default');
   assert.match(
     String(record(contract.codeDescription).href),
-    /\/docs\/rules\/reliability\/pg-transaction-on-pool\.md$/,
+    /^https:\/\/loadwise\.mintlify\.app\/rules\/reliability\/pg-transaction-on-pool$/,
   );
   assert.equal(third.code, 'array-repeated-membership');
   assert.equal(security.source, 'loadwise sec');
   assert.equal(security.code, 'pg-dynamic-query-text');
-  assert.match(String(record(security.codeDescription).href), /\/docs\/rules\/security\/pg-dynamic-query-text\.md$/);
+  assert.equal(
+    String(record(security.codeDescription).href),
+    'https://loadwise.mintlify.app/rules/security/pg-dynamic-query-text',
+  );
 
   const registration = client.serverRequests.find(({ method }) => method === 'client/registerCapability');
   assert.match(JSON.stringify(registration?.params), /dismissed\.json/);
@@ -437,7 +440,12 @@ test('hover shows rule explanation and docs link when finding has no fix, sugges
   );
   const markdown = String(record(hover.contents).value);
   assert.match(markdown, /Concatenating strings in a loop allocates repeatedly/);
-  assert.match(markdown, /docs\/rules\/performance\/go-string-concat-in-loop\.md/);
+  assert.match(markdown, /var result strings\.Builder/);
+  const diagnostic = record(client.diagnostics.get(uri)?.[0]);
+  assert.equal(
+    record(diagnostic.codeDescription).href,
+    'https://loadwise.mintlify.app/rules/performance/go-string-concat-in-loop',
+  );
 });
 
 test('dismissing persists to .loadwise/dismissed.json, hides the diagnostic, and restoring shows it again', async (context) => {

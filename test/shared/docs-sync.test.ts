@@ -13,7 +13,7 @@ import {
   readRegistry,
   renderReadme,
 } from '../../scripts/rule-docs.js';
-import { repositoryUrl, ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
+import { ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const root = packageRoot;
@@ -142,11 +142,17 @@ test('each rule page matches the registry', () => {
 
 // SARIF helpUri and the editor's codeDescription link here, so every linked rule needs its page.
 test('every rule documentation link points at an existing page', () => {
+  const site = JSON.parse(fs.readFileSync(path.join(root, 'docs/docs.json'), 'utf8'));
+  const navigation = new Set(
+    [...JSON.stringify(site.navigation).matchAll(/"(rules\/[^"]+)"/g)].map((match) => match[1]),
+  );
   const missing = ruleIds.filter((ruleId) => {
     const page = pageById.get(ruleId);
-    return !page || ruleDocUrl(ruleId) !== `${repositoryUrl}/blob/main/docs/${page.route}.md`;
+    return !page || !navigation.has(page.route) || ruleDocUrl(ruleId) !== `https://loadwise.mintlify.app/${page.route}`;
   });
   assert.deepEqual(missing, []);
+  assert.equal(ruleDocUrl('unknown-rule'), undefined);
+  assert.equal(ruleDocUrl('syntax-error'), undefined);
 });
 
 test('the README rule index is generated from the rule pages', async () => {
