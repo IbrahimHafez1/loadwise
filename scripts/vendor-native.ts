@@ -4,14 +4,32 @@ import { createRequire, isBuiltin } from 'node:module';
 import ts from 'typescript';
 import { packagePath } from '../lib/shared/package-root.js';
 
+function nativeCompilerVersion(): string {
+  const { optionalDependencies }: { optionalDependencies?: Record<string, string> } = JSON.parse(
+    fs.readFileSync(packagePath('package.json'), 'utf8'),
+  );
+  const platforms = Object.entries(optionalDependencies ?? {}).filter(([name]) =>
+    name.startsWith('@typescript/typescript-'),
+  );
+  const version = platforms[0]?.[1];
+  if (!version) throw new Error('No native compiler platform pins found in package.json.');
+  if (platforms.some(([, pin]) => pin !== version)) {
+    throw new Error(
+      `Native compiler platform pins disagree: ${platforms.map(([name, pin]) => `${name}@${pin}`).join(', ')}.`,
+    );
+  }
+  return version;
+}
+
 if (!process.argv[2]) {
   throw new Error('Usage: node dist/scripts/vendor-native.js <path-to-typescript-package>');
 }
 const source = path.resolve(process.argv[2]);
 const destination = packagePath('lib/performance/vendor/typescript');
+const version = nativeCompilerVersion();
 const manifest = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
-if (manifest.name !== 'typescript' || manifest.version !== '7.1.0-beta') {
-  throw new Error('Expected the published typescript@7.1.0-beta package.');
+if (manifest.name !== 'typescript' || manifest.version !== version) {
+  throw new Error(`Expected the published typescript@${version} package.`);
 }
 const entryPoints = ['./sync', './ast', './ast/is', './ast/utils', './fs'];
 const entryFiles = entryPoints.map((entry) => manifest.exports?.[entry]);
